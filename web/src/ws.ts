@@ -1,5 +1,6 @@
 import { receiveAgentNotice } from "./agentNotices";
 import { configureAttachments, receiveAttachmentRefusal } from "./attachments";
+import { loseVoiceConnection, receiveVoiceFrame } from "./voice/dictation";
 import type { AgentNotice } from "./generated/hided-ws";
 import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff } from "./connection";
 import { clearPending, receiveBytes, receiveBytesError, receiveBytesRefusal } from "./fileBytes";
@@ -158,6 +159,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     refuseWaitingAccessCalls();
     refuseWaitingGuestCloses();
     resetBrowserComments();
+    loseVoiceConnection();
   };
 
   const open = () => {
@@ -289,6 +291,11 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         else if (answer.on && answer.open) openBrowserNote(key, { kind: "open", commentId: answer.open.id, at: answer.open.at });
         // The page left the document its place was picked on.
         else if (answer.dropped) closeBrowserNote(key);
+        return;
+      }
+      // Dictation answers the window that records, never the snapshot (`voice/dictation.ts`).
+      if (frame.type.startsWith("voice_")) {
+        receiveVoiceFrame(frame);
         return;
       }
       if (frame.type === "thread_input_result") {

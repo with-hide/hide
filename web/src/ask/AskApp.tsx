@@ -31,6 +31,7 @@ import { rowBotFace } from "../deskBots";
 import { DEFAULT_BOT } from "../deskRoom";
 import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
 import { configureFileBytes } from "../fileBytes";
+import { configureVoice } from "../voice/dictation";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
 import { ASK_WINDOW, type AskPicked, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
@@ -57,8 +58,11 @@ export function useAskConnection(): RefObject<DispatchFn | null> {
     const before = configureDeskThreadCalls(session.dispatch);
     // A message's picture, the pick that went with it, is read back from Hide as the main window reads it.
     configureFileBytes(session.dispatch);
+    // Dictation in the box speaks to this machine's daemon on this page's own connection (`voice/dictation.ts`).
+    const voiceBefore = configureVoice({ events: createActions(session.dispatch), sendAudio: session.sendBinary });
     return () => {
       dispatch.current = null;
+      configureVoice(voiceBefore);
       configureDeskThreadCalls(before);
       session.close();
     };
