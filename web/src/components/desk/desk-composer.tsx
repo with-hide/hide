@@ -225,12 +225,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   /** Where the words go, on a line over them, while another box stands on screen (contract B21, drawing 00). */
   to?: string | null;
   /**
-   * The cursor is in the screen's other box (contract B21): this one keeps its size and everything in it, dimmed, and the
-   * keyboard reaching it, a press or Tab, calls this with `taken` true; a press that reaches no control calls it with
-   * `taken` false, for the box to give its words the cursor where they were left. Its ■ stops the turn and leaves the cursor
-   * where it was.
+   * The cursor is in the screen's other box (contract B21): this one keeps its size and everything in it, dimmed. A press
+   * in it that reaches no control calls this, for the box to give its words the cursor where they were left; its ■ stops
+   * the turn and leaves the cursor where it was.
    */
-  dimmed?: ((taken: boolean) => void) | null;
+  dimmed?: (() => void) | null;
   /** The words changed, and where the caret stands in them. */
   onChange: (value: string, caret: number) => void;
   /** ↑ or ↓ called back `words`, chips and all, with the caret after them; a plain box takes them as `onChange` with the caret at their end. */
@@ -335,8 +334,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
       className={cn("flex min-w-0 flex-col gap-xs transition-opacity", dimmed && "cursor-text opacity-(--opacity-dimmed)")}
       data-desk-composer={answering ? "answering" : "idle"}
       data-desk-composer-dimmed={dimmed ? "true" : undefined}
-      onFocus={dimmed ? () => dimmed(true) : undefined}
-      onClick={dimmed ? (event) => { if (!(event.target as Element).closest("[data-desk-composer-stop]") && !box.current?.contains(document.activeElement)) dimmed(false); } : undefined}
+      onClick={dimmed ? (event) => { if (!(event.target as Element).closest(PRESSABLE)) dimmed(); } : undefined}
     >
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
         <PopoverAnchor asChild>
@@ -416,6 +414,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     </div>
   );
 }
+
+/** What takes a press of its own inside a box: its words, which take the keyboard where pressed, and its controls. */
+const PRESSABLE = "button, a, input, label, [contenteditable='true'], [role='button']";
 
 const AGENT_WORD: Record<DeskAgentWord, MessageKey> = {
   signed_in: "desk.agentState.signed_in",

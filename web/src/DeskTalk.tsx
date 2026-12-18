@@ -343,8 +343,14 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const key = targetBox(target);
   const set = useUiStore.getState().setDeskBox;
   const tray = useComposerTray(key);
-  // The cursor goes to this box, where its words were left, unless it already `taken` the keyboard itself (contract B21).
-  const enter = useCallback((taken = false) => useUiStore.getState().setDeskRoom((now) => enterBox(now, side, !taken)), [side]);
+  // The cursor goes to this box, where its words were left (contract B21).
+  const enter = useCallback(() => useUiStore.getState().setDeskRoom((now) => enterBox(now, side)), [side]);
+  // The keyboard reaching the box by itself (a press on its words or a control, Tab) makes it the one the cursor is in.
+  const entered = useCallback(() => {
+    const ui = useUiStore.getState();
+    const next = enterBox(ui.deskRoom, side, false);
+    if (next !== ui.deskRoom) ui.setDeskRoom(() => next);
+  }, [side]);
   // Files dropped on the column of a dimmed box go to that box, which takes the cursor (contract, Q-27).
   const dropTray = useMemo<ComposerTray>(() => ({ ...tray, add: (files) => { tray.add(files); if (look === "dimmed") enter(); } }), [tray, look, enter]);
   const send = useTalkSend({ target, tray, agent: agent?.label ?? null, onSent: (way) => { if (!way.apart) stick.current = true; onSent?.(); } });
@@ -542,7 +548,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
           {mission.ask}
           <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} onSet={actions.deskAskFold} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />
-          <div className="relative min-w-0">
+          <div className="relative min-w-0" onFocus={paired ? entered : undefined}>
             <DraftComposer
               boxKey={key}
               typing={thread !== null ? { thread } : { bot }}
