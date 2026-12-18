@@ -10936,8 +10936,7 @@
         },
         {
             "answers": [
-                "automation",
-                "automation_draft"
+                "automation"
             ],
             "arguments": [],
             "command": "automation add",
@@ -10964,7 +10963,7 @@
                 },
                 {
                     "name": "--schedule",
-                    "required": false,
+                    "required": true,
                     "requires": [],
                     "value": {
                         "type": "text"
@@ -11102,17 +11101,6 @@
                     }
                 },
                 {
-                    "conflicts": [
-                        "--run-now"
-                    ],
-                    "name": "--draft",
-                    "required": false,
-                    "requires": [
-                        "--bot"
-                    ],
-                    "value": null
-                },
-                {
                     "name": "--task",
                     "required": true,
                     "requires": [],
@@ -11126,6 +11114,183 @@
                     "required": false,
                     "requires": [],
                     "retired_for": "--repo",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "refusals": [
+                "schedule_unreadable",
+                "schedule_too_often",
+                "schedule_minutes_out_of_range",
+                "schedule_cron_invalid",
+                "schedule_never",
+                "schedule_time_invalid",
+                "schedule_days_missing",
+                "schedule_hours_out_of_range",
+                "schedule_date_invalid",
+                "schedule_once_past",
+                "schedule_once_too_far",
+                "automation_unknown",
+                "automation_name_missing",
+                "automation_name_invalid",
+                "automation_name_taken",
+                "automation_task_missing",
+                "automation_task_too_long",
+                "automation_agent_unknown",
+                "automation_folder_unknown",
+                "automation_folder_on_device",
+                "automation_worktree_needs_git",
+                "automation_home_unknown",
+                "automation_cap",
+                "automation_running",
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot",
+                "automation_runs_agent",
+                "automation_until_past",
+                "automation_until_invalid",
+                "automation_method_invalid",
+                "automation_schedule_missing",
+                "automation_draft_no_turn",
+                "automation_draft_no_bot",
+                "automation_drafts_full"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "automation_draft"
+            ],
+            "arguments": [],
+            "command": "automation draft",
+            "options": [
+                {
+                    "name": "--name",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--brief",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--bot",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--schedule",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--kind",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--profile",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--model",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--effort",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--notify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until-done"
+                    ],
+                    "name": "--until",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until"
+                    ],
+                    "name": "--until-done",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method-step",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [
+                        "--method"
+                    ],
                     "value": {
                         "type": "text"
                     }
@@ -14571,7 +14736,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:4169b6df30f16ba0a79151c67aec940fbadb131da0b58564473cc3dc5295612b",
+    "digest": "sha256:e5cff199bbd2858955685e24728498adb4105d1daec6640f820194493d03ec1d",
     "envelopes": {
         "access": {
             "answer": "value",
