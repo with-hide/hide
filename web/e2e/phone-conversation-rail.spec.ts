@@ -1,6 +1,6 @@
 // The phone draws an agent's conversation with the desktop's messages and activity rail (mission-131 phone-rail): on a
-// 402-point phone a turn's words between calls, a new session, a letter out and its answer in and that session's end
-// stand on one rail, its runs off it as one quiet line each (frame fXcC-a1HGH), with nothing clipped, nothing on top of
+// 402-point phone a finished turn's one line opens to its run, its words between calls, a new session, a letter out
+// and its answer in and that session's end on one rail (frame dqk_SRhC8M), with nothing clipped, nothing on top of
 // anything, and every press in it at least a finger's height. A component test draws the same parts but has no layout to measure.
 import { expect, test, type BrowserContext, type Locator } from "@playwright/test";
 import fs from "node:fs";
@@ -78,12 +78,13 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     await (await phoneRow(phone, pane)).tap();
     const conversation = phone.locator("[data-phone-conversation]");
     const steps = conversation.locator("[data-rail-mark]");
-    // My words, then the agent's one message: its words between calls, the new session, the letter out, the answer in
-    // and that session's end on one rail; its runs, each one quiet line (frame fXcC-a1HGH ②), and its closing words
-    // stand off it.
-    const expected = ["step down", "new up down", "letter up down", "letter up down", "done up"];
-    // The turn has reached the phone once its closing words are drawn.
+    // My words, then the agent's one message: its run, its words between calls, the new session, the letter out, the
+    // answer in and that session's end on one rail (frame dqk_SRhC8M); its closing words stand off it.
+    const expected = ["step down", "step up down", "new up down", "letter up down", "letter up down", "done up"];
+    // The turn has reached the phone once its closing words are drawn; finished, its steps stand folded in one line,
+    // which a tap opens.
     await expect(conversation.getByText("PR을 열어 둘게요")).toBeVisible();
+    await conversation.locator('[data-conversation-turn-trail="folded"] button').first().tap();
     expect(await steps.evaluateAll((all) => all.map((step) => `${step.getAttribute("data-rail-mark")} ${step.getAttribute("data-rail-link")}`))).toEqual(expected);
     // The ask is a message of mine (the fixture's session had words before it), and the agent's answer is one message under
     // one head.

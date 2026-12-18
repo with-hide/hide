@@ -27,6 +27,8 @@ function shape(rows: readonly DeskRow[]): string[] {
         return ["end"];
       case "cut":
         return [`cut:${row.source.cut}`];
+      case "trail":
+        return [`trail${row.open ? ":open" : ""}`];
       case "compaction":
         return ["compaction"];
       case "turn_end":
@@ -35,7 +37,8 @@ function shape(rows: readonly DeskRow[]): string[] {
   });
 }
 
-const closed = { open: new Set<string>(), working: false };
+// The steps of a finished reply, read unfolded; how they fold is told on its own below.
+const closed = { open: new Set<string>(), working: false, fold: false };
 
 describe("deskRows", () => {
   it("draws a reply's words led apart by the calls between them, and a session it started where it started it, not again at its own place", () => {
@@ -122,7 +125,7 @@ describe("deskRows", () => {
     const first = deskRows(items, null, closed).rows[0];
     if (first?.kind !== "segment") throw new Error("no segment");
     const key = first.segment.rows[0]!.key;
-    const opened = deskRows(items, null, { open: new Set([key]), working: false }).rows;
+    const opened = deskRows(items, null, { open: new Set([key]), working: false, fold: false }).rows;
     expect(shape(opened)).toEqual(["run:2", "text:끝."]);
     const run = opened[0]?.kind === "segment" ? opened[0].segment.rows[0] : null;
     expect(run?.kind === "run" && run.open).toBe(true);
@@ -176,5 +179,30 @@ describe("deskItemRow", () => {
     expect(deskItemRow(rows, 4)).toBe("5");
     expect(drawn("5")).toMatchObject({ kind: "item", item: { id: 4 } });
     expect(deskItemRow(rows, 9)).toBeNull();
+  });
+});
+
+// Doop frame dqk_SRhC8M ③ (operator 2026-12-18): a finished reply's steps, the items that came inside it among them, fold
+// into one line over its answer, which counts them and opens to them; a reply that only ran one run keeps that run.
+describe("a finished reply's one line", () => {
+  const at = bytes("앞 말. ");
+  const items: DeskItem[] = [user(1), { kind: "answered", id: 3, agent_id: null, pane_id: "w1:p2", name: "fixer", sent: "화면 잠깐 써도 될까요?", at_ms: 0 }, reply(2, "앞 말. 뒷 말.", [call(0, "a"), { kind: "item", at, id: 3 }, call(at, "b"), call(at, "c")], { thought_ms: 41_000 })];
+  it("folds its steps and the asks answered inside it, counting each, and opens to them", () => {
+    const folded = deskRows(items, null, { open: new Set(), working: false }).rows;
+    const trail = folded.find((row) => row.kind === "trail");
+    if (trail?.kind !== "trail") throw new Error("no trail");
+    expect(trail.summary).toMatchObject({ counts: { commands: 3 }, thoughtMs: 41_000, asks: 1 });
+    expect(shape(folded)).not.toContain("item:answered");
+    expect(shape(folded).filter((one) => one.startsWith("run"))).toEqual([]);
+    const opened = deskRows(items, null, { open: new Set(["r2~trail"]), working: false }).rows;
+    expect(shape(opened)).toContain("trail:open");
+    expect(shape(opened)).toContain("item:answered");
+  });
+
+  it("keeps a reply's one run as its line", () => {
+    const rows = deskRows([reply(2, "끝.", [call(0, "a")])], null, { open: new Set(), working: false }).rows;
+    const segment = rows.find((row) => row.kind === "segment");
+    expect(segment?.kind === "segment" && segment.segment.rows.find((one) => one.kind === "run")).toMatchObject({ bare: true });
+    expect(shape(rows)).not.toContain("trail");
   });
 });

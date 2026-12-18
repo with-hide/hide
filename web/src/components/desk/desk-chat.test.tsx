@@ -37,11 +37,16 @@ it("draws the bot's interim words on the rail and only the closing text in the r
   ));
 
   expect(Array.from(container.querySelectorAll("[data-conversation-text]"), (row) => row.textContent)).toEqual([answer]);
+  // Finished, its steps stand folded in one line over its answer (frame dqk_SRhC8M ③), which opens to them.
+  const trail = container.querySelector<HTMLElement>("[data-conversation-turn-trail]")!;
+  expect(trail.textContent).toBe("Used 2 tools");
+  expect(container.querySelector("[data-rail-progress]")).toBeNull();
+  await act(async () => trail.querySelector("button")!.click());
   const progress = container.querySelector("[data-rail-progress]");
   expect(progress?.textContent).toContain("send to it by name.");
   expect(progress?.querySelector("[data-desk-mission-mention]")?.textContent).toBe(mission.title);
-  // The runs on both sides stand off the rail, each one quiet line (frame fXcC-a1HGH ②), so the words stand alone.
-  expect(progress?.getAttribute("data-rail-link")).toBe("alone");
+  // The run before it is a step of its own and the one after it hangs under it, on one rail (frame dqk_SRhC8M ②).
+  expect(progress?.getAttribute("data-rail-link")).toBe("up down");
 });
 
 it("draws in the small ask window the rows the room draws, steps included", async () => {

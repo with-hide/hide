@@ -50,7 +50,7 @@ import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
-import { RunList, RunTrail } from "../conversation/run-list";
+import { RunList, RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
@@ -1043,7 +1043,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
   const { actions } = context;
   switch (row.kind) {
     case "progress":
-      return <RailProgress link={link} size={size}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
+      return <RailProgress link={link} size={size} now={row.now}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
       const menu = context.post(source.key);
       const words = (
@@ -1055,7 +1055,10 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     }
     case "run": {
       const first = row.key === segment.firstRun;
-      return <RunTrail run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} size={size} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} onCopy={(text) => void actions.onCopy(text, "command")} />;
+      // How long it thought and the lines a cap left out stand on the turn's one line once it rests, and on its first run
+      // only where that run is the turn's one line (`bare`).
+      const trail = <RunTrail run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} size={size} thoughtMs={first && row.bare ? source.thoughtMs : null} cut={first ? source.cut : 0} onCopy={(text) => void actions.onCopy(text, "command")} />;
+      return row.bare ? trail : <RailItem mark={row.under ? "none" : row.now ? "now" : "step"} link={link} size={size} data-rail-run={row.under ? "under" : "step"}>{trail}</RailItem>;
     }
     case "part": {
       const item = context.items.get(row.line);
@@ -1071,15 +1074,19 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} lead={false} />
         </RailItem>
       );
-    case "foot":
-      return context.working ? (
+    case "foot": {
+      if (!context.working) return null;
+      const working = (
         // On the phone the line takes `--spacing-xs` above it, so it stands as far under the name as the desktop's under the
         // words before it (8 px, operator 2026-12-11).
         <div className={cn("flex min-w-0 flex-col", size === "phone" && "pt-xs")} data-desk-item="working">
           <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
-      ) : null;
+      );
+      // Under the newest step it stands on the turn's rail (frame dqk_SRhC8M ②).
+      return link.above ? <RailItem mark="none" link={link} size={size} className="opacity-100" data-rail-foot="true">{working}</RailItem> : working;
+    }
     default:
       // Desk's turns hold no operator's words, views or questions of their own (`deskRows`).
       return null;
@@ -1483,6 +1490,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             </div>
           )
           : row.kind === "cut" ? <RunTrail run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+          // Its own key, `<reply>~trail`, which the reply's first row's key (its id) does not move.
+          : row.kind === "trail" ? <TrailLine summary={row.summary} open={row.open} onToggle={() => onToggle(`${row.source.key}~trail`)} size={railSize} />
           : <DeskReply text={row.source.text} />;
         const line = (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows

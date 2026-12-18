@@ -20,10 +20,10 @@ import type { SessionEnd } from "../../desk";
 import { letterPeerName } from "../letter-mark";
 
 /**
- * A step's mark: `step` a small dot, `letter` an envelope, `done` a check, `stopped` a square, `new` a new session's ＋
+ * A step's mark: `step` a small dot, `now` the running turn's newest step's, in the working blue, `letter` an envelope, `done` a check, `stopped` a square, `new` a new session's ＋
  * on a small tile, `none` no mark, the rail running past (a call of an opened run, under the run's line).
  */
-export type RailMark = "step" | "letter" | "done" | "stopped" | "new" | "none";
+export type RailMark = "step" | "now" | "letter" | "done" | "stopped" | "new" | "none";
 
 /**
  * Whether the rail runs up to the step before and down to the step after; `afterApart` when the step before it on the
@@ -74,22 +74,26 @@ export function standsApart(row: ConversationRow): boolean {
 }
 
 /**
- * Whether a conversation row stands on the rail: a new session or a mission, a letter, a session's end, progress, and
- * where background work ended. The operator's words, the agent's reply, a run of calls, a question, a plan, the outputs
- * and Views it opened, where the agent compacted and the foot stand off it.
+ * Whether a conversation row stands on the rail (Doop frame dqk_SRhC8M ②, operator 2026-12-18): a run of calls, a new
+ * session or a mission, a letter, a session's end, progress words (a step's title), where background work ended and the
+ * working line under the newest step. The operator's words, the agent's reply, a finished turn's one line and its one
+ * run (`bare`), a question, a plan, the outputs and Views it opened and where the agent compacted stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
     case "part":
       // A new session and a mission are steps; a plan's steps and an opened output stand off the rail, as words do.
       return row.line.part.kind === "spawn" || row.line.part.kind === "mission";
+    case "run":
+      return !row.bare;
     case "letter":
     case "end":
     case "background":
     case "progress":
       return true;
-    // A run is one quiet line over the answer and its list, with no dot and no rule (frame fXcC-a1HGH ②).
-    case "run":
+    case "foot":
+      return row.working;
+    case "trail":
     case "user":
     case "notices":
     case "text":
@@ -97,21 +101,25 @@ export function onRail(row: ConversationRow): boolean {
     case "question":
     case "compaction":
     case "turn_end":
-    case "foot":
       return false;
   }
 }
 
 const plainWords = (text: string): ReactNode => text;
 
-export function RailProgress({ link, size, children, ...rest }: { link: RailLink; size?: RailSize; children: ReactNode } & ComponentPropsWithRef<"div">) {
-  return <RailItem {...rest} mark="step" link={link} size={size} className="opacity-100" data-rail-progress="true"><div className="min-w-0 wrap-anywhere text-foreground">{children}</div></RailItem>;
+/**
+ * Words before a later call as a step's title (frame dqk_SRhC8M ②): in the subtle grey, the running turn's newest step
+ * (`now`) in the text colour on the working blue dot, the calls after them hung under them.
+ */
+export function RailProgress({ link, size, now = false, children, ...rest }: { link: RailLink; size?: RailSize; now?: boolean; children: ReactNode } & ComponentPropsWithRef<"div">) {
+  return <RailItem {...rest} mark={now ? "now" : "step"} link={link} size={size} className={cn(now && "opacity-100")} data-rail-progress={now ? "now" : "true"}><div className={cn("min-w-0 wrap-anywhere", now ? "text-foreground" : "text-subtle-foreground")}>{children}</div></RailItem>;
 }
 
 /** A step's mark in its box, one line of the rail's text high. */
 function Mark({ mark }: { mark: RailMark }) {
   if (mark === "none") return null;
   if (mark === "step") return <span className="size-(--size-rail-dot) rounded-full bg-muted-foreground opacity-(--opacity-secondary)" />;
+  if (mark === "now") return <span className="size-(--size-rail-dot) rounded-full bg-agent-working" data-rail-now="true" />;
   if (mark === "letter") return <MailIcon className="size-(--size-icon-sm) text-muted-foreground" />;
   if (mark === "done") return <CheckIcon className="size-(--size-icon-sm) text-success" />;
   if (mark === "stopped") return <span className="size-(--size-rail-dot) bg-destructive" />;

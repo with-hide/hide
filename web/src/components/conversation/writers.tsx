@@ -57,6 +57,7 @@ export function rowWriter(row: ConversationRow, bots: SessionBots): SessionWrite
     case "turn_end":
       return null;
     case "run":
+    case "trail":
     case "part":
     case "views":
     case "question":

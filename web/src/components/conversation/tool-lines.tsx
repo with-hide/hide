@@ -52,7 +52,10 @@ export function ThoughtWords({ thoughtMs }: { thoughtMs: number | null }) {
  * commands, failures, reads, searches, web, changes, other tools, and the earlier lines a cap left out; `tail` follows
  * the last one.
  */
-function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; thoughtMs: number | null; cut: number; tail?: ReactNode }) {
+/** What a finished turn's line counts beside its calls, each said only when there was one (`TrailSummary`). */
+export type TurnMore = { asks: number; letters: number; sessions: number };
+
+function RunWords({ counts, thoughtMs, cut, more = null, tail = null }: { counts: RunCounts; thoughtMs: number | null; cut: number; more?: TurnMore | null; tail?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const parts: ReactNode[] = [];
   if (thoughtMs !== null || counts.thoughts) parts.push(<ThoughtWords key="thoughts" thoughtMs={thoughtMs} />);
@@ -70,6 +73,9 @@ function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; 
     );
   }
   if (counts.other) parts.push(<span key="other">{t("conversation.run.other", { count: counts.other })}</span>);
+  if (more?.asks) parts.push(<span key="asks" data-tool-asks={more.asks}>{t("conversation.run.asks", { count: more.asks })}</span>);
+  if (more?.letters) parts.push(<span key="letters">{t("conversation.run.letters", { count: more.letters })}</span>);
+  if (more?.sessions) parts.push(<span key="sessions">{t("conversation.run.sessions", { count: more.sessions })}</span>);
   if (parts.length === 0) parts.push(<span key="work">{t("conversation.run.work")}</span>);
   if (cut > 0) parts.push(<span key="cut" data-tool-cut={cut}>{t("conversation.run.cut", { count: cut })}</span>);
   // The counts are what the line says, so a narrow column wraps them, between two counts only, and never cuts one.
@@ -93,18 +99,18 @@ function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; 
  * before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare 생각's place; `cut` is how many
  * earlier lines a cap left out of the record, said last (`앞 3개 빠짐`).
  */
-export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number }) {
+export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, more = null, touch = false }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number; /** A finished turn's line's other counts (`TrailLine`). */ more?: TurnMore | null; /** On the phone, its press is a finger's height. */ touch?: boolean }) {
   if (!onToggle) {
     return (
       <p className="flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground" data-conversation-run="still">
-        <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
+        <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} more={more} />
       </p>
     );
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className="max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
-      <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
+    <Button variant="text" size="inline" className={cn("max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-muted-foreground hover:text-foreground", touch && "min-h-(--size-touch-target) items-center")} aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
+      <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} more={more} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
   );
 }

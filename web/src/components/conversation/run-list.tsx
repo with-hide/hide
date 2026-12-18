@@ -16,7 +16,7 @@ import { formatElapsed, useRunningClock } from "../elapsed";
 import { Button } from "../ui/button";
 import { RowButton } from "../ui/row-button";
 import { diffCounts, diffLines } from "./diff";
-import { toolMark, type ToolLine, type ToolRun } from "./rows";
+import { toolMark, type ToolLine, type ToolRun, type TrailSummary } from "./rows";
 import { ChangeCounts, ToolMarkIcon, ToolRunLine } from "./tool-lines";
 
 /** The lines of what came out a row shows before `전체 보기`. */
@@ -201,8 +201,22 @@ function DiffBlock({ line }: { line: ToolLine }) {
 export function RunTrail({ run, open, onToggle, thoughtMs = null, cut = 0, size = "desktop", onCopy, other }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number; size?: RunListSize; onCopy?: (text: string) => void; other?: (line: ThreadLine) => ReactNode }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-xs", size === "phone" ? "text-body" : "text-caption")} data-conversation-trail={open && onToggle ? "open" : "folded"}>
-      <ToolRunLine run={run} open={open} onToggle={onToggle} thoughtMs={thoughtMs} cut={cut} />
+      <ToolRunLine run={run} open={open} onToggle={onToggle} thoughtMs={thoughtMs} cut={cut} touch={size === "phone"} />
       {open && onToggle ? <RunList lines={run.lines} thoughtMs={thoughtMs} size={size} onCopy={onCopy} other={other} /> : null}
+    </div>
+  );
+}
+
+/**
+ * A finished turn's steps folded into one quiet line over its answer (Doop frame dqk_SRhC8M ③, operator 2026-12-18):
+ * how long it thought, its calls counted as a run's line counts them, and the asks, letters and sessions it had, each
+ * only when there was one (`생각 41초 · 명령 9개 실행 · 질문 1번 ›`); pressed, its steps stand under it on their rail as
+ * they did while it worked, all grey, and pressed again they fold. It counts only what the record holds.
+ */
+export function TrailLine({ summary, open, onToggle, size = "desktop" }: { summary: TrailSummary; open: boolean; onToggle?: () => void; size?: RunListSize }) {
+  return (
+    <div className={cn("flex min-w-0 flex-col", size === "phone" ? "text-body" : "text-caption")} data-conversation-turn-trail={open ? "open" : "folded"}>
+      <ToolRunLine run={{ key: "trail", lines: [], counts: summary.counts, mark: "other" }} open={open} onToggle={onToggle} thoughtMs={summary.thoughtMs} cut={summary.cut} more={summary} touch={size === "phone"} />
     </div>
   );
 }

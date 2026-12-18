@@ -64,23 +64,28 @@ const letter: Letter = { key: "l1", direction: "received", peer: { name: "releas
 describe("RailItem", () => {
   // Every step between the answers sits one step under them, drawn once here (operator 2026-12-09, "좀만 더 흐리게"),
   // and a hover or the focus inside lifts the whole step to full; the agent's own progress words are not dimmed.
-  it("dims every step once and lifts it on hover or focus, leaving the agent's own progress words at full", async () => {
+  // Frame dqk_SRhC8M (operator 2026-12-18): words are a step's title, dimmed with the steps in the subtle grey, but the
+  // running turn's newest step, at full in the text colour on the working blue dot.
+  it("dims every step once and lifts it on hover or focus, the running turn's newest step's words at full", async () => {
     const host = await render(
       <>
         <RailItem mark="step" link={RAIL_ALONE} data-case="step">a step</RailItem>
         <RailItem mark="letter" link={RAIL_ALONE} apart data-case="letter">a letter</RailItem>
-        <RailProgress link={RAIL_ALONE}>the agent's words</RailProgress>
+        <RailProgress link={RAIL_ALONE} data-case="title">the agent's words</RailProgress>
+        <RailProgress link={RAIL_ALONE} now>the agent's newest words</RailProgress>
       </>,
     );
-    for (const name of ["step", "letter"]) {
+    for (const name of ["step", "letter", "title"]) {
       const classes = host.querySelector<HTMLElement>(`[data-case="${name}"]`)!.className.split(" ");
       expect(classes).toContain("opacity-(--opacity-rail-step)");
       expect(classes).toContain("hover:opacity-100");
       expect(classes).toContain("focus-within:opacity-100");
     }
-    const progress = host.querySelector<HTMLElement>("[data-rail-progress]")!.className.split(" ");
-    expect(progress).toContain("opacity-100");
-    expect(progress).not.toContain("opacity-(--opacity-rail-step)");
+    expect(host.querySelector('[data-case="title"] [data-rail-gutter] + div > div')?.className).toContain("text-subtle-foreground");
+    const now = host.querySelector<HTMLElement>('[data-rail-progress="now"]')!;
+    expect(now.className.split(" ")).toContain("opacity-100");
+    expect(now.querySelector("[data-rail-now]")).not.toBeNull();
+    expect(now.querySelector("[data-rail-gutter] + div > div")?.className).toContain("text-foreground");
   });
 });
 
