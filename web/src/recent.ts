@@ -12,7 +12,8 @@
 // this same order narrowed to the project. Beside it, one recent-use order
 // of the places the operator has been (the terminal panes the keyboard has
 // been in on every device, project and checkout, the missions and
-// automations whose detail was in front, and Desk), which the recent place
+// automations whose detail was in front, each bot's room in Desk and the
+// threads at its right), which the recent place
 // cycle walks (issue 301). The core reports what is in front, not what was
 // before, and the screens are the page's own navigation, so these orders are
 // the shell's convenience: nothing here is authority, and a reload rebuilds
@@ -22,7 +23,9 @@
 // and saves it, so the cycle survives a reload and a restart.
 
 import { deskOn } from "./desk";
-import { botOf } from "./deskBots";
+import { botOf, rowBot } from "./deskBots";
+import { threadRow } from "./deskThreads";
+import { threadTabName } from "./threadTabs";
 import { DEFAULT_BOT, type DeskRoomWindow } from "./deskRoom";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { allProjectsCount } from "./navigation";
@@ -215,7 +218,7 @@ export function placeKey(place: RecentPlace): string {
     case "automation":
       return `automation\u0000${place.automation_id}`;
     case "desk":
-      return `desk\u0000${place.bot}`;
+      return place.thread === undefined ? `desk\u0000${place.bot}` : `desk\u0000${place.bot}\u0000${place.thread}`;
   }
 }
 
@@ -478,8 +481,8 @@ export type CycleTarget =
   | { kind: "mission"; missionId: string }
   /** An automation's detail on the automation screen. */
   | { kind: "automation"; automationId: string }
-  /** A bot's room in Desk. */
-  | { kind: "desk"; bot: string }
+  /** A bot's room in Desk, its conversation's box taking the keyboard, or one of its threads at the room's right, its reply box taking it. */
+  | { kind: "desk"; bot: string; thread: number | null }
   /** A device's Home Overview or a Project's Overview, which the page shows itself once the device is in front. */
   | { kind: "screen"; screen: PageScreen; deviceId: string }
   /** A project with no surface to restore, on its checkout and device. */
@@ -499,8 +502,11 @@ export type CycleDetail =
   | { kind: "mission"; project: string; status: MissionStatus }
   /** The automation kind's word, then how many of its runs were not looked at. */
   | { kind: "automation"; unseen: number }
-  /** Whether a thread of the room's bot holds an unread reply, and the bot, whose face the row wears (PRD Hide Bot 2 D-19). */
-  | { kind: "desk"; unread: boolean; bot: DeskBot | null }
+  /**
+   * Whether the room's bot (a thread row: the thread) holds an unread reply, and the bot, whose face the row wears (PRD
+   * Hide Bot 2 D-19); `thread` says the row is one of its threads, whose second line names the bot.
+   */
+  | { kind: "desk"; unread: boolean; bot: DeskBot | null; thread: boolean }
   /** A tab of a thread's desk: what it shows. */
   | { kind: "view"; surface: SurfaceKind }
   | { kind: "text"; text: string };
@@ -597,9 +603,11 @@ function automationOf(automationId: string) {
  * A place cycle row, for a place the shell holds: an agent pane as the Agent
  * pane row (`paneItem`), a mission by its title with its project and state
  * and the chip of its device, an automation by its name with its runs not
- * looked at, and a bot's room by the bot's name and face. A pane running no
- * agent, a mission, automation or bot the core no longer lists, and Desk
- * switched off are no rows.
+ * looked at, a bot's room by the bot's name and face, and a thread at its
+ * right by its number and title as ⌘K names it, with its bot's face. A pane
+ * running no agent, a mission, automation, bot or thread the core no longer
+ * lists (or a thread the page holds no line of), and Desk switched off are no
+ * rows.
  */
 export function placeItem(rest: SnapshotRest | null, place: RecentPlace): CycleItem | null {
   const key = placeKey(place);
@@ -623,8 +631,13 @@ export function placeItem(rest: SnapshotRest | null, place: RecentPlace): CycleI
       const bot = botOf(state.desk, place.bot);
       // A deleted bot's room is no row; a core before many bots has the default bot's one room.
       if (state.desk?.bots ? bot?.id !== place.bot : place.bot !== DEFAULT_BOT) return null;
+      if (place.thread !== undefined) {
+        const row = threadRow(place.thread, state.deskThreads);
+        if (!row || rowBot(row) !== place.bot) return null;
+        return { key, title: threadTabName(row.number, row.title), detail: { kind: "desk", unread: row.unread, bot, thread: true }, kind: "desk", chip: null, agent: null, target: { kind: "desk", bot: place.bot, thread: row.number } };
+      }
       const unread = (bot ? state.deskThreads?.bots?.find((one) => one.bot === bot.id)?.unread : undefined) ?? state.deskThreads?.unread ?? false;
-      return { key, title: bot?.name ?? "", detail: { kind: "desk", unread, bot }, kind: "desk", chip: null, agent: null, target: { kind: "desk", bot: place.bot } };
+      return { key, title: bot?.name ?? "", detail: { kind: "desk", unread, bot, thread: false }, kind: "desk", chip: null, agent: null, target: { kind: "desk", bot: place.bot, thread: null } };
     }
   }
 }
@@ -639,7 +652,7 @@ export function placeOfItem(item: CycleItem): RecentPlace | null {
     case "automation":
       return { kind: "automation", automation_id: item.target.automationId };
     case "desk":
-      return { kind: "desk", bot: item.target.bot };
+      return item.target.thread === null ? { kind: "desk", bot: item.target.bot } : { kind: "desk", bot: item.target.bot, thread: item.target.thread };
     default:
       return null;
   }

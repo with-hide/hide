@@ -354,7 +354,7 @@ function places(): SnapshotRest {
 const mission = (id: string): RecentPlace => ({ kind: "mission", mission_id: id });
 const automation = (id: string): RecentPlace => ({ kind: "automation", automation_id: id });
 const desk: RecentPlace = { kind: "desk", bot: "hide" };
-const keys = (cycle: ReturnType<typeof placeCycle>) => cycle?.items.map((row) => row.key.replace("\u0000", ":"));
+const keys = (cycle: ReturnType<typeof placeCycle>) => cycle?.items.map((row) => row.key.replaceAll("\u0000", ":"));
 
 describe("recent place cycle: missions, automations and Desk", () => {
   beforeEach(() => {
@@ -424,6 +424,44 @@ describe("recent place cycle: missions, automations and Desk", () => {
     // A deleted bot leaves the order, never read as the default bot's room.
     useShellStore.setState({ desk: section(bot("hide", "Hide")) });
     useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED });
+    expect(keys(placeCycle(rest, { kind: "none" }))).toEqual(["desk:hide", "pane:t1-pane"]);
+  });
+
+  // Operator 2026-12-18: a bot's room was one place, so ⌃⇥ could not go back to the thread the operator had been in.
+  it("gives each thread at a room's right a place of its own, named as ⌘K names it, and brings it back with its box taking the keyboard, the room's row with none", () => {
+    const rest = places(); draw(rest);
+    const bot = (id: string, name: string) => ({ id, name, default: id === "hide", look: id === "hide" ? null : { animal: "frog", color: "teal" }, photo: null });
+    useShellStore.setState({
+      // Hide's room was left with thread 7 at its right, which its tile would bring back.
+      desk: { settings: { enabled: true }, lane: { bot_sides: { hide: { thread: 7 } } }, bots: [bot("hide", "Hide"), bot("b1", "크리에이터")] } as never,
+      deskThreads: { unread: true, bots: [{ bot: "hide", unread: false }, { bot: "b1", unread: true }], rows: [{ number: 7, title: "로그인 오류 원인 찾기", unread: false, bot: "hide" }, { number: 9, title: "릴리스 노트 초안", unread: true, bot: "b1" }], live_rows: [] } as never,
+    });
+    const thread = (bot: string, number: number): RecentPlace => ({ kind: "desk", bot, thread: number });
+    // The thread open at the room's right is where the operator is, whichever box holds the cursor; with none, the room.
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED });
+    expect(placeOrigin(rest, owner)).toEqual(desk);
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 7, box: "centre" } });
+    expect(placeOrigin(rest, owner)).toEqual(thread("hide", 7));
+    useUiStore.setState({ screen: { kind: "workspace" }, deskRoom: DESK_ROOM_CLOSED });
+
+    for (const place of [pane("t1-pane"), desk, thread("b1", 9), thread("hide", 7)]) observePlace(rest, place);
+    const cycle = placeCycle(rest, owner)!;
+    expect(keys(cycle)).toEqual(["pane:t1-pane", "desk:hide:7", "desk:b1:9", "desk:hide"]);
+    expect(cycle.items[1]).toMatchObject({ title: "#7 로그인 오류 원인 찾기", kind: "desk", detail: { kind: "desk", unread: false, thread: true, bot: { id: "hide" } }, target: { kind: "desk", bot: "hide", thread: 7 } });
+    expect(cycle.items[2]).toMatchObject({ title: "#9 릴리스 노트 초안", detail: { kind: "desk", unread: true, thread: true, bot: { id: "b1" } } });
+    expect(cycle.items[3]).toMatchObject({ title: "Hide", detail: { kind: "desk", thread: false }, target: { kind: "desk", bot: "hide", thread: null } });
+
+    // A thread's row opens it at its room's right, its box taking the keyboard; the room's row, its conversation alone.
+    const actions = createActions(() => true);
+    expect(commitCycle({ ...cycle, index: 2 }, actions)).toBe(true);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: 9, box: "side", keyboard: "side" });
+    expect(placeOrigin(rest, owner)).toEqual(thread("b1", 9));
+    expect(commitCycle({ ...cycle, index: 3 }, actions)).toBe(true);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: null, box: "centre", keyboard: "centre" });
+    expect(placeOrigin(rest, owner)).toEqual(desk);
+
+    // A thread the page holds no line of, or one whose line names another bot, is no row.
+    useShellStore.setState({ deskThreads: { unread: false, bots: [], rows: [{ number: 7, title: "로그인 오류 원인 찾기", unread: false, bot: "b1" }], live_rows: [] } as never });
     expect(keys(placeCycle(rest, { kind: "none" }))).toEqual(["desk:hide", "pane:t1-pane"]);
   });
 
