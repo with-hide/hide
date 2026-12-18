@@ -1,0 +1,72 @@
+// A bot room's right panel (mission-168, Doop `RoomPanelTabs`, frames 1, 17, 8, 20): named tabs at its head, 개요 · 스레드
+// n · 파일 · 자동화, then `⤢`, which widens it over the conversation, and `▯`, which folds it away (`✕` in a room too narrow
+// for both, where it stands over the conversation); under them the tab in front. Which tab is in front and what each
+// holds is the room's (`deskRoom.ts`, `tabFor`); this draws them.
+
+import { FolderIcon, ListIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, RepeatIcon, XIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { PANEL_TABS, type PanelTab } from "../../deskRoom";
+import { useInterfaceTranslation } from "../../i18n/client";
+import type { MessageKey } from "../../i18n/catalogs";
+import { Button } from "../ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { Hint } from "../ui/tooltip";
+
+const TAB_WORDS: Readonly<Record<PanelTab, MessageKey>> = {
+  overview: "desk.roomPanel.tab.overview",
+  threads: "desk.roomPanel.tab.threads",
+  files: "desk.roomPanel.tab.files",
+  automations: "desk.roomPanel.tab.automations",
+};
+
+/** Each tab's mark; 개요 has none (Doop `RoomPanelTabs`). */
+const TAB_MARKS: Readonly<Record<PanelTab, ReactNode>> = {
+  overview: null,
+  threads: <ListIcon aria-hidden="true" />,
+  files: <FolderIcon aria-hidden="true" />,
+  automations: <RepeatIcon aria-hidden="true" />,
+};
+
+/**
+ * The panel: its head of tabs and tools over the tab in front (`children`). `threads` is how many threads 스레드 lists, said
+ * after its name, none before a core counts them. `narrow`: the panel stands over the conversation, so `✕` puts it away
+ * and there is nothing to widen over.
+ */
+export function RoomPanel({ tab, threads, wide, narrow, onTab, onWide, onFold, children }: {
+  tab: PanelTab;
+  threads: number | null;
+  wide: boolean;
+  narrow: boolean;
+  onTab: (tab: PanelTab) => void;
+  onWide: () => void;
+  onFold: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useInterfaceTranslation();
+  const widen = t(wide ? "desk.roomPanel.narrow" : "desk.roomPanel.widen");
+  const fold = t(narrow ? "desk.roomPanel.close" : "desk.roomPanel.fold");
+  return (
+    <Tabs value={tab} onValueChange={(value) => onTab(value as PanelTab)} className="flex min-h-0 min-w-0 flex-1 flex-col gap-none" data-room-panel={tab}>
+      <div className="flex shrink-0 items-center gap-xs border-b border-border py-sm pr-sm pl-md" data-room-panel-head="true">
+        <TabsList variant="chip" aria-label={t("desk.room.side")} className="min-w-0 flex-1 overflow-hidden">
+          {PANEL_TABS.map((one) => (
+            <TabsTrigger key={one} value={one} data-room-panel-tab={one}>
+              {TAB_MARKS[one]}
+              {t(TAB_WORDS[one])}
+              {one === "threads" && threads !== null ? <span className="tabular-nums text-muted-foreground" data-room-panel-count={threads}>{threads}</span> : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {narrow ? null : (
+          <Hint label={widen}>
+            <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={widen} aria-pressed={wide} data-room-panel-wide={wide ? "on" : "off"} onClick={onWide}>{wide ? <Minimize2Icon /> : <Maximize2Icon />}</Button>
+          </Hint>
+        )}
+        <Hint label={fold}>
+          <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={fold} data-room-panel-fold={narrow ? "close" : "fold"} onClick={onFold}>{narrow ? <XIcon /> : <PanelRightIcon />}</Button>
+        </Hint>
+      </div>
+      <TabsContent value={tab} className="flex min-h-0 min-w-0 flex-col">{children}</TabsContent>
+    </Tabs>
+  );
+}

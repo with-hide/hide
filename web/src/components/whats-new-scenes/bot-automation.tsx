@@ -7,7 +7,7 @@
 // under it says the bot thinks, then its one-line answer, and the
 // automation's row in 개요 names that thread as its last. It is drawn from the
 // room's own parts and words (`BotFace`, `SceneTalk`, `GlancePanel`,
-// `GlanceAutomations`), and the bot, the automation and the words are
+// `NextAutomationPart`), and the bot, the automation and the words are
 // examples, never the operator's.
 
 import { useMemo } from "react";
@@ -15,8 +15,8 @@ import type { DeskItem } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import type { Automation, AutomationRecord, DeskBot, DeskThreadRow } from "../../snapshot";
 import { BotFace } from "../bot-mark";
-import { GlanceAutomations } from "../desk/glance-automations";
-import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
+import { NextAutomationPart, type AutomationPresses } from "../desk/glance-automations";
+import { GlancePanel } from "../desk/glance-panel";
 import { sceneAnswer, sceneSaid, SceneTalk, sceneThread } from "./bot-talk";
 import { SCENE_CSS, type SceneProps } from "./scene";
 
@@ -64,7 +64,6 @@ export function BotAutomationScene({ at }: SceneProps) {
   const told = useMemo(() => story(t), [t]);
   const talk = useMemo(() => talkAt(at, told), [at, told]);
   const automations = useMemo(() => [automationAt(at, told)], [at, told]);
-  const glance = useMemo(() => botGlance({ files: [] }, [], BOT_ID), []);
   return (
     <div className="relative flex aspect-[2/1] overflow-hidden bg-background text-foreground" data-whats-new-scene="bot-automation" data-scene-beat={at >= DONE ? "done" : at >= ANSWERED ? "answered" : at >= POSTED ? "posted" : "waiting"} aria-hidden>
       <style>{SCENE_CSS}{ROOM_CSS}</style>
@@ -78,13 +77,14 @@ export function BotAutomationScene({ at }: SceneProps) {
         </div>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance-automations={automations.length}>
-        <GlancePanel glance={glance} week={null} projects={sceneProjects()} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} newForm={null} onAction={noop} />} onFile={noop} onFold={noop} />
+        <GlancePanel week={null} automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} onNew={noop} />} />
       </div>
     </div>
   );
 }
 
 const noop = () => undefined;
+const NO_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
 /** The automation's words and its thread's line rise in at the foot. */
 const ROOM_CSS = `[data-whats-new-scene="bot-automation"] [data-scroll-anchor="3"] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }`;
 

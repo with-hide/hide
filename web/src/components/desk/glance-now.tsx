@@ -9,7 +9,7 @@ import { BadgeMarks } from "../status-badge";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import { ReadState } from "./all-threads";
-import { GlanceGroup, MoreLine } from "./glance-panel";
+import { CountedName, GlanceGroup, MoreLine } from "./glance-panel";
 import { ThreadRow, type ThreadRowPresses } from "./thread-row";
 
 /** A group's number as it is drawn: `12+` while there can be more of them. */
@@ -53,10 +53,12 @@ export function NowButton({ parts, size = "desktop", onOpen }: { parts: readonly
 }
 
 /**
- * What goes on now, at 개요's top (contract B19, drawing 01): the bot's threads in 내 차례, then 읽을 것, then 작업 중, as the
- * core put them in groups and counted them, newest first; a group with none is not drawn. 읽을 것 can hold more than the window was sent rows of (`rest`): `› n개 더` lists them.
+ * What goes on now, at 개요's top (contract B19, mission-168 frame 17): the bot's threads in 내 차례, then 읽을 것, then 작업 중,
+ * as the core put them in groups and counted them, newest first, one list under `지금 n`, each row's mark saying its group;
+ * nothing is drawn while none goes on. 읽을 것 can hold more than the window was sent rows of (`rest`): `› n개 더`, after its
+ * rows, lists them.
  */
-export function NowGroups({ sections, rest = null, conversation, jobs, presses }: {
+export function NowList({ sections, rest = null, conversation, jobs, presses }: {
   sections: readonly NowSection[];
   /** The reading of 읽을 것 past the window's rows; none in a picture of the room. */
   rest?: { pages: ThreadPages; /** Every one of them was read. */ whole: boolean; onMore: () => void } | null;
@@ -67,16 +69,20 @@ export function NowGroups({ sections, rest = null, conversation, jobs, presses }
   presses: ThreadRowPresses;
 }) {
   const { t } = useInterfaceTranslation();
+  if (sections.length === 0) return null;
+  const count = sections.reduce((sum, section) => sum + section.count, 0);
+  const more = sections.some((section) => section.atLeast);
+  const words = `${count}${more ? "+" : ""}`;
   return (
-    <>
+    <GlanceGroup name={<CountedName phrase={(options) => t("desk.glance.now", options)} count={count} />} label={sections.map((section) => groupWords(section, t)).join(", ")} data-desk-now-count={words}>
       {sections.map((section) => (
-        <GlanceGroup key={section.group} name={agentGroupTitle(section.group, t)} count={countWords(section)} label={groupWords(section, t)} data-desk-now-group={section.group}>
+        <div key={section.group} className="contents" data-desk-now-group={section.group}>
           {section.lines.map((line) => <ThreadRow key={line.thread} thread={line.thread} row={line.row} ask={line.ask} jobs={jobs} numbered={line.thread !== conversation} presses={presses} />)}
           {section.group === "done" && rest && !rest.whole && (section.atLeast || section.count > section.lines.length) ? (
             rest.pages.state === "ready" ? <MoreLine label={section.atLeast ? t("desk.list.postMore") : t("desk.glance.more", { count: section.count - section.lines.length })} open={false} onToggle={rest.onMore} data="reads" /> : <ReadState pages={rest.pages} empty={null} />
           ) : null}
-        </GlanceGroup>
+        </div>
       ))}
-    </>
+    </GlanceGroup>
   );
 }

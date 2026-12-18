@@ -82,7 +82,7 @@ function LineFace({ total, rest, heights, chevron = false }: { total: string; re
  * runs and failed), by model, by project (`프로젝트 없음` among them) and the three costliest threads, each opening its
  * thread. Only this machine's calls count, as a project's cost.
  */
-export function BotWeekDetail({ week, failed, counts, projectName, conversation = null, onThread, onBack, onFold = null }: {
+export function BotWeekDetail({ week, failed, counts, projectName, conversation = null, onThread, onBack }: {
   week: BotWeek;
   /** The latest reading failed: the last amounts stand, said so. */
   failed: boolean;
@@ -93,14 +93,13 @@ export function BotWeekDetail({ week, failed, counts, projectName, conversation 
   conversation?: number | null;
   onThread: (thread: number) => void;
   onBack: () => void;
-  onFold?: (() => void) | null;
 }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const notes = [t("projectTool.cost.apiEquivalent"), t("projectTool.week.tokens", { tokens: tokenWords(language, week.tokens) }), week.partial ? t("projectTool.cost.partial") : null, week.limited ? t("projectTool.cost.limited") : null, week.stale ? t("usage.history.stalePrice") : null, week.waiting ? t("usage.history.waitingPrice") : null, failed ? t("projectTool.cost.failedKept") : null].filter(Boolean);
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t("projectTool.week")} data-bot-week-detail={week.bot}>
-      <GlanceCrumb title={t("projectTool.week")} onBack={onBack} onFold={onFold} />
+      <GlanceCrumb title={t("projectTool.week")} onBack={onBack} />
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto p-md text-caption">
         <section className="flex flex-col gap-xxs">
           <p className="text-headline font-semibold tabular-nums text-foreground" data-bot-week-total={week.micro_usd}>{weekTotal(week, language)}</p>

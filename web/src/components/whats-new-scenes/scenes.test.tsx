@@ -132,26 +132,26 @@ describe("the connect scene", () => {
 });
 
 describe("the Hide Bot scene", () => {
-  it("switches the box to Codex, types and sends the operator's words, opens a thread for them, then 개요's report, the clock reaching 08:30 with the automation's row ringing and its thread, and the ask with the tile's turn dot", async () => {
+  it("switches the box to Codex, types and sends the operator's words, opens a thread for them, the clock reaching 08:30 with the automation's card ringing and its thread, and the ask with the tile's turn dot", async () => {
     const beats = [];
     for (const at of [0, 800, 1_800, 3_000, 4_600, 5_400, 6_300, 7_000, 8_800, SCENES["hide-bots"].stillAt]) {
       const scene = await draw("hide-bots", at);
       const stateOf = (number: number) => scene.querySelector<HTMLElement>(`[data-desk-line="${number}"]`)?.dataset.deskLineState ?? null;
       const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="invest"]')?.dataset.sidebarBotDot ?? null;
       const clock = scene.querySelector<HTMLElement>("[data-scene-clock]")!.dataset.sceneClock;
-      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, dot, clock, scene.dataset.sceneRing]);
+      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), dot, clock, scene.dataset.sceneRing]);
     }
     expect(beats).toEqual([
-      ["agent", "empty", null, null, "0", null, "08:20", "off"],
-      ["agent", "empty", null, null, "0", null, "08:20", "off"],
-      ["typing", "typing", null, null, "0", null, "08:20", "off"],
-      ["posted", "empty", null, null, "0", "working", "08:21", "off"],
-      ["started", "empty", "thinking", null, "0", "working", "08:25", "off"],
-      ["gathered", "empty", "thinking", null, "1", "working", "08:27", "off"],
-      ["due", "empty", "thinking", null, "1", "working", "08:30", "on"],
-      ["automated", "empty", "thinking", "thinking", "1", "working", "08:30", "on"],
-      ["briefed", "empty", "thinking", "done", "1", "working", "08:30", "off"],
-      ["asks", "empty", "asking", "done", "1", "turn", "08:30", "off"],
+      ["agent", "empty", null, null, null, "08:20", "off"],
+      ["agent", "empty", null, null, null, "08:20", "off"],
+      ["typing", "typing", null, null, null, "08:20", "off"],
+      ["posted", "empty", null, null, "working", "08:21", "off"],
+      ["started", "empty", "thinking", null, "working", "08:25", "off"],
+      ["gathered", "empty", "thinking", null, "working", "08:27", "off"],
+      ["due", "empty", "thinking", null, "working", "08:30", "on"],
+      ["automated", "empty", "thinking", "thinking", "working", "08:30", "on"],
+      ["briefed", "empty", "thinking", "done", "working", "08:30", "off"],
+      ["asks", "empty", "asking", "done", "turn", "08:30", "off"],
     ]);
   });
 

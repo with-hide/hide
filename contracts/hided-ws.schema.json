@@ -1896,14 +1896,15 @@
       }
     },
     "deskOutsidePlace": {
-      "description": "One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread.",
+      "description": "One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread. `last_words` is its newest thread's title.",
       "type": "object", "additionalProperties": false, "required": ["place", "threads", "last_at_unix_ms"],
       "properties": {
         "place": { "$ref": "#/$defs/deskThreadPlace" },
         "id": { "type": "string" },
         "name": { "type": "string" },
         "threads": { "type": "integer", "minimum": 1 },
-        "last_at_unix_ms": { "type": "integer", "minimum": 0 }
+        "last_at_unix_ms": { "type": "integer", "minimum": 0 },
+        "last_words": { "type": "string", "description": "The title of the newest thread that came from this place, which 개요's row shows under its name (mission-168, frame 17); absent from a core before it." }
       }
     },
     "deskBotSettings": {

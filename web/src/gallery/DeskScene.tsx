@@ -19,15 +19,15 @@ import { DeskBotAskCard, type DeskBotAsk } from "../components/desk/bot-ask-card
 import { PaneThreadChipView } from "../PaneThreadChip";
 import { HideBotFace } from "../components/bot-mark";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
-import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
+import { DeskChatColumn, DeskChatHead, DeskRoom, DeskRoomHead } from "../components/desk/desk-room";
+import { RoomPanel } from "../components/desk/room-panel";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
-import { botGlance, GlanceBack, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
-import { GlanceAutomations } from "../components/desk/glance-automations";
+import { GlanceBack, GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
+import { NextAutomationPart, type AutomationPresses } from "../components/desk/glance-automations";
 import { AskBox, AskCard, AskHead } from "../ask/AskApp";
 import { TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
 import { useVoiceStore } from "../voice/dictation";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
-import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
 import { SessionPrMark, SessionViews } from "../components/desk/output-shelf";
@@ -70,7 +70,7 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { Automation, DeskCommand, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { agentAdapter } from "../agentAdapters";
 import type { ModelCatalog } from "../agentPicker";
 import { sessionBarSlots, switchCommand } from "../sessionInput";
@@ -87,8 +87,8 @@ export const DESK_SCENES = [
   { state: "s2b", label: "2-1 현황 묻기 (B7, D-24)" },
   { state: "s3", label: "3 카드 상태 모음 (B16-B24, B36-B39)" },
   { state: "s4", label: "4 Desk 옆에 연 세션 (B2, B6, B8, B9)" },
-  { state: "glance", label: "개요: 방 머리줄의 ⚙(봇 설정), 최근 7일 한 줄, 프로젝트, 자동화, 외부 연결, 미션, 파일, 끝난 것과 나머지는 접힘" },
-  { state: "glance-empty", label: "개요: 모을 것이 없는 봇도 시작 폴더 정하기, 자동화·외부 연결의 ＋와 한 줄, 흐린 최근 7일을 둠 (미션·파일은 없으면 숨김)" },
+  { state: "glance", label: "개요 탭: 방 머리줄의 ⚙(봇 설정), 다음 자동화 카드, 최근 7일 한 줄" },
+  { state: "glance-empty", label: "개요 탭: 자동화가 없는 봇은 다음 자동화 자리에 한 줄과 ＋ 새 자동화, 흐린 최근 7일" },
   { state: "glance-crumb", label: "개요: 세션 위 길 표시 ‹ 개요 ›" },
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
@@ -463,10 +463,13 @@ const S7_DESK = [
 
 const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: { kind: "mission", mission: "mission-1" } })];
 
-/** Desk's room as a scene sets it. */
-function Room({ chat, session = null, glance = false, panel = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode }) {
-  return <DeskRoom chat={chat} side={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
+/** Desk's room as a scene sets it: its head across it, and what stands at the right in its panel, 개요 (`glance`) or 스레드. */
+function Room({ chat, session = null, glance = false, panel = null, bot = false }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode; /** The head carries the bot's `⚙`. */ bot?: boolean }) {
+  const side = session === null ? null : <RoomPanel tab={glance ? "overview" : "threads"} threads={12} wide={false} narrow={false} onTab={noop} onWide={noop} onFold={noop}>{session}</RoomPanel>;
+  return <DeskRoom head={<DeskRoomHead><ChatHead bot={bot} /></DeskRoomHead>} chat={chat} side={side} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
+
+const NO_AUTOMATION_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
 
 /**
  * The bot's automations as 개요 draws them (operator 2026-12-06, Doop `tpdLtpGW1w`): one that repeats, a once automation
@@ -607,29 +610,12 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   );
 }
 
-function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; empty?: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const cards = Object.values(jobs).map((card, at) => ({ ...card, thread: 6 + at }));
-  const files: DeskGlanceFile[] = [
-    { ...OUTPUTS.compareLight, pane_id: jobs.gallery!.pane_id },
-    { ...OUTPUTS.compareDark, pane_id: jobs.gallery!.pane_id },
-    { ...OUTPUTS.notes, id: "desk-plan", label: "plan.md", seen: false, pane_id: null },
-    { ...OUTPUTS.galleryPage, pane_id: jobs.gallery!.pane_id },
-    { ...OUTPUTS.notes, pane_id: jobs.release!.pane_id },
-    ...[1, 2, 3, 4].map((at) => ({ ...OUTPUTS.light1, id: `light-${at}`, label: `light-${at}.png`, pane_id: jobs.gallery!.pane_id })),
-  ].map((file, at) => ({ ...file, opened_at_unix_ms: Date.now() - (3 + at * 9) * 60_000 }));
-  const glance = { files: empty ? [] : files } satisfies Pick<DeskGlance, "files">;
-  const gathered = botGlance(glance, empty ? [] : cards, "hide");
+/** 개요 as a scene sets it: the next automation's card, or none to run, and the week's row. */
+function SceneGlance({ empty = false }: { empty?: boolean }) {
   return (
     <GlancePanel
-      glance={gathered}
       week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
-      projects={sceneProjects()}
-      start={empty ? <StartFolder projects={[{ id: "w-hide", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }]} error={null} onPick={noop} onAdd={noop} /> : null}
-      automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
-      lines={<><GlanceLine label={t("desk.threads.title")} count={12} onOpen={noop} /><GlanceLine label={t("ask.overview.titleNone")} count={empty ? null : 2} onOpen={noop} /></>}
-      onFile={noop}
-      onFold={noop}
+      automation={<NextAutomationPart automations={empty ? [] : sceneAutomations()} desk={null} presses={NO_AUTOMATION_PRESSES} onAll={noop} onNew={noop} />}
     />
   );
 }
@@ -658,8 +644,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
   }, [mission, layout, state, theme, params]);
 
   const pick = (...ids: string[]) => ids.map((id) => jobs[id]!);
-  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; live?: DeskLiveAnswer | null; working?: WorkingPhase; place?: number; queued?: DeskQueuedMessage[]; bot?: boolean } = {}) => (
-    <DeskChatColumn head={<ChatHead bot={options.bot} />} composer={composer}>
+  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; live?: DeskLiveAnswer | null; working?: WorkingPhase; place?: number; queued?: DeskQueuedMessage[] } = {}) => (
+    <DeskChatColumn composer={composer}>
       <DeskChat items={items} jobs={options.jobs ?? jobs} agents={AGENTS} live={options.live ?? null} working={options.working ? { phase: options.working, since: now - 3_000, place: options.place } : null} queued={options.queued ?? []} {...CHAT_ACTIONS} />
     </DeskChatColumn>
   );
@@ -670,7 +656,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       // A new conversation while threads from before still run: the sidebar shows them, and the empty Desk counts nothing.
       const running = pick("mention", "gallery", "release");
       sidebar = <SceneSidebar jobs={running} selected={null} />;
-      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />}><DeskEmpty bot={null} project={params.get("examples") !== "start"} onExample={noop} /></DeskChatColumn>} />;
+      body = <Room chat={<DeskChatColumn composer={<ChatComposer selection={CLAUDE} />}><DeskEmpty bot={null} project={params.get("examples") !== "start"} onExample={noop} /></DeskChatColumn>} />;
       break;
     }
     case "s2":
@@ -712,10 +698,10 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       break;
     }
     case "glance":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />, { bot: true })} glance session={<SceneGlance jobs={jobs} />} />;
+      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} bot glance session={<SceneGlance />} />;
       break;
     case "glance-empty":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />, { bot: true })} glance session={<SceneGlance jobs={jobs} empty />} />;
+      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} bot glance session={<SceneGlance empty />} />;
       break;
     case "glance-crumb": {
       const thread = galleryThread();
@@ -928,7 +914,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       break;
     case "drop": {
       const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000 }];
-      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;
+      body = <Room chat={<DeskChatColumn composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;
       break;
     }
     case "drop-session": {

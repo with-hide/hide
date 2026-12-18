@@ -11,10 +11,10 @@
 // The operator says 이번 주 관심 종목 뉴스 정리해 줘 in the box and
 // sends it; the bot answers in the conversation and, as the work is long,
 // opens a thread for it, one line under its answer that says what it does
-// now, and 개요 gathers the report file it
-// writes. 개요 lists the room's automation, 아침 시장 브리핑, due today at 08:30
-// (`GlanceAutomations`, as the room draws it). A clock over the room turns,
-// its minute hand and digits counting up to 08:30; then the automation's row
+// now, while the session writes its report. 개요's 다음 자동화 is the room's
+// automation, 아침 시장 브리핑, due today at 08:30 (`NextAutomationPart`, as the
+// room draws it). A clock over the room turns,
+// its minute hand and digits counting up to 08:30; then the automation's card
 // in 개요 rings for a moment and shows its run mark, and 어제 시장 요약해 줘
 // comes into the conversation at the bottom under the automation's
 // name and the bot's face: at its time it talks to the bot by itself. Its
@@ -35,15 +35,15 @@ import { deskAgentLines, type DeskItem, type DeskJob, type ThreadTurnLine } from
 import type { BotWeek } from "../../generated/hided-ws";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
-import type { Automation, AutomationRecord, DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskThreadAsk, DeskThreadProject, DeskThreadRow } from "../../snapshot";
+import type { Automation, AutomationRecord, DeskAgent, DeskBot, DeskThreadAsk, DeskThreadProject, DeskThreadRow } from "../../snapshot";
 import { AgentItemLabel, agentItemName } from "../agent-picker";
 import { BotWeekLine } from "../desk/bot-week";
 import { DeskAgentBar, DeskComposer } from "../desk/desk-composer";
 import { DESK_MENU_DROPDOWN } from "../desk/desk-menu";
 import { DeskChatHead } from "../desk/desk-room";
 import { nowParts } from "../../deskNow";
-import { GlanceAutomations } from "../desk/glance-automations";
-import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
+import { NextAutomationPart, type AutomationPresses } from "../desk/glance-automations";
+import { GlancePanel } from "../desk/glance-panel";
 import { SidebarBots } from "../sidebar-bots";
 import { menuCheckRow, menuCheckSlot, menuContent, menuItem } from "../ui/menu-styles";
 import { sceneAnswer, SceneTalk, sceneThread, sceneSaid } from "./bot-talk";
@@ -65,7 +65,7 @@ const TYPED = 2_200;
 const SENT = 2_400;
 /** About two seconds on, the bot answers and opens a thread for the work. */
 const STARTED = 4_200;
-/** 개요 gathers the report the session writes. */
+/** The session writes its report. */
 const GATHERED = 5_000;
 /** The clock reaches 08:30: the automation's row in 개요 rings and runs. */
 const DUE = 6_200;
@@ -77,7 +77,7 @@ const AUTOMATED = 6_500;
 const BRIEFED = 8_200;
 /** The first thread says the report is done and asks the operator to look; the tile's dot is the operator's turn. */
 const ASKS = 9_400;
-/** The moment a still picture shows: both threads, the operator's asking, 개요 with the report and the automation done, the tile's turn dot. */
+/** The moment a still picture shows: both threads, the operator's asking, 개요 with the automation done, the tile's turn dot. */
 export const HIDE_BOTS_STILL_MS = 11_000;
 
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
@@ -130,14 +130,12 @@ type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
 /** The scene's bots, posts and work, in the reader's language: examples, never the operator's. */
 function story(t: Translate) {
   const invest = bot(INVEST_ID, t("whatsNewScene.hideBots.invest"), { look: { animal: "fox", color: "mustard" }, look_picked: true });
-  // The session the post started, which 개요's report row names as where it came from.
+  // The session the post started.
   const session: DeskJob = {
     id: "pane:s1", agent_id: null, pane_id: "s1", title: t("whatsNewScene.hideBots.session"), agent_kind: "codex", project: { workspace_id: NOTES.id, label: NOTES.label }, location: { kind: "checkout", label: "main" },
     state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
     reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW, read: true, mission: null, workers: [], bot: INVEST_ID, thread: 9,
   };
-  const name = t("whatsNewScene.hideBots.report");
-  const report: DeskGlanceFile = { id: "report", kind: "doc", label: name, thumb: null, seen: false, pr_state: null, device_id: null, checkout: null, path: name, url: null, pane_id: session.pane_id, thread: 9, bot: INVEST_ID, opened_at_unix_ms: null };
   // 08:30 on the reader's own day, so 개요's row reads 오늘 08:30, then 내일 08:30, on the reader's clock.
   const due = new Date();
   due.setHours(8, 30, 0, 0);
@@ -146,7 +144,7 @@ function story(t: Translate) {
     shift: Date.now() - (BRIEFING_AT + MINUTE),
     hide: bot("hide", "Hide", { default: true }),
     marketing: bot("marketing", t("whatsNewScene.hideBots.marketing"), { look: { animal: "otter", color: "coral" }, look_picked: true }),
-    invest, session, report,
+    invest, session,
     oldPost: t("whatsNewScene.hideBots.oldPost"), oldReply: t("whatsNewScene.hideBots.oldReply"),
     autoName: t("whatsNewScene.hideBots.autoName"), autoPost: t("whatsNewScene.hideBots.autoPost"), autoReply: t("whatsNewScene.hideBots.autoReply"),
     post: t("whatsNewScene.hideBots.post"), started: t("whatsNewScene.hideBots.started"), reading: t("whatsNewScene.hideBots.reading"), ask: t("whatsNewScene.hideBots.ask"),
@@ -228,9 +226,6 @@ export function HideBotsScene({ at }: SceneProps) {
   const working = at >= SENT && !asks;
   const active = (working ? 1 : 0) + (at >= AUTOMATED && at < BRIEFED ? 1 : 0);
   const tiles = [told.hide, told.invest, told.marketing].map((one) => ({ bot: one, unread: false, turn: asks && one.id === INVEST_ID, working: working && one.id === INVEST_ID }));
-  const glance = useMemo(() => botGlance({ files: at >= GATHERED ? [told.report] : [] }, [told.session], INVEST_ID), [at, told]);
-  const threads = at >= AUTOMATED ? 3 : at >= STARTED ? 2 : 1;
-  const parts: DeskBotPart[] = [{ project: NOTES, start: false, threads, recent: [] }];
   const talk = useMemo(() => talkAt(at, told), [at, told]);
   const words = typed(told.post, at);
   const automations = useMemo(() => [automationAt(at, told)], [at, told]);
@@ -257,14 +252,10 @@ export function HideBotsScene({ at }: SceneProps) {
           </DeskComposer>
         </div>
       </div>
-      <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance={glance.files.length}>
+      <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar">
         <GlancePanel
-          glance={glance}
           week={<BotWeekLine read={{ state: "ready", week: WEEK, failed: false }} onOpen={noop} />}
-          projects={sceneProjects(parts)}
-          automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
-          onFile={noop}
-          onFold={noop}
+          automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} onNew={noop} />}
         />
       </div>
       {menuOpen ? <AgentMenu at={at} place={menu} /> : null}
@@ -296,6 +287,7 @@ function AgentMenu({ at, place }: { at: number; place: { right: number; bottom: 
 }
 
 const noop = () => undefined;
+const NO_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
 
 /** The operator's words as typed by `at`, a whole letter at a time; empty before typing and once sent. */
 function typed(words: string, at: number): string {

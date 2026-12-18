@@ -8,7 +8,7 @@
 import { deskTabCount, deskViewOf } from "./deskDesk";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { deskShown, glanceFolded, rightSide } from "./deskRoom";
+import { deskShown, panelFolded, rightSide } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -22,8 +22,10 @@ export function shownTalk(): ShownTalk {
   const { screen, remoteScreen, overviewOpen, deskRoom, deskNarrow } = useUiStore.getState();
   if (remoteScreen !== null || screen?.kind !== "desk") return NONE;
   const shell = useShellStore.getState();
-  const side = rightSide(deskRoom, glanceFolded(deskRoom, false, deskNarrow));
-  const covered = overviewOpen || (deskNarrow && side !== null) || deskShown(deskRoom, deskTabCount(deskViewOf(shell.rest, deskThreadNow())));
+  const kept = shell.desk?.lane.bot_sides?.[deskRoom.bot]?.glance_folded ?? false;
+  const side = rightSide(deskRoom, panelFolded(deskRoom, kept, deskNarrow));
+  // A thread's left stands over the conversation; 파일, the conversation's own desk, stands beside it in the panel.
+  const covered = overviewOpen || (deskNarrow && side !== null) || (deskRoom.thread !== null && deskShown(deskRoom, deskTabCount(deskViewOf(shell.rest, deskThreadNow()))));
   return { thread: side === "thread" ? deskRoom.thread : null, conversation: covered ? null : (conversationRow(shell.deskThreads, deskRoom.bot)?.number ?? null) };
 }
 
@@ -39,7 +41,7 @@ export function installShownTalk(send: (shown: ShownTalk) => void): () => void {
     sent = shown;
     send(shown);
   };
-  const unsubscribeShell = useShellStore.subscribe((state, previous) => { if (state.connection !== previous.connection || state.deskThreads !== previous.deskThreads || state.rest !== previous.rest) report(); });
+  const unsubscribeShell = useShellStore.subscribe((state, previous) => { if (state.connection !== previous.connection || state.deskThreads !== previous.deskThreads || state.rest !== previous.rest || state.desk !== previous.desk) report(); });
   const unsubscribeUi = useUiStore.subscribe((state, previous) => { if (state.screen?.kind !== previous.screen?.kind || state.deskRoom !== previous.deskRoom || state.deskNarrow !== previous.deskNarrow || state.overviewOpen !== previous.overviewOpen || state.remoteScreen !== previous.remoteScreen) report(); });
   report();
   return () => {
