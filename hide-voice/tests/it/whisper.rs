@@ -3,18 +3,18 @@
 //! Ignored by default: it downloads a pinned model once, and a test that
 //! needs the network must never fail CI at random (docs/testing/flaky.md).
 //! The verify checker runs it on the Mac mini, with the model cached in the
-//! folder `HIDE_VOICE_TEST_MODELS` names:
+//! folder `HIDE_TEST_VOICE_MODELS` names:
 //!
 //! ```sh
-//! HIDE_VOICE_TEST_MODELS=~/.cache/hide-voice-test \
+//! HIDE_TEST_VOICE_MODELS=~/.cache/hide-voice-test \
 //!   bash scripts/verify-cargo.sh test-scoped -p hide-voice --test it -- --ignored --nocapture
 //! ```
 //!
-//! `HIDE_VOICE_TEST_MODEL=dictation` runs it with the model dictation ships
+//! `HIDE_TEST_VOICE_SPEC=dictation` runs it with the model dictation ships
 //! with instead of the small one.
 
 use hide_voice::{
-    Event, ModelSpec, ModelState, ModelStore, RATE, Voice, IDLE_UNLOAD, cpu_supported,
+    Event, IDLE_UNLOAD, ModelSpec, ModelState, ModelStore, RATE, Voice, cpu_supported,
     whisper_loader,
 };
 use std::path::PathBuf;
@@ -36,22 +36,28 @@ const SMALL: ModelSpec = ModelSpec {
 const RECORDING: &[u8] = include_bytes!("../fixtures/korean-english.wav");
 
 fn models() -> PathBuf {
-    std::env::var_os("HIDE_VOICE_TEST_MODELS")
+    std::env::var_os("HIDE_TEST_VOICE_MODELS")
         .map(PathBuf::from)
-        .expect("HIDE_VOICE_TEST_MODELS names the folder the test model is cached in")
+        .expect("HIDE_TEST_VOICE_MODELS names the folder the test model is cached in")
 }
 
 /// The model, downloaded into the cache the first time.
 fn ready(spec: ModelSpec) -> std::sync::Arc<ModelStore> {
-    let store = ModelStore::new(models(), spec, |_| {});
+    let (told, states) = mpsc::channel();
+    let told = std::sync::Mutex::new(told);
+    let store = ModelStore::new(models(), spec, move |state| {
+        let _ = told.lock().unwrap().send(state);
+    });
     if store.download() != ModelState::Ready {
-        let deadline = Instant::now() + Duration::from_secs(30 * 60);
-        while !matches!(store.state(), ModelState::Ready | ModelState::Failed(_)) {
-            assert!(Instant::now() < deadline, "the model took too long");
-            std::thread::sleep(Duration::from_millis(200));
+        loop {
+            match states.recv_timeout(Duration::from_secs(30 * 60)) {
+                Ok(ModelState::Ready) => break,
+                Ok(ModelState::Failed(failure)) => panic!("the download failed: {failure:?}"),
+                Ok(_) => {}
+                Err(_) => panic!("the model took too long"),
+            }
         }
     }
-    assert_eq!(store.state(), ModelState::Ready);
     store
 }
 
@@ -89,8 +95,10 @@ fn dictate(voice: &Voice, language: Option<&'static str>) -> Vec<Event> {
     session.stop();
     let mut seen = Vec::new();
     loop {
-        let event = events.recv_timeout(Duration::from_secs(120)).expect("an event");
-        eprintln!("{:>6} ms {event:?}", started.elapsed().as_millis());
+        let event = events
+            .recv_timeout(Duration::from_secs(120))
+            .expect("an event");
+        println!("{:>6} ms {event:?}", started.elapsed().as_millis());
         let last = matches!(event, Event::Final { .. } | Event::Failed(_));
         seen.push(event);
         if last {
@@ -103,7 +111,7 @@ fn dictate(voice: &Voice, language: Option<&'static str>) -> Vec<Event> {
 #[ignore = "downloads a pinned model once; run on the Mac mini (see the module's notes)"]
 fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
     assert!(cpu_supported());
-    let spec = match std::env::var("HIDE_VOICE_TEST_MODEL").as_deref() {
+    let spec = match std::env::var("HIDE_TEST_VOICE_SPEC").as_deref() {
         Ok("dictation") => hide_voice::DICTATION,
         _ => SMALL,
     };
@@ -114,9 +122,35 @@ fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
         IDLE_UNLOAD,
         true,
     );
-    for language in [None, Some("ko")] {
-        eprintln!("language {language:?}");
+    // The interface language as a hint, and detection per phrase: both
+    // read the same words; the hint saves detection's second pass.
+    for language in [Some("ko"), None] {
+        println!("language {language:?}");
         let events = dictate(&voice, language);
-        eprintln!("{events:#?}");
+        let [
+            Event::Phrase {
+                index: 0,
+                text: first,
+            },
+            Event::UtteranceEnd,
+            Event::Phrase {
+                index: 1,
+                text: second,
+            },
+            Event::Final {
+                text,
+                capped: false,
+            },
+        ] = events.as_slice()
+        else {
+            panic!("two phrases with the end of an utterance between: {events:#?}");
+        };
+        assert_eq!(text, &format!("{first} {second}"));
+        // Korean written as Korean, and each phrase's own words in it.
+        assert!(first.contains("리뷰") && first.contains("오늘"), "{first}");
+        assert!(
+            second.contains("빌드") && second.contains("확인"),
+            "{second}"
+        );
     }
 }

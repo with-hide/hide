@@ -330,7 +330,10 @@ mod tests {
         // Between its syllables the voice falls to the fan, not below it.
         let mut talk = voice(800, 0.3, 0.02);
         talk.extend(tone(800, 0.02));
-        assert_eq!(lengths(&feed_in_chunks(&mut segmenter, &talk)), vec![Some(1_300)]);
+        assert_eq!(
+            lengths(&feed_in_chunks(&mut segmenter, &talk)),
+            vec![Some(1_300)]
+        );
     }
 
     #[test]

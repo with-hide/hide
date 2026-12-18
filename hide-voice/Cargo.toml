@@ -13,6 +13,9 @@ publish = false
 hide-kit = { path = "../hide-kit" }
 # The account-private folder the model is kept in.
 hide-platform = { path = "../hide-platform" }
+# `atexit`, so the process's exit ends the engine before whisper.cpp's own
+# teardown (`engine::stop_at_exit`).
+libc = "=0.2.190"
 sha2 = "=0.10.9"
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 # CPU on Windows and Linux; Metal on macOS, below.

@@ -4,15 +4,20 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::Receiver;
-use std::time::Instant;
 
 /// A stand-in engine: each phrase reads as `phrase <n> <ms>`, its length in
-/// milliseconds; it waits on `gate` while one is set, until released or
-/// aborted.
+/// milliseconds; it waits at `gate` while one is set, saying so, until
+/// released or aborted.
 struct Fake {
     count: usize,
-    gate: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
+    gate: Arc<Mutex<Option<Gate>>>,
     alive: Arc<AtomicUsize>,
+    dropped: mpsc::Sender<()>,
+}
+
+struct Gate {
+    entered: mpsc::Sender<()>,
+    release: mpsc::Receiver<()>,
 }
 
 impl Transcriber for Fake {
@@ -21,25 +26,33 @@ impl Transcriber for Fake {
         samples: &[f32],
         _language: Option<&'static str>,
         abort: &Arc<AtomicBool>,
-    ) -> Result<String, ()> {
+    ) -> Result<String, EngineFailed> {
         if let Some(gate) = self.gate.lock().unwrap().as_ref() {
+            let _ = gate.entered.send(());
+            // whisper.cpp asks its abort callback between steps; so does
+            // this stand-in, every 10 ms.
             loop {
-                if gate.recv_timeout(Duration::from_millis(10)).is_ok() {
+                if gate.release.recv_timeout(Duration::from_millis(10)).is_ok() {
                     break;
                 }
                 if abort.load(Ordering::Acquire) {
-                    return Err(());
+                    return Err(EngineFailed);
                 }
             }
         }
         self.count += 1;
-        Ok(format!("phrase {} {}", self.count, samples.len() * 1000 / RATE))
+        Ok(format!(
+            "phrase {} {}",
+            self.count,
+            samples.len() * 1000 / RATE
+        ))
     }
 }
 
 impl Drop for Fake {
     fn drop(&mut self) {
         self.alive.fetch_sub(1, Ordering::SeqCst);
+        let _ = self.dropped.send(());
     }
 }
 
@@ -48,7 +61,8 @@ struct Rig {
     _dir: tempfile::TempDir,
     loads: Arc<AtomicUsize>,
     alive: Arc<AtomicUsize>,
-    gate: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
+    gate: Arc<Mutex<Option<Gate>>>,
+    dropped: mpsc::Receiver<()>,
 }
 
 fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
@@ -66,18 +80,20 @@ fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) ->
     let loads = Arc::new(AtomicUsize::new(0));
     let alive = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(Mutex::new(None));
+    let (dropped_tx, dropped) = mpsc::channel();
     let loader: Loader = {
         let (loads, alive, gate) = (Arc::clone(&loads), Arc::clone(&alive), Arc::clone(&gate));
         Box::new(move || {
             loads.fetch_add(1, Ordering::SeqCst);
             if load_fails {
-                return Err(());
+                return Err(EngineFailed);
             }
             alive.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(Fake {
                 count: 0,
                 gate: Arc::clone(&gate),
                 alive: Arc::clone(&alive),
+                dropped: dropped_tx.clone(),
             }) as Box<dyn Transcriber>)
         })
     };
@@ -87,6 +103,7 @@ fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) ->
         loads,
         alive,
         gate,
+        dropped,
     }
 }
 
@@ -104,7 +121,11 @@ fn speech(ms: usize) -> Vec<u8> {
     (0..ms * RATE / 1000)
         .flat_map(|i| {
             let t = i as f32 / RATE as f32;
-            let loud = if (4_800..6_080).contains(&(i % 6_400)) { 0.001 } else { 0.2 };
+            let loud = if (4_800..6_080).contains(&(i % 6_400)) {
+                0.001
+            } else {
+                0.2
+            };
             (((t * 220.0 * std::f32::consts::TAU).sin() * loud * 32_767.0) as i16).to_le_bytes()
         })
         .collect()
@@ -126,7 +147,9 @@ fn send(session: &mut Session, pcm: &[u8]) -> Heard {
 }
 
 fn next(events: &Receiver<Event>) -> Event {
-    events.recv_timeout(Duration::from_secs(10)).expect("an event")
+    events
+        .recv_timeout(Duration::from_secs(10))
+        .expect("an event")
 }
 
 fn phrase(index: u32, text: &str) -> Event {
@@ -136,19 +159,11 @@ fn phrase(index: u32, text: &str) -> Event {
     }
 }
 
-/// Waits until a start is no longer refused as busy.
+/// Starts a session once the machine is free.
 fn start_when_free(voice: &Voice) -> (Session, Receiver<Event>) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let (sink, events) = events_sink();
-        match voice.start(None, sink) {
-            Ok(session) => return (session, events),
-            Err(StartRefusal::Busy) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(refusal) => panic!("{refusal:?}"),
-        }
-    }
+    assert!(voice.wait_free(Duration::from_secs(10)), "still busy");
+    let (sink, events) = events_sink();
+    (voice.start(None, sink).expect("a free machine"), events)
 }
 
 #[test]
@@ -206,13 +221,17 @@ fn one_session_runs_per_machine_until_the_engine_is_done_with_it() {
 fn a_cancel_stops_the_phrase_under_way_sends_nothing_more_and_frees_the_machine() {
     let rig = rig();
     let (release, gate) = mpsc::channel();
-    *rig.gate.lock().unwrap() = Some(gate);
+    let (entered_tx, entered) = mpsc::channel();
+    *rig.gate.lock().unwrap() = Some(Gate {
+        entered: entered_tx,
+        release: gate,
+    });
     let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     send(&mut session, &speech(600));
     send(&mut session, &hush(600));
     // The phrase is in the engine, waiting at the gate; the cancel aborts it.
-    std::thread::sleep(Duration::from_millis(50));
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
     session.cancel();
     let (_next, _) = start_when_free(&rig.voice);
     drop(release);
@@ -275,7 +294,10 @@ fn audio_that_is_not_whole_samples_or_too_long_is_refused() {
     let (sink, _events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     assert_eq!(session.audio(&[1, 2, 3]), Err(InvalidAudio));
-    assert_eq!(session.audio(&vec![0; MAX_CHUNK_BYTES + 2]), Err(InvalidAudio));
+    assert_eq!(
+        session.audio(&vec![0; MAX_CHUNK_BYTES + 2]),
+        Err(InvalidAudio)
+    );
     assert_eq!(session.audio(&[0; 4]), Ok(Heard::Listening));
 }
 
@@ -293,7 +315,10 @@ fn a_start_is_refused_without_the_model_or_on_a_processor_the_engine_cannot_run_
         old.voice.start(None, sink).err(),
         Some(StartRefusal::CpuUnsupported)
     );
-    assert_eq!(missing.loads.load(Ordering::SeqCst) + old.loads.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        missing.loads.load(Ordering::SeqCst) + old.loads.load(Ordering::SeqCst),
+        0
+    );
 }
 
 #[test]
@@ -317,11 +342,10 @@ fn the_model_is_loaded_once_kept_across_sessions_and_dropped_when_idle() {
     }
     assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
     assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while rig.alive.load(Ordering::SeqCst) == 1 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(rig.alive.load(Ordering::SeqCst), 0, "dropped once idle");
+    rig.dropped
+        .recv_timeout(Duration::from_secs(10))
+        .expect("dropped once idle");
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
     // The next session loads it again.
     let (mut session, events) = start_when_free(&rig.voice);
     send(&mut session, &speech(600));
@@ -344,10 +368,26 @@ fn a_window_told_its_session_ended_may_start_again_at_once() {
     let rig = rig();
     for _ in 0..20 {
         let (sink, events) = events_sink();
-        let mut session = rig.voice.start(None, sink).expect("free once the last ended");
+        let mut session = rig
+            .voice
+            .start(None, sink)
+            .expect("free once the last ended");
         send(&mut session, &speech(300));
         session.stop();
         assert!(matches!(next(&events), Event::Phrase { .. }));
         assert!(matches!(next(&events), Event::Final { .. }));
     }
+}
+
+#[test]
+fn the_service_s_end_drops_the_model_before_it_returns() {
+    let rig = rig();
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+    let Rig { voice, alive, .. } = rig;
+    drop(voice);
+    assert_eq!(alive.load(Ordering::SeqCst), 0);
 }

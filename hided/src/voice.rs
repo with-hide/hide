@@ -12,7 +12,7 @@
 //! them on its own (`remote_screen::join_view`), so the computer whose
 //! window has the microphone is the one that transcribes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hide_voice::{Event, Failure, ModelState, StartRefusal, Voice};
@@ -49,13 +49,18 @@ pub struct Dictation {
 impl Dictation {
     /// The service with its model in `hide_kit::layout::voice_models` under
     /// `home`.
-    pub fn new(home: &Path) -> Arc<Self> {
+    /// A test's own model file (`HIDE_TEST_VOICE_MODEL`, with its size)
+    /// takes the pinned model's place, ready as it is.
+    pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>) -> Arc<Self> {
         let (model, _) = watch::channel(ModelState::Missing);
         let told = model.clone();
-        let voice = Voice::new(hide_kit::layout::voice_models(home), move |state| {
-            log_model(state);
-            told.send_replace(state);
-        });
+        let voice = match test_model {
+            Some((path, size)) => Voice::over(hide_voice::ModelStore::fixed(path, size)),
+            None => Voice::new(hide_kit::layout::voice_models(home), move |state| {
+                log_model(state);
+                told.send_replace(state);
+            }),
+        };
         Self::around(voice, model)
     }
 
@@ -166,7 +171,9 @@ impl Connection {
                 self.ended = Some(id);
                 Some(Vec::new())
             }
-            Err(hide_voice::InvalidAudio) => Some(vec![error_frame(Some(session), "invalid_request")]),
+            Err(hide_voice::InvalidAudio) => {
+                Some(vec![error_frame(Some(session), "invalid_request")])
+            }
         }
     }
 
@@ -191,8 +198,8 @@ impl Connection {
     }
 
     fn start(&mut self, payload: &Value) -> Result<(), String> {
-        let start = StartPayload::deserialize(payload)
-            .map_err(|_| error_frame(None, "invalid_request"))?;
+        let start =
+            StartPayload::deserialize(payload).map_err(|_| error_frame(None, "invalid_request"))?;
         if !valid_id(&start.session) {
             return Err(error_frame(None, "invalid_request"));
         }

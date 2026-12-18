@@ -29,6 +29,7 @@ The part file becomes the model only once its size and SHA-256 match, by a renam
 The first use in each daemon reads the whole file again and checks its SHA-256, so a file changed on disk since is removed and reads as missing, never loaded.
 One download runs at a time: within the daemon by the model's state, and across this account's daemons by `download.lock`, after which a daemon that waited finds the model in place.
 The HTTPS client is the one the device kit cache downloads with (`hide_kit::https::agent`): a wait for bytes longer than 30 seconds fails the download, however long a download that keeps arriving takes.
+`HIDE_TEST_VOICE_MODEL` (`hided::env`, test-only) names an existing model file by its absolute path, which dictation then runs as it is: ready at once, never downloaded and never checked, so a runtime test or an isolated candidate dictates with a small model; a relative path or a missing file stops the daemon at start, as the other test-only keys do.
 
 ### Phrases and the end of an utterance
 
@@ -53,7 +54,8 @@ The engine waits for room when a connection has 32 results unsent, so a slow soc
 ### Language
 
 A session takes the language spoken as a hint (`voice_start` `language`) or detects it per phrase when it is null.
-A Korean recording with English words came out right with the hint `ko` and with detection alike on the dictation model, while detection on a short phrase can take a Korean phrase for another language on a smaller model, so the window passes the interface language as the hint and null only when the person chose detection.
+A Korean recording with English words in it (`hide-voice/tests/fixtures/korean-english.wav`) read the same both ways, on the small model and on the dictation model, and the dictation model kept `Windows` in Latin letters either way; detection cost a second encoder pass, about one more second a phrase on the Mac mini's GPU (2026-12-18).
+So the window passes the interface language as the hint, and null only when the person chose detection.
 
 ### The wire
 

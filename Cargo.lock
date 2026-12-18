@@ -1932,6 +1932,7 @@ version = "0.1.0"
 dependencies = [
  "hide-kit",
  "hide-platform",
+ "libc",
  "sha2 0.10.9",
  "tempfile",
  "ureq",

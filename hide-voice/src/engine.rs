@@ -11,7 +11,7 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How long the model stays loaded after the last session ended.
@@ -52,19 +52,36 @@ pub trait Transcriber {
         samples: &[f32],
         language: Option<&'static str>,
         abort: &Arc<AtomicBool>,
-    ) -> Result<String, ()>;
+    ) -> Result<String, EngineFailed>;
 }
 
+/// The engine could not load its model or read a phrase; what whisper.cpp
+/// said is not kept, since it names nothing a caller acts on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EngineFailed;
+
 /// Loads the model a [`Transcriber`] runs.
-pub type Loader = Box<dyn Fn() -> Result<Box<dyn Transcriber>, ()> + Send + Sync>;
+pub type Loader = Box<dyn Fn() -> Result<Box<dyn Transcriber>, EngineFailed> + Send + Sync>;
 
 /// A message to the engine thread.
 pub(crate) enum Job {
     Begin(Run),
-    Phrase { session: u64, samples: Vec<i16> },
-    UtteranceEnd { session: u64 },
-    Finish { session: u64, capped: bool },
-    Cancel { session: u64 },
+    Phrase {
+        session: u64,
+        samples: Vec<i16>,
+    },
+    UtteranceEnd {
+        session: u64,
+    },
+    Finish {
+        session: u64,
+        capped: bool,
+    },
+    Cancel {
+        session: u64,
+    },
+    /// Drop the model and end, before the process exits.
+    Quit,
 }
 
 /// A session as the engine sees it.
@@ -82,15 +99,26 @@ pub(crate) struct Slot {
     /// The session this machine runs, until the engine is done with it.
     pub live: Option<u64>,
     pub next: u64,
+    /// Answers once the engine thread has ended and dropped its model.
+    pub ended: Option<std::sync::mpsc::Receiver<()>>,
 }
 
-pub(crate) fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
-    slot.lock().unwrap_or_else(|poison| poison.into_inner())
+/// The slot and the signal that the machine's session ended.
+pub(crate) struct Shared {
+    pub slot: Mutex<Slot>,
+    pub freed: Condvar,
+}
+
+pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, Slot> {
+    shared
+        .slot
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// The engine thread's body: runs until it has been idle with no session
 /// for `idle`, then drops the model it loaded.
-pub(crate) fn run(slot: Arc<Mutex<Slot>>, jobs: Receiver<Job>, loader: Arc<Loader>, idle: Duration) {
+pub(crate) fn run(slot: Arc<Shared>, jobs: Receiver<Job>, loader: Arc<Loader>, idle: Duration) {
     let mut model: Option<Box<dyn Transcriber>> = None;
     let mut current: Option<(Run, Vec<String>)> = None;
     loop {
@@ -112,8 +140,11 @@ pub(crate) fn run(slot: Arc<Mutex<Slot>>, jobs: Receiver<Job>, loader: Arc<Loade
             Job::Begin(begun) => {
                 if model.is_none() {
                     match loader() {
-                        Ok(loaded) => model = Some(loaded),
-                        Err(()) => {
+                        Ok(loaded) => {
+                            model = Some(loaded);
+                            stop_at_exit();
+                        }
+                        Err(EngineFailed) => {
                             let mut begun = begun;
                             end(&slot, begun.session);
                             (begun.sink)(Event::Failed(Failure::ModelFailed));
@@ -147,7 +178,7 @@ pub(crate) fn run(slot: Arc<Mutex<Slot>>, jobs: Receiver<Job>, loader: Arc<Loade
                         texts.push(text.clone());
                         !(run.sink)(Event::Phrase { index, text })
                     }
-                    Err(()) => {
+                    Err(EngineFailed) => {
                         // Free the machine before saying so, so a window
                         // that starts again on the news is not refused.
                         end(&slot, session);
@@ -185,12 +216,63 @@ pub(crate) fn run(slot: Arc<Mutex<Slot>>, jobs: Receiver<Job>, loader: Arc<Loade
                     end(&slot, session);
                 }
             }
+            Job::Quit => return,
         }
     }
 }
 
+/// Ends the engine of `slot`, if one runs, and waits up to `within` for it
+/// to drop its model.
+pub(crate) fn stop(slot: &Shared, within: Duration) {
+    let (jobs, ended) = {
+        let mut slot = lock(slot);
+        (slot.engine.take(), slot.ended.take())
+    };
+    if let Some(jobs) = jobs {
+        let _ = jobs.send(Job::Quit);
+    }
+    if let Some(ended) = ended {
+        let _ = ended.recv_timeout(within);
+    }
+}
+
+/// Every service's slot, for the exit below.
+pub(crate) static SLOTS: Mutex<Vec<std::sync::Weak<Shared>>> = Mutex::new(Vec::new());
+
+/// Has the process's exit end every engine first. whisper.cpp's Metal
+/// backend frees its device in a C++ destructor at exit and stops the
+/// process (SIGABRT) when a model's buffers are still held then; a function
+/// given to `atexit` after the first model loaded runs before that
+/// destructor, which the device's first use registered. A daemon that
+/// exits by any road, `std::process::exit` included, so ends cleanly.
+fn stop_at_exit() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        extern "C" fn at_exit() {
+            let slots: Vec<_> = SLOTS
+                .lock()
+                .map(|slots| slots.iter().filter_map(std::sync::Weak::upgrade).collect())
+                .unwrap_or_default();
+            for slot in slots {
+                stop(&slot, Duration::from_secs(2));
+            }
+        }
+        #[cfg(unix)]
+        // SAFETY: `at_exit` is a plain function that stays valid for the
+        // whole process.
+        unsafe {
+            libc::atexit(at_exit);
+        }
+        #[cfg(not(unix))]
+        let _ = at_exit;
+    });
+}
+
 fn take(current: &mut Option<(Run, Vec<String>)>, session: u64) -> Option<(Run, Vec<String>)> {
-    if current.as_ref().is_some_and(|(run, _)| run.session == session) {
+    if current
+        .as_ref()
+        .is_some_and(|(run, _)| run.session == session)
+    {
         current.take()
     } else {
         None
@@ -198,10 +280,11 @@ fn take(current: &mut Option<(Run, Vec<String>)>, session: u64) -> Option<(Run, 
 }
 
 /// Frees the machine's one session once the engine is done with it.
-fn end(slot: &Mutex<Slot>, session: u64) {
-    let mut slot = lock(slot);
+fn end(shared: &Shared, session: u64) {
+    let mut slot = lock(shared);
     if slot.live == Some(session) {
         slot.live = None;
+        shared.freed.notify_all();
     }
 }
 
@@ -237,21 +320,24 @@ pub struct Whisper {
     /// The decoding settings per language, made once: whisper-rs keeps each
     /// language name it is given for good, so a new set per phrase would
     /// grow with every phrase.
-    params: Vec<(Option<&'static str>, whisper_rs::FullParams<'static, 'static>)>,
+    params: Vec<(
+        Option<&'static str>,
+        whisper_rs::FullParams<'static, 'static>,
+    )>,
     threads: i32,
 }
 
 impl Whisper {
     /// Loads the model at `path`: Metal on macOS, the processor elsewhere.
-    pub fn load(path: &Path) -> Result<Self, ()> {
+    pub fn load(path: &Path) -> Result<Self, EngineFailed> {
         let context = whisper_rs::WhisperContext::new_with_params(
             path,
             whisper_rs::WhisperContextParameters::default(),
         )
-        .map_err(|_| ())?;
-        let state = context.create_state().map_err(|_| ())?;
-        let threads = std::thread::available_parallelism()
-            .map_or(4, |count| count.get().min(8)) as i32;
+        .map_err(|_| EngineFailed)?;
+        let state = context.create_state().map_err(|_| EngineFailed)?;
+        let threads =
+            std::thread::available_parallelism().map_or(4, |count| count.get().min(8)) as i32;
         Ok(Self {
             state,
             params: Vec::new(),
@@ -259,7 +345,10 @@ impl Whisper {
         })
     }
 
-    fn params(&mut self, language: Option<&'static str>) -> whisper_rs::FullParams<'static, 'static> {
+    fn params(
+        &mut self,
+        language: Option<&'static str>,
+    ) -> whisper_rs::FullParams<'static, 'static> {
         if let Some((_, params)) = self.params.iter().find(|(known, _)| *known == language) {
             return params.clone();
         }
@@ -300,7 +389,7 @@ impl Transcriber for Whisper {
         samples: &[f32],
         language: Option<&'static str>,
         abort: &Arc<AtomicBool>,
-    ) -> Result<String, ()> {
+    ) -> Result<String, EngineFailed> {
         // whisper.cpp reads at least one second; a shorter phrase is padded
         // with silence rather than refused.
         let mut padded;
@@ -314,13 +403,13 @@ impl Transcriber for Whisper {
         let mut params = self.params(language);
         // SAFETY: `abort` outlives this call, and with it the decode.
         unsafe { params.set_abort_callback_user_data(Arc::as_ptr(abort) as *mut c_void) };
-        self.state.full(params, samples).map_err(|_| ())?;
+        self.state.full(params, samples).map_err(|_| EngineFailed)?;
         let mut text = String::new();
         for segment in self.state.as_iter() {
             if segment.no_speech_probability() > NO_SPEECH {
                 continue;
             }
-            text.push_str(&segment.to_str_lossy().map_err(|_| ())?);
+            text.push_str(&segment.to_str_lossy().map_err(|_| EngineFailed)?);
         }
         Ok(text.trim().to_owned())
     }

@@ -92,6 +92,8 @@ pub struct ModelStore {
     state: Mutex<Option<ModelState>>,
     /// The file at the model's name matched its SHA-256 in this process.
     checked: AtomicBool,
+    /// A test's own model file, used as it is ([`ModelStore::fixed`]).
+    fixed: Option<PathBuf>,
     listener: Listener,
 }
 
@@ -109,13 +111,36 @@ impl ModelStore {
             stall: STALL,
             state: Mutex::new(None),
             checked: AtomicBool::new(false),
+            fixed: None,
             listener: Box::new(listener),
+        })
+    }
+
+    /// A store of one model file a test supplies (`HIDE_TEST_VOICE_MODEL`):
+    /// always ready, never downloaded and never checked, so a test runs a
+    /// small model of its choice where dictation would run the pinned one.
+    pub fn fixed(path: PathBuf, size: u64) -> Arc<Self> {
+        Arc::new(Self {
+            dir: path.parent().map(Path::to_owned).unwrap_or_default(),
+            spec: ModelSpec {
+                file: "",
+                url: "",
+                sha256: "",
+                size,
+            },
+            stall: STALL,
+            state: Mutex::new(Some(ModelState::Ready)),
+            checked: AtomicBool::new(true),
+            fixed: Some(path),
+            listener: Box::new(|_| {}),
         })
     }
 
     #[cfg(test)]
     pub(crate) fn with_stall(mut self: Arc<Self>, stall: Duration) -> Arc<Self> {
-        Arc::get_mut(&mut self).expect("a store nobody shares yet").stall = stall;
+        Arc::get_mut(&mut self)
+            .expect("a store nobody shares yet")
+            .stall = stall;
         self
     }
 
@@ -126,17 +151,20 @@ impl ModelStore {
     /// The model's state, read from the folder the first time: a file at
     /// the model's name and size is ready, anything else missing.
     pub fn state(&self) -> ModelState {
-        *self
-            .lock_state()
-            .get_or_insert_with(|| match fs::metadata(self.dir.join(self.spec.file)) {
+        *self.lock_state().get_or_insert_with(|| {
+            match fs::metadata(self.dir.join(self.spec.file)) {
                 Ok(meta) if meta.is_file() && meta.len() == self.spec.size => ModelState::Ready,
                 _ => ModelState::Missing,
-            })
+            }
+        })
     }
 
     /// Starts downloading the model unless it is ready or already
     /// downloading, and answers its state after the request.
     pub fn download(self: &Arc<Self>) -> ModelState {
+        if self.fixed.is_some() {
+            return ModelState::Ready;
+        }
         let read = self.state();
         let mut state = self.lock_state();
         let now = state.unwrap_or(read);
@@ -167,6 +195,9 @@ impl ModelStore {
     /// first use reads the whole file again, so a file changed on disk since
     /// it was downloaded is never loaded.
     pub fn checked_path(&self) -> Result<PathBuf, UseFailure> {
+        if let Some(path) = &self.fixed {
+            return Ok(path.clone());
+        }
         let path = self.dir.join(self.spec.file);
         if self.checked.load(Ordering::Acquire) && path.is_file() {
             return Ok(path);
@@ -185,7 +216,9 @@ impl ModelStore {
     }
 
     fn lock_state(&self) -> MutexGuard<'_, Option<ModelState>> {
-        self.state.lock().unwrap_or_else(|poison| poison.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     fn set(&self, state: ModelState) {
@@ -226,7 +259,8 @@ impl ModelStore {
             have = self.receive(&mut file, have)?;
         }
         file.sync_all().map_err(|_| DownloadFailure::Disk)?;
-        file.seek(SeekFrom::Start(0)).map_err(|_| DownloadFailure::Disk)?;
+        file.seek(SeekFrom::Start(0))
+            .map_err(|_| DownloadFailure::Disk)?;
         let sum = digest(&mut file).map_err(|_| DownloadFailure::Disk)?;
         drop(file);
         if have != self.spec.size || sum != self.spec.sha256 {
@@ -352,6 +386,7 @@ mod tests {
         let url = format!("http://{}/model.bin", listener.local_addr().unwrap());
         let (ranges_tx, ranges) = mpsc::channel();
         std::thread::spawn(move || {
+            let mut held = Vec::new();
             for serve in plan {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = io::BufReader::new(stream.try_clone().unwrap());
@@ -375,7 +410,11 @@ mod tests {
                     Serve::Wrong => vec![b'x'; body.len() - from],
                     _ => body[from..].to_vec(),
                 };
-                let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
+                let status = if from > 0 {
+                    "206 Partial Content"
+                } else {
+                    "200 OK"
+                };
                 let head = format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     sent.len()
@@ -385,12 +424,9 @@ mod tests {
                     Serve::StopsHalfway => {
                         stream.write_all(&sent[..sent.len() / 2]).unwrap();
                         stream.flush().unwrap();
-                        // Held open past the stall bound, off this thread,
-                        // so the next request is answered meanwhile.
-                        std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_secs(3));
-                            drop(stream);
-                        });
+                        // Held open, sending nothing more, until the
+                        // server ends, while the next request is answered.
+                        held.push(stream);
                     }
                     _ => {
                         let _ = stream.write_all(&sent);
@@ -445,7 +481,10 @@ mod tests {
         let server = serve(body.clone(), vec![Serve::Whole]);
         let (store, states) = store(dir.path(), spec_for(&body, &server.url));
         assert_eq!(store.state(), ModelState::Missing);
-        assert!(states.try_recv().is_err(), "reading the state fetches nothing");
+        assert!(
+            states.try_recv().is_err(),
+            "reading the state fetches nothing"
+        );
         assert_eq!(store.download(), ModelState::Downloading { percent: 0 });
         let seen = until_end(&states);
         assert_eq!(seen.last(), Some(&ModelState::Ready));
@@ -456,7 +495,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(percents.windows(2).all(|pair| pair[0] <= pair[1]), "{percents:?}");
+        assert!(
+            percents.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{percents:?}"
+        );
         assert!(percents.len() > 10, "progress in steps: {percents:?}");
         assert_eq!(server.ranges.recv().unwrap(), None);
         assert_eq!(fs::read(dir.path().join("model.bin")).unwrap(), body);
@@ -488,9 +530,14 @@ mod tests {
             until_end(&states).last(),
             Some(&ModelState::Failed(DownloadFailure::Network))
         );
-        let kept = fs::metadata(dir.path().join("model.bin.part")).unwrap().len();
+        let kept = fs::metadata(dir.path().join("model.bin.part"))
+            .unwrap()
+            .len();
         assert_eq!(kept, body.len() as u64 / 2);
-        assert!(!dir.path().join("model.bin").exists(), "a partial file is never the model");
+        assert!(
+            !dir.path().join("model.bin").exists(),
+            "a partial file is never the model"
+        );
         assert_eq!(store.state(), ModelState::Failed(DownloadFailure::Network));
         store.download();
         let seen = until_end(&states);
@@ -530,6 +577,22 @@ mod tests {
     }
 
     #[test]
+    fn a_test_s_own_model_file_is_ready_as_it_is_and_never_downloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tiny.bin");
+        fs::write(&path, b"not the pinned model").unwrap();
+        let store = ModelStore::fixed(path.clone(), 20);
+        assert_eq!(store.state(), ModelState::Ready);
+        assert_eq!(store.download(), ModelState::Ready);
+        assert_eq!(store.checked_path(), Ok(path));
+        assert_eq!(
+            fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "nothing written"
+        );
+    }
+
+    #[test]
     fn a_model_changed_on_disk_after_its_download_is_not_used() {
         let dir = tempfile::tempdir().unwrap();
         let body = body();
@@ -537,7 +600,11 @@ mod tests {
         changed[17] ^= 1;
         fs::write(dir.path().join("model.bin"), &changed).unwrap();
         let (store, states) = store(dir.path(), spec_for(&body, "http://127.0.0.1:9/never"));
-        assert_eq!(store.state(), ModelState::Ready, "the size alone is read at first");
+        assert_eq!(
+            store.state(),
+            ModelState::Ready,
+            "the size alone is read at first"
+        );
         assert_eq!(store.checked_path(), Err(UseFailure::Changed));
         assert_eq!(states.try_recv().unwrap(), ModelState::Missing);
         assert!(!dir.path().join("model.bin").exists());

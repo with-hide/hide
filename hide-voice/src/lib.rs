@@ -15,16 +15,17 @@ mod vad;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 pub use engine::{
-    Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper, cpu_supported, language,
+    EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper, cpu_supported,
+    language,
 };
 pub use model::{DICTATION, DownloadFailure, ModelSpec, ModelState, ModelStore};
 pub use vad::{MAX_PHRASE_MS, PHRASE_PAUSE_MS, RATE, UTTERANCE_PAUSE_MS};
 
-use engine::{Job, Run, Slot, lock};
+use engine::{Job, Run, Shared, Slot, lock};
 use vad::{Heard as Segment, Segmenter};
 
 /// The most audio one session takes: two minutes. At the cap the session
@@ -64,7 +65,7 @@ pub struct InvalidAudio;
 /// The machine's dictation service.
 pub struct Voice {
     models: Arc<ModelStore>,
-    slot: Arc<Mutex<Slot>>,
+    slot: Arc<Shared>,
     loader: Arc<Loader>,
     idle: Duration,
     cpu: bool,
@@ -74,9 +75,13 @@ impl Voice {
     /// The service with the dictation model kept in `dir`, telling
     /// `listener` every change of the model's state.
     pub fn new(dir: PathBuf, listener: impl Fn(ModelState) + Send + Sync + 'static) -> Self {
-        // whisper.cpp writes its progress to the process's stderr otherwise.
-        whisper_rs::install_logging_hooks();
-        let models = ModelStore::new(dir, DICTATION, listener);
+        Self::over(ModelStore::new(dir, DICTATION, listener))
+    }
+
+    /// The service with the dictation model `models` keeps, Whisper
+    /// transcribing: [`Voice::new`]'s, or a test's own file
+    /// ([`ModelStore::fixed`]).
+    pub fn over(models: Arc<ModelStore>) -> Self {
         let loader = whisper_loader(Arc::clone(&models));
         Self::with(models, loader, IDLE_UNLOAD, cpu_supported())
     }
@@ -84,13 +89,22 @@ impl Voice {
     /// The service over `models`, transcribing with what `loader` loads and
     /// dropping it `idle` after the last session.
     pub fn with(models: Arc<ModelStore>, loader: Loader, idle: Duration, cpu: bool) -> Self {
-        Self {
-            models,
-            slot: Arc::new(Mutex::new(Slot {
+        let slot = Arc::new(Shared {
+            slot: Mutex::new(Slot {
                 engine: None,
                 live: None,
                 next: 0,
-            })),
+                ended: None,
+            }),
+            freed: Condvar::new(),
+        });
+        if let Ok(mut slots) = engine::SLOTS.lock() {
+            slots.retain(|slot| slot.strong_count() > 0);
+            slots.push(Arc::downgrade(&slot));
+        }
+        Self {
+            models,
+            slot,
             loader: Arc::new(loader),
             idle,
             cpu,
@@ -103,7 +117,11 @@ impl Voice {
 
     /// Starts this machine's one session, in `language` (from [`language`])
     /// or detected per phrase, telling `sink` what it hears.
-    pub fn start(&self, language: Option<&'static str>, sink: Sink) -> Result<Session, StartRefusal> {
+    pub fn start(
+        &self,
+        language: Option<&'static str>,
+        sink: Sink,
+    ) -> Result<Session, StartRefusal> {
         if !self.cpu {
             return Err(StartRefusal::CpuUnsupported);
         }
@@ -129,8 +147,9 @@ impl Voice {
             let jobs = match slot.engine.clone() {
                 Some(jobs) => jobs,
                 None => {
-                    let jobs = self.spawn_engine()?;
+                    let (jobs, ended) = self.spawn_engine()?;
                     slot.engine = Some(jobs.clone());
+                    slot.ended = Some(ended);
                     jobs
                 }
             };
@@ -152,38 +171,65 @@ impl Voice {
         })
     }
 
-    fn spawn_engine(&self) -> Result<Sender<Job>, StartRefusal> {
+    /// Waits until no session runs on this machine, at most `within`, and
+    /// says whether it is free: a cancel or a closed connection frees it
+    /// once the engine let the session go, which takes it a moment.
+    pub fn wait_free(&self, within: Duration) -> bool {
+        let slot = lock(&self.slot);
+        let (slot, _) = self
+            .slot
+            .freed
+            .wait_timeout_while(slot, within, |slot| slot.live.is_some())
+            .unwrap_or_else(|poison| poison.into_inner());
+        slot.live.is_none()
+    }
+
+    fn spawn_engine(&self) -> Result<(Sender<Job>, mpsc::Receiver<()>), StartRefusal> {
         let (jobs, queue) = mpsc::channel();
+        let (ended_tx, ended) = mpsc::channel();
         let slot = Arc::clone(&self.slot);
         let loader = Arc::clone(&self.loader);
         let idle = self.idle;
         std::thread::Builder::new()
             .name("voice-engine".to_owned())
             .spawn(move || {
-                let _clear = ClearOnExit(Arc::clone(&slot));
+                let _clear = ClearOnExit(Arc::clone(&slot), ended_tx);
                 engine::run(slot, queue, loader, idle);
             })
             .map_err(|_| StartRefusal::EngineUnavailable)?;
-        Ok(jobs)
+        Ok((jobs, ended))
+    }
+}
+
+impl Drop for Voice {
+    /// The engine ends with its service and drops the model it loaded.
+    fn drop(&mut self) {
+        engine::stop(&self.slot, Duration::from_secs(5));
     }
 }
 
 /// Frees the machine's session and engine when the engine thread ends,
 /// however it ends, so a panic in it never leaves dictation busy for good.
-struct ClearOnExit(Arc<Mutex<Slot>>);
+struct ClearOnExit(Arc<Shared>, Sender<()>);
 
 impl Drop for ClearOnExit {
     fn drop(&mut self) {
         let mut slot = lock(&self.0);
         slot.engine = None;
         slot.live = None;
+        drop(slot);
+        self.0.freed.notify_all();
+        // The model was dropped with the engine's body, before this.
+        let _ = self.1.send(());
     }
 }
 
 /// Loads Whisper from the model `models` keeps, checking its bytes first.
 pub fn whisper_loader(models: Arc<ModelStore>) -> Loader {
+    // whisper.cpp writes its progress to the process's stderr otherwise.
+    whisper_rs::install_logging_hooks();
     Box::new(move || {
-        let path = models.checked_path().map_err(|_| ())?;
+        let path = models.checked_path().map_err(|_| EngineFailed)?;
         Ok(Box::new(Whisper::load(&path)?) as Box<dyn Transcriber>)
     })
 }
@@ -203,7 +249,7 @@ impl Session {
     /// Takes the next audio: 16 kHz mono signed 16-bit little-endian
     /// samples. A phrase whose pause it hears goes to the engine at once.
     pub fn audio(&mut self, pcm: &[u8]) -> Result<Heard, InvalidAudio> {
-        if pcm.len() % 2 != 0 || pcm.len() > MAX_CHUNK_BYTES {
+        if !pcm.len().is_multiple_of(2) || pcm.len() > MAX_CHUNK_BYTES {
             return Err(InvalidAudio);
         }
         let Some(segmenter) = self.segmenter.as_mut() else {
@@ -211,9 +257,11 @@ impl Session {
         };
         let room = MAX_SAMPLES - self.heard;
         let samples: Vec<i16> = pcm
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .take(room)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .map(|pair| i16::from_le_bytes(*pair))
             .collect();
         self.heard += samples.len();
         for heard in segmenter.feed(&samples) {
