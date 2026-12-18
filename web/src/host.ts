@@ -12,6 +12,7 @@ import { revealLabel, type RevealHost } from "./revealExternal";
 import { holdsFieldModifier, keySystemOf, type Chord, type KeySystem } from "./shortcuts";
 import type { DisplayPreferences } from "./displayPreferences";
 import { remoteBridge, type RemoteWork, type RemoteWorkResult, type ShownGuestPane } from "./remoteView";
+import type { HideAskBridge } from "./hostAsk";
 
 export type HostKind = "browser" | "electron";
 
@@ -504,7 +505,8 @@ export function hostBridge(): HostBridge | null {
  * probe and open are the same checks on the same machine; none in a browser tab.
  */
 export function pathHost(): Pick<HostBridge, "probePaths" | "openPath"> | null {
-  return hostBridge() ?? (typeof window !== "undefined" ? (window.hideAsk ?? null) : null);
+  const ask: HideAskBridge | null = typeof window !== "undefined" ? (window.hideAsk ?? null) : null;
+  return hostBridge() ?? ask;
 }
 
 /**
