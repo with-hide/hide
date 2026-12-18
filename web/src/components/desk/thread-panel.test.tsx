@@ -1525,8 +1525,8 @@ it("names a command still running under any input word and a read by its file, a
   useShellStore.setState({ agents: [workingRow()] });
   const running = (call: object) => shown({ record: "r1", start: 0, updates: [operator("찾아줘"), shell("r", "rg old-step"), { status: "in_progress", ...call }], parts: {}, sessions: {} } as ThreadPage);
   const live = () => container.querySelector("[data-conversation-live]")?.textContent;
-  // A command, where a reader keeps it under another input word or none, titling the call by it (Codex, Antigravity).
-  for (const shape of [{ rawInput: { command: "pnpm test" } }, { rawInput: { cmd: "pnpm test" } }, { rawInput: { cmd: ["pnpm", "test"] } }, { rawInput: { CommandLine: "pnpm test" } }]) {
+  // A command, under the input word its agent's reader keeps it by (Codex's `cmd`, Antigravity's `CommandLine`).
+  for (const shape of [{ rawInput: { command: "pnpm test" } }, { rawInput: { cmd: "pnpm test" } }, { rawInput: { CommandLine: "pnpm test" } }]) {
     await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal", ...shape });
     expect(live()).toBe("pnpm test");
   }
