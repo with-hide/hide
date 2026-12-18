@@ -29,7 +29,7 @@
 // If the special key "general.alignment" (uint32_t) is defined it is used for alignment,
 //   otherwise GGUF_DEFAULT_ALIGNMENT is used.
 //
-// Module maintainer: Johannes Gäßler (@JohannesGaessler, johannesg@5d6.de)
+// Module maintainer: Johannes Gäßler (@JohannesGaessler)
 
 #pragma once
 
