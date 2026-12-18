@@ -334,8 +334,8 @@ function PickedWith({ attachments, name }: { attachments: readonly DeskAttachmen
 /**
  * A post's words in a bot's conversation and its threads, then their files: the operator's own (`mine`) in a bubble at the
  * right (Doop 16, `MineBubble`), an automation's or an outside writer's at the left under its face (`ThreadMessage`); past
- * seven lines either folds to six (`FoldedWords`). A message offers no `복사` of its own (operator decision 2026-11-27):
- * its post tools and right-click copy it.
+ * seven lines any of them folds to six (`FoldedWords`), while the bot's answers stay whole (a report, a table). A message
+ * offers no `복사` of its own (operator decision 2026-11-27): its post tools and right-click copy it.
  */
 export function DeskUserMessage({ text, mentions, attachments = [], mine = false, queued, onMention, menu, onFind, found = null, picked = null }: {
   text: string;
@@ -1058,12 +1058,9 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
       return <RailProgress link={link} size={size}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
       const menu = context.post(source.key);
-      const found = context.found?.row === row.key ? context.found.term : null;
-      // An answer past seven lines folds as a post does, but never one being written under the eye reading it.
-      const reply = <DeskReply size={inWindow ? "body" : "chat"} text={row.line.text} live={source.live} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} found={found} />;
       const words = (
         <div className={cn("min-w-0", inWindow ? "pl-xxs text-body" : "text-subhead leading-relaxed", inWindow && source.live && "ask-writing")} data-conversation-text="true" data-desk-turn-words={row.key}>
-          {inWindow ? reply : <FoldedWords open={source.live} found={found !== null}>{reply}</FoldedWords>}
+          <DeskReply size={inWindow ? "body" : "chat"} text={row.line.text} live={source.live} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} found={context.found?.row === row.key ? context.found.term : null} />
         </div>
       );
       return menu ? <PostMenu post={menu.post} menu={menu.actions}>{words}</PostMenu> : words;

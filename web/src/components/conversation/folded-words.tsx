@@ -1,6 +1,7 @@
 // A long message folded (Doop 16): words that run past seven lines show six, the sixth fading, with `더 보기` under them;
-// unfolded they end with `접기`. The operator's words, a post's and the bot's answer fold alike, on the desktop and the
-// phone, measured by the lines they take where they stand, so a narrow column folds what a wide one shows whole.
+// unfolded they end with `접기`. What a person wrote or an outside writer posted folds (the operator's words, a connection's
+// or an automation's post), never the bot's answer, on the desktop and the phone, measured by the lines they take where
+// they stand, so a narrow column folds what a wide one shows whole.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -13,15 +14,14 @@ export const FOLD_PAST = 7;
 export const FOLDED_LINES = 6;
 
 /**
- * The words in `children`, folded past `FOLD_PAST` lines. `open`: it starts unfolded (an answer the operator watched being
- * written, which never folds under the eye reading it); `found`: a find lit something in it, which unfolds it so the hit
+ * The words in `children`, folded past `FOLD_PAST` lines. `found`: a find lit something in it, which unfolds it so the hit
  * shows. A press on `접기` brings the folded form back.
  */
-export function FoldedWords({ open = false, found = false, className, children }: { open?: boolean; found?: boolean; className?: string; children: ReactNode }) {
+export function FoldedWords({ found = false, className, children }: { found?: boolean; className?: string; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const [whole, setWhole] = useState(open);
+  const [whole, setWhole] = useState(false);
   // The height of one line while the words run past `FOLD_PAST` lines, else null: what they hold, read again as it grows or the column moves.
   const [line, setLine] = useState<number | null>(null);
   useLayoutEffect(() => {

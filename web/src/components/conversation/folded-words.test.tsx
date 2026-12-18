@@ -8,7 +8,7 @@ import { FoldedWords } from "./folded-words";
 const LINE = 20;
 
 /** Draws `lines` lines of words as the browser would lay them out, at 20 px a line. */
-async function mount(lines: number, props: { open?: boolean; found?: boolean } = {}) {
+async function mount(lines: number, props: { found?: boolean } = {}) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -22,12 +22,12 @@ async function mount(lines: number, props: { open?: boolean; found?: boolean } =
     height.mockRestore();
     vi.unstubAllGlobals();
   });
-  const draw = (next: { open?: boolean; found?: boolean }) => root.render(<TooltipProvider><FoldedWords {...next}><p>words</p></FoldedWords></TooltipProvider>);
+  const draw = (next: { found?: boolean }) => root.render(<TooltipProvider><FoldedWords {...next}><p>words</p></FoldedWords></TooltipProvider>);
   await act(async () => draw(props));
   const fold = () => container.querySelector<HTMLElement>("[data-folded-words]");
   const toggle = () => container.querySelector<HTMLElement>("[data-folded-words-toggle]");
   const shown = () => fold()?.firstElementChild instanceof HTMLElement ? (fold()!.firstElementChild as HTMLElement).style.maxHeight : "";
-  return { fold, toggle, shown, redraw: (next: { open?: boolean; found?: boolean }) => act(async () => draw(next)) };
+  return { fold, toggle, shown, redraw: (next: { found?: boolean }) => act(async () => draw(next)) };
 }
 
 it("folds words past seven lines to six with 더 보기, unfolds them ending with 접기, and leaves seven lines whole", async () => {
@@ -47,11 +47,7 @@ it("folds words past seven lines to six with 더 보기, unfolds them ending wit
   expect(seven.toggle()).toBeNull();
 });
 
-it("keeps an answer whole that was being written when drawn, and unfolds one a find lit until the find ends", async () => {
-  const written = await mount(12, { open: true });
-  expect(written.fold()?.dataset.foldedWords).toBe("open");
-  expect(written.toggle()?.textContent).toBe("Show less");
-
+it("unfolds a message a find lit until the find ends", async () => {
   const found = await mount(12, { found: true });
   expect(found.fold()?.dataset.foldedWords).toBe("open");
   expect(found.toggle()).toBeNull();

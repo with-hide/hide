@@ -31,7 +31,7 @@ export const HIDE_BOT_TALK_SCENES = [
   { state: "blocked", label: "A thread whose agent signed out: its box says why and offers Settings, the conversation's box takes the cursor; a stopped line offers 다시 시도, a waiting one 취소" },
   { state: "lines", label: "Every state a thread's line has: thinking, its work running, asking, a question read, a reply to read, resting, waiting, stopped, not sent" },
   { state: "many", label: "Seven threads from one message: the finished ones fold into 지난 스레드 n개 더 보기, and unfold with 접기" },
-  { state: "mine", label: "My messages as bubbles at the right: a thread hanging from my bubble's right, the bot answering twice under one head, and a long message of mine and of the bot folded to six lines with 더 보기" },
+  { state: "mine", label: "My messages as bubbles at the right: a thread hanging from my bubble's right, the bot answering twice under one head, a long message of mine folded to six lines with 더 보기, and a long answer of the bot's whole" },
   { state: "records", label: "A tool call and a letter as one folded line inside the bot's own reply, on both sides" },
   { state: "first", label: "A bot never talked to: its face, one line and four first tasks; 개요 keeps what it can start, 외부 대화, the automations and the start folder" },
   { state: "returned", label: "개요 with one thread at work, named by its mission's step, then 모든 스레드 and 외부 대화 with how many each holds" },
@@ -226,7 +226,7 @@ function drawn(state: SceneState, now: number): Drawn {
   }
 }
 
-/** Doop 16 and 18: my words at the right, a thread hanging from one of them, two answers in a row and two long messages. */
+/** Doop 16 and 18: my words at the right, a thread hanging from one of them, two answers in a row, my long plan folded and the bot's long answer whole. */
 function mineTalk(at: Clock): Drawn {
   const plan = [
     "다음 영상 구성 정리해 줘. 아래가 지금까지 정한 거야.",
