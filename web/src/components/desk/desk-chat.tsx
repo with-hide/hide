@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, MicIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
@@ -38,6 +38,9 @@ import { SessionChip, sessionTarget, useSessionChipBridge, useSessionFacts } fro
 import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
+import { useTalkStore } from "../../voice/talk";
+import { ReadingMark, SpeakingTurn } from "./voice-parts";
+import { useVoiceStore } from "../../voice/dictation";
 import { RuleLine } from "../conversation/rule-line";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
@@ -340,13 +343,49 @@ function PickedWith({ attachments, name }: { attachments: readonly DeskAttachmen
  * seven lines any of them folds to six (`FoldedWords`), while the bot's answers stay whole (a report, a table). A message
  * offers no `복사` of its own (operator decision 2026-11-27): its post tools and right-click copy it.
  */
-export function DeskUserMessage({ text, mentions, attachments = [], mine = false, queued, onMention, menu, onFind, found = null, picked = null }: {
+/** `🔊 읽는 중` under the answer talk mode reads now (`talk.ts`), by its turn's key (`r<item>`). */
+function ReadAloudMark({ reply, hint }: { reply: string; hint: boolean }) {
+  const reading = useTalkStore((s) => s.talk?.reading != null && `r${s.talk.reading}` === reply);
+  return reading ? <div className={hint ? "pl-xxs pt-xxs" : "pt-xs"}><ReadingMark hint={hint} /></div> : null;
+}
+
+/**
+ * The turn being spoken in talk mode (`talk.ts`), at the foot of the conversation the box `box` sends to, where the
+ * message will stand: the operator's bubble, dimmed, with `🎤 말하는 중` over the words heard so far; nothing while no
+ * words are heard. `inWindow` is the small window's bubble.
+ */
+export function TalkSpeakingTurn({ box, inWindow = false }: { box: string; inWindow?: boolean }) {
+  const session = useVoiceStore((s) => (s.session?.mode === "talk" && s.session.box === box && s.session.phrases.some(Boolean) ? s.session : null));
+  if (!session) return null;
+  return (
+    <div className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-end", inWindow ? "px-xs py-xs" : "px-lg py-sm")}>
+      <div className={cn("min-w-0", inWindow ? WINDOW_BUBBLE : cn(MINE_BUBBLE, MINE_WIDTH, "text-subhead"))}>
+        <SpeakingTurn session={session} />
+      </div>
+    </div>
+  );
+}
+
+/** `🎤 말로` over a spoken message's words (talk mode, docs/ui-behavior/voice-input.md): a fact of the post, drawn wherever the conversation is. */
+export function SpokenMark() {
+  const { t } = useInterfaceTranslation();
+  return (
+    <span className="flex items-center gap-xxs text-micro text-muted-foreground" data-desk-spoken="true">
+      <MicIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      {t("voice.talk.spoken")}
+    </span>
+  );
+}
+
+export function DeskUserMessage({ text, mentions, attachments = [], mine = false, spoken = false, queued, onMention, menu, onFind, found = null, picked = null }: {
   text: string;
   /** The chips its words hold, each spelt as the box wrote it (`@thread(7 old)`, `markedMention`), the first post's too. */
   mentions: readonly DeskMention[];
   attachments?: readonly DeskAttachment[];
   /** The operator's own: its words a bubble, it and its files at the right. */
   mine?: boolean;
+  /** Spoken in talk mode: `🎤 말로` heads its words (`SpokenMark`). */
+  spoken?: boolean;
   /** A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
   queued?: { onCancel?: () => void };
   onMention?: (mention: DeskMention) => void;
@@ -364,6 +403,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], mine = false
   const { quote, words } = splitQuote(text);
   const said = (
     <>
+      {spoken ? <SpokenMark /> : null}
       {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote) : undefined} /> : null}
       {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} found={found} /> : null}
     </>
@@ -1395,7 +1435,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     switch (item.kind) {
       case "user": {
         const menu = posts ? { post: { item: item.id, who: toldBy(item.author), at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
-        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
+        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} spoken={item.spoken === true} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
       }
       case "model":
         // A line between messages that changes no state: the model changed (B8, B9).
@@ -1490,7 +1530,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const linked = links[index]!;
         const held = heldPost(row);
         const body = row.kind === "item" ? own(row.item, row.index, linked[0]!)
-          : row.kind === "segment" ? row.segment.rows.map((one, at) => {
+          : row.kind === "segment" ? [...row.segment.rows.map((one, at) => {
             const link = linked[at]!;
             return (
               // A step that joins the one before keeps its room inside the rail, so the rail runs on unbroken.
@@ -1499,7 +1539,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
                 <TurnRow row={one} segment={row.segment} context={context} link={link} />
               </div>
             );
-          })
+          }), <ReadAloudMark key="reading" reply={row.segment.source.key} hint={inWindow} />]
           : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
           : row.kind === "turn_end" && row.source.end ? (
             <div className="px-lg py-sm">

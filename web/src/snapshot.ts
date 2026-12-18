@@ -3623,7 +3623,7 @@ export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "re
 export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
-export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
+export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode; absent when typed and from an older core. */ spoken?: boolean };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent; `restart_in_room`: in a bot's conversation it starts with a command that starts the agent's session over (`[desk] restart`), so it was not sent and the room starts over with `새 주제로 시작` (mission-163); `switch_failed`: the agent picked for the thread could not open, so it stays on its own agent, held, `agent` naming the one that failed. */
 export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap";
 export type DeskLocation = "desk" | "worktree" | "checkout";
@@ -3674,7 +3674,7 @@ export type DeskReplyEnd = { reason: "interrupted" | "error" | "limit" | "exited
 /** One line of the Desk conversation. A message's text holds a mention as `@session(<id> <name>)` or `@project(<path> <name>)`. */
 export type DeskItem =
   /** `attachments` are the files sent with it, each staged at `path` on the core's machine; absent when none. */
-  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator without a source. */ author?: DeskThreadOpener }
+  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode and sent as the operator stopped: drawn with 🎤 (docs/ui-behavior/voice-input.md, Talk mode); absent when typed and from an older core. */ spoken?: boolean }
   /**
    * `thought_ms` is how long the agent thought before its first words (`생각 1분 40초` on the turn's first gray line);
    * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
@@ -4030,6 +4030,8 @@ export type DeskSection = {
   lane: DeskLane;
   /** This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot `hide` first; absent from a core before many bots. */
   bots?: DeskBot[];
+  /** This core keeps whether a message was spoken in talk mode, so a window may send `spoken`; absent from a core before it, which would refuse the field. */
+  spoken_posts?: boolean;
 };
 
 /** A bot's drawn face (D-19): one of seven animals (`desk_bot_animal`) on one of seven tile colours (`desk_bot_color`). */

@@ -1,8 +1,10 @@
 // Dictation's parts in a message box (`DeskComposer`, docs/ui-behavior/voice-input.md): 🎤 with the model's download
 // under it, the words heard so far, the listening row (its dot, the sound's waveform, the time, `취소 esc` and `다 말했어요
-// ↵`), the finishing row, and the one line under the box. They take plain values, so the gallery draws each state.
+// ↵`), the finishing row, and the one line under the box; and talk mode's: the waveform button before send, the talk
+// bar in the box's place, the turn being spoken in the conversation and `읽는 중` under the answer read. They take plain
+// values, so the gallery draws each state.
 
-import { CheckIcon, DownloadIcon, LoaderCircleIcon, MicIcon } from "lucide-react";
+import { AudioLinesIcon, CheckIcon, DownloadIcon, LoaderCircleIcon, MicIcon, Volume1Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { hostBridge, hostPlatform } from "../../host";
 import { remoteBridge } from "../../remoteView";
@@ -14,15 +16,20 @@ import type { MessageKey } from "../../i18n/catalogs";
 import { cn } from "../../lib/utils";
 import type { VoiceModel } from "../../snapshot";
 import type { VoiceLineKind, VoiceSession } from "../../voice/dictation";
+import type { TalkPhase } from "../../voice/talk";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Hint } from "../ui/tooltip";
 
-/** 🎤, after 📎 in the box's bar or before send in the one-line box: pressed while its session or its model's line stands, with the model's download as a thin band under the icon. */
-export function VoiceButton({ chord, on, downloading, onPress }: { chord: string | null; on: boolean; downloading: number | null; onPress: () => void }) {
+/**
+ * 🎤, after 📎 in the box's bar or before send in the one-line box: pressed while its session or its model's line stands,
+ * with the model's download as a thin band under the icon. In a box that talks its hint adds that the chord twice is talk
+ * mode (`twice`).
+ */
+export function VoiceButton({ chord, on, downloading, twice = false, onPress }: { chord: string | null; on: boolean; downloading: number | null; twice?: boolean; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <Hint label={t("voice.button")} shortcut={chord ?? undefined}>
+    <Hint label={t("voice.button")} shortcut={chord ? (twice ? `${chord} · ${t("voice.twice")}` : chord) : undefined}>
       <Button variant="ghost" size="icon-sm" className={cn("relative", on ? "bg-secondary text-foreground" : "text-muted-foreground")} aria-label={t("voice.button")} aria-pressed={on} onClick={onPress} data-voice-button={on ? "on" : "true"}>
         <MicIcon />
         {downloading !== null ? (
@@ -63,10 +70,10 @@ export function ListeningDot() {
   return <span aria-hidden="true" className="size-sm shrink-0 rounded-full bg-primary motion-safe:animate-working-pulse" data-voice-dot="true" />;
 }
 
-/** The sound's loudness over the last frames, one bar each, as tall as it was loud. */
-export function Waveform({ levels }: { levels: readonly number[] }) {
+/** The sound's loudness over the last frames, one bar each, as tall as it was loud; `tall` is the talk bar's, the mockup's 24 px. */
+export function Waveform({ levels, tall = false }: { levels: readonly number[]; tall?: boolean }) {
   return (
-    <span aria-hidden="true" className="flex h-lg shrink-0 items-center gap-xxs" data-voice-wave="true">
+    <span aria-hidden="true" className={cn("flex shrink-0 items-center gap-xxs", tall ? "h-xl" : "h-lg")} data-voice-wave="true">
       {levels.map((level, index) => (
         // A whisper still shows, a shout fills the row; speech's loudness is far under 1, so it is lifted first.
         <span key={index} className="w-xxs shrink-0 rounded-full bg-foreground transition-[height]" style={{ height: `${Math.round(15 + 85 * Math.min(1, Math.sqrt(level) * 2.5))}%` }} />
@@ -141,6 +148,7 @@ const LINE_WORDS: Record<Exclude<VoiceLineKind, "model" | "mic_denied">, Message
   stalled: "voice.stalled",
   cpu_unsupported: "voice.cpu",
   busy: "voice.busy",
+  talking: "voice.talking",
   capped: "voice.capped",
 };
 
@@ -178,4 +186,70 @@ export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, actions
       </span>
     ),
   };
+}
+
+/** The waveform, talk mode's button, just before send: the chord pressed twice does the same. */
+export function TalkButton({ chord, onPress }: { chord: string | null; onPress: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Hint label={t("voice.talk.button")} shortcut={chord ? t("voice.talk.chordTwice", { chord }) : undefined}>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("voice.talk.button")} onClick={onPress} data-talk-button="true">
+        <AudioLinesIcon />
+      </Button>
+    </Hint>
+  );
+}
+
+const PHASE_WORDS: Record<TalkPhase, MessageKey> = {
+  listening: "voice.talk.listening",
+  converting: "voice.talk.converting",
+  answering: "voice.talk.answering",
+  reading: "voice.talk.reading",
+};
+
+/**
+ * The talk bar in the box's place: the state with its mark (the lime dot breathing while it listens or reads, a spinner
+ * while it waits), the sound's waveform, quiet while it waits, and `대화 끝 esc`; `compact`, the one-line box's, is the
+ * dot, the state, the waveform and `끝`.
+ */
+export function TalkBar({ phase, wave, compact = false, onEnd }: { phase: TalkPhase; /** The waveform, `Waveform` with the levels heard. */ wave: ReactNode; compact?: boolean; onEnd: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const waits = phase === "converting" || phase === "answering";
+  return (
+    <div className={cn("flex min-w-0 flex-1 items-center", compact ? "gap-sm" : "gap-md")} data-talk-bar={phase}>
+      {waits ? <LoaderCircleIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : <ListeningDot />}
+      <span role="status" className="shrink-0 text-body font-medium text-foreground" data-talk-phase={phase}>{t(PHASE_WORDS[phase])}</span>
+      <span className={cn("flex min-w-0 flex-1 items-center overflow-hidden", waits && "opacity-(--opacity-dimmed)")}>{wave}</span>
+      <Button variant="outline" size="sm" className="ml-auto shrink-0 gap-xs rounded-full" aria-label={t("voice.talk.end")} onClick={onEnd} data-talk-end="true">
+        <XIcon />
+        {compact ? t("voice.talk.endShort") : t("voice.talk.end")}
+        {compact ? null : <Kbd aria-hidden="true" className="text-micro">esc</Kbd>}
+      </Button>
+    </div>
+  );
+}
+
+/** The turn being spoken, at the conversation's foot where the message will stand: `🎤 말하는 중` over the words heard so far, dimmed until it goes. */
+export function SpeakingTurn({ session, className }: { session: VoiceSession; className?: string }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-xxs opacity-(--opacity-secondary)", className)} data-talk-speaking="true">
+      <span className="flex items-center gap-xxs text-micro text-muted-foreground">
+        <MicIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+        {t("voice.talk.speaking")}
+      </span>
+      <VoiceWords session={session} />
+    </div>
+  );
+}
+
+/** `🔊 읽는 중` under the answer being read; the small window's says that speaking stops it. */
+export function ReadingMark({ hint = false }: { hint?: boolean }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <span className="flex items-center gap-xxs text-micro text-muted-foreground" data-talk-reading="true">
+      <Volume1Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      {t(hint ? "voice.talk.readingHint" : "voice.talk.reading")}
+    </span>
+  );
 }

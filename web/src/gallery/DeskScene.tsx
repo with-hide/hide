@@ -14,7 +14,7 @@ import { AgentMark } from "../AgentMark";
 import { DeskAgentBar, DeskComposer, SessionAgentBar } from "../components/desk/desk-composer";
 import { QueueGroup } from "../components/desk/queue-group";
 import { sampleShot } from "../components/sample-shot";
-import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { DeskApprovalCard, DeskChat, DeskEmpty, TalkSpeakingTurn, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskBotAskCard, type DeskBotAsk } from "../components/desk/bot-ask-card";
 import { PaneThreadChipView } from "../PaneThreadChip";
 import { HideBotFace } from "../components/bot-mark";
@@ -25,7 +25,7 @@ import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/de
 import { GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
 import { NextAutomationPart, type AutomationPresses } from "../components/desk/glance-automations";
 import { AskBox, AskCard, AskHead, AskHistory, AskPrevious, AttachButton } from "../ask/AskApp";
-import { standInDesktop, TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
+import { standInDesktop, TALKING, useTalkScene, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
 import { useVoiceStore } from "../voice/dictation";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { BotWeekLine } from "../components/desk/bot-week";
@@ -185,18 +185,18 @@ function SceneSidebar({ jobs, selected }: { jobs: readonly DeskJob[]; selected: 
 }
 
 /** The chat column's head, as a scene sets it; a bot room's carries its `⚙`. */
-function ChatHead({ bot = false }: { bot?: boolean }) {
-  return <DeskChatHead settings={bot ? { open: false, onToggle: noop } : null} />;
+function ChatHead({ bot = false, talking = false }: { bot?: boolean; talking?: boolean }) {
+  return <DeskChatHead settings={bot ? { open: false, onToggle: noop } : null} talking={talking} />;
 }
 
 /** Desk's composer with its bar in the box's foot, as a scene sets them. */
-function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], queued = [], voice = null }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; queued?: DeskQueuedMessage[]; /** The box's dictation key (`voiceScene.ts`). */ voice?: string | null }) {
+function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], queued = [], voice = null, talks = false, busy = false }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; queued?: DeskQueuedMessage[]; /** The box's dictation key (`voiceScene.ts`). */ voice?: string | null; /** It offers talk mode, as the room's and a thread's box do. */ talks?: boolean; /** The conversation answers (talk's 답하는 중). */ busy?: boolean }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState(value);
   return (
     <div className="flex min-w-0 flex-col gap-xs">
     <QueueGroup state="waiting" lines={queued.map((one) => ({ id: one.id, text: one.text, files: [] }))} sendable={!answering} onAction={noop} />
-    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} voice={voice} onChange={setText} onSend={noop} onStop={noop}>
+    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} voice={voice} talkSend={talks ? sceneTalkSend : undefined} busy={busy} onChange={setText} onSend={noop} onStop={noop}>
       <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} />
     </DeskComposer>
     </div>
@@ -204,6 +204,8 @@ function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "",
 }
 
 const CLAUDE: DeskSelection = { agent: "claude", model: "opus", effort: "high" };
+/** A talk turn the gallery takes and sends nowhere. */
+const sceneTalkSend = async () => "taken" as const;
 
 /** What Claude Code lists over ACP, its built-ins and the operator's own skills (mission-101 slash-research probe), shortened. */
 const SCENE_COMMANDS: DeskCommand[] = [
@@ -464,9 +466,9 @@ const S7_DESK = [
 const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: { kind: "mission", mission: "mission-1" } })];
 
 /** Desk's room as a scene sets it: its head across it, and what stands at the right in its panel, 개요 (`glance`) or 스레드. */
-function Room({ chat, session = null, glance = false, panel = null, bot = false }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode; /** The head carries the bot's `⚙`. */ bot?: boolean }) {
+function Room({ chat, session = null, glance = false, panel = null, bot = false, talking = false }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode; /** The head carries the bot's `⚙`. */ bot?: boolean; /** The room's box talks: `· 대화 중` in the head. */ talking?: boolean }) {
   const side = session === null ? null : <RoomPanel tab={glance ? "overview" : "threads"} threads={12} wide={false} narrow={false} onTab={noop} onWide={noop} onFold={noop}>{session}</RoomPanel>;
-  return <DeskRoom head={<DeskRoomHead><ChatHead bot={bot} /></DeskRoomHead>} chat={chat} side={side} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
+  return <DeskRoom head={<DeskRoomHead><ChatHead bot={bot} talking={talking} /></DeskRoomHead>} chat={chat} side={side} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
 const NO_AUTOMATION_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
@@ -531,7 +533,48 @@ function VoiceComposer({ state, now }: { state: VoiceSceneState; now: number }) 
   // Before the box draws, so a refusal's words are the desktop app's of that system.
   useState(() => standInDesktop(state));
   useVoiceScene(state, "room", now);
-  return <ChatComposer selection={CLAUDE} voice="room" focused={state !== "voice-idle"} value={state === "voice-filled" ? "어제 머지된 PR 중에" : ""} />;
+  return <ChatComposer selection={CLAUDE} voice="room" talks focused={state !== "voice-idle"} value={state === "voice-filled" ? "어제 머지된 PR 중에" : ""} />;
+}
+
+/** The mockup's section 3 conversation: a message spoken in talk mode and the bot's answer to it. */
+function talkItems(now: number): DeskItem[] {
+  return [
+    { kind: "user", id: 1, text: "오늘 미션 어디까지 왔어?", at_ms: now - 40_000, mentions: [], spoken: true },
+    { kind: "reply", id: 2, agent: "claude", text: "mission-166은 7단계 중 7단계 끝났고 설치까지 됐어요. mission-163은 PR 4135의 CI 결과를 기다리는 중이에요.", at_ms: now - 30_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+  ];
+}
+
+/** The room in talk mode (mockup section 3): the conversation, the turn being spoken at its foot, and the talk bar in the box's place. */
+function TalkRoom({ state, now }: { state: VoiceSceneState; now: number }) {
+  useTalkScene(state, "room", now);
+  return (
+    <DeskChatColumn composer={<ChatComposer selection={CLAUDE} voice="room" talks busy={state === "talk-answering"} />}>
+      <DeskChat items={talkItems(now)} jobs={{}} agents={AGENTS} live={null} working={null} {...CHAT_ACTIONS} />
+      <TalkSpeakingTurn box="room" />
+    </DeskChatColumn>
+  );
+}
+
+/** Hide & Peek in talk mode (mockup section 3, its right): the answer read, `읽는 중 · 말하면 멈춰요` under it, and the short talk bar. */
+function AskTalkBoard({ now }: { now: number }) {
+  useTalkScene("talk-ask", "ask-talk", now);
+  const shots = useMemo(sceneShots, []);
+  const update: AskPicked = { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "region", app: "Figma", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: SCENE_BUNDLE, failure: null };
+  const items: DeskItem[] = [
+    { kind: "user", id: 1, text: "이 버튼 여백 맞아?", at_ms: now - 20_000, mentions: [], spoken: true },
+    { kind: "reply", id: 2, agent: "claude", text: "이 버튼은 여백이 위아래 달라요. 위가 아래보다 조금 넓어요.", at_ms: now - 10_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+  ];
+  return (
+    <div className="bg-card p-xl" style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }} data-scene-state="talk-ask">
+      <AskCard platform="darwin">
+        <AskHead platform="darwin" title="여백 확인" canOpen onMove={noop} onHistory={noop} onNew={noop} onOpen={noop} onFold={noop} />
+        <div className="px-xs pt-sm pb-xs">
+          <DeskChat size="window" items={items} jobs={{}} agents={AGENTS} live={null} working={null} {...CHAT_ACTIONS} />
+        </div>
+        <AskBox update={update} draft="" voice="ask-talk" talkSend={sceneTalkSend} onChange={noop} onSend={noop} onRemove={noop} />
+      </AskCard>
+    </div>
+  );
 }
 
 /** Hide & Peek's one box (mockup section 2): 🎤 at rest, listening, and the words it filled. */
@@ -539,7 +582,7 @@ function AskVoiceBoard({ now }: { now: number }) {
   useLayoutEffect(() => {
     useVoiceStore.setState({
       model: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 },
-      session: { id: "scene", box: "ask-listening", phase: "listening", phrases: ["이 에러 메시지"], startedAt: now - 3_000 },
+      session: { id: "scene", box: "ask-listening", mode: "dictate", phase: "listening", phrases: ["이 에러 메시지"], startedAt: now - 3_000 },
       levels: TALKING,
       // The third box takes these words at its caret, lit once, as a finished dictation leaves them.
       filled: { box: "ask-filled", text: "이 에러 메시지 무슨 뜻이야", id: 1 },
@@ -858,6 +901,17 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "voice-ask":
       sidebar = null;
       body = <AskVoiceBoard now={now} />;
+      break;
+    case "talk-listening":
+    case "talk-converting":
+    case "talk-answering":
+    case "talk-reading":
+    case "talk-no-voice":
+      body = <Room talking chat={<TalkRoom state={state} now={now} />} />;
+      break;
+    case "talk-ask":
+      sidebar = null;
+      body = <AskTalkBoard now={now} />;
       break;
     case "ask-window":
     case "ask-window-windows":

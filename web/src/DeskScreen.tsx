@@ -50,6 +50,7 @@ import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
 import { usePostMenu } from "./usePostMenu";
 import { conversationRow } from "./talkLines";
 import { botBox, EMPTY_BOX, startBox, threadBox, type ThreadStart } from "./deskBoxes";
+import { useTalkStore } from "./voice/talk";
 import { OpeningWords, OriginQuote, useStartMessage } from "./components/desk/origin-quote";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -194,6 +195,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const blocked = useShellStore((s) => `${conversationRow(s.deskThreads, botId)?.blocked && !goesOn.centre ? "centre" : ""}${place.thread !== null && threadRow(place.thread, s.deskThreads)?.blocked && !goesOn.side ? "side" : ""}`);
   const active = activeBox(place, narrow, { centre: blocked.startsWith("centre"), side: blocked.endsWith("side") }, folded);
   const hasConversation = useShellStore((s) => conversationRow(s.deskThreads, botId) !== null);
+  // The room's own box talks (its conversation's, `targetBox`).
+  const talking = useTalkStore((s) => s.talk?.box === botBox(botId));
 
   if (!desk) return null;
   const head = (
@@ -206,6 +209,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       onTopic={hasConversation ? () => actions.deskNewTopic(botId) : null}
       onNow={() => actions.deskGlanceTop()}
       onUnfold={folded ? () => actions.deskPanelFold(false) : null}
+      talking={talking}
     />
   );
   return (

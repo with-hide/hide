@@ -18,7 +18,7 @@ export type AskWay = "choice" | "direct";
  * (mission-156, the small window's ⌘Enter).
  */
 export type DeskThreadCall =
-  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; pick?: DeskSection["selection"]; open?: boolean; new_conversation?: boolean } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; pick?: DeskSection["selection"]; open?: boolean; new_conversation?: boolean; /** Talk mode's turn, sent only to a core whose `desk.spoken_posts` says it keeps it. */ spoken?: boolean } }
   /** This machine's windows come forward on thread `thread` with nothing sent (the small window's ⌘Enter on an empty box). */
   | { open: { thread: number } }
   /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */

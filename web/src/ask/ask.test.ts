@@ -92,6 +92,9 @@ describe("one send", () => {
   it("goes to the bot's hotkey conversation with the bundle's lines for its agent, and opens Hide only when asked", () => {
     const call = askCall({ bot: "hide", text: "이거 뭐야?", bundle, stages: ["r-0"], intent: "k", open: false });
     expect(call.send).toMatchObject({ bot: "hide", text: "이거 뭐야?", source: "hotkey", stages: ["r-0"], intent: "k" });
+    // A typed message carries no talk mark; talk mode's turn does (docs/ui-behavior/voice-input.md, Talk mode).
+    expect(call.send.spoken).toBeUndefined();
+    expect(askCall({ bot: "hide", text: "말로", bundle, stages: [], intent: "k2", open: false, spoken: true }).send.spoken).toBe(true);
     expect(call.send.context).toContain('"배포 몇 시?"');
     // What earlier tries in that app taught goes last, after what was on the screen; with none nothing is said.
     const known = ["What is known about this app:", '- an earlier agent noted: "the + button opens a box"'];
