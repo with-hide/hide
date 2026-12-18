@@ -976,10 +976,16 @@ impl Runtime {
             intent,
             selection: bot.agent,
             project,
+            // The automation's one thread is titled by its name; each run's
+            // message names its day (ADR 0070).
             opener: crate::model::DeskThreadOpener::Automation {
                 id: automation.id.clone(),
                 name: automation.name.clone(),
-                day: crate::automations::local_day(day, &zone),
+                day: if state.thread.is_some() {
+                    crate::automations::local_day(day, &zone)
+                } else {
+                    String::new()
+                },
             },
         };
         match self.desk_automation_run(post) {
@@ -1062,12 +1068,12 @@ impl Runtime {
                 true
             }
             AutomationTurn::Stopped(stopped) => {
+                // A refused sign-in stops it only while it still writes to
+                // the bot whose thread refused (B15).
                 if stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
-                    && self
-                        .automations
-                        .book
-                        .find(&key.0)
-                        .is_some_and(Automation::on)
+                    && self.automations.book.find(&key.0).is_some_and(|automation| {
+                        automation.on() && automation.bot().is_some_and(|bot| bot.id == post.bot)
+                    })
                 {
                     self.pause_for_person(key, PauseReason::LoginExpired, now);
                 } else {
