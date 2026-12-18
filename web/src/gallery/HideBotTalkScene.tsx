@@ -22,7 +22,7 @@ import { missionFixture } from "./MissionScene";
 export const HIDE_BOT_TALK_SCENES = [
   { state: "talk", label: "The lasting conversation: each message, the threads started from it as lines under it (a question, work, a finished reply to read, a mission at work), its box and 개요" },
   { state: "opened", label: "The bot opened two threads while the operator writes: their lines slide in and light once, the words and the cursor stay" },
-  { state: "thread", label: "A thread open at the right with its question: its line stands on the selection, the conversation's box is folded over the words written there" },
+  { state: "thread", label: "A thread open at the right with its question: its line stands on the selection, the conversation's box stands dimmed with the words written there" },
   { state: "both", label: "The conversation's box with the cursor beside a thread at work, whose box stands whole and dimmed, keeps its own words and stops its turn" },
   { state: "waits", label: "A message waiting behind a thread's turn, and the session the thread started" },
   { state: "idle", label: "The conversation with no thread open; a message under the pointer offers 스레드 열기" },
