@@ -239,6 +239,30 @@ describe("a bot's lasting conversation", () => {
     expect([...document.body.querySelectorAll("[data-desk-line-selected]")].map((one) => one.closest<HTMLElement>("[data-desk-line]")?.dataset.deskLine)).toEqual(["7"]);
   });
 
+  // Doop 16 and 18 (mission-168): my words stand at the right as a bubble with no face or name, their tools over the
+  // bubble with 스레드 열기 first, and a thread opened from them hangs at the bubble's right; the bot's answers in a row
+  // stand under one head, the later one's time left for the hover.
+  it("draws my messages as bubbles at the right, their tools over them and their threads' lines at their right, and the bot's answers in a row under one head", async () => {
+    const now = Date.now();
+    talk = [...talk, me(3, "썸네일도 바꾸고 싶어", now), bot(4, "30초짜리로 만들게요", now), bot(5, "세로 버전도 만들게요", now + 60_000)];
+    rows = [row(9, "썸네일 문구 후보", { origin: { conversation: TALK, item: 3, opened_by: "operator", asked_in: "conversation" } })];
+    await open();
+    const mine = [...document.body.querySelectorAll<HTMLElement>(`${CENTRE} [data-desk-message-mine]`)];
+    expect(mine.map((one) => one.querySelector("[data-desk-user-words]")?.textContent)).toEqual([(talk[0] as Extract<DeskItem, { kind: "user" }>).text, "썸네일도 바꾸고 싶어"]);
+    for (const one of mine) {
+      expect(one.querySelector("[data-message-face], [data-desk-message-head]")).toBeNull();
+      expect(one.querySelector("[data-desk-user-words]")?.dataset.deskUserWords).toBe("mine");
+    }
+    expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tools]")?.dataset.deskPostTools).toBe("bubble");
+    expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tool]")?.dataset.deskPostTool).toBe("start");
+    const line = find("[data-desk-line='9']")!;
+    expect(line.closest("[data-desk-message-mine]")).toBe(mine[1]);
+    expect(line.dataset.deskLineSide).toBe("right");
+    // The bot's lines keep their branch at the left.
+    const answers = [...document.body.querySelectorAll<HTMLElement>(`${CENTRE} [data-desk-message='bot']`)].filter((one) => one.textContent?.includes("버전") || one.textContent?.includes("30초"));
+    expect(answers.map((one) => [one.dataset.deskMessageGrouped ?? "head", one.querySelector("[data-message-face='column']") !== null])).toEqual([["head", true], ["true", false]]);
+  });
+
   // R-27: a day's line stands over the first message of each day.
   it("says each day over its first message", async () => {
     const yesterday = new Date(2026, 0, 2, 15).getTime();

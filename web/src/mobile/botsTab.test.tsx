@@ -1517,6 +1517,8 @@ it("distinguishes a connected program, the operator and a local program in a pho
     await answer({ ok: true, value: { ...page(), row: posted, items: [reply, mine, local] } });
     expect(all('[data-desk-chat] [data-post-author="connection"]').map((one) => one.firstElementChild?.textContent)).toEqual(["Hermes", "Hermes"]);
     expect(q('[data-desk-chat] [data-post-author="operator"]')?.textContent).toBe("Me · via Muse");
+    // Mine stand at the right as bubbles, as on the desktop (Doop 16): the one from a program under its caption alone, the connection's at the left.
+    expect(all("[data-desk-chat] [data-desk-message-mine]").map((one) => [one.querySelector("[data-desk-message-head]")?.textContent ?? null, one.querySelector("[data-desk-user-words]")?.textContent])).toEqual([[null, "일정도 정리해 줘"], ["Me · via Muse", "자료도 모아 줘"]]);
   } finally {
     await unmount();
   }
