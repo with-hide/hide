@@ -540,7 +540,7 @@ function VoiceComposer({ state, now }: { state: VoiceSceneState; now: number }) 
 function talkItems(now: number): DeskItem[] {
   return [
     { kind: "user", id: 1, text: "오늘 미션 어디까지 왔어?", at_ms: now - 40_000, mentions: [], spoken: true },
-    { kind: "reply", id: 2, agent: "claude", text: "mission-166은 7단계 중 7단계 끝났고 설치까지 됐어요. mission-163은 #4135 CI 결과를 기다리는 중이에요.", at_ms: now - 30_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: "mission-166은 7단계 중 7단계 끝났고 설치까지 됐어요. mission-163은 PR 4135의 CI 결과를 기다리는 중이에요.", at_ms: now - 30_000, state: "done", thought_ms: null, mentions: [], missions: [] },
   ];
 }
 
@@ -562,7 +562,7 @@ function AskTalkBoard({ now }: { now: number }) {
   const update: AskPicked = { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "region", app: "Figma", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: SCENE_BUNDLE, failure: null };
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: "이 버튼 여백 맞아?", at_ms: now - 20_000, mentions: [], spoken: true },
-    { kind: "reply", id: 2, agent: "claude", text: "이 버튼은 여백이 위아래 달라요. 위가 12px, 아래가 8px이에요.", at_ms: now - 10_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: "이 버튼은 여백이 위아래 달라요. 위가 아래보다 조금 넓어요.", at_ms: now - 10_000, state: "done", thought_ms: null, mentions: [], missions: [] },
   ];
   return (
     <div className="bg-card p-xl" style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }} data-scene-state="talk-ask">
