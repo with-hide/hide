@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deskThread } from "./deskFront";
-import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskAtRight, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, putConversationAway, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, unfoldBox } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskAtRight, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, putConversationAway, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -280,23 +280,23 @@ describe("a thread at the right", () => {
     expect(closeSide(asked, true)).toMatchObject({ thread: null, box: "centre", keyboard: "centre" });
   });
 
-  // Contract B21, B22: each bot comes back to the box it was left in, and a fold follows the cursor, never the scroll or a
+  // Contract B21, B22: each bot comes back to the box it was left in, and the dimmed one follows the cursor, never the scroll or a
   // selection, which change nothing here.
   it("keeps which of the two boxes is open by bot, and opens the centre's while nothing at the right has a box", () => {
     const none = { centre: false, side: false };
     const both = openThread(DESK_ROOM_CLOSED, 12, "a");
-    expect(openBox(both, false, none)).toBe("side");
-    const centre = unfoldBox(both, "centre");
+    expect(activeBox(both, false, none)).toBe("side");
+    const centre = enterBox(both, "centre");
     expect(centre).toMatchObject({ box: "centre", keyboard: "centre" });
-    expect(openBox(centre, false, none)).toBe("centre");
-    expect(openBox(centre, true, none), "a narrow room's right side stands over the conversation").toBe("side");
+    expect(activeBox(centre, false, none)).toBe("centre");
+    expect(activeBox(centre, true, none), "a narrow room's right side stands over the conversation").toBe("side");
     const other = openThread(openBot(centre, "b"), 3, "b");
     expect(other.box).toBe("side");
     expect(openBot(other, "a", { thread: 12 })).toMatchObject({ thread: 12, box: "centre" });
     expect(openBot(openBot(other, "a"), "b", { thread: 3 })).toMatchObject({ thread: 3, box: "side", keyboard: "side" });
-    expect(openBox({ ...both, settings: { id: "a" } }, false, none), "the settings have no box").toBe("centre");
-    expect(openBox(both, false, { centre: false, side: true }), "a blocked box folds the other never").toBe("centre");
-    expect(unfoldBox(DESK_ROOM_CLOSED, "side")).toBe(DESK_ROOM_CLOSED);
+    expect(activeBox({ ...both, settings: { id: "a" } }, false, none), "the settings have no box").toBe("centre");
+    expect(activeBox(both, false, { centre: false, side: true }), "a blocked box never takes the cursor from the other").toBe("centre");
+    expect(enterBox(DESK_ROOM_CLOSED, "side")).toBe(DESK_ROOM_CLOSED);
   });
 
   // Contract B6 (drawing 07): `스레드 열기` stands an empty new thread; its first send puts the thread in its place.
@@ -309,7 +309,7 @@ describe("a thread at the right", () => {
     const moved = openThread(open, 12);
     expect(moved.start).toBeNull();
     expect(sentStart(moved, start, 13), "the operator opened another thread meanwhile").toBe(moved);
-    expect(sentStart(unfoldBox(open, "centre"), start, 13), "writing in the conversation, the cursor stays there").toMatchObject({ thread: 13, box: "centre", keyboard: null });
+    expect(sentStart(enterBox(open, "centre"), start, 13), "writing in the conversation, the cursor stays there").toMatchObject({ thread: 13, box: "centre", keyboard: null });
   });
 
   // Contract B23 (drawing 08): the message a thread started from is gone to with the side and the cursor staying; in a

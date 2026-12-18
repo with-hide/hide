@@ -693,7 +693,6 @@ fn publish_session(
 ) -> bool {
     let mut payload = session.project();
     let healing = &session.published_state().healing;
-    let not_resumed = &session.published_state().not_resumed;
     let overlay = labels.as_mut().map(|worker| {
         exchange_pull_requests(context, worker);
         hand_memory_receipts(context, worker);
@@ -715,16 +714,15 @@ fn publish_session(
                 if !guard.remote_coordinator_is_current(target_id, &context.engine) {
                     return false;
                 }
-                let tokens =
-                    guard.observe_device_session(target_id, &mut payload, overlay.as_ref());
-                guard.take_heal(target_id, context.engine.as_ref(), crate::links::now_ms());
-                guard.end_unresumed(target_id, None, &payload, not_resumed);
-                guard.note_healing(target_id, healing, crate::links::now_ms());
-                // The restore after the device's switch said what it closed.
-                if let Some(left) = &session.published_state().not_carried {
-                    guard.settle_switch_open(target_id, left);
-                }
-                tokens
+                guard.device_session_pass(
+                    target_id,
+                    context.engine.as_ref(),
+                    &mut payload,
+                    overlay.as_ref(),
+                    healing,
+                    session.published_state().not_carried.as_deref(),
+                    crate::links::now_ms(),
+                )
             }
             Err(_) => return false,
         };
@@ -944,11 +942,8 @@ fn publish_session(
     };
     let changed = match runtime.lock() {
         Ok(mut guard) => {
-            // An agent a restore did not resume is ended, with the engine
-            // still naming it until an agent shows in its pane.
             let device = guard.node().to_string();
             guard.take_heal(&device, context.engine.as_ref(), crate::links::now_ms());
-            guard.end_unresumed(&device, host_scope, &payload, not_resumed);
             guard.note_healing(&device, healing, crate::links::now_ms());
             // The ingest observes this payload for delivery and lays the
             // turns its observations wait on, with this pass's overlay.

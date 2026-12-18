@@ -121,7 +121,7 @@ test("typing in the conversation keeps the keyboard, a syllable being composed, 
   }
 });
 
-test("a thread pressed on its line opens at the right with the conversation's box folded over its words, a message's 스레드 열기 starts one not sent yet, and a narrow window shows one side at a time (drawings 01, 03, 06, 07, 13) @platform", async ({ page }) => {
+test("a thread pressed on its line opens at the right with the conversation's box dimmed at its size, a message's 스레드 열기 starts one not sent yet, and a narrow window shows one side at a time (drawings 01, 03, 06, 07, 13) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startTalk(page, "bot-talk-sides");
@@ -133,23 +133,27 @@ test("a thread pressed on its line opens at the right with the conversation's bo
     await screenshot(page, "bot-talk-01");
     await page.keyboard.type("그리고 영상 길이는 8분 안쪽으로");
 
-    // A line pressed: its thread at the right with the keyboard, the conversation's box one line saying what was written.
+    // A line pressed: its thread at the right with the keyboard, the conversation's box whole beside it, dimmed, with its words.
     const line = room.locator(`[data-desk-line='${POSTS}']`);
     await line.locator("[data-desk-line-open]").click();
     const side = page.locator(`[data-hide-bot-thread='${POSTS}']`);
     await expect(side.locator("[data-desk-composer-input]")).toBeFocused();
     await expect(line.locator("[data-desk-line-open]")).toHaveAttribute("aria-current", "true");
-    await expect(room.locator("[data-desk-composer-folded-words]")).toHaveText("그리고 영상 길이는 8분 안쪽으로");
-    await expect(page.locator("[data-desk-composer-send]")).toHaveCount(1);
+    await expect(room.locator("[data-desk-composer-dimmed]")).toHaveCount(1);
+    await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로");
+    await expect(page.locator("[data-desk-composer-send]")).toHaveCount(2);
+    const heights = async () => Promise.all([room, side].map(async (at) => (await at.locator("[data-desk-composer]").boundingBox())?.height));
+    const dimmedHeights = await heights();
     await screenshot(page, "bot-talk-03");
     await page.keyboard.type("실제 사례로 가자");
 
-    // The folded box pressed: the words come back with the caret at their end, and the thread's box folds over its own.
-    await room.locator("[data-desk-composer-unfold]").click();
+    // The dimmed box pressed off its words: they take the caret at their end, and the thread's box dims, neither box resized.
+    await room.locator("[data-desk-composer-to]").click();
     await expect(centre).toBeFocused();
     await page.keyboard.type("!");
     await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로!");
-    await expect(side.locator("[data-desk-composer-folded-words]")).toHaveText("실제 사례로 가자");
+    await expect(side.locator("[data-desk-composer-dimmed] [data-desk-composer-input]")).toHaveText("실제 사례로 가자");
+    expect(await heights()).toEqual(dimmedHeights);
     await screenshot(page, "bot-talk-04");
 
     // 스레드 열기 on a message: an empty new thread at the right; words in it leave a dashed line under the message.

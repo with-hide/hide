@@ -722,6 +722,9 @@ impl OwnEngine<'_> {
                 if let Some(missed) = &applied.resume_missed {
                     self.say_not_resumed(&missed.not_resumed(pane));
                 }
+                if let Some(pid) = applied.ask_left {
+                    self.ask_left(pane, pid);
+                }
                 if applied.rules_for.is_some() {
                     self.give_rules(pane);
                 }
@@ -748,6 +751,80 @@ impl OwnEngine<'_> {
                 }
                 early.push((pane.to_owned(), facts.clone()));
             }
+        }
+    }
+
+    /// Looks, on a thread of its own, whether the process `pid` of the agent
+    /// that gave `pane`'s terminal back to its shell still runs under it
+    /// ([`agents::Left`]): an agent that ended leaves the pane running no
+    /// agent, which is published; one the shell stopped (Ctrl+Z) or runs in
+    /// the background still runs. A node that does not answer is asked
+    /// again, up to [`agents::LEFT_TRIES`] times with the wait the pane's
+    /// look says, and so is one whose shell drew a prompt meanwhile; then the
+    /// shell's next prompt looks again. A node that refuses the look for good
+    /// ([`agents::LeftAnswer::Refused`]) is logged once and not asked again. One look per pane at a time, each bounded by
+    /// the node's ask wait, and no wait or announcement holds the topology.
+    #[allow(clippy::disallowed_methods)] // waits between looks the node could not answer, bounded by LEFT_TRIES
+    fn ask_left(&self, pane: &str, pid: u32) {
+        let shared = Arc::clone(&self.shared);
+        let watched = pane.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("hide-left-agent".to_owned())
+            .spawn(move || {
+                let engine = OwnEngine {
+                    shared,
+                    gates: Vec::new(),
+                    saver: None,
+                };
+                loop {
+                    let reply = engine.shared.holders.process(
+                        &watched,
+                        pid,
+                        hide_node_link::link_panes::ASK_WAIT,
+                    );
+                    let answer = agents::LeftAnswer::of(&reply);
+                    if let Err(error) = &reply {
+                        let kind = if answer == agents::LeftAnswer::Refused {
+                            "agent.left_refused"
+                        } else {
+                            "agent.left_unread"
+                        };
+                        crate::diagnostic!(serde_json::json!({
+                            "component": "own_engine",
+                            "kind": kind,
+                            "pane_id": watched,
+                            "pid": pid,
+                            "message": error.to_string(),
+                        }));
+                    }
+                    // The topology's lock ends with this statement: nothing
+                    // below, a wait or the announcement that settles early
+                    // facts under that lock, holds it.
+                    let look = engine.topology().left_answered(&watched, pid, answer);
+                    match look {
+                        agents::LeftLook::Gone => {
+                            engine.changed();
+                            break;
+                        }
+                        agents::LeftLook::Kept => break,
+                        agents::LeftLook::Retry(wait) => std::thread::sleep(wait),
+                        agents::LeftLook::Again => {}
+                    }
+                    if engine.running().is_err() {
+                        break;
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "agent.left_unread",
+                "pane_id": pane,
+                "pid": pid,
+                "message": error.to_string(),
+            }));
+            // Kept until the shell's next prompt looks again.
+            self.topology().left_unasked(pane, pid);
         }
     }
 
@@ -779,6 +856,9 @@ impl OwnEngine<'_> {
                 settled_unread(&pane, &applied);
                 if let Some(missed) = &applied.resume_missed {
                     self.say_not_resumed(&missed.not_resumed(&pane));
+                }
+                if let Some(pid) = applied.ask_left {
+                    self.ask_left(&pane, pid);
                 }
                 if applied.rules_for.is_some() {
                     self.give_rules(&pane);
@@ -3170,6 +3250,12 @@ mod tests {
         /// not name is no process in the pane. The pids read, in order.
         programs: Mutex<BTreeMap<u32, hide_node_link::holders::HolderProcess>>,
         programs_read: Mutex<Vec<u32>>,
+        /// How many of the next reads of a process are lost, as a node's
+        /// ask that never comes back.
+        programs_lost: Mutex<usize>,
+        /// Every read of a process is refused for good, as a node that does
+        /// not know the ask refuses it.
+        programs_refused: Mutex<bool>,
     }
 
     impl Holders {
@@ -3468,6 +3554,20 @@ mod tests {
             _: Duration,
         ) -> Result<Option<hide_node_link::holders::HolderProcess>, HolderError> {
             self.programs_read.lock().unwrap().push(pid);
+            if *self.programs_refused.lock().unwrap() {
+                return Err(HolderError::Refused {
+                    code: "invalid_request".to_owned(),
+                    message: "unknown pane call (fixture)".to_owned(),
+                });
+            }
+            let mut lost = self.programs_lost.lock().unwrap();
+            if *lost > 0 {
+                *lost -= 1;
+                return Err(HolderError::Unreachable {
+                    message: "the ask was lost".to_owned(),
+                });
+            }
+            drop(lost);
             Ok(self.programs.lock().unwrap().get(&pid).cloned())
         }
         fn processes(&self, pane: &str, within: Duration) -> Result<HolderProcesses, HolderError> {
@@ -6413,9 +6513,9 @@ mod tests {
         )
         .unwrap();
         settles("the resume is named as not resumed", || {
-            !engine.session(WAIT).unwrap().not_resumed.is_empty()
+            !engine.session(WAIT).unwrap().not_resumed().is_empty()
         });
-        let left = engine.session(WAIT).unwrap().not_resumed;
+        let left = engine.session(WAIT).unwrap().not_resumed();
         assert_eq!(left[0].pane_id, pane);
         assert!(
             left[0].why.contains("/opt/gw: it is gone"),
@@ -7980,7 +8080,7 @@ mod tests {
             holders.typed(codex)
         );
         assert!(
-            next.session(WAIT).unwrap().not_resumed.is_empty(),
+            next.session(WAIT).unwrap().not_resumed().is_empty(),
             "both were resumed"
         );
     }
@@ -8010,7 +8110,7 @@ mod tests {
                 holders.typed(pane)
             );
         }
-        assert!(next.session(WAIT).unwrap().not_resumed.is_empty());
+        assert!(next.session(WAIT).unwrap().not_resumed().is_empty());
     }
 
     /// Issue 653: a resume that cannot be typed on either try leaves its pane a
@@ -8036,9 +8136,9 @@ mod tests {
             holders.typed(codex)
         );
         settles("the lost resume is named", || {
-            !next.session(WAIT).unwrap().not_resumed.is_empty()
+            !next.session(WAIT).unwrap().not_resumed().is_empty()
         });
-        let left = next.session(WAIT).unwrap().not_resumed;
+        let left = next.session(WAIT).unwrap().not_resumed();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].pane_id, *claude);
         assert_eq!(left[0].agent, "claude-code", "the definition's id");
@@ -8093,9 +8193,9 @@ mod tests {
             holders.typed(codex)
         );
         settles("the OpenCode pane is named", || {
-            !next.session(WAIT).unwrap().not_resumed.is_empty()
+            !next.session(WAIT).unwrap().not_resumed().is_empty()
         });
-        let left = next.session(WAIT).unwrap().not_resumed;
+        let left = next.session(WAIT).unwrap().not_resumed();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].pane_id, *claude);
         assert_eq!(left[0].agent, "opencode");
@@ -8143,7 +8243,7 @@ mod tests {
             );
         }
         assert!(
-            next.session(WAIT).unwrap().not_resumed.is_empty(),
+            next.session(WAIT).unwrap().not_resumed().is_empty(),
             "both resumes are starting"
         );
         (rebooted, holders, next)
@@ -8161,11 +8261,11 @@ mod tests {
         let [claude, codex] = &rebooted.panes;
         holders.say(claude, &running("claude", ScreenState::Working));
         assert!(
-            next.session(WAIT).unwrap().not_resumed.is_empty(),
+            next.session(WAIT).unwrap().not_resumed().is_empty(),
             "its program shows"
         );
         holders.say(claude, &PaneFacts::default());
-        let left = next.session(WAIT).unwrap().not_resumed;
+        let left = next.session(WAIT).unwrap().not_resumed();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].pane_id, *claude);
         assert_eq!(left[0].agent, "claude-code", "the definition's id");
@@ -8193,18 +8293,18 @@ mod tests {
         let moment = std::time::Duration::from_secs(1);
         age_start(&next, claude, agents::START_DEADLINE - moment);
         assert!(
-            next.session(WAIT).unwrap().not_resumed.is_empty(),
+            next.session(WAIT).unwrap().not_resumed().is_empty(),
             "a shell is what a start's pane shows before its program does"
         );
         age_start(&next, claude, moment * 2);
-        let left = next.session(WAIT).unwrap().not_resumed;
+        let left = next.session(WAIT).unwrap().not_resumed();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].pane_id, *claude);
         assert_eq!(left[0].session.as_deref(), Some("s-claude"));
         assert!(left[0].why.contains("deadline"), "{}", left[0].why);
         // The next read and the shell's next report name it again, once.
         holders.say(claude, &PaneFacts::default());
-        assert_eq!(next.session(WAIT).unwrap().not_resumed, left);
+        assert_eq!(next.session(WAIT).unwrap().not_resumed(), left);
         assert!(next.topology().pane(claude).unwrap().agent.is_none());
         assert!(saved_agent(&next, claude).is_none());
         assert!(
@@ -8214,8 +8314,8 @@ mod tests {
     }
 
     /// An agent a resume brought back, past its settle, that then ends in its
-    /// pane is an ordinary agent ending, whose hooks end its registration:
-    /// the restore does not name it.
+    /// pane is an ordinary agent ending, which leaves the pane its shell's
+    /// alone (`NoAgent::Exited`): the restore does not name it.
     #[test]
     fn a_resumed_agent_that_ends_after_its_start_settled_is_not_named() {
         let (rebooted, holders, next) = resumed_after_reboot();
@@ -8224,8 +8324,215 @@ mod tests {
         settle_start(&next, claude);
         holders.say(claude, &claude_at_prompt());
         holders.say(claude, &PaneFacts::default());
-        assert!(next.session(WAIT).unwrap().not_resumed.is_empty());
+        assert!(next.session(WAIT).unwrap().not_resumed().is_empty());
         assert!(next.topology().pane(claude).unwrap().agent.is_none());
+    }
+
+    /// The pane's shell alone in its terminal's foreground, its `prompts`th
+    /// prompt drawn.
+    fn shell_alone(prompts: u64) -> PaneFacts {
+        PaneFacts {
+            shell_foreground: true,
+            prompts,
+            ..PaneFacts::default()
+        }
+    }
+
+    fn runs_no_agent(engine: &OwnEngine, pane: &str) -> bool {
+        engine
+            .session(WAIT)
+            .unwrap()
+            .panes
+            .iter()
+            .find(|projected| projected.pane_id == pane)
+            .expect("the pane is projected")
+            .no_agent
+            .is_some()
+    }
+
+    /// Whether the look at the process of the agent that left `pane` has
+    /// answered, with the agent still held as one that may run.
+    fn left_looked(engine: &OwnEngine, pane: &str) -> bool {
+        engine
+            .topology()
+            .pane(pane)
+            .unwrap()
+            .live
+            .left
+            .as_ref()
+            .is_some_and(|left| !left.asking)
+    }
+
+    /// The operator's report of 2026-12-18: an agent whose program ended in
+    /// its pane left it a shell with its registration running. The shell
+    /// taking the terminal back is the same for an agent that ended and one
+    /// the shell stopped (Ctrl+Z), so the engine looks at the agent's
+    /// process: a stopped one still runs under the shell and the pane still
+    /// holds it, through `fg`, until a prompt after it ended (`kill %1`, or
+    /// `fg` and quit) finds it gone. A long command the agent runs in the
+    /// foreground leaves it the pane's agent.
+    #[test]
+    fn a_pane_runs_no_agent_once_the_process_of_the_agent_that_left_it_has_ended() {
+        let (holders, engine, pane) = shell_pane();
+        holders.say(&pane, &shell_alone(1));
+        assert!(runs_no_agent(&engine, &pane), "a shell alone runs no agent");
+        // Claude Code shows as process 77 and runs a long command.
+        holders.say(&pane, &claude_at_prompt());
+        assert!(!runs_no_agent(&engine, &pane));
+        holders.say(
+            &pane,
+            &running("cargo", hide_node_link::holders::ScreenState::Working),
+        );
+        assert!(engine.topology().pane(&pane).unwrap().agent.is_some());
+        assert!(!runs_no_agent(&engine, &pane), "its command holds the pane");
+        // Ctrl+Z: the shell holds the terminal, the agent still runs under it.
+        let stopped = hide_node_link::holders::HolderProcess {
+            started: 1,
+            parent: Some(41),
+            argv: vec!["claude".to_owned()],
+        };
+        holders.programs.lock().unwrap().insert(77, stopped);
+        holders.say(&pane, &claude_at_prompt());
+        holders.say(&pane, &shell_alone(2));
+        settles("the stopped agent is looked at", || {
+            left_looked(&engine, &pane)
+        });
+        assert_eq!(*holders.programs_read.lock().unwrap(), [77]);
+        assert!(!runs_no_agent(&engine, &pane), "a stopped agent may run");
+        // The same prompt asks nothing again; `kill %1` and the next prompt do.
+        holders.programs.lock().unwrap().clear();
+        holders.say(&pane, &shell_alone(2));
+        assert_eq!(holders.programs_read.lock().unwrap().len(), 1);
+        holders.say(&pane, &shell_alone(3));
+        settles("the ended agent is found gone", || {
+            runs_no_agent(&engine, &pane)
+        });
+        assert_eq!(*holders.programs_read.lock().unwrap(), [77, 77]);
+        // An agent that shows again and quits is found gone at once.
+        holders.say(&pane, &claude_at_prompt());
+        assert!(!runs_no_agent(&engine, &pane));
+        holders.say(&pane, &shell_alone(4));
+        settles("the agent that quit is found gone", || {
+            runs_no_agent(&engine, &pane)
+        });
+    }
+
+    /// A look the node could not answer is made again a moment later, so an
+    /// agent that ended in a pane no one types into again is still found
+    /// gone (review of #4135, O1).
+    #[test]
+    fn a_look_the_node_did_not_answer_is_made_again_without_a_new_prompt() {
+        let (holders, engine, pane) = shell_pane();
+        holders.say(&pane, &claude_at_prompt());
+        *holders.programs_lost.lock().unwrap() = 1;
+        holders.say(&pane, &shell_alone(1));
+        settles("the second look finds the agent gone", || {
+            runs_no_agent(&engine, &pane)
+        });
+        assert_eq!(*holders.programs_read.lock().unwrap(), [77, 77]);
+    }
+
+    /// A node that refuses the look for good (one that does not know it) is
+    /// asked once: the pane holds the agent with no retry and no look at
+    /// the shell's later prompts, where a node that did not answer is asked
+    /// again (`a_look_the_node_did_not_answer_is_made_again_without_a_new_prompt`).
+    #[test]
+    fn a_look_the_node_refuses_for_good_is_not_made_again() {
+        let (holders, engine, pane) = shell_pane();
+        holders.say(&pane, &claude_at_prompt());
+        *holders.programs_refused.lock().unwrap() = true;
+        holders.say(&pane, &shell_alone(1));
+        settles("the refused look is answered", || {
+            left_looked(&engine, &pane)
+        });
+        assert_eq!(*holders.programs_read.lock().unwrap(), [77]);
+        holders.say(&pane, &shell_alone(2));
+        holders.say(&pane, &shell_alone(3));
+        assert_eq!(
+            *holders.programs_read.lock().unwrap(),
+            [77],
+            "no prompt asks a node that refused for good"
+        );
+        assert!(!runs_no_agent(&engine, &pane), "the agent may still run");
+        // An agent that shows there again is looked at afresh when it leaves.
+        *holders.programs_refused.lock().unwrap() = false;
+        holders.say(&pane, &claude_at_prompt());
+        holders.say(&pane, &shell_alone(4));
+        settles("the agent is found gone", || runs_no_agent(&engine, &pane));
+    }
+
+    /// Which replies of the node may be answered when asked again, by the
+    /// codes the node and its link send: only a refusal known to last
+    /// (`invalid_request` or `unsupported` from a node that does not know the
+    /// ask, `unsupported_holder`, `pane_not_running`, no such pane) is
+    /// refused for good; the link's own `node_busy` and `node_not_connected`,
+    /// the node's queue full (`busy`, `hide-host` `serve`), a pane still
+    /// starting, an unreachable node and any code not known to last are
+    /// asked again.
+    #[test]
+    fn a_reply_to_the_look_is_refused_for_good_only_when_it_lasts() {
+        use agents::LeftAnswer;
+        let refused = |code: &str| {
+            Err(HolderError::Refused {
+                code: code.to_owned(),
+                message: String::new(),
+            })
+        };
+        assert_eq!(LeftAnswer::of(&Ok(None)), LeftAnswer::Runs(false));
+        let unreachable = Err(HolderError::Unreachable {
+            message: String::new(),
+        });
+        assert_eq!(LeftAnswer::of(&unreachable), LeftAnswer::Unanswered);
+        for code in [
+            "node_not_connected",
+            "node_busy",
+            hide_node_link::ErrorCode::Busy.as_str(),
+            hide_node_link::holders::PANE_STARTING,
+            "a_code_no_one_knows_yet",
+        ] {
+            assert_eq!(
+                LeftAnswer::of(&refused(code)),
+                LeftAnswer::Unanswered,
+                "{code}"
+            );
+        }
+        for code in [
+            hide_node_link::ErrorCode::InvalidRequest.as_str(),
+            hide_node_link::ErrorCode::Unsupported.as_str(),
+            hide_node_link::holders::UNSUPPORTED_HOLDER,
+            hide_node_link::holders::PANE_NOT_RUNNING,
+        ] {
+            assert_eq!(
+                LeftAnswer::of(&refused(code)),
+                LeftAnswer::Refused,
+                "{code}"
+            );
+        }
+        let gone = Err(HolderError::NoPane {
+            message: String::new(),
+        });
+        assert_eq!(LeftAnswer::of(&gone), LeftAnswer::Refused);
+    }
+
+    /// Review of #4135 (N1): the look lets go of the topology before it
+    /// announces the agent gone, whose announcement settles the facts kept
+    /// for panes the topology does not hold yet under that lock: with such
+    /// facts waiting, the pane still reads as running no agent and the
+    /// engine keeps answering, where the look held the lock into the
+    /// announcement and locked itself out.
+    #[test]
+    fn an_agent_found_gone_while_early_facts_wait_leaves_the_topology_free() {
+        let (holders, engine, pane) = shell_pane();
+        holders.say(&pane, &claude_at_prompt());
+        holders.say("w9:p9", &shell_alone(1));
+        assert_eq!(engine.shared.early.lock().unwrap().len(), 1);
+        holders.say(&pane, &shell_alone(1));
+        settles("the agent is found gone", || runs_no_agent(&engine, &pane));
+        assert_eq!(
+            engine.shared.early.lock().unwrap().len(),
+            1,
+            "the waiting facts stay for their pane"
+        );
     }
 
     /// Issue 653: the resumes of a restore are typed one pane after another,
@@ -8242,6 +8549,12 @@ mod tests {
         admitted
             .recv_timeout(Duration::from_secs(10))
             .expect("the first resume reaches its holder");
+        // A pane whose resume is still to type runs its agent, whatever its
+        // shell alone in front says (review of #4135, O4).
+        for pane in &rebooted.panes {
+            holders.say(pane, &shell_alone(1));
+            assert!(!runs_no_agent(&next, pane), "{pane} waits for its resume");
+        }
         let saved = next.topology().to_saved();
         let kinds: Vec<_> = saved
             .workspaces

@@ -5,7 +5,6 @@
 import type { Rectangle } from "electron";
 import { ASK_PARAM, ASK_WINDOW, CARD_SHADOW } from "../../../../web/src/hostAsk";
 import { isInterfaceLanguage } from "../../../../web/src/i18n/locale";
-import { onScreen, workAreaOf, type Place } from "./places";
 
 /**
  * The small window's address: the daemon URL the main window loads (its
@@ -76,16 +75,41 @@ export function askWindowBounds({ pointer, beside }: AskPlace, workArea: Rectang
   );
 }
 
+/** The room between the small window's card and the desk Hide, which the card's tail crosses. */
+const TAIL_GAP = 14;
+
 /**
- * Where the small window opens once the operator dragged it (`places.ts`): its card's top left where they put it, its
- * height the page's, moved the least it takes to stand whole on a screen as it grows.
+ * Where the small window unfolds beside the desk Hide (Doop page `Hide & Peek 책상 위 Hide · 시나리오 (12-17)`): its card
+ * over Hide's body with their right edges together, or under it where the work area has no room above, kept whole on the
+ * work area; only the room for the shadow may reach past it.
  */
-export function askWindowAt(card: Place, workAreas: readonly Rectangle[], height: number = ASK_WINDOW.initialHeight): Rectangle {
-  const wanted = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight));
-  // No taller than the work area it stands on: a display with less room than the card would leave its foot off it.
-  const area = workAreaOf({ x: card.x, y: card.y, width: ASK_WINDOW.width, height: wanted }, workAreas);
-  const tall = area ? Math.min(wanted, area.height) : wanted;
-  return windowOf(onScreen({ x: card.x, y: card.y, width: ASK_WINDOW.width, height: tall }, workAreas));
+export function askWindowBeside(body: Rectangle, workArea: Rectangle, height: number = ASK_WINDOW.initialHeight, chosen: { width: number; height: number } | null = null): Rectangle {
+  const sized = chosen ? askCardSize(chosen, workArea) : null;
+  const width = sized?.width ?? Math.min(ASK_WINDOW.width, workArea.width);
+  const tall = sized?.height ?? Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
+  const right = workArea.x + workArea.width, bottom = workArea.y + workArea.height;
+  const x = within(body.x + body.width - width, workArea.x, right - width);
+  const above = body.y - TAIL_GAP - tall;
+  const y = above >= workArea.y ? above : within(body.y + body.height + TAIL_GAP, workArea.y, bottom - tall);
+  return windowOf({ x: Math.round(x), y: Math.round(y), width, height: tall });
+}
+
+/**
+ * A card size the operator chose by its edges, kept within the widths the small window takes (`ASK_WINDOW.minWidth` to
+ * `maxWidth`, no wider than the work area) and from its least height to the work area's.
+ */
+export function askCardSize(size: { width: number; height: number }, workArea: Rectangle): { width: number; height: number } {
+  const width = Math.round(Math.min(Math.max(size.width, ASK_WINDOW.minWidth), ASK_WINDOW.maxWidth, workArea.width));
+  const height = Math.round(Math.min(Math.max(size.height, ASK_WINDOW.minChosenHeight), workArea.height));
+  return { width, height };
+}
+
+/** Where the desk Hide stands from a card: under it or over it, its middle from the card's left; null beside it. */
+export function tailToward(card: Rectangle, body: Rectangle): { side: "down" | "up"; x: number } | null {
+  const x = Math.round(body.x + body.width / 2 - card.x);
+  if (body.y >= card.y + card.height) return { side: "down", x };
+  if (body.y + body.height <= card.y) return { side: "up", x };
+  return null;
 }
 
 /** Whether the small window at `window` stands above the region or element it opened beside, whose name then goes below. */
@@ -101,10 +125,11 @@ export function cardAbove(window: Rectangle, beside: Rectangle | null): boolean 
  * the contract's, since a scaled display rounds what `getBounds` answers and a
  * size read back and set again would grow by that rounding on every resize.
  */
-export function askWindowResized(current: Rectangle, height: unknown, workArea: Rectangle): Rectangle | null {
+export function askWindowResized(current: Rectangle, height: unknown, workArea: Rectangle, chosen: { width: number; height: number } | null = null): Rectangle | null {
   if (typeof height !== "number" || !Number.isFinite(height)) return null;
-  const tall = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
+  const sized = chosen ? askCardSize(chosen, workArea) : null;
+  const tall = sized?.height ?? Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
   const card = cardOf(current);
   const y = Math.min(card.y, workArea.y + workArea.height - tall);
-  return windowOf({ x: card.x, y: Math.max(workArea.y, y), width: Math.min(ASK_WINDOW.width, workArea.width), height: tall });
+  return windowOf({ x: card.x, y: Math.max(workArea.y, y), width: sized?.width ?? Math.min(ASK_WINDOW.width, workArea.width), height: tall });
 }

@@ -201,7 +201,7 @@ export function cancelVoice(): void {
   end();
 }
 
-/** The box `box` is gone (unmounted, folded): its session is cancelled and its line and text dropped. */
+/** The box `box` is gone (unmounted): its session is cancelled and its line and text dropped. */
 export function releaseVoiceBox(box: string): void {
   if (waiting === box) waiting = null;
   if (state().session?.box === box) cancelVoice();

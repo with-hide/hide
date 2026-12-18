@@ -5,6 +5,7 @@ import path from "node:path";
 import { app, BrowserWindow, globalShortcut, Menu, screen } from "electron";
 import { loadEnv } from "./env";
 import { DesktopHost } from "./host";
+import { keepBehind } from "./keepBehind";
 import { HostLog } from "./log";
 import { ASK_PRESS_SWITCH, SHOW_INACTIVE_SWITCH } from "./launchSwitches";
 import { keySystemOf, systemRegistry, type Command } from "../../../web/src/shortcuts";
@@ -22,7 +23,8 @@ import { MiniWindow } from "./ask/mini/miniWindow";
 import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, AskSwitch, askHotkeyFile, askSupported } from "./ask/hotkey";
-import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
+import type { DeskPose } from "./ask/deskHide";
+import { HostTray, hasTray, peekItems, trayIconFile, trayTemplate, type PeekMenu, type TrayDot } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
@@ -90,6 +92,10 @@ if (!app.requestSingleInstanceLock()) {
   // Settings › Labs' switch, and the app menu's and the tray's while it is on; null on a system without the feature. Every part of the feature asks this one whether it is on.
   let askSwitch: AskSwitch | null = null;
   const askOn = () => askSwitch?.on ?? false;
+  // A window of Hide's own that is none of Hide & Peek's took the keyboard: the small window folds into the desk Hide.
+  app.on("browser-window-focus", (_event, window) => {
+    if (ask && !ask.owns(window) && !ask.isSmall(window) && !(mini?.owns(window) ?? false) && !(arrow?.owns(window) ?? false)) ask.otherWindowFocused();
+  });
   const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false) || (arrow?.owns(window) ?? false), () => staysWithoutWindow(process.platform, askOn()), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
@@ -98,15 +104,35 @@ if (!app.requestSingleInstanceLock()) {
     : null;
   if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
   let tray: HostTray | null = null;
-  // The tray is there while the app stays with no window (`staysWithoutWindow`): on Windows and Linux while the hotkey is on.
+  // The tray is there while Hide & Peek is on, on every system: macOS's menu bar face, and on Windows and Linux the way
+  // back to a window while the app stays with no window (`staysWithoutWindow`).
   const syncTray = () => {
-    const wanted = hasTray(process.platform) && staysWithoutWindow(process.platform, askOn());
-    if (wanted && !tray) tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
-    else if (!wanted && tray) {
+    const wanted = hasTray(askOn());
+    if (wanted && !tray) {
+      tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
+      tray.says(trayDot(peek.pose));
+      showTray();
+    } else if (!wanted && tray) {
       tray.destroy();
       tray = null;
     }
   };
+  // What Hide & Peek does now, as the desk Hide's pose says it, which the tray's dot and status follow.
+  let peek: { pose: DeskPose; doing: string | null } = { pose: "rest", doing: null };
+  const trayDot = (pose: DeskPose): TrayDot => (pose === "working" || pose === "using" ? "working" : pose === "asking" ? "asking" : pose === "done" ? "done" : null);
+  const peekStatus = (): string => {
+    const t = language.t;
+    if (peek.pose === "working") return peek.doing ?? t("native.deskHide.working");
+    if (peek.pose === "asking") return t("native.deskHide.asking");
+    if (peek.pose === "done") return t("native.deskHide.done");
+    if (peek.pose === "using") return t("native.peek.using");
+    if (peek.pose === "picking") return t("native.peek.picking");
+    return t("native.peek.rest");
+  };
+  const peekMenu = (): PeekMenu | undefined =>
+    ask && askSwitch && askOn()
+      ? { status: peekStatus(), chord: askSwitch.chord, openSmall: () => ask?.openSmall(), openHide: () => host.openHideBot(), desk: ask.deskShown, setDesk: (on) => (ask?.setDeskShown(on), showTray()) }
+      : undefined;
   // In the menus only while it is on, to turn it off there too: off, only Settings › Labs names it (operator, 2026-12-15).
   const arrowItem = (): AskArrowItem | undefined => (arrow && askOn() ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
   const askItem = (): AskHotkeyItem | undefined => (askSwitch && askOn() ? { on: true, chord: askSwitch.chord, toggle: (on) => askSwitch?.set(on) } : undefined);
@@ -141,7 +167,16 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem(), askArrow: arrowItem() })),
     );
-    tray?.show(trayTemplate({ t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem(), askArrow: arrowItem() }));
+    showTray(true);
+  };
+  // The tray's menu is built again only when what it shows changes: its status, the desk Hide's switch, the app menu's.
+  let trayShown: string | null = null;
+  const showTray = (force = false) => {
+    const menu = peekMenu();
+    const key = JSON.stringify([language.language, menu?.status, menu?.desk, askOn(), arrow?.on, askSwitch?.chord]);
+    if (!tray || (key === trayShown && !force)) return;
+    trayShown = key;
+    tray.show(trayTemplate({ t: language.t, platform: process.platform, open: () => host.reopen("tray"), quit: () => app.quit(), peek: menu, askHotkey: askItem(), askArrow: arrowItem() }));
   };
   host.listenDesk((on) => {
     desk = on;
@@ -195,7 +230,7 @@ if (!app.requestSingleInstanceLock()) {
         const appendFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_append_failed", fields);
         // The reader's id of one of Hide's own windows: its window number on macOS, its handle on Windows.
         const readerId = (window: BrowserWindow): string => `w-${process.platform === "win32" ? window.getNativeWindowHandle().readBigUInt64LE() : window.getMediaSourceId().split(":")[1]}`;
-        // Hide's small windows a background press goes through: the idle pick overlay, the small window, its pill and the mini; its main window covers as any window does.
+        // Hide's small windows a background press goes through: the idle pick overlay, the small window, the desk Hide and the mini; its main window covers as any window does.
         const seeThrough = (window: AdWindow) => passThrough(window) || BrowserWindow.getAllWindows().some((own) => !own.isDestroyed() && (ask?.isSmall(own) || mini?.owns(own)) && readerId(own) === window.id);
         act = new ActHost({
           passThrough,
@@ -226,16 +261,24 @@ if (!app.requestSingleInstanceLock()) {
         headed = tool;
         const actHost = act;
         let takeover: Takeover | null = null;
+        // A press on the mini, the small window, the desk Hide or the overlay never brings Hide in front (macOS).
+        const behind = keepBehind(process.platform, __dirname, log);
         mini = new MiniWindow({
           daemonUrl: () => host.daemonUrl(),
           language: () => language.language,
           distDir: __dirname,
           log,
+          keepBehind: behind,
           settle: (id, allow) => takeover?.settleFromMini(id, allow),
           stop: () => takeover?.stop(),
           expand: () => host.openHideBot(),
+          // While the desk Hide sits on the screen, the mini pops out over it (Doop `Hide & Peek 책상 위 Hide · 시나리오`).
+          anchor: () => ask?.miniAnchor() ?? null,
+          small: () => ask?.unfoldBesideHide(),
           // A mini gone while a step runs takes its 멈추기 with it: the step stops (review S8).
           gone: () => takeover?.stop(),
+          // A question the small window shows stands there alone: the mini steps aside for it (`shownInSmall`).
+          smallThread: () => ask?.shownThread() ?? null,
           toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
         });
         const shownMini = mini;
@@ -264,7 +307,10 @@ if (!app.requestSingleInstanceLock()) {
           confirmWords: (confirm) => confirmWords(confirm, language.t, language.language),
           journal: new FinalJournal(path.join(app.getPath("userData"), "ask-final.json"), (code) => log.event("ask.final_journal_failed", { code })),
           ended: (ids) => host.endScreenAsks(ids),
-          show: (view) => shownMini.show(view),
+          show: (view) => {
+            shownMini.show(view);
+            ask?.screenShown(view.kind);
+          },
           log,
         });
         screenControl = takeover;
@@ -283,17 +329,33 @@ if (!app.requestSingleInstanceLock()) {
           }),
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
+          openExternal: (url) => host.openExternal(url),
+          probePaths: (reported) => host.probeLocalPaths(reported),
+          openPath: (reported) => host.openLocalPath(reported),
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
           windowsChanged: lastWindowCheck,
+          smallMoved: () => mini?.smallMoved(),
           distDir: __dirname,
           chord: () => {
             if (!askSwitch) throw new Error("the ask host speaks of the chord before the switch is made");
             return askSwitch.chord;
           },
           showInactive,
+          keepBehind: behind,
+          // A right press on the desk Hide shows the tray's menu of Hide & Peek, at the pointer.
+          menu: () => {
+            const menu = peekMenu();
+            if (menu) Menu.buildFromTemplate(peekItems(menu, language.t)).popup();
+          },
+          trayAnchor: () => tray?.bounds() ?? null,
+          said: (pose, doing) => {
+            peek = { pose, doing };
+            tray?.says(trayDot(pose));
+            showTray();
+          },
         });
-        hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
+        hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => ask?.chordPressed());
         // The small window's page is loaded from the core before a press needs it.
         host.listenAttached(() => ask?.attached());
         askSwitch = new AskSwitch(hotkey, system, {

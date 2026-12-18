@@ -126,14 +126,23 @@ export function entriesIn(tree: AdNode, inList = false): AdNode[] {
 /**
  * The element acted on, found again in a fresh read: the one node of its
  * role, name and description that covers the same place, and, with `frame`,
- * stands wholly inside the window as it is now (`insideFrame`). Anything
- * else (it is gone, it moved away, another of the same name covers the place
- * too, or a box of another name took its place) is undefined, and no write,
- * Return or physical point goes to it.
+ * stands wholly inside the window as it is now (`insideFrame`). A node that
+ * holds another of its own role, name and place is one element drawn twice
+ * (YouTube's side links hold a part named as they are), and the outer one,
+ * which the read lists first, stands for it. Anything else (it is gone, it
+ * moved away, another of the same name covers the place beside it, or a box
+ * of another name took its place) is undefined, and no write, Return or
+ * physical point goes to it.
  */
 export function findSameNode(afterTree: AdNode, before: ElementIdentity, frame?: AdRect): AdNode | undefined {
   const found = alike(afterTree, before).filter((node) => samePlace(node.bounds, before.bounds) && (!frame || insideFrame(node, frame)));
-  return found.length === 1 ? found[0] : undefined;
+  const outer = found.filter((node) => !found.some((other) => other !== node && holdsNode(other, node)));
+  return outer.length === 1 ? outer[0] : undefined;
+}
+
+/** Whether `node` is somewhere inside `tree`. */
+function holdsNode(tree: AdNode, node: AdNode): boolean {
+  return (tree.children ?? []).some((child) => child === node || holdsNode(child, node));
 }
 
 /**

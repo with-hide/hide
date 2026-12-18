@@ -17,7 +17,7 @@ import { answerPlace, fileCheckout, type AnswerPlace, type ThreadProject } from 
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
-import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskAtRight, deskShown, endTerminal, followMoved, leftSession, openSession, glanceFolded, openBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type TalkSide } from "./deskRoom";
+import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskAtRight, deskShown, endTerminal, followMoved, leftSession, openSession, glanceFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type TalkSide } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace } from "./deskBots";
 import { botNowParts, nowSections } from "./deskNow";
@@ -180,11 +180,11 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // 개요 folded with nothing at the right: the head carries the way to unfold it.
   const kept = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   const folded = rightSide(place, glanceFolded(place, kept, narrow)) === null;
-  // Which of the two boxes stands unfolded (contract B21); a box whose agent is blocked keeps its own form.
-  // One with another agent picked to go on with sends again, so it unfolds as any other (`goOn` in `talkSend.ts`).
+  // Which of the two boxes the cursor is in, the other dimmed (contract B21); a box whose agent is blocked keeps its own form.
+  // One with another agent picked to go on with sends again, so it dims as any other (`goOn` in `talkSend.ts`).
   const goesOn = useUiStore(useShallow((s) => ({ centre: (s.deskBoxes[botBox(botId)]?.next ?? null) !== null, side: place.thread !== null && (s.deskBoxes[threadBox(place.thread)]?.next ?? null) !== null })));
   const blocked = useShellStore((s) => `${conversationRow(s.deskThreads, botId)?.blocked && !goesOn.centre ? "centre" : ""}${place.thread !== null && threadRow(place.thread, s.deskThreads)?.blocked && !goesOn.side ? "side" : ""}`);
-  const unfolded = openBox(place, narrow, { centre: blocked.startsWith("centre"), side: blocked.endsWith("side") });
+  const active = activeBox(place, narrow, { centre: blocked.startsWith("centre"), side: blocked.endsWith("side") });
   const hasConversation = useShellStore((s) => conversationRow(s.deskThreads, botId) !== null);
 
   if (!desk) return null;
@@ -206,9 +206,9 @@ export function DeskScreen({ actions }: { actions: Actions }) {
         <DeskRoomView
           actions={actions}
           room={room}
-          unfolded={unfolded}
+          active={active}
           // Another bot's room is another conversation, its scroll, its unfolded lines and its box its own.
-          chat={<SessionChipProvider source={talkChips}><DeskConversation key={botId} bot={bot} botId={botId} head={head} look={!sideTalks(place) ? "only" : narrow ? "covered" : unfolded === "centre" ? "open" : "folded"} actions={actions} room={opens} /></SessionChipProvider>}
+          chat={<SessionChipProvider source={talkChips}><DeskConversation key={botId} bot={bot} botId={botId} head={head} look={!sideTalks(place) ? "only" : narrow ? "covered" : active === "centre" ? "open" : "dimmed"} actions={actions} room={opens} /></SessionChipProvider>}
         />
       </div>
     </SessionChipProvider>
@@ -360,7 +360,7 @@ function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: s
  * opened it, and never closes the panel beside the room. The desk
  * shows while the room says so and it holds a tab or the Explorer's column.
  */
-function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; room: RoomActions; chat: React.ReactNode; /** Which of the room's two boxes stands unfolded (`openBox`). */ unfolded: TalkSide }) {
+function DeskRoomView({ actions, room, chat, active }: { actions: Actions; room: RoomActions; chat: React.ReactNode; /** Which of the room's two boxes the cursor is in, the other dimmed (`activeBox`). */ active: TalkSide }) {
   const { t } = useInterfaceTranslation();
   const place = useUiStore((s) => s.deskRoom);
   const lane = useShellStore((s) => s.desk?.lane ?? NO_WIDTHS);
@@ -434,7 +434,7 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
   const narrow = useUiStore((s) => s.deskNarrow);
   const glanceKept = lane.bot_sides?.[place.bot]?.glance_folded ?? false;
   const side = atRight ? null : rightSide(place, glanceFolded(place, glanceKept, narrow));
-  const sideLook: BoxLook = narrow ? "only" : unfolded === "side" ? "open" : "folded";
+  const sideLook: BoxLook = narrow ? "only" : active === "side" ? "open" : "dimmed";
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
   // it (keyboard.ts); its `✕`, the dim and ⌘E do. The desk's tabs dim the rest and Escape hides them first; they are
   // where the operator works, so they cover nothing for the close chords, and ⌘W closes a tab (B6).
@@ -659,7 +659,7 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
         bot={row ? rowBot(row) : DEFAULT_BOT}
         face={face}
         look={look}
-        words={{ label: t("desk.panel.replyLabel", { number: thread }), to: t("desk.talk.toThread", { number: thread, title }), lead: <span className="shrink-0 font-semibold text-muted-foreground">#{thread}</span>, folded: t("desk.talk.toThreadTitle", { title }) }}
+        words={{ label: t("desk.panel.replyLabel", { number: thread }), to: t("desk.talk.toThread", { number: thread, title }) }}
         sends={null}
         head={<DeskFindBar actions={actions} place={findPlace} />}
         top={origin && page ? (
@@ -716,7 +716,7 @@ function DeskStartView({ start, botId, look, actions, room }: { start: ThreadSta
         bot={botId}
         face={face}
         look={look}
-        words={{ label: t("desk.talk.toNew"), to: t("desk.talk.toNew"), lead: <span className="shrink-0 font-semibold text-muted-foreground">{t("desk.talk.new")}</span>, folded: t("desk.talk.easy") }}
+        words={{ label: t("desk.talk.toNew"), to: t("desk.talk.toNew") }}
         sends={sends}
         head={null}
         top={<OriginQuote message={message} opened={null} bot={face.name} onShow={() => actions.showDeskStart(start)} />}

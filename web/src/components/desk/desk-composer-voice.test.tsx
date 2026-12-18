@@ -151,28 +151,6 @@ it("says the dictation is getting ready under the box while the model loads for 
   expect(box.container.querySelector("[data-voice-line]")).toBeNull();
 });
 
-it("ends the listening when the box folds away, with nothing inserted", async () => {
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-  });
-  const draw = (folded: boolean) => root.render(
-    <TooltipProvider>
-      <DeskComposer value="" label="box" placeholder="" voice="room" folded={folded ? { lead: null, words: "", written: false, label: "unfold", onUnfold: () => undefined } : null} onChange={() => undefined} onSend={() => undefined} />
-    </TooltipProvider>,
-  );
-  await act(async () => draw(false));
-  await act(async () => container.querySelector<HTMLElement>("[data-voice-button]")!.click());
-  await act(async () => new Promise((done) => setTimeout(done, 0)));
-  expect(useVoiceStore.getState().session?.phase).toBe("listening");
-  await act(async () => draw(true));
-  expect(sent).toEqual(["voice_start", "voice_cancel"]);
-  expect(useVoiceStore.getState().session).toBeNull();
-});
-
 it("keeps the box's own warning over the model's download line, and the download line over a quiet hint", async () => {
   receiveVoiceFrame({ type: "voice_model", payload: { state: "downloading", percent: 10, reason: null, size_bytes: 574_041_195 } });
   const container = document.createElement("div");

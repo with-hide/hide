@@ -15,6 +15,23 @@ export function miniBounds(platform: NodeJS.Platform, workArea: Rectangle, tall 
   return windowOf({ x: Math.round(Math.max(workArea.x, x)), y: Math.round(Math.max(workArea.y, y)), width, height });
 }
 
+/** The room between the mini's card and what it pops out of. */
+const OVER = 10;
+
+/**
+ * The mini popping out over the desk Hide, or over the small window beside it (`anchor`; Doop page `Hide & Peek 책상 위
+ * Hide · 시나리오 (12-17)` ④⑤⑥): its card's bottom right over the anchor's top right, growing up and left from there, or
+ * under it where the work area has no room above, kept on `workArea`; the room for its shadow may reach past it.
+ */
+export function miniAbove(anchor: Rectangle, workArea: Rectangle, tall = false): Rectangle {
+  const width = Math.min(MINI_WINDOW.width, workArea.width);
+  const height = Math.min(tall ? MINI_WINDOW.confirmHeight : MINI_WINDOW.height, workArea.height);
+  const x = Math.min(Math.max(anchor.x + anchor.width - width, workArea.x), workArea.x + workArea.width - width);
+  const over = anchor.y - OVER - height;
+  const y = over >= workArea.y ? over : Math.min(anchor.y + anchor.height + OVER, workArea.y + workArea.height - height);
+  return windowOf({ x: Math.round(x), y: Math.round(y), width, height });
+}
+
 /** The mini's address: the daemon URL with its token kept in the hash, `mini=1`, the language and the OS; null for a language that is not one of the four. */
 export function miniUrl(daemonUrl: string, language: unknown, platform: string): string | null {
   if (!isInterfaceLanguage(language)) return null;

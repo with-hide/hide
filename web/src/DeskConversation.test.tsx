@@ -198,7 +198,7 @@ describe("a bot's lasting conversation", () => {
       await open();
       await press("[data-desk-line='7'] [data-desk-line-open]");
       expect(document.activeElement, "the thread pressed takes the cursor").toBe(input(SIDE));
-      await press(`${CENTRE} [data-desk-composer-unfold]`);
+      await press(`${CENTRE} [data-desk-composer-dimmed]`);
       const held = await compose("그리고 영상 길이는");
       const before = held();
       side = { items: [bot(2, "생각해 봤어요"), { kind: "ask", id: 3, question: "어느 쪽?", choices: ["가", "나"], session: null, at_ms: 1, answer: null }] };
@@ -206,7 +206,7 @@ describe("a bot's lasting conversation", () => {
       await draw();
       expect(find(`${SIDE} [data-desk-ask-card='waiting']`), "its card came").not.toBeNull();
       expect(held()).toEqual(before);
-      expect(find(`${SIDE} [data-desk-composer-input]`), "its box stays folded").toBeNull();
+      expect(find(`${SIDE} [data-desk-composer-dimmed]`), "its box stays dimmed").not.toBeNull();
     });
   });
 
@@ -227,6 +227,9 @@ describe("a bot's lasting conversation", () => {
     await open();
     expect(find("[data-scroll-anchor='2'] [data-desk-lines]")?.dataset.deskLines).toBe("4");
     expect(find("[data-scroll-anchor='4'] [data-desk-line='8']")).not.toBeNull();
+    // A line says its replies and how long ago after its number, as the reply bar did (operator 2026-12-18).
+    expect(find("[data-desk-line='8'] [data-desk-line-replies]")?.textContent).toBe("답글 1");
+    expect(find("[data-desk-line='8'] [data-desk-line-end]")?.dataset.deskLineEnd).toBe("ago");
     expect(lines()).toEqual(["7", "8"]);
     expect(find("[data-desk-lines-more]")?.textContent).toBe("지난 스레드 3개 더 보기");
     await press("[data-desk-lines-more]");
@@ -327,8 +330,9 @@ describe("a bot's lasting conversation", () => {
       expect(sends()[2]?.intent).not.toBe(sends()[0]?.intent);
     });
 
-    // Contract B21, B22 (drawings 03, 04): one box stands unfolded, and each keeps its own words and caret.
-    it("folds to one line beside an open thread's, says what was being written, and goes on at the caret on a press", async () => {
+    // Contract B21, B22 (drawings 03, 04; operator 2026-12-18): the box the cursor is not in keeps its size, dimmed, and
+    // each keeps its own words and caret.
+    it("dims at its size beside an open thread's, keeps what was being written, and goes on at the caret on a press", async () => {
       rows = [row(7, "첫 장면 정하기")];
       await open();
       await act(async () => input(CENTRE).focus());
@@ -336,14 +340,20 @@ describe("a bot's lasting conversation", () => {
       document.getSelection()!.collapse(input(CENTRE).firstChild!, 2);
       await act(async () => document.dispatchEvent(new Event("selectionchange")));
       await press("[data-desk-line='7'] [data-desk-line-open]");
-      expect(document.body.querySelectorAll("[data-desk-composer-send]"), "one send button on screen").toHaveLength(1);
-      expect(find(`${CENTRE} [data-desk-composer-frame='folded']`)?.textContent).toBe("쓰던 말영상 길이는 8분");
+      expect(document.body.querySelectorAll("[data-desk-composer-send]"), "both boxes stand whole").toHaveLength(2);
+      expect([find(`${CENTRE} [data-desk-composer-dimmed]`) !== null, find(`${SIDE} [data-desk-composer-dimmed]`) !== null]).toEqual([true, false]);
+      expect(input(CENTRE).textContent).toBe("영상 길이는 8분");
+      expect(find(`${CENTRE} [data-desk-composer-to]`)?.textContent).toBe("마케팅에게 말하기");
       expect(find(`${SIDE} [data-desk-composer-to]`)?.textContent).toBe("#7 첫 장면 정하기에 답하기");
       await type(SIDE, "실제 사례로");
-      await press(`${CENTRE} [data-desk-composer-unfold]`);
+      await press(`${CENTRE} [data-desk-composer-dimmed]`);
       expect(document.activeElement).toBe(input(CENTRE));
       expect(document.getSelection()!.anchorOffset).toBe(2);
-      expect(find(`${SIDE} [data-desk-composer-folded-words]`)?.textContent).toBe("실제 사례로");
+      expect(input(SIDE).textContent).toBe("실제 사례로");
+      expect(find(`${SIDE} [data-desk-composer-dimmed]`)).not.toBeNull();
+      // The keyboard reaching the dimmed box (a press on its words, Tab) gives it the cursor where it landed.
+      await act(async () => input(SIDE).focus());
+      expect([useUiStore.getState().deskRoom.box, find(`${CENTRE} [data-desk-composer-dimmed]`) !== null]).toEqual(["side", true]);
       await press(`${SIDE} [data-desk-thread-close]`);
       expect(document.activeElement, "closed, the cursor is in the conversation").toBe(input(CENTRE));
       expect(box(threadBox(7))?.draft.text, "the thread's words stay for its next open").toBe("실제 사례로");
@@ -366,16 +376,16 @@ describe("a bot's lasting conversation", () => {
       expect(box(threadBox(7))?.draft.text).toBe("답글");
     });
 
-    it("stops a running thread from its folded box without unfolding it", async () => {
+    it("stops a running thread from its dimmed box without taking the cursor there", async () => {
       rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going" })];
       await open();
       await press("[data-desk-line='7'] [data-desk-line-open]");
       await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
-      await press(`${CENTRE} [data-desk-composer-unfold]`);
+      await press(`${CENTRE} [data-desk-composer-dimmed]`);
       calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: true, value: { back: null } } : { ok: false, code: "thread_not_found" });
       await press(`${SIDE} [data-desk-composer-stop]`);
       expect(calls.made.at(-1)).toEqual({ stop: { thread: 7 } });
-      expect(find(`${SIDE} [data-desk-composer-frame='folded']`)).not.toBeNull();
+      expect(find(`${SIDE} [data-desk-composer-dimmed]`)).not.toBeNull();
       expect(useUiStore.getState().deskRoom.box).toBe("centre");
     });
   });

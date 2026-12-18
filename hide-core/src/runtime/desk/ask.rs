@@ -863,6 +863,8 @@ mod tests {
             "`--final`",
             "saying `done` once Hide pressed it",
             "through a command or a connection ask the operator once",
+            "Do only the steps the operator asked for",
+            "never press send, start a new chat",
         ] {
             assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
         }
