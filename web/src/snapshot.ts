@@ -3906,7 +3906,33 @@ export type AutomationSchedule =
 export type AutomationAgent = { kind: string; profile?: string; model?: string; effort?: string };
 
 /** Why an automation does not run on schedule (`automation_pause_reason`): only `operator` is quiet; the rest are its own Needs You line (D-12). */
-export type AutomationPauseReason = "operator" | "login_expired" | "folder_missing" | "agent_missing" | "folder_detached" | "machine_changed" | "folder_in_repository" | "bot_deleted";
+export type AutomationPauseReason = "operator" | "login_expired" | "folder_missing" | "agent_missing" | "folder_detached" | "machine_changed" | "folder_in_repository" | "bot_deleted" | "thread_deleted" | "unchecked";
+
+/** Where a bot automation's finding goes (`automation_notify`, round-3 decision 6): the main bot says it, it stays in its thread, or each run calls the operator; absent reads `found`. */
+export type AutomationNotify = "found" | "collect" | "call";
+
+/** How a bot automation's run ended as its agent reported it (`automation_outcome`, round-3 decision 4); a run that reported nothing counts as `found`. */
+export type AutomationOutcome = "found" | "nothing" | "unchecked" | "done";
+
+/** When a bot automation ends by itself: through a day (`YYYY-MM-DD`), or once a run reports `done`, with the condition as the bot wrote it; absent runs until it is turned off. */
+export type AutomationUntil = { date: string } | { done: string };
+
+/** How a bot automation's runs check what they look at, as the operator reads it: the card's 확인 line and its steps under 자세히. */
+export type AutomationMethod = { line: string; steps?: string[] };
+
+/** What a bot automation's runs reported so far (round-3 decision 12): the last report (마지막 확인), the quiet runs since one last found something, when that was, and the runs in a row that could not check. */
+export type AutomationOutcomes = {
+  last?: { at_unix_ms: number; outcome: AutomationOutcome; note?: string };
+  quiet?: number;
+  found_at_unix_ms?: number;
+  unchecked?: number;
+};
+
+/** The question a bot automation's thread puts to the operator, whole: the bottom of the bot's conversation shows it, and its buttons answer the thread's one question (`item`, absent for a reply Hide AI read as one, which any reply answers); `call` is the automation's own call, whose two answers wake no agent. */
+export type AutomationAsk = { item?: number; question: string; choices?: string[]; at_ms: number; call?: boolean };
+
+/** The thread a bot automation wakes, its state now and the question it puts to the operator (round-3). */
+export type AutomationThread = { number: number; bot: string; state: DeskThreadState | null; ask?: AutomationAsk };
 
 /**
  * A bot automation's bot and its own picks (PRD bot-automation B1, D-04, D-15): the agent, model and effort its posts take,
@@ -3951,6 +3977,9 @@ export type AutomationRun = {
   has_results?: boolean;
   /** A bot automation's run: the thread its post opened, whose state is its mark (PRD bot-automation B13). */
   thread?: AutomationRunThread;
+  /** What a bot run's agent reported, and its line (round-3 decision 4). */
+  outcome?: AutomationOutcome;
+  note?: string;
 };
 
 /** One row of a run's 결과: the View's kind and name, and the key a press names it by (`automation_run_result_open`). */
@@ -3968,7 +3997,7 @@ export type AutomationSpend = { tokens: number; micro_usd: number; unpriced: boo
  */
 export type AutomationRecord =
   | ({ kind: "run" } & AutomationRun)
-  | { kind: "skipped"; at_unix_ms: number; last_unix_ms: number; count: number; reason: { kind: "previous_running" } | { kind: "usage_limit"; agent: string } | { kind: "bot_off" } }
+  | { kind: "skipped"; at_unix_ms: number; last_unix_ms: number; count: number; reason: { kind: "previous_running" } | { kind: "usage_limit"; agent: string } | { kind: "bot_off" } | { kind: "seats_full" } }
   | { kind: "missed"; first_unix_ms: number; last_unix_ms: number; count: number; reason: "core_off" | "asleep" };
 
 export type Automation = {
@@ -3998,6 +4027,16 @@ export type Automation = {
   /** What the runs its records keep spent together, and how many of them the ledger read (B39); absent while it read none. */
   recent_spend?: AutomationSpend & { runs: number };
   records: AutomationRecord[];
+  /** A bot automation's thread, absent before its first run made it (round-3). */
+  thread?: AutomationThread;
+  notify?: AutomationNotify;
+  until?: AutomationUntil;
+  method?: AutomationMethod;
+  outcomes?: AutomationOutcomes;
+  /** It ended by itself: its day passed or a run reported `done`. */
+  ended_at_unix_ms?: number;
+  /** A call asked again later runs then. */
+  again_at_unix_ms?: number;
 };
 
 /**

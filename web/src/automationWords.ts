@@ -160,6 +160,10 @@ export function pauseReasonText(reason: AutomationPauseReason, t: Translate): st
       return t("automation.pause.folderInRepository");
     case "bot_deleted":
       return t("automation.pause.botDeleted");
+    case "thread_deleted":
+      return t("automation.pause.threadDeleted");
+    case "unchecked":
+      return t("automation.pause.unchecked");
   }
 }
 
@@ -172,6 +176,8 @@ const PAUSE_CODES: Record<string, AutomationPauseReason> = {
   automation_machine_changed: "machine_changed",
   automation_folder_in_repository: "folder_in_repository",
   automation_bot_deleted: "bot_deleted",
+  automation_thread_deleted: "thread_deleted",
+  automation_unchecked: "unchecked",
 };
 
 /** How a record's mark reads (B3, B16, B20, B22): ✓, ✗, –, ● or ■; a bot automation's run whose thread asks the operator, ! (PRD bot-automation B13). */
@@ -202,7 +208,9 @@ export function recordText(record: AutomationRecordLike, now: number, zone: stri
         ? t("automation.record.skippedPrevious")
         : record.reason.kind === "bot_off"
           ? t("automation.record.skippedBotOff")
-          : t("automation.record.skippedLimit", { agent: agentProductName(record.reason.agent) });
+          : record.reason.kind === "seats_full"
+            ? t("automation.record.skippedSeatsFull")
+            : t("automation.record.skippedLimit", { agent: agentProductName(record.reason.agent) });
       if (!skippedFolded(record)) return { tone: "skipped", text: what };
       const span = spanText(record.at_unix_ms, record.last_unix_ms, now, zone, language, t);
       return { tone: "skipped", text: t("automation.record.skippedFolded", { what, times: record.count, span }) };

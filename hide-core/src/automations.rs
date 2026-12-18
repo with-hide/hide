@@ -2509,6 +2509,7 @@ mod tests {
             bot_agent: &|_| AgentChoice::default(),
             project_folder: &|_| None,
             thread_state: &|_| None,
+            thread_ask: &|_| None,
         }
     }
 
@@ -3336,5 +3337,212 @@ mod tests {
         let total = one(vec![full], Vec::new()) * AUTOMATION_CAP as u64
             + one(Vec::new(), vec![cleanup]) * CLEANUP_CAP as u64;
         assert!(total < READ_CAP, "{total} bytes at the caps");
+    }
+
+    /// A bot automation of stage 3 (round-3): its finding goes to the main
+    /// bot by default, it runs until it is turned off, and its thread is
+    /// made by its first run.
+    fn bot_automation(now: u64) -> Automation {
+        Automation {
+            runner: Runner::Bot(BotRun {
+                id: "b1".into(),
+                agent: None,
+                project: None,
+            }),
+            ..automation(daily("09:00"), now)
+        }
+    }
+
+    /// Round-3 decision 18: what stage 3 keeps of a bot automation is
+    /// written only where it is used, so an automation that uses none of it
+    /// is written in the shape every earlier build reads, and each value
+    /// reads back as it was written.
+    #[test]
+    fn a_bot_automation_writes_its_thread_notify_end_and_reports_only_where_set() {
+        let now = at("2026-12-18T21:40");
+        let plain = bot_automation(now);
+        let written = serde_json::to_value(&plain).unwrap();
+        for key in [
+            "thread",
+            "origin",
+            "notify",
+            "until",
+            "method",
+            "outcomes",
+            "ended_at_unix_ms",
+            "again_at_unix_ms",
+        ] {
+            assert!(written.get(key).is_none(), "{key} written unset");
+        }
+        let mut set = plain.clone();
+        set.bot_run = BotRunState {
+            thread: Some(170),
+            origin: Some(41),
+            notify: Notify::Collect,
+            until: Some(Until::Date(Day::parse("2026-12-31").unwrap())),
+            method: Some(Method {
+                line: "질문 게시판의 미답변을 봐요".into(),
+                steps: vec!["로그인 화면이면 못 봄".into()],
+            }),
+            outcomes: Outcomes {
+                last: Some(Report {
+                    at_unix_ms: now,
+                    outcome: Outcome::Nothing,
+                    note: Some("미답변 0개".into()),
+                }),
+                quiet: 2,
+                found_at_unix_ms: Some(now - 24 * HOUR),
+                unchecked: 0,
+            },
+            ended_at_unix_ms: None,
+            again_at_unix_ms: Some(now + HOUR),
+        };
+        let written = serde_json::to_value(&set).unwrap();
+        assert_eq!(written["notify"], "collect");
+        assert_eq!(written["until"], serde_json::json!({"date": "2026-12-31"}));
+        assert_eq!(written["outcomes"]["quiet"], 2);
+        assert!(written["outcomes"].get("unchecked").is_none());
+        let read: Automation = serde_json::from_value(written).unwrap();
+        assert_eq!(read, set);
+        let done: Until = serde_json::from_value(serde_json::json!({"done": "#4139가 머지되면"})).unwrap();
+        assert_eq!(done, Until::Done("#4139가 머지되면".into()));
+    }
+
+    /// Round-3 decisions 4, 11, 12: a run that reported nothing counts as
+    /// found; a quiet run keeps no record and is counted until one finds
+    /// something; three in a row that could not check stop the automation
+    /// for a person; `done` ends it.
+    #[test]
+    fn a_runs_report_counts_quiet_runs_stops_after_three_unchecked_and_ends_on_done() {
+        let now = at("2026-12-19T09:00");
+        let mut automation = bot_automation(now);
+        let run = |automation: &mut Automation, outcome: Option<Outcome>, at: u64| {
+            let number = automation.new_run(Trigger::Scheduled, Some(at), at);
+            let run = automation.run_mut(number).unwrap();
+            run.state = RunState::Succeeded;
+            run.outcome = outcome;
+            automation.conclude(number, at);
+            number
+        };
+        let found = run(&mut automation, None, now);
+        assert_eq!(automation.bot_run.outcomes.found_at_unix_ms, Some(now));
+        assert_eq!(
+            automation.bot_run.outcomes.last.as_ref().map(|report| report.outcome),
+            Some(Outcome::Found)
+        );
+        let quiet = run(&mut automation, Some(Outcome::Nothing), now + 24 * HOUR);
+        run(&mut automation, Some(Outcome::Nothing), now + 48 * HOUR);
+        assert_eq!(automation.bot_run.outcomes.quiet, 2);
+        assert!(automation.run_mut(quiet).is_none(), "a quiet run keeps no record");
+        assert!(automation.run_mut(found).is_some());
+        for day in 3..5 {
+            run(&mut automation, Some(Outcome::Unchecked), now + day * 24 * HOUR);
+            assert!(automation.on());
+        }
+        run(&mut automation, Some(Outcome::Unchecked), now + 5 * 24 * HOUR);
+        assert_eq!(automation.bot_run.outcomes.unchecked, UNCHECKED_STOP);
+        assert_eq!(
+            automation.paused.map(|pause| pause.reason),
+            Some(PauseReason::Unchecked)
+        );
+        assert!(PauseReason::Unchecked.asks());
+        assert!(!PauseReason::ThreadDeleted.asks(), "the operator's own delete rings nothing");
+        let mut until = bot_automation(now);
+        until.bot_run.until = Some(Until::Done("#4139가 머지되면".into()));
+        run(&mut until, Some(Outcome::Done), now);
+        assert!(until.done() && !until.waits());
+        assert_eq!(until.next_time(now + HOUR, &seoul()), None);
+    }
+
+    /// Round-3 `언제까지`: no time after the day it runs until; the last run
+    /// before it ends the automation and is said.
+    #[test]
+    fn a_bot_automation_runs_through_its_day_and_its_last_run_ends_it() {
+        let zone = seoul();
+        let now = at("2026-12-30T10:00");
+        let mut automation = bot_automation(now);
+        automation.bot_run.until = Some(Until::Date(Day::parse("2026-12-31").unwrap()));
+        automation.next_due_unix_ms = automation.next_due_from(now, &zone);
+        assert_eq!(automation.next_due_unix_ms, Some(at("2026-12-31T09:00")));
+        let due = automation
+            .take_due(at("2026-12-31T09:00"), &zone, Notice::OnTick)
+            .unwrap();
+        assert_eq!(automation.next_due_unix_ms, None, "nothing after 12-31");
+        assert!(automation.last_run());
+        assert!(Notify::Found.speaks(Outcome::Nothing, true), "the last run is said");
+        let number = automation.new_run(Trigger::Scheduled, Some(due.due_unix_ms), due.due_unix_ms);
+        automation.run_mut(number).unwrap().state = RunState::Succeeded;
+        automation.run_mut(number).unwrap().outcome = Some(Outcome::Nothing);
+        automation.conclude(number, at("2026-12-31T09:05"));
+        assert!(automation.done());
+        assert!(
+            checked_until(
+                &Until::Date(Day::parse("2026-12-29").unwrap()),
+                now,
+                &zone
+            )
+            .is_err(),
+            "a day past"
+        );
+    }
+
+    /// Round-3 decision 6 and `볼 게 있을 때만 메인 봇이 말한다`: the main
+    /// bot says a run that found something or ended it, only while it
+    /// notifies `found`.
+    #[test]
+    fn the_main_bot_speaks_only_for_a_found_or_ending_run_of_a_found_notify() {
+        assert!(Notify::Found.speaks(Outcome::Found, false));
+        assert!(Notify::Found.speaks(Outcome::Done, false));
+        assert!(!Notify::Found.speaks(Outcome::Nothing, false));
+        assert!(!Notify::Found.speaks(Outcome::Unchecked, false));
+        for notify in [Notify::Collect, Notify::Call] {
+            for outcome in [Outcome::Found, Outcome::Done, Outcome::Nothing] {
+                assert!(!notify.speaks(outcome, true), "{notify:?} {outcome:?}");
+            }
+        }
+    }
+
+    /// Round-3 decision 18: the section carries a bot automation's thread,
+    /// its question and its reports only where they are set, so an older
+    /// phone or Mac reads the rest as before.
+    #[test]
+    fn the_section_names_a_bot_automation_s_thread_question_and_reports_only_where_set() {
+        let now = at("2026-12-23T09:01");
+        let mut plain = Stored::default();
+        plain.automations.push(bot_automation(now));
+        let item = serde_json::to_value(
+            &AutomationsSnapshot::of(&plain, &seoul(), None, reads(&|_, _| false)).items[0],
+        )
+        .unwrap();
+        for key in ["thread", "notify", "until", "method", "outcomes"] {
+            assert!(item.get(key).is_none(), "{key}");
+        }
+        let mut book = plain.clone();
+        book.automations[0].bot_run.thread = Some(170);
+        let ask = AutomationAsk {
+            item: Some(9),
+            question: "인프런 로그인이 풀려서 오늘은 못 봤어요".into(),
+            choices: vec!["다시 로그인했어".into()],
+            at_ms: now,
+            call: false,
+        };
+        let asked = ask.clone();
+        let thread_ask = move |thread: u64| (thread == 170).then(|| ("b1".to_owned(), Some(asked.clone())));
+        let section = AutomationsSnapshot::of(
+            &book,
+            &seoul(),
+            None,
+            SectionReads {
+                thread_ask: &thread_ask,
+                thread_state: &|_| Some(crate::model::DeskThreadState::Asking),
+                ..reads(&|_, _| false)
+            },
+        );
+        let thread = section.items[0].thread.as_ref().unwrap();
+        assert_eq!((thread.number, thread.bot.as_str()), (170, "b1"));
+        assert_eq!(thread.ask.as_ref(), Some(&ask));
+        let item = serde_json::to_value(&section.items[0]).unwrap();
+        assert_eq!(item["thread"]["ask"]["item"], 9);
+        assert!(item["thread"]["ask"].get("call").is_none());
     }
 }

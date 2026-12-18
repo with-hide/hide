@@ -1715,14 +1715,6 @@ impl Runtime {
         }
     }
 
-    /// The thread a post keyed `intent` opened and the bot whose room it is
-    /// in, when one did.
-    pub(in crate::runtime) fn desk_posted(&self, intent: &str) -> Option<(u64, String)> {
-        let number = self.desk.threads.by_intent(intent, None)?;
-        let line = self.desk.threads.line(number)?;
-        Some((number, self.desk.bots.owner(line.bot.as_deref()).to_owned()))
-    }
-
     /// Whether thread `number`'s file and the index that lists it are on
     /// disk, as a restart would read them; always with no store (a test's).
     pub(in crate::runtime) fn desk_post_on_disk(&self, number: u64) -> bool {

@@ -1685,12 +1685,15 @@ mod tests {
             MachineChanged,
             FolderInRepository,
             BotDeleted,
+            ThreadDeleted,
+            Unchecked,
         ];
         // A reason the core adds fails to compile here until it is listed.
         for reason in reasons {
             match reason {
                 Operator | LoginExpired | FolderMissing | AgentMissing | FolderDetached
-                | MachineChanged | FolderInRepository | BotDeleted => {}
+                | MachineChanged | FolderInRepository | BotDeleted | ThreadDeleted
+                | Unchecked => {}
             }
         }
         let codes = reasons.iter().map(|reason| reason.code()).chain(

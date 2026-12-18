@@ -320,7 +320,7 @@ export type PhoneMission = MissionBrief<PhoneMissionNode> & {
 };
 
 /** One run as the phone gets it (`hide-core` phone `PhoneRun`): no pane, branch, conversation or answer. */
-export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "started_at_unix_ms" | "ended_at_unix_ms" | "state" | "attempt" | "reason" | "spend" | "thread"> & {
+export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "started_at_unix_ms" | "ended_at_unix_ms" | "state" | "attempt" | "reason" | "spend" | "thread" | "outcome"> & {
   /** It ended and no window opened it since, the dot its row draws: the core's (`automations::run_unseen`). */
   unseen: boolean;
 };
@@ -328,10 +328,11 @@ export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "sta
 export type PhoneAutomationRecord = ({ kind: "run" } & PhoneAutomationRun) | Exclude<AutomationRecord, { kind: "run" }>;
 
 /**
- * One automation as the phone gets it (`hide-core` phone `PhoneAutomation`): no folder, task or agent. `schedule` is the choice it
- * reads as, `records` the newest first with `records_omitted` older ones left on the desktop.
+ * One automation as the phone gets it (`hide-core` phone `PhoneAutomation`): no folder, task, check method or agent. `schedule` is the choice it
+ * reads as, `records` the newest first with `records_omitted` older ones left on the desktop; a bot automation's thread, notify, end and
+ * reports (round-3) are absent from a Mac before them.
  */
-export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run"> & {
+export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run" | "thread" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> & {
   /** The bot a bot automation writes to, by its id (PRD bot-automation B20); none for an agent's, and from a Mac before bots wrote. */
   bot?: string;
   /** A once automation whose time ran (mission-104); a Mac older than it sends none, which reads as not done. */
