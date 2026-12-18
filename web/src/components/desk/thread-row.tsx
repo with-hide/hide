@@ -98,12 +98,13 @@ export function ThreadRow({ thread, row, ask: asked = null, jobs, numbered = tru
  * talk from outside, the hotkey's and a terminal's by those names, and `자동화가 열었어요 · …` for an automation's. A line
  * that shows the turn its agent runs keeps the turn alone.
  */
-function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof useInterfaceTranslation>["t"], resting: string | null): LineWords {
+function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof useInterfaceTranslation>["t"], resting: string | null, marked: boolean): LineWords {
   if (words.turn !== null || row.source === "conversation") return words;
   // An automation's thread at rest says when it wakes next (S17, `쉬는 중 · 다음 10:00`).
   if (resting !== null && words.tone !== "ask" && words.tone !== "stop") return { ...words, text: words.text ? `${resting} · ${words.text}` : resting };
   const named = row.opener.kind === "connection" ? row.opener.name : row.opener.kind === "operator" ? row.opener.from : undefined;
-  const from = row.source ? t("desk.row.from", { place: placeName({ place: row.source, name: named }, t) }) : row.opener.kind === "automation" ? t("desk.row.byAutomation") : null;
+  // An automation's thread its ↻ or ◷ already marks says no `자동화가 열었어요` (round-3 정한 것 16).
+  const from = row.source ? t("desk.row.from", { place: placeName({ place: row.source, name: named }, t) }) : row.opener.kind === "automation" && !marked ? t("desk.row.byAutomation") : null;
   return from === null ? words : { ...words, text: words.text ? `${from} · ${words.text}` : from };
 }
 
@@ -116,7 +117,7 @@ function HeldRow({ row, ask, live, resting, mission, jobs, numbered, found, proj
   const auto = reads.useAuto(thread);
   const clock = useWordsIn(reads.useZone());
   const rests = auto?.kind === "repeat" && auto.next !== null && row.state === "done" ? t("autoCard.threadResting", { when: whenText(auto.next, clock.now, clock.zone, clock.language, clock.t) }) : null;
-  const words = openedWords(row, rowWords(row, { live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs }, t), t, rests);
+  const words = openedWords(row, rowWords(row, { live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs }, t), t, rests, auto !== null);
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(picked) => presses.onMenu(row, picked)} data-desk-thread-menu={String(thread)}>
       <ThreadRowView

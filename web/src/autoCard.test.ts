@@ -40,6 +40,10 @@ describe("groups and dots", () => {
     expect(autoGroup(facts({ thread: thread(), outcomes: { last: { at_unix_ms: NOW, outcome: "nothing" }, quiet: 2 } }))).toBe("watch");
     expect(autoGroup(facts({ ended_at_unix_ms: NOW }))).toBe("ended");
     expect(autoGroup(facts({ schedule: { kind: "once", date: "2026-12-18", time: "09:00" }, next_run_at_unix_ms: null, done: true }))).toBe("ended");
+    // A once call that calls now, or is called again later, has not ended (S7).
+    const calling = facts({ schedule: { kind: "once", date: "2026-12-18", time: "09:00" }, next_run_at_unix_ms: null, notify: "call", thread: thread({ item: 3, question: "서류", at_ms: NOW, call: true }) });
+    expect([autoGroup(calling), autoMark(calling)]).toEqual(["say", "ask"]);
+    expect(autoGroup(facts({ schedule: { kind: "once", date: "2026-12-18", time: "09:00" }, next_run_at_unix_ms: null, again_at_unix_ms: NOW + 1 }))).not.toBe("ended");
   });
 });
 

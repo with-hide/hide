@@ -142,7 +142,7 @@ function sceneCase(state: SceneState, now: number): Case {
         ...base, tab: "overview",
         rows: [...base.rows, row(121, now, "광고 예산 점검", { opener: { kind: "automation", id: "budget", name: "광고 예산 점검", day: "" }, state: "asking", mark: "turn" }), row(169, now, "쇼츠 썸네일 문구", { state: "working", mark: "waiting", summary: "후보 9개 중 셋 고르는 중" })],
         asks: [{ id: "desk:121:3", thread: 121, bot: BOT, title: "광고 예산 점검", since_unix_ms: at(10), ask: { kind: "question", line: "메타 광고 관리자 로그인이 풀렸어요" } }],
-        automations: [ads, quiet, ep03, automation("budget", "광고 예산 점검", { schedule: daily("10:00"), reads_as: daily("10:00"), thread: { number: 121, bot: BOT, state: "asking", ask: { item: 3, question: "메타 광고 관리자 로그인이 풀렸어요", choices: ["다시 로그인했어"], at_ms: at(10) } } })],
+        automations: [{ ...ads, next_run_at_unix_ms: now + 10 * MINUTE }, quiet, ep03, automation("budget", "광고 예산 점검", { schedule: daily("10:00"), reads_as: daily("10:00"), thread: { number: 121, bot: BOT, state: "asking", ask: { item: 3, question: "메타 광고 관리자 로그인이 풀렸어요", choices: ["다시 로그인했어"], at_ms: at(10) } } })],
       };
   }
 }

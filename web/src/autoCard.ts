@@ -36,8 +36,10 @@ export function autoKind(automation: Pick<Automation, "schedule">): AutoKind {
 }
 
 /** It ended by itself (its day passed, a run reported done) or, once, its one time ran and is over. */
-export function autoEnded(automation: Pick<AutoFacts, "ended_at_unix_ms" | "schedule" | "paused" | "next_run_at_unix_ms" | "running">): boolean {
-  return automation.ended_at_unix_ms != null || (onceTaken(automation) && !automation.running);
+export function autoEnded(automation: Pick<AutoFacts, "ended_at_unix_ms" | "schedule" | "paused" | "next_run_at_unix_ms" | "running" | "thread" | "again_at_unix_ms">): boolean {
+  if (automation.ended_at_unix_ms != null) return true;
+  // A once time whose run still calls or asks, or that is called again later, has not ended.
+  return onceTaken(automation) && !automation.running && !automation.thread?.ask && automation.again_at_unix_ms == null;
 }
 
 /** A stop the operator made, or the thread they deleted (round-3 decision 22), rings nothing; every other stop is their turn. */
