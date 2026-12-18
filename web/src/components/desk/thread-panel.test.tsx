@@ -1084,7 +1084,7 @@ it("draws an image the session showed as its tile's picture, made from the file'
   expect(drawPreview).toHaveBeenCalledWith("image", new Uint8Array([1, 2]), "/repo/shots/dark.png", expect.any(AbortSignal));
 });
 
-it("draws a turn the operator stopped as one end line with how long it worked, which unfolds the turn's steps, and never as the operator's message", async () => {
+it("draws a turn the operator stopped as one end line with how long it worked, which opens nothing, and never as the operator's message", async () => {
   const { container } = await mount();
   const at = new Date(2026, 11, 6, 9, 0).getTime();
   const call = { sessionUpdate: "tool_call", toolCallId: "c1", kind: "execute", title: "Bash", rawInput: { command: "pnpm test" }, status: "completed", _meta: { hide: { at_ms: at + 500 } } };
@@ -1096,14 +1096,9 @@ it("draws a turn the operator stopped as one end line with how long it worked, w
   // It stands in no one's message, and the only message of mine is the operator's own words.
   expect(line?.closest("[data-desk-message]")).toBeNull();
   expect(Array.from(container.querySelectorAll('[data-desk-message="me"] [data-desk-thread-words]')).map((one) => one.textContent)).toEqual(["다크도 찍어줘"]);
-  // Pressed, it unfolds what the turn did under it, and folds it again.
-  const press = line!.querySelector("button")!;
-  expect(press.getAttribute("aria-expanded")).toBe("false");
-  await act(async () => press.click());
-  const steps = container.querySelector('[data-conversation-turn-end="interrupted"] [data-conversation-turn-steps]');
-  expect(steps?.textContent).toContain("pnpm test");
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-conversation-turn-end="interrupted"] button')!.click());
-  expect(container.querySelector("[data-conversation-turn-steps]")).toBeNull();
+  // What the turn did opens from its run's own line, not a second time from the end line (review O2).
+  expect(line!.querySelector("button")).toBeNull();
+  expect(container.querySelectorAll("[data-conversation-run]")).toHaveLength(1);
 });
 
 it("draws a refused turn as 차례 끊김 with why, and no end for a turn the agent went on with after the error", async () => {
@@ -1520,16 +1515,14 @@ it("reaches an ended session from its end's node, and draws the sessions and pro
   expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "release-check" }));
 });
 
-it("names a command still running under any input word and a read by its file, and no other call", async () => {
+it("names a command still running by its input's command and a read by its file, and no other call", async () => {
   const { container } = await mount();
   useShellStore.setState({ agents: [workingRow()] });
   const running = (call: object) => shown({ record: "r1", start: 0, updates: [operator("찾아줘"), shell("r", "rg old-step"), { status: "in_progress", ...call }], parts: {}, sessions: {} } as ThreadPage);
   const live = () => container.querySelector("[data-conversation-live]")?.textContent;
-  // A command, under the input word its agent's reader keeps it by (Codex's `cmd`, Antigravity's `CommandLine`).
-  for (const shape of [{ rawInput: { command: "pnpm test" } }, { rawInput: { cmd: "pnpm test" } }, { rawInput: { CommandLine: "pnpm test" } }]) {
-    await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal", ...shape });
-    expect(live()).toBe("pnpm test");
-  }
+  // A command, as every agent's reader keeps it, under `command` (`with_command` in hide-session).
+  await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal", rawInput: { command: "pnpm test" } });
+  expect(live()).toBe("pnpm test");
   // A call whose input keeps no command shows none: its title may be a tool's own word (`Terminal`), never a command
   // (operator 2026-12-18); the working line says a command runs.
   await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal" });

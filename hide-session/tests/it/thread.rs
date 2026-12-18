@@ -661,10 +661,11 @@ fn every_command_call_names_the_folder_it_ran_in_where_its_record_says_it() {
     }
 }
 
-/// Every command call keeps the command line it ran in its input, under the
-/// word its agent names it by (`command`, Codex's `cmd`, Antigravity's
-/// `CommandLine`), so a screen reads a command the same way for every agent
-/// and never guesses it from a title. A call's kind and input are read as
+/// Every command call keeps the command line it ran in its input under
+/// `command`, whichever word its agent named it by (Codex's `cmd`,
+/// Antigravity's `CommandLine`; `hide_session::calls::with_command`), so a
+/// screen reads a command by one word for every agent and never guesses it
+/// from a title. A call's kind and input are read as
 /// its later updates refine them (Grok states both in its first update).
 #[test]
 fn every_command_call_keeps_its_command_line_in_its_input() {
@@ -698,9 +699,7 @@ fn every_command_call_keeps_its_command_line_in_its_input() {
             .filter(|(_, kind, _)| *kind == "execute")
             .collect::<Vec<_>>();
         for (id, _, input) in &commands {
-            let line = ["command", "cmd", "CommandLine"]
-                .iter()
-                .find_map(|key| input[*key].as_str());
+            let line = input["command"].as_str();
             assert!(
                 line.is_some_and(|line| !line.trim().is_empty()),
                 "{name}: {id} keeps {input}"
