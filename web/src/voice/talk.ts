@@ -134,8 +134,8 @@ function finished(text: string, capped: boolean): void {
   });
 }
 
-/** An answer landed in the talking box's conversation (a reply, or a failure's notice): read it, or keep it for after. */
-function answered(box: string, answer: { id: number; text: string | null }): void {
+/** An answer landed in the talking box's conversation (a reply, or a failure's notice, `text` null): read it, or keep it for after. */
+export function talkAnswered(box: string, answer: { id: number; text: string | null }): void {
   const talk = talkNow();
   if (talk?.box !== box) return;
   setTalk({ waiting: Math.max(0, talk.waiting - 1) });
@@ -182,28 +182,38 @@ hookTalk({
   },
 });
 
+/** Box `box` sends talk's turns with `send` from now; the answer takes it back, and ends a talk there. */
+export function openTalkPort(box: string, send: TalkSend): () => void {
+  ports.set(box, send);
+  return () => {
+    if (ports.get(box) === send) ports.delete(box);
+    // The box went: its talk ends with it (its session ends by `releaseVoiceBox`).
+    if (talkNow()?.box === box) endTalk();
+  };
+}
+
 /** The box `box` sends talk's turns with `send` while it shows; without one it offers no talk. */
 export function useTalkPort(box: string | null | undefined, send: TalkSend | undefined): void {
   const { t } = useInterfaceTranslation();
   const latest = useRef(send);
   latest.current = send;
-  skipWords = { code: t("voice.talk.skipCode"), table: t("voice.talk.skipTable"), rest: t("voice.talk.skipRest") };
   const has = send !== undefined;
   useEffect(() => {
     if (!box || !has) return;
-    const port: TalkSend = (text) => latest.current?.(text) ?? Promise.resolve(false);
-    ports.set(box, port);
-    return () => {
-      if (ports.get(box) === port) ports.delete(box);
-      // The box went: its talk ends with it (its session ends by `releaseVoiceBox`).
-      if (talkNow()?.box === box) endTalk();
-    };
+    return openTalkPort(box, (text) => latest.current?.(text) ?? Promise.resolve(false));
   }, [box, has]);
+  // What a skipped code block or table is said as follows the interface's language.
+  const code = t("voice.talk.skipCode");
+  const table = t("voice.talk.skipTable");
+  const rest = t("voice.talk.skipRest");
+  useEffect(() => {
+    skipWords = { code, table, rest };
+  }, [code, table, rest]);
 }
 
 /**
  * The answers of the conversation box `box` sends to, as they land: each reply, or a failure's notice, newer than the
- * talk and not seen before, goes to talk once (`answered`).
+ * talk and not seen before, goes to talk once (`talkAnswered`).
  */
 export function useTalkAnswers(box: string | null | undefined, items: readonly DeskItem[]): void {
   const talk = useTalkStore((s) => (box && s.talk?.box === box ? s.talk.since : null));
@@ -221,10 +231,10 @@ export function useTalkAnswers(box: string | null | undefined, items: readonly D
       if (seen.current.has(item.id)) continue;
       if (item.kind === "reply") {
         seen.current.add(item.id);
-        answered(box, { id: item.id, text: item.text.trim() || null });
+        talkAnswered(box, { id: item.id, text: item.text.trim() || null });
       } else if (item.kind === "notice" && item.notice !== "preparing") {
         seen.current.add(item.id);
-        answered(box, { id: item.id, text: null });
+        talkAnswered(box, { id: item.id, text: null });
       }
     }
   }, [box, talk, items]);
