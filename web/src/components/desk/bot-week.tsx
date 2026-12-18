@@ -1,4 +1,4 @@
-import { ChevronRightIcon } from "lucide-react";
+import { ChartColumnIcon, ChevronRightIcon } from "lucide-react";
 import { agentProductName } from "../../agentAdapters";
 import { EXAMPLE_WEEK, workedWeek, type BotWeekRead } from "../../botWeek";
 import type { BotWeek } from "../../generated/hided-ws";
@@ -7,7 +7,7 @@ import { requireInterfaceLanguage, type InterfaceLanguage } from "../../i18n/loc
 import { cn } from "../../lib/utils";
 import { costPrefix, dayHeights, durationWords, pricedUsd, tokenWords, usd } from "../../projectStatus";
 import { RowButton } from "../ui/row-button";
-import { AmountList, barStyle, DayBars, Figure } from "../week-parts";
+import { AmountList, DayBars, Figure } from "../week-parts";
 import { GlanceCrumb } from "./glance-panel";
 
 // A bot's 최근 7일 (mission-134, Doop `dneUQ8rc5r`): one line at the foot of
@@ -26,7 +26,8 @@ export function weekTotal(week: BotWeek, language: InterfaceLanguage): string {
 
 /**
  * The line (decisions 10, 12, 14): a quiet bar before the core's first reading, `–` while no reading has succeeded,
- * else the week's total, tokens, threads and bars, the whole line one press that opens the detail. A bot whose
+ * else a card with the week's total, its tokens and threads, the whole card one press that opens the detail (mission-168
+ * frame 17). A bot whose
  * sessions made no call in the seven days shows the same line dimmed with fixed example figures and says so; it is
  * not pressed.
  */
@@ -47,29 +48,33 @@ export function BotWeekLine({ read, onOpen }: { read: BotWeekRead; onOpen: () =>
     return (
       <div data-bot-week="example">
         <div aria-hidden="true" className="pointer-events-none select-none opacity-(--opacity-preview) saturate-25" data-bot-week-preview="true">
-          <LineFace total={`≈ ${usd(EXAMPLE_WEEK.micro_usd, language)}`} rest={t("desk.glance.week.line", { tokens: tokenWords(language, EXAMPLE_WEEK.tokens), threads: EXAMPLE_WEEK.threads })} heights={EXAMPLE_WEEK.heights} />
+          <LineFace total={`≈ ${usd(EXAMPLE_WEEK.micro_usd, language)}`} rest={t("desk.glance.week.line", { tokens: tokenWords(language, EXAMPLE_WEEK.tokens), threads: EXAMPLE_WEEK.threads })} />
         </div>
         <p className="px-xs pt-xxs text-caption text-muted-foreground">{t("desk.glance.week.example")}</p>
       </div>
     );
   }
   return (
-    <RowButton className="rounded-sm p-none" aria-label={t("desk.glance.week.open")} data-bot-week={week.bot} onClick={onOpen}>
-      <LineFace total={weekTotal(week, language)} rest={t("desk.glance.week.line", { tokens: tokenWords(language, week.tokens), threads: week.threads })} heights={dayHeights(week.days)} chevron />
+    <RowButton className="rounded-lg p-none" aria-label={t("desk.glance.week.open")} data-bot-week={week.bot} onClick={onOpen}>
+      <LineFace total={weekTotal(week, language)} rest={t("desk.glance.week.line", { tokens: tokenWords(language, week.tokens), threads: week.threads })} chevron />
     </RowButton>
   );
 }
 
-/** The line's face: `최근 7일`, the total, the tokens and threads, the bars and `›`. */
-function LineFace({ total, rest, heights, chevron = false }: { total: string; rest: string; heights: readonly number[]; chevron?: boolean }) {
+/** The card's face (frame 17): a chart mark, `최근 7일` and the total, then the tokens and threads, and `›`. */
+function LineFace({ total, rest, chevron = false }: { total: string; rest: string; chevron?: boolean }) {
   const { t } = useInterfaceTranslation();
   return (
-    <span className="flex h-(--size-control) w-full min-w-0 items-center gap-sm px-xs text-caption text-muted-foreground">
-      <span className="shrink-0">{t("projectTool.week")}</span>
-      <span className="shrink-0 font-semibold tabular-nums text-foreground" data-bot-week-total={total}>{total}</span>
-      <span className="min-w-0 flex-1 truncate">{rest}</span>
-      <span aria-hidden="true" className="flex h-(--size-icon-sm) w-(--size-bot-week-bars) shrink-0 items-end gap-px">
-        {heights.map((height, index) => <span key={index} className="min-w-0 flex-1 rounded-t-xs bg-primary" style={barStyle(height)} />)}
+    <span className="flex w-full min-w-0 items-center gap-md rounded-lg border border-border bg-card p-md text-left">
+      <span aria-hidden="true" className="flex size-(--size-control) shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground">
+        <ChartColumnIcon className="size-(--size-icon-sm)" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline gap-xs text-body font-semibold text-foreground">
+          <span className="shrink-0">{t("projectTool.week")}</span>
+          <span className="truncate tabular-nums" data-bot-week-total={total}>{total}</span>
+        </span>
+        <span className="truncate text-caption text-muted-foreground">{rest}</span>
       </span>
       {chevron ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-subtle-foreground" /> : null}
     </span>
