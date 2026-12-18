@@ -106,10 +106,10 @@ import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
-import { deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, closeOutside, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type OutsideListing, type PanelTab, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { deskThread, deskThreadNow } from "./deskFront";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, closeOutside, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type OutsideListing, type PanelTab, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
-import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
+import { deskOpenSend, deskPicture, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -1066,15 +1066,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     return view ? { device_id: view.device_id, path: view.path } : null;
   };
 
-  /** Where a link is pressed now: the screen and its Views. */
-  const linkPlace = (): LinkPlace => {
+  /**
+   * Where a link is pressed now: the screen and its Views; in a bot's room the desk the press lands on (`tabFor`), the
+   * conversation's for one pressed in the room (`from`), whatever thread stands in 스레드.
+   */
+  const linkPlace = (from?: PressPlace): LinkPlace => {
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
-    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThreadNow()) };
+    const thread = from === "room" ? deskThread({ ...ui().deskRoom, thread: null }, useShellStore.getState().deskThreads) : deskThreadNow();
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), thread) };
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
-  const linkHere = (pressed: LinkPressed, external: boolean): LinkWhere => linkWhere(pressed, external, linkPlace());
+  const linkHere = (pressed: LinkPressed, external: boolean, from?: PressPlace): LinkWhere => linkWhere(pressed, external, linkPlace(from));
 
   /** The frame an action acts on, or null with a diagnostic naming the action. */
   const frameFor = (action: string): ViewFrame | null => {
@@ -1431,6 +1435,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     const bridge = hostBridge();
     if (!bridge) return diagnostic("reveal externally: this host has no file manager");
     bridge.revealPath(path);
+  };
+
+  /** Hands a file of this computer to its default application through the desktop host (a bot room's file head, frame 3). */
+  const openInApp = (path: string) => {
+    const bridge = hostBridge();
+    if (!bridge) return diagnostic("open in another app: this host cannot open a path");
+    bridge.openPath(path);
   };
 
   /** Opens a folder of this computer as a VS Code window through the desktop host; its outcome is the host's to log (B16). */
@@ -3196,6 +3207,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
       // A View a session's card lists, or one 한눈에 lists (a file Desk's own agent opened is on Desk's desk already).
       const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
+      // A picture opens large where it was pressed, nothing in the room moving (design.md, Where a press opens, rule 1).
+      const from = options.from ?? pressPlace(ui().deskRoom);
+      const picture = deskPicture(open);
+      if (picture !== null && tabFor("picture", from) === "picture") {
+        if (ui().screen?.kind !== "desk") this.openDesk();
+        ui().setDeskRoom((room) => showPicture(room, picture));
+        return undefined;
+      }
       const sent = deskOpenSend(rest(), open, listed, options);
       if ("refused" in sent) {
         diagnostic(sent.refused);
@@ -3206,7 +3225,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         return undefined;
       }
       if (ui().screen?.kind !== "desk") this.openDesk();
-      ui().setDeskRoom(showDesk);
+      ui().setDeskRoom((room) => showDesk(room, from));
       // It opens on the desk of the thread the room shows, which the core brings in front with it (operator decision
       // 2026-12-04).
       const thread = deskThreadNow();
@@ -3261,6 +3280,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!listed && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
       const tabs = deskTabCount(deskViewOf(rest(), deskThreadNow()));
       ui().setDeskRoom((now) => toggleProjectFiles(now, project, tabs));
+    },
+
+    /**
+     * A project's row in 파일's explorer (frame 22, P1): its tree unfolds there, the one unfolded before folding, or it
+     * folds; `start` is the bot's start folder, unfolded until the operator picks. A project the catalog no longer lists
+     * unfolds nothing.
+     */
+    deskFilesProject(project: string, start: string | null) {
+      const room = ui().deskRoom;
+      if (ui().screen?.kind !== "desk" || !filesShown(room)) return diagnostic("desk files: the files tab is not in front");
+      if (filesProject(room, start) !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
+      ui().setDeskRoom((now) => toggleFilesProject(now, project, start));
     },
 
     /**
@@ -3338,11 +3369,17 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A press in the bot's conversation that opens something (design.md, Where a press opens, rule 2): 파일 comes in front
-     * to take it, the 스레드 tab keeping its thread.
+     * A press in the bot's conversation that opens a file, page, session, mission map or pull request (design.md, Where
+     * a press opens, rule 2): it lands where `tabFor` puts it from the room, 파일 coming in front to take it with the tab
+     * it came over kept for its ✕, the 스레드 tab keeping its thread. A picture moves nothing (`deskOpen`).
      */
-    deskToFiles() {
-      ui().setDeskRoom((room) => selectTab(room, tabFor("desk")));
+    deskConversationPress() {
+      ui().setDeskRoom((room) => takeRight(room, "room"));
+    },
+
+    /** The picture open large in the room closes (its ✕, Escape, a press beside it). */
+    deskClosePicture() {
+      ui().setDeskRoom((room) => showPicture(room, null));
     },
 
     /**
@@ -3366,8 +3403,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * sends it, moving nothing in the room.
      */
     deskConversationFile(file: import("./answerPaths").FoundAnswerPath, external: boolean) {
-      if (!external) this.deskToFiles();
-      this.openFileLink(file, external);
+      this.openFileLink(file, external, undefined, "room");
     },
 
     /** The desk's `✕`, Escape or a press on the dimmed outside (B18): the desk hides and its tabs stay. */
@@ -3845,6 +3881,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * tab has no such item.
      */
     revealExternal,
+    openInApp,
     openInEditor,
 
     /** A new worktree; `taskKey` links it to that issue, and `prompt` is its agent's first prompt. */
@@ -4964,21 +5001,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * default application; a device's file has no form here, so it opens as
      * a plain press does. `paneId` is the pane whose conversation drew it.
      */
-    openFileLink(file: import("./answerPaths").FoundAnswerPath, external: boolean, paneId?: string) {
+    openFileLink(file: import("./answerPaths").FoundAnswerPath, external: boolean, paneId?: string, from?: PressPlace) {
       const bridge = hostBridge();
       if (file.kind === "outside") {
         if (!bridge) return diagnostic("file link: this host cannot open a path");
-        const where = linkHere("outside", external);
+        const where = linkHere("outside", external, from);
         if (where.to === "system") return bridge.openPath(file.path);
         // A path outside every project is a terminal's outside link, as this computer's host found it.
-        return this.openOutsideFile({ real: file.path, kind: file.folder ? "directory" : "file" }, null, null, "auto", where, paneId);
+        return this.openOutsideFile({ real: file.path, kind: file.folder ? "directory" : "file" }, null, null, "auto", where, paneId, from);
       }
       const ownsIt = bridge !== null && file.device === windowDeviceId(rest()?.navigator?.devices);
-      const where = linkHere("file", external && ownsIt);
+      const where = linkHere("file", external && ownsIt, from);
       if (where.to === "system") return bridge!.openPath(file.path);
       const place = checkoutAtRoot(rest(), file.device, file.root);
       if (!place) return diagnostic("file link: checkout unavailable");
-      this.openCheckoutPath({ checkout: place.checkout, path: file.path, deviceId: file.device }, "file", null, null, "auto", where, paneId, [file.path]);
+      this.openCheckoutPath({ checkout: place.checkout, path: file.path, deviceId: file.device }, "file", null, null, "auto", where, paneId, [file.path], from);
     },
 
     /**
@@ -4992,11 +5029,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * checkout in front, or a folder, is revealed with its checkout forward.
      * `lineKeys` are the spellings the file view looks its line up by.
      */
-    openCheckoutPath(owner: { checkout: Checkout; path: string; deviceId: string }, kind: "file" | "directory", line: number | null, column: number | null, mode: "auto" | "source", where: LinkWhere, openerPane: string | undefined, lineKeys: string[]) {
+    openCheckoutPath(owner: { checkout: Checkout; path: string; deviceId: string }, kind: "file" | "directory", line: number | null, column: number | null, mode: "auto" | "source", where: LinkWhere, openerPane: string | undefined, lineKeys: string[], from?: PressPlace) {
       const { path, deviceId } = owner;
       // An HTML file opens as its page unless its source was asked for; the core decides, and its source opens at this line.
       if (kind === "file" && line !== null) requestLine(lineKeys, line, column);
-      if (where.to === "desk" && kind === "file") return this.deskOpen({ kind: "file", device_id: deviceId, root: owner.checkout.path, path }, mode === "source" ? { source: true } : {});
+      if (where.to === "desk" && kind === "file") return this.deskOpen({ kind: "file", device_id: deviceId, root: owner.checkout.path, path }, { ...(mode === "source" ? { source: true } : {}), from });
       // The pane's agent opens what lands in View (PRD view-opener-feedback D-02).
       const opener = { ...(openerPane ? { opener_pane: openerPane } : {}), ...(mode === "source" ? { source: true } : {}) };
       const front = where.to === "workspace" ? where.workspace : null;
@@ -5107,7 +5144,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * opens a tab. `openerPane` is the pane whose terminal or conversation
      * holds the link.
      */
-    openLink(url: string, external: boolean, openerPane?: string) {
+    openLink(url: string, external: boolean, openerPane?: string, from?: PressPlace) {
       // A device's local-network link opens beside its pane, through the
       // device, just as a host's local link opens inside its paired screen.
       // A public modified click keeps the showing computer's browser.
@@ -5123,9 +5160,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         this.openBrowser(url, there.workspace, undefined, undefined, openerPane);
         return;
       }
-      const where = linkHere(isMailAddress(url) ? "mail" : "page", external);
+      const where = linkHere(isMailAddress(url) ? "mail" : "page", external, from);
       if (where.to === "workspace") return this.openBrowser(url, where.workspace, undefined, undefined, openerPane);
-      if (where.to === "desk") return this.openBrowser(url, where.workspace);
+      if (where.to === "desk") {
+        // Pressed in the room, the page lands in 파일 (`tabFor`), a thread in 스레드 set aside.
+        if (from !== undefined) ui().setDeskRoom((room) => showDesk(room, from));
+        return this.openBrowser(url, where.workspace);
+      }
       window.open(url, "_blank", "noopener,noreferrer");
     },
 
@@ -5134,8 +5175,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * modifier: it opens as `openLink` opens it, the operator's choice of
      * the default browser swapping the two (`clickAsksSystem`).
      */
-    openClickedLink(url: string, modifier: boolean, openerPane?: string) {
-      this.openLink(url, clickAsksSystem("page", modifier, rest()?.ui_state?.link_open ?? "hide"), openerPane);
+    openClickedLink(url: string, modifier: boolean, openerPane?: string, from?: PressPlace) {
+      this.openLink(url, clickAsksSystem("page", modifier, rest()?.ui_state?.link_open ?? "hide"), openerPane, from);
     },
 
     /** A checkout's pull request (PRD checkout-pr-glyph-card D-02, D-11): a link, and the default browser's for an SSH device's checkout. */
@@ -5181,7 +5222,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * program, past the size, the grants full), and so does a window that is
      * not on the core's machine, which may not open one (D-09).
      */
-    openOutsideFile(found: FoundPath, line: number | null, column: number | null, mode: "auto" | "source", where: LinkWhere, openerPane?: string) {
+    openOutsideFile(found: FoundPath, line: number | null, column: number | null, mode: "auto" | "source", where: LinkWhere, openerPane?: string, from?: PressPlace) {
       const bridge = hostBridge();
       if (!bridge) return diagnostic("terminal link: this host cannot open a path");
       const external = externalBridge();
@@ -5201,7 +5242,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         if (!granted) return;
         if (line !== null && granted.kind === "text") requestLine([externalLineKey(granted.id)], line, column);
         if (onDesk) {
-          const request_id = this.deskOpen({ kind: "outside", grant: granted.id, name: granted.name, file_kind: granted.kind });
+          const request_id = this.deskOpen({ kind: "outside", grant: granted.id, name: granted.name, file_kind: granted.kind }, { from });
           if (request_id) notePendingGrant(granted.id, request_id);
           return;
         }

@@ -8,6 +8,9 @@
 
 import { catalogWorkspaces, checkoutAtRoot, checkoutPlaces, localDeviceId, type DeskOutput, type DeskViewSnapshot, type DetailItem, type SnapshotRest } from "./snapshot";
 import type { ExternalKind } from "./host";
+import { previewKind } from "./filePreview";
+import type { PressPlace } from "./deskRoom";
+import { baseName } from "./terminalLinks";
 import type { ViewWorkspace } from "./viewLayout";
 
 /** The folder the room's own desk goes by on the wire, and before a thread's number a thread's (`DeskSlot::path` in `hide-core/src/desk.rs`). */
@@ -90,6 +93,18 @@ export type DeskOpen =
   /** A file outside every checkout, as this computer's desktop host granted it: the grant, never the path. */
   | { kind: "outside"; grant: string; name: string; file_kind: ExternalKind };
 
+/**
+ * A picture an open names, which opens large where it was pressed (design.md, Where a press opens, rule 1): an image
+ * file of a checkout, or a View of one, read from `device` under `root`; null for anything else.
+ */
+export type DeskPicture = { device: string | null; root: string | null; path: string; name: string };
+
+export function deskPicture(open: DeskOpen): DeskPicture | null {
+  if (open.kind === "file") return previewKind(open.path) === "image" ? { device: open.device_id, root: open.root, path: open.path, name: baseName(open.path) } : null;
+  if (open.kind === "output" && open.output.path !== null && previewKind(open.output.path) === "image") return { device: open.output.device_id, root: open.output.checkout, path: open.output.path, name: open.output.label };
+  return null;
+}
+
 /** A `desk_view_open` payload, a page to open outside Hide, or why nothing opens (the log's). */
 export type DeskOpenSend =
   | { send: Record<string, unknown>; focus: { card: DetailItem } | { opened: { path: string; kind: "file"; committed: null } } | { receipt: true } }
@@ -106,7 +121,8 @@ export type DeskOpenSend =
  * How a file opens on Desk's desk: `preview` in the area's italic tab, `beside` in the area to the right, and `source`
  * an HTML file as its source, where a caller chose that as the Workspace's does (the Explorer's Open source, ⌘P).
  */
-export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: boolean };
+/** How an open lands: a preview tab, beside, an HTML file's source, and where it was pressed (`from`, the room's own place by default), which `tabFor` reads. */
+export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: boolean; from?: PressPlace };
 
 export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOpen, listed: (output: DeskOutput) => boolean, options: DeskOpenOptions = {}): DeskOpenSend {
   if (open.kind === "card") return { send: { kind: "card", card: open.card }, focus: { card: open.card } };

@@ -129,9 +129,22 @@ test("⌘P with a session beside Desk searches its checkout and opens the file o
     await page.keyboard.press(chord("open_file"));
     await palette.locator("[data-palette-input]").fill("login-retry.test");
     await expect(palette.locator("[data-palette-row]")).toHaveCount(1);
-    await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+Enter`);
+    const beside = `${process.platform === "darwin" ? "Meta" : "Control"}+Enter`;
+    const bars = page.locator("[data-desk-tab-panel] [data-area-tab-bar]");
+    await page.keyboard.press(beside);
     await expect(palette).toHaveCount(0);
-    await expect(page.locator('[data-desk-tab-panel] [role="tab"]')).toHaveCount(2);
+    // At 1440 the 파일 tab's desk, beside its explorer, has no room for a second area: ⌘↵ opens in the one area, as a
+    // Workspace's too narrow area does, and nothing moves by itself.
+    await expect(bars).toHaveCount(1);
+    await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toContainText("login-retry.test.ts");
+    // ⤢ widens the panel over the conversation, which gives the room: ⌘↵ opens beside.
+    await page.locator("[data-room-panel-wide]").click();
+    await page.keyboard.press(chord("open_file"));
+    await palette.locator("[data-palette-input]").fill("login-retry.ts");
+    await expect(palette.locator("[data-palette-row]").first()).toContainText("login-retry.ts");
+    await page.keyboard.press(beside);
+    await expect(palette).toHaveCount(0);
+    await expect(bars).toHaveCount(2);
     await screenshot(page, "palette-p-session-beside");
     // Desk stays the screen.
     await expect(page.locator("[data-desk-screen]")).toBeVisible();

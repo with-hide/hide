@@ -132,9 +132,14 @@ export type ExplorerScope = { device: string; checkout: Checkout };
  * tree shows as tabs, by path
  * (`openedFiles`): such a row reads `열림` (mission-152), and pressing it
  * opens it as any row does, which the core answers by bringing forward the
- * tab of it used last rather than opening another (S7 B3).
+ * tab of it used last rather than opening another (S7 B3). `marks` gives a
+ * word for a file's right by its path (a bot room's `#n`, the thread that
+ * opened it). `inline` draws the tree under a row that names its project
+ * (a bot room's 파일 tab, frame 22): that row stands for its root, so the
+ * filter and the root line are left out (⌘P finds a file), and no blank
+ * row ends it.
  */
-export function ExplorerTree({ actions, scope, opened }: { actions: Actions; scope?: ExplorerScope; opened?: ReadonlySet<string> }) {
+export function ExplorerTree({ actions, scope, opened, marks, inline = false }: { actions: Actions; scope?: ExplorerScope; opened?: ReadonlySet<string>; marks?: (path: string) => string | null; inline?: boolean }) {
   const { t } = useInterfaceTranslation();
   const front = useShellStore((s) => (scope ? null : explorerContext(s.rest).checkout));
   const device = useShellStore((s) => (scope ? scope.device : explorerContext(s.rest).device));
@@ -587,7 +592,8 @@ export function ExplorerTree({ actions, scope, opened }: { actions: Actions; sco
   const failureTop = failure?.onRow ? anchorTop(failure.path) ?? anchorTop(parentPath(failure.path)) ?? 0 : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-explorer={rootPath}>
+    <div className="flex min-h-0 flex-1 flex-col" data-explorer={rootPath} data-explorer-inline={inline ? "true" : undefined}>
+      {inline ? null : <>
       <div className="flex shrink-0 items-center border-b border-border px-md py-xs">
         <span className="relative flex min-w-0 flex-1 items-center">
           <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-xs size-(--size-icon-sm) text-muted-foreground" />
@@ -674,6 +680,7 @@ export function ExplorerTree({ actions, scope, opened }: { actions: Actions; sco
         </Hint>
         </span>
       </div>
+      </>}
       {failure && !failure.onRow ? (
         <div className="break-words border-b border-border px-md py-xs text-caption text-destructive" data-explorer-failure={failure.path} data-core-error={failure.code}>
           {failure.message}
@@ -744,7 +751,7 @@ export function ExplorerTree({ actions, scope, opened }: { actions: Actions; sco
             setMenu({ path: rootPath, isDirectory: true, x: event.clientX, y: event.clientY });
           }}
         >
-          <div className="relative w-full" style={{ height: `calc(${virtualizer.getTotalSize()}px + var(--size-pane-child-row))` }} data-explorer-tail="true">
+          <div className="relative w-full" style={{ height: inline ? `${virtualizer.getTotalSize()}px` : `calc(${virtualizer.getTotalSize()}px + var(--size-pane-child-row))` }} data-explorer-tail={inline ? undefined : "true"}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const entry = shown[virtualRow.index];
               if (!entry) return null;
@@ -752,7 +759,7 @@ export function ExplorerTree({ actions, scope, opened }: { actions: Actions; sco
                 return (
                   <DraftRowView
                     key="draft"
-                    depth={entry.depth}
+                    depth={inline ? entry.depth + 1 : entry.depth}
                     initial={entry.initial}
                     rename={entry.draftKind === "rename"}
                     top={virtualRow.start}
@@ -771,12 +778,14 @@ export function ExplorerTree({ actions, scope, opened }: { actions: Actions; sco
               return (
                 <ExplorerRowView
                   key={row.path}
-                  row={row}
+                  // Under its project's row a tree's rows stand one level in.
+                  row={inline ? { ...row, depth: row.depth + 1 } : row}
                   rootPath={rootPath}
                   selected={row.path === selection}
                   top={virtualRow.start}
                   needsRefresh={needsRefresh}
                   opened={!row.isDirectory && opened?.has(row.path) === true}
+                  mark={row.isDirectory ? null : (marks?.(row.path) ?? null)}
                   onOpen={openRow}
                   onRefresh={() => {
                     pending.current.delete(row.path);
@@ -999,6 +1008,7 @@ function ExplorerRowView({
   top,
   needsRefresh,
   opened,
+  mark,
   onOpen,
   onRefresh,
   onContextMenu,
@@ -1014,6 +1024,8 @@ function ExplorerRowView({
   needsRefresh: boolean;
   /** The file stands as a tab in the viewer beside the tree. */
   opened: boolean;
+  /** A word at its right (a bot room's `#n`), which stands in place of `열림` so a narrow column keeps the name. */
+  mark: string | null;
   onOpen: (row: ExplorerRow, preview: boolean) => void;
   onRefresh: () => void;
   onContextMenu: (event: React.MouseEvent) => void;
@@ -1072,11 +1084,12 @@ function ExplorerRowView({
       </span>
       <FileMark icon={row.icon} className="size-(--size-tree-mark)" />
       <span className={`min-w-0 flex-1 truncate ${!row.isDirectory && row.decoration ? gitBadgeColor(row.decoration.status) : ""}`}>{row.name}</span>
-      {opened ? (
+      {opened && !mark ? (
         <Hint label={t("explorer.openedHint")}>
           <span className="shrink-0 text-micro text-muted-foreground">{t("explorer.opened")}</span>
         </Hint>
       ) : null}
+      {mark ? <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-explorer-mark={mark}>{mark}</span> : null}
       {needsRefresh ? (
         <Hint label={t("explorer.unwatched")}>
           <Button

@@ -120,9 +120,9 @@ test("a session opened in Hide Bot's room stands in its panel's 파일 tab, is m
     await expect(room(page)).toHaveAttribute("data-desk-room", "side");
     await expect(row(page, desk.pane)).toHaveAttribute("data-desk-beside", "true");
 
-    // Its ✕ closes it and 파일 stands with nothing open.
+    // Its ✕ closes it and gives the panel back to 개요, which it was opened over (design.md, Where a press opens).
     await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
-    await expect(page.locator("[data-desk-files-empty]")).toBeVisible();
+    await expect(page.locator("[data-room-panel]")).toHaveAttribute("data-room-panel", "overview");
     await expect(row(page, desk.pane)).not.toHaveAttribute("data-desk-beside", "true");
 
     await row(page, desk.pane).click();
