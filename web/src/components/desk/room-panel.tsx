@@ -52,6 +52,8 @@ export function RoomPanel({ tab, threads, wide, narrow, onTab, onWide, onFold, c
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-room-panel-tab="${tab}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [tab]);
+  // A tab comes in front by a press, Enter or Space, never by focus alone: a thread's left folding hands the keyboard
+  // back to the 스레드 tab that brought it back, which must not select 스레드 again (scenario S13).
   return (
     <Tabs value={tab} onValueChange={(value) => onTab(value as PanelTab)} activationMode="manual" className="flex min-h-0 min-w-0 flex-1 flex-col gap-none" data-room-panel={tab}>
       <div className="flex shrink-0 items-center gap-xs border-b border-border py-sm pr-sm pl-md" data-room-panel-head="true">
