@@ -6,6 +6,7 @@ import type { Actions } from "../../actions";
 import type { DeskGlanceFile, DeskThreadRow, DeskThreadsSection } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { FileOpenedBy } from "./file-opened-by";
+import { clientI18n } from "../../i18n/translator";
 
 // mission-168, frame 3 and design.md Settled 5: under a bot room's file head, the thread of the room's bot that opened
 // the file and when, from the core's record of Views, with `스레드로 ›` opening that thread in the 스레드 tab.
@@ -45,4 +46,23 @@ it("stands nothing for a file no thread of the room's bot opened", async () => {
   useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ bot: "other" }), file({ id: "v2", path: "C:/work/hide-app/docs/other.md" })] } } });
   await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
   expect(document.querySelector("[data-desk-file-opened-by]")).toBeNull();
+});
+
+// Scenario S10 (fix-1): a file a thread opened under a minute ago read `방금에 엶`; the line says `방금 엶` then, and
+// `12분 전에 엶` after, in every language without a particle or a capital stranded mid-sentence.
+it("says a file was opened just now apart from minutes ago, in every interface language", async () => {
+  const words = { en: ["#31 예고편 만들기 opened it just now", "#31 예고편 만들기 opened it 12 min. ago"], ko: ["#31 예고편 만들기가 방금 엶", "#31 예고편 만들기가 12분 전에 엶"], "zh-CN": ["#31 예고편 만들기 刚刚打开", "#31 예고편 만들기 12分钟前打开"], ja: ["#31 예고편 만들기がたった今開きました", "#31 예고편 만들기が12 分前に開きました"] };
+  for (const [language, [now, before]] of Object.entries(words)) {
+    await act(async () => { await clientI18n.changeLanguage(language); });
+    for (const [ago, said] of [[10_000, now], [12 * 60_000, before]] as const) {
+      useShellStore.setState({ deskThreads: { rows: [{ ...row, title: "예고편 만들기" }], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ opened_at_unix_ms: Date.now() - ago })] } } });
+      await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
+      const line = document.querySelector("[data-desk-file-opened-by='31'] span.truncate")!;
+      expect(line.textContent, `${language} ${ago}`).toBe(said);
+      for (const root of mounted) await act(async () => root.unmount());
+      mounted = [];
+      document.body.innerHTML = "";
+    }
+  }
+  await act(async () => { await clientI18n.changeLanguage("en"); });
 });

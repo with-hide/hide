@@ -102,10 +102,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export function formatAgo(language: InterfaceLanguage, t: TFunction<"translation">, atMs: number, nowMs: number): string {
   const ago = Math.max(0, nowMs - atMs);
-  if (ago < 60_000) return t("mobileSetup.justNow");
+  if (isJustNow(atMs, nowMs)) return t("mobileSetup.justNow");
   if (ago < 3_600_000) return formatRelativeTime(language, -Math.floor(ago / 60_000), "minute");
   if (ago < DAY_MS) return formatRelativeTime(language, -Math.floor(ago / 3_600_000), "hour");
   return formatRelativeTime(language, -Math.floor(ago / DAY_MS), "day");
+}
+
+/** Whether `atMs` reads `방금` at `nowMs` (`formatAgo`): under a minute ago, or in the future. */
+function isJustNow(atMs: number, nowMs: number): boolean {
+  return nowMs - atMs < 60_000;
+}
+
+/** Whether `at` reads `방금` on the same clock, for a sentence whose words differ then (`방금 엶`, not `방금에 엶`). */
+export function useJustNow(at: number): boolean {
+  return useClockText((clock) => (isJustNow(at, clock) ? "now" : "ago")) === "now";
 }
 
 /** How long ago `at` was on the same clock (`formatAgo`), re-rendering only when its words change. */

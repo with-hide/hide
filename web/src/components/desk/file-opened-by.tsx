@@ -10,7 +10,7 @@ import { withParticle } from "../../i18n/particle";
 import type { DeskGlanceFile } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
-import { useAgo } from "../elapsed";
+import { useAgo, useJustNow } from "../elapsed";
 import { Button } from "../ui/button";
 import { ThreadMark } from "./thread-mark";
 
@@ -34,6 +34,8 @@ export function FileOpenedBy({ device, path, actions }: { device: string; path: 
 function OpenedByLine({ thread, title, mark, at, onThread }: { thread: number; title: string | null; mark: Parameters<typeof ThreadMark>[0]["row"] | null; at: number | null; onThread: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const ago = useAgo(at ?? 0);
+  const justNow = useJustNow(at ?? 0);
+  const key = at === null ? "desk.files.openedByUntimed" : justNow ? "desk.files.openedJustNow" : "desk.files.openedBy";
   const who = withParticle(title ? `#${thread} ${title}` : `#${thread}`, "subject", i18n.language);
   // Frame 3: one quiet inset line over the document, the thread named in the text's own colour.
   return (
@@ -41,7 +43,7 @@ function OpenedByLine({ thread, title, mark, at, onThread }: { thread: number; t
       <div className="flex items-center gap-xs rounded-md bg-secondary px-sm py-xs text-caption text-muted-foreground">
         {mark ? <ThreadMark row={mark} /> : null}
         <span className="min-w-0 flex-1 truncate">
-          <Trans i18n={i18n} t={t} i18nKey={at === null ? "desk.files.openedByUntimed" : "desk.files.openedBy"} values={{ who, ago }} components={{ b: <span className="font-medium text-foreground" /> }} />
+          <Trans i18n={i18n} t={t} i18nKey={key} values={{ who, ago }} components={{ b: <span className="font-medium text-foreground" /> }} />
         </span>
         <Button variant="text" size="inline" className="shrink-0 gap-xxs text-caption" onClick={onThread} data-desk-file-to-thread={thread}>
           {t("desk.files.toThread")}
