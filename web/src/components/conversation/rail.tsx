@@ -75,9 +75,10 @@ export function standsApart(row: ConversationRow): boolean {
 
 /**
  * Whether a conversation row stands on the rail (Doop frame dqk_SRhC8M ②, operator 2026-12-18): a run of calls, a new
- * session or a mission, a letter, a session's end, progress words (a step's title), where background work ended and the
- * working line under the newest step. The operator's words, the agent's reply, a finished turn's one line and its one
- * run (`bare`), a question, a plan, the outputs and Views it opened and where the agent compacted stand off it.
+ * session or a mission, a letter, a session's end, progress words (a step's title) and where background work ended. The
+ * operator's words, the agent's reply, a finished turn's one line, a turn's one step (`bare`: a rail starts at two), the
+ * working line under the steps, a question, a plan, the outputs and Views it opened and where the agent compacted
+ * stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
@@ -86,13 +87,14 @@ export function onRail(row: ConversationRow): boolean {
       return row.line.part.kind === "spawn" || row.line.part.kind === "mission";
     case "run":
       return !row.bare;
+    case "progress":
+      return !row.bare;
     case "letter":
     case "end":
     case "background":
-    case "progress":
       return true;
     case "foot":
-      return row.working;
+      return false;
     case "trail":
     case "user":
     case "notices":
@@ -112,7 +114,8 @@ const plainWords = (text: string): ReactNode => text;
  * (`now`) in the text colour on the working blue dot, the calls after them hung under them. Their Markdown takes the
  * title's colour, never the editor's own text colour.
  */
-export function RailProgress({ link, size, now = false, children, ...rest }: { link: RailLink; size?: RailSize; now?: boolean; children: ReactNode } & ComponentPropsWithRef<"div">) {
+export function RailProgress({ link, size, now = false, bare = false, children, ...rest }: { link: RailLink; size?: RailSize; now?: boolean; /** The turn's one step: its words alone in the text colour, no rail. */ bare?: boolean; children: ReactNode } & ComponentPropsWithRef<"div">) {
+  if (bare) return <div {...rest} className={cn("min-w-0 wrap-anywhere leading-normal text-foreground", RAIL_TEXT[size ?? "desktop"])} data-rail-progress="bare">{children}</div>;
   return <RailItem {...rest} mark={now ? "now" : "step"} link={link} size={size} className={cn(now && "opacity-100")} data-rail-progress={now ? "now" : "true"}><div className={cn("min-w-0 wrap-anywhere", now ? "text-foreground" : "text-subtle-foreground")}>{children}</div></RailItem>;
 }
 

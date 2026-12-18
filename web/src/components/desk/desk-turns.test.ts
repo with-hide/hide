@@ -206,3 +206,18 @@ describe("a finished reply's one line", () => {
     expect(shape(rows)).not.toContain("trail");
   });
 });
+
+// Operator 2026-12-18: a reply at work with one step draws no rail; from two steps on, across its pieces, the newest is
+// the rail's current step.
+describe("a reply at work", () => {
+  const live = (lines: DeskTurnLine[]): DeskTurnSource => ({ key: "live", text: "", lines, cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false });
+  const runs = (rows: readonly DeskRow[]) => rows.flatMap((row) => (row.kind === "segment" ? row.segment.rows.filter((one) => one.kind === "run").map((one) => (one.kind === "run" ? `${one.bare ? "bare" : ""}${one.now ? "now" : ""}` : "")) : []));
+  it("draws its one step alone, off the rail", () => {
+    expect(runs(deskRows([], live([call(0, "a"), call(0, "b", "in_progress")]), { ...closed, working: true }).rows)).toEqual(["bare"]);
+  });
+
+  it("marks the newest of several steps across its pieces, an item between them", () => {
+    const items: DeskItem[] = [{ kind: "answered", id: 3, agent_id: null, pane_id: "w1:p2", name: "fixer", sent: "써도 될까요?", at_ms: 0 }];
+    expect(runs(deskRows(items, live([call(0, "a"), { kind: "item", at: 0, id: 3 }, call(0, "b"), call(0, "c", "in_progress")]), { ...closed, working: true }).rows)).toEqual(["", "now"]);
+  });
+});

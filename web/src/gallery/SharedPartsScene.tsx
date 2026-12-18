@@ -221,7 +221,10 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
           <State name="Phone size: rows a finger's height"><RunList lines={WORK_RUN.lines} thoughtMs={18_000} size="phone" initial={3} /></State>
         </Part>
         <Part name="Work trail on one rail · a bot's reply (Doop frame dqk_SRhC8M, ② working and ③ finished)">
-          <State name="② Working: words title the calls after them, the newest step blue, the working line under it">
+          <State name="② Working, one step: no rail, its line alone, the working line under it">
+            <DeskChat items={[]} jobs={{}} agents={[]} live={{ text: "", lines: [trailCall("o1", "which aside"), trailCall("o2", "aside tabs --account u0 | wc -l", "in_progress")], cut: 0, mentions: [], missions: [] }} working={{ phase: "other", since: Date.now() - 4_000 }} {...TRAIL_ACTIONS} />
+          </State>
+          <State name="② Working: words title the calls after them, the newest step blue, the working line under the rail">
             <DeskChat items={[TRAIL_ASKED]} jobs={{}} agents={[]} live={{ text: "", lines: TRAIL_LINES("in_progress"), cut: 0, mentions: [], missions: [] }} working={{ phase: "other", since: Date.now() - 12_000 }} {...TRAIL_ACTIONS} />
           </State>
           <State name="③ Finished: one grey line over the answer"><div data-trail-state="folded"><DeskChat items={[TRAIL_ASKED, TRAIL_REPLY]} jobs={{}} agents={[]} {...TRAIL_ACTIONS} /></div></State>
