@@ -543,7 +543,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
     { name: "2 쓰는 중", box: { update: pick(region), draft: SCENE_WORDS } },
     { name: "3 창 읽는 중", box: { update: pick({ state: "reading", preview: picture(shots.window) }), draft: SCENE_WORDS, waiting: true, hint: "다 읽으면 보내요" } },
     { name: "4 답 기다림", box: { talking: true }, talk: { items: [mine], live: live(""), working: { phase: "thinking", since: null } } },
-    { name: "5 답 쓰는 중", box: { talking: true }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
+    { name: "5 답 쓰는 중", box: { talking: true, answering: true, onStop: noop }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
     { name: "과정 보이기", box: { talking: true }, talk: { items: [mine], live: live("", [...steps, call("add", "gws calendar insert", "in_progress")]), working: { phase: "files", since: null } } },
     { name: "6 답 끝", box: { talking: true }, talk: { items: [mine, answer] } },
     { name: "7 읽지 못함", box: { update: pick({ state: "failed", failure: platform === "win32" ? "read" : "permission" }), draft: SCENE_WORDS } },
