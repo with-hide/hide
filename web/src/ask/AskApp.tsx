@@ -465,9 +465,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Which thread's conversation it shows drawn, so the screen mini never asks again what this window asks already; none
   // while the list of past conversations stands in its place or the conversation's page is not drawn yet (review S2).
   const [thread, setThread] = useState<number | null>(null);
+  // Whether a conversation is chosen here, drawn or not, which the size chosen by the window's edges stands for (review of #4154).
+  const talking = talk.thread !== null;
   useEffect(() => {
-    bridge?.activity({ working, doing, asking, unread, thread, about });
-  }, [bridge, working, doing, asking, unread, thread, about]);
+    bridge?.activity({ working, doing, asking, unread, thread, about, talking });
+  }, [bridge, working, doing, asking, unread, thread, about, talking]);
 
   return (
     <FileDropZone tray={tray} className="contents" data-ask-drop="true">

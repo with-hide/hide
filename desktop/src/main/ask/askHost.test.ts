@@ -182,7 +182,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
   const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
   const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
-  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null, about: number | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread, about });
+  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null, about: number | null = null, talking = thread !== null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread, about, talking });
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
   // The overlay tells the window under the pointer, as the page sends it.
   const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
@@ -1044,7 +1044,7 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
   });
 
   it("poses for the most pressing of what goes on", () => {
-    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null, about: null };
+    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null, about: null, talking: false };
     expect([
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, true, "using"),
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, false, "using"),
@@ -1377,6 +1377,10 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     resize("end", "top-left");
     const chosen = cardOf(ask().bounds);
     const height = (value: number) => world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, value);
+    // Its list of past conversations, or a switch to another still read, draws none, but one is chosen: the height stands.
+    activity(false, null, false, null, null, null, true);
+    height(150);
+    const listing = cardOf(ask().bounds).height;
     // A new conversation: nothing in it yet, so the card is as tall as what it holds, as wide as chosen.
     activity(false, null, false, null, null);
     height(150);
@@ -1385,7 +1389,7 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     // Its first words made the conversation: the chosen height stands again.
     activity(true, null, false, null, 5);
     const talking = cardOf(ask().bounds);
-    expect([[empty.width, empty.height, told], [talking.width, talking.height, (updates().at(-1) as unknown as { height: number | null }).height]]).toEqual([[chosen.width, 150, null], [chosen.width, chosen.height, chosen.height]]);
+    expect([listing, [empty.width, empty.height, told], [talking.width, talking.height, (updates().at(-1) as unknown as { height: number | null }).height]]).toEqual([chosen.height, [chosen.width, 150, null], [chosen.width, chosen.height, chosen.height]]);
     host.cool();
   });
 

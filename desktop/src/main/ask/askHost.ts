@@ -276,6 +276,8 @@ export class AskHost {
   private last: AskUpdate | null = null;
   /** The desk thread the small window's page shows, as it last said (`AskActivity.thread`). */
   private thread: number | null = null;
+  /** Whether a conversation is chosen in the small window, drawn or not (`AskActivity.talking`): the chosen height stands meanwhile. */
+  private talking = false;
   /** The conversation the desk Hide's pose speaks of, as the page last said (`AskActivity.about`). */
   private about: number | null = null;
   /** `shownThread` as `smallMoved` last told it. */
@@ -1209,11 +1211,12 @@ export class AskHost {
   /** The page says what its conversation does now, which the desk Hide shows by its pose and the bubble over it. */
   private followActivity(next: AskActivity): void {
     this.desk.follow(next);
-    const was = this.thread;
+    const was = this.talking;
     this.thread = next.thread;
     this.about = next.about;
-    // A conversation came into the window, or left it for a new one: the height the operator chose stands, or goes.
-    if ((was === null) !== (next.thread === null) && this.chosen) {
+    this.talking = next.talking;
+    // A conversation was chosen in the window, or left for a new one: the height the operator chose stands, or goes.
+    if (was !== next.talking && this.chosen) {
       this.fitAsk();
       if (this.last) this.send(this.last);
     }
@@ -1221,12 +1224,12 @@ export class AskHost {
   }
 
   /**
-   * The size the small window stands at, as the operator chose it by its edges: its height while a conversation stands
-   * in it, and one with nothing in it yet fits what it holds at the chosen width, growing to that height with its first
+   * The size the small window stands at, as the operator chose it by its edges: its height while a conversation is chosen
+   * in it (its list or a switch to another drawing nothing meanwhile), and one with nothing in it yet fits what it holds at the chosen width, growing to that height with its first
    * words (operator, 2026-12-18: a new conversation stood tall and empty); null with no size chosen.
    */
   private standing(): StandingSize | null {
-    return this.chosen && { width: this.chosen.width, height: this.thread === null ? null : this.chosen.height };
+    return this.chosen && { width: this.chosen.width, height: this.talking ? this.chosen.height : null };
   }
 
   /**
@@ -1778,6 +1781,7 @@ export class AskHost {
     this.last = null;
     this.askHeight = ASK_WINDOW.initialHeight;
     this.thread = null;
+    this.talking = false;
     if (ask && !ask.isDestroyed()) ask.destroy();
     this.moved();
   }

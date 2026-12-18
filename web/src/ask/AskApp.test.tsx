@@ -875,22 +875,25 @@ it("tells the host whether the hotkey conversation works and what it does, asks 
   withConversation();
   await render();
   await act(async () => push(ready("p1")));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: false, thread: 4, about: null });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: false, thread: 4, about: null, talking: true });
   await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: "Thinking", asking: null, unread: false, thread: 4, about: null });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: "Thinking", asking: null, unread: false, thread: 4, about: null, talking: true });
   const section = useShellStore.getState().deskThreads!;
   await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:4:9", thread: 4, title: "t", since_unix_ms: 1, ask: { kind: "bot", line: "" } }] } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4, about: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4, about: 4, talking: true });
   // The answer ended unread: the pill says so until it is read.
   await act(async () => useShellStore.setState({ deskLive: { threads: {} } as never, deskThreads: { ...section, asks: [], sources: (section.sources ?? []).map((row) => ({ ...row, unread: true })) } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: 4, about: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: 4, about: 4, talking: true });
   const told = bridge.activity.mock.calls.length;
   await act(async () => useShellStore.setState({ connection: "live" }));
   expect(bridge.activity.mock.calls.length).toBe(told);
   // Its list of past conversations in the conversation's place shows none, so the screen mini asks for it (review S2);
   // Hide still speaks of the one that answered.
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: null, about: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: null, about: 4, talking: true });
+  // A new conversation is chosen in none yet: the size chosen by the window's edges stands at its height only with one (review of #4154).
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-new]")!.click());
+  expect(bridge.activity).toHaveBeenLastCalledWith(expect.objectContaining({ thread: null, talking: false }));
 });
 
 /** What the host says once it brought the window back from its pill: its press with no pick (`AskHost.back`). */
