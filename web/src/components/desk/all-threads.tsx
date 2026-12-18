@@ -41,7 +41,7 @@ function byDay(rows: readonly DeskThreadRow[]): { at: number; rows: DeskThreadRo
   return days;
 }
 
-export function AllThreads({ bot, jobs, presses, actions, onBack, onFold }: { bot: string; jobs: Readonly<Record<string, DeskJob>>; presses: ThreadRowPresses; actions: Actions; onBack: () => void; onFold: () => void }) {
+export function AllThreads({ bot, jobs, presses, actions }: { bot: string; jobs: Readonly<Record<string, DeskJob>>; presses: ThreadRowPresses; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const day = useDayWords();
   const [find, setFind] = useState("");
@@ -62,8 +62,6 @@ export function AllThreads({ bot, jobs, presses, actions, onBack, onFold }: { bo
   return (
     <GlancePageFrame
       title={t("desk.threads.title")}
-      onBack={onBack}
-      onFold={onFold}
       scrollRef={scroller}
       onScroll={onScroll}
       data-desk-all-threads={bot}

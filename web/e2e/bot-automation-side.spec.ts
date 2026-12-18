@@ -43,8 +43,9 @@ test("an automation pressed in a bot's 개요 or in its reply opens at the bot's
     await enterWorkspace(page, "fixture");
     await look(page, "light");
 
-    // A 개요 row: the detail at the room's right, the room and its conversation in front, no automation screen.
+    // A card in the 자동화 tab: the detail in that tab, the room and its conversation in front, no automation screen.
     await page.locator('[data-sidebar-bot="b1"]').click();
+    await page.locator('[data-room-panel-tab="automations"]').click();
     await page.locator(`[data-desk-glance-automation="${id}"] button`).first().click();
     const side = page.locator(`[data-desk-automation-side="${id}"]`);
     await expect(side.locator("[data-automation-detail] [data-automation-bot]")).toContainText(BOT);
@@ -63,10 +64,9 @@ test("an automation pressed in a bot's 개요 or in its reply opens at the bot's
     await expect(editing).toHaveCount(0);
     await expect(side).toBeVisible();
 
-    // `‹ 개요` goes back; a row's `⋯` 편집 opens the same dialog.
+    // `‹ 자동화` goes back to the cards; a card's `⋯` 편집 opens the same dialog.
     await side.locator("[data-desk-glance-back]").click();
     await expect(side).toHaveCount(0);
-    await page.locator(`[data-desk-glance-automation="${id}"]`).hover();
     await page.locator(`[data-desk-glance-automation-more="${id}"]`).click();
     await page.getByRole("menuitem", { name: "편집" }).click();
     await expect(editing).toBeVisible();

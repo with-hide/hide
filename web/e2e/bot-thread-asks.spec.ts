@@ -158,7 +158,8 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
 // the body is centered and its highlight fades together with the tray's.
 test("a bot thread's embedded question tray brings the current turn's body to the middle and lights it @platform", async ({ page }) => {
   test.setTimeout(120_000);
-  // Long replies over and under the embedded card open the thread at its foot, with room to center the body.
+  // Long replies over and under the embedded card open the thread at its foot, with room to center the body; under
+  // it, enough that the card stays out of view at the foot of the half-room panel (mission-168), wider than the old side.
   const replies = (from: number, at: number, count = 6) => Array.from({ length: count }, (_, step) => ({
     kind: "reply", id: from + step, agent: "claude", text: `${from + step}번 정리: ${"이슈를 다시 읽고 근거를 붙였어요. ".repeat(12)}`, at_ms: at + 1_000 * step, state: "done", thought_ms: null, mentions: [], missions: [],
   }));
@@ -168,7 +169,7 @@ test("a bot thread's embedded question tray brings the current turn's body to th
     ...replies(5, REPLIED - 10_000, 3),
     { kind: "ask", id: 8, question: QUESTION, choices: CHOICES, at_ms: ASKED },
     { kind: "reply", id: 9, agent: "claude", text: "이슈 네 건을 봤어요.", at_ms: REPLIED, state: "done", thought_ms: null, mentions: [], missions: [], lines: [{ kind: "item", at: 0, id: 8 }] },
-    ...replies(10, ASKED + 1_000),
+    ...replies(10, ASKED + 1_000, 12),
   ]));
   try {
     await page.goto("about:blank");

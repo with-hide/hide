@@ -1482,7 +1482,7 @@ export interface DeskThreadHit {
   text: string;
 }
 /**
- * One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread.
+ * One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread. `last_words` is its newest thread's title.
  */
 export interface DeskOutsidePlace {
   place: DeskThreadPlace;
@@ -1490,6 +1490,10 @@ export interface DeskOutsidePlace {
   name?: string;
   threads: number;
   last_at_unix_ms: number;
+  /**
+   * The title of the newest thread that came from this place, which 개요's row shows under its name (mission-168, frame 17); absent from a core before it.
+   */
+  last_words?: string;
 }
 /**
  * Payload of a `voice_start` event: the session id the window chose, which every later frame of this session names, and the language spoken, an ISO 639-1 code such as `ko` or `en`, or null to have each phrase's language detected.

@@ -9,9 +9,7 @@ import { cn } from "../../lib/utils";
  * the folded rail, draws that button alone in the head's place, centred as the rail's lines are, so pressing it unfolds
  * the column on the tree. A Workspace's desk and a Hide Bot thread draw the same head.
  */
-export function ListHead({ lead = null, mark = null, name, label, files, compact = false, ...data }: {
-  /** What leads the row before the mark: `‹ 개요` while the column stands in 개요's place (operator decision 2026-12-18). */
-  lead?: ReactNode;
+export function ListHead({ mark = null, name, label, files, compact = false, ...data }: {
   mark?: ReactNode;
   /** The name as words, or a menu's trigger where the tree's project picks another (a thread of several projects). */
   name: ReactNode;
@@ -30,8 +28,7 @@ export function ListHead({ lead = null, mark = null, name, label, files, compact
     );
   }
   return (
-    <div className={cn("flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border text-caption font-medium text-foreground", lead ? "pl-xxs" : "pl-md", files ? "pr-xs" : "pr-md")} data-list-head="full" {...data}>
-      {lead}
+    <div className={cn("flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border pl-md text-caption font-medium text-foreground", files ? "pr-xs" : "pr-md")} data-list-head="full" {...data}>
       {mark ? <span className="flex shrink-0">{mark}</span> : null}
       <span className="flex min-w-0 flex-1" title={label}>
         {typeof name === "string" ? <span className="min-w-0 truncate">{name}</span> : name}

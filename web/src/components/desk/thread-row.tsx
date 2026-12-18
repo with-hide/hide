@@ -19,16 +19,19 @@ import { GLANCE_ROW, GlanceSlot } from "./glance-panel";
 import { ThreadFace, useFaceAction, useThreadFacts, type FaceAction, type ThreadFacts } from "./thread-face";
 import { talkAbout } from "../../ask/ask";
 import { ThreadMark } from "./thread-mark";
+import { AgentMark } from "../../AgentMark";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 
 /** The line of a thread a find's words stand in, and the words, lit in it. */
 export type ThreadRowFound = { text: string; term: string };
 
 /** The row as drawn, from what it is given alone: `ThreadRow` reads it from the window's store, the phone from its own. */
-export function ThreadRowView({ number, title, mark, words, row, ask, numbered = true, found = null, projects = NO_PROJECTS, action = null, failure = null, size = "desktop", onOpen }: {
+export function ThreadRowView({ number, title, mark, logo = null, words, row, ask, numbered = true, found = null, projects = NO_PROJECTS, action = null, failure = null, size = "desktop", onOpen }: {
   number: number;
   title: string;
   mark: ReactNode;
+  /** The logo of the agent that runs it, after its mark (Doop frames 11, 17); none on the phone, whose row is its own size. */
+  logo?: ReactNode;
   words: LineWords;
   row?: DeskThreadRow;
   ask?: LineAsk | null;
@@ -51,7 +54,7 @@ export function ThreadRowView({ number, title, mark, words, row, ask, numbered =
       <RowOverlayButton hover={false} aria-label={[title, found?.text ?? words.text].filter(Boolean).join(", ")} onClick={onOpen} data-desk-thread-row-open="true" />
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <ThreadFace
-          name="desk-thread-row" place={phone ? "phone" : "row"} mark={<GlanceSlot className="h-lh">{mark}</GlanceSlot>} title={title}
+          name="desk-thread-row" place={phone ? "phone" : "row"} mark={<GlanceSlot className="h-lh">{mark}</GlanceSlot>} logo={phone ? null : logo} title={title}
           number={numbered ? number : undefined} row={row} ask={ask} says={words} found={found} failure={failure} action={action}
           lead={about ? <span className={cn("min-w-0 truncate rounded-sm bg-secondary px-xs", small)} data-desk-thread-row-about="true">{about}</span> : projects.length > 0 ? <span className={cn("min-w-0 truncate", small)} data-desk-thread-row-projects={projects.length}>{projects.map((project, index) => <span key={project.id} className={cn(project.gone && "opacity-(--opacity-dimmed)")}>{index > 0 ? ", " : null}{project.label}</span>)}</span> : null}
         />
@@ -96,7 +99,7 @@ function HeldRow({ row, ask, live, resting, mission, jobs, numbered, found, proj
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(picked) => presses.onMenu(row, picked)} data-desk-thread-menu={String(thread)}>
       <ThreadRowView
-        number={thread} title={row.title} mark={<ThreadMark row={row} />} words={words} row={row} ask={ask} numbered={numbered} found={found} projects={projects} action={action}
+        number={thread} title={row.title} mark={<ThreadMark row={row} />} logo={row.agent ? <span className="flex h-lh shrink-0 items-center" data-desk-thread-row-agent={row.agent}><AgentMark kind={row.agent} /></span> : null} words={words} row={row} ask={ask} numbered={numbered} found={found} projects={projects} action={action}
         failure={presses.failure?.thread === thread ? presses.failure.text : null} onOpen={() => presses.onOpen(thread)}
       />
     </EntryContextMenu>

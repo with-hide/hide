@@ -5,13 +5,13 @@ import { pathParts } from "../../settings/skillsMcp";
 import { Button } from "../ui/button";
 import { Note } from "../settings-rows";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { GlanceSlot } from "./glance-panel";
 
 /** A project the menu offers: Hide's registered project on this machine, with its folder. */
 export type StartFolderChoice = { id: string; label: string; path: string };
 
 /**
- * What 개요's projects part says while the bot has no start folder (mission-134 decisions 8, 9; drawing ②, ⑤): one line
+ * What the 파일 tab says while the bot has no start folder and nothing is open there (mission-134 decisions 8, 9; drawing
+ * ②, ⑤; mission-168, design.md 파일 tab with no project): one line
  * on what a start folder does, then `시작 폴더 정하기`, whose menu lists Hide's projects, each with its folder, and
  * `프로젝트 추가…` under a rule; a pick is the bot's start folder at once, as the bot settings save it. With no project
  * in Hide the button is `프로젝트 추가`, which opens Add a project for this bot. Nothing makes the bot take one. A save
@@ -56,14 +56,9 @@ export function StartFolder({ projects, error, onPick, onAdd }: { projects: read
   );
 }
 
-/** The line and button past the icon's column, on the part's name. */
+/** The line and button, on the edge of the words over them. */
 function OnName({ data, children }: { data: "none" | "pick"; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 gap-sm" data-desk-glance-start-folder={data}>
-      <GlanceSlot />
-      <div className="flex min-w-0 flex-col items-start gap-xs">{children}</div>
-    </div>
-  );
+  return <div className="flex min-w-0 flex-col items-start gap-xs" data-desk-glance-start-folder={data}>{children}</div>;
 }
 
 /** A folder in one line: the front cut first, so its own name stays (as Settings › Skills spells a path). */
