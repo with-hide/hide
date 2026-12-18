@@ -376,20 +376,25 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     event.preventDefault();
     if (meaning === "new") return newTalk();
     if (meaning === "close") return escape();
+    if (meaning === "fold") return away("fold");
     send(true);
   };
   // The conversation pressed takes the keyboard out of the box: Esc there is the window's, unless a menu over the window
   // (outside the card, as its pop-overs are drawn) takes it first.
   const escapeRef = useRef(escape);
+  const awayRef = useRef(away);
   useEffect(() => {
     escapeRef.current = escape;
+    awayRef.current = away;
   });
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || askKey(event, platform) !== "close") return;
+      const meaning = event.defaultPrevented ? null : askKey(event, platform);
+      if (meaning !== "close" && meaning !== "fold") return;
       const at = event.target instanceof Node ? event.target : null;
       if (at !== document.body && !(at && page.current?.contains(at))) return;
       event.preventDefault();
+      if (meaning === "fold") return awayRef.current("fold");
       escapeRef.current();
     };
     window.addEventListener("keydown", onKey);

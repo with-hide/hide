@@ -41,6 +41,7 @@ The page tells the host whether the conversation works (a turn under way, or wai
 | Presses `+` or ⌘N (Ctrl+N) | A new conversation: nothing over the box but the line back to the one before (`방금 대화`), the head `새 대화`; its first message makes it (`new_conversation`) and the window shows it from then |
 | Presses the clock, then a conversation | The bot's Hide & Peek conversations stand in the card; a press shows that one, whose next message continues it (`thread`) |
 | Presses `이어가기` on the line over a new conversation | The conversation it names stands again and the line goes |
+| Presses ⌘W (Ctrl+W on Windows and Linux), with ⇧ too | The window folds into the desk Hide as the chord does, whatever stands in it (a pick ends), and the work and the conversation go on, the next press bringing it back (operator decision, 2026-12-18); the app menu's close, which would otherwise close a tab of Hide's main window, goes no further while the small window holds the keyboard (`AskHost.menuCommand`), and the page folds it itself where no menu took the key; the window is never closed |
 | Attaches a file (the paperclip, a drop on the card or a paste) | It stands as a chip over the words, as in the room's box; the next send carries it with the words and the pick's picture, and the message shows it as the room's do; a file still read in or past a cap holds the send until it is taken out |
 | Presses `앱 붙이기` | Picking comes on, the window where it stands; pressed while picking (`고르는 중`) it goes off |
 | Presses `↗` | What ⌘Enter does, the same send or the same open |

@@ -10,16 +10,19 @@ import type { DeskAgentId, DeskItem, DeskThreadAsk, DeskThreadRow } from "../sna
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
-/** What a key in the box does beside Enter, which the box sends itself: ⌘Enter (Ctrl+Enter off macOS) sends and opens Hide, ⌘N (Ctrl+N) starts a new conversation, Esc closes the window. */
-export type AskKey = "open" | "new" | "close";
+/** What a key in the box does beside Enter, which the box sends itself: ⌘Enter (Ctrl+Enter off macOS) sends and opens Hide, ⌘N (Ctrl+N) starts a new conversation, ⌘W (Ctrl+W) folds the window, Esc closes it. */
+export type AskKey = "open" | "new" | "close" | "fold";
 
 /** The key's meaning in the small window, or null for one the box keeps; a key that ends an input method's composition is never one. */
-export function askKey(event: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean; keyCode: number }, platform: string): AskKey | null {
+export function askKey(event: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean; keyCode: number }, platform: string): AskKey | null {
   if (composingKey(event)) return null;
   if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return "close";
   const mod = platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (event.key === "Enter" && mod && !event.altKey && !event.shiftKey) return "open";
   if (event.key.toLowerCase() === "n" && mod && !event.altKey && !event.shiftKey) return "new";
+  // ⌘W (Ctrl+W), with ⇧ too, by the key's place whatever the layout: the window's ordinary close, which folds it as the
+  // chord does (operator, 2026-12-18), where no menu's close took the key first.
+  if (event.code === "KeyW" && mod && !event.altKey) return "fold";
   return null;
 }
 
