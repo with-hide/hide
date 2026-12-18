@@ -134,7 +134,7 @@ async function quoteInRoom(actions: Actions, row: ThreadMenuRow): Promise<void> 
   const bot = rowBot(row);
   useUiStore.getState().setDeskBox(botBox(bot), { quote: threadQuote(row.number, page.value, rowBotFace(row, useShellStore.getState().desk).name) });
   actions.openDeskBot(bot);
-  actions.deskUnfold("centre");
+  actions.deskEnterBox("centre");
 }
 
 /** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */
