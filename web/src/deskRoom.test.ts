@@ -371,8 +371,8 @@ describe("a thread at the right", () => {
     expect(rightSide(closeSide(edit), true)).toBeNull();
     expect(rightSide(closeSide(edit), false)).toBe("glance");
     for (const moved of [openThread(edit, 3), openBot(edit, "b1"), leaveRoom(edit)]) expect(moved.settings).toBeNull();
-    // A session at the left leaves the right as it stands.
-    expect(openSession(edit, "p4").settings).toEqual({ id: "b2" });
+    // A session opened from the conversation takes their place, as the conversation's whole left does (operator decision 2026-12-18).
+    expect(openSession(edit, "p4").settings).toBeNull();
   });
 
   // mission-135 bot-side-automation (operator 2026-12-07): an automation pressed inside the room stands its detail at the
@@ -600,8 +600,6 @@ describe("a thread's left with its list", () => {
     expect([deskAtRight(shown, 1), deskShown(shown, 1)]).toEqual([true, true]);
     expect(deskAtRight(shown, 0), "a desk with no tab yet shows nowhere").toBe(false);
     expect(deskAtRight(showDesk(openThread(DESK_ROOM_CLOSED, 4)), 1), "a thread's desk").toBe(false);
-    expect(deskAtRight(openSession(shown, "p1"), 1), "a session in its place").toBe(false);
-    expect(deskAtRight(toggleProjectFiles(shown, "repo", 1), 1), "with a project's tree").toBe(false);
 
     // A thread opened over it keeps it, and closing the thread stands it again.
     const back = closeSide(openThread(shown, 4));
@@ -621,5 +619,33 @@ describe("a thread's left with its list", () => {
     expect(showDesk(openPage(DESK_ROOM_CLOSED, "week")).page).toBeNull();
     // 개요 itself gives way to the bot's open, as the left did.
     expect(deskAtRight(agentShowDesk(DESK_ROOM_CLOSED), 1)).toBe(true);
+  });
+
+  // Operator decision 2026-12-18 (mockup views-unify): a project's tree and a session opened from 개요 or the conversation
+  // covered the conversation at the left while the desk's tabs stood at the right. One rule: the conversation's whole
+  // left stands in 개요's place; a thread's stays at the left; what comes to the right folds it and gives it back.
+  it("stands the conversation's whole left in 개요's place, keeps it under what comes to the right and gives it back", () => {
+    const session = openSession(DESK_ROOM_CLOSED, "p1");
+    const tree = toggleProjectFiles(DESK_ROOM_CLOSED, "repo", 0);
+    expect(deskAtRight(session, 0), "a session").toBe(true);
+    expect(deskAtRight(tree, 0), "a project's tree").toBe(true);
+    expect(deskAtRight(showDesk(tree), 1), "a file picked in the tree, beside it").toBe(true);
+    expect(deskAtRight(openSession(showDesk(DESK_ROOM_CLOSED), "p1"), 1), "a session in the tabs' place").toBe(true);
+    expect(deskAtRight(openSession(openThread(DESK_ROOM_CLOSED, 4), "p1"), 0), "a thread's session").toBe(false);
+    expect(deskAtRight(toggleProjectFiles(openThread(DESK_ROOM_CLOSED, 4), "repo", 0), 0), "a thread's tree").toBe(false);
+
+    // The bot settings, an automation, a new thread and a thread fold it; closing them gives it back as it was.
+    const start = { conversation: 1, item: 2 };
+    for (const over of [openSettings(session, { id: "hide" }), openAutomationSide(session, "auto-1"), openStart(session, start), openThread(session, 4)]) {
+      expect(deskAtRight(over, 0)).toBe(false);
+      expect(closeSide(over).left?.session).toEqual({ pane: "p1", terminal: true });
+    }
+    expect(closeSide(sentStart(openStart(tree, start), start, 9)).left?.tree, "a new thread sent, then closed").toEqual({ project: "repo" });
+    // Folded by the operator, it is not given back.
+    expect(closeSide(openSettings(hideDesk(session), { id: "hide" })).left).toBeNull();
+    // What the operator opens from the conversation takes the place of what stands there.
+    const over = openSession(openSettings(DESK_ROOM_CLOSED, { id: "hide" }), "p2");
+    expect([over.settings, deskAtRight(over, 0)]).toEqual([null, true]);
+    expect(openSession(openPage(DESK_ROOM_CLOSED, "threads"), "p2").page).toBeNull();
   });
 });
