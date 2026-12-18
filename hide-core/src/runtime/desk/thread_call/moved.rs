@@ -1011,7 +1011,11 @@ mod tests {
             .collect();
         assert_eq!(
             counted,
-            [even.len() as u64, (made.len() - even.len()) as u64],
+            // The talk from outside worked in no project, and counts there too.
+            [
+                even.len() as u64,
+                (made.len() - even.len() + outside.len()) as u64
+            ],
             "a project's number is what its filter lists"
         );
         assert_eq!(

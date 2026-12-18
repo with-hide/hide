@@ -1547,14 +1547,19 @@ impl Runtime {
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
             entry.unread |= calls && line.unread();
             // A source conversation counts in its bot's dot, groups and
-            // revision, but stands in none of the list's rows and none of
-            // its project parts, whose rows a press filters the list to
-            // (mission-156, E3; review S5). What was written from outside
-            // is a row and counts in its place alone (bot contract B17).
+            // revision, but stands in none of the section's rows (mission-156,
+            // E3). What was written from outside is a row and counts in its
+            // place (bot contract B17); with the hotkey's conversations it
+            // stands in the 스레드 tab and counts in its project parts, whose
+            // press filters that list (mission-168 T1).
             outside_by_bot[index].add(line, ai);
             // The 스레드 tab's `거르기` counts by where each was opened, the
-            // hotkey's conversations among what came from outside.
+            // hotkey's conversations among what came from outside, and by
+            // the project each worked in, every one the tab lists.
             let opened = &mut entry.opened;
+            if line.source != Some(crate::model::DeskThreadSource::Conversation) {
+                parts_by_bot[index].add(line);
+            }
             match line.source {
                 Some(crate::model::DeskThreadSource::Conversation) => {}
                 Some(_) => opened.outside = opened.outside.saturating_add(1),
@@ -1574,7 +1579,6 @@ impl Runtime {
             at += 1;
             if line.source.is_none() {
                 entry.listed = entry.listed.saturating_add(1);
-                parts_by_bot[index].add(line);
             }
         }
         let filters = &self.desk.stored.lane.bot_filters;

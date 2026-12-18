@@ -2023,6 +2023,20 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         "desk_lane",
         opened("b9", hermes.clone())
     ));
+    // Never the room's own conversation, and no name longer than a place's.
+    let room = json!({"kind": "place", "place": "conversation"});
+    assert!(!event(&mut runtime, "desk_lane", opened("b1", room)));
+    let long = "x".repeat(crate::model::DESK_OPENED_NAME_CHARS + 1);
+    let long = json!({"kind": "place", "place": "program", "name": long});
+    assert!(!event(&mut runtime, "desk_lane", opened("b1", long)));
+    // Both picks in one event, as 개요's source row sends them.
+    let both = json!({
+        "bot_filter": {"bot": "b1", "filter": null},
+        "bot_opened": {"bot": "b1", "opened": hermes.clone()},
+    });
+    assert!(event(&mut runtime, "desk_lane", both));
+    assert!(lane(&runtime)["bot_filters"].get("b1").is_none());
+    assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
     assert_eq!(
         lane(&runtime)["bot_filters"],
         json!({"b1": app, "hide": {"kind": "no_project"}}),

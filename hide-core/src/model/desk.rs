@@ -415,6 +415,26 @@ pub enum DeskThreadsOpened {
     },
 }
 
+/// The characters a kept place outside names its connection's id or a
+/// program's name in at most: what one place carries, never a body of text.
+pub const DESK_OPENED_NAME_CHARS: usize = 128;
+
+impl DeskThreadsOpened {
+    /// Whether the lane may keep it: a place outside is one a thread can
+    /// come from (never the room's own conversation), named within
+    /// [`DESK_OPENED_NAME_CHARS`].
+    pub fn keepable(&self) -> bool {
+        let Self::Place { place, id, name } = self else {
+            return true;
+        };
+        let short = |text: &Option<String>| {
+            text.as_ref()
+                .is_none_or(|text| text.chars().count() <= DESK_OPENED_NAME_CHARS)
+        };
+        *place != DeskThreadSource::Conversation && short(id) && short(name)
+    }
+}
+
 /// 한눈에's two tabs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -2987,7 +3007,8 @@ pub struct DeskBotThreads {
     /// no thread, then the projects its threads worked in by how many, then
     /// by name, the project its room is filtered to among them even with
     /// none, at most [`DESK_BOT_PARTS`] of them; then the threads that worked
-    /// in no project, while there is one.
+    /// in no project, while there is one. Every thread the 스레드 tab lists
+    /// counts: talk from outside and the hotkey's conversations too.
     pub parts: Vec<DeskBotPart>,
     /// Projects left out past [`DESK_BOT_PARTS`], the fewest threads'
     /// first; the start folder and the filtered project never are. Absent

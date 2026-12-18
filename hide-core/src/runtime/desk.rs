@@ -1439,10 +1439,15 @@ impl Runtime {
                 return refused("desk_bot_project_unknown");
             }
         }
-        if let Some(BotOpenedPayload { bot, .. }) = &payload.bot_opened
-            && let Err(code) = self.desk.bots.live(Some(bot))
-        {
-            return refused(code);
+        // Where threads were opened names a live bot and a place outside
+        // that can be one, its id and name held to what a place carries.
+        if let Some(BotOpenedPayload { bot, opened }) = &payload.bot_opened {
+            if let Err(code) = self.desk.bots.live(Some(bot)) {
+                return refused(code);
+            }
+            if opened.as_ref().is_some_and(|opened| !opened.keepable()) {
+                return refused("desk_bot_opened_invalid");
+            }
         }
         if let Some(GlanceFoldPayload { bot, .. }) = &payload.glance_fold
             && let Err(code) = self.desk.bots.live(Some(bot))
