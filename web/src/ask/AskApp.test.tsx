@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AskBundle, AskUpdate, HideAskBridge } from "../hostAsk";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useShellStore } from "../store";
+import { useUiStore } from "../ui";
 import { AskApp } from "./AskApp";
 
 // Mission-156, E1 (the brief's decisions): the box has the keyboard at once, with the pick as its chip once there is one; an empty Enter
@@ -21,6 +22,8 @@ const calls = vi.hoisted(() => ({
   page: null as unknown,
   opens: [] as unknown[],
   stops: [] as unknown[],
+  /** What the next stop gives back to the box, as the core does when the bot had done nothing yet. */
+  back: null as unknown,
 }));
 vi.mock("../ws", async (original) => ({ ...(await original<typeof import("../ws")>()), connectShell: () => ({ dispatch: (event: unknown) => (calls.dispatched.push(event), true), sendBinary: () => undefined, open: () => true, close: () => undefined, drop: () => undefined }) }));
 vi.mock("../deskThreadCall", async (original) => ({
@@ -29,7 +32,7 @@ vi.mock("../deskThreadCall", async (original) => ({
   callDeskThreads: async (call: { send?: unknown; read?: unknown; open?: unknown; stop?: unknown }) => {
     if (call.stop) {
       calls.stops.push(call.stop);
-      return { ok: true, value: { back: null } };
+      return { ok: true, value: { back: calls.back } };
     }
     if (call.open) {
       calls.opens.push(call.open);
@@ -82,6 +85,7 @@ beforeEach(() => {
   calls.page = null;
   calls.opens = [];
   calls.stops = [];
+  calls.back = null;
   bridge = {
     onUpdate: (listener) => {
       push = listener;
@@ -805,6 +809,20 @@ it("tells the host whether the hotkey conversation works and what it does, asks 
 
 /** What the host says once it brought the window back from its pill: its press with no pick (`AskHost.back`). */
 const cameBack = (session: string): AskUpdate => ({ ...ready(session), state: "choosing", target: null, bundle: null, picking: false });
+
+// Operator, 2026-12-18: the words a stop gives back come back to the box of the conversation they were sent from, here
+// the small window's, before what was typed since, as in the room.
+it("takes the words a stop gives back into its own box, before what was typed since", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(cameBack("p1")));
+  await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
+  await type("이어서");
+  calls.back = { text: "질문", mentions: [], kept: [] };
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-desk-composer-stop]")!.click());
+  expect(box().value).toBe("질문\n이어서");
+  expect(Object.keys(useUiStore.getState().deskBoxes)).toEqual([]);
+});
 
 // Operator, 2026-12-18: the small window could not stop the bot. Esc in the box is the room's ■ while the bot answers,
 // Esc with the conversation pressed hides the window, the work going on, and idle Esc hides it as before.

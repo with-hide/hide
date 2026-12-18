@@ -41,6 +41,8 @@ import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
 import type { DeskItem, DeskJob, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
+import { useUiStore } from "../ui";
+import { boxOf, EMPTY_BOX, givenBack } from "../deskBoxes";
 import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
 import { layoutBox } from "./layoutBox";
@@ -128,6 +130,16 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, []);
   const hotkeyPick = useHotkeyPick(row, visible, live, dispatch);
   const [draft, setDraft] = useState("");
+  // The box is its conversation's, as each of the room's is (`boxOf`): words a stopped answer gives back (`deskStop`)
+  // land there and stand before what was typed since, as in the room (operator, 2026-12-18).
+  const boxKey = row ? boxOf(section, row.number) : null;
+  const givenWords = useUiStore((s) => (boxKey ? (s.deskBoxes[boxKey]?.draft.text ?? "") : ""));
+  useEffect(() => {
+    if (!boxKey || givenWords === "") return;
+    const box = useUiStore.getState().deskBoxes[boxKey]!;
+    useUiStore.getState().setDeskBox(boxKey, { draft: EMPTY_BOX.draft });
+    setDraft((words) => givenBack({ text: words, mentions: [] }, box.draft, "before").text);
+  }, [boxKey, givenWords]);
   // How many times the operator edited the words: words not edited since a send are that message's, whatever the window
   // did meanwhile, and leave the box once the core took it.
   const edits = useRef(0);

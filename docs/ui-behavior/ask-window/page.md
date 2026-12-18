@@ -36,7 +36,7 @@ The page tells the host whether the conversation works (a turn under way, or wai
 | Presses Esc while picking with something picked | The pick goes and picking goes on (the host's own Escape over the pick); the words and the conversation stay |
 | Presses Esc with the caret in the box while the bot answers | The answer stops, as the room's ■ or its Esc stops it (`deskStop`); the window stays, and the next Esc hides it (operator decision, 2026-12-18). While the bot asks, Esc hides the window, as in the room it stops nothing |
 | Presses Esc with the keyboard elsewhere in the window (the conversation pressed) while the bot answers | The window folds into the desk Hide (`fold`) and the work goes on; a menu over the window takes its own Esc first |
-| Presses ■ (in send's place while the bot answers, the room's own) | The answer stops (`deskStop`); the window stays |
+| Presses ■ (in send's place while the bot answers, the room's own) | The answer stops (`deskStop`); the window stays, and words the core gives back, the bot having done nothing yet, come back to the box of the conversation they were sent from, here the small window's, before what was typed since, as the room's do (`boxOf`) |
 | Presses Esc with nothing picked and the bot not answering, or `×` | The window folds into the desk Hide (`close`); the words stay for the next press and the conversation goes on in the bot's room |
 | Presses `앱 붙이기` | Picking comes on, the window where it stands; pressed while picking (`고르는 중`) it goes off |
 | Presses `↗` | What ⌘Enter does, the same send or the same open |
