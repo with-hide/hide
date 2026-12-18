@@ -386,6 +386,7 @@ mod tests {
             attachments: vec![],
             author: Default::default(),
             intent: None,
+            spoken: false,
         }
     }
 

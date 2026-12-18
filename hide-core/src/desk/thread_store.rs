@@ -2086,6 +2086,7 @@ impl ThreadBody {
             attachments: head.attachments.clone(),
             author: line.opener.clone(),
             intent: line.intent.clone(),
+            spoken: false,
         });
         id
     }

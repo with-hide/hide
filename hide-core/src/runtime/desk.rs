@@ -95,6 +95,8 @@ struct Post<'a> {
     source: Option<crate::model::DeskThreadSource>,
     /// Where the operator posted it from; none for an automation's.
     surface: Option<crate::product_analytics::ActiveSurface>,
+    /// Spoken in talk mode (`DeskThreadSend::spoken`).
+    spoken: bool,
 }
 
 /// Whether Hide Bot takes posts on this machine (`Runtime::desk_posts`).
@@ -824,6 +826,8 @@ pub(super) struct Answering {
     /// profile it is admitted on, which its conversation moves to when its
     /// turn starts; none for every other reply, which goes on its thread's.
     pub pick: Option<crate::model::DeskSelection>,
+    /// Spoken in talk mode (`DeskThreadSend::spoken`).
+    pub spoken: bool,
 }
 
 /// Who a window's or a connection's post is from and where it was asked
@@ -839,6 +843,8 @@ pub(super) struct PostFrom<'a> {
     pub context: Option<&'a str>,
     /// The pick a hotkey message was sent with (`DeskThreadSend::pick`).
     pub pick: Option<crate::model::DeskSelection>,
+    /// Spoken in talk mode (`DeskThreadSend::spoken`).
+    pub spoken: bool,
 }
 
 /// What reaches a source message's agent (mission-156, E2; round 2 A5): its
@@ -1573,6 +1579,7 @@ impl Runtime {
             source,
             context,
             pick,
+            spoken,
         } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
         // A source conversation runs on the bot's own settings and leaves
@@ -1596,6 +1603,7 @@ impl Runtime {
             to_agent: context.map(|context| with_context(text, context)),
             source,
             surface,
+            spoken,
         })?;
         // The box's pick was for this post alone: the next one starts from
         // the bot's own agent, model and effort again (D-10, B8).
@@ -1651,6 +1659,7 @@ impl Runtime {
             to_agent: Some(post.to_agent),
             source: None,
             surface: None,
+            spoken: false,
         })?;
         // As a window's post does: the room shows it and its seat line moves.
         self.desk_changed();
@@ -1734,6 +1743,7 @@ impl Runtime {
             to_agent,
             source,
             surface,
+            spoken,
         } = post;
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -1847,6 +1857,7 @@ impl Runtime {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken,
         });
         if centre {
             line.number = conversation::number(line.bot.as_deref())?;
@@ -1920,6 +1931,7 @@ impl Runtime {
             intent,
             context,
             pick,
+            spoken,
         } = answering;
         let selected = self.desk.stored.selection.agent;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -2027,6 +2039,7 @@ impl Runtime {
                 attachments: files,
                 author,
                 intent,
+                spoken,
             });
             self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
             return Ok(id);
@@ -2041,6 +2054,7 @@ impl Runtime {
                 attachments: files,
                 author,
                 intent,
+                spoken,
             });
             self.push_notice(thread, DeskNotice::RestartInRoom, Some(agent), None);
             return Ok(id);
@@ -2081,6 +2095,7 @@ impl Runtime {
             intent,
             hotkey: None,
             turn: None,
+            spoken,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -2242,6 +2257,7 @@ impl Runtime {
             attachments,
             author,
             intent,
+            spoken,
             ..
         }) = body
             .conversation
@@ -2268,6 +2284,7 @@ impl Runtime {
                 intent,
                 hotkey,
                 turn: order,
+                spoken,
             },
         );
     }
@@ -2576,6 +2593,7 @@ impl Runtime {
                 attachments,
                 author: message.author,
                 intent: message.intent,
+                spoken: message.spoken,
             });
             id
         });
@@ -4892,6 +4910,7 @@ impl Runtime {
             },
             lane: self.desk.stored.lane.clone(),
             bots,
+            spoken_posts: true,
         }));
         self.compose_desk_threads();
         // The section is composed once the worker stands.
@@ -9457,6 +9476,7 @@ mod tests {
                 intent: None,
                 hotkey: None,
                 turn: None,
+                spoken: false,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

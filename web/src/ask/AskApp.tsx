@@ -32,7 +32,8 @@ import { browserClipboard } from "../clipboard";
 import { HideBotFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
 import { Hint } from "../components/ui/tooltip";
-import { DeskChat, PickedThumb, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { DeskChat, PickedThumb, TalkSpeakingTurn, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { useTalkAnswers } from "../voice/talk";
 import { DeskAgentBar, DeskComposer, WaitRing } from "../components/desk/desk-composer";
 import { workingWords } from "../components/desk/working-line";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
@@ -132,7 +133,7 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpd
 type Outgoing = NonNullable<ReturnType<ComposerTray["outgoing"]>>;
 
 /** What one send carries, fixed when it was pressed (review S1): the conversation, the words, the files, the pick it goes with (or none), Hide opened after. */
-type Pressed = { /** The conversation it continues; null starts a new one. */ thread: number | null; text: string; /** The tray's files at Enter, which go with the words; none but the pick's picture otherwise. */ files: Outgoing; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number };
+type Pressed = { /** The conversation it continues; null starts a new one. */ thread: number | null; text: string; /** The tray's files at Enter, which go with the words; none but the pick's picture otherwise. */ files: Outgoing; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number; /** Talk mode's turn: its words alone, the box's words and files left as they are. */ spoken?: boolean };
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
 
@@ -253,7 +254,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (pending && pending.pick !== pickKey) setPending(null);
   }, [pending, pickKey]);
 
-  const go = async (pressed: Pressed, retried = false, from = { ...now.current }) => {
+  /** Sends what was pressed; whether the core took it. */
+  const go = async (pressed: Pressed, retried = false, from = { ...now.current }): Promise<boolean> => {
     setPending(null);
     setSending(true);
     setNotice(null);
@@ -265,41 +267,56 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const staged = all.length > 0 ? stageDeskFiles(all) : { request_id: "", stages: [] };
     if (staged === null || "refused" in staged) {
       setSending(false);
-      return setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
+      setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
+      return false;
     }
     // The sent bubble draws each file of the tray as the room's does (`keepSent`).
     pressed.files.forEach((file, at) => keepSent(staged.stages[shots.length + at]!, file.name, file.image));
     // The same words with the same pick and files are the same thing sent, Enter or ⌘Enter; another pick is another (review S10).
     const intent = key.current.of(JSON.stringify([pressed.thread, pressed.text, pressed.pick, pressed.agent, pressed.files.map((file) => file.id)]));
-    const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, thread: pressed.thread, text: pressed.text, bundle, stages: staged.stages, intent, open: pressed.open, pick: pressed.agent }));
+    const spoken = pressed.spoken === true && useShellStore.getState().desk?.spoken_posts === true;
+    const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, thread: pressed.thread, text: pressed.text, bundle, stages: staged.stages, intent, open: pressed.open, pick: pressed.agent, spoken }));
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
     if (!answer.ok && answer.code === STAGE_LOST && all.length > 0 && !retried) return go(pressed, true, from);
     setSending(false);
     const same = now.current.press === from.press && now.current.pick === from.pick;
     const shownStill = same && now.current.hid === from.hid;
     const untouched = edits.current === pressed.edits;
-    if (!answer.ok) return same || (untouched && now.current.press === from.press) ? setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t)) : undefined;
+    if (!answer.ok) {
+      if (same || (untouched && now.current.press === from.press)) setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t));
+      return false;
+    }
     key.current.taken();
     // The files that went leave the tray, wherever the window is now; files added since stay.
     for (const file of pressed.files) tray.remove(file.id);
     // What went leaves the box wherever the window is now (hidden, back beside the desk Hide with no pick, on another pick), so
-    // nothing sends it a second time; words written since stay, and under the same pick only when they differ.
-    if (untouched) setDraft("");
+    // nothing sends it a second time; words written since stay, and under the same pick only when they differ. A spoken
+    // turn never was the box's words.
+    if (pressed.spoken) {
+      // nothing of the box went
+    } else if (untouched) setDraft("");
     else if (same) setDraft((words) => (words.trim() === pressed.text ? "" : words));
     const { thread: answered, item } = answer.value as { thread: number; item?: number | null };
     // A new conversation is the thread its first message made, wherever the window is now, unless another was chosen since.
     if (pressed.thread === null) setTalk((shown) => (shown.thread === null ? { thread: answered, previous: null } : shown));
     // A message sent with a pick that had no picture says what it was about in its bubble.
     if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
-    // A new press or another pick came while it was on its way: the press in front keeps its pick.
-    if (!same) return;
+    // A new press or another pick came while it was on its way: the press in front keeps its pick. A talk goes on over
+    // the picked area as it stands, so the person can pick another while talking.
+    if (!same || pressed.spoken) return true;
     if (target) setSpent({ press: target.session, pick: target.pick });
     // The window hid meanwhile: it stays as the operator left it.
-    if (!shownStill) return;
+    if (!shownStill) return true;
     bridge?.endPicking();
     // A main window open now comes to the conversation by the `window_call` the send made; with none, the host opens one.
     // The small window folds into the desk Hide as that window takes the keyboard (the host's `otherWindowFocused`).
     if (pressed.open) bridge?.openHide();
+    return true;
+  };
+  /** Talk mode's turn (`talk.ts`): its words go to the conversation shown, over what is picked now, as Enter would send them. */
+  const talkSend = (text: string): Promise<boolean> => {
+    if (folded || sending) return Promise.resolve(false);
+    return go({ thread: talk.thread, text, files: [], pick: pickKey, open: false, agent: hotkeyPick.pick, edits: edits.current, spoken: true });
   };
   // What a press inside the conversation would open is Hide's: the windows of this machine come forward on that
   // conversation by its number (a window open on another thread since included), the host shows one when none is open,
@@ -506,6 +523,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
             if (target) setSpent({ press: target.session, pick: target.pick });
           }}
           onSettings={() => bridge?.openSettings()}
+          talkSend={talkSend}
           tray={tray}
         />
       </AskCard>
@@ -548,7 +566,7 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
  * the room's agent bar (`bar`); it takes files by the room's own tray (`tray`), and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, tray, voice = "ask", onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, tray, voice = "ask", talkSend, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -572,6 +590,8 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   tray?: ComposerTray;
   /** The box's dictation key (docs/ui-behavior/voice-input.md); the gallery names one per box it draws. */
   voice?: string;
+  /** Sends talk mode's turns (docs/ui-behavior/voice-input.md, Talk mode); without it the box offers no talk. */
+  talkSend?: (text: string) => Promise<boolean>;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
@@ -588,8 +608,10 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       textRef={textRef}
       label={t("ask.label")}
       placeholder={t(talking ? "ask.placeholderNone" : "ask.placeholder")}
-      // Its one box dictates as the room's does (docs/ui-behavior/voice-input.md).
+      // Its one box dictates and talks as the room's does (docs/ui-behavior/voice-input.md), its talk bar the short one.
       voice={voice}
+      talkSend={talkSend}
+      talkCompact
       target={update ? <TargetChip update={update} onRemove={onRemove} /> : null}
       focused
       waiting={waiting}
@@ -826,6 +848,8 @@ function TargetChip({ update, onRemove }: { update: AskPicked; onRemove: () => v
 }
 
 const NO_ITEMS: readonly DeskItem[] = [];
+/** The window's one box, by its dictation and talk key. */
+const ASK_VOICE = "ask";
 const NO_ASKS: readonly DeskThreadAsk[] = [];
 /** An answer that has not begun, which the dots stand for. */
 const NOT_BEGUN: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], missions: [] };
@@ -851,7 +875,7 @@ function AskConversation({ row, named, dispatch, press, onOpenHide, onFile, onDr
   const head = read.page?.head;
   const all = useMemo<DeskItem[]>(
     // A message that waits for the turn before it stands after everything the page holds.
-    () => [...(read.page?.items ?? []), ...(read.page?.queued ?? []).map((one) => ({ kind: "user" as const, id: one.id, text: one.text, at_ms: one.at_ms, mentions: one.mentions, attachments: one.attachments }))],
+    () => [...(read.page?.items ?? []), ...(read.page?.queued ?? []).map((one) => ({ kind: "user" as const, id: one.id, text: one.text, at_ms: one.at_ms, mentions: one.mentions, attachments: one.attachments, ...(one.spoken ? { spoken: true } : {}) }))],
     [read.page],
   );
   // The last exchange is the one that was last when the window first read the conversation; what comes after it follows it.
@@ -859,6 +883,8 @@ function AskConversation({ row, named, dispatch, press, onOpenHide, onFile, onDr
   if (found === null && head) setFound(lastExchangeStart(all, head.item));
   const talk = useMemo(() => (found === null ? null : talkFrom(all, head?.item ?? null, found)), [all, head, found]);
   const items = talk?.items ?? NO_ITEMS;
+  // Talk mode in the window's box reads the answers that land here (docs/ui-behavior/voice-input.md, Talk mode).
+  useTalkAnswers(ASK_VOICE, all);
   const first = head && talk?.head ? { item: head.item, text: head.text, mentions: head.mentions, attachments: head.attachments, at_ms: head.at_unix_ms, replies: row.replies, author: row.opener } : null;
   // Read only once its page holds what this window sent, so a page that failed or came late is never read for it.
   const drawn = read.state === "ready" && (first !== null || items.length > 0);
@@ -898,6 +924,7 @@ function AskConversation({ row, named, dispatch, press, onOpenHide, onFile, onDr
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-xs pt-sm pb-xs" data-ask-conversation={row.number}>
       <DeskChat size="window" named={named} items={items} first={first} jobs={cards} agents={desk?.agents ?? []} live={liveAnswer} working={working} bot={writer} {...actions} />
+      <TalkSpeakingTurn box={ASK_VOICE} inWindow />
     </div>
   );
 }

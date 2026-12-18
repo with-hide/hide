@@ -16,7 +16,8 @@ import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
-import { DeskChat, DeskUserMessage, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
+import { DeskChat, DeskUserMessage, TalkSpeakingTurn, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
+import { useTalkAnswers } from "./voice/talk";
 import { DeskComposer } from "./components/desk/desk-composer";
 import { SwitchAgentBar } from "./components/desk/switch-bar";
 import { FileDropZone } from "./components/desk/file-drop";
@@ -357,6 +358,13 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // Files dropped on the column of a dimmed box go to that box, which takes the cursor (contract, Q-27).
   const dropTray = useMemo<ComposerTray>(() => ({ ...tray, add: (files) => { tray.add(files); if (look === "dimmed") enter(); } }), [tray, look, enter]);
   const send = useTalkSend({ target, tray, agent: agent?.label ?? null, onSent: (way) => { if (!way.apart) stick.current = true; onSent?.(); } });
+  // Talk mode (docs/ui-behavior/voice-input.md, Talk mode) in the conversation's and a thread's box: each turn goes as a
+  // message of its words, marked spoken, and the answers that land are read. A message's new thread (`start`) takes none.
+  const sendRef = useRef(send.send);
+  sendRef.current = send.send;
+  const talkSend = useCallback((text: string) => sendRef.current({ text, mentions: [] }, { spoken: true }), []);
+  const talks = target.kind !== "start";
+  useTalkAnswers(talks ? key : null, items);
   const blocked = row?.blocked ?? null;
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
   const picked = useUiStore((s) => s.deskBoxes[key]?.next ?? null);
@@ -524,12 +532,13 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
                 {queued.map((one, index) => (
                   <li key={one.id}>
                     <ThreadMessage face={<AuthorFace author={one.author} bot={face} />} name={postName(one.author, authorMine(one.author))} at={null} grouped={index > 0 && authorKey(queued[index - 1]!.author) === authorKey(one.author)} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} mine={authorMine(one.author)} data-desk-message={authorKey(one.author)}>
-                      <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} mine={authorMine(one.author)} queued={{ onCancel: () => actions.deskQueue(thread!, "remove", one.id) }} onMention={chatActions.onMention} />
+                      <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} mine={authorMine(one.author)} spoken={one.spoken === true} queued={{ onCancel: () => actions.deskQueue(thread!, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>
                 ))}
               </ol>
             ) : null}
+            {talks ? <TalkSpeakingTurn box={key} /> : null}
             {mission.foot}
           </>
         )}
@@ -582,6 +591,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               onSendApart={centre ? (draft) => send.send(draft, { apart: true }) : undefined}
               onStop={thread === null ? undefined : () => actions.deskStop(thread)}
               escapeStops={!asks}
+              talkSend={talks ? talkSend : undefined}
             >
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">

@@ -198,6 +198,9 @@ pub struct PhoneQueued {
     pub connection: Option<String>,
     pub id: u64,
     pub text: String,
+    /// Spoken in talk mode, as its post will be (`PhoneItem::User::spoken`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub spoken: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -240,6 +243,11 @@ pub enum PhoneItem {
         connection: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         from: Option<String>,
+        /// Spoken in talk mode (`DeskItem::User::spoken`), which the phone
+        /// marks with 🎤 as the desktop does; absent for a typed message,
+        /// and an older phone reads past it.
+        #[serde(skip_serializing_if = "is_false")]
+        spoken: bool,
     },
     /// The bot's reply: its words with `@session(<pane> <name>)` and
     /// `@mission(<id> <title>)` as the core read them.
@@ -441,6 +449,8 @@ struct QueuedIn {
     text: String,
     #[serde(default)]
     mentions: Vec<DeskMention>,
+    #[serde(default)]
+    spoken: bool,
 }
 
 #[derive(Deserialize)]
@@ -483,6 +493,8 @@ enum ItemIn {
         attachments: Vec<FileIn>,
         #[serde(default)]
         author: crate::model::DeskThreadOpener,
+        #[serde(default)]
+        spoken: bool,
     },
     Reply {
         id: u64,
@@ -655,6 +667,7 @@ impl PhoneThreadPage {
                     from: queued.author.program().map(str::to_owned),
                     connection: queued.author.connection_name().map(str::to_owned),
                     text: plain_mentions(&queued.text, &queued.mentions),
+                    spoken: queued.spoken,
                 })
                 .collect(),
             queued_cut: 0,
@@ -902,6 +915,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             mentions,
             attachments,
             author,
+            spoken,
         } => {
             let (text, truncated) = capped(plain_mentions(&text, &mentions));
             PhoneItem::User {
@@ -913,6 +927,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 files: attachments.into_iter().map(PhoneFile::from).collect(),
                 from: author.program().map(str::to_owned),
                 connection: author.connection_name().map(str::to_owned),
+                spoken,
                 author: matches!(
                     author,
                     crate::model::DeskThreadOpener::Bot { .. }
@@ -1333,6 +1348,21 @@ pub(super) mod tests {
             assert!(field.get("connection").is_none());
         }
         assert!(wire["items"][1].get("from").is_none());
+    }
+
+    /// A spoken message (talk mode) carries its 🎤 to the phone, posted or
+    /// waiting, and a typed one, as an older Mac's, carries none.
+    #[test]
+    fn a_spoken_message_reaches_the_phone_marked_and_a_typed_one_unmarked() {
+        let mut wire = page(json!([
+            {"kind": "user", "id": 7, "text": "들려?", "at_ms": 7, "spoken": true},
+            {"kind": "user", "id": 8, "text": "typed", "at_ms": 8}
+        ]));
+        wire["queued"][0]["spoken"] = json!(true);
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(wire["items"][0]["spoken"], true);
+        assert!(wire["items"][1].get("spoken").is_none());
+        assert_eq!(wire["queued"][0]["spoken"], true);
     }
 
     /// PRD external-connections B11, B38: a post an outside connection

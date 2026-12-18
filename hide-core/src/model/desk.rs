@@ -25,6 +25,10 @@ pub struct DeskSnapshot {
     /// first and the others in the order they were made; a bot being
     /// deleted is left out.
     pub bots: Vec<DeskBotSnapshot>,
+    /// This core keeps whether a message was spoken (`DeskThreadSend::spoken`),
+    /// so a screen may send it; a core from before it sends none and a
+    /// screen leaves the field out there.
+    pub spoken_posts: bool,
 }
 
 /// The most bots one machine keeps (PRD Hide Bot 2 D-36): the 33rd is
@@ -1295,6 +1299,10 @@ pub struct DeskQueuedMessage {
     /// start is that same turn. None for one that never started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<u64>,
+    /// It was spoken in talk mode (`DeskItem::User::spoken`), which its
+    /// post keeps once it goes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoken: bool,
 }
 
 /// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
@@ -1336,6 +1344,12 @@ pub enum DeskItem {
         /// Its author's retry key, kept from its wait in the line (B10).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         intent: Option<String>,
+        /// The operator spoke it in talk mode and Hide sent it as they
+        /// stopped (docs/ui-behavior/voice-input.md, Talk mode): every screen
+        /// that draws the conversation marks it with 🎤. Absent for a typed
+        /// message, and a reader from before it reads past it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        spoken: bool,
     },
     Reply {
         id: u64,
@@ -3329,6 +3343,12 @@ pub struct DeskThreadSend {
     /// hotkey message carries it, and none leaves it on its conversation's.
     #[serde(default)]
     pub pick: Option<Box<DeskSelection>>,
+    /// The words were spoken in talk mode and sent as the operator stopped
+    /// (`DeskItem::User::spoken`). A screen sends it only to a core whose
+    /// snapshot says it keeps it (`DeskSnapshot::spoken_posts`), since an
+    /// older core refuses a field it does not know.
+    #[serde(default)]
+    pub spoken: bool,
     /// hided's alone: once the message is taken, the windows of this
     /// machine come forward on its thread (`window_call`, the small
     /// window's ⌘Enter). The core reads nothing of it.

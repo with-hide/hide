@@ -2776,6 +2776,7 @@ mod tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
         }
     }
 
@@ -4425,6 +4426,7 @@ mod restart_tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4443,6 +4445,7 @@ mod restart_tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4496,6 +4499,7 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
         };
         let mut stored = Stored::default();
         stored
@@ -4533,6 +4537,7 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4546,6 +4551,7 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

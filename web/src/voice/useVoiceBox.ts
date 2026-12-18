@@ -11,10 +11,21 @@ import { useShellStore } from "../store";
 import type { VoiceModel } from "../snapshot";
 import { cancelVoice, cancelVoiceModelDownload, downloadVoiceModel, pressVoice, readVoiceModel, releaseVoiceBox, stopVoice, takeVoiceText, useVoiceStore, type VoiceLineKind, type VoiceSession } from "./dictation";
 import { microphoneSupported } from "./microphone";
+import { endTalk, startTalk, talkPhase, useTalkPort, useTalkStore, type TalkPhase, type TalkSend, type TalkState } from "./talk";
+
+/** The chord pressed again within this long is its second press, which turns talk mode on; one press stays dictation. */
+export const CHORD_TWICE_MS = 450;
+
+/** This box's talk while it talks: what its bar says, the turn's words heard so far, and the answer read. */
+export type TalkBox = { phase: TalkPhase; session: VoiceSession | null; state: TalkState };
 
 export type VoiceBox = {
-  /** This box's session, while it listens or finishes; null when it has none (another box's is not its). */
+  /** This box's dictation, while it listens or finishes; null when it has none (another box's, or a talk, is not it). */
   session: VoiceSession | null;
+  /** This box's talk, while it talks; null otherwise. */
+  talk: TalkBox | null;
+  /** Whether this box offers talk mode (it sends turns, `useVoiceBox`'s `send`). */
+  talks: boolean;
   /** The line under this box, if one stands. */
   line: VoiceLineKind | null;
   model: VoiceModel | null;
@@ -23,6 +34,11 @@ export type VoiceBox = {
   /** Whether a key press is the chord. */
   isChord: (event: { code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) => boolean;
   press: () => void;
+  /** The chord in this box: dictation, or, pressed twice, talk mode; during a talk it ends it. */
+  chordPress: () => void;
+  /** The waveform: talk mode on. */
+  talkPress: () => void;
+  endTalk: () => void;
   stop: () => void;
   cancel: () => void;
   download: () => void;
@@ -41,10 +57,18 @@ export function voiceChord(uiState: Parameters<typeof screenShortcuts>[0]): Chor
   return command ? hostChord(command, host) : null;
 }
 
-/** The box `key`'s dictation, or null where the page cannot record (no key, or no microphone interface). */
-export function useVoiceBox(key: string | null | undefined, fill: (text: string) => void): VoiceBox | null {
+/** When and where the chord was last pressed, for its second press. */
+let lastChord: { box: string; at: number } | null = null;
+
+/**
+ * The box `key`'s dictation, and its talk mode when it sends turns (`send`, the box's send of spoken words), or null where
+ * the page cannot record (no key, or no microphone interface).
+ */
+export function useVoiceBox(key: string | null | undefined, fill: (text: string) => void, send?: TalkSend): VoiceBox | null {
   const can = Boolean(key) && microphoneSupported();
   const box = key ?? "";
+  useTalkPort(can ? box : null, send);
+  const talkState = useTalkStore((s) => (s.talk?.box === box ? s.talk : null));
   const { session, line, model, filled } = useVoiceStore(
     useShallow((s) => ({
       session: s.session?.box === box ? s.session : null,
@@ -70,13 +94,27 @@ export function useVoiceBox(key: string | null | undefined, fill: (text: string)
   }, [filled]);
   if (!can) return null;
   const chord = voiceChord(uiState);
+  const talks = send !== undefined;
+  const talk = talkState ? { phase: talkPhase(talkState, session?.mode === "talk" ? session : null), session: session?.mode === "talk" ? session : null, state: talkState } : null;
   return {
-    session,
+    session: session?.mode === "dictate" ? session : null,
+    talk,
+    talks,
     line,
     model,
     chord: chord ? displayChord(chord, keySystem()) : null,
     isChord: (event) => chord !== null && chordEquals(chordFromEvent(event), chord),
     press: () => pressVoice(box),
+    chordPress: () => {
+      const now = Date.now();
+      const twice = lastChord?.box === box && now - lastChord.at <= CHORD_TWICE_MS;
+      lastChord = twice ? null : { box, at: now };
+      if (talkState) return endTalk();
+      if (twice && talks) return startTalk(box);
+      pressVoice(box);
+    },
+    talkPress: () => startTalk(box),
+    endTalk,
     stop: stopVoice,
     cancel: cancelVoice,
     download: downloadVoiceModel,

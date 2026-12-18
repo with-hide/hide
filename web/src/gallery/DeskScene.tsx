@@ -539,7 +539,7 @@ function AskVoiceBoard({ now }: { now: number }) {
   useLayoutEffect(() => {
     useVoiceStore.setState({
       model: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 },
-      session: { id: "scene", box: "ask-listening", phase: "listening", phrases: ["이 에러 메시지"], startedAt: now - 3_000 },
+      session: { id: "scene", box: "ask-listening", mode: "dictate", phase: "listening", phrases: ["이 에러 메시지"], startedAt: now - 3_000 },
       levels: TALKING,
       // The third box takes these words at its caret, lit once, as a finished dictation leaves them.
       filled: { box: "ask-filled", text: "이 에러 메시지 무슨 뜻이야", id: 1 },

@@ -36,7 +36,7 @@ const PHRASES = ["어제 머지된 PR 중에", "윈도우에서 아직 확인 �
 
 /** The store as the scene `state` draws the box `box`. */
 export function voiceSceneState(state: VoiceSceneState, box: string, now: number): Partial<VoiceState> {
-  const session = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, phase, phrases, startedAt: now - 7_000 });
+  const session = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, mode: "dictate" as const, phase, phrases, startedAt: now - 7_000 });
   switch (state) {
     case "voice-listening":
       return { model: MODEL, session: session("listening", PHRASES), levels: TALKING };

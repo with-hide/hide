@@ -255,6 +255,7 @@ impl Runtime {
                     to_agent: None,
                     source: None,
                     surface: None,
+                    spoken: false,
                 })?
             }
             DeskThreadCommand::Stop { thread } => {

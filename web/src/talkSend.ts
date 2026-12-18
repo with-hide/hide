@@ -16,6 +16,7 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { sameParts, takenParts } from "./sentParts";
 import { STAGE_LOST } from "./resendKey";
 import type { DeskAttachment } from "./snapshot";
+import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
 /** Where a box's words go: bot `bot`'s conversation, thread `thread`, or a new thread of that bot from message `start`. */
@@ -33,8 +34,13 @@ export function targetBox(target: TalkTarget): string {
   }
 }
 
-/** How a send differs from ↵: `apart` goes straight into a new thread (⌘↵ in the conversation's box, B4), `agent` goes on with another agent where the conversation's or the thread's own is blocked (Q-5). */
-export type SendWay = { apart?: boolean; agent?: DeskAgentId };
+/**
+ * How a send differs from ↵: `apart` goes straight into a new thread (⌘↵ in the conversation's box, B4), `agent` goes on
+ * with another agent where the conversation's or the thread's own is blocked (Q-5), `spoken` is talk mode's turn: its
+ * words alone, none of the box's files, quote or kept files, marked spoken where the core keeps the mark
+ * (`desk.spoken_posts`; an older core would refuse the field, so there it goes unmarked).
+ */
+export type SendWay = { apart?: boolean; agent?: DeskAgentId; spoken?: boolean };
 
 const boxNow = (key: string) => useUiStore.getState().deskBoxes[key] ?? EMPTY_BOX;
 const NO_KEPT: readonly DeskAttachment[] = [];
@@ -54,7 +60,12 @@ function retry(sent: DeskSend, draft: DeskDraft, quote: DeskBox["quote"], ids: s
   const { call } = sent;
   return sameParts(sent, draft, ids) && sent.quote === quote && call.continue_with === way.agent
     && (call.start === "new") === !!way.apart && (call.kept?.length ?? 0) === paths.length
-    && paths.every((path, index) => path === call.kept?.[index]);
+    && paths.every((path, index) => path === call.kept?.[index]) && (call.spoken === true) === marksSpoken(way);
+}
+
+/** Whether a send marks its words spoken: a talk turn, to a core that keeps the mark. */
+function marksSpoken(way: SendWay): boolean {
+  return way.spoken === true && useShellStore.getState().desk?.spoken_posts === true;
 }
 
 /** A thread may already have a reply in this window when its start is acknowledged. */
@@ -123,12 +134,13 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     onSent({ apart: call.start === "new", agent: call.continue_with });
   };
 
-  const deliver = async (sent: DeskSend, files: Picked, retrying: boolean) => {
+  /** Whether the core took it. */
+  const deliver = async (sent: DeskSend, files: Picked, retrying: boolean): Promise<boolean> => {
     const { call } = sent;
     setNotice(null);
     set(key, { pending: { sent, waiting: true }, refusal: null });
     let answer = await callDeskThreads({ send: call });
-    if (boxNow(key).pending?.sent !== sent) return;
+    if (boxNow(key).pending?.sent !== sent) return false;
     // A restart lost the stages. Upload the exact picks of the press once, never the tray as edited meanwhile.
     if (!answer.ok && answer.code === STAGE_LOST && sent.files.length) {
       const originals = sent.files.flatMap((id) => files.filter((file) => file.id === id));
@@ -140,19 +152,23 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     }
     // Failure to dispatch a retry tells us nothing about the earlier press.
     settle(sent, answer, !answer.ok && (answer.code === "socket_closed" || (retrying && answer.code === "not_connected")));
+    return answer.ok;
   };
 
-  const send = async (words: DeskDraft = boxNow(key).draft, way: SendWay = {}) => {
+  /** Sends `words` the way `way` says; whether the core took them (false for a send that did not go). */
+  const send = async (words: DeskDraft = boxNow(key).draft, way: SendWay = {}): Promise<boolean> => {
     const now = boxNow(key);
-    if (now.pending?.waiting || resending) return;
-    const files = tray.outgoing();
-    if (!files) return;
+    if (now.pending?.waiting || resending) return false;
+    // A spoken turn is its words alone: the box's files, quote and kept files stay for the person's own send.
+    const files = way.spoken ? [] : tray.outgoing();
+    if (!files) return false;
     const out = outgoing(words);
-    const said = out.text !== "" || files.length > 0 || now.kept.length > 0;
-    if (!said && !way.agent) return;
-    const quote = said ? now.quote : null;
+    const kept = way.spoken ? [] : now.kept;
+    const said = out.text !== "" || files.length > 0 || kept.length > 0;
+    if (!said && !way.agent) return false;
+    const quote = said && !way.spoken ? now.quote : null;
     const ids = files.map((file) => file.id);
-    const paths = now.kept.map((file) => file.path);
+    const paths = kept.map((file) => file.path);
     const previous = now.pending?.sent;
     if (previous && retry(previous, words, quote, ids, paths, way)) return deliver(previous, files, true);
     if (previous && target.kind === "start") {
@@ -162,13 +178,19 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       setNotice(null);
       set(key, { pending: { sent: previous, waiting: true }, refusal: null });
       const receipt = await callDeskThreads({ send: { bot, start, intent, text: "", mentions: [] } });
-      if (boxNow(key).pending?.sent !== previous) return;
-      if (receipt.ok || receipt.code !== "message_size") return settle(previous, receipt, true);
+      if (boxNow(key).pending?.sent !== previous) return false;
+      if (receipt.ok || receipt.code !== "message_size") {
+        settle(previous, receipt, true);
+        return receipt.ok;
+      }
       set(key, { pending: null });
     }
 
     const staged = files.length ? stage(files) : null;
-    if (staged && "refused" in staged) return setNotice(refusalText(staged.refused, t));
+    if (staged && "refused" in staged) {
+      setNotice(refusalText(staged.refused, t));
+      return false;
+    }
     const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
     const place = target.kind === "thread" ? { thread: target.thread }
       : target.kind === "start" ? { bot: target.bot, start: target.start }
@@ -178,6 +200,7 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       ...place, intent: crypto.randomUUID(), text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })),
       ...(staged ? { stages: staged.stages } : {}), ...(paths.length ? { kept: paths } : {}),
       ...(way.agent ? { continue_with: way.agent } : {}),
+      ...(marksSpoken(way) ? { spoken: true } : {}),
     };
     return deliver({ draft: words, quote, files: ids, call }, files, false);
   };

@@ -6,6 +6,12 @@
 //
 // The controller owns the microphone and the session and ends both on every way out: a stop, a cancel, a refusal,
 // the box going (`releaseVoiceBox`), the window hidden and the connection lost (`loseVoiceConnection`).
+//
+// Talk mode (`talk.ts`) rides the same one session: a session's `mode` says whose it is, so dictation and talk never run
+// at once. A talk session is one turn: the person's pause ends it (`stopTalkTurn`), its final is the turn's words, and
+// the next turn's session starts on the microphone that stayed open (`receiveVoiceFrame`), so each turn keeps the
+// engine's two-minute cap. Talk's own decisions (what is echo, what is sent, what is read) reach this controller
+// through `TalkHooks`.
 
 import { create } from "zustand";
 import type { VoiceError, VoiceFinal, VoiceModel, VoicePhrase } from "../snapshot";
@@ -35,9 +41,13 @@ export type VoiceLink = {
  */
 export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "stalled" | "unfinished" | "cpu_unsupported" | "busy" | "capped";
 
+/** Whose session it is: dictation's, which fills its box, or talk mode's, which sends each turn. */
+export type VoiceMode = "dictate" | "talk";
+
 export type VoiceSession = {
   id: string;
   box: string;
+  mode: VoiceMode;
   /** `opening` until the microphone is open, `listening` while audio flows, `finishing` while the last phrase is transcribed. */
   phase: "opening" | "listening" | "finishing";
   /** The phrases heard so far, by their index. */
@@ -73,10 +83,28 @@ const QUIET: number[] = Array.from({ length: LEVELS }, () => 0);
 
 export const useVoiceStore = create<VoiceState>(() => ({ model: null, session: null, line: null, filled: null, levels: QUIET }));
 
+/** What talk mode decides for its sessions (`talk.ts`): this controller only carries the sound and the engine's words. */
+export type TalkHooks = {
+  /** A phrase of a talk turn: whether it is the person's, kept for the turn, or the reading heard back, dropped. */
+  heard(text: string): boolean;
+  /** The person stopped talking after speech (the engine's end of utterance). */
+  paused(): void;
+  /** The turn ended with these words (the kept phrases), at the cap when `capped`; the next turn listens after it. */
+  finished(text: string, capped: boolean): void;
+  /** The talk session ended by itself (a refusal, the microphone, the engine, the box or the window gone): talk is over. */
+  ended(): void;
+};
+
 let link: VoiceLink | null = null;
+let talkHooks: TalkHooks | null = null;
 let microphone: Microphone | null = null;
-/** The box whose press waits for the model's first state, started at once if it reads ready. */
-let waiting: string | null = null;
+/** The engine session the microphone's sound goes to now; none while a turn's words are finished or before a start. */
+let engine: string | null = null;
+/** Each microphone opened is numbered; `heldMic` is the one the session holds, whose sound and end count (0: none). */
+let opened = 0;
+let heldMic = 0;
+/** The box whose press waits for the model's first state, started at once if it reads ready, in its mode. */
+let waiting: { box: string; mode: VoiceMode } | null = null;
 let finalTimer: number | undefined;
 let waitTimer: number | undefined;
 /** The stopped session whose final is due once the model is loaded, which starts the final's wait. */
@@ -105,17 +133,32 @@ export function readVoiceModel(): void {
   modelWanted = !link?.events.voiceModelRead();
 }
 
-/** 🎤 or its chord in `box`: starts listening there, or ends a session that listens (its text fills its own box). */
-export function pressVoice(box: string): void {
+/** Gives talk mode's decisions to this controller, or takes them back (`null`). */
+export function hookTalk(hooks: TalkHooks | null): void {
+  talkHooks = hooks;
+}
+
+/**
+ * 🎤 or its chord in `box` (`dictate`): starts listening there, or ends a session that listens (its text fills its own
+ * box). Talk mode's start (`talk`): listens there for talk; a dictation this box just started, the first of the chord's
+ * two presses, becomes the talk's first turn in place. Whatever keeps a talk from starting ends it (`TalkHooks.ended`).
+ */
+export function pressVoice(box: string, mode: VoiceMode = "dictate"): void {
   const current = state().session;
   if (current) {
-    if (current.phase === "finishing") return;
+    if (mode === "talk" && current.mode === "dictate" && current.box === box && current.phase !== "finishing") {
+      set({ session: { ...current, mode: "talk", phrases: [] } });
+      return;
+    }
+    if (mode === "talk") return refuse(box, mode, current.box === box ? null : "busy");
+    // A talk ends by its own controls (`talk.ts`), never by a dictation's press.
+    if (current.mode === "talk" || current.phase === "finishing") return;
     stopVoice();
     return;
   }
   if (!link) {
     log("press with no connection");
-    return;
+    return refuse(box, mode, null);
   }
   set({ line: null });
   const model = state().model;
@@ -123,22 +166,27 @@ export function pressVoice(box: string): void {
     // A read the socket did not take leaves no wait behind: a later connection must not start what this press asked.
     if (!link.events.voiceModelRead()) {
       log("press while the connection is not open");
-      return;
+      return refuse(box, mode, null);
     }
-    waiting = box;
+    const asked = { box, mode };
+    waiting = asked;
     window.clearTimeout(waitTimer);
     waitTimer = window.setTimeout(() => {
-      if (waiting !== box) return;
+      if (waiting !== asked) return;
       waiting = null;
       log(`no model state in ${MODEL_WAIT_MS} ms for a press`);
+      refuse(box, mode, null);
     }, MODEL_WAIT_MS);
     return;
   }
-  if (!modelPresent(model)) {
-    set({ line: { box, kind: "model" } });
-    return;
-  }
-  void start(box);
+  if (!modelPresent(model)) return refuse(box, mode, "model");
+  void start(box, mode);
+}
+
+/** A press that started nothing: the line under its box says why, if it says anything, and a talk it asked for is over. */
+function refuse(box: string, mode: VoiceMode, line: VoiceLineKind | null): void {
+  if (line) set({ line: { box, kind: line } });
+  if (mode === "talk") talkHooks?.ended();
 }
 
 /** The model is on this computer: ready, or being loaded for the first session after the daemon started. */
@@ -159,7 +207,7 @@ export function cancelVoiceModelDownload(): void {
 /** `다 말했어요`, ↵, or 🎤 again: the last phrase is transcribed, and the text goes to the box. */
 export function stopVoice(): void {
   const current = state().session;
-  if (!current || current.phase === "finishing") return;
+  if (!current || current.phase === "finishing" || current.mode === "talk") return;
   if (current.phase === "opening") {
     cancelVoice();
     return;
@@ -169,12 +217,28 @@ export function stopVoice(): void {
   microphone = null;
   // The audio thread's last part frame goes out before the stop, which the engine reads in order.
   void (mic ? mic.finish() : Promise.resolve()).then(() => {
+    engine = null;
     if (state().session?.id !== current.id) return;
     link?.events.voiceStop(current.id);
     // The model may still be loading for this first session: its final's wait starts once it is loaded.
     if (state().model?.state === "loading") finalDue = current.id;
     else waitForFinal(current.id);
   });
+}
+
+/**
+ * The person paused in talk mode: the turn's session stops and its last phrase is transcribed, while the microphone
+ * stays open for the next turn, whose session starts at this one's final. Sound until then goes nowhere: the person has
+ * just stopped speaking.
+ */
+export function stopTalkTurn(): void {
+  const current = state().session;
+  if (!current || current.mode !== "talk" || current.phase !== "listening") return;
+  set({ session: { ...current, phase: "finishing" } });
+  engine = null;
+  link?.events.voiceStop(current.id);
+  if (state().model?.state === "loading") finalDue = current.id;
+  else waitForFinal(current.id);
 }
 
 /** Gives the engine `FINAL_WAIT_MS` for `id`'s last words, then cancels the session and says so under its box. */
@@ -201,9 +265,22 @@ export function cancelVoice(): void {
   end();
 }
 
+/** Talk mode ended by its own controls (`대화 끝`, esc): the session, the microphone and a press waiting all end, silently. */
+export function closeTalkVoice(): void {
+  if (waiting?.mode === "talk") waiting = null;
+  const current = state().session;
+  if (current?.mode !== "talk") return;
+  if (current.phase !== "opening") link?.events.voiceCancel(current.id);
+  end(false);
+}
+
 /** The box `box` is gone (unmounted): its session is cancelled and its line and text dropped. */
 export function releaseVoiceBox(box: string): void {
-  if (waiting === box) waiting = null;
+  if (waiting?.box === box) {
+    const was = waiting;
+    waiting = null;
+    if (was.mode === "talk") talkHooks?.ended();
+  }
   if (state().session?.box === box) cancelVoice();
   const { line, filled } = state();
   if (line?.box === box) set({ line: null });
@@ -224,8 +301,10 @@ export function clearVoiceLine(box: string): void {
 
 /** The socket closed or the window lost its link: the daemon cancelled the session itself, so this side lets go of it. */
 export function loseVoiceConnection(): void {
+  const was = waiting;
   waiting = null;
   window.clearTimeout(waitTimer);
+  if (was?.mode === "talk") talkHooks?.ended();
   end();
   set({ model: null });
 }
@@ -239,6 +318,8 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       const phrase = frame.payload as VoicePhrase;
       const current = state().session;
       if (current?.id !== phrase.session) return;
+      // Talk keeps only the person's words; the reading heard back is dropped where it stood.
+      if (current.mode === "talk" && !(talkHooks?.heard(phrase.text) ?? true)) return;
       const phrases = [...current.phrases];
       phrases[phrase.index] = phrase.text;
       set({ session: { ...current, phrases } });
@@ -250,17 +331,43 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       const final = frame.payload as VoiceFinal;
       const current = state().session;
       if (current?.id !== final.session) return;
+      if (current.mode === "talk") return finishTurn(current, final.capped);
       filledCount += 1;
       set({ filled: final.text.trim() ? { box: current.box, text: final.text.trim(), id: filledCount } : null, line: final.capped ? { box: current.box, kind: "capped" } : null });
       end();
       return;
     }
+    case "voice_utterance_end": {
+      const current = state().session;
+      // Dictation goes on listening; a talk turn with words in it ends.
+      if (current?.id === (frame.payload as { session: string }).session && current.mode === "talk" && current.phrases.some(Boolean)) talkHooks?.paused();
+      return;
+    }
     case "voice_error":
       return heardError(frame.payload as VoiceError);
-    // An utterance's end is talk mode's; dictation goes on listening.
     default:
       return;
   }
+}
+
+/** A talk turn's final: its kept words go to talk, and the next turn listens on the open microphone. */
+function finishTurn(current: VoiceSession, capped: boolean): void {
+  window.clearTimeout(finalTimer);
+  finalTimer = undefined;
+  finalDue = null;
+  engine = null;
+  set({ session: { ...current, phase: "finishing" } });
+  talkHooks?.finished(current.phrases.filter(Boolean).join(" "), capped);
+  // Talk ended while it took the words: nothing more listens.
+  if (state().session?.id !== current.id) return;
+  const id = crypto.randomUUID();
+  if (!link?.events.voiceStart(id)) {
+    log("next talk turn not started: the connection is not open");
+    end();
+    return;
+  }
+  engine = id;
+  set({ session: { id, box: current.box, mode: "talk", phase: "listening", phrases: [], startedAt: Date.now() } });
 }
 
 /** Whether the window should ask for the model's state now: a dictating box shows on a live connection that has not. */
@@ -272,16 +379,16 @@ function heardModel(model: VoiceModel): void {
   set({ model });
   if (finalDue !== null && model.state !== "loading") waitForFinal(finalDue);
   if (model.state === "failed") log(`model failed: ${model.reason ?? "unknown"}`);
-  const box = waiting;
+  const asked = waiting;
   waiting = null;
   window.clearTimeout(waitTimer);
-  if (box === null) {
+  if (asked === null) {
     const line = state().line;
     if (line?.kind === "model" && modelPresent(model)) set({ line: null });
     return;
   }
-  if (modelPresent(model)) void start(box);
-  else set({ line: { box, kind: "model" } });
+  if (modelPresent(model)) void start(asked.box, asked.mode);
+  else refuse(asked.box, asked.mode, "model");
 }
 
 function heardError(error: VoiceError): void {
@@ -292,8 +399,11 @@ function heardError(error: VoiceError): void {
   }
   log(`error ${error.reason}${error.session ? ` for ${error.session}` : ""}`);
   // A session's error is its box's; one about the model (a read or a download refused) is the box that asked.
-  const box = error.session !== null ? (current?.box ?? null) : (waiting ?? state().line?.box ?? null);
-  if (error.session === null) waiting = null;
+  const box = error.session !== null ? (current?.box ?? null) : (waiting?.box ?? state().line?.box ?? null);
+  if (error.session === null) {
+    if (waiting?.mode === "talk") talkHooks?.ended();
+    waiting = null;
+  }
   if (error.session !== null && current) end();
   if (box === null) return;
   switch (error.reason) {
@@ -319,33 +429,37 @@ function heardError(error: VoiceError): void {
   }
 }
 
-async function start(box: string): Promise<void> {
-  if (!link) return;
+async function start(box: string, mode: VoiceMode): Promise<void> {
+  if (!link) return refuse(box, mode, null);
   const id = crypto.randomUUID();
-  set({ session: { id, box, phase: "opening", phrases: [], startedAt: Date.now() }, line: null, filled: null, levels: QUIET });
+  set({ session: { id, box, mode, phase: "opening", phrases: [], startedAt: Date.now() }, line: null, filled: null, levels: QUIET });
   const send = link.sendAudio;
   let mic: Microphone;
   // The microphone opens first: the system's consent prompt may stand for as long as the person reads it, and the
   // engine, which counts silence from the start, holds this computer's one session only once there is sound to send.
-  let started = false;
+  // Its sound goes to the session the engine holds now (`engine`): talk's turns follow one another on one microphone.
+  const number = ++opened;
   try {
     mic = await openMicrophone(
       (frame, level) => {
-        if (!started || state().session?.id !== id) return;
-        send(audioFrame(id, frame));
+        if (engine === null || number !== heldMic) return;
+        send(audioFrame(engine, frame));
         set({ levels: [...state().levels.slice(1), level] });
       },
       (why) => {
-        if (state().session?.id !== id) return;
+        // This session's microphone: held, or still opening for it.
+        const opening = state().session?.id === id && state().session?.phase === "opening";
+        if (number !== heldMic && !opening) return;
         log(`microphone ended: ${why}`);
-        // Before the start went out the engine holds nothing to cancel.
-        if (started) link?.events.voiceCancel(id);
+        // A turn between its final and the next start holds nothing on the engine.
+        const current = state().session;
+        if (current && current.phase !== "opening" && engine !== null) link?.events.voiceCancel(current.id);
         end();
         set({ line: { box, kind: "mic_missing" } });
       },
     );
   } catch (error) {
-    if (state().session?.id !== id) return;
+    if (state().session?.id !== id) return refuse(box, mode, null);
     end();
     const refusal = error instanceof MicrophoneError ? error.refusal : "other";
     log(`microphone: ${error instanceof Error ? error.message : String(error)}`);
@@ -366,19 +480,28 @@ async function start(box: string): Promise<void> {
     end();
     return;
   }
-  started = true;
   microphone = mic;
+  heldMic = number;
+  engine = id;
+  // A first press turned into talk while the microphone opened keeps that mode (`pressVoice`).
   set({ session: { ...current, phase: "listening", startedAt: Date.now() } });
 }
 
-/** Lets go of the session: the microphone stops, and the box draws its words again. */
-function end(): void {
+/**
+ * Lets go of the session: the microphone stops, and the box draws its words again. A talk session that ends here, but
+ * by talk's own controls (`closeTalkVoice`, `tell` false), ends the talk.
+ */
+function end(tell = true): void {
+  const ended = state().session;
   microphone?.close();
   microphone = null;
+  heldMic = 0;
+  engine = null;
   window.clearTimeout(finalTimer);
   finalTimer = undefined;
   finalDue = null;
-  if (state().session !== null) set({ session: null, levels: QUIET });
+  if (ended !== null) set({ session: null, levels: QUIET });
+  if (tell && ended?.mode === "talk") talkHooks?.ended();
 }
 
 if (typeof document !== "undefined") {
@@ -386,7 +509,10 @@ if (typeof document !== "undefined") {
   // fills the box, unsent, since losing someone's words is worse than a filled box they can clear; esc is the only
   // discard (operator decision 2026-12-18). Another machine's screen in the desktop window is never hidden to its
   // page; its tile's own visibility does the same (`ws.ts`).
+  // A talk ends with the window: no turn is sent from a window no one sees.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") stopVoice();
+    if (document.visibilityState !== "hidden") return;
+    if (state().session?.mode === "talk") cancelVoice();
+    else stopVoice();
   });
 }

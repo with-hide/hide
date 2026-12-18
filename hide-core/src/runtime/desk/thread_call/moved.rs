@@ -756,6 +756,7 @@ mod tests {
                     attachments: Vec::new(),
                     author: Default::default(),
                     intent: None,
+                    spoken: false,
                 });
                 id
             })
