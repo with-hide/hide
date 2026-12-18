@@ -57,7 +57,11 @@ fn recent(runtime: &Runtime) -> Vec<String> {
             RecentPlace::Pane { pane_id } => pane_id.clone(),
             RecentPlace::Mission { mission_id } => format!("mission {mission_id}"),
             RecentPlace::Automation { automation_id } => format!("automation {automation_id}"),
-            RecentPlace::Desk { bot } => format!("desk {bot}"),
+            RecentPlace::Desk { bot, thread: None } => format!("desk {bot}"),
+            RecentPlace::Desk {
+                bot,
+                thread: Some(thread),
+            } => format!("desk {bot} #{thread}"),
         })
         .collect()
 }

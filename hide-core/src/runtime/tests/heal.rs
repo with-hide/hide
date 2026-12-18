@@ -958,3 +958,93 @@ fn a_parent_hears_each_batch_of_lost_children_as_a_cell() {
     lines.sort_unstable();
     assert_eq!(lines, ["Could not wake agent-1", "Could not wake agent-2"]);
 }
+
+/// Review of #4140 (S2): a device's publish whose engine says two resumes
+/// and whose read names one of those agents not resumed settles the resumes
+/// into their parent's count before the read ends that registration, as this
+/// machine's publish does: the parent hears one count, the child that came
+/// back and the one that could not be woken. Settled the other way round,
+/// the one not woken was told alone and then joined the count as said, which
+/// never settled again.
+#[test]
+fn a_device_child_not_resumed_in_its_resumes_publish_is_counted_with_its_parent() {
+    let mut runtime = runtime();
+    let node = runtime.node().as_str().to_owned();
+    runtime.snapshot.ui_state.device_registrations = vec![crate::model::DeviceRegistration {
+        id: DEVICE.into(),
+        label: "Mini".into(),
+        origin: crate::model::LinkOrigin::Dialed {
+            ssh_alias: DEVICE.into(),
+            naming: crate::model::DeviceNaming::Named,
+        },
+        host_consent: None,
+    }];
+    let parent = actor(&node, "w1:p9", "s-9");
+    let lost = actor(
+        DEVICE,
+        &crate::address::scoped_pane_id(DEVICE, "w1:p5"),
+        "s-5",
+    );
+    let back = actor(
+        DEVICE,
+        &crate::address::scoped_pane_id(DEVICE, "w1:p6"),
+        "s-6",
+    );
+    registered(
+        &mut runtime,
+        vec![
+            record("agent-9", &parent, None),
+            record_in("agent-5", &lost, "w1:p5", Some("agent-9")),
+            record_in("agent-6", &back, "w1:p6", Some("agent-9")),
+        ],
+    );
+    observe(&mut runtime, &parent);
+    let fake = crate::engine::fake::FakeEngine::absent();
+    let engine = fake.engine();
+    fake.resumed("w1:p5");
+    fake.resumed("w1:p6");
+    let mut read: crate::sidebar::SessionSnapshotPayload =
+        serde_json::from_value(serde_json::json!({
+            "panes": [{"pane_id": "w1:p5"}, {"pane_id": "w1:p6"}], "agents": [],
+        }))
+        .unwrap();
+    read.panes[0].no_agent = Some(crate::session_sync::NoAgent::NotResumed(
+        crate::session_sync::NotResumed {
+            pane_id: "w1:p5".into(),
+            agent: "claude-code".into(),
+            session: None,
+            why: "its resume could not be typed (fixture)".into(),
+        },
+    ));
+    let healing = ["w1:p6".to_owned()];
+    let _ = runtime.device_session_pass(
+        DEVICE,
+        engine.as_ref(),
+        &mut read,
+        None,
+        &healing,
+        None,
+        1_000,
+    );
+    assert_eq!(
+        runtime
+            .delivery_registrations_gone()
+            .into_iter()
+            .map(|(id, reason)| (id, reason.reason()))
+            .collect::<Vec<_>>(),
+        [("agent-5".to_owned(), "agent_not_resumed")]
+    );
+    assert!(due(&mut runtime).is_empty(), "one child has no outcome yet");
+    // The other comes back.
+    runtime.hook_after_heal(DEVICE, "w1:p6", true);
+    observe(&mut runtime, &back);
+    runtime.note_healing(DEVICE, &[], 120_000);
+    let told = admit(&mut runtime);
+    assert_eq!(told.len(), 1, "one count: {told:?}");
+    assert_eq!(told[0].0, "w1:p9");
+    assert!(
+        told[0].1.starts_with("Resumed: 1") && told[0].1.contains("Could not wake"),
+        "{}",
+        told[0].1
+    );
+}

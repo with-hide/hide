@@ -19,6 +19,11 @@ const PHASE_WORDS = {
   other: "desk.working.other",
 } as const satisfies Record<WorkingPhase, MessageKey>;
 
+/** What a working line says in words: Hide AI's line for the turn once it came, else the step's word. */
+export function workingWords(t: ReturnType<typeof useInterfaceTranslation>["t"], phase: WorkingPhase, place?: number, line?: string): string {
+  return line ?? (phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase]));
+}
+
 /**
  * The one line that says an agent is working (feedback 1 c3), at the foot of
  * Desk's conversation and of a session's thread alike: Hide's small owl
@@ -43,7 +48,7 @@ export function WorkingLine({ phase, since, place, line, owl = true, dense = fal
   return (
     <p role="status" className={cn("flex min-w-0 items-center gap-xxs whitespace-nowrap text-caption text-muted-foreground", dense ? "h-lh" : "h-(--size-control-compact)", !line && "shrink-0", className)} data-working-line={phase} data-working-line-ai={line ? "true" : undefined}>
       {owl ? <WorkingOwl className="mr-xxs" /> : null}
-      <span className="working-shimmer min-w-0 truncate">{line ?? (phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase]))}</span>
+      <span className="working-shimmer min-w-0 truncate">{workingWords(t, phase, place, line)}</span>
       {beside}
       {since !== null ? <><span aria-hidden="true">·</span><Elapsed since={since} /></> : null}
     </p>

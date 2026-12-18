@@ -1284,8 +1284,10 @@ impl Runtime {
             });
         }
         // Their conversation leaves the label worker and the record's lists
-        // (PRD bot-thread-analysis D-14, B17).
+        // (PRD bot-thread-analysis D-14, B17), and their places the recent
+        // place order.
         self.desk_label_gone(numbers);
+        self.forget_thread_places(numbers);
         let waits = self.desk.threads.remove_all_written(numbers)?;
         self.drop_left_thread_desks();
         if self.desk_lays_bot_rows() {
@@ -1297,6 +1299,17 @@ impl Runtime {
     /// Whether `id` names a bot this machine keeps.
     pub(in crate::runtime) fn desk_bot_live(&self, id: &str) -> bool {
         self.desk.bots.live(Some(id)).is_ok()
+    }
+
+    /// Whether `thread` is one of `bot`'s threads its room shows at the
+    /// right: listed, not the bot's lasting conversation (the room's centre),
+    /// and not leaving with a deleted bot.
+    pub(in crate::runtime) fn desk_thread_place_live(&self, bot: &str, thread: u64) -> bool {
+        self.desk.threads.line(thread).is_some_and(|line| {
+            !line.is_conversation()
+                && !self.desk.bots.leaving(line.bot.as_deref())
+                && self.desk.bots.owner(line.bot.as_deref()) == bot
+        })
     }
 
     /// Keeps what the window's room shows (`desk_front`) as its bot's right

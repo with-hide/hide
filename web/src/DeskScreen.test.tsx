@@ -23,10 +23,18 @@ import { emptyScope } from "../test/legacyAgentScope";
 import type { DispatchFn } from "./ws";
 import { botBox, EMPTY_BOX, threadBox, type DeskDraft } from "./deskBoxes";
 import { layOutConversation } from "./components/desk/thread-test-layout";
+import { configureVoice, receiveVoiceFrame, useVoiceStore } from "./voice/dictation";
 
 // The window's thread calls, answered here as the core answers them (`threadCalls.answer`), each call kept.
 // The conversation's own page is read beside an open thread's, so it is answered apart (`talk`) and not among `made`.
 const threadCalls = vi.hoisted(() => ({ made: [] as unknown[], answer: (call: unknown): unknown => call, talk: (call: unknown): unknown => void call }));
+// The microphone is the window's, which a test has none of (docs/ui-behavior/voice-input.md).
+vi.mock("./voice/microphone", async (load) => ({
+  ...(await load<typeof import("./voice/microphone")>()),
+  microphoneSupported: () => true,
+  openMicrophone: async () => ({ finish: async () => undefined, close: () => undefined }),
+}));
+
 vi.mock("./deskThreadCall", async (load) => ({
   ...(await load<typeof import("./deskThreadCall")>()),
   callDeskThreads: (call: unknown) => {
@@ -901,6 +909,44 @@ describe("Hide Bot's room", () => {
     expect(rows[1]!.textContent).toContain("앞 말.");
     expect(rows[3]!.textContent).toContain("뒷 말.");
     expect(rows[3]!.hasAttribute("data-desk-message-grouped")).toBe(false);
+  });
+
+  // docs/ui-behavior/voice-input.md: a thread's box dictates as the room's does, into its own words, under its own key.
+  it("dictates into a thread's box, which the thread's words take and the room's box does not", async () => {
+    const sent: string[] = [];
+    const before = configureVoice({
+      events: {
+        voiceModelRead: () => (sent.push("voice_model_read"), true),
+        voiceModelDownload: () => true,
+        voiceModelDownloadCancel: () => undefined,
+        voiceStart: () => (sent.push("voice_start"), true),
+        voiceStop: () => void sent.push("voice_stop"),
+        voiceCancel: () => void sent.push("voice_cancel"),
+      },
+      sendAudio: () => undefined,
+    });
+    try {
+      Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+      receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 1 } });
+      await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+      await render(desk(), undefined, thread([], { row: { replies: 1 } }));
+      await act(async () => actions.openDeskThread(1));
+      await settle();
+      const mic = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-voice-button]")!;
+      await act(async () => mic.click());
+      await settle();
+      const session = useVoiceStore.getState().session!;
+      expect(session.box).toBe(REPLY);
+      expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-voice-bar='listening']")).not.toBeNull();
+      await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session: session.id, text: "다크 모드도 해 줘", capped: false } }));
+      await settle();
+      expect(useUiStore.getState().deskBoxes[REPLY]?.draft.text).toBe("다크 모드도 해 줘");
+      expect(useUiStore.getState().deskBoxes[ROOM]?.draft.text ?? "").toBe("");
+      // The press started one session and sent nothing else of it.
+      expect(sent.filter((kind) => kind !== "voice_model_read")).toEqual(["voice_start"]);
+    } finally {
+      configureVoice(before);
+    }
   });
 
   // Operator 2026-12-03: a 내 차례 press opens its thread with the keyboard in the reply box, a waiting card above it.

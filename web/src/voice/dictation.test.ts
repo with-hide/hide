@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The microphone is the window's, which a test has none of: a fake one that the test feeds and whose end it sees.
 const mic = vi.hoisted(() => ({
   open: null as null | ((frame: Int16Array, level: number) => void),
+  ended: null as null | ((why: string) => void),
   refuse: null as null | string,
+  /** The device goes away while the microphone is still opening. */
+  endEarly: false,
   finished: 0,
   closed: 0,
 }));
@@ -13,9 +16,11 @@ vi.mock("./microphone", async (actual) => {
   return {
     ...real,
     microphoneSupported: () => true,
-    openMicrophone: async (onFrame: (frame: Int16Array, level: number) => void) => {
+    openMicrophone: async (onFrame: (frame: Int16Array, level: number) => void, onEnded: (why: string) => void) => {
       if (mic.refuse) throw new real.MicrophoneError(real.refusalOf(new DOMException("no", mic.refuse)), mic.refuse);
       mic.open = onFrame;
+      mic.ended = onEnded;
+      if (mic.endEarly) onEnded("the device went away");
       return {
         finish: async () => {
           mic.finished += 1;
@@ -31,7 +36,7 @@ vi.mock("./microphone", async (actual) => {
   };
 });
 
-import { cancelVoice, configureVoice, loseVoiceConnection, pressVoice, receiveVoiceFrame, releaseVoiceBox, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
+import { cancelVoice, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
 
 type Sent = { kind: string; session?: string } | { audio: string };
 
@@ -60,7 +65,7 @@ let sent: Sent[];
 
 beforeEach(() => {
   sent = [];
-  Object.assign(mic, { open: null, refuse: null, finished: 0, closed: 0 });
+  Object.assign(mic, { open: null, ended: null, refuse: null, endEarly: false, finished: 0, closed: 0 });
   configureVoice(link(sent));
 });
 
@@ -115,12 +120,13 @@ describe("dictation in a message box", () => {
     expect(useVoiceStore.getState().filled).toBeNull();
   });
 
-  it("says the microphone was refused under the box, and ends the session it started", async () => {
+  it("says the microphone was refused under the box, and starts no session on the engine", async () => {
     receiveVoiceFrame(ready);
     mic.refuse = "NotAllowedError";
     pressVoice("room");
     await flush();
-    expect(kinds(sent)).toEqual(["voice_start", "voice_cancel"]);
+    // The microphone opens before the engine's session: a refusal starts nothing there.
+    expect(kinds(sent)).toEqual([]);
     expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_denied" });
     mic.refuse = "NotFoundError";
     pressVoice("room");
@@ -171,7 +177,7 @@ describe("dictation in a message box", () => {
     pressVoice("room");
     stopVoice();
     await flush();
-    expect(kinds(sent)).toEqual(["voice_start", "voice_cancel"]);
+    expect(kinds(sent)).toEqual([]);
     // The microphone that opened after is ended at once.
     expect(mic.closed).toBe(1);
   });
@@ -203,4 +209,129 @@ describe("the engine's later answers (whisper round 1)", () => {
     expect(useVoiceStore.getState().line).toEqual({ box: "ask", kind: "cpu_unsupported" });
     expect(kinds(sent)).toEqual(["voice_model_read"]);
   });
+});
+
+it("asks where the model stands once the link comes, when a box asked before the window had one", () => {
+  configureVoice(null);
+  useVoiceStore.setState({ model: null });
+  readVoiceModel();
+  expect(sent).toEqual([]);
+  configureVoice(link(sent));
+  expect(kinds(sent)).toEqual(["voice_model_read"]);
+});
+
+describe("every way a dictation can stall (review round 1)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps no wait for a press whose model read the closed socket dropped, so a later connection starts nothing", async () => {
+    const dropped = link(sent);
+    configureVoice({ ...dropped, events: { ...dropped.events, voiceModelRead: () => false } });
+    useVoiceStore.setState({ model: null });
+    pressVoice("room");
+    configureVoice(link(sent));
+    receiveVoiceFrame(ready);
+    await flush();
+    expect(useVoiceStore.getState().session).toBeNull();
+    expect(mic.open).toBeNull();
+  });
+
+  it("drops a press's wait when the model's state never comes", async () => {
+    vi.useFakeTimers();
+    useVoiceStore.setState({ model: null });
+    pressVoice("room");
+    vi.advanceTimersByTime(MODEL_WAIT_MS + 1);
+    receiveVoiceFrame(ready);
+    await vi.runAllTimersAsync();
+    expect(useVoiceStore.getState().session).toBeNull();
+  });
+
+  it("opens the microphone before the engine's session, so a consent prompt holds nothing on the engine", async () => {
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    expect(kinds(sent)).toEqual([]);
+    await flush();
+    expect(kinds(sent)).toEqual(["voice_start"]);
+  });
+
+  it("gives up on a final that does not come: the engine's session is cancelled and the box says so", async () => {
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+    vi.useFakeTimers();
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(FINAL_WAIT_MS - 1);
+    expect(useVoiceStore.getState().session?.phase).toBe("finishing");
+    await vi.advanceTimersByTimeAsync(2);
+    expect(kinds(sent)).toEqual(["voice_start", "audio", "voice_stop", "voice_cancel"]);
+    expect(useVoiceStore.getState().session).toBeNull();
+    expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "unfinished" });
+  });
+
+  it("waits again at each phrase the engine sends after the stop, and gives up only after a whole wait with none", async () => {
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+    const id = useVoiceStore.getState().session!.id;
+    vi.useFakeTimers();
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(FINAL_WAIT_MS - 10);
+    receiveVoiceFrame({ type: "voice_phrase", payload: { session: id, index: 0, text: "밀린 말" } });
+    await vi.advanceTimersByTimeAsync(FINAL_WAIT_MS - 10);
+    expect(useVoiceStore.getState().session?.phase).toBe("finishing");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "unfinished" });
+  });
+
+  it("counts the final's wait only once the model loaded for the first session", async () => {
+    receiveVoiceFrame({ type: "voice_model", payload: { state: "loading", percent: null, reason: null, size_bytes: 1 } });
+    pressVoice("room");
+    await flush();
+    vi.useFakeTimers();
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(FINAL_WAIT_MS * 2);
+    expect(useVoiceStore.getState().session?.phase).toBe("finishing");
+    receiveVoiceFrame(ready);
+    await vi.advanceTimersByTimeAsync(FINAL_WAIT_MS + 1);
+    expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "unfinished" });
+  });
+
+  it("ends the session and says no microphone was found when the device goes away", async () => {
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+    mic.ended!("the device went away");
+    expect(kinds(sent)).toEqual(["voice_start", "voice_cancel"]);
+    expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_missing" });
+  });
+});
+
+it("stops a dictation when its window is hidden and fills what was heard, unsent", async () => {
+  receiveVoiceFrame(ready);
+  pressVoice("ask");
+  await flush();
+  const id = useVoiceStore.getState().session!.id;
+  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await flush();
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  // The last part frame goes out before the stop, as on any stop.
+  expect(kinds(sent)).toEqual(["voice_start", "audio", "voice_stop"]);
+  receiveVoiceFrame({ type: "voice_final", payload: { session: id, text: "들은 말", capped: false } });
+  expect(useVoiceStore.getState().filled).toMatchObject({ box: "ask", text: "들은 말" });
+});
+
+it("says the device line for a microphone that would not open for another reason, and cancels nothing it never started", async () => {
+  receiveVoiceFrame(ready);
+  mic.refuse = "AbortError";
+  pressVoice("room");
+  await flush();
+  expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_missing" });
+  mic.refuse = null;
+  mic.endEarly = true;
+  pressVoice("room");
+  await flush();
+  expect(kinds(sent)).toEqual([]);
+  expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_missing" });
 });

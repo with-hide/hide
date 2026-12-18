@@ -6,6 +6,7 @@ import { CheckIcon, DownloadIcon, LoaderCircleIcon, MicIcon } from "lucide-react
 import { useEffect, useState, type ReactNode } from "react";
 import { hostBridge, hostPlatform } from "../../host";
 import { remoteBridge } from "../../remoteView";
+import { askPage } from "../../hostAsk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { formatBytes } from "../../i18n/format";
 import { requireInterfaceLanguage } from "../../i18n/locale";
@@ -126,7 +127,7 @@ export function VoiceBar({ session, wave, onStop }: { session: VoiceSession; /**
 /** Which system's settings the microphone's refusal names. */
 function deniedKey(): MessageKey {
   // The desktop app's pages: its window, another machine's screen in it, and the small window of Hide & Peek.
-  const desktop = hostBridge() !== null || remoteBridge() !== null || (typeof window !== "undefined" && "hideAsk" in window);
+  const desktop = hostBridge() !== null || remoteBridge() !== null || askPage();
   if (!desktop) return "voice.mic.deniedBrowser";
   const platform = hostPlatform();
   if (/mac|darwin/i.test(platform)) return "voice.mic.deniedMac";
@@ -134,9 +135,9 @@ function deniedKey(): MessageKey {
   return "voice.mic.deniedLinux";
 }
 
-const LINE_WORDS: Record<Exclude<VoiceLineKind, "model">, MessageKey> = {
-  mic_denied: "voice.mic.deniedMac",
+const LINE_WORDS: Record<Exclude<VoiceLineKind, "model" | "mic_denied">, MessageKey> = {
   mic_missing: "voice.mic.missing",
+  unfinished: "voice.unfinished",
   stalled: "voice.stalled",
   cpu_unsupported: "voice.cpu",
   busy: "voice.busy",
@@ -145,7 +146,8 @@ const LINE_WORDS: Record<Exclude<VoiceLineKind, "model">, MessageKey> = {
 
 /** The line under the box: what it says and whether it warns (`notice`) or only tells (`hint`). */
 export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, actions: { onDownload: () => void; onCancelDownload: () => void }, t: ReturnType<typeof useInterfaceTranslation>["t"], language: string): { words: ReactNode; warns: boolean } | null {
-  if (kind !== "model") return { words: t(kind === "mic_denied" ? deniedKey() : LINE_WORDS[kind]), warns: kind !== "capped" };
+  if (kind === "mic_denied") return { words: t(deniedKey()), warns: true };
+  if (kind !== "model") return { words: t(LINE_WORDS[kind]), warns: kind !== "capped" };
   if (model === null) return null;
   if (model.state === "downloading") {
     return {
@@ -161,7 +163,9 @@ export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, actions
   }
   if (model.state === "ready" || model.state === "loading") return null;
   const failed = model.state === "failed";
-  const size = formatBytes(requireInterfaceLanguage(language), model.size_bytes);
+  // An about-size: the mockup's `약 550MB`, rounded to ten megabytes rather than the file's exact count.
+  const step = 10 * 1024 * 1024;
+  const size = formatBytes(requireInterfaceLanguage(language), Math.round(model.size_bytes / step) * step);
   return {
     warns: failed,
     words: (

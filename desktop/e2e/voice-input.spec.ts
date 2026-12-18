@@ -26,19 +26,34 @@ const FIXTURE_HOME_MARKER = ".hide-e2e-device-home";
 /** "Please check the settings page." spoken once, then two seconds of quiet, which the fake device plays in a loop. */
 const RECORDING = path.join(__dirname, "voice-english.wav");
 
-/** The model, fetched once per machine into the temporary folder and checked by its digest before every use. */
-async function testModel(): Promise<string> {
+/**
+ * The model, checked by its digest before every use. CI fetches it in the lane's preparation, cached by its digest
+ * (`HIDE_E2E_VOICE_MODELS`, .github/workflows/desktop-e2e.yml), and a fetch that failed there leaves it out: the test
+ * then says so and skips rather than fail on a download. A run on a workstation fetches it once into the temporary folder.
+ */
+async function testModel(): Promise<string | null> {
+  const name = path.basename(new URL(MODEL.url).pathname);
+  const whole = (file: string) => {
+    if (!fs.existsSync(file)) return false;
+    const bytes = fs.readFileSync(file);
+    return bytes.length === MODEL.size && createHash("sha256").update(bytes).digest("hex") === MODEL.sha256;
+  };
+  const prepared = process.env.HIDE_E2E_VOICE_MODELS;
+  if (prepared) {
+    const file = path.join(prepared, name);
+    if (whole(file)) return file;
+    if (fs.existsSync(file)) throw new Error(`${file} is not the pinned test model`);
+    return null;
+  }
   const dir = path.join(os.tmpdir(), "hide-e2e-models");
-  const file = path.join(dir, path.basename(new URL(MODEL.url).pathname));
-  const whole = (bytes: Buffer) => bytes.length === MODEL.size && createHash("sha256").update(bytes).digest("hex") === MODEL.sha256;
-  if (fs.existsSync(file) && whole(fs.readFileSync(file))) return file;
+  const file = path.join(dir, name);
+  if (whole(file)) return file;
   const response = await fetch(MODEL.url, { signal: AbortSignal.timeout(120_000) });
   if (!response.ok) throw new Error(`the test model answered ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (!whole(bytes)) throw new Error("the test model is not the pinned file");
   fs.mkdirSync(dir, { recursive: true });
   const part = `${file}.${process.pid}.part`;
-  fs.writeFileSync(part, bytes);
+  fs.writeFileSync(part, Buffer.from(await response.arrayBuffer()));
+  if (!whole(part)) throw new Error("the test model is not the pinned file");
   fs.renameSync(part, file);
   return file;
 }
@@ -46,12 +61,14 @@ async function testModel(): Promise<string> {
 test("dictates into the bot room's box: words as they are heard, then in the box at ↵, never sent; the chord and esc leave it as it was", { tag: "@platform" }, async () => {
   test.setTimeout(240_000);
   const model = await testModel();
+  test.skip(model === null, "the lane could not fetch the speech model (its preparation step says why)");
+  if (model === null) return;
   const stack = await startStack("voice-input", {
     agents: false,
     // The daemon reads the test model only under a fixture HOME: one in the temporary folder that carries the marker.
     prepare: (_fixture, run) => {
       fs.writeFileSync(path.join(run.env.HOME!, FIXTURE_HOME_MARKER), "");
-      run.env.HIDE_TEST_VOICE_MODEL = model;
+      run.env.HIDE_TEST_VOICE_MODEL = model!;
     },
   });
   try {
@@ -72,12 +89,12 @@ test("dictates into the bot room's box: words as they are heard, then in the box
 
       // 🎤 listens; the words show as the engine hears each phrase.
       await mic.click();
-      await expect(box.locator("[data-voice-bar='listening']")).toBeVisible({ timeout: 30_000 });
-      await expect(box.locator("[data-voice-words]")).toHaveText(/settings/i, { timeout: 60_000 });
+      await expect(box.locator("[data-voice-bar='listening']")).toBeVisible({ timeout: 30_000 }); // wait-ok: the microphone opened and the engine's session started
+      await expect(box.locator("[data-voice-words]")).toHaveText(/settings/i, { timeout: 60_000 }); // wait-ok: the engine loaded the model and transcribed the first phrase
 
       // ↵ ends it: the last phrase turns into text and the box holds the words, unsent.
       await page.keyboard.press("Enter");
-      await expect(box.locator("[data-voice-bar]")).toHaveCount(0, { timeout: 30_000 });
+      await expect(box.locator("[data-voice-bar]")).toHaveCount(0, { timeout: 30_000 }); // wait-ok: the engine's final for the last phrase
       await expect(field).toHaveText(/settings/i);
       await expect(page.locator("[data-desk-item='user']")).toHaveCount(0);
       const filled = await field.textContent();
@@ -85,7 +102,7 @@ test("dictates into the bot room's box: words as they are heard, then in the box
       // The chord in the box listens again; esc ends it and nothing changes.
       await field.click();
       await page.keyboard.press(chord("voice_input", "electron"));
-      await expect(box.locator("[data-voice-bar='listening']")).toBeVisible({ timeout: 30_000 });
+      await expect(box.locator("[data-voice-bar='listening']")).toBeVisible({ timeout: 30_000 }); // wait-ok: the microphone opened and the engine's session started
       await page.keyboard.press("Escape");
       await expect(box.locator("[data-voice-bar]")).toHaveCount(0);
       await expect(field).toHaveText(filled ?? "");

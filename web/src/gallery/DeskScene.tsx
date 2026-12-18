@@ -24,8 +24,8 @@ import { RoomPanel } from "../components/desk/room-panel";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
 import { GlanceBack, GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
 import { NextAutomationPart, type AutomationPresses } from "../components/desk/glance-automations";
-import { AskBox, AskCard, AskHead } from "../ask/AskApp";
-import { TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
+import { AskBox, AskCard, AskHead, AttachButton } from "../ask/AskApp";
+import { standInDesktop, TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
 import { useVoiceStore } from "../voice/dictation";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { BotWeekLine } from "../components/desk/bot-week";
@@ -526,9 +526,10 @@ function sceneShots() {
   };
 }
 
-/** The small ask window in its eight states, in the order and words of Doop 리디자인 ② (mission-156 round 2). */
 /** The room's box in one dictation state (`voiceScene.ts`), with words written before it where the state fills. */
 function VoiceComposer({ state, now }: { state: VoiceSceneState; now: number }) {
+  // Before the box draws, so a refusal's words are the desktop app's of that system.
+  useState(() => standInDesktop(state));
   useVoiceScene(state, "room", now);
   return <ChatComposer selection={CLAUDE} voice="room" focused={state !== "voice-idle"} value={state === "voice-filled" ? "어제 머지된 PR 중에" : ""} />;
 }
@@ -540,16 +541,17 @@ function AskVoiceBoard({ now }: { now: number }) {
       model: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 },
       session: { id: "scene", box: "ask-listening", phase: "listening", phrases: ["이 에러 메시지"], startedAt: now - 3_000 },
       levels: TALKING,
-      filled: null,
+      // The third box takes these words at its caret, lit once, as a finished dictation leaves them.
+      filled: { box: "ask-filled", text: "이 에러 메시지 무슨 뜻이야", id: 1 },
     });
   }, [now]);
   const bar = <DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />;
   const shots = useMemo(sceneShots, []);
-  const update: AskPicked = { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "Safari", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, bundle: SCENE_BUNDLE, failure: null };
+  const update: AskPicked = { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "Safari", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: SCENE_BUNDLE, failure: null };
   const boxes: { name: string; voice: string; draft: string }[] = [
     { name: "1 열렸을 때", voice: "ask-idle", draft: "" },
     { name: "2 듣는 중", voice: "ask-listening", draft: "" },
-    { name: "3 채워짐", voice: "ask-filled", draft: "이 에러 메시지 무슨 뜻이야" },
+    { name: "3 채워짐", voice: "ask-filled", draft: "" },
   ];
   return (
     <div className="grid grid-cols-3 items-start bg-card">
@@ -558,7 +560,7 @@ function AskVoiceBoard({ now }: { now: number }) {
           <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
           <AskCard platform="darwin">
             <AskHead platform="darwin" canOpen={draft !== ""} onMove={noop} onOpen={noop} onFold={noop} onClose={noop} />
-            <AskBox update={update} draft={draft} voice={voice} onChange={noop} onSend={noop} onRemove={noop} bar={bar} />
+            <SceneAskBox update={update} draft={draft} voice={voice} bar={bar} />
           </AskCard>
         </div>
       ))}
@@ -566,11 +568,18 @@ function AskVoiceBoard({ now }: { now: number }) {
   );
 }
 
+/** The small window's box keeping its own words, so a dictation's words land in it. */
+function SceneAskBox({ draft, ...box }: { update: AskPicked; draft: string; voice: string; bar: ReactNode }) {
+  const [words, setWords] = useState(draft);
+  return <AskBox {...box} draft={words} onChange={setWords} onSend={noop} onRemove={noop} />;
+}
+
+/** The small ask window in its states, those of Doop `Hide & Peek 최종 UI` (12-17), 02 ①-③, first. */
 function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   keepSent("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c-0", "메신저.png", samplePicture());
   const shots = useMemo(sceneShots, []);
   const at = new Date().setHours(14, 14, 0, 0);
-  const pick = (over: Partial<AskPicked>): AskPicked => ({ session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "메신저", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, bundle: null, failure: null, ...over });
+  const pick = (over: Partial<AskPicked>): AskPicked => ({ session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "메신저", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: null, failure: null, ...over });
   const picture = (data: string): AskImage => ({ mime: "image/jpeg", data, width: 1, height: 1, area: [0, 0, 1, 1], scale: 1, source: "window", takenAt: 0, complete: true });
   const read = (lines: number, data: string | null): AskBundle => ({ ...SCENE_BUNDLE, pieces: Array.from({ length: lines }, () => SCENE_BUNDLE.pieces[0]!), image: data === null ? null : picture(data) });
   const mine: DeskItem = { kind: "user", id: 1, text: SCENE_WORDS, at_ms: at, mentions: [], attachments: [{ name: "메신저 · 고른 영역.jpg", bytes: 1, path: SCENE_PICKED }] };
@@ -580,12 +589,15 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   const call = (id: string, title: string, status: "completed" | "in_progress" = "completed"): DeskTurnLine => ({ kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: id, title, kind: "execute", status, rawInput: { command: title } } });
   const steps: DeskTurnLine[] = [call("read", "hide app read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "대화에서 날짜와 장소를 찾았어요." } } }, call("calendar", "gws calendar list")];
   const region: Partial<AskPicked> = { target: { kind: "region", app: "메신저", title: "" }, bundle: read(3, shots.region) };
-  const states: { name: string; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named"> }[] = [
+  const states: { name: string; picking?: boolean; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named"> }[] = [
+    { name: "① 누른 직후", picking: true, box: { talking: true }, talk: { items: [mine, answer] } },
+    { name: "② 앱을 붙이고 쓰는 중", picking: true, box: { talking: true, update: pick({ bundle: read(24, shots.window) }), draft: SCENE_WORDS }, talk: { items: [mine, answer] } },
+    { name: "③ 하는 중", box: { talking: true }, talk: { items: [mine], live: live("", steps), working: { phase: "files", since: null } } },
     { name: "1 비어 있음", box: { update: pick({ bundle: read(24, shots.window) }) } },
     { name: "2 쓰는 중", box: { update: pick(region), draft: SCENE_WORDS } },
     { name: "3 창 읽는 중", box: { update: pick({ state: "reading", preview: picture(shots.window) }), draft: SCENE_WORDS, waiting: true, hint: "다 읽으면 보내요" } },
     { name: "4 답 기다림", box: { talking: true }, talk: { items: [mine], live: live(""), working: { phase: "thinking", since: null } } },
-    { name: "5 답 쓰는 중", box: { talking: true }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
+    { name: "5 답 쓰는 중", box: { talking: true, answering: true, onStop: noop }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
     { name: "과정 보이기", box: { talking: true }, talk: { items: [mine], live: live("", [...steps, call("add", "gws calendar insert", "in_progress")]), working: { phase: "files", since: null } } },
     { name: "6 답 끝", box: { talking: true }, talk: { items: [mine, answer] } },
     { name: "7 읽지 못함", box: { update: pick({ state: "failed", failure: platform === "win32" ? "read" : "permission" }), draft: SCENE_WORDS } },
@@ -596,13 +608,13 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   ];
   return (
     <div className="grid grid-cols-4 items-start bg-card">
-      {states.map(({ name, box, talk }) => (
+      {states.map(({ name, picking = false, box, talk }) => (
         <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }}>
           <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
-          <AskCard platform={platform}>
+          <AskCard platform={platform} picking={picking}>
             <AskHead platform={platform} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onOpen={noop} onFold={noop} onClose={noop} />
             {talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null}
-            <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
+            <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} lead={<AttachButton picking={picking} onPress={noop} />} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
           </AskCard>
         </div>
       ))}
@@ -817,7 +829,17 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "voice-model":
     case "voice-downloading":
     case "voice-failed":
+    case "voice-loading":
+    case "voice-disk":
     case "voice-denied":
+    case "voice-denied-mac":
+    case "voice-denied-windows":
+    case "voice-denied-linux":
+    case "voice-missing":
+    case "voice-stalled":
+    case "voice-unfinished":
+    case "voice-cpu":
+    case "voice-capped":
     case "voice-busy":
       body = <Room chat={chat(turnLineItems(now), <VoiceComposer state={state} now={now} />)} />;
       break;

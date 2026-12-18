@@ -120,20 +120,21 @@ function editablePoint(box: HTMLElement, offset: number): { node: Node; offset: 
 
 /**
  * Where the words from `start` to `end` of `box`, a text box or an editable element, are drawn now, one rect per line
- * part in the window's coordinates, clipped to nothing outside the box: what a fill that marks them is laid over.
+ * part, in `box`'s own layout units from its border box's top left corner: what a fill that marks them is laid over.
+ * A box drawn scaled (a card as it opens) measures the same as at rest.
  */
 export function wordRects(box: HTMLElement, start: number, end: number): DOMRect[] {
   if (end <= start) return [];
   if (box instanceof HTMLTextAreaElement) {
-    const view = box.getBoundingClientRect();
     const padTop = parseFloat(getComputedStyle(box).paddingTop) || 0;
+    // The copy lies unscaled in the page, so its offsets are layout units already.
     return withCopy(box, (copy, words) => {
       const range = document.createRange();
       const length = words.length;
       range.setStart(words, Math.min(start, length));
       range.setEnd(words, Math.min(end, length));
       const origin = copy.getBoundingClientRect();
-      return Array.from(range.getClientRects(), (rect) => new DOMRect(view.left + box.clientLeft + rect.left - origin.left, view.top + box.clientTop + padTop - box.scrollTop + rect.top - origin.top, rect.width, rect.height));
+      return Array.from(range.getClientRects(), (rect) => new DOMRect(box.clientLeft + rect.left - origin.left, box.clientTop + padTop - box.scrollTop + rect.top - origin.top, rect.width, rect.height));
     });
   }
   const from = editablePoint(box, start);
@@ -141,7 +142,9 @@ export function wordRects(box: HTMLElement, start: number, end: number): DOMRect
   const range = document.createRange();
   range.setStart(from.node, from.offset);
   range.setEnd(to.node, to.offset);
-  return Array.from(range.getClientRects());
+  const view = box.getBoundingClientRect();
+  const scale = box.offsetWidth > 0 ? view.width / box.offsetWidth : 1;
+  return Array.from(range.getClientRects(), (rect) => new DOMRect((rect.left - view.left) / scale, (rect.top - view.top) / scale, rect.width / scale, rect.height / scale));
 }
 
 /**

@@ -418,14 +418,15 @@ describe("the recent chord in a Hide Bot thread", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
   });
 
-  it("walks the places from the thread's conversation with its left open, a folded left, or the bot settings at the right, landing first on the place before the room", () => {
+  // The thread at the right is a place of its own (operator 2026-12-18): from it the cycle starts on it.
+  it("walks the places from the thread's conversation with its left open, a folded left, or the bot settings at the right, landing first on the place before the thread or the room", () => {
     use(session("s1"));
     use(LEFT_OPENED);
-    const places = ["desk\u0000hide", "mission\u0000m1"];
-    for (const [left, deskRoom] of [
-      [false, { ...room() }],
-      [true, { ...room(), left: null }],
-      [false, { ...room(), thread: null, settings: { id: "hide" } }],
+    const fromThread = ["desk\u0000hide\u00007", "desk\u0000hide", "mission\u0000m1"];
+    for (const [left, deskRoom, places] of [
+      [false, { ...room() }, fromThread],
+      [true, { ...room(), left: null }, fromThread],
+      [false, { ...room(), thread: null, settings: { id: "hide" } }, ["desk\u0000hide", "mission\u0000m1"]],
     ] as const) {
       keyboard.left = left;
       useUiStore.setState({ deskRoom });

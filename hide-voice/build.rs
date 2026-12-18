@@ -1,8 +1,13 @@
-//! Refuses a build whose whisper.cpp would not run on the processors Hide
-//! supports (docs/build/voice.md): whisper-rs-sys passes every `GGML_*`
-//! variable to CMake, and `scripts/verify-cargo.sh` sets them, but a cargo
-//! run past that script would build for the compiling machine alone, and the
-//! binary would stop with an illegal instruction elsewhere.
+//! Checks that whisper.cpp is built for the processors Hide supports
+//! (docs/build/voice.md): whisper-rs-sys passes every `GGML_*` variable to
+//! CMake, and `scripts/verify-cargo.sh`, which every build of a package and
+//! every CI lane goes through, sets them
+//! (`scripts/tests/test_ci_verification_entrypoints.py` holds that). A
+//! package's build without them would ship a daemon for the compiling
+//! processor alone, which stops with an illegal instruction elsewhere, so it
+//! is refused; any other build, a developer's own `cargo` run or an editor's,
+//! runs only on the machine that built it, so it is built for that machine
+//! and says so.
 
 fn main() {
     let mut wanted = vec![("GGML_NATIVE", "OFF")];
@@ -19,12 +24,22 @@ fn main() {
             .map(|name| (name, "ON")),
         );
     }
+    // A package's build names the release it makes (`desktop/scripts`).
+    println!("cargo:rerun-if-env-changed=HIDE_VERSION");
+    let packaged = std::env::var_os("HIDE_VERSION").is_some();
     for (name, value) in wanted {
         println!("cargo:rerun-if-env-changed={name}");
         let set = std::env::var(name).unwrap_or_default();
+        if set == value {
+            continue;
+        }
         assert!(
-            set == value,
-            "{name} must be {value} for whisper.cpp (found {set:?}); build through scripts/verify-cargo.sh, which sets it"
+            !packaged,
+            "{name} must be {value} for whisper.cpp in a package (found {set:?}); build through scripts/verify-cargo.sh, which sets it"
         );
+        println!(
+            "cargo:warning=whisper.cpp is built for this processor alone ({name} is {set:?}, not {value}); build through scripts/verify-cargo.sh for a binary other machines run"
+        );
+        return;
     }
 }

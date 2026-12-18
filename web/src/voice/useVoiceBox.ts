@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { keySystem } from "../host";
+import { askPage } from "../hostAsk";
 import { screenShortcuts } from "../shortcutLabels";
 import { chordEquals, chordFromEvent, displayChord, hostChord, resolvedRegistry, storedBindings, type Chord } from "../shortcuts";
 import { useShellStore } from "../store";
@@ -34,7 +35,7 @@ export type VoiceBox = {
  * window bridge, so it reads the desktop's set too.
  */
 export function voiceChord(uiState: Parameters<typeof screenShortcuts>[0]): Chord | null {
-  const small = typeof window !== "undefined" && "hideAsk" in window;
+  const small = askPage();
   const { registry, host } = small ? { ...resolvedRegistry(storedBindings(uiState, "electron"), "electron", keySystem()), host: "electron" as const } : screenShortcuts(uiState);
   const command = registry.find((one) => one.id === "voice_input");
   return command ? hostChord(command, host) : null;

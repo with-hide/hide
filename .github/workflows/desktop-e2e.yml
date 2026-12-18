@@ -297,6 +297,24 @@ jobs:
       - name: Put the isolated fixture programs on the Windows pane PATH
         if: runner.os == 'Windows'
         uses: ./.github/actions/windows-fixture-path
+      # The small Whisper model the dictation spec transcribes with (desktop/e2e/voice-input.spec.ts, `MODEL`), cached by
+      # its SHA-256 and fetched with retries; a fetch that fails anyway leaves the file out and the spec says so and
+      # skips, since a download may never fail CI at random (docs/testing/flaky.md).
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/voice-models
+          key: voice-model-ggml-tiny-q5_1-818710568da3ca15
+      - name: Fetch the dictation spec's speech model
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          model="$RUNNER_TEMP/voice-models/ggml-tiny-q5_1.bin"
+          if [ ! -f "$model" ]; then
+            mkdir -p "$RUNNER_TEMP/voice-models"
+            bash scripts/download.sh "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin" "$model.part"
+            mv "$model.part" "$model"
+          fi
       - name: Desktop app end-to-end
         id: suite
         # A cap, not a target: a shard that plans more than 720 s of tests
@@ -305,6 +323,7 @@ jobs:
         timeout-minutes: 20
         env:
           HIDE_E2E_SCREENSHOT_DIR: ${{ runner.temp }}/hide-e2e
+          HIDE_E2E_VOICE_MODELS: ${{ runner.temp }}/voice-models
           GREP: ${{ inputs.grep }}
           SHARD: ${{ matrix.shard }}/${{ inputs.shards }}
         run: |

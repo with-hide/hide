@@ -155,6 +155,7 @@
       "code": [
         "hide-voice/Cargo.toml",
         "hide-voice/build.rs",
+        "vendor/whisper-rs-sys/",
         ".github/workflows/voice-engine.yml"
       ],
       "sections": [

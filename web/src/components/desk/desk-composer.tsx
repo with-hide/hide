@@ -176,7 +176,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -191,6 +191,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
+  /** What leads the row under the words, where the paperclip stands for a box that takes files (the small ask window's `앱 붙이기`). */
+  lead?: ReactNode;
   /**
    * The small window's one-line box (mission-156 round 2, Doop 리디자인 ②): one line of words with send at its end, the send
    * lime once there is something to send, and the waiting line or the notice inside the frame under the words. A box with
@@ -406,7 +408,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   // While the first session after a start waits for the model to load, the line says why no words come yet.
   const loading = dictating !== null && dictation?.model?.state === "loading" ? { words: t("voice.loading"), warns: false } : null;
   const spoken = loading ?? (dictation?.line ? voiceLine(dictation.line, dictation.model, { onDownload: dictation.download, onCancelDownload: dictation.cancelDownload }, t, i18n.language) : null);
-  const under = spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={loading ? "loading" : (dictation?.line ?? "")}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
+  // The box's own warning (a send refused) outranks a line that only tells (the model's download); a voice warning
+  // outranks the quiet hint.
+  const voiceFirst = spoken !== null && (spoken.warns || notice === null);
+  const under = voiceFirst && spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={loading ? "loading" : (dictation?.line ?? "")}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
   // 🎤: after 📎 in the bar, before send in the one-line box.
@@ -488,9 +493,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
                   <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
                 </Hint>
               ) : null}
-              {voiceButton ? <span className={cn("flex shrink-0", !tray && "-ml-xs")}>{voiceButton}</span> : null}
-              {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first. */}
-              <span className="flex min-w-0 flex-auto items-center justify-end">{children}</span>
+              {voiceButton ? <span className={cn("flex shrink-0", !tray && !lead && "-ml-xs")}>{voiceButton}</span> : null}
+              {lead}
+              {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first; after
+                  a lead it stands beside it, and send keeps the row's end. */}
+              <span className={cn("flex min-w-0 flex-auto items-center", lead ? "justify-start" : "justify-end")}>{children}</span>
               {preparing ? <PreparingWord /> : null}
               {context ? <ContextMeter usage={context} /> : null}
               {answering ? (
@@ -528,9 +535,6 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   );
 }
 
-/** What takes a press of its own inside a box: its words, which take the keyboard where pressed, and its controls. */
-const PRESSABLE = "button, a, input, label, [contenteditable='true'], [role='button']";
-
 /** The waveform of what the microphone hears now, drawn from the window's dictation (`Waveform`). */
 function HeardWave() {
   const levels = useVoiceStore((s) => s.levels);
@@ -538,9 +542,9 @@ function HeardWave() {
 }
 
 /**
- * The words dictation just put in the box, lit once with the found message's fill (`FoundWash`, the accent at
- * `--opacity-subtle-fill` fading over `--motion-quote-found`) behind them, wherever they wrap; the frame holds it as
- * `relative isolate`, so it lies over the frame's surface and under the words.
+ * The words dictation just put in the box, lit once behind them wherever they wrap: the accent at
+ * `--opacity-dictated-fill`, fading over `--motion-quote-found` as a found message's does (`animate-dictated`); the
+ * frame holds it as `relative isolate`, so it lies over the frame's surface and under the words.
  */
 function FillWash({ frame, start, end, onEnd }: { frame: RefObject<HTMLDivElement | null>; start: number; end: number; onEnd: () => void }) {
   const [rects, setRects] = useState<DOMRect[]>([]);
@@ -548,11 +552,17 @@ function FillWash({ frame, start, end, onEnd }: { frame: RefObject<HTMLDivElemen
     const box = frame.current;
     const field = box?.querySelector<HTMLElement>("[data-desk-composer-input]");
     if (!box || !field) return;
+    // The field's place in the frame, in layout units: a frame drawn scaled (the small window's card as it opens)
+    // measures scaled, which its own layout width undoes.
     const origin = box.getBoundingClientRect();
-    setRects(wordRects(field, start, end).map((rect) => new DOMRect(rect.left - origin.left, rect.top - origin.top, rect.width, rect.height)));
+    const place = field.getBoundingClientRect();
+    const scale = box.offsetWidth > 0 ? origin.width / box.offsetWidth : 1;
+    const left = (place.left - origin.left) / scale;
+    const top = (place.top - origin.top) / scale;
+    setRects(wordRects(field, start, end).map((rect) => new DOMRect(left + rect.left, top + rect.top, rect.width, rect.height)));
   }, [frame, start, end]);
   return rects.map((rect, index) => (
-    <span key={index} aria-hidden="true" className="pointer-events-none absolute -z-10 animate-quote-found rounded-xs" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onAnimationEnd={index === 0 ? onEnd : undefined} data-voice-filled="true" />
+    <span key={index} aria-hidden="true" className="pointer-events-none absolute -z-10 animate-dictated rounded-xs" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onAnimationEnd={index === 0 ? onEnd : undefined} data-voice-filled="true" />
   ));
 }
 
@@ -561,6 +571,9 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
   if (typeof ref === "function") ref(value);
   else if (ref) (ref as { current: T | null }).current = value;
 }
+
+/** What takes a press of its own inside a box: its words, which take the keyboard where pressed, and its controls. */
+const PRESSABLE = "button, a, input, label, [contenteditable='true'], [role='button']";
 
 const AGENT_WORD: Record<DeskAgentWord, MessageKey> = {
   signed_in: "desk.agentState.signed_in",
