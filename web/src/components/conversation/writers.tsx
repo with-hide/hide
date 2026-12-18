@@ -57,7 +57,7 @@ export function rowWriter(row: ConversationRow, bots: SessionBots): SessionWrite
     case "turn_end":
       return null;
     case "run":
-    case "work":
+    case "trail":
     case "part":
     case "views":
     case "question":
@@ -127,7 +127,7 @@ export function conversationMessages(rows: readonly ConversationRow[], bots: Ses
 }
 
 /** The room above a row, the space the conversation keeps between turns, a turn's things and an opened run's lines. */
-const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", member: "pt-xs", foot: "pt-md" };
+const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", foot: "pt-md" };
 
 /**
  * The room a row of a message keeps above itself, inside the message so the message stands unbroken: none for a step
