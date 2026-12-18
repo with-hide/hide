@@ -338,3 +338,16 @@ fn a_language_is_known_by_its_short_code_only() {
     assert_eq!(language("zz"), None);
     assert_eq!(language("k\0"), None);
 }
+
+#[test]
+fn a_window_told_its_session_ended_may_start_again_at_once() {
+    let rig = rig();
+    for _ in 0..20 {
+        let (sink, events) = events_sink();
+        let mut session = rig.voice.start(None, sink).expect("free once the last ended");
+        send(&mut session, &speech(300));
+        session.stop();
+        assert!(matches!(next(&events), Event::Phrase { .. }));
+        assert!(matches!(next(&events), Event::Final { .. }));
+    }
+}

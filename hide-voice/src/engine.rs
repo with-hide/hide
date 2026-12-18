@@ -115,8 +115,8 @@ pub(crate) fn run(slot: Arc<Mutex<Slot>>, jobs: Receiver<Job>, loader: Arc<Loade
                         Ok(loaded) => model = Some(loaded),
                         Err(()) => {
                             let mut begun = begun;
-                            (begun.sink)(Event::Failed(Failure::ModelFailed));
                             end(&slot, begun.session);
+                            (begun.sink)(Event::Failed(Failure::ModelFailed));
                             continue;
                         }
                     }
@@ -148,6 +148,9 @@ pub(crate) fn run(slot: Arc<Mutex<Slot>>, jobs: Receiver<Job>, loader: Arc<Loade
                         !(run.sink)(Event::Phrase { index, text })
                     }
                     Err(()) => {
+                        // Free the machine before saying so, so a window
+                        // that starts again on the news is not refused.
+                        end(&slot, session);
                         (run.sink)(Event::Failed(Failure::TranscribeFailed));
                         true
                     }
@@ -168,13 +171,13 @@ pub(crate) fn run(slot: Arc<Mutex<Slot>>, jobs: Receiver<Job>, loader: Arc<Loade
             }
             Job::Finish { session, capped } => {
                 if let Some((mut run, texts)) = take(&mut current, session) {
+                    end(&slot, session);
                     if !run.cancelled.load(Ordering::Acquire) {
                         (run.sink)(Event::Final {
                             text: texts.join(" "),
                             capped,
                         });
                     }
-                    end(&slot, session);
                 }
             }
             Job::Cancel { session } => {
