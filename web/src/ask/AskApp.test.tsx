@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AskBundle, AskUpdate, HideAskBridge } from "../hostAsk";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useShellStore } from "../store";
+import { useUiStore } from "../ui";
 import { AskApp } from "./AskApp";
 
 // Mission-156, E1 (the brief's decisions): the box has the keyboard at once, with the pick as its chip once there is one; an empty Enter
@@ -20,12 +21,19 @@ const calls = vi.hoisted(() => ({
   answers: [] as unknown[],
   page: null as unknown,
   opens: [] as unknown[],
+  stops: [] as unknown[],
+  /** What the next stop gives back to the box, as the core does when the bot had done nothing yet. */
+  back: null as unknown,
 }));
 vi.mock("../ws", async (original) => ({ ...(await original<typeof import("../ws")>()), connectShell: () => ({ dispatch: (event: unknown) => (calls.dispatched.push(event), true), sendBinary: () => undefined, open: () => true, close: () => undefined, drop: () => undefined }) }));
 vi.mock("../deskThreadCall", async (original) => ({
   ...(await original<typeof import("../deskThreadCall")>()),
   configureDeskThreadCalls: () => null,
-  callDeskThreads: async (call: { send?: unknown; read?: unknown; open?: unknown }) => {
+  callDeskThreads: async (call: { send?: unknown; read?: unknown; open?: unknown; stop?: unknown }) => {
+    if (call.stop) {
+      calls.stops.push(call.stop);
+      return { ok: true, value: { back: calls.back } };
+    }
     if (call.open) {
       calls.opens.push(call.open);
       return { ok: true, value: call.open };
@@ -77,6 +85,8 @@ beforeEach(() => {
   calls.answers = [];
   calls.page = null;
   calls.opens = [];
+  calls.stops = [];
+  calls.back = null;
   bridge = {
     onUpdate: (listener) => {
       push = listener;
@@ -805,6 +815,44 @@ it("tells the host whether the hotkey conversation works and what it does, asks 
 /** What the host says once it brought the window back from its pill: its press with no pick (`AskHost.back`). */
 const cameBack = (session: string): AskUpdate => ({ ...ready(session), state: "choosing", target: null, bundle: null, picking: false });
 
+// Operator, 2026-12-18: the words a stop gives back come back to the box of the conversation they were sent from, here
+// the small window's, before what was typed since, as in the room.
+it("takes the words a stop gives back into its own box, before what was typed since", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(cameBack("p1")));
+  await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
+  await type("이어서");
+  calls.back = { text: "질문", mentions: [], kept: [] };
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-desk-composer-stop]")!.click());
+  expect(box().value).toBe("질문\n이어서");
+  expect(Object.keys(useUiStore.getState().deskBoxes)).toEqual([]);
+});
+
+// Operator, 2026-12-18: the small window could not stop the bot. Esc in the box is the room's ■ while the bot answers,
+// Esc with the conversation pressed hides the window, the work going on, and idle Esc hides it as before.
+it("stops the answer on ■ and on Esc in the box, hides the window on Esc elsewhere while it goes on, and on any Esc once idle", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(cameBack("p1")));
+  expect(document.querySelector("[data-desk-composer-stop]")).toBeNull();
+  await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
+  // ■ stands in send's place, the room's own.
+  expect(document.querySelector("[data-desk-composer-send]")).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-desk-composer-stop]")!.click());
+  await press("Escape");
+  expect([calls.stops, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([[{ thread: 4 }, { thread: 4 }], 0, 0]);
+  // The conversation pressed: the keyboard left the box, and Esc folds the window into the desk Hide without stopping.
+  await act(async () => box().blur());
+  await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  expect([calls.stops.length, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([2, 1, 0]);
+  // Idle, Esc hides the window, from the box or from elsewhere, and stops nothing.
+  await act(async () => useShellStore.setState({ deskLive: { threads: {} } as never }));
+  await press("Escape");
+  await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  expect([calls.stops.length, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([2, 1, 2]);
+});
+
 it("takes what went out of the box wherever the window is when the answer comes, so ↗ sends nothing again, and keeps words written since", async () => {
   withConversation();
   const answers: ((value: unknown) => void)[] = [];
@@ -1070,7 +1118,22 @@ it("is sized by its outer edges away from Hide, and stands at the height the ope
     corner.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
   });
   expect(bridge.resize.mock.calls).toEqual([["start", "top-left"], ["end", "top-left"]]);
-  await act(async () => push({ ...ready("p1"), tail: { side: "up", x: 340 }, height: 480 }));
+  // The height the operator chose, which the card takes as its own.
+  const chosen = 480;
+  await act(async () => push({ ...ready("p1"), tail: { side: "up", x: 340 }, height: chosen }));
   expect(grabs()).toEqual(["left", "bottom", "bottom-left"]);
-  expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.height).toBe("480px");
+  expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.height).toBe(`${chosen}px`);
+});
+
+it("closes the list of past conversations on Esc before anything else, and keeps the window", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(ready("p1")));
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
+  expect(document.querySelector("[data-ask-history-list]")).not.toBeNull();
+  await press("Escape");
+  expect(document.querySelector("[data-ask-history-list]")).toBeNull();
+  // The pick still stands: Esc took the list alone.
+  expect(document.querySelector("[data-ask-target]")).not.toBeNull();
+  expect([bridge.close, bridge.fold].map((call) => call.mock.calls.length)).toEqual([0, 0]);
 });

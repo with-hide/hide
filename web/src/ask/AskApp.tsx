@@ -48,6 +48,8 @@ import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
 import type { DeskItem, DeskJob, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
+import { useUiStore } from "../ui";
+import { boxOf, EMPTY_BOX, givenBack } from "../deskBoxes";
 import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
 import { layoutBox } from "./layoutBox";
@@ -144,6 +146,16 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, []);
   const hotkeyPick = useHotkeyPick(row, visible, live, dispatch);
   const [draft, setDraft] = useState("");
+  // The box is its conversation's, as each of the room's is (`boxOf`): words a stopped answer gives back (`deskStop`)
+  // land there and stand before what was typed since, as in the room (operator, 2026-12-18).
+  const boxKey = row ? boxOf(section, row.number) : null;
+  const givenWords = useUiStore((s) => (boxKey ? (s.deskBoxes[boxKey]?.draft.text ?? "") : ""));
+  useEffect(() => {
+    if (!boxKey || givenWords === "") return;
+    const box = useUiStore.getState().deskBoxes[boxKey]!;
+    useUiStore.getState().setDeskBox(boxKey, { draft: EMPTY_BOX.draft });
+    setDraft((words) => givenBack({ text: words, mentions: [] }, box.draft, "before").text);
+  }, [boxKey, givenWords]);
   // How many times the operator edited the words: words not edited since a send are that message's, whatever the window
   // did meanwhile, and leave the box once the core took it.
   const edits = useRef(0);
@@ -317,7 +329,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (!folded) textRef.current?.focus();
   }, [folded, pickKey]);
 
-  // The window goes, folded into the desk Hide (`–`, `×`, Esc): it shows the conversation no more.
+  // The window goes, folded into the desk Hide (`–`, Esc): it shows the conversation no more.
   const away = (how: "fold" | "close") => {
     now.current.hid += 1;
     awayNow.current = true;
@@ -326,16 +338,42 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (how === "fold") bridge?.fold();
     else bridge?.close();
   };
+  // Esc (operator decision, 2026-12-18): it drops what is picked, picking going on, as the host's own Escape over the
+  // pick does; while the bot answers, with the caret in the box it is the box's ■, the bot room's own stop, and with the
+  // keyboard anywhere else in the window it hides the window, the work going on; else it hides the window. So Esc twice
+  // while the bot answers stops it, then hides.
+  // Esc closes the list of past conversations first, wherever the keyboard is in the window.
+  const escape = (inBox: boolean) => {
+    if (listing) return setListing(false);
+    if (picking && target) return setSpent({ press: target.session, pick: target.pick });
+    if (inBox && stop) return stop();
+    away(answering ? "fold" : "close");
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const meaning = askKey(event.nativeEvent, platform);
     if (meaning === null) return;
     event.preventDefault();
     if (meaning === "new") return newTalk();
-    // Esc closes the list of past conversations, drops what is picked and picking goes on, else it hides the window, as
-    // the host's own Escape over the pick does.
-    if (meaning === "close") return listing ? setListing(false) : picking && target ? setSpent({ press: target.session, pick: target.pick }) : away("close");
+    if (meaning === "close") return escape(true);
     send(true);
   };
+  // The conversation pressed takes the keyboard out of the box: Esc there is the window's, unless a menu over the window
+  // (outside the card, as its pop-overs are drawn) takes it first.
+  const escapeRef = useRef(escape);
+  useEffect(() => {
+    escapeRef.current = escape;
+  });
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || askKey(event, platform) !== "close") return;
+      const at = event.target instanceof Node ? event.target : null;
+      if (at !== document.body && !(at && page.current?.contains(at))) return;
+      event.preventDefault();
+      escapeRef.current(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [platform]);
 
   // The window's height follows the card's, which takes the height of all it holds up to its own cap whatever room the
   // window has now, so an answer makes the window grow rather than scroll in the height it had (verify round 1, finding 1).
@@ -381,6 +419,10 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const each = [row, ...rows.filter((one) => one.number !== row?.number)].map((one) => hotkeyActivity(one, one !== null && one.number === row?.number && liveTurn !== null, asks));
     return { working: each.some((one) => one.working), asking: each.find((one) => one.asking !== null)?.asking ?? null, unread: each.some((one) => one.unread) };
   }, [row, rows, liveTurn, asks]);
+  // The bot answers: the box's send becomes the room's ■, which ends that answer (`deskStop`), as Esc in the box does but
+  // while the bot asks, as in the room.
+  const answering = liveTurn !== null;
+  const stop = answering && asking === null && row ? () => actions.deskStop(row.number) : undefined;
   const turn = row ? threadTurnLine(liveTurn, row, asking !== null, null) : null;
   const doing = working && turn ? workingWords(t, turn.phase, turn.place, turn.line).slice(0, ASK_DOING_MAX) : null;
   // A conversation whose agent cannot take its messages now (signed out, off, not installed) says so under the box, as
@@ -414,6 +456,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
           setDraft(words);
           typed(words);
         }}
+        answering={answering}
+        onStop={answering && row ? () => actions.deskStop(row.number) : undefined}
+        escapeStops={stop !== undefined}
         onKeyDown={onKeyDown}
         onSend={() => send(false)}
         onRemove={() => {
@@ -456,7 +501,7 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
  * the room's agent bar (`bar`); it takes no files and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, escapeStops = true, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -474,9 +519,14 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   lead?: ReactNode;
   /** Which agent answers, the room's own bar (`AskAgentBar`). */
   bar?: ReactNode;
+  /** The bot answers: send gives way to the room's ■ (`onStop`). */
+  answering?: boolean;
+  /** Esc in the box does what ■ does, but while the bot asks. */
+  escapeStops?: boolean;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
+  onStop?: () => void;
   onRemove: () => void;
   onSettings?: () => void;
 }) {
@@ -497,8 +547,11 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       hint={hint}
       lead={lead}
       onChange={(value) => onChange(value)}
+      answering={answering}
+      escapeStops={escapeStops}
       onKeyDown={onKeyDown}
       onSend={onSend}
+      onStop={onStop}
     >
       {bar}
     </DeskComposer>
