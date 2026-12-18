@@ -1071,3 +1071,64 @@ fn a_published_letter_reaches_the_rows_turn_card_and_a_step_of_it_does_not_move_
     runtime.publish_delivery(std::sync::Arc::new(ledger), false);
     assert_eq!(runtime.snapshot.navigator.agents, before);
 }
+
+fn two_sessions() -> Runtime {
+    let mut runtime = runtime();
+    runtime.snapshot.navigator.agents = project_agents(serde_json::from_value(json!({
+        "agents": [
+            {"pane_id":"lead", "agent":"claude", "agent_status":"idle", "state_change_seq":1},
+            {"pane_id":"worker", "agent":"claude", "agent_status":"working", "state_change_seq":2},
+        ]
+    })).unwrap()).agents;
+    runtime
+}
+
+fn pinned_at(runtime: &Runtime, pane: &str) -> Option<u64> {
+    runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter()
+        .find(|row| row.pane_id == pane)
+        .and_then(|row| row.pinned_at_unix_ms)
+}
+
+/// with-hide/hide#3587: Pin on a session's row lays the pin on the row and
+/// keeps it across a save; pinning twice keeps the first place, Unpin takes
+/// it off, and a pane that closes takes its pin with it.
+#[test]
+fn a_pinned_session_keeps_its_pin_on_its_row_until_unpinned_or_its_pane_closes() {
+    let mut runtime = two_sessions();
+    let _dirs = hold_dirs(&mut runtime);
+    assert!(runtime.set_session_pinned("lead", true));
+    let first = pinned_at(&runtime, "lead").expect("the row carries its pin");
+    assert!(
+        !runtime.set_session_pinned("lead", true),
+        "pinned twice keeps its place"
+    );
+    assert_eq!(pinned_at(&runtime, "lead"), Some(first));
+    assert!(runtime.set_session_pinned("worker", true));
+    assert!(
+        pinned_at(&runtime, "worker").unwrap() > first,
+        "a later pin stands after an earlier one"
+    );
+    assert_eq!(
+        runtime.snapshot.ui_state.pinned_sessions.get("lead"),
+        Some(&first)
+    );
+    assert!(!runtime.set_session_pinned("gone", true));
+    assert!(
+        !runtime
+            .snapshot
+            .ui_state
+            .pinned_sessions
+            .contains_key("gone")
+    );
+
+    assert!(runtime.set_session_pinned("worker", false));
+    assert_eq!(pinned_at(&runtime, "worker"), None);
+    assert!(!runtime.set_session_pinned("worker", false));
+
+    runtime.prune_resolved_sessions(|pane| pane == "lead");
+    assert!(runtime.snapshot.ui_state.pinned_sessions.is_empty());
+}

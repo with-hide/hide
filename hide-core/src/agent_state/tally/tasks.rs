@@ -34,8 +34,8 @@ pub enum TaskState {
 }
 
 /// The group of the 태스크 list a task stands in, in the order the list
-/// draws them (status-marks D-22, B32): 내 차례 (a question, an approval or a
-/// block), 읽을 것, 다시 볼 것 (PRD revisit-group D-01), 작업 중 (a working task,
+/// draws them (status-marks D-22, B32): 고정 (a session the operator pinned,
+/// with-hide/hide#3587), 내 차례 (a question, an approval or a block), 읽을 것, 다시 볼 것 (PRD revisit-group D-01), 작업 중 (a working task,
 /// then one that waits on proven work), then the folds 쉬는 중 and 정리할 것.
 /// The one rule every list of tasks is cut by: the desktop's 태스크 list reads
 /// it off each card (`web/src/taskList.ts`) and the phone's list off the same
@@ -43,6 +43,9 @@ pub enum TaskState {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskGroup {
+    /// The operator pinned the task's root and it asks nothing of them: one
+    /// that asks stands in 내 차례 with every other turn until it is answered.
+    Pinned,
     NeedsYou,
     Done,
     Revisit,
@@ -91,6 +94,8 @@ pub struct Standing<'a> {
     since: Option<u64>,
     /// The latest activity of any member (`Card::recency`).
     recency: Cow<'a, str>,
+    /// When the operator pinned it, for a task that stands in 고정.
+    pinned: Option<u64>,
 }
 
 impl<'a> Standing<'a> {
@@ -101,14 +106,28 @@ impl<'a> Standing<'a> {
             state,
             since,
             recency,
+            pinned: None,
         }
+    }
+
+    /// The standing of a task in 고정, pinned at `at`: first of all, in the
+    /// order the pins were made, whatever its state or activity.
+    pub fn pinned(self, at: Option<u64>) -> Self {
+        Self { pinned: at, ..self }
     }
 
     fn of(card: &'a Card) -> Self {
         Self::new(card.state, card.since_unix_ms, Cow::Borrowed(&card.recency))
+            .pinned(card.pinned_at_unix_ms)
     }
 
     pub fn order(&self, other: &Self) -> Ordering {
+        match (self.pinned, other.pinned) {
+            (Some(left), Some(right)) => return left.cmp(&right),
+            (Some(_), None) => return Ordering::Less,
+            (None, Some(_)) => return Ordering::Greater,
+            (None, None) => {}
+        }
         place(self.state)
             .cmp(&place(other.state))
             .then_with(|| match self.state {
@@ -130,6 +149,10 @@ impl<'a> Standing<'a> {
     /// so that it sorts first, and an unknown time placed as `order` places
     /// it. `recency` is digits (`SidebarAgentSnapshot::last_activity`).
     pub fn key(&self) -> String {
+        // `!` sorts before every state's digits.
+        if let Some(at) = self.pinned {
+            return format!("!|{at:020}");
+        }
         let place = place(self.state);
         let part = match self.state {
             TaskState::NeedsYou => match self.since {
@@ -228,8 +251,13 @@ pub struct Card {
     /// The root agent's pane.
     pub root: String,
     pub state: TaskState,
-    /// The group it stands in (`TaskState::group`).
+    /// The group it stands in: 고정 for a pinned root that asks nothing of
+    /// the operator, else its state's (`TaskState::group`).
     pub group: TaskGroup,
+    /// When the operator pinned it, the order of 고정 (`Standing`); only on a
+    /// card that stands there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at_unix_ms: Option<u64>,
     /// In `Resting` for an ask the operator read and has not answered: the
     /// list stands it first under 쉬는 중 with a hollow `!`, as every list
     /// leaves a read ask out of 내 차례 (operator decision 2026-11-23,
@@ -458,10 +486,18 @@ impl<'a> Forest<'a> {
         let stage = stage(&rows);
         let state = state(root, stage, &rows);
         let read = state == TaskState::Resting && read_ask(root.agent);
+        let pinned_at_unix_ms = root
+            .agent
+            .pinned_at_unix_ms
+            .filter(|_| state.group() != TaskGroup::NeedsYou);
         Card {
             root: root.agent.pane_id.clone(),
             state,
-            group: state.group(),
+            group: match pinned_at_unix_ms {
+                Some(_) => TaskGroup::Pinned,
+                None => state.group(),
+            },
+            pinned_at_unix_ms,
             read,
             since_unix_ms: since(state, read, root.agent),
             stage,
@@ -694,6 +730,46 @@ mod tests {
         assert_eq!(card_of(&resting).group(), TaskGroup::Resting);
     }
 
+    /// with-hide/hide#3587: a pinned root's card stands in 고정 with its own
+    /// state kept, and in 내 차례 while it asks.
+    #[test]
+    fn a_pinned_card_stands_in_the_pinned_group_unless_it_asks() {
+        let card = |row: &SidebarAgentSnapshot| {
+            let project = crate::workspace::inspect_temporary(
+                "/fixture/app",
+                "device",
+                &crate::workspace::PathIndex::default(),
+            );
+            let forest = super::Forest::new([Place {
+                device_id: "device",
+                device_label: None,
+                project: &project,
+                checkout_id: "c1",
+                agent: row,
+            }]);
+            forest
+                .publish()
+                .devices
+                .remove("device")
+                .unwrap()
+                .cards
+                .remove(0)
+        };
+        let mut row = working_row("working");
+        row.pinned_at_unix_ms = Some(7);
+        let pinned = card(&row);
+        assert_eq!(
+            (pinned.group, pinned.state, pinned.pinned_at_unix_ms),
+            (TaskGroup::Pinned, TaskState::Working, Some(7))
+        );
+        row.group = "needs_you".into();
+        let asks = card(&row);
+        assert_eq!(
+            (asks.group, asks.pinned_at_unix_ms),
+            (TaskGroup::NeedsYou, None)
+        );
+    }
+
     /// Every standing of a spread of states, times and recencies, sorted by
     /// its key, lies in the order `order` gives: a mixed list sorted by the
     /// keys alone stands its rows as each core's own list does.
@@ -729,6 +805,9 @@ mod tests {
                     all.push(Standing::new(state, since, Cow::Borrowed(recency)));
                 }
             }
+        }
+        for at in [5, 1_796_000_000_000] {
+            all.push(Standing::new(TaskState::Resting, None, Cow::Borrowed("")).pinned(Some(at)));
         }
         for left in &all {
             for right in &all {

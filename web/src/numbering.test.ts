@@ -7,7 +7,7 @@ import { numberedTarget } from "./keyboard";
 import { computerTiles, numberedComputers } from "./computers";
 import { agentListOrder, numberedPanes, numberedTabs, numberOf, sidebarAgentNumbers, sidebarNumbers, taskListOrder } from "./numbering";
 import type { AgentLayout } from "./agentLayout";
-import type { TaskCardScope, TaskGroup, TaskState } from "./agentScope";
+import type { TaskCardScope, StateGroup, TaskState } from "./agentScope";
 
 import type { AgentRow, Checkout, SnapshotRest, Workspace } from "./snapshot";
 
@@ -48,6 +48,16 @@ it("numbers grouped roots in physical tab order, skipping children and duplicate
   expect(keycaps("a", "c1")).toBeNull();
   expect(keycaps("b", "c1")).toBe(2);
   expect(keycaps("child", "c1")).toBeNull();
+});
+
+it("numbers a project's pinned sessions first, under its row, also while the project is folded (issue 3587)", () => {
+  const agents = [agent("a"), agent("b", { pinned_at_unix_ms: 1 })];
+  const checkout = checkoutWith(["t1"]);
+  checkout.tabs[0]!.panes = [{ id: "a" }, { id: "b" }] as Checkout["tabs"][number]["panes"];
+  const state = (expanded: boolean) => ({ rest: legacyRest({ navigator: { focused_device_id: "local", devices: [{ id: "local", kind: "local" }], workspaces: [{ id: "w1", device_id: "local", is_git: true, expanded, checkouts: [checkout] }] }, status: { remote: [] } } as unknown as SnapshotRest, agents), agents });
+  expect(agentListOrder(state(true))).toEqual(["b", "a"]);
+  expect(agentListOrder(state(false))).toEqual(["b"]);
+  expect(sidebarAgentNumbers(state(true), { raisedOpen: [] })("b", "pinned:w1")).toBe(1);
 });
 
 // with-hide/hide-private#664: the core's sidebar tree names a child that works on another device, so the
@@ -223,7 +233,7 @@ describe("⌥n over the 태스크 list (sidebar-task-lens)", () => {
   // The core's cards in its order; the list regroups them by state, puts a waiting task after the working ones and folds the resting one.
   const panes = ["works", "ask", "waits", "rest", "parent", "child"];
   const rows = [agent("works"), agent("ask", { group: "needs_you" }), agent("waits"), agent("rest"), agent("parent", { lineage_child_pane_ids: ["child"] }), agent("child", { delegated: true, lineage_parent_pane_id: "parent" })];
-  const card = (root: string, group: TaskGroup, members = [root], state: TaskState = group): TaskCardScope => ({ root, state, group, members, checkouts: ["c1"], recency: "" });
+  const card = (root: string, group: StateGroup, members = [root], state: TaskState = group): TaskCardScope => ({ root, state, group, members, checkouts: ["c1"], recency: "" });
   // In the core's order (`tasks::Standing`): by state, a wait after the work.
   const cards = [card("ask", "needs_you"), card("works", "working"), card("parent", "working", ["parent", "child"]), card("waits", "working", ["waits"], "waiting"), card("rest", "resting")];
   const checkout = { ...checkoutWith(["t1"]), tabs: [{ id: "t1", label: "t1", panes: panes.map((id) => ({ id })) }] };

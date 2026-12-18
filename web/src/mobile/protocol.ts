@@ -56,6 +56,8 @@ export type PhoneAgent = {
   wait_subagents?: number;
   /** The operator's ★ to revisit it, drawn where the desktop row draws it; absent without one, and from a Mac that predates it. */
   starred?: true;
+  /** When the operator pinned the session (issue 3587), which offers Unpin; absent while not pinned. Its `group` stays its state's. */
+  pinned_at_unix_ms?: number;
   /** The external tool whose work the row is, by name, leading its second line as on the desktop's sidebar row (PRD hide-external-control B46); absent on the operator's own rows, and from a Mac that predates it. */
   tool?: string;
   /** What a press on the row opens instead of its detail, as a Mac before PRD bot-thread-conductor laid it: a Hide Bot thread, whose bot's face the row wears. Read through `rowOpens`; a newer Mac sends none, its thread Conductor having no row. */
@@ -123,8 +125,18 @@ export type Descendants = { asking: number; working: number; done: number };
  * The groups of the list, the desktop 태스크 list's (`tasks::TaskGroup`): 내 차례, 읽을 것, 다시 볼 것, 작업 중 and 쉬는 중, whose id is
  * phone protocol 5's `seen`, kept so a bundle from before it reads a newer computer's list and a computer from before it, whose
  * quiet rows stood under that id, still draws its own. 정리할 것 and 보관됨 are the desktop's alone; a cleanup task rests in 쉬는 중.
+ * `pinned` is 고정, the sessions the operator pinned that ask nothing (issue 3587); a computer sends it only to a phone whose first
+ * frame says it lists it (`LISTS_PINNED`), and to any other those rows in the groups they stand in unpinned.
  */
-export type GroupId = "needs_you" | "done" | "revisit" | "working" | "seen";
+export type GroupId = "pinned" | "needs_you" | "done" | "revisit" | "working" | "seen";
+
+/** The field the first frame of every phone socket carries to say this bundle lists 고정; an older computer ignores it. */
+export const LISTS_PINNED = { pinned: true } as const;
+
+/** How many top rows work, by each row's own group, so one in 고정 counts as in the computer's own count of itself. */
+export function workingCount(groups: readonly AgentGroup[]): number {
+  return groups.reduce((sum, group) => sum + (group.group === "working" ? group.count : group.group === "pinned" ? group.rows.filter((row) => row.group === "working").length : 0), 0);
+}
 
 /** A conversation intent has no pane address, lineage or filesystem path. */
 export type PhoneSleepingSession = {
@@ -515,7 +527,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`QuickKey`). */ terminal_keys?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes `session_pin` (issue 3587); absent from every computer before it, which offers no pin. */ pin?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`QuickKey`). */ terminal_keys?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -594,6 +606,7 @@ export type ServerFrame =
   /** An upload frame taken (hided/src/mobile/uploads.rs): a chunk on disk (`seq`), every byte in (`done`), or refused with why (`failed`). */
   | { type: "attach_ack"; stage: string; seq?: number; begun?: boolean; done?: boolean; cancelled?: boolean; failed?: string }
   | { type: "human_turn_result"; request_id?: string; ok: boolean; reason: string | null }
+  | { type: "session_pin_result"; request_id?: string; ok: boolean; reason: string | null }
   /** Accepted for dispatch; progress and refusal remain on the core-owned row. A pane's wake answers with `sleepTarget` of its key as `sleep_id`. */
   | { type: "sleep_result"; request_id?: string; sleep_id: string; ok: boolean; reason: string | null }
   | ({ type: "start_catalog" } & StartCatalog)
@@ -636,6 +649,8 @@ export type PhoneMessage =
   | { type: "wake_sleeping_session" | "check_sleeping_session"; request_id: string; sleep_id: string }
   | { type: "wake_agent"; request_id: string; device_id: string; pane_id: string; fresh?: boolean }
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
+  /** Pin or Unpin a root session, only to a computer whose hello says `pin`; answered by a `session_pin_result` (issue 3587). */
+  | { type: "session_pin"; request_id: string; device_id: string; pane_id: string; pinned: boolean }
   /** A reply's `stages` are the files uploaded for it (`uploads.ts`), typed as their paths before its words. */
   /** `interrupt`: ■, the keys the agent's definition stops its turn with, typed while it works (PRD desk-queue B33). */
   /** `leftover`: `그대로 보내기`, the words the strip shows, submitted with one Enter where the terminal's input still holds them. */
@@ -1008,7 +1023,7 @@ export function ownMark(group: GroupId): "turn" | "done" {
 }
 
 /** The groups in the order every list draws them, the core's (`tasks::TaskGroup`). */
-export const GROUP_ORDER: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
+export const GROUP_ORDER: readonly GroupId[] = ["pinned", "needs_you", "done", "revisit", "working", "seen"];
 
 /** The groups to draw: the core's, in its order, with a group only own lines fill put in its place among them (`lines`). */
 export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): GroupId[] {
@@ -1023,6 +1038,7 @@ export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): 
 
 /** Each group's name, the desktop 태스크 list's own words; `seen` is 쉬는 중, an older computer's quiet rows included. */
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
+  pinned: "taskLens.group.pinned",
   needs_you: "taskLens.group.needs_you",
   done: "taskLens.group.done",
   revisit: "taskLens.group.revisit",

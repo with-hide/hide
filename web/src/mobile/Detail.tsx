@@ -11,7 +11,7 @@ import { OfflineText } from "./OfflineText";
 
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
-import { CircleAlertIcon, MoonIcon } from "lucide-react";
+import { CircleAlertIcon, MoonIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
 import { useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -24,7 +24,7 @@ import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendLeftover, sendReply, setSessionPinned, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { QuickKeys } from "./QuickKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
@@ -153,7 +153,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
           lead={agent ? <AgentLead agent={agent} /> : null}
           title={agent?.title ?? detail?.offList ?? ""}
           line={agent ? <PlaceParts agent={agent} alone /> : null}
-          titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
+          titleEnd={detail ? <>{agent ? <PinToggle agent={agent} /> : null}<DetailLinks agentKey={detail.key} /></> : null}
         >
           {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
           {(hasConversation || hasLooks) && detail ? (
@@ -226,6 +226,32 @@ export function Detail({ onBack }: { onBack: () => void }) {
  * `#number`; the chip's name says the mission's title and a worker's step. A chip opens that page on its tab and closes the detail,
  * and the page's back opens this detail again (`goBack`). Nothing at all, not even its room, when the agent belongs to nothing.
  */
+/**
+ * 고정 or 고정 해제 on a root session (issue 3587), only for a
+ * computer that takes it: a pinned session stands first in the list, in pin
+ * order, as it does under its project on the desktop.
+ */
+function PinToggle({ agent }: { agent: PhoneAgent }) {
+  const { t } = useInterfaceTranslation();
+  const pins = usePhone((s) => s.pins);
+  if (!pins || agent.root_pane_id !== agent.pane_id) return null;
+  const pinned = agent.pinned_at_unix_ms != null;
+  const Icon = pinned ? PinOffIcon : PinIcon;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="-my-sm shrink-0"
+      aria-label={t(pinned ? "workspace.menu.unpin" : "workspace.menu.pin")}
+      aria-pressed={pinned}
+      data-phone-pin={pinned ? "pinned" : "unpinned"}
+      onClick={() => setSessionPinned(agent, !pinned)}
+    >
+      <Icon aria-hidden="true" className="size-(--size-icon-sm)" />
+    </Button>
+  );
+}
+
 function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   const { t } = useInterfaceTranslation();
   const missions = usePhone((s) => s.missions);

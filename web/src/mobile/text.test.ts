@@ -8,9 +8,9 @@ const english = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const japanese = initializeInterfaceI18n("ja").getFixedT(null, "translation");
 
 describe("the phone's key tables", () => {
-  it("names the five groups with the desktop 태스크 list's words, 쉬는 중 last", () => {
-    expect(Object.values(GROUP_TITLE).map(korean)).toEqual(["내 차례", "읽을 것", "다시 볼 것", "작업 중", "쉬는 중"]);
-    expect(Object.values(GROUP_TITLE).map(english)).toEqual(["Needs You", "Unread", "Revisit", "Working", "Resting"]);
+  it("names the six groups with the desktop 태스크 list's words, 고정 first and 쉬는 중 last", () => {
+    expect(Object.values(GROUP_TITLE).map(korean)).toEqual(["고정", "내 차례", "읽을 것", "다시 볼 것", "작업 중", "쉬는 중"]);
+    expect(Object.values(GROUP_TITLE).map(english)).toEqual(["Pinned", "Needs You", "Unread", "Revisit", "Working", "Resting"]);
     expect(Object.values(GROUP_TITLE).every((key) => key.startsWith("taskLens.group."))).toBe(true);
   });
 

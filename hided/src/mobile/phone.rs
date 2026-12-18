@@ -381,8 +381,9 @@ pub fn is_phone(first: &Value) -> bool {
 
 /// The list frame and how many agents it left out to fit one relay message
 /// (`Projection::wire`), which the phone shows as a line under the list.
-fn agents_frame(projection: &Projection) -> (Value, usize) {
-    let wire = projection.wire();
+/// `pinned`: the phone lists 고정 (`Says::pinned`).
+fn agents_frame(projection: &Projection, pinned: bool) -> (Value, usize) {
+    let wire = projection.wire(pinned);
     let frame = json!({
         "type": "agents",
         "groups": wire.groups,
@@ -1346,20 +1347,34 @@ pub(super) async fn serve_socket(
         refuse(&mut socket, reason).await;
         return;
     }
-    // A bundle that confirms every message it reads says so in its first
-    // frame (an addition: an older computer ignores the field and never asks
-    // for one), and this connection then paces every message by it.
-    let pace = Arc::new(Pace::new(first.get("acks") == Some(&Value::Bool(true))));
+    let says = |field: &str| first.get(field) == Some(&Value::Bool(true));
+    let says = Says {
+        acks: says("acks"),
+        pinned: says("pinned"),
+    };
     run(
         &mut socket,
         &mobile,
         connection,
         &phone.id,
         close,
-        pace,
+        says,
         paired,
     )
     .await;
+}
+
+/// What a phone's first frame says its bundle takes, each an addition an older
+/// computer ignores.
+#[derive(Clone, Copy)]
+struct Says {
+    /// It confirms every message it reads, and this connection then paces
+    /// every message by it.
+    acks: bool,
+    /// It lists 고정, the core's group of pinned sessions
+    /// (with-hide/hide#3587); one that does not gets those rows in the groups
+    /// they stand in unpinned.
+    pinned: bool,
 }
 
 async fn run(
@@ -1368,9 +1383,10 @@ async fn run(
     connection: u64,
     phone_id: &str,
     close: Arc<tokio::sync::Notify>,
-    pace: Arc<Pace>,
+    says: Says,
     paired: Option<Value>,
 ) {
+    let pace = Arc::new(Pace::new(says.acks));
     let mut projection = mobile.subscribe_projection();
     let mut missions = mobile.subscribe_missions();
     let mut prs = mobile.subscribe_prs();
@@ -1411,6 +1427,10 @@ async fn run(
     // offers to attach files to a reply (`uploads.rs`) only on a computer
     // that says it takes them; an older bundle ignores the field.
     hello["attachments"] = json!(true);
+    // An addition (with-hide/hide#3587): a bundle offers Pin and Unpin on a
+    // session only on a computer that says it takes `session_pin`; an older
+    // bundle ignores the field.
+    hello["pin"] = json!(true);
     // An addition (docs/adr/0059-mobile-companion/frames-and-push.md): a
     // bundle offers a Hide Bot box's `+` (`bot_thread` sends with `stages`)
     // and reads a sent picture back by the name Hide gave it (`still_open`
@@ -1473,7 +1493,7 @@ async fn run(
         hello["acks"] = json!(true);
     }
     let mut agents_omitted = 0;
-    let (agents, omitted) = agents_frame(&projection.borrow_and_update());
+    let (agents, omitted) = agents_frame(&projection.borrow_and_update(), says.pinned);
     note_agents_omitted(phone_id, &mut agents_omitted, omitted);
     // A phone that reads `notice_state` gets this computer's set before any
     // list (mission-126): a list that comes with no set before it is then a
@@ -1528,7 +1548,8 @@ async fn run(
             }
             changed = projection.changed(), if idle => {
                 if changed.is_err() { return; }
-                let (frame, omitted) = agents_frame(&projection.borrow_and_update());
+                let (frame, omitted) =
+                    agents_frame(&projection.borrow_and_update(), says.pinned);
                 note_agents_omitted(phone_id, &mut agents_omitted, omitted);
                 outbox.queue(&frame, phone_id);
             }
@@ -1758,6 +1779,7 @@ async fn handle(
         }
         "wake_agent" => Some(wake_agent(mobile, phone_id, message, projection).await),
         "human_turn_done" => Some(human_turn_done(mobile, phone_id, message, projection).await),
+        "session_pin" => Some(session_pin(mobile, phone_id, message, projection).await),
         "answer_mission" => Some(answer_mission(mobile, phone_id, message).await),
         "ask_mission_material" => Some(ask_mission_material(mobile, phone_id, message).await),
         "settle_mission_net" => Some(settle_mission_net(mobile, phone_id, message).await),
@@ -2017,6 +2039,7 @@ fn operator_action(kind: &str) -> bool {
         "input"
             | "wake_agent"
             | "human_turn_done"
+            | "session_pin"
             | "answer_mission"
             | "ask_mission_material"
             | "settle_mission_net"
@@ -2954,6 +2977,65 @@ async fn human_turn_done(
     }
 }
 
+/// The phone's Pin or Unpin on a session (with-hide/hide#3587): admitted
+/// only for a root row the phone lists, then the same core event the
+/// desktop's row sends.
+async fn session_pin(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    projection: &Projection,
+) -> Value {
+    let answer = |ok: bool, reason: Option<&str>| {
+        json!({
+            "type": "session_pin_result", "request_id": message.get("request_id"),
+            "ok": ok, "reason": reason,
+        })
+    };
+    let Some(bytes) = session_pin_action(message, projection) else {
+        refusal_logged("scope.refused", Some(phone_id), "session_pin");
+        return answer(false, Some("unavailable"));
+    };
+    if mobile.still_admitted(phone_id).is_err() {
+        return answer(false, Some("unavailable"));
+    }
+    match dispatch_action(
+        mobile,
+        phone_id,
+        request_id_of(message).expect("validated above"),
+        bytes,
+    )
+    .await
+    {
+        Ok(()) => answer(true, None),
+        Err(reason) => answer(false, Some(reason)),
+    }
+}
+
+/// The `session_pin_set` event for a root row the phone lists, or none for
+/// anything else.
+fn session_pin_action(message: &Value, projection: &Projection) -> Option<Vec<u8>> {
+    if !message.as_object()?.keys().all(|name| {
+        matches!(
+            name.as_str(),
+            "type" | "request_id" | "device_id" | "pane_id" | "pinned"
+        )
+    }) {
+        return None;
+    }
+    request_id_of(message)?;
+    let pinned = message.get("pinned")?.as_bool()?;
+    let listed = projection.find(&key_of(message)?)?;
+    if listed.root_pane_id != listed.pane_id {
+        return None;
+    }
+    let event = json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "session_pin_set",
+        "payload": {"pane_id": listed.pane_id, "pinned": pinned},
+    });
+    Some(event.to_string().into_bytes())
+}
+
 /// The `human_turn_done` event for the declaration the listed row leads with,
 /// or none for anything the phone does not list.
 fn human_turn_action(message: &Value, projection: &Projection) -> Option<Vec<u8>> {
@@ -3688,6 +3770,49 @@ mod tests {
         assert!(sleep_action(&message, &projection(&row), "local").is_some());
         row["checking"] = json!(true);
         assert!(sleep_action(&message, &projection(&row), "local").is_none());
+    }
+
+    /// with-hide/hide#3587: the phone pins only a root row it lists, with
+    /// nothing but the row and the pin, as the core's own event.
+    #[test]
+    fn a_phone_pins_only_a_root_row_it_lists() {
+        let projection = super::super::projection::project(
+            &json!({"navigator": {"agents": [
+                {"pane_id": "w1:p1", "group": "seen", "mark": "quiet", "identity_label": "Lead",
+                 "agent_kind": "claude", "status_code": "idle", "demand": "none",
+                 "child_pane_ids": ["w1:p2"]},
+                {"pane_id": "w1:p2", "group": "working", "mark": "going", "identity_label": "Worker",
+                 "agent_kind": "claude", "status_code": "working", "demand": "none",
+                 "lineage_parent_pane_id": "w1:p1"},
+            ]}}),
+            "test-node",
+        );
+        let mut message = json!({
+            "type": "session_pin", "request_id": "pin-1", "device_id": "test-node",
+            "pane_id": "w1:p1", "pinned": true,
+        });
+        let event: Value =
+            serde_json::from_slice(&session_pin_action(&message, &projection).unwrap()).unwrap();
+        assert_eq!(event["kind"], "session_pin_set");
+        assert_eq!(
+            event["payload"],
+            json!({"pane_id": "w1:p1", "pinned": true})
+        );
+        message["pinned"] = json!(false);
+        assert!(session_pin_action(&message, &projection).is_some());
+        for (field, value) in [
+            ("pane_id", json!("w1:p2")),
+            ("pane_id", json!("w1:p9")),
+            ("pinned", json!("yes")),
+            ("extra", json!(1)),
+        ] {
+            let mut refused = message.clone();
+            refused[field] = value;
+            assert!(
+                session_pin_action(&refused, &projection).is_none(),
+                "{field}"
+            );
+        }
     }
 
     fn sleeping_projection(state: Option<&str>) -> Projection {
@@ -4903,25 +5028,25 @@ mod tests {
     fn the_agents_frame_carries_the_interface_language_and_color_theme() {
         let mut projection = Projection::default();
         assert_eq!(
-            agents_frame(&projection),
+            agents_frame(&projection, true),
             (
                 json!({"type": "agents", "groups": [], "omitted": 0, "devices": [], "interface_language": null, "color_theme": null, "agent_copies": []}),
                 0
             )
         );
         projection.interface_language = Some("ko".to_owned());
-        let (frame, _) = agents_frame(&projection);
+        let (frame, _) = agents_frame(&projection, true);
         assert_eq!(frame["interface_language"], "ko");
         assert_eq!(frame["type"], "agents");
         projection.color_theme = Some("neutral".to_owned());
-        assert_eq!(agents_frame(&projection).0["color_theme"], "neutral");
+        assert_eq!(agents_frame(&projection, true).0["color_theme"], "neutral");
         projection.agent_copies = vec![hide_core::CopiedDefinitionSnapshot {
             id: "gjc".to_owned(),
             name: "GJC".to_owned(),
             based_on: "codex".to_owned(),
         }];
         assert_eq!(
-            agents_frame(&projection).0["agent_copies"],
+            agents_frame(&projection, true).0["agent_copies"],
             json!([{"id": "gjc", "name": "GJC", "based_on": "codex"}])
         );
     }
@@ -4950,7 +5075,7 @@ mod tests {
             ]}}}]}}),
             "test-node",
         );
-        let (frame, _) = agents_frame(&projection);
+        let (frame, _) = agents_frame(&projection, true);
         let row = &frame["groups"][0]["rows"][0];
         assert_eq!(
             (row["kind"].as_str(), row["pane_id"].as_str()),

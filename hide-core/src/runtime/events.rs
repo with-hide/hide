@@ -453,6 +453,14 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
+/// Pin or Unpin on a session's row (with-hide/hide#3587).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SessionPinSetPayload {
+    pub(super) pane_id: String,
+    pub(super) pinned: bool,
+}
+
 /// A phone's write that typed nothing; `held` when it read the terminal's
 /// input: the words it held, which the reply would have joined, or empty
 /// when it held none (`runtime/leftover.rs`).
@@ -1955,6 +1963,7 @@ pub(super) enum Event {
     ResolveSession(PaneTargetPayload),
     RevisitStar(PaneTargetPayload),
     RevisitDone(PaneTargetPayload),
+    SessionPinSet(SessionPinSetPayload),
     HumanTurnDone(HumanTurnDonePayload),
     StrayDismiss(super::strays::StrayPayload),
     StrayRestore(super::strays::StrayPayload),
@@ -2294,6 +2303,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "resolve_session" => decode!(PaneTargetPayload, ResolveSession),
         "revisit_star" => decode!(PaneTargetPayload, RevisitStar),
         "revisit_done" => decode!(PaneTargetPayload, RevisitDone),
+        "session_pin_set" => decode!(SessionPinSetPayload, SessionPinSet),
         "human_turn_done" => decode!(HumanTurnDonePayload, HumanTurnDone),
         "stray_dismiss" => decode!(super::strays::StrayPayload, StrayDismiss),
         "stray_restore" => decode!(super::strays::StrayPayload, StrayRestore),
@@ -2839,6 +2849,9 @@ impl Runtime {
             ),
             Event::RevisitStar(payload) => self.star_session(&payload.pane_id),
             Event::RevisitDone(payload) => self.finish_revisit(&payload.pane_id),
+            Event::SessionPinSet(payload) => {
+                self.set_session_pinned(&payload.pane_id, payload.pinned)
+            }
             Event::HumanTurnDone(payload) => self.human_turn_done(&payload.declaration),
             Event::StrayDismiss(payload) => self.dismiss_stray(payload),
             Event::StrayRestore(payload) => self.restore_stray(payload),
@@ -5120,6 +5133,7 @@ impl Runtime {
                     explorer_shown: current.explorer_shown,
                     resolved_sessions: current.resolved_sessions,
                     revisit_sessions: current.revisit_sessions,
+                    pinned_sessions: current.pinned_sessions,
                     stray_dismissals: current.stray_dismissals,
                     session_resolution_inputs: current.session_resolution_inputs,
                     session_collapsed_checkout_ids: current.session_collapsed_checkout_ids,
