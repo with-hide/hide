@@ -97,8 +97,7 @@ test("⌘K on Desk lists the sessions, and Escape hands the screen back to Desk 
 });
 
 test("⌘P with a session beside Desk searches its checkout and opens the file on Desk's desk beside the session; ⌘↵ opens it to the side (B37)", async ({ page }) => {
-  // Wide enough that 파일's desk, beside its explorer's first width (240), has room for a second area.
-  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   const engine = await startFixture();
   const daemon = await startHided(engine, "desk-palette-session");
   try {

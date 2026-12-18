@@ -7,6 +7,10 @@ import type { DeskLane } from "../../snapshot";
 import { tokenPx } from "../../tokenPx";
 import { ColumnEdge } from "../column-edge";
 
+/** What the desk beside the column keeps for ⌘↵ to open beside: two View areas and the divider between (`roomToSplit`). */
+const SECOND_AREA = () => 2 * tokenPx("--size-workspace-area-min") + tokenPx("--size-resize-handle");
+const TREE_FIRST = "max(var(--size-list-min), min(var(--size-tree-ideal), calc(100% - 2 * var(--size-workspace-area-min) - var(--size-resize-handle))))";
+
 /**
  * The column at a thread's left edge (operator decision 2026-12-10, thread80 mockup ②, ③): the thread's list, or the
  * project's file tree while `파일` holds the column, at the width the core keeps (`listColumn.ts`), its right edge
@@ -23,9 +27,10 @@ export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, ch
   /** What the column holds: the thread's list, which folds to `rail`, or the file tree. */
   tool: "list" | "explorer";
   /**
-   * Its first width, while the core keeps none and on a double-click: the floor, or a file tree's ideal width
-   * (`--size-tree-ideal`) for the bot room's 파일 tab, whose one tree keeps a file a level or two in whole (operator,
-   * 2026-12-18, mission-168).
+   * Its first width, while the core keeps none and on a double-click: the floor, or for the bot room's 파일 tab a file
+   * tree's ideal width (`--size-tree-ideal`), whose one tree keeps a file a level or two in whole (operator, 2026-12-18,
+   * mission-168), given way down to the floor where the desk beside it would keep no room for a second View area
+   * (⌘↵ opens beside, `roomToSplit`).
    */
   first?: "floor" | "tree";
   lane: DeskLane;
@@ -43,8 +48,13 @@ export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, ch
     rail: tokenPx("--size-list-rail"),
   });
   // The list starts at its floor, the narrowest it stands, so what it lists beside takes the most width (operator, 2026-12-11).
-  const start = first === "tree" ? "--size-tree-ideal" : "--size-list-min";
-  const stored = () => storedListColumn(lane, tokenPx(start), bounds());
+  const firstWidth = () => {
+    const floor = tokenPx("--size-list-min");
+    if (first !== "tree") return floor;
+    const whole = box.current?.parentElement?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY;
+    return Math.max(floor, Math.min(tokenPx("--size-tree-ideal"), whole - SECOND_AREA()));
+  };
+  const stored = () => storedListColumn(lane, firstWidth(), bounds());
   // Where the box stands while a drag moves it, and after the release until the core carries what it landed, so the
   // column never draws the old width in between.
   const [live, setLive] = useState<ListColumn | null>(null);
@@ -63,7 +73,7 @@ export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, ch
     <div
       ref={box}
       className={cn("relative flex shrink-0", !folded && "min-w-(--size-list-min) max-w-[min(var(--size-sidebar-max),50%)]")}
-      style={{ width: folded ? "var(--size-list-rail)" : live !== null ? live.width : (lane.list_width ?? `var(${start})`) }}
+      style={{ width: folded ? "var(--size-list-rail)" : live !== null ? live.width : (lane.list_width ?? (first === "tree" ? TREE_FIRST : "var(--size-list-min)")) }}
       data-desk-tool-column={tool}
       data-desk-list-column={folded ? "rail" : "list"}
     >
@@ -97,7 +107,7 @@ export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, ch
         }}
         onReset={() => {
           const now = stored();
-          land(tool === "list" ? resetListColumn(now, tokenPx("--size-list-min")) : { width: tokenPx(start), folded: now.folded });
+          land(tool === "list" ? resetListColumn(now, tokenPx("--size-list-min")) : { width: firstWidth(), folded: now.folded });
         }}
       />
     </div>
