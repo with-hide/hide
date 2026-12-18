@@ -1433,6 +1433,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     bridge.revealPath(path);
   };
 
+  /** Hands a file of this computer to its default application through the desktop host (a bot room's file head, frame 3). */
+  const openInApp = (path: string) => {
+    const bridge = hostBridge();
+    if (!bridge) return diagnostic("open in another app: this host cannot open a path");
+    bridge.openPath(path);
+  };
+
   /** Opens a folder of this computer as a VS Code window through the desktop host; its outcome is the host's to log (B16). */
   const openInEditor = (path: string) => {
     const bridge = hostBridge();
@@ -3277,7 +3284,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskFilesProject(project: string, start: string | null) {
       const room = ui().deskRoom;
-      if (ui().screen?.kind !== "desk" || !filesShown(room)) return diagnostic("desk files: 파일 is not in front");
+      if (ui().screen?.kind !== "desk" || !filesShown(room)) return diagnostic("desk files: the files tab is not in front");
       if (filesProject(room, start) !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
       ui().setDeskRoom((now) => toggleFilesProject(now, project, start));
     },
@@ -3871,6 +3878,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * tab has no such item.
      */
     revealExternal,
+    openInApp,
     openInEditor,
 
     /** A new worktree; `taskKey` links it to that issue, and `prompt` is its agent's first prompt. */

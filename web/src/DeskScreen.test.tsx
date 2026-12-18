@@ -3611,6 +3611,79 @@ describe("Hide Bot's room", () => {
     expect([room().left?.session, room().left?.tree]).toEqual([null, { project: "w-repo" }]);
   });
 
+  // mission-168, frame 22 (P1) and design.md 파일 tab: one tree of every project of the bot, its start folder first and
+  // unfolded, the others folded with their threads, then what its threads opened with their `#n`; with no project, the
+  // start folder's pick and what its threads opened alone.
+  it("lists every project of the bot in 파일's one tree, the start folder unfolded, and what its threads opened with their #n", async () => {
+    const bot = { id: "hide", name: "Hide", default: true, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null }, project: { id: "w-repo", name: "repo", gone: false }, words: "", memory: true, threads: 0, running: 0 };
+    const app = { id: "w-app", label: "hide-app", path: "/work/hide-app", device_id: "local", agent_scope: emptyScope(), checkouts: [{ id: "c-app", workspace_id: "w-app", path: "/work/hide-app", label: "main", is_primary: true, tabs: [], active_tab_id: null, strip: [] }] };
+    const listed = { ...rest, navigator: { ...rest.navigator!, workspaces: [...(rest.navigator!.workspaces ?? []), app].map((one) => ({ ...one, checkouts: one.checkouts.map((checkout) => ({ ...checkout, exists: true })) })) } } as SnapshotRest;
+    const made = (id: string, path: string, thread: number) => ({ id, kind: "doc" as const, label: path.split("/").at(-1)!, thumb: null, seen: true, pr_state: null, device_id: "local", checkout: "/work/repo-home", path, url: null, pane_id: null, thread, bot: "hide", opened_at_unix_ms: 0 });
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render({ ...desk(), bots: [bot] } as DeskSection, undefined, thread());
+    await act(async () => useShellStore.setState({
+      rest: listed,
+      deskThreads: { ...threadsOf(thread(), 1), bots: [{ ...threadsOf(thread(), 1).bots![0]!, parts: [{ project: { id: "w-repo", label: "repo" }, start: true, threads: 38, recent: [] }, { project: { id: "w-app", label: "hide-app" }, start: false, threads: 3, recent: [] }] }] },
+      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [made("v1", "/work/repo-home/기획/구성안.md", 31), made("v2", "/work/repo-home/썸네일.html", 27), made("v3", "/work/repo-home/대화.md", TALK)] } },
+    }));
+    await pressTab("files");
+    const column = () => document.body.querySelector("aside [data-room-panel='files'] [data-desk-files-explorer]")!;
+    const rows = () => [...column().querySelectorAll("[data-desk-files-project]")].map((row) => [row.getAttribute("data-desk-files-project"), row.textContent, row.getAttribute("data-desk-files-open")]);
+    expect(column().querySelector("[data-desk-list-head='projects']")?.textContent).toBe("Projects 2");
+    expect(rows()).toEqual([["w-repo", "repoStart folder", "true"], ["w-app", "hide-app3 threads", null]]);
+    expect(column().querySelector("[data-desk-files-open] + [data-explorer-inline]")?.getAttribute("data-explorer")).toBe("/work/repo-home");
+    expect(column().querySelector("[data-desk-files-add]")).not.toBeNull();
+    // What the bot's threads opened, each with its thread, the conversation's own left out.
+    expect([...column().querySelectorAll("[data-desk-files-made-row]")].map((row) => row.textContent)).toEqual(["구성안.md#31", "썸네일.html#27"]);
+    // Another project's row unfolds it, the start folder folding.
+    await press("[data-desk-files-project='w-app']");
+    expect(rows().map((row) => row[2])).toEqual([null, "true"]);
+    expect(column().querySelector("[data-explorer-inline]")?.getAttribute("data-explorer")).toBe("/work/hide-app");
+    // A made row opens in 파일 itself, its tab in front.
+    await press("[data-desk-files-made-row='v1']");
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ thread: TALK, id: "v1" });
+    expect(useUiStore.getState().deskRoom.tab).toBe("files");
+
+    // With no project the start folder's pick stands where the tree would, and what its threads opened under it: here
+    // pages outside every project, with hide-app folded again.
+    await press("[data-desk-files-project='w-app']");
+    const outside = (id: string, path: string, thread: number) => ({ ...made(id, path, thread), checkout: null });
+    await act(async () => useShellStore.setState({
+      desk: { ...desk(), bots: [{ ...bot, project: null }] } as DeskSection,
+      deskThreads: threadsOf(thread(), 1),
+      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [outside("v4", "/tmp/a.html", 31), outside("v5", "/tmp/b.html", 27)] } },
+    }));
+    expect(rows()).toEqual([]);
+    expect(column().querySelector("[data-desk-glance-start-folder='pick']")).not.toBeNull();
+    expect(column().querySelector("[data-desk-files-add]")).toBeNull();
+    expect(column().querySelectorAll("[data-desk-files-made-row]")).toHaveLength(2);
+  });
+
+  // design.md, Where a press opens (frame 13): a picture pressed in the conversation opens large where it is, nothing
+  // moving; what a thread opened stands at its left under a line naming the thread (frame 15, Settled 1).
+  it("opens a picture the conversation names where it is, and names the thread at the head of what a thread opened", async () => {
+    const row = { pane_id: "w1:p2", device_id: "local", identity_label: "fixer", agent_kind: "claude", mark: "going", state: { working: false, asking: false } } as never;
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread());
+    const empty = { root: { area: { id: "a1", active: null, displays: [] } }, active_area: "a1", display_count: 0, limits: { areas: 6, depth: 3, displays: 32 } };
+    await act(async () => useShellStore.setState({ agents: [row], rest: { ...rest, desk_view: { device_id: "local", path: "hide:desk/thread/1", thread: 1, layout: empty, opened: 0, in_front_since: 0 } } as unknown as SnapshotRest }));
+    const room = () => useUiStore.getState().deskRoom;
+    // Pressed in the conversation while thread 1 stands in 스레드: the picture alone opens, the thread staying.
+    const before = room();
+    expect(before).toMatchObject({ tab: "threads", thread: 1 });
+    await act(async () => actions.deskConversationFile({ kind: "project", path: "/work/repo-home/shot.png", device: "local", root: "/work/repo-home" }, false));
+    expect(room()).toEqual({ ...before, picture: { device: "local", root: "/work/repo-home", path: "/work/repo-home/shot.png", name: "shot.png" } });
+    expect(document.body.querySelector("[data-image-preview]")).not.toBeNull();
+    await act(async () => actions.deskClosePicture());
+    expect(room()).toEqual(before);
+
+    // A session a thread opens stands at its left under `Opened in #1 …`, the thread staying in 스레드.
+    await act(async () => actions.openDeskSession("w1:p2"));
+    expect(room()).toMatchObject({ tab: "threads", thread: 1, left: { session: { pane: "w1:p2" } } });
+    expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-thread-left-head='1']")?.textContent).toBe("Opened in #1 first post");
+    expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-left-session='w1:p2']")).not.toBeNull();
+  });
+
   // Operator, thread #94, 2026-12-11: closing a thread's last tab left its list and an empty desk standing. A left opened
   // for a tab folds with its last tab, one the operator opened stays on its list, and only this thread's own desk
   // losing its last tab counts: another desk in front reads as no desk, never as this one emptied.

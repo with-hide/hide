@@ -28,6 +28,7 @@ import { madeFiles, madeMarks, wireKey } from "./filesTab";
 import { FilesExplorer } from "./components/desk/files-explorer";
 import { botNowParts, nowSections } from "./deskNow";
 import { threadRow } from "./deskThreads";
+import { ThreadMark } from "./components/desk/thread-mark";
 import { callDeskThreads } from "./deskThreadCall";
 import { standingSessions, StartHead, ThreadFilesButton, ThreadFolderPick, ThreadHead, ThreadPanelToggle, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ListHead } from "./components/desk/list-head";
@@ -488,7 +489,7 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
       ) : (
         <RoomPanel tab={place.tab} threads={threads} wide={place.wide} narrow={narrow} onTab={(next) => actions.deskSelectTab(next)} onWide={() => actions.deskToggleWide()} onFold={() => actions.deskPanelFold(true)}>{tab}</RoomPanel>
       )}
-      panel={floating ? desk : null}
+      panel={floating && place.thread !== null ? <ThreadLeft thread={place.thread}>{desk}</ThreadLeft> : null}
       strip={side === "thread" ? <ThreadStrip onBack={() => actions.deskHideDesk()} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
@@ -549,6 +550,26 @@ function useViewOrigin(): (output: DeskOutput) => ViewOrigin | null {
       return { who, at: file.opened_at_unix_ms ?? null };
     };
   }, [files, jobs, agents, remote, desk]);
+}
+
+/**
+ * What a thread opened, at the left over the conversation beside the thread (design.md, Where a press opens, rule 2;
+ * Settled 1; frame 15): the thread's own desk as it stands, under one line naming the thread it was opened in
+ * (`#30 첫 장면 정하기에서 연 것`), so the left never reads as the conversation's.
+ */
+function ThreadLeft({ thread, children }: { thread: number; children: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const row = useShellStore((s) => threadRow(thread, s.deskThreads));
+  const name = row ? `#${thread} ${row.title}` : `#${thread}`;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-left={thread}>
+      <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md text-caption text-muted-foreground" data-desk-thread-left-head={thread}>
+        {row ? <ThreadMark row={row} /> : null}
+        <span className="min-w-0 truncate">{t("desk.room.openedIn", { thread: name })}</span>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 /** A thread shrunk to its strip in a narrow room while the left takes the rest (frame 2, 좁은 창): `‹` folds the left and the thread stands again. */

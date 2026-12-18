@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deskThread } from "./deskFront";
-import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox, filesProject, pressPlace, showPicture, takeRight, toggleFilesProject } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -702,5 +702,60 @@ describe("the panel's tabs", () => {
     expect(keptRoom(DESK_ROOM_CLOSED, { tab: "automations" })).toMatchObject({ tab: "automations", thread: null });
     expect(keptRoom(DESK_ROOM_CLOSED, { thread: 4 })).toMatchObject({ tab: "threads", thread: 4 });
     expect(toTab(DESK_ROOM_CLOSED, "overview")).toBe(DESK_ROOM_CLOSED);
+  });
+});
+
+// mission-168, design.md Where a press opens (frame 13): one rule, `tabFor`, says where a press lands by what it opens and
+// where it was pressed; ✕ on what 파일 took gives the panel back; the 파일 tab's explorer unfolds one project at a time.
+describe("where a press opens", () => {
+  const picture = { device: "local", root: "/repo", path: "/repo/shot.png", name: "shot.png" };
+
+  it("opens a picture where it was pressed, anything else in 파일 from the room and at the thread's left from a thread", () => {
+    expect([tabFor("picture", "room"), tabFor("picture", "thread")]).toEqual(["picture", "picture"]);
+    expect([tabFor("desk", "room"), tabFor("desk", "thread")]).toEqual(["files", "left"]);
+    expect([tabFor("thread", "thread"), tabFor("overview", "thread")]).toEqual(["threads", "overview"]);
+    const thread = openThread(DESK_ROOM_CLOSED, 4);
+    expect([pressPlace(DESK_ROOM_CLOSED), pressPlace(thread), pressPlace(openStart(DESK_ROOM_CLOSED, { conversation: 1, item: 2 }))]).toEqual(["room", "thread", "thread"]);
+    // Rule 1: the picture alone changes, in the room or over a thread.
+    for (const room of [DESK_ROOM_CLOSED, thread]) expect(showPicture(room, picture)).toEqual({ ...room, picture });
+    expect(showPicture(showPicture(thread, picture), null)).toEqual(thread);
+    // Rule 2: from a thread the left takes it and the thread stays; pressed in the conversation over a thread, 파일 does.
+    expect(takeRight(thread)).toBe(thread);
+    expect(takeRight(thread, "room")).toMatchObject({ tab: "files", thread: null, shelf: { thread: 4 }, back: "threads", shown: true });
+    // Rule 3: a row of the 파일 tab's own list opens inside it, keeping the tab it came over.
+    const files = takeRight(DESK_ROOM_CLOSED);
+    expect(takeRight(files)).toBe(files);
+    // Leaving the room or another bot's room closes the picture.
+    expect(leaveRoom(showPicture(thread, picture)).picture).toBeNull();
+    expect(openBot(showPicture(thread, picture), "b2").picture).toBeNull();
+  });
+
+  it("gives the panel back to the tab an open came over when 파일's last tab or its session closes, and not when the operator chose 파일", () => {
+    const opened = takeRight(DESK_ROOM_CLOSED);
+    expect(opened).toMatchObject({ tab: "files", back: "overview" });
+    expect(closeLastTab(opened)).toMatchObject({ tab: "overview", back: null });
+    const session = openSession(selectTab(DESK_ROOM_CLOSED, "automations"), "p1");
+    expect(session).toMatchObject({ tab: "files", back: "automations" });
+    expect(closeLastTab(session), "a session still stands").toBe(session);
+    expect(hideDesk(session)).toMatchObject({ tab: "automations", back: null });
+    // Chosen by its tab, 파일 stays on its explorer when its last tab closes.
+    const chosen = takeRight(selectTab(DESK_ROOM_CLOSED, "files"));
+    expect(chosen.back).toBeNull();
+    expect(closeLastTab(chosen)).toBe(chosen);
+    // Another tab chosen since forgets where the open came from.
+    expect(selectTab(selectTab(opened, "threads"), "files").back).toBeNull();
+  });
+
+  it("unfolds the bot's start folder in 파일's explorer until the operator folds or unfolds a project, one at a time", () => {
+    const files = selectTab(DESK_ROOM_CLOSED, "files");
+    expect([filesProject(files, "start"), filesProject(files, null)]).toEqual(["start", null]);
+    const other = toggleFilesProject(files, "other", "start");
+    expect([filesProject(other, "start"), other.left?.tree]).toEqual(["other", { project: "other" }]);
+    const none = toggleFilesProject(other, "other", "start");
+    expect(filesProject(none, "start"), "the operator folded the one unfolded").toBeNull();
+    expect(filesProject(toggleFilesProject(files, "start", "start"), "start"), "the start folder folded").toBeNull();
+    // Kept across the tabs, and let go with the room.
+    expect(filesProject(selectTab(selectTab(other, "overview"), "files"), "start")).toBe("other");
+    expect(filesProject(selectTab(leaveRoom(other), "files"), "start")).toBe("start");
   });
 });
