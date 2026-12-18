@@ -83,15 +83,27 @@ const TAIL_GAP = 14;
  * over Hide's body with their right edges together, or under it where the work area has no room above, kept whole on the
  * work area; only the room for the shadow may reach past it.
  */
-export function askWindowBeside(body: Rectangle, workArea: Rectangle, height: number = ASK_WINDOW.initialHeight, chosen: { width: number; height: number } | null = null): Rectangle {
-  const sized = chosen ? askCardSize(chosen, workArea) : null;
-  const width = sized?.width ?? Math.min(ASK_WINDOW.width, workArea.width);
-  const tall = sized?.height ?? Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
+export function askWindowBeside(body: Rectangle, workArea: Rectangle, height: number = ASK_WINDOW.initialHeight, chosen: StandingSize | null = null): Rectangle {
+  const { width, height: tall } = standingCard(height, workArea, chosen);
   const right = workArea.x + workArea.width, bottom = workArea.y + workArea.height;
   const x = within(body.x + body.width - width, workArea.x, right - width);
   const above = body.y - TAIL_GAP - tall;
   const y = above >= workArea.y ? above : within(body.y + body.height + TAIL_GAP, workArea.y, bottom - tall);
   return windowOf({ x: Math.round(x), y: Math.round(y), width, height: tall });
+}
+
+/**
+ * The size the operator chose by its edges as it stands now (`AskHost.standing`): its height is null while the window
+ * holds no conversation yet, which then fits what it holds at the chosen width.
+ */
+export type StandingSize = { width: number; height: number | null };
+
+/** The card's width and height: the chosen size where there is one, else the default width and the height the page asked for. */
+function standingCard(height: number, workArea: Rectangle, chosen: StandingSize | null): { width: number; height: number } {
+  const fitted = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
+  if (!chosen) return { width: Math.min(ASK_WINDOW.width, workArea.width), height: fitted };
+  const sized = askCardSize({ width: chosen.width, height: chosen.height ?? fitted }, workArea);
+  return { width: sized.width, height: chosen.height === null ? fitted : sized.height };
 }
 
 /**
@@ -125,11 +137,10 @@ export function cardAbove(window: Rectangle, beside: Rectangle | null): boolean 
  * the contract's, since a scaled display rounds what `getBounds` answers and a
  * size read back and set again would grow by that rounding on every resize.
  */
-export function askWindowResized(current: Rectangle, height: unknown, workArea: Rectangle, chosen: { width: number; height: number } | null = null): Rectangle | null {
+export function askWindowResized(current: Rectangle, height: unknown, workArea: Rectangle, chosen: StandingSize | null = null): Rectangle | null {
   if (typeof height !== "number" || !Number.isFinite(height)) return null;
-  const sized = chosen ? askCardSize(chosen, workArea) : null;
-  const tall = sized?.height ?? Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
+  const { width, height: tall } = standingCard(height, workArea, chosen);
   const card = cardOf(current);
   const y = Math.min(card.y, workArea.y + workArea.height - tall);
-  return windowOf({ x: card.x, y: Math.max(workArea.y, y), width: sized?.width ?? Math.min(ASK_WINDOW.width, workArea.width), height: tall });
+  return windowOf({ x: card.x, y: Math.max(workArea.y, y), width, height: tall });
 }

@@ -277,6 +277,21 @@ fn main() {
         config.define("CMAKE_BUILD_TYPE", "Release");
     }
 
+    // Hide's change (PATCHES.md): a build reruns when a variable it hands to
+    // CMake changes, so a build made with another processor baseline is
+    // never reused.
+    for name in [
+        "GGML_NATIVE",
+        "GGML_SSE42",
+        "GGML_AVX",
+        "GGML_AVX2",
+        "GGML_BMI2",
+        "GGML_FMA",
+        "GGML_F16C",
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+
     // Allow passing any WHISPER or CMAKE compile flags
     for (key, value) in env::vars() {
         let is_whisper_flag =

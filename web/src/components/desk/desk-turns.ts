@@ -8,7 +8,7 @@ import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSes
 import type { DeskAutomationMention, DeskReplyEnd } from "../../snapshot";
 import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
 import { markdownSyntax } from "../../markdownSyntax";
-import { conversationRows, conversationTurns, cutShort, type AgentLine, type ConversationRow } from "../conversation/rows";
+import { conversationRows, conversationTurns, cutShort, isStep, lastWordsAsAnswer, loneRun, newestStep, trailSummary, type AgentLine, type ConversationRow, type TrailSummary } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
 export type DeskTurnSource = {
@@ -49,12 +49,76 @@ export type DeskRow =
   | { key: string; kind: "segment"; segment: DeskSegment }
   /** A turn with no words or calls, its finished command said alone. */
   | { key: string; kind: "end"; source: DeskTurnSource }
-  /** Where a turn was stopped or its program ended: one end line, no one's, that unfolds the turn's steps (operator 2026-12-06). */
-  | { key: string; kind: "turn_end"; source: DeskTurnSource; steps: ThreadLine[] }
+  /** Where a turn was stopped or its program ended: one end line, no one's (operator 2026-12-06); its steps open from the reply's one line. */
+  | { key: string; kind: "turn_end"; source: DeskTurnSource }
+  /**
+   * A finished reply's steps, its pieces' and the items that came inside it alike, folded into one line over its answer
+   * (Doop frame dqk_SRhC8M ③): its counts, and while `open` the steps stand under it as they were drawn while it worked.
+   */
+  | { key: string; kind: "trail"; source: DeskTurnSource; summary: TrailSummary; open: boolean }
   /** A turn whose lines a cap took all of: its gray line says so with nothing to open. */
   | { key: string; kind: "cut"; source: DeskTurnSource }
   /** Where the agent compacted during a turn: no one's line between the turn's messages, which it splits. */
   | { key: string; kind: "compaction"; source: DeskTurnSource };
+
+/** Whether an item that came inside a reply is one of its steps, which its rail draws and its finished line folds. */
+export function stepItem(item: DeskItem): boolean {
+  return item.kind === "letter" || item.kind === "handed" || item.kind === "session_end" || item.kind === "answered" || item.kind === "job";
+}
+
+/**
+ * A finished reply's steps in one line (frame dqk_SRhC8M ③), its rows from `start` changed in place: its pieces' steps
+ * and the step items that came inside it folded under one `trail` row at its start, open while `open` holds its key, or
+ * a lone run standing as that line itself (`bare`). Its counts are its runs', its answered asks, the letters it sent and
+ * handed and the sessions it started, with how long it thought and the lines a cap left out.
+ */
+function foldReply(rows: DeskRow[], start: number, source: DeskTurnSource, open: ReadonlySet<string>): void {
+  // A reply that wrote no words after its calls keeps its last words in view as its answer (`lastWordsAsAnswer`).
+  const segments = rows.slice(start).flatMap((row) => (row.kind === "segment" ? [row.segment] : []));
+  const answered = lastWordsAsAnswer(segments.flatMap((segment) => segment.rows));
+  let at = 0;
+  for (const segment of segments) segment.rows = answered.slice(at, (at += segment.rows.length));
+  const own = rows.slice(start);
+  const items = own.filter((row): row is Extract<DeskRow, { kind: "item" }> => row.kind === "item" && row.turn === source.key && stepItem(row.item));
+  const steps = own.flatMap((row) => (row.kind === "segment" ? row.segment.rows.filter(isStep) : []));
+  if (steps.length + items.length === 0) return;
+  if (loneRun(steps, items.length)) {
+    for (const row of own) if (row.kind === "segment") row.segment.rows = row.segment.rows.map((one) => (one.kind === "run" ? { ...one, bare: true } : one));
+    return;
+  }
+  const count = (kinds: readonly DeskItem["kind"][]) => items.filter((row) => kinds.includes(row.item.kind)).length;
+  const base = trailSummary(steps, { thoughtMs: source.thoughtMs, cut: source.cut, asks: count(["answered"]) });
+  const summary: TrailSummary = { ...base, letters: base.letters + count(["letter", "handed"]), sessions: base.sessions + count(["job"]) };
+  const key = `${source.key}~trail`;
+  const unfolded = open.has(key);
+  const kept = unfolded ? own : own.flatMap((row): DeskRow[] => {
+    if (row.kind === "item" && items.includes(row)) return [];
+    if (row.kind !== "segment") return [row];
+    const left = row.segment.rows.filter((one) => !isStep(one));
+    if (left.length === 0) return [];
+    row.segment.rows = left;
+    return [row];
+  });
+  rows.splice(start, own.length, { key, kind: "trail", source, summary, open: unfolded }, ...kept);
+}
+
+/**
+ * A reply being written, whose pieces each shaped their own steps: across them all its one step stands alone off the
+ * rail (`bare`), and from two steps on the newest is `now` on the rail, whichever piece holds it.
+ */
+function settleLive(rows: readonly DeskRow[], start: number, source: DeskTurnSource): void {
+  const segments = rows.slice(start).flatMap((row) => (row.kind === "segment" ? [row.segment] : []));
+  const items = rows.slice(start).filter((row) => row.kind === "item" && row.turn === source.key && stepItem(row.item)).length;
+  const steps = segments.flatMap((segment) => segment.rows.filter(isStep));
+  const last = steps.at(-1);
+  for (const segment of segments) {
+    segment.rows = segment.rows.map((row) => {
+      if (row.kind !== "run" && row.kind !== "progress") return row;
+      const rest = { ...row, bare: false, now: false };
+      return row === last ? newestStep(rest, steps.length + items) : rest;
+    });
+  }
+}
 
 /** The item a part or a letter row stands for, by the line (a session Desk started) or the letter's peer (one it sent). */
 export type DeskRowItems = WeakMap<object, DeskItem>;
@@ -236,7 +300,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
  * it, and the turn being written last, its last segment carrying the working foot while `working`. `open` holds the runs
  * and letters the operator unfolded.
  */
-export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, { open, working }: { open: ReadonlySet<string>; working: boolean }): { rows: DeskRow[]; items: DeskRowItems } {
+export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, { open, working, fold = true }: { open: ReadonlySet<string>; working: boolean; /** Whether a finished reply folds its steps into one line (`foldReply`); the steps' own tests read them unfolded. */ fold?: boolean }): { rows: DeskRow[]; items: DeskRowItems } {
   // An answered line kept before 2026-12-04 whose keys only moved the highlight says nothing, so it is no row.
   const items = all.filter((item) => item.kind !== "answered" || answeredLine(item) !== null);
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -271,7 +335,8 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
         return;
       }
       const last = at === pieces.length - 1;
-      const segmentRows = conversationRows(conversationTurns(piece, false), { working: foot && last, open, handed: false, foot: foot && last });
+      // A reply folds its steps across its pieces itself (`foldReply`), so no piece folds its own.
+      const segmentRows = conversationRows(conversationTurns(piece, false), { working: foot && last, open, handed: false, foot: foot && last, fold: false });
       for (const row of segmentRows) {
         if (row.kind === "run" && firstRun === null) firstRun = row.key;
         if (row.kind === "text") lastWords = row.key;
@@ -284,10 +349,11 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
       segment.firstRun = firstRun;
       segment.lastWords = lastWords;
     }
+    if (!source.live && fold) foldReply(rows, start, source, open);
+    if (source.live) settleLive(rows, start, source);
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
     if (source.end && !source.live) {
-      const steps = pieces.flatMap((piece) => (Array.isArray(piece) ? piece.filter((line) => line.kind === "tool" || line.kind === "thought" || line.kind === "plan") : []));
-      rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source, steps });
+      rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source });
     } else if (lastWords === null && !source.live && source.lines.length === 0) rows.push({ key: `${source.key}~end`, kind: "end", source });
     return start;
   };

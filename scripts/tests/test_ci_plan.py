@@ -399,6 +399,19 @@ class Selection(unittest.TestCase):
         self.assertNotIn("os-contract", result["lanes"])
         self.assertEqual(plan("hided/tests/it/handshake.rs")["rust_packages"], ["hided"])
 
+    def test_the_vendored_speech_engine_build_is_hide_voice_s(self):
+        # The root manifest patches whisper-rs-sys in for hide-voice alone:
+        # a change to it plans hide-voice and what depends on it, and the
+        # Windows check, not the whole workspace.
+        for path in ("vendor/whisper-rs-sys/build.rs", "vendor/whisper-rs-sys/whisper.cpp/src/whisper.cpp"):
+            with self.subTest(path=path):
+                result = plan(path)
+                self.assertFalse(result["full"])
+                self.assertIn("hide-voice", result["rust_packages"])
+                self.assertIn("hided", result["rust_packages"])
+                self.assertNotIn("hide-holder", result["rust_packages"])
+                self.assertIn("windows-check", result["lanes"])
+
     def test_the_vt_lane_follows_the_parser_and_the_pane_holder(self):
         # vt.yml builds hide-vt and runs the holder's tests, which start the
         # holder from a version folder hide-kit makes and through the pane
@@ -1464,7 +1477,7 @@ class WindowsCheckLane(unittest.TestCase):
             with self.subTest(step=key):
                 self.assertEqual(conditions[key], "${{ !cancelled() }}")
         test_steps = [step for step in self.jobs["tests"]["steps"] if "$TEST_TARGETS -E" in step.get("run", "")]
-        self.assertEqual(len(test_steps), 32)
+        self.assertEqual(len(test_steps), 33)
         for step in test_steps:
             with self.subTest(step=step["name"][:60]):
                 self.assertEqual(step.get("if"), "${{ !cancelled() && steps.tests.outcome == 'success' }}")

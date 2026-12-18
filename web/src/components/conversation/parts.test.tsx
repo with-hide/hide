@@ -39,7 +39,7 @@ function runOf(updates: AcpSessionUpdate[]): ToolRun {
 
 const command = (id: string, status: "completed" | "failed"): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, title: "ls", kind: "execute", status, rawInput: { command: "ls" } });
 
-it("says a run's counts in one gray line, a failure alone in red, and opens or folds it when pressed", async () => {
+it("says a run's counts in one quiet line, a failure alone in red, and opens or folds it when pressed", async () => {
   const run = runOf([command("c1", "completed"), command("c2", "failed"), { sessionUpdate: "tool_call", toolCallId: "e", title: "Write a.md", kind: "edit", status: "completed", content: [{ type: "diff", path: "a.md", oldText: "a", newText: "a\nb" }] }]);
   const toggle = vi.fn();
   const host = await render(<ToolRunLine run={run} open={false} onToggle={toggle} />);
@@ -47,7 +47,8 @@ it("says a run's counts in one gray line, a failure alone in red, and opens or f
   expect(line.textContent).toBe("Ran 2 commands · 1 failed · Changed 1 file+1");
   expect(line.getAttribute("aria-expanded")).toBe("false");
   expect(host.querySelector("[data-tool-failed]")?.className).toContain("text-destructive");
-  expect(host.querySelector("[data-tool-mark]")?.getAttribute("data-tool-mark")).toBe("edit");
+  // No mark leads it: the run is one quiet line (frame fXcC-a1HGH ②).
+  expect(host.querySelector("[data-tool-mark]")).toBeNull();
   await act(async () => line.click());
   expect(toggle).toHaveBeenCalledTimes(1);
 });
@@ -62,14 +63,14 @@ it("says how long the agent thought in the bare thought's place, and how many ea
   expect(timed.querySelector("[data-tool-cut]")?.getAttribute("data-tool-cut")).toBe("3");
 });
 
-it("draws a run that cannot open, as the phone draws it, as its mark and words alone with no button or chevron", async () => {
+it("draws a run that cannot open, as the phone draws it, as its words alone with no button or chevron", async () => {
   const run = runOf([command("c1", "completed"), command("c2", "failed")]);
   const host = await render(<ToolRunLine run={run} open={false} />);
   const line = host.querySelector<HTMLElement>("[data-conversation-run]")!;
   expect(line.getAttribute("data-conversation-run")).toBe("still");
   expect(line.textContent).toBe("Ran 2 commands · 1 failed");
   expect(host.querySelector("button")).toBeNull();
-  expect(host.querySelectorAll("svg")).toHaveLength(1);
+  expect(host.querySelectorAll("svg")).toHaveLength(0);
 });
 
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {
