@@ -255,7 +255,9 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "desk":
       expectPlace(chosen.key);
-      actions.openDeskBot(target.bot);
+      // A thread comes to its room's right with its reply box taking the keyboard; the room, with its conversation's.
+      if (target.thread === null) actions.openDeskConversation(target.bot);
+      else actions.openDeskThread(target.thread, target.bot);
       return true;
     case "screen":
       // Expected like any commit, so an earlier commit still on its way cannot keep this from being the visit.

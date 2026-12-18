@@ -194,6 +194,29 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await openThread("1.3.1 릴리스", 1);
     await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
 
+    // Each thread at the room's right is a place of its own beside the room (operator 2026-12-18): from thread 1 the
+    // recent chord lands on thread 2, then the room, as the core keeps the page's visits (`place_visit`), and each
+    // release brings that thread back at the right. areaCycle.test.ts holds the rule; only here does a real core take it.
+    const recent = held("recent_area_tab");
+    const walk = async () => {
+      for (const key of recent.modifiers) await page.keyboard.down(key);
+      await page.keyboard.press(recent.key);
+    };
+    const release = async () => { for (const key of [...recent.modifiers].reverse()) await page.keyboard.up(key); };
+    const places = page.locator('[data-cycle="places"] [data-cycle-kind="desk"]');
+    await walk();
+    await expect.poll(() => places.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-cycle-row")))).toEqual(["desk:hide:1", "desk:hide:2", "desk:hide"]);
+    await expect(places.first()).toContainText("#1 ");
+    await expect(page.locator('[data-cycle="places"] [aria-selected=true]')).toHaveAttribute("data-cycle-row", "desk:hide:2");
+    await screenshot(page, "hide-bot-rooms-recent-threads");
+    await release();
+    await expect(page.locator('[data-hide-bot-thread="2"]')).toBeVisible();
+    await walk();
+    await expect(page.locator('[data-cycle="places"] [aria-selected=true]')).toHaveAttribute("data-cycle-row", "desk:hide:1");
+    await release();
+    await expect(thread).toBeVisible();
+    await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
+
     // A window too narrow for both: the left takes the room, the thread shrinks to a strip whose ‹ folds the left and
     // brings the thread back (operator decision 2026-12-09, thread #66, frame 2 좁은 창).
     await page.setViewportSize({ width: 700, height: 860 });

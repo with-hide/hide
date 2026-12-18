@@ -107,7 +107,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, putConversationAway, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, putConversationAway, sameDeskFind, type BotSettingsOpen, type DeskFind, type DeskRoomWindow } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3089,11 +3089,20 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const own = conversationBot(useShellStore.getState().deskThreads, thread);
       const owner = bot ?? knownThreadBot(thread) ?? undefined;
-      if (own !== null) {
-        const side = useShellStore.getState().desk?.lane.bot_sides?.[own];
-        ui().setDeskRoom((room) => openConversation(room, own, side, ui().deskNarrow, options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) }));
-      } else ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
+      if (own !== null) return this.openDeskConversation(own, options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) });
+      ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
       // The Overview may stand over the room itself (a press inside it): it closes, as it does over another screen.
+      if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
+    },
+
+    /**
+     * A bot's lasting conversation (`openConversation`), from any screen: its room with the cursor in the centre's box,
+     * its right side staying unless it stands over the conversation of a narrow room; `seek` goes to an item of it.
+     */
+    openDeskConversation(bot: string, seek: DeskRoomWindow["seek"] = null) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      const side = useShellStore.getState().desk?.lane.bot_sides?.[bot];
+      ui().setDeskRoom((room) => openConversation(room, bot, side, ui().deskNarrow, seek));
       if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
     },
 

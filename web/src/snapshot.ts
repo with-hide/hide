@@ -2001,13 +2001,14 @@ export type MissionSkip = { node: string; title: string; line: string; kind: Mis
 /**
  * One place of the core's recent place order (`ui_state.recent_places`): a
  * terminal pane the keyboard was in (a device's by its device-scoped id), a
- * mission or an automation whose detail was in front, or Desk.
+ * mission or an automation whose detail was in front, or a bot's room in Desk,
+ * with `thread` one of its threads at the room's right (operator 2026-12-18).
  */
 export type RecentPlace =
   | { kind: "pane"; pane_id: string }
   | { kind: "mission"; mission_id: string }
   | { kind: "automation"; automation_id: string }
-  | { kind: "desk"; bot: string };
+  | { kind: "desk"; bot: string; thread?: number };
 
 /** One mission as the map draws it (`MissionView`). */
 export type Mission = {

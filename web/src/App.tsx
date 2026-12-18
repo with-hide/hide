@@ -11,7 +11,7 @@ import { pruneDrafts, settleDraft } from "./editor/draft";
 import { ConnectionBadge } from "./badge";
 import { configureFileBytes } from "./fileBytes";
 import { installKeyboard, observeRecent, reconcileHeldCycle } from "./keyboard";
-import { observeThreadRoom, observeThreadVisit } from "./areaCycle";
+import { deskPlace, observeThreadRoom, observeThreadVisit } from "./areaCycle";
 import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
@@ -24,7 +24,7 @@ import { QuickAdd } from "./QuickAdd";
 import { Palette } from "./Palette";
 import { usePracticeChannel } from "./practice/channel";
 import { installProbe, probeEnabled } from "./probe";
-import { configurePlaceVisits, expectPlace, expectSurface, focusSignature, observePaletteVisit } from "./recent";
+import { configurePlaceVisits, expectPlace, expectSurface, focusSignature, observePaletteVisit, placeKey } from "./recent";
 import { FirstRunWizard } from "./FirstRunWizard";
 import { WhatsNewHost } from "./components/whats-new";
 import { useAgentNotifications } from "./agentNotices";
@@ -187,8 +187,8 @@ export function App() {
     // state, so the page's screen and where it stands are watched here.
     const unsubscribeScreen = useUiStore.subscribe((state, previous) => {
       const moved = state.screen !== previous.screen
-        // Each bot's room is a place of its own; a move to another one while Desk is in front is a visit.
-        || (state.screen?.kind === "desk" && state.deskRoom.bot !== previous.deskRoom.bot)
+        // Each bot's room and each thread at its right is a place of its own; a move to another one while Desk is in front is a visit.
+        || (state.screen?.kind === "desk" && placeKey(deskPlace(state.deskRoom, state.deskNarrow)) !== placeKey(deskPlace(previous.deskRoom, previous.deskNarrow)))
         || state.missions.selected !== previous.missions.selected
         || state.automations.selected !== previous.automations.selected
         || state.automations.form !== previous.automations.form

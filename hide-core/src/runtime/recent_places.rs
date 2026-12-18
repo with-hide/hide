@@ -1,7 +1,7 @@
 //! The places the operator has been, newest first: the order Ctrl+Tab walks
 //! outside a View area (issue 301): the terminal panes the keyboard has been
 //! in, the missions and automations whose detail was in front, and each bot's
-//! room in Desk.
+//! room in Desk and the threads at its right.
 //!
 //! The shell decides what a visit is, because only the page knows where the
 //! keyboard is (moving between a checkout's terminal and its View area
@@ -10,8 +10,9 @@
 //! and saves it with the rest of the UI state, so it outlives a reload, the
 //! app and the daemon.
 //!
-//! A record leaves past `RECENT_PLACE_LIMIT`, and a bot's room when the bot
-//! is deleted (`forget_bot_place`), never because its place is not listed:
+//! A record leaves past `RECENT_PLACE_LIMIT`, a bot's room and its threads
+//! when the bot is deleted (`forget_bot_place`), and a thread when it leaves
+//! (`forget_thread_places`), never because its place is not listed:
 //! after a restart the panes and the devices' sessions arrive after the
 //! first frame, so pruning against them would empty the list on every
 //! start. The shell leaves out a place it cannot draw.
@@ -53,11 +54,23 @@ impl Runtime {
         true
     }
 
-    /// A deleted bot's room leaves the recent place order.
+    /// A deleted bot's room and its threads leave the recent place order.
     pub(super) fn forget_bot_place(&mut self, id: &str) {
+        self.forget_places(|held| matches!(held, RecentPlace::Desk { bot, .. } if bot == id));
+    }
+
+    /// Threads that left (deleted, swept, or gone with their bot) leave the
+    /// recent place order.
+    pub(super) fn forget_thread_places(&mut self, numbers: &[u64]) {
+        self.forget_places(|held| {
+            matches!(held, RecentPlace::Desk { thread: Some(thread), .. } if numbers.contains(thread))
+        });
+    }
+
+    fn forget_places(&mut self, gone: impl Fn(&RecentPlace) -> bool) {
         let recent = &mut self.snapshot.ui_state.recent_places;
         let before = recent.len();
-        recent.retain(|held| !matches!(held, RecentPlace::Desk { bot } if bot == id));
+        recent.retain(|held| !gone(held));
         if recent.len() != before {
             self.persist_ui_state();
         }
@@ -69,7 +82,11 @@ impl Runtime {
             RecentPlace::Pane { pane_id } => self.pane_listed(pane_id),
             RecentPlace::Mission { mission_id } => self.missions.book.get(mission_id).is_some(),
             RecentPlace::Automation { automation_id } => self.automation_held(automation_id),
-            RecentPlace::Desk { bot } => self.desk_bot_live(bot),
+            RecentPlace::Desk { bot, thread: None } => self.desk_bot_live(bot),
+            RecentPlace::Desk {
+                bot,
+                thread: Some(thread),
+            } => self.desk_bot_live(bot) && self.desk_thread_place_live(bot, *thread),
         }
     }
 

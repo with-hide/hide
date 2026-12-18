@@ -2085,7 +2085,8 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
     // Each bot's room is a place of the recent order of its own.
     for bot in ["b1", "hide"] {
         assert!(runtime.record_place_visit(crate::model::RecentPlace::Desk {
-            bot: bot.to_owned()
+            bot: bot.to_owned(),
+            thread: None,
         }));
     }
     let places =
@@ -2111,6 +2112,54 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
     // 개요 unfolded with nothing open keeps no entry.
     assert!(front(&mut runtime, json!({"bot": "hide"})));
     assert!(sides(&runtime).is_null());
+}
+
+/// A thread at a room's right is a place of the recent order of its own,
+/// beside its bot's room (operator 2026-12-18): only a thread of that bot
+/// that is still there is recorded, and a deleted thread, or its bot deleted,
+/// takes its place with it.
+#[test]
+fn a_bot_thread_is_a_recent_place_until_it_or_its_bot_is_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    post(&mut runtime, None, "first").unwrap();
+    post(&mut runtime, Some("b1"), "second").unwrap();
+    post(&mut runtime, Some("b1"), "third").unwrap();
+    let visit = |runtime: &mut Runtime, place: Value| {
+        runtime.record_place_visit(serde_json::from_value(place).unwrap())
+    };
+    let thread = |bot: &str, thread: u64| json!({"kind": "desk", "bot": bot, "thread": thread});
+    let places =
+        |runtime: &Runtime| serde_json::to_value(&runtime.snapshot.ui_state.recent_places).unwrap();
+
+    assert!(
+        !visit(&mut runtime, thread("hide", 9)),
+        "a thread never made"
+    );
+    assert!(
+        !visit(&mut runtime, thread("hide", 2)),
+        "another bot's thread"
+    );
+    assert!(visit(&mut runtime, json!({"kind": "desk", "bot": "hide"})));
+    assert!(visit(&mut runtime, thread("hide", 1)));
+    assert!(visit(&mut runtime, thread("b1", 2)));
+    assert!(visit(&mut runtime, thread("b1", 3)));
+    assert_eq!(
+        places(&runtime),
+        json!([thread("b1", 3), thread("b1", 2), thread("hide", 1), {"kind": "desk", "bot": "hide"}])
+    );
+
+    call(&mut runtime, json!({"delete": {"thread": 3}})).unwrap();
+    assert_eq!(
+        places(&runtime),
+        json!([thread("b1", 2), thread("hide", 1), {"kind": "desk", "bot": "hide"}])
+    );
+    delete(&mut runtime, "b1").unwrap();
+    assert_eq!(
+        places(&runtime),
+        json!([thread("hide", 1), {"kind": "desk", "bot": "hide"}])
+    );
 }
 
 /// The sides kept for bots this machine no longer keeps (an older Hide
