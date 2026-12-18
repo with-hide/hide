@@ -378,7 +378,8 @@ class Selection(unittest.TestCase):
         # These consumers follow the workspace manifests, independently of the planner.
         consumers = [
             "hide-agent-adapter", "hide-agent-hooks", "hide-ai", "hide-core", "hide-desk", "hide-holder", "hide-host",
-            "hide-kit", "hide-memory", "hide-node", "hide-node-link", "hide-peer", "hide-peer-iroh", "hide-session", "hided",
+            "hide-kit", "hide-memory", "hide-node", "hide-node-link", "hide-peer", "hide-peer-iroh", "hide-session", "hide-voice",
+            "hided",
         ]
         for path in ("hide-agent-adapter/src/lib.rs", "hide-agent-adapter/Cargo.toml"):
             with self.subTest(path=path):

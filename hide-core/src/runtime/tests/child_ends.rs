@@ -678,7 +678,9 @@ fn foreground_read(
     }))
     .unwrap();
     for pane in &mut read.panes {
-        pane.runs_no_agent = shells.contains(&pane.pane_id.as_str());
+        pane.no_agent = shells
+            .contains(&pane.pane_id.as_str())
+            .then_some(crate::session_sync::NoAgent::Exited);
     }
     read
 }

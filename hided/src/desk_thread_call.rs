@@ -934,6 +934,7 @@ mod tests {
                 "intent",
                 "kept",
                 "mentions",
+                "new_conversation",
                 "open",
                 "pick",
                 "picked",

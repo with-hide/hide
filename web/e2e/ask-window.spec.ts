@@ -24,6 +24,8 @@ async function standInHost(page: Page) {
         if (host.current) listener(host.current);
         return () => listeners.splice(listeners.indexOf(listener), 1);
       },
+      // The conversation Hide's window hands it (`작은 창에서 이어가기`), which this flow never sends.
+      onContinue: () => () => undefined,
       drawn: () => undefined,
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),

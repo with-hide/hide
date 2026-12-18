@@ -41,13 +41,11 @@ pub(crate) struct ProjectedPane {
     pub terminal_id: String,
     pub restore_error: Option<String>,
     pub(crate) foreground_process: Option<String>,
-    /// The engine reads the pane as its shell alone, running nothing of an
-    /// agent: the shell holds the terminal, no agent is listed in it, no
-    /// resume is still to be typed there, and no agent that gave the
-    /// terminal back may still run under the shell (a job it stopped,
-    /// `engine::own::agents::Left`). A registration of this pane has no
-    /// agent running (`coordination::gone_registrations`).
-    pub(crate) runs_no_agent: bool,
+    /// Why the engine reads the pane as running nothing of an agent, when it
+    /// does ([`NoAgent`]); `None` while an agent is listed in it, a resume is
+    /// still to be typed there, or what holds its terminal is not the shell
+    /// alone.
+    pub(crate) no_agent: Option<NoAgent>,
     /// The engine's screen, which only the turn module reads.
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
     pub(crate) pane_id: String,
@@ -99,12 +97,27 @@ pub(crate) struct ProjectedAgent {
     pub(crate) tokens: BTreeMap<String, Value>,
 }
 
+/// Why the engine reads a pane as running nothing of an agent: the one fact
+/// a registration of that pane ends on (`coordination::gone_registrations`),
+/// with the reason the store records.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub(crate) enum NoAgent {
+    /// Its shell holds the terminal alone, and no agent that gave it back
+    /// may still run under the shell (a job it stopped,
+    /// `engine::own::agents::Left`): the agent's program ended there.
+    Exited,
+    /// A restore did not bring its agent back and will not, until an agent
+    /// shows in the pane.
+    NotResumed(NotResumed),
+}
+
 /// An agent a restore did not bring back: its pane is a shell now, because
 /// no resume could be typed or the one typed ended without the agent running
 /// (its start's deadline passed with no program shown, or its program ended
-/// before the start settled). The core ends the agent's registration
-/// (`Runtime::end_unresumed`), so the row reads ended, never running with
-/// nothing behind it.
+/// before the start settled). The pane says so ([`NoAgent::NotResumed`]),
+/// and the core ends the agent's registration, so the row reads ended,
+/// never running with nothing behind it.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(Default, serde::Deserialize))]
 #[cfg_attr(test, serde(default))]
@@ -162,11 +175,6 @@ pub(crate) struct ProjectionState {
     /// no stop or quiet of the pane's agent while it is named
     /// (`Runtime::note_healing`, PRD letters-missions-simplify B19).
     pub(crate) healing: Vec<String>,
-    /// The agents a restore did not bring back and will not, each until an
-    /// agent shows in its pane, by a start, its hook or its foreground; the
-    /// core ends the registration of each while it is named
-    /// (`Runtime::end_unresumed`). None runs, so none is among `agents`.
-    pub(crate) not_resumed: Vec<NotResumed>,
     /// On the engine a device's switch opened (`own::Place::switched`),
     /// once its restore ended: the saved panes the new link held no holder
     /// for, which it closed (`Runtime::settle_switch_open`). `None` on
@@ -179,6 +187,20 @@ pub(crate) struct ProjectionState {
     /// on it.
     #[cfg_attr(test, serde(skip))]
     pub(crate) settles_at: Option<std::time::Instant>,
+}
+
+#[cfg(test)]
+impl ProjectionState {
+    /// The agents a restore did not bring back, as their panes say it.
+    pub(crate) fn not_resumed(&self) -> Vec<NotResumed> {
+        self.panes
+            .iter()
+            .filter_map(|pane| match &pane.no_agent {
+                Some(NoAgent::NotResumed(left)) => Some(left.clone()),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 impl ProjectionState {
@@ -267,7 +289,7 @@ impl ProjectionState {
                     .as_ref()
                     .map(|_| pane.terminal_id.clone()),
                 foreground_process: pane.foreground_process.clone(),
-                runs_no_agent: pane.runs_no_agent,
+                no_agent: pane.no_agent.clone(),
                 pane_id: pane.pane_id.clone(),
                 tokens: pane.tokens.clone(),
                 cwd: pane.cwd.clone(),

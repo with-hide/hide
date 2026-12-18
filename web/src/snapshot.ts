@@ -2001,13 +2001,14 @@ export type MissionSkip = { node: string; title: string; line: string; kind: Mis
 /**
  * One place of the core's recent place order (`ui_state.recent_places`): a
  * terminal pane the keyboard was in (a device's by its device-scoped id), a
- * mission or an automation whose detail was in front, or Desk.
+ * mission or an automation whose detail was in front, or a bot's room in Desk,
+ * with `thread` one of its threads at the room's right (operator 2026-12-18).
  */
 export type RecentPlace =
   | { kind: "pane"; pane_id: string }
   | { kind: "mission"; mission_id: string }
   | { kind: "automation"; automation_id: string }
-  | { kind: "desk"; bot: string };
+  | { kind: "desk"; bot: string; thread?: number };
 
 /** One mission as the map draws it (`MissionView`). */
 export type Mission = {
@@ -3876,6 +3877,9 @@ export type DeskMentions = {
 /** Bot invitations and joined connections on this computer. Older snapshots can also contain retired modes. */
 export type { AccessConnection, AccessInvite, AccessMode, AccessSnapshot as AccessSection } from "./generated/hided-ws";
 
+/** Dictation (`contracts/hided-ws.schema.json` `voice`): a window streams its microphone to its own machine's daemon and reads the text back phrase by phrase. Its frames go to the window that dictates, never into the snapshot. */
+export type { VoiceAudioHeader, VoiceError, VoiceFinal, VoiceModel, VoicePhrase, VoiceSession, VoiceStart, VoiceUtteranceEnd } from "./generated/hided-ws";
+
 /** A day of the week as a schedule names it (`contracts/snapshot-wire-enums.json` `automation_weekday`). */
 export type AutomationWeekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
 
@@ -4354,8 +4358,10 @@ export type DeskThreadsSection = {
   /** Live threads older than `rows[0]`, oldest first, at most 200; never drawn in the list. */
   live_rows: DeskThreadRow[];
   live_more: number;
-  /** Every bot's source conversations, at most one per bot and place, never in `rows`, `live_rows` or a list page (mission-156, E3); absent from a core before them. */
+  /** Every bot's source conversations, one per bot and place but Hide & Peek's, the newest 20 a bot's at rest, never in `rows`, `live_rows` or a list page (mission-156, E3); absent from a core before them. */
   sources?: DeskThreadRow[];
+  /** A bot's Hide & Peek conversations at rest left out of `sources` past its cap, by bot; absent when none was. */
+  sources_more?: Record<string, number>;
   /** Moves when the sweep deletes threads: read again every thread held in neither list. */
   sweep_rev: number;
   /** Every bot's threads in each group; each bot's own are its `bots[].counts`. */

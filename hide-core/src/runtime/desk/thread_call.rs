@@ -191,10 +191,14 @@ impl Runtime {
         match call {
             // A source message names no thread: its bot's conversation
             // from that place is read in as a reply's thread is (review S2).
+            // A Hide & Peek message asking for a new conversation has none yet.
             DeskThreadCall::Send(send) => send.thread.or_else(|| {
                 let source = send
                     .source
                     .unwrap_or(crate::model::DeskThreadSource::Conversation);
+                if send.new_conversation {
+                    return None;
+                }
                 let bot = self.desk.bots.live(send.bot.as_deref()).ok()?;
                 self.desk.threads.by_source(&bot.id, source)
             }),
@@ -411,12 +415,30 @@ impl Runtime {
         {
             return Err("invalid_request");
         }
+        if send.new_conversation && (!hotkey || send.thread.is_some()) {
+            return Err("invalid_request");
+        }
         if let Some(source) = source {
-            if send.thread.is_some() {
-                return Err("invalid_request");
-            }
             let bot = self.desk.bots.live(send.bot.as_deref())?.id.clone();
-            send.thread = self.desk.threads.by_source(&bot, source);
+            match send.thread {
+                // A bot keeps many Hide & Peek conversations (operator
+                // decision 2026-12-17, Doop page `Hide & Peek 작은 창 ·
+                // 이어지는 흐름`): a send naming one continues it, one asking
+                // for a new conversation starts one, and one naming none
+                // joins the one that moved last.
+                Some(thread) => {
+                    if !hotkey
+                        || !self.desk.threads.line(thread).is_some_and(|line| {
+                            line.source == Some(source)
+                                && self.desk.threads.recorded_bot(thread) == Some(bot.as_str())
+                        })
+                    {
+                        return Err("invalid_request");
+                    }
+                }
+                None if send.new_conversation => {}
+                None => send.thread = self.desk.threads.by_source(&bot, source),
+            }
             send.bot = Some(bot);
         }
         // A deleted bot's thread is leaving and takes no message (B28).
@@ -3359,11 +3381,14 @@ pub(super) mod tests {
         assert_eq!(runtime.desk.stored.lane.bot_sides["hide"].thread, Some(1));
     }
 
-    /// Mission-156: a source message names no thread, refused when it does;
-    /// its check names none, so hided sends it; sent again with its key it
-    /// answers the message the first made and adds nothing.
+    /// Mission-156 and Hide & Peek's history (2026-12-17): a hotkey message
+    /// naming none joins the conversation that moved last, one naming its
+    /// conversation continues it and one asking for a new conversation
+    /// starts one, never another thread; its check names none, so hided
+    /// sends it; sent again with its key it answers the message the first
+    /// made and adds nothing.
     #[test]
-    fn a_hotkey_message_names_no_thread_and_its_retry_converges() {
+    fn a_hotkey_message_continues_a_conversation_or_starts_one_and_its_retry_converges() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         let ask = json!({"send": {"text": "처음", "source": "hotkey", "intent": "k1"}});
@@ -3390,8 +3415,44 @@ pub(super) mod tests {
         assert_eq!(queued["thread"], 1);
         assert!(queued["item"].as_u64() > first["item"].as_u64());
         assert_eq!(call(&mut runtime, later).unwrap(), queued);
-        let named = json!({"send": {"thread": 1, "text": "x", "source": "hotkey"}});
-        assert_eq!(call(&mut runtime, named), Err("invalid_request".into()));
+        let named = json!({"send": {"thread": 1, "text": "이 대화에", "source": "hotkey"}});
+        assert_eq!(
+            call(&mut runtime, named).unwrap()["thread"],
+            1,
+            "naming its conversation continues it"
+        );
+        let fresh = json!({"send": {"text": "새 대화", "source": "hotkey", "new_conversation": true, "intent": "k4"}});
+        let made = call(&mut runtime, fresh.clone()).unwrap();
+        assert_eq!(
+            made["thread"], 2,
+            "a new conversation is a thread of its own"
+        );
+        assert_eq!(
+            call(&mut runtime, fresh).unwrap(),
+            made,
+            "sent again it makes nothing twice"
+        );
+        let next = json!({"send": {"text": "다음", "source": "hotkey"}});
+        assert_eq!(
+            call(&mut runtime, next).unwrap()["thread"],
+            2,
+            "naming none joins the one that moved last"
+        );
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"text": "보통 글"}})),
+            Ok(json!({"thread": 3}))
+        );
+        for refused in [
+            json!({"send": {"thread": 3, "text": "x", "source": "hotkey"}}),
+            json!({"send": {"thread": 1, "text": "x", "source": "hotkey", "new_conversation": true}}),
+            json!({"send": {"text": "x", "new_conversation": true}}),
+        ] {
+            assert_eq!(
+                call(&mut runtime, refused.clone()),
+                Err("invalid_request".into()),
+                "{refused}"
+            );
+        }
         let long = "가".repeat(crate::model::DESK_CONTEXT_BYTES);
         let past = json!({"send": {"text": "x", "source": "hotkey", "context": long}});
         assert_eq!(call(&mut runtime, past), Err("message_size".into()));
