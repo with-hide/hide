@@ -41,7 +41,7 @@ test("a thread line's 인용해 말하기 quotes its last reply over the convers
     await expect(quoting.locator("[data-desk-quote='2']")).toContainText(REPLY);
     await expect(quoting.locator("[data-desk-user-words]")).toContainText(WORDS);
     await page.locator("[data-desk-line='2'] [data-desk-line-open]").click();
-    await expect(page.locator("[data-desk-thread-title='2']")).toHaveText(`#2 ${WORDS}`);
+    await expect(page.locator("[data-desk-thread-title='2']")).toHaveText(`${WORDS}#2`);
     await expect(page.locator("[data-hide-bot-thread='2'] [data-desk-origin-words]")).toHaveText(WORDS);
     await quoting.locator("[data-desk-quote='2']").click();
     await expect(page.locator("[data-hide-bot-thread='1']")).toBeVisible();
