@@ -106,17 +106,20 @@ type Listed = {
 
 type Field = { search: string; words: string; setSearch: (search: string) => void; list: RefObject<HTMLDivElement | null> };
 
-export function BotThreadList({ bot }: { bot: PhoneBot }) {
+export function BotThreadList({ bot, tab = "threads" }: { bot: PhoneBot; /** The tab it opens on, 스레드 unless said (a gallery scene's 자동화). */ tab?: ListTab }) {
   const host = usePhone((s) => s.room);
   const kept = keptList(host, bot.id);
   const [search, show] = useState(kept.search);
   const list = useKeptPlace(`phone:${host ?? ""}:list:${bot.id}`);
   const field = { search, words: search.trim(), setSearch: (next: string) => { kept.search = next; show(next); }, list };
-  return bot.listed === undefined ? <ListOfPosts bot={bot} {...field} /> : <ListOfThreads bot={bot} {...field} />;
+  return bot.listed === undefined ? <ListOfPosts bot={bot} tab={tab} {...field} /> : <ListOfThreads bot={bot} tab={tab} {...field} />;
 }
 
+/** The list's two tabs on the phone: its threads, and the bot's automations (S17). */
+type ListTab = "threads" | "automations";
+
 /** The threads of a computer that lists them by when each moved and finds the words in them. */
-function ListOfThreads({ bot, words, ...field }: { bot: PhoneBot } & Field) {
+function ListOfThreads({ bot, words, tab, ...field }: { bot: PhoneBot; tab: ListTab } & Field) {
   const { t } = useInterfaceTranslation();
   const host = usePhone((s) => s.room);
   const kept = keptList(host, bot.id);
@@ -147,11 +150,11 @@ function ListOfThreads({ bot, words, ...field }: { bot: PhoneBot } & Field) {
         </div>
       ) : pages.unreadable > 0 ? <p role="status" className="px-lg text-center text-body text-warning" data-phone-bot-unreadable={pages.unreadable}>{t("desk.threads.unreadable", { count: pages.unreadable })}</p> : null,
   };
-  return <ListPage bot={bot} listed={listed} placeholder={t("desk.threads.find")} onScroll={onScroll} words={words} {...field} />;
+  return <ListPage bot={bot} listed={listed} placeholder={t("desk.threads.find")} onScroll={onScroll} words={words} start={tab} {...field} />;
 }
 
 /** The threads of a computer whose bots keep a list of posts (contract B25), read by number; a search reads back to the oldest of them, by what their rows say. */
-function ListOfPosts({ bot, words, ...field }: { bot: PhoneBot } & Field) {
+function ListOfPosts({ bot, words, tab, ...field }: { bot: PhoneBot; tab: ListTab } & Field) {
   const { t } = useInterfaceTranslation();
   const room = useRoomRows(bot);
   const connected = usePhone((s) => s.connected);
@@ -165,13 +168,13 @@ function ListOfPosts({ bot, words, ...field }: { bot: PhoneBot } & Field) {
     places: words === "" ? placesOf(newest, bot) : [], placesMore: 0, more: room.more, settled: !room.reading && !room.more, onPlace: () => undefined,
     foot: room.reading ? <p role="status" className="text-center text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p> : room.more ? <div className="flex justify-center"><MoreRows room={room} bot={bot} /></div> : null,
   };
-  return <ListPage bot={bot} listed={listed} placeholder={t("mobile.bots.search")} words={words} {...field} />;
+  return <ListPage bot={bot} listed={listed} placeholder={t("mobile.bots.search")} words={words} start={tab} {...field} />;
 }
 
-function ListPage({ bot, listed, placeholder, search, words, setSearch, list, onScroll }: { bot: PhoneBot; listed: Listed; placeholder: string; onScroll?: () => void } & Field) {
+function ListPage({ bot, listed, placeholder, search, words, setSearch, list, onScroll, start }: { bot: PhoneBot; listed: Listed; placeholder: string; onScroll?: () => void; start: ListTab } & Field) {
   const { t } = useInterfaceTranslation();
   // `스레드 · 자동화` under the head (S17 frame `_SE5CABJbz`), the desktop panel's two tabs the phone draws; 스레드 first.
-  const [tab, setTab] = useState<"threads" | "automations">("threads");
+  const [tab, setTab] = useState<ListTab>(start);
   const day = useDayWords();
   const dim = useDimmed();
   const own = useOwnRows();

@@ -1,7 +1,7 @@
 // A bot's lasting conversation on the phone as the approved drawing has it (14-1 to 14-5), for the gallery's `phone-bot-talk*`
 // scenes: what a computer's frames carry of it, with invented rows and no socket.
 
-import type { PhoneNotices, PhoneBot, PhoneBotAsk, PhoneItem, PhoneMission, PhoneThreadPage, PhoneThreadRow } from "../mobile/protocol";
+import type { PhoneAutomation, PhoneNotices, PhoneBot, PhoneBotAsk, PhoneItem, PhoneMission, PhoneThreadPage, PhoneThreadRow } from "../mobile/protocol";
 import { noticeItem } from "../noticeStandIn";
 import type { BotPage } from "../mobile/store";
 import type { DeskAgent } from "../snapshot";
@@ -86,4 +86,31 @@ export function trailerMission(like: PhoneMission): PhoneMission {
   const step = like.nodes[0]!;
   const node = (key: string, title: string, status: PhoneMission["nodes"][number]["status"]) => ({ ...step, key, title, status });
   return { ...like, id: "mission-trailer", title: "30초 예고편", status: "running", decision: null, question: null, answer: null, asks: undefined, nodes: [node("a", "대본", "done"), node("b", "장면 고르기", "done"), node("c", "자막 넣는 중", "working"), node("d", "음악", "planned"), node("e", "내보내기", "planned")] };
+}
+
+/**
+ * The drawing's bot with automations (round-3 S1, S2, S12, S17 phone frames, `phone-bot-auto*`): a reply holding a registered
+ * card, a reply holding a draft whose 언제 is the blank, a question an automation's thread puts at the foot, and the list's groups.
+ */
+export function phoneBotAutomations(talk: BotPage): { talk: BotPage; automations: PhoneAutomation[] } {
+  const now = Date.now();
+  const at = (minutes: number) => now - minutes * MINUTE;
+  const page = talk.page!;
+  const items: PhoneItem[] = [
+    ...page.items,
+    { kind: "user", id: 20, text: "평일 아침 9시에 어제 머지된 PR이랑 새 이슈 정리해줘", at_ms: at(4), mentions: [], files: [] },
+    { kind: "reply", id: 21, agent: "claude", text: "평일 아침마다 정리할게요.", at_ms: at(3), state: "done", sessions: [], missions: [] },
+    { kind: "user", id: 22, text: "인프런 하네스 강의에 새 질문들 중에 아직 답 안 한 거 있으면 매일 알려줘", at_ms: at(2), mentions: [], files: [] },
+    { kind: "reply", id: 23, agent: "claude", text: "이렇게 할게요. **몇 시에 볼지만** 골라 주세요.", at_ms: at(1), state: "done", sessions: [], missions: [], automation_drafts: [{ name: "인프런 질문 확인", task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", bot: { id: "marketing" }, method: { line: "내 브라우저(Aside)로 질문 게시판의 \"미답변\"을 봐요", steps: ["질문 게시판을 열어요.", "\"미답변\"만 골라요."] } }] },
+  ];
+  const base = { running: false, unseen: 0, records: [] as PhoneAutomation["records"], bot: "marketing" };
+  const automations: PhoneAutomation[] = [
+    { ...base, id: "morning", name: "아침 정리", task: "어제 머지된 PR과 새 이슈 정리", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: now + 19 * 60 * MINUTE, method: { line: "gh로 어제 머지된 PR과 새 이슈 목록을 봐요" }, origin: { thread: TALK, item: 21 } },
+    { ...base, id: "budget", name: "광고 예산 점검", schedule: { kind: "daily", time: "10:00" }, next_run_at_unix_ms: null, thread: { number: 121, bot: "marketing", state: "asking", ask: { item: 3, question: "메타 광고 관리자 로그인이 풀려서 오늘은 못 봤어요. 다시 로그인하면 바로 이어서 볼게요.", choices: ["다시 로그인했어", "오늘은 건너뛰기"], at_ms: at(1) } } },
+    { ...base, id: "inflearn", name: "인프런 질문 확인", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: now + 7 * 60 * MINUTE, thread: { number: 170, bot: "marketing", state: "done" }, outcomes: { last: { at_unix_ms: at(30), outcome: "found", note: "답 안 한 4개" } } },
+    { ...base, id: "youtube", name: "유튜브 댓글", schedule: { kind: "every_minutes", minutes: 30 }, next_run_at_unix_ms: now + 20 * MINUTE, thread: { number: 175, bot: "marketing", state: "done" }, outcomes: { last: { at_unix_ms: at(10), outcome: "nothing" }, quiet: 18, found_at_unix_ms: now - 2 * DAY } },
+    { ...base, id: "news", name: "강의 새소식 초안", schedule: { kind: "weekly", days: ["mon"], time: "10:00" }, next_run_at_unix_ms: null, thread: { number: 118, bot: "marketing", state: "done" }, paused: { reason: "operator", at_unix_ms: now - 5 * DAY } },
+    { ...base, id: "tax", name: "세무사 서류 보내기", schedule: { kind: "once", date: "2026-12-24", time: "09:00" }, next_run_at_unix_ms: now + 5 * DAY, notify: "call" },
+  ];
+  return { talk: { ...talk, page: { ...page, items } }, automations };
 }

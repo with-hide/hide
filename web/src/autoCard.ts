@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { onceText, onceTaken, pauseReasonText, scheduleText, whenText } from "./automationWords";
+import { onceText, onceTaken, pauseReasonText, scheduleText, wallDay, whenText } from "./automationWords";
 import type { InterfaceLanguage } from "./i18n/locale";
 import { withParticle } from "./i18n/particle";
 import type { Automation, AutomationDraftCard, AutomationRunMark, DeskItem, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
@@ -154,6 +154,11 @@ export function lastText(automation: AutoFacts, words: Words): string {
   return t("autoCard.last.none");
 }
 
+/** `12-17`: a day as a row names it, today's by its time. */
+function dayText(at: number, now: number, zone: string | undefined, language: InterfaceLanguage, t: Translate): string {
+  return wallDay(at, zone) === wallDay(now, zone) ? whenText(at, now, zone, language, t) : wallDay(at, zone).slice(5);
+}
+
 /** A row's second line (정한 것 34) and whether it asks for the eye: only values the core keeps. */
 export function rowLine(automation: AutoFacts, words: Words): { text: string; turn: boolean } {
   const { t, language, zone, now } = words;
@@ -169,7 +174,7 @@ export function rowLine(automation: AutoFacts, words: Words): { text: string; tu
   if ((outcomes?.unchecked ?? 0) > 0) return { text: t("autoCard.line.unchecked", { count: outcomes!.unchecked }), turn: false };
   if ((outcomes?.quiet ?? 0) > 0) {
     const found = outcomes!.found_at_unix_ms;
-    return { text: found != null ? t("autoCard.line.quiet", { count: outcomes!.quiet, when: whenText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
+    return { text: found != null ? t("autoCard.line.quiet", { count: outcomes!.quiet, when: dayText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
   }
   if (last?.note) return { text: last.note, turn: false };
   if (autoNotify(automation) === "call") return { text: t("autoCard.notify.callName"), turn: false };
@@ -309,7 +314,9 @@ export function runShow(items: readonly DeskItem[], sameDay: (a: number, b: numb
     else heads.set(span.head.id, { kind: "day", at, first: span.run.number === 1 });
     lastDay = at;
     const end = span.rest.at(-1);
-    const answered = span.rest.some((item) => item.kind === "reply");
+    // A run whose thread still asks the operator has not ended, whatever it said before the question.
+    const asking = span.rest.some((item) => item.kind === "ask" && item.answer === null && !item.replaced);
+    const answered = !asking && span.rest.some((item) => item.kind === "reply");
     const foot: RunFoot | null = span.run.outcome === "unchecked" ? { kind: "miss", note: span.run.note ?? null }
       : span.run.outcome === "done" ? { kind: "done", note: span.run.note ?? null }
         : span.run.outcome === undefined && answered ? { kind: "unreported", note: null } : null;
