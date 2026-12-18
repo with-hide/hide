@@ -342,7 +342,8 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose
         onUntilDone={() => onCompose(t("autoCard.prompt.done", { name: card.name }))}
       />
       <span className={cn("mt-md flex min-w-0 items-center gap-sm", size === "phone" && "flex-wrap")} data-auto-draft-ready={schedule ? "yes" : "no"}>
-        <Button size="sm" disabled={!schedule || sending || !onRegister} onClick={() => register(false)} data-auto-draft-register="true">{t("autoCard.register")}</Button>
+        {/* Desk draws no lime button of its own (DESIGN_GUIDE): both answers are secondary, as the approval card's are. */}
+        <Button variant="secondary" size="sm" disabled={!schedule || sending || !onRegister} onClick={() => register(false)} data-auto-draft-register="true">{t("autoCard.register")}</Button>
         <Button variant="secondary" size="sm" disabled={!schedule || sending || !onRegister} onClick={() => register(true)} data-auto-draft-register-try="true">{t("autoCard.registerTry")}</Button>
       </span>
     </section>
