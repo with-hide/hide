@@ -51,7 +51,9 @@ const LOCK_WAIT: Duration = Duration::from_secs(60 * 60);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModelState {
     Missing,
-    Downloading { percent: u8 },
+    Downloading {
+        percent: u8,
+    },
     Ready,
     /// Ready, and being loaded for a session that started: the first
     /// session after a while waits for it, while its audio is kept.
@@ -198,12 +200,12 @@ impl ModelStore {
     }
 
     fn known_state(&self, known: &mut Known) -> ModelState {
-        *known.state.get_or_insert_with(|| {
-            match fs::metadata(self.dir.join(self.spec.file)) {
+        *known
+            .state
+            .get_or_insert_with(|| match fs::metadata(self.dir.join(self.spec.file)) {
                 Ok(meta) if meta.is_file() && meta.len() == self.spec.size => ModelState::Ready,
                 _ => ModelState::Missing,
-            }
-        })
+            })
     }
 
     /// Starts downloading the model unless it is ready or already
@@ -723,7 +725,10 @@ mod tests {
         let other = File::create(dir.path().join(LOCK)).unwrap();
         other.lock().unwrap();
         store.download();
-        assert_eq!(states.recv().unwrap(), ModelState::Downloading { percent: 0 });
+        assert_eq!(
+            states.recv().unwrap(),
+            ModelState::Downloading { percent: 0 }
+        );
         store.stop_download();
         assert_eq!(
             states.recv_timeout(Duration::from_secs(20)).unwrap(),
