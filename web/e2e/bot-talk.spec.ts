@@ -62,7 +62,8 @@ async function held(page: Page, box: Locator, scroll: Locator) {
       const shown = [...element.querySelectorAll<HTMLElement>("[data-scroll-anchor]")].find((one) => one.getBoundingClientRect().bottom > top);
       return shown ? `${shown.dataset.scrollAnchor}@${Math.round(shown.getBoundingClientRect().top - top)}` : null;
     }),
-    right: await page.locator("[data-desk-room]").getAttribute("data-desk-room"),
+    // The panel's tab in front at the room's right (mission-168), or none while it is folded.
+    right: await page.locator("[data-room-panel]").first().getAttribute("data-room-panel", { timeout: 1_000 }).catch(() => null),
   };
 }
 
@@ -88,7 +89,7 @@ test("typing in the conversation keeps the keyboard, a syllable being composed, 
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.imeSetComposition", { text: "궁", selectionStart: 1, selectionEnd: 1 });
     const before = await held(page, box, scroll);
-    expect(before).toMatchObject({ words: "사람들이 제일 궁", focused: true, right: "glance" });
+    expect(before).toMatchObject({ words: "사람들이 제일 궁", focused: true, right: "overview" });
 
     // A thread opens under the message of post 3, its line coming in there.
     const message = room.locator("[data-scroll-anchor]").filter({ has: page.locator("[data-desk-line='3']") });
