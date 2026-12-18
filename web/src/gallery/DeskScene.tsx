@@ -662,6 +662,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
         { kind: "user", id: 1, text: "갤러리 캡처 라이트·다크로 비교해줘", at_ms: now, mentions: [] },
         { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "갤러리 비교를 새 스레드로 띄웠어요.", at_ms: now, state: "done", thought_ms: null },
         { kind: "job", id: 3, job_id: "gallery" },
+        // A post that starts with a long quote: its head is cut at the message's width, never wider than the conversation.
+        { kind: "user", id: 4, text: "> [갤러리 비교를 새 스레드로 띄웠어요. 라이트와 다크 캡처를 나란히 놓고 글자 대비와 테두리, 그림자까지 비교해 볼게요](#item-2)\n> 갤러리 비교를 새 스레드로 띄웠어요.\n\n테두리만 먼저 봐 줘", at_ms: now, mentions: [] },
       ];
       body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, { jobs: { gallery } })}
         session={<ThreadColumn job={gallery} updates={thread.updates} parts={thread.parts} />} />;
