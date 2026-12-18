@@ -19,7 +19,7 @@ import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 import { ReadState, useReadOn } from "./all-threads";
 import { RowOverlayButton } from "../ui/row-button";
-import { GLANCE_ROW, GlanceGroup, GlanceMore, GlancePageFrame, GlanceSlot } from "./glance-panel";
+import { GLANCE_ROW, GlanceGroup, GlanceMore, GlancePageFrame } from "./glance-panel";
 import { ThreadRow, type ThreadRowPresses } from "./thread-row";
 
 // The bot's talk from outside (contract B17, drawing 18; mission-168 frame 17, design.md settled 4). 개요's `바깥에서 온 대화`
@@ -297,7 +297,7 @@ function InviteRow({ invite, botName, actions, onShow }: { invite: AccessInvite;
   );
   return (
     <div className={cn("flex min-w-0 items-start py-xs", GLANCE_ROW)} data-access-invite={invite.id} data-access-invite-expired={String(expired)}>
-      <GlanceSlot className="h-(--size-sidebar-line)"><ConnectionFace name={invite.name} size="row" className="opacity-(--opacity-dimmed)" /></GlanceSlot>
+      <span className="flex h-(--size-sidebar-line) shrink-0 items-center"><ConnectionFace name={invite.name} size="row" className="opacity-(--opacity-dimmed)" /></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-body font-semibold text-foreground">{t("externalTools.invites.waiting")}</span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-xs text-caption text-subtle-foreground" data-access-invite-line={invite.id}>

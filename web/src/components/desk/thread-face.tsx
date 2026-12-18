@@ -40,7 +40,7 @@ const LINE = {
 const PLACE: Record<FacePlace, { head: string; title: string; small: string; under: string; logoUnder?: string; end: string; read: string; press?: string; inline?: boolean; weights?: Record<keyof typeof WEIGHT, string> }> = {
   line: LINE,
   "phone-line": { ...LINE, press: "-my-md py-md" },
-  row: { head: "items-start gap-sm", title: "text-body", small: "text-caption", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
+  row: { head: "items-start gap-sm", title: "text-body", small: "text-caption", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", logoUnder: "pl-[calc(var(--size-icon)+var(--size-agent-badge-compact)+var(--spacing-sm)*2)]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
   phone: { head: "items-start gap-sm", title: "text-subhead", small: "text-body", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
 };
 /** What a line says: as `talkLines.ts` words it, or the words of a thread not sent yet (`draft`). */
