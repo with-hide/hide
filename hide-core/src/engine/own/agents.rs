@@ -703,12 +703,15 @@ pub(super) struct Left {
 pub(super) enum LeftAnswer {
     /// Whether the process still runs under the pane's shell.
     Runs(bool),
-    /// The node did not answer now (not reached, busy, not connected, the
-    /// pane's program still starting): asked again a little later.
+    /// The node did not answer now (not reached, busy at either end of the
+    /// link, not connected, the pane's program still starting, or any
+    /// refusal not known to last): asked again a little later, at most
+    /// [`LEFT_TRIES`] times a prompt.
     Unanswered,
     /// The node refused the look for good: one that does not know it (an
-    /// older node), a pane it no longer has or whose program ended. Asking
-    /// again would answer the same.
+    /// older node answers `invalid_request` or `unsupported`, a holder too
+    /// old `unsupported_holder`), a pane it no longer has or whose program
+    /// ended. Asking again would answer the same.
     Refused,
 }
 
@@ -719,16 +722,19 @@ impl LeftAnswer {
     ) -> Self {
         match reply {
             Ok(process) => Self::Runs(process.is_some()),
-            Err(HolderError::Unreachable { .. }) => Self::Unanswered,
+            Err(HolderError::NoPane { .. }) => Self::Refused,
             Err(HolderError::Refused { code, .. })
-                if matches!(
-                    code.as_str(),
-                    "node_not_connected" | "node_busy" | hide_node_link::holders::PANE_STARTING
-                ) =>
+                if [
+                    hide_node_link::ErrorCode::InvalidRequest.as_str(),
+                    hide_node_link::ErrorCode::Unsupported.as_str(),
+                    hide_node_link::holders::UNSUPPORTED_HOLDER,
+                    hide_node_link::holders::PANE_NOT_RUNNING,
+                ]
+                .contains(&code.as_str()) =>
             {
-                Self::Unanswered
+                Self::Refused
             }
-            Err(HolderError::Refused { .. } | HolderError::NoPane { .. }) => Self::Refused,
+            Err(HolderError::Refused { .. } | HolderError::Unreachable { .. }) => Self::Unanswered,
         }
     }
 }

@@ -8461,9 +8461,16 @@ mod tests {
         settles("the agent is found gone", || runs_no_agent(&engine, &pane));
     }
 
-    /// Which replies of the node may be answered when asked again.
+    /// Which replies of the node may be answered when asked again, by the
+    /// codes the node and its link send: only a refusal known to last
+    /// (`invalid_request` or `unsupported` from a node that does not know the
+    /// ask, `unsupported_holder`, `pane_not_running`, no such pane) is
+    /// refused for good; the link's own `node_busy` and `node_not_connected`,
+    /// the node's queue full (`busy`, `hide-host` `serve`), a pane still
+    /// starting, an unreachable node and any code not known to last are
+    /// asked again.
     #[test]
-    fn a_reply_to_the_look_is_unanswered_only_while_asking_again_may_answer() {
+    fn a_reply_to_the_look_is_refused_for_good_only_when_it_lasts() {
         use agents::LeftAnswer;
         let refused = |code: &str| {
             Err(HolderError::Refused {
@@ -8479,7 +8486,9 @@ mod tests {
         for code in [
             "node_not_connected",
             "node_busy",
+            hide_node_link::ErrorCode::Busy.as_str(),
             hide_node_link::holders::PANE_STARTING,
+            "a_code_no_one_knows_yet",
         ] {
             assert_eq!(
                 LeftAnswer::of(&refused(code)),
@@ -8488,8 +8497,9 @@ mod tests {
             );
         }
         for code in [
-            "invalid_request",
-            "unsupported",
+            hide_node_link::ErrorCode::InvalidRequest.as_str(),
+            hide_node_link::ErrorCode::Unsupported.as_str(),
+            hide_node_link::holders::UNSUPPORTED_HOLDER,
             hide_node_link::holders::PANE_NOT_RUNNING,
         ] {
             assert_eq!(
