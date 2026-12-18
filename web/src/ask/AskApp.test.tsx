@@ -1165,6 +1165,19 @@ it("is sized by its outer edges away from Hide, and stands at the height the ope
   expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.height).toBe(`${chosen}px`);
 });
 
+it("closes the list of past conversations on Esc before anything else, and keeps the window", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(ready("p1")));
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
+  expect(document.querySelector("[data-ask-history-list]")).not.toBeNull();
+  await press("Escape");
+  expect(document.querySelector("[data-ask-history-list]")).toBeNull();
+  // The pick still stands: Esc took the list alone.
+  expect(document.querySelector("[data-ask-target]")).not.toBeNull();
+  expect([bridge.close, bridge.fold].map((call) => call.mock.calls.length)).toEqual([0, 0]);
+});
+
 it("dictates in its box as the room's does: the desktop's chord listens, ↵ fills the box unsent, esc cancels and keeps the window", async () => {
   // The small window is a desktop page: its preload gives it `hideAsk`, so it reads the desktop's chord.
   vi.stubGlobal("hideAsk", bridge);
@@ -1203,17 +1216,4 @@ it("dictates in its box as the room's does: the desktop's chord listens, ↵ fil
   expect(box().value).toBe("이 에러 무슨 뜻이야");
   expect(bridge.close).not.toHaveBeenCalled();
   expect(voice()).toEqual(["voice_model_read", "voice_start", "voice_stop", "voice_start", "voice_cancel"]);
-});
-
-it("closes the list of past conversations on Esc before anything else, and keeps the window", async () => {
-  withConversation();
-  await render();
-  await act(async () => push(ready("p1")));
-  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
-  expect(document.querySelector("[data-ask-history-list]")).not.toBeNull();
-  await press("Escape");
-  expect(document.querySelector("[data-ask-history-list]")).toBeNull();
-  // The pick still stands: Esc took the list alone.
-  expect(document.querySelector("[data-ask-target]")).not.toBeNull();
-  expect([bridge.close, bridge.fold].map((call) => call.mock.calls.length)).toEqual([0, 0]);
 });
