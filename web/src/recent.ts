@@ -25,6 +25,7 @@
 import { deskOn } from "./desk";
 import { botOf, rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
+import { threadTabName } from "./threadTabs";
 import { DEFAULT_BOT, type DeskRoomWindow } from "./deskRoom";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { allProjectsCount } from "./navigation";
@@ -633,7 +634,7 @@ export function placeItem(rest: SnapshotRest | null, place: RecentPlace): CycleI
       if (place.thread !== undefined) {
         const row = threadRow(place.thread, state.deskThreads);
         if (!row || rowBot(row) !== place.bot) return null;
-        return { key, title: `#${row.number} ${row.title}`, detail: { kind: "desk", unread: row.unread, bot, thread: true }, kind: "desk", chip: null, agent: null, target: { kind: "desk", bot: place.bot, thread: row.number } };
+        return { key, title: threadTabName(row.number, row.title), detail: { kind: "desk", unread: row.unread, bot, thread: true }, kind: "desk", chip: null, agent: null, target: { kind: "desk", bot: place.bot, thread: row.number } };
       }
       const unread = (bot ? state.deskThreads?.bots?.find((one) => one.bot === bot.id)?.unread : undefined) ?? state.deskThreads?.unread ?? false;
       return { key, title: bot?.name ?? "", detail: { kind: "desk", unread, bot, thread: false }, kind: "desk", chip: null, agent: null, target: { kind: "desk", bot: place.bot, thread: null } };
