@@ -41,6 +41,7 @@ import { rowBotFace } from "../deskBots";
 import { DEFAULT_BOT } from "../deskRoom";
 import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
 import { configureFileBytes } from "../fileBytes";
+import { configureVoice } from "../voice/dictation";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRows, threadRow } from "../deskThreads";
 import { agoText } from "../externalTools";
@@ -75,8 +76,11 @@ export function useAskConnection(): RefObject<DispatchFn | null> {
     const before = configureDeskThreadCalls(session.dispatch);
     // A message's picture, the pick that went with it, is read back from Hide as the main window reads it.
     configureFileBytes(session.dispatch);
+    // Dictation in the box speaks to this machine's daemon on this page's own connection (`voice/dictation.ts`).
+    const voiceBefore = configureVoice({ events: createActions(session.dispatch), sendAudio: session.sendBinary });
     return () => {
       dispatch.current = null;
+      configureVoice(voiceBefore);
       configureDeskThreadCalls(before);
       session.close();
     };
@@ -544,7 +548,7 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
  * the room's agent bar (`bar`); it takes files by the room's own tray (`tray`), and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, tray, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, tray, voice = "ask", onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -566,6 +570,8 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   answering?: boolean;
   /** The files the box takes, the room's own tray: its paperclip after `lead`, its chips over the words, a drop and a paste. */
   tray?: ComposerTray;
+  /** The box's dictation key (docs/ui-behavior/voice-input.md); the gallery names one per box it draws. */
+  voice?: string;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
@@ -582,6 +588,8 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       textRef={textRef}
       label={t("ask.label")}
       placeholder={t(talking ? "ask.placeholderNone" : "ask.placeholder")}
+      // Its one box dictates as the room's does (docs/ui-behavior/voice-input.md).
+      voice={voice}
       target={update ? <TargetChip update={update} onRemove={onRemove} /> : null}
       focused
       waiting={waiting}

@@ -119,6 +119,8 @@ One row is one thing the screen names. A word in the last column is not used for
 | A machine that runs panes | device | 기기 | デバイス | 设备 | 디바이스, 장치, マシン (the platform names `This Mac`, `This PC` and `This computer` stay as `common.*` says; Korean writes `Mac` in Latin letters) |
 | One terminal of a tab | pane | 터미널 (`pane` only in `pane ID` and commands) | ペイン | 窗格 | 페인, pane in a sentence, 패널, 面板 |
 | A project's folder on a device | checkout | 체크아웃 | チェックアウト | 检出目录 | checkout, 작업 폴더 |
+| Speaking into a message box to fill it with text (`voice.*`) | dictate | 말로 쓰기 | 音声入力 | 语音输入 | 음성 입력 for the button, 받아쓰기 for the action, voice typing |
+| The speech model dictation downloads | speech model | 받아쓰기 모델 | 音声認識モデル | 语音识别模型 | Whisper in screen text, 음성 모델 |
 | The engine's workspace | workspace | 작업공간 (the tab named `Workspace` keeps its name) | ワークスペース | 工作区 | 워크스페이스 |
 | Git worktree | worktree | 워크트리 | ワークツリー | 工作树 | worktree |
 | An agent started by another | child agent | 자식 에이전트 (count: 개) | 子エージェント | 子智能体 | 하위, 형제 as a heading |

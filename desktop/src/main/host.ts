@@ -16,6 +16,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notif
 import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-updater";
 import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type AppNotesRow, type AskHotkeyStatus, type ExternalGrant } from "../../../web/src/host";
 import { keySystemOf, pageKeepsKeyboard, systemRegistry, type Chord } from "../../../web/src/shortcuts";
+import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { readAskChord } from "./ask/hotkey";
 import type { MenuCommand } from "./menu";
 import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_CONTINUE_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
@@ -91,7 +92,6 @@ const HEALTH_TIMEOUT_MS = 1_500;
 const LOST_AFTER_MISSES = 2;
 const LOST_POLL_MS = 3_000;
 const STATUS_PAGE = statusPageFile(__dirname);
-const CLIPBOARD_PERMISSIONS = new Set(["clipboard-read", "clipboard-sanitized-write"]);
 
 export type HostState =
   | { kind: "connecting" }
@@ -2056,11 +2056,12 @@ export class DesktopHost {
   }
 
   private guardSession(): void {
+    // The daemon's page, the main window's and the small window's alike: its clipboard, and its microphone for dictation.
     session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
-      callback(this.isDaemonUrl(details.requestingUrl) && CLIPBOARD_PERMISSIONS.has(permission));
+      callback(this.isDaemonUrl(details.requestingUrl) && shellRequestAllowed(permission, details));
     });
-    session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) => {
-      return origin === this.daemonOrigin() && CLIPBOARD_PERMISSIONS.has(permission);
+    session.defaultSession.setPermissionCheckHandler((_contents, permission, origin, details) => {
+      return origin === this.daemonOrigin() && shellCheckAllowed(permission, details);
     });
   }
 }

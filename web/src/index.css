@@ -113,6 +113,24 @@
 }
 
 /*
+ * The words a dictation just put in a message box (`FillWash`, docs/ui-behavior/voice-input.md): the accent at
+ * --opacity-dictated-fill, stronger than a found message's since it marks a few words rather than a whole message
+ * (operator decision 2026-12-18, the approved mockup's 22%), fading out over --motion-quote-found once.
+ */
+@theme inline {
+  --animate-dictated: dictated calc(var(--motion-quote-found) * 1s) ease-out 1;
+}
+@keyframes dictated {
+  0%,
+  40% {
+    background-color: color-mix(in oklab, var(--primary) calc(var(--opacity-dictated-fill) * 100%), transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/*
  * A thread the bot opened while the operator reads or writes (`ThreadLines`): its line slides in under the message it
  * started from over --motion-list-move seconds and lights once (`FoundWash`); the words around it are laid out at once,
  * so nothing the operator is at moves twice. A reduced-motion setting shows it as it is.

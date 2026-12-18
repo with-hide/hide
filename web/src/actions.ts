@@ -3459,6 +3459,31 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * Dictation (`voice/dictation.ts`, contract `voice`), each to this window's own daemon, which transcribes on this
+     * machine: where the speech model stands (answered once and then on every change), fetching it, and a session's
+     * start, its stop (the last phrase is transcribed and `voice_final` ends it) and its cancel (nothing more comes).
+     * The audio itself rides the socket as binary frames, never as an event.
+     */
+    voiceModelRead() {
+      return dispatch({ schema_version: 2, kind: "voice_model_read", payload: {} }) !== false;
+    },
+    voiceModelDownload() {
+      return dispatch({ schema_version: 2, kind: "voice_model_download", payload: {} }) !== false;
+    },
+    voiceModelDownloadCancel() {
+      dispatch({ schema_version: 2, kind: "voice_model_download_cancel", payload: {} });
+    },
+    voiceStart(session: string) {
+      return dispatch({ schema_version: 2, kind: "voice_start", payload: { session } }) !== false;
+    },
+    voiceStop(session: string) {
+      dispatch({ schema_version: 2, kind: "voice_stop", payload: { session } });
+    },
+    voiceCancel(session: string) {
+      dispatch({ schema_version: 2, kind: "voice_cancel", payload: { session } });
+    },
+
+    /**
      * `×` on a thread's question in its `확인할 것` (`dismissed`), or `되돌리기` (`open`), by the question's id
      * (`desk:<thread>:<item>`): it leaves 내 차례, 쉬는 중, the tray and its bot's list, or comes back, as a session's does.
      */

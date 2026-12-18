@@ -241,6 +241,7 @@
   --proposed-conversation-glyph: 16px;
   --opacity-subtle-fill: 0.08;
   --opacity-selected-fill: 0.09;
+  --opacity-dictated-fill: 0.22;
   --opacity-emphasis-fill: 0.16;
   --opacity-disabled: 0.45;
   --opacity-dimmed: 0.5;

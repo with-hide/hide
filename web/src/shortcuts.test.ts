@@ -132,6 +132,7 @@ describe("shortcut registry", () => {
       open_sidebar_prs: "⇧⌘R",
       desk_terminal: "⌘J",
       find_in_pane: "⌘F",
+      voice_input: "⇧⌘S",
       save_file: "⌘S",
       keep_open: "⇧⌘K",
       split_right: "⌘D",
@@ -349,7 +350,7 @@ describe("browser pane chord overrides (S5 B9, B10)", () => {
         "toggle_sidebar_lens", "toggle_lane_project", "toggle_lane_memory", "toggle_lane_explorer", "toggle_lane_changes", "open_project_memory", "open_sidebar_prs", "desk_terminal",
         "focus_next_agent_area", "focus_previous_agent_area", "grow_agent_area", "shrink_agent_area",
         "focus_next_view_area", "focus_previous_view_area", "grow_view_area", "shrink_view_area",
-        "copy_path", "copy_relative_path",
+        "copy_path", "copy_relative_path", "voice_input",
       ].sort(),
     );
     for (const id of EDITABLE_PANE_COMMANDS) expect(REGISTRY.some((command) => command.id === id)).toBe(true);
@@ -495,6 +496,8 @@ describe("Windows and Linux (operator decision 2026-10-03)", () => {
       open_sidebar_prs: "Alt+Shift+R",
       desk_terminal: "Ctrl+Shift+J",
       find_in_pane: "Ctrl+Shift+F",
+      // ⇧⌘S by the rule: Ctrl+Shift+S is Save file's there.
+      voice_input: "Alt+Shift+S",
       save_file: "Ctrl+Shift+S",
       keep_open: "Alt+Shift+K",
       split_right: "Ctrl+Shift+D",

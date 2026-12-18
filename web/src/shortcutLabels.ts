@@ -72,7 +72,7 @@ export function commandGroupTitle(group: Command["group"], t: TFunction<"transla
 }
 
 export function passthroughText(passthrough: Passthrough, t: TFunction<"translation">): string {
-  return t(passthrough === "explorer" ? "commands.explorerOnly" : "commands.trashMacHint");
+  return t(passthrough === "explorer" ? "commands.explorerOnly" : passthrough === "message_box" ? "commands.messageBoxOnly" : "commands.trashMacHint");
 }
 
 /** Why a chord is refused, in the operator's language. */

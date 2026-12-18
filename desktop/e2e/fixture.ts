@@ -420,8 +420,11 @@ function daemonLogTails(states: string[], root: string, home: string): string[] 
   return tails;
 }
 
-/** Starts the app with the focus guard preloaded, reporting into the running test's folder. */
-async function start(appDir: string, env: Record<string, string>, executablePath?: string): Promise<ElectronApplication> {
+/**
+ * Starts the app with the focus guard preloaded, reporting into the running test's folder; `switches` are Chromium's
+ * own, after the fixture's (a recording as the microphone, `voice-input.spec.ts`).
+ */
+async function start(appDir: string, env: Record<string, string>, executablePath?: string, switches: readonly string[] = []): Promise<ElectronApplication> {
   assertIsolated(env);
   if (!focusReports) throw new Error("launch the desktop app from a test imported from desktop/e2e/fixture.ts, so its focus guard runs");
   const owner = isolations.get(env.HOME!);
@@ -440,7 +443,7 @@ async function start(appDir: string, env: Record<string, string>, executablePath
     // A packaged app is given as `executablePath`; otherwise the app folder runs on the fused copy of Electron.
     const fused = executablePath ?? process.env[FUSED_ELECTRON_ENV];
     if (!fused) throw new Error(`${FUSED_ELECTRON_ENV} is not set: the global setup makes the fused Electron an end-to-end launch runs on`);
-    const app = await electron.launch({ executablePath: fused, args: ["-r", FOCUS_GUARD, ...(!executablePath ? [appDir] : []), ...BACKGROUND_SWITCHES, `--hide-e2e-focus-report=${report}`], cwd: appDir, env });
+    const app = await electron.launch({ executablePath: fused, args: ["-r", FOCUS_GUARD, ...(!executablePath ? [appDir] : []), ...BACKGROUND_SWITCHES, ...switches, `--hide-e2e-focus-report=${report}`], cwd: appDir, env });
     // Taken now: `app.process()` throws once the app is closed. The home
     // retains this handle beyond test teardown if closing the app fails.
     const child = app.process();
@@ -519,8 +522,8 @@ export async function launch(
  * (checked by reading the window through the main process when Playwright's
  * page did not). The main process sees the window as the operator does.
  */
-export async function relaunch(env: Record<string, string>, { appDir = DESKTOP_DIR }: { appDir?: string } = {}): Promise<ElectronApplication> {
-  const app = await start(appDir, env);
+export async function relaunch(env: Record<string, string>, { appDir = DESKTOP_DIR, switches = [] }: { appDir?: string; switches?: readonly string[] } = {}): Promise<ElectronApplication> {
+  const app = await start(appDir, env, undefined, switches);
   await dumpOnFailure("shell wait", () => shellWaitSides(app), () =>
     expect
       .poll(
@@ -715,8 +718,8 @@ export async function fitWindow(app: ElectronApplication, wanted: { width: numbe
  * the host drops a superseded load as not a failure, so the window stays on
  * the status page with no socket, or the spec's reload is the one aborted.
  */
-export async function launchShell(env: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
-  const app = await relaunch(env);
+export async function launchShell(env: Record<string, string>, { switches = [] }: { switches?: readonly string[] } = {}): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await relaunch(env, { switches });
   return { app, page: await shellPage(app) };
 }
 

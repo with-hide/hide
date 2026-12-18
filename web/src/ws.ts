@@ -1,5 +1,6 @@
 import { receiveAgentNotice } from "./agentNotices";
 import { configureAttachments, receiveAttachmentRefusal } from "./attachments";
+import { loseVoiceConnection, receiveVoiceFrame, stopVoice } from "./voice/dictation";
 import type { AgentNotice } from "./generated/hided-ws";
 import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff } from "./connection";
 import { clearPending, receiveBytes, receiveBytesError, receiveBytesRefusal } from "./fileBytes";
@@ -158,6 +159,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     refuseWaitingAccessCalls();
     refuseWaitingGuestCloses();
     resetBrowserComments();
+    loseVoiceConnection();
   };
 
   const open = () => {
@@ -291,6 +293,11 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         else if (answer.dropped) closeBrowserNote(key);
         return;
       }
+      // Dictation answers the window that records, never the snapshot (`voice/dictation.ts`).
+      if (frame.type.startsWith("voice_")) {
+        receiveVoiceFrame(frame);
+        return;
+      }
       if (frame.type === "thread_input_result") {
         receiveThreadInputResult(frame.payload as unknown as NonNullable<import("./snapshot").SessionThreadSection["input"]>);
         return;
@@ -401,6 +408,9 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   // A tile shown again opens its view at once; a hidden one stays closed.
   bridge?.onVisible((visible) => {
     hidden = !visible;
+    // A page of another machine's screen is never hidden to itself; its tile going away stops a dictation, which fills
+    // its box (`voice/dictation.ts`).
+    if (!visible) stopVoice();
     if (!visible || closed) return;
     if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) return;
     if (reconnectTimer) window.clearTimeout(reconnectTimer);

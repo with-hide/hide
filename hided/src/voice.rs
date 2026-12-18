@@ -53,6 +53,21 @@ impl Dictation {
     /// A test's own model file (`HIDE_TEST_VOICE_MODEL`, with its size)
     /// takes the pinned model's place, ready as it is.
     pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>) -> Arc<Self> {
+        // The engine's notes, never what was said: the backend it started on
+        // and each phrase's length and word count.
+        hide_voice::report_to(|note| match note {
+            hide_voice::Note::Backend { lines } => hide_core::diagnostic!(json!({
+                "component": "voice", "kind": "voice.backend", "lines": lines,
+            })),
+            hide_voice::Note::Phrase {
+                session,
+                millis,
+                words,
+            } => hide_core::diagnostic!(json!({
+                "component": "voice", "kind": "voice.phrase", "engine_session": session,
+                "millis": millis, "words": words,
+            })),
+        });
         let (model, _) = watch::channel(ModelState::Missing);
         let told = model.clone();
         let listener = move |state| {

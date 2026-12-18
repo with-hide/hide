@@ -134,6 +134,7 @@ export type CommandId =
   | "desk_terminal"
   | "keep_open"
   | "find_in_pane"
+  | "voice_input"
   | "save_file"
   | "move_to_trash"
   | "copy_path"
@@ -269,7 +270,7 @@ export type Command = {
 };
 
 /** Why a chord is not intercepted; the sheet and Settings word each in the operator's language. */
-export type Passthrough = "explorer" | "explorer_terminal_clears_line";
+export type Passthrough = "explorer" | "explorer_terminal_clears_line" | "message_box";
 
 export const REGISTRY: readonly Command[] = [
   { id: "new_tab", title: "New tab", group: "Tabs", browser: { code: "KeyT", alt: true }, electron: { code: "KeyT", meta: true }, moved: true },
@@ -310,6 +311,10 @@ export const REGISTRY: readonly Command[] = [
   { id: "open_sidebar_prs", title: "Open PR list", group: "Panels", browser: { code: "KeyR", alt: true, shift: true }, electron: { code: "KeyR", meta: true, shift: true }, moved: true },
   { id: "desk_terminal", title: "Conversation ⇄ terminal", group: "Navigate", browser: { code: "KeyJ", alt: true, shift: true }, electron: { code: "KeyJ", meta: true }, moved: true },
   { id: "find_in_pane", title: "Find in pane", group: "Panes", browser: { code: "KeyF", meta: true }, electron: { code: "KeyF", meta: true }, moved: false },
+  // Dictation in the message box that holds the keyboard (a bot room's, a thread's, Hide & Peek's): the box answers it,
+  // so a terminal keeps ⇧⌘S, and the window never runs it. Off macOS the rule makes it Alt+Shift+S, since Ctrl+Shift+S
+  // is Save file's there; no shell, agent CLI or Chrome keeps either.
+  { id: "voice_input", title: "Dictate", group: "Panes", browser: { code: "KeyS", meta: true, shift: true }, electron: { code: "KeyS", meta: true, shift: true }, moved: false, passthrough: "message_box" },
   { id: "save_file", title: "Save file", group: "Panes", browser: { code: "KeyS", meta: true }, electron: { code: "KeyS", meta: true }, moved: false },
   { id: "keep_open", title: "Keep open", group: "Panes", browser: { code: "KeyK", meta: true, shift: true }, electron: { code: "KeyK", meta: true, shift: true }, moved: false },
   { id: "split_right", title: "Split right", group: "Panes", browser: { code: "KeyD", meta: true }, electron: { code: "KeyD", meta: true }, moved: false },
@@ -559,6 +564,7 @@ export const EDITABLE_PANE_COMMANDS: readonly CommandId[] = [
   ...AREA_COMMANDS,
   "copy_path",
   "copy_relative_path",
+  "voice_input",
 ];
 
 /**
