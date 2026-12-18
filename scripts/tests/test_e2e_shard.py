@@ -177,7 +177,8 @@ class Splitting(unittest.TestCase):
         self.assertEqual({key: nightly.get(key) for key in keys}, {key: lane.get(key) for key in keys})
 
     # The nightly's macOS `@platform` lane deals from its own table, recorded
-    # from its single-shard nightly jobs (2026-12-02..16). It is sized by the
+    # from its single-shard nightly jobs (2026-12-02..16) and its first
+    # two-shard run (50184437300). It is sized by the
     # shard's step cap alone: a macOS shard holds one of the five macOS runners
     # the organization runs at once, so the lane takes the fewest shards whose
     # heaviest plans at most 60 % of the 20-minute cap. On one shard the suite
