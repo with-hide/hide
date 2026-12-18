@@ -1130,10 +1130,12 @@ impl Runtime {
                 match call {
                     Some((true, _)) => return false,
                     // A call that cannot stand ends the run as its turn did.
-                    Some((false, call)) if self.desk_automation_call(post.number, call) => {
-                        return true;
+                    Some((false, call)) => {
+                        if self.desk_automation_call(post.number, call) {
+                            return true;
+                        }
                     }
-                    _ => {}
+                    None => {}
                 }
                 self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
                 if let Some(automation) = self.automation_mut(&key.0) {
@@ -1286,11 +1288,11 @@ impl Runtime {
         else {
             return false;
         };
-        let Some(line) = self.desk.threads.line(thread) else {
+        let Some((agent, profile)) = self.desk_automation_ran_on(thread) else {
             return false;
         };
         let selection = self.desk_post_selection(bot, runner.agent.clone());
-        selection.agent == line.agent && selection.profile == line.profile
+        selection.agent == agent && selection.profile == profile
     }
 
     /// The bot `bot` is deleted (PRD bot-automation D-14): each automation

@@ -286,6 +286,16 @@ impl Runtime {
         }
     }
 
+    /// The agent and the profile thread `thread` runs on, which a run's
+    /// message set (`desk_automation_run`).
+    pub(in crate::runtime) fn desk_automation_ran_on(
+        &self,
+        thread: u64,
+    ) -> Option<(Option<crate::desk::AdapterId>, Option<String>)> {
+        let line = self.desk.threads.line(thread)?;
+        Some((line.agent, line.profile.clone()))
+    }
+
     /// Whether thread `thread` puts a question to the operator: its
     /// agent's, Hide AI's read of its last reply, or an automation's call;
     /// a time comes to nothing while one stands (round-3 decision 8).
