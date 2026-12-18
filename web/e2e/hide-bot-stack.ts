@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
 import { agentPane, reportedMarker } from "./agent-pane";
+import { deskStore } from "./bot-seat";
 import { startedAgentIn } from "./daemon-actions";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { connectStateDir, useControl } from "./hided-control.mjs";
@@ -18,19 +19,8 @@ import { enterWorkspace } from "./wire";
 const POSTED = 1_796_000_000_000;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-/** Hide Bot switched on. */
-export function deskStore(): string {
-  return JSON.stringify({
-    schema_version: 1,
-    selection: { agent: "claude", model: null, effort: null },
-    settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8 },
-    conversation: { generation: 1, dropped: 0, next_id: 1, items: [] },
-    sessions: [],
-    choices: [],
-    read: true,
-    changed_at_ms: 1,
-  });
-}
+// Hide Bot switched on, as the bot seat writes it.
+export { deskStore };
 
 /** How many sessions thread 1 started: past what the strip shows at the panel's width, so its tabs slide. */
 export const SPAWNS = 7;

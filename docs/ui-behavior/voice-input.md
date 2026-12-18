@@ -1,6 +1,7 @@
-# Dictation in a message box
+# Dictation and talk mode in a message box
 
-- Code: `web/src/voice/`, `web/src/components/desk/voice-parts.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/components/desk/caret-line.ts`, `web/src/DeskTalk.tsx`, `web/src/ask/AskApp.tsx`, `web/src/actions.ts`, `web/src/ws.ts`, `web/src/shortcuts.ts`, `web/src/i18n/resources/voice.ts`, `web/src/gallery/voiceScene.ts`, `desktop/src/main/pagePermissions.ts`, `desktop/src/main/host.ts`, `desktop/src/main/remoteScreens.ts`, `desktop/scripts/package.mjs`, `contracts/app-identity.json`
+- Code: `web/src/voice/`, `web/src/components/desk/voice-parts.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/caret-line.ts`, `web/src/DeskTalk.tsx`, `web/src/talkSend.ts`, `web/src/ask/AskApp.tsx`, `web/src/ask/ask.ts`, `web/src/mobile/botDesk.ts`, `web/src/actions.ts`, `web/src/ws.ts`, `web/src/shortcuts.ts`, `web/src/i18n/resources/voice.ts`, `web/src/gallery/voiceScene.ts`, `desktop/src/main/pagePermissions.ts`, `desktop/src/main/host.ts`, `desktop/src/main/remoteScreens.ts`, `desktop/scripts/package.mjs`, `contracts/app-identity.json`
+- Talk mode's post mark: `hide-core/src/model/desk.rs` (`DeskItem::User::spoken`, `DeskThreadSend::spoken`, `DeskSnapshot::spoken_posts`), `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 - Engine: `hide-voice/`, `hided/src/voice.rs`, the wire in `contracts/hided-ws.schema.json` (`voice`), and [ADR 0069](../adr/0069-dictation-on-this-machine.md)
 
@@ -13,7 +14,8 @@ The sound goes to the Hide that serves the window, which turns it into text on t
 ## The button and the chord
 
 🎤 is a quiet icon button right after 📎 in the box's bar (in the small window after its `앱 붙이기` icon and 📎), and the bar's first control in a box with neither; in the one-line box it stands before send (`VoiceButton`).
-Hovering it says `말로 쓰기` with the chord the registry gives on this system: `⇧⌘S` on macOS, `Alt+Shift+S` on Windows and Linux by the rule, since `Ctrl+Shift+S` is Save file's there ([navigation.md](navigation.md#keyboard-shortcuts-per-system)).
+Hovering it says `말로 쓰기` with the chord the registry gives on this system: `⇧⌘S` on macOS, `Alt+Shift+S` on Windows and Linux by the rule, since `Ctrl+Shift+S` is Save file's there ([navigation.md](navigation.md#keyboard-shortcuts-per-system)); in a box that talks it adds `두 번 누르면 대화모드`.
+The chord pressed again within 450 ms (`CHORD_TWICE_MS`) is talk mode's, and the dictation its first press started becomes the talk's first turn in place, on the same session ([Talk mode](#talk-mode)); one press stays dictation.
 The chord is the registry's `voice_input`, listed in Settings › Shortcuts and rebound there, and answered only by the box that holds the keyboard (`passthrough: "message_box"`): the window never runs it and the app menu carries no accelerator for it, so in a terminal the keys reach the program as before.
 While an input method composes (a Hangul syllable not yet finished), the chord is the input method's and does nothing, as every chord of the registry does then (`composingKey`), so the syllable stays whole; the chord pressed after the composition listens.
 The small window reads the desktop app's stored chord, as the main window does.
@@ -66,3 +68,58 @@ The window records with echo cancellation and noise suppression on, and turns th
 The desktop app lets Hide's own page, the main window's, the small window's and another machine's screen in it, capture sound and nothing more: a request for the camera or the screen, or from any other page, is refused (`desktop/src/main/pagePermissions.ts`).
 On macOS the system asks once, with the sentence `contracts/app-identity.json` gives `NSMicrophoneUsageDescription`, which the package writes into the app's Info.plist in place of Electron's own; since hide.app is the responsible process for the programs its terminals run, the same sentence and grant cover a program in a pane that asks for the microphone, and the sentence says so.
 On Windows a microphone the privacy settings keep from desktop apps, and on Linux one the system cannot open, shows the refusal line.
+
+## Talk mode
+
+The person speaks, Hide sends what they said as they stop, and the bot's answer is read aloud with the system's voice; speaking while it reads stops the reading and listens again.
+The bot room's box, a Hide Bot thread's box and the small window of Hide & Peek talk; a box that starts a new thread from a message does not, nor a session's box.
+The phone's talk mode, with the phone's own dictation, is its own node (mission-167).
+
+### Turning it on and off
+
+The waveform (`AudioLines`) is a quiet icon button just left of send, its hint `대화모드` with `⇧⌘S 두 번` (`TalkButton`); the dictation chord pressed twice does the same, and 🎤 stays where dictation put it.
+In talk mode the box's place is the talk bar (`TalkBar`): the state, the waveform of what the microphone hears, and `대화 끝 esc`; the small window's is the short form, its `끝` alone, with the picked area's chip over it.
+The state moves 듣는 중 → 글자로 바꾸는 중 → 답하는 중 → 읽는 중 → 듣는 중 (`talkPhase`): the lime dot breathes while it listens or reads, a spinner stands while it turns words into text or waits for the answer, and the waveform goes quiet then.
+The mockup's row of the four states under the bar is its legend for the cycle, not part of the screen, so it is not built.
+The words being spoken stand at the conversation's foot where the message will go, the operator's bubble dimmed with `🎤 말하는 중` over them, phrase by phrase as dictation shows them (`TalkSpeakingTurn`); the answer being read has `🔊 읽는 중` under it, the small window's `읽는 중 · 말하면 멈춰요` (`ReadingMark`).
+Talk ends by `대화 끝`, esc, the chord again, or leaving: the room or the thread for another screen (the box unmounted), the window hidden or closed, the small window put away, the connection lost, the microphone gone, or the engine ending the session on a failure (its line says why, as dictation's).
+Each way ends the microphone, the engine's session and the reading, and the normal box comes back as it was before talk, its own words untouched: a spoken turn never was the box's, so nothing heard is left in it.
+Picking another area in the small window while talking changes what is picked and the talk goes on; the next turn goes over the area picked then.
+
+### A turn
+
+A turn is one engine session: the person's pause, the engine's end of utterance (1.2 seconds of quiet after speech, `voice_utterance_end`), stops it (`voice_stop`, 글자로 바꾸는 중), and its final is the turn's words.
+They go at once as a message, as the person chose talk mode: the box's send with these words alone, none of the box's files, quote or kept files (`SendWay.spoken`); a refusal is said under the bar as a typed send's is, and talk listens again.
+The next turn's session starts at the final, on the microphone that stayed open, so the engine's two-minute cap counts one turn and a talk can last.
+A turn the cap ends mid-utterance sends what was heard, and the next turn listens; a pause with no words heard sends nothing.
+A turn spoken while the bot is still answering is sent all the same, as typing does then: it waits in the room's line as a typed message would (`DeskQueuedMessage`), with its 🎤 (operator decision 2026-12-19).
+
+### The 🎤 mark
+
+A spoken message is an ordinary message with a small `🎤 말로` over its words (`SpokenMark`), drawn wherever the conversation is: the bot room, a thread, the small window and the phone's conversation, through the one `DeskUserMessage`.
+It is a fact of the post, not of the screen, so it outlives a reload: the core keeps it on the post, `DeskItem::User::spoken`, carried by the send (`desk_thread_call` `send.spoken`) through the message waiting in the line (`DeskQueuedMessage::spoken`) to the post its turn places, and on the phone's page (`PhoneItem::User::spoken`, its queue's too).
+It is absent for a typed message, and a reader from before it, an older phone or an older Mac's page, reads past it.
+An older core refuses a send field it does not know (`DeskThreadSend` takes no unknown field), so a screen sends `spoken` only to a core whose snapshot says it keeps it (`desk.spoken_posts`); to an older core the turn goes unmarked.
+The phone's own talk mode sends it behind the same gate.
+
+### What is read
+
+The answer is read once it is whole: its post lands only finished, and reading from the first streamed word would read a draft the agent may still change.
+Every answer that lands while talk is on is read in order, unless the person is speaking right then, when it shows and is not read over them.
+What is read is the answer's plain words, sentence by sentence (`speechParts`): a fenced code block says `코드 생략` and a table `표 생략` once, inline code is said whole up to 24 characters, a path says its file and a link its words or its host, Hide's chips their name, and markdown's marks nothing; past 3,000 characters the rest is `나머지는 화면에서 봐 주세요`.
+The voice is the system's own through the page's `speechSynthesis`, one of the answer's language by the letters most of it is in (Hangul, kana, Han, else English), else the system's default.
+A system with no voice listed, Linux without a speech service or without a voice installed, reads nothing: talk listens, sends, shows the answer and listens again, and the line under the bar says `이 컴퓨터에 읽어 줄 목소리가 없어서 답은 화면에만 보여요.` ([INSTALL.md, What each system supports](../install/systems.md#what-each-system-supports)).
+A voice that fails mid-reading goes to the log (`voice: talk reading … failed`) and talk listens again.
+
+### Hearing its own reading
+
+On a laptop's speakers the microphone hears the reading, the engine writes it down, and a naive barge-in would stop the reading by itself.
+Echo cancellation is on but cannot be counted on, since the system voice plays outside the page's audio graph.
+So while reading, and for three seconds after a sentence ends (`ECHO_GRACE_MS`, the engine writes a phrase down about a second after it was said), a phrase is compared with the sentence being read and the one before it (`isEcho`): Latin words and numbers whole, Hangul and CJK letters by neighbouring pairs with the spaces taken out, so the engine's own spacing and punctuation do not matter.
+A phrase half or more of whose units are in those sentences is the reading heard back and is dropped; anything else is the person, and stops the reading.
+A phrase of fewer than four units counts as echo only when it stands whole in what was read, so a short question that reuses the answer's words (`설치 됐어?`) still stops it.
+The unit tests hold this on transcripts modelled on Whisper's; a real room with speakers is not proven live.
+
+### One session per machine
+
+Talk rides dictation's one controller and the engine's one session per machine (`dictation.ts`, a session's `mode`): dictation and talk never run at once, a dictation press during a talk changes nothing, and a talk asked while another window listens is refused as dictation is (`다른 창에서 말로 쓰는 중이에요`).

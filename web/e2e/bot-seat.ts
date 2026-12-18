@@ -4,44 +4,87 @@ import fs from "node:fs";
 import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
 import { bundledExecutable } from "./bundled-app";
-import { deskStore } from "./hide-bot-stack";
 import { fixtureExecutable } from "./platform-fixture";
 import type { AgentFixture } from "./engine-fixture";
-import type { DeskSection } from "../src/snapshot";
 import type { Daemon } from "./hided-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
 
-export async function prepareBotSeat(engine: AgentFixture, first: Daemon) {
-  const repo = toPage(fs.realpathSync.native(path.join(engine.root, "fixture")));
-  const name = "@agentclientprotocol/claude-agent-acp";
-  const version = JSON.parse(fs.readFileSync("../contracts/desk-adapters/claude/package.json", "utf8")).dependencies[name];
-  const dir = path.join(first.home, ".hide", "desk-adapters", "claude-" + version);
-  const pkg = path.join(dir, "node_modules", name);
-  // Desk starts the seat with the account environment. On Windows its
-  // USERPROFILE can differ from first.home. Exchange files beside the
-  // temporary adapter so neither process has to guess the other's home.
-  const seat = path.join(pkg, "dist");
-  fs.mkdirSync(seat, { recursive: true });
-  fs.copyFileSync("../web/e2e/bot-mission-seat.cjs", path.join(seat, "index.js"));
-  fs.writeFileSync(path.join(seat, "fixture.json"), JSON.stringify({ cli: bundledExecutable("hide"), repo }));
-  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name, version }));
-  fs.writeFileSync(path.join(dir, ".hide-installed"), "");
-  fs.copyFileSync(process.execPath, path.join(engine.root, "bin", fixtureExecutable("node")));
-  const daemon = await first.restart((stateDir) => {
-    fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
+/** A desk store with Hide Bot on, on Claude Code, as an earlier Desk wrote it. */
+export function deskStore(): string {
+  return JSON.stringify({
+    schema_version: 1,
+    selection: { agent: "claude", model: null, effort: null },
+    settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8 },
+    conversation: { generation: 1, dropped: 0, next_id: 1, items: [] },
+    sessions: [],
+    choices: [],
+    read: true,
+    changed_at_ms: 1,
   });
+}
+
+/** The snapshot's `desk` section as far as a seat's readiness reads it. */
+type DeskAgents = { agents: { id: string; state: string }[] };
+
+export async function prepareBotSeat(engine: AgentFixture, first: Daemon) {
+  const seat = installBotSeat(engine, first.home);
+  const daemon = await first.restart((stateDir) => seedDeskStore(stateDir));
   try {
-    await useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => {
-      const onboarding = (rest: Record<string, unknown>) => (rest.ui_state as { agent_onboarding?: string })?.agent_onboarding;
-      await control.until((rest) => onboarding(rest) === "pending", "kit installed");
-      control.send("agent_onboarding_apply", { agents: ["claude-code"], finish: true });
-      await control.until((rest) => onboarding(rest) === "done", "onboarding");
-      await control.until((_, { desk }) => (desk as DeskSection | null)?.agents.some((agent) => agent.id === "claude" && agent.state === "ready"), "bot seat ready");
-    });
+    await botSeatReady(daemon, { firstRun: true });
     return { daemon, seat };
   } catch (error) {
     daemon.stop();
     throw error;
   }
+}
+
+/**
+ * The stand-in seat installed in `home` as Desk installs Claude Code's adapter, before a daemon starts there; answers
+ * the folder it exchanges files in.
+ */
+export function installBotSeat(engine: AgentFixture, home: string): string {
+  const repo = toPage(fs.realpathSync.native(path.join(engine.root, "fixture")));
+  const name = "@agentclientprotocol/claude-agent-acp";
+  const version = JSON.parse(fs.readFileSync("../contracts/desk-adapters/claude/package.json", "utf8")).dependencies[name];
+  const dir = path.join(home, ".hide", "desk-adapters", "claude-" + version);
+  const pkg = path.join(dir, "node_modules", name);
+  // Desk starts the seat with the account environment. On Windows its
+  // USERPROFILE can differ from home. Exchange files beside the
+  // temporary adapter so neither process has to guess the other's home.
+  const seat = path.join(pkg, "dist");
+  fs.mkdirSync(seat, { recursive: true });
+  // Read from the web or the desktop package folder alike: both stand beside `contracts` and `web`.
+  fs.copyFileSync("../web/e2e/bot-mission-seat.cjs", path.join(seat, "index.js"));
+  fs.writeFileSync(path.join(seat, "fixture.json"), JSON.stringify({ cli: bundledExecutable("hide"), repo }));
+  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name, version }));
+  fs.writeFileSync(path.join(dir, ".hide-installed"), "");
+  fs.copyFileSync(process.execPath, path.join(engine.root, "bin", fixtureExecutable("node")));
+  return seat;
+}
+
+/** Hide Bot on, on Claude Code, in the state folder `stateDir` before its daemon starts. */
+export function seedDeskStore(stateDir: string): void {
+  fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
+}
+
+/**
+ * Waits for the daemon's bot seat to be ready. A home with no kit record (`firstRun`) is first asked the first-run agent
+ * choice, answered with Claude Code; a desktop fixture's home has its record and asks nothing, so Claude Code is turned
+ * on for its machine `node` as Settings › Agents does.
+ */
+export async function botSeatReady(daemon: Pick<Daemon, "origin" | "token">, how: { firstRun: true } | { node: string }): Promise<void> {
+  await useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => {
+    const onboarding = (rest: Record<string, unknown>) => (rest.ui_state as { agent_onboarding?: string })?.agent_onboarding;
+    if ("firstRun" in how) {
+      await control.until((rest) => onboarding(rest) === "pending", "kit installed");
+      control.send("agent_onboarding_apply", { agents: ["claude-code"], finish: true });
+      await control.until((rest) => onboarding(rest) === "done", "onboarding");
+    } else {
+      control.send("kit_agent_set", { device_id: how.node, agent: "claude-code", enabled: true });
+    }
+    const ready = (_: unknown, { desk }: { desk?: unknown }) => (desk as DeskAgents | null)?.agents.some((agent) => agent.id === "claude" && agent.state === "ready");
+    if ("firstRun" in how) await control.until(ready, "bot seat ready");
+    else await control.until(ready, "bot seat ready", 90_000); // wait-ok: the kit's first pass reads the agent it turned on
+  });
 }
