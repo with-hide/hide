@@ -234,3 +234,22 @@ export const WHEN_PICKS = [
   { kind: "daily", time: "18:00" },
   { kind: "weekdays", time: "09:00" },
 ] as const satisfies readonly Automation["schedule"][];
+
+/**
+ * What a thread's lines show of the automations that wake it (정한 것 16, 28, 31, 41): ↻ before its title for one an
+ * automation repeats or waits on, ◷ for a once time and a bot's follow-up, and the soonest time one wakes it next; none for
+ * a thread no automation wakes. A thread an ended automation woke keeps its ↻ and has no next time.
+ */
+export type ThreadAuto = { kind: AutoKind; next: number | null };
+
+export function threadAuto(thread: number, automations: readonly AutoFacts[]): ThreadAuto | null {
+  let found: ThreadAuto | null = null;
+  for (const automation of automations) {
+    if (automation.thread?.number !== thread) continue;
+    const kind = autoKind(automation);
+    const next = autoEnded(automation) || automation.paused ? null : automation.next_run_at_unix_ms;
+    if (found === null) found = { kind, next };
+    else found = { kind: found.kind === "repeat" || kind === "repeat" ? "repeat" : "clock", next: found.next === null ? next : next === null ? found.next : Math.min(found.next, next) };
+  }
+  return found;
+}

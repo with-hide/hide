@@ -3,7 +3,10 @@
 // (`thread-lines.tsx`) and the rows of 개요, `모든 스레드` and `외부 대화` (`thread-row.tsx`) are this in frames of their
 // own, each naming its parts (`name`) and saying where it stands (`place`), which is all that differs.
 
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
+import { threadAuto, type ThreadAuto } from "../../autoCard";
+import { useWordsIn } from "../../automationMarks";
+import { whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskLiveTurn, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
@@ -12,6 +15,7 @@ import { lineAt, lineRetries, type LineAsk, type LineTone, type LineWords } from
 import { Button } from "../ui/button";
 import { FoundWords } from "./desk-chat";
 import { AgoWords, ThreadTime } from "./thread-clock";
+import { AutoKindIcon } from "./auto-card";
 import { WorkingLine } from "./working-line";
 
 /** Under a message in the conversation (on the phone too, where a word beside the line reaches a finger's height), in a list at the right, or in the phone's list at a finger's size. */
@@ -50,6 +54,40 @@ const TONE: Record<Exclude<FaceWords["tone"], "read">, string> = { ask: "text-wa
 /** What a press at a line's end does in place of opening the thread. */
 export type FaceAction = { name: "cancel" | "retry" | "clear"; label: string; onPress: () => void };
 
+/**
+ * Where a thread's line reads the automations that wake it, a hook over one store: the window's, or the phone's, which its
+ * screens provide; and the zone their times are read in.
+ */
+export type ThreadAutoReads = { useAuto: (thread: number | undefined) => ThreadAuto | null; useZone: () => string | undefined };
+export const ThreadAutos = createContext<ThreadAutoReads>({
+  useAuto: (thread) => useShellStore((s) => (thread === undefined ? null : threadAutoOf(thread, s.automations?.items))),
+  useZone: () => useShellStore((s) => s.automations?.zone),
+});
+
+/** The same mark for the same values, so a store update that leaves it alone redraws nothing. */
+let last: { thread: number; items: unknown; auto: ThreadAuto | null } | null = null;
+function threadAutoOf(thread: number, items: Parameters<typeof threadAuto>[1] | undefined): ThreadAuto | null {
+  if (!items) return null;
+  if (last && last.thread === thread && last.items === items) return last.auto;
+  const auto = threadAuto(thread, items);
+  const same = last && last.thread === thread && last.auto?.kind === auto?.kind && last.auto?.next === auto?.next ? last.auto : auto;
+  last = { thread, items, auto: same };
+  return same;
+}
+
+/** `◷ 다음 19:00` after a follow-up's number (S15, 정한 것 28): when the bot wakes the thread next. */
+function NextWake({ auto, small }: { auto: ThreadAuto; small: string }) {
+  const reads = useContext(ThreadAutos);
+  const words = useWordsIn(reads.useZone());
+  if (auto.kind !== "clock" || auto.next === null) return null;
+  return (
+    <span className={cn("flex shrink-0 items-center gap-xxs text-muted-foreground", small)} data-desk-thread-next={auto.next}>
+      <AutoKindIcon kind="clock" />
+      {words.t("autoCard.threadNext", { when: whenText(auto.next, words.now, words.zone, words.language, words.t) })}
+    </span>
+  );
+}
+
 export function ThreadFace({ name, place, mark, logo = null, title, weight = "plain", number, beside, says = null, row, ask = null, found = null, failure = null, lead = null, action = null, end = null }: {
   /** What its parts are named by: `data-<name>-title`, `-words`, `-failed` and `-action`. */
   name: "desk-line" | "desk-thread-row";
@@ -77,6 +115,7 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
 }) {
   const { t } = useInterfaceTranslation();
   const look = PLACE[place];
+  const auto = useContext(ThreadAutos).useAuto(row?.number);
   const at = row ? lineAt(row, says, ask) : ask?.since_unix_ms;
   const running = !!says?.turn || (row?.state === "working" && !ask);
   const part = (of: string, value: string) => ({ [`data-${name}-${of}`]: value });
@@ -93,8 +132,10 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
       <div className={cn("flex min-w-0", look.title, look.head)}>
         {mark}
         {logo}
+        {auto ? <AutoKindIcon kind={auto.kind} className={cn("-mr-xxs text-subtle-foreground", look.inline ? "" : "self-center")} /> : null}
         <span className={cn("min-w-0 truncate", (look.weights ?? WEIGHT)[weight])} {...part("title", "true")}>{title}</span>
         {number !== undefined && row?.source !== "hotkey" && row?.source !== "conversation" ? <span className={cn("shrink-0 tabular-nums text-muted-foreground", look.small)} {...part("number", "true")}>#{number}</span> : null}
+        {auto ? <NextWake auto={auto} small={look.small} /> : null}
         {beside}
         {look.inline && (replies || time) ? (
           <span className={cn("flex shrink-0 items-center gap-xs text-muted-foreground", look.small)}>
