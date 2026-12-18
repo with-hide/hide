@@ -66,6 +66,7 @@ async fn desktop_registration_requires_daemon_auth_and_local_origin() {
         peer_relay: None,
         peer_relay_only: false,
         screen_net_hosts: Default::default(),
+        voice_test_model: None,
         search_path: None,
     };
     let running = hided::start_daemon(env).await.unwrap();
