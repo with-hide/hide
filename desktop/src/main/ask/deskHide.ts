@@ -92,6 +92,13 @@ export const DONE_BUBBLE_MS = 6_000;
 /** How often the eyes look again for the pointer while the operator picks. */
 const LOOK_MS = 50;
 
+/**
+ * How many times in a row Hide's window is made again after its page went or did not load, with no load between: past
+ * it Hide stays off the screen, said once in the log (`ask.desk_hide_given_up`), and what stood beside it opens under
+ * the tray, until the switch or `화면 위에 Hide 보이기` shows it again.
+ */
+export const DESK_HIDE_REMAKES = 3;
+
 type Log = { event(name: string, fields: LogFields): void };
 
 export type DeskHideDeps = {
@@ -129,6 +136,8 @@ export class DeskHide {
   private doneTimer: NodeJS.Timeout | undefined;
   private looking: NodeJS.Timeout | undefined;
   private told = "";
+  /** The window's page went or failed to load this many times since it last loaded (`DESK_HIDE_REMAKES`). */
+  private lostRun = 0;
   private toldPose = "";
   /** The edge Hide stands half behind, if it was put against one. */
   private dock: Dock | null = null;
@@ -164,6 +173,11 @@ export class DeskHide {
   /** Whether Hide sits on the screen (the tray's `화면 위에 Hide 보이기`). */
   get enabled(): boolean {
     return this.deps.places.deskShown();
+  }
+
+  /** Its window went or did not load more than `DESK_HIDE_REMAKES` times in a row: it stays off the screen. */
+  get gaveUp(): boolean {
+    return this.lostRun > DESK_HIDE_REMAKES;
   }
 
   /** Where the owl's body stands while it shows; null while it does not. */
@@ -224,6 +238,7 @@ export class DeskHide {
   /** The tray's `화면 위에 Hide 보이기`: Hide sits on the screen again, or goes, the small window and the cards opening under the tray meanwhile. */
   setEnabled(on: boolean): void {
     this.deps.places.setDeskShown(on);
+    this.lostRun = 0;
     if (on) this.show();
     else this.away();
   }
@@ -293,6 +308,28 @@ export class DeskHide {
     const window = this.window;
     this.window = null;
     if (window && !window.isDestroyed()) window.destroy();
+  }
+
+  /**
+   * The window's page went, or did not load: the window is not kept, and while Hide stood on the screen it is made
+   * again at once (review O6: nothing else would show it while the switch stays on), up to `DESK_HIDE_REMAKES` in a row.
+   */
+  private lost(window: BrowserWindow, event: string, fields: LogFields): void {
+    this.deps.log.event(event, fields);
+    if (this.window !== window) return;
+    const showing = this.shown;
+    this.held?.cancel();
+    this.held = null;
+    this.shown = false;
+    this.told = "";
+    this.window = null;
+    this.pointer?.rest();
+    this.pointer = null;
+    if (!window.isDestroyed()) window.destroy();
+    this.lostRun += 1;
+    if (!showing) return;
+    if (this.lostRun > DESK_HIDE_REMAKES) return this.deps.log.event("ask.desk_hide_given_up", { times: this.lostRun });
+    this.show();
   }
 
   private restartDone(): void {
@@ -462,21 +499,15 @@ export class DeskHide {
     }
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
-    window.webContents.on("render-process-gone", () => {
-      this.deps.log.event("ask.desk_hide_gone", {});
-      // Not kept: the next show makes the window again.
-      if (this.window === window) this.destroy();
-    });
+    window.webContents.on("render-process-gone", (_event, details) => this.lost(window, "ask.desk_hide_gone", { reason: details.reason }));
     // What it shows is sent again once its page is there to hear it.
     window.loadFile(staticFile(this.deps.distDir, "desk-hide.html")).then(
       () => {
+        this.lostRun = 0;
         this.told = "";
         this.draw();
       },
-      (error: unknown) => {
-        this.deps.log.event("ask.desk_hide_load_failed", loadFailureFields(error));
-        if (this.window === window) this.destroy();
-      },
+      (error: unknown) => this.lost(window, "ask.desk_hide_load_failed", loadFailureFields(error)),
     );
     this.window = window;
     this.pointer = new CardPointer(window, () => screen.getCursorScreenPoint());
