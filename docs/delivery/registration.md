@@ -207,7 +207,7 @@ The delivery store ends it with the watches on it and the answer waits of the le
 A registration whose pane is still there also ends when its engine restored the pane after a restart as a shell and did not resume its agent, for a reason [the engine's record](../adr/0013-core-own-engine/agents.md) lists.
 The pane says so (`NoAgent::NotResumed`) until an agent shows there, and the store ends the registration with the reason `agent_not_resumed`, so `hide agent show` reads it ended, not running with its activity unknown.
 Its agent on screen there now, another engine of the machine or a sleep record keeps it; another conversation's (both name one) meets the next rule.
-A registration also ends, `agent_exited`, once its agent's program ended in the pane and the engine reads the pane as its shell alone (`ProjectedPane::runs_no_agent`); a parent hears an end mid-turn.
+A registration also ends, `agent_exited`, once its agent's program ended in the pane and the engine reads the pane as its shell alone (`NoAgent::Exited`); a parent hears an end mid-turn.
 As Ctrl+Z reads alike, the engine asks the node if the agent's process still runs, retrying a failed ask, then each prompt; in memory, so one stopped before a restart reads ended after.
 A resume to type, another program in front, a sleep record or a pending Reopen keeps it; one an older run left ends on the first read, a newer one never seen running only with its pane.
 A session that sleeps by closing its pane saves the registration it held, and the pane that wakes it takes that registration over: the registration keeps its id, name, parent and watch, the letters addressed to or from it follow it to the new pane, and the delivery store logs `agent.continued` with the agent id and the pane it left.
