@@ -12,8 +12,11 @@ import type { Automation, AutomationDraftCard, AutomationRunMark, DeskItem, Auto
 type Translate = TFunction<"translation">;
 
 /** What a card, a row and the room's lines read an automation from: the phone's projection carries these too. */
-export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "reads_as" | "next_run_at_unix_ms" | "paused" | "running" | "done" | "thread" | "origin" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> &
-  Partial<Pick<Automation, "task" | "method">> & { records?: readonly { kind: string }[] };
+export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "next_run_at_unix_ms" | "paused" | "running" | "thread" | "origin" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> &
+  Partial<Pick<Automation, "reads_as" | "done" | "task" | "method">> & { records?: readonly { kind: string }[] };
+
+/** The choice its schedule reads as: the core's `reads_as`, which the phone gets as `schedule` itself. */
+const readsAs = (automation: AutoFacts) => automation.reads_as ?? automation.schedule;
 
 /** Its mark (정한 것 16, 29): ↻ for one that repeats or waits, ◷ for a once time and a bot's follow-up. */
 export type AutoKind = "repeat" | "clock";
@@ -105,7 +108,7 @@ export function whenLine(automation: AutoFacts, words: Words): string {
     const at = automation.next_run_at_unix_ms != null ? whenText(automation.next_run_at_unix_ms, now, zone, language, t) : onceText(schedule, language, t);
     return t("autoCard.when.once", { when: at });
   }
-  const often = scheduleText(automation.reads_as, language, t);
+  const often = scheduleText(readsAs(automation), language, t);
   if (autoEnded(automation)) return often;
   if (automation.running) return t("autoCard.when.running", { schedule: often });
   if (automation.paused || automation.next_run_at_unix_ms == null) return t("autoCard.when.paused", { schedule: often });
@@ -177,7 +180,7 @@ export function rowLine(automation: AutoFacts, words: Words): { text: string; tu
 /** A row's right end: how often it repeats, or a once time's date and time. */
 export function rowWhen(automation: AutoFacts, words: Words): string {
   const { t, language, zone, now } = words;
-  if (automation.schedule.kind !== "once") return scheduleText(automation.reads_as, language, t);
+  if (automation.schedule.kind !== "once") return scheduleText(readsAs(automation), language, t);
   return automation.next_run_at_unix_ms != null ? whenText(automation.next_run_at_unix_ms, now, zone, language, t) : onceText(automation.schedule, language, t);
 }
 

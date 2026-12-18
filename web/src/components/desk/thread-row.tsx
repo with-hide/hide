@@ -3,7 +3,9 @@
 // the room. 개요's `지금` and the 스레드 tab's list draw every thread through it, on the phone too (`size`), so a thread
 // reads the same wherever it is listed. A press anywhere opens it.
 
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { useWordsIn } from "../../automationMarks";
+import { whenText } from "../../automationWords";
 import { agentProductName } from "../../agentAdapters";
 import type { LineFailure } from "../../useThreadPresses";
 import { rowWords, type LineAsk, type LineWords } from "../../talkLines";
@@ -16,7 +18,7 @@ import { EntryContextMenu } from "../entry-menu";
 import { StatusMark } from "../status-mark";
 import { RowOverlayButton } from "../ui/row-button";
 import { GLANCE_ROW, GlanceSlot } from "./glance-panel";
-import { ThreadFace, useFaceAction, useThreadFacts, type FaceAction, type ThreadFacts } from "./thread-face";
+import { ThreadAutos, ThreadFace, useFaceAction, useThreadFacts, type FaceAction, type ThreadFacts } from "./thread-face";
 import { talkAbout } from "../../ask/ask";
 import { ThreadMark } from "./thread-mark";
 import { AgentMark } from "../../AgentMark";
@@ -96,8 +98,10 @@ export function ThreadRow({ thread, row, ask: asked = null, jobs, numbered = tru
  * talk from outside, the hotkey's and a terminal's by those names, and `자동화가 열었어요 · …` for an automation's. A line
  * that shows the turn its agent runs keeps the turn alone.
  */
-function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof useInterfaceTranslation>["t"]): LineWords {
+function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof useInterfaceTranslation>["t"], resting: string | null): LineWords {
   if (words.turn !== null || row.source === "conversation") return words;
+  // An automation's thread at rest says when it wakes next (S17, `쉬는 중 · 다음 10:00`).
+  if (resting !== null && words.tone !== "ask" && words.tone !== "stop") return { ...words, text: words.text ? `${resting} · ${words.text}` : resting };
   const named = row.opener.kind === "connection" ? row.opener.name : row.opener.kind === "operator" ? row.opener.from : undefined;
   const from = row.source ? t("desk.row.from", { place: placeName({ place: row.source, name: named }, t) }) : row.opener.kind === "automation" ? t("desk.row.byAutomation") : null;
   return from === null ? words : { ...words, text: words.text ? `${from} · ${words.text}` : from };
@@ -108,7 +112,11 @@ function HeldRow({ row, ask, live, resting, mission, jobs, numbered, found, proj
   const { t } = useInterfaceTranslation();
   const thread = row.number;
   const action = useFaceAction(row, presses);
-  const words = openedWords(row, rowWords(row, { live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs }, t), t);
+  const reads = useContext(ThreadAutos);
+  const auto = reads.useAuto(thread);
+  const clock = useWordsIn(reads.useZone());
+  const rests = auto?.kind === "repeat" && auto.next !== null && row.state === "done" ? t("autoCard.threadResting", { when: whenText(auto.next, clock.now, clock.zone, clock.language, clock.t) }) : null;
+  const words = openedWords(row, rowWords(row, { live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs }, t), t, rests);
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(picked) => presses.onMenu(row, picked)} data-desk-thread-menu={String(thread)}>
       <ThreadRowView

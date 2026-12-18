@@ -23,8 +23,10 @@ import { Switch } from "../ui/switch";
 export type AutoCardPresses = {
   /** The automation screen's own actions: `remove` asks for the confirm, which the caller holds; `edit` the form over the bot. */
   onAction: (id: string, action: "run" | "pause" | "resume" | "remove" | "edit") => void;
-  /** A pick in its 알림 or 끝 menu: the automation's edit call with that field alone. */
-  onChange: (id: string, change: AutoChange) => void;
+  /** A pick in its 알림 or 끝 menu: the automation's edit call with that field alone; none where the screen cannot change it (the phone before its call), which draws no menu. */
+  onChange: ((id: string, change: AutoChange) => void) | null;
+  /** Whether `⋯` offers 편집 and 삭제, the automation screen's own form and confirm; the phone has neither. */
+  edits?: boolean;
   /** Words put into the bot's conversation box, not sent: `고치기`, `될 때까지…`. */
   onCompose: (text: string) => void;
 };
@@ -76,8 +78,8 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
           until={automation.until ?? null}
           words={words}
           onTask={state === "ended" ? null : () => presses.onCompose(t("autoCard.prompt.task", { name, task: automation.task ?? "" }))}
-          onNotify={state === "ended" ? null : (notify) => presses.onChange(automation.id, { notify })}
-          onUntil={state === "ended" ? null : (until) => presses.onChange(automation.id, { until })}
+          onNotify={state === "ended" || !presses.onChange ? null : (notify) => presses.onChange!(automation.id, { notify })}
+          onUntil={state === "ended" || !presses.onChange ? null : (until) => presses.onChange!(automation.id, { until })}
           onUntilDone={() => presses.onCompose(t("autoCard.prompt.done", { name }))}
         />
       )}
@@ -89,12 +91,12 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
         <span className="mt-md flex min-w-0 items-center gap-sm">
           <Button variant="secondary" size="sm" disabled={automation.running} onClick={() => presses.onAction(automation.id, "run")} data-auto-card-try={automation.id}>{t("autoCard.tryNow")}</Button>
           <span className="min-w-0 flex-1" />
-          <EntryDropdown
+          {presses.edits === false ? null : <EntryDropdown
             label={menuLabel}
             items={items}
             onSelect={(action) => presses.onAction(automation.id, action)}
             trigger={<Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={menuLabel} data-auto-card-more={automation.id}><EllipsisIcon /></Button>}
-          />
+          />}
         </span>
       ) : null}
     </section>
@@ -285,7 +287,7 @@ export type DraftRegistration = { card: AutomationDraftCard; schedule: Automatio
  * warning fill while it is the blank, offering picks and `직접` (said in words); `[등록]` and `[등록하고 지금 한 번 해보기]` stay
  * dimmed until it is filled. A register the core refused keeps the card and logs why.
  */
-export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose }: { card: AutomationDraftCard; zone: string | undefined; size?: AutoCardSize; onRegister: (registration: DraftRegistration) => Promise<boolean>; onCompose: (text: string) => void }) {
+export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose }: { card: AutomationDraftCard; zone: string | undefined; size?: AutoCardSize; /** None where the screen cannot register it (the phone before its call): its buttons stay dimmed. */ onRegister: ((registration: DraftRegistration) => Promise<boolean>) | null; onCompose: (text: string) => void }) {
   const words = useWordsIn(zone);
   const { t, language } = words;
   const [picked, setPicked] = useState<AutomationSchedule | null>(null);
@@ -295,7 +297,7 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose
   const schedule = card.schedule ?? picked;
   const kind: AutoKind = schedule?.kind === "once" ? "clock" : "repeat";
   const register = (runNow: boolean) => {
-    if (!schedule || sending) return;
+    if (!schedule || sending || !onRegister) return;
     setSending(true);
     void onRegister({ card, schedule, notify, until, runNow }).then(() => setSending(false));
   };
@@ -340,8 +342,8 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose
         onUntilDone={() => onCompose(t("autoCard.prompt.done", { name: card.name }))}
       />
       <span className={cn("mt-md flex min-w-0 items-center gap-sm", size === "phone" && "flex-wrap")} data-auto-draft-ready={schedule ? "yes" : "no"}>
-        <Button size="sm" disabled={!schedule || sending} onClick={() => register(false)} data-auto-draft-register="true">{t("autoCard.register")}</Button>
-        <Button variant="secondary" size="sm" disabled={!schedule || sending} onClick={() => register(true)} data-auto-draft-register-try="true">{t("autoCard.registerTry")}</Button>
+        <Button size="sm" disabled={!schedule || sending || !onRegister} onClick={() => register(false)} data-auto-draft-register="true">{t("autoCard.register")}</Button>
+        <Button variant="secondary" size="sm" disabled={!schedule || sending || !onRegister} onClick={() => register(true)} data-auto-draft-register-try="true">{t("autoCard.registerTry")}</Button>
       </span>
     </section>
   );
@@ -354,14 +356,14 @@ const OWN = "own";
  * The cards under a bot's reply (decision 13, 정한 것 19): each draft, or the automation registered from it in its place, then
  * the automations made outright from it. Under them stand the reply's thread lines, the automation's thread among them.
  */
-export function ReplyAutomationCards<A extends AutoFacts>({ cards, zone, size = "desk", presses, onRegister }: { cards: readonly ReplyCard<A>[]; zone: string | undefined; size?: AutoCardSize; presses: AutoCardPresses; onRegister: (draft: number, registration: DraftRegistration) => Promise<boolean> }) {
+export function ReplyAutomationCards<A extends AutoFacts>({ cards, zone, size = "desk", presses, onRegister }: { cards: readonly ReplyCard<A>[]; zone: string | undefined; size?: AutoCardSize; presses: AutoCardPresses; onRegister: ((draft: number, registration: DraftRegistration) => Promise<boolean>) | null }) {
   if (cards.length === 0) return null;
   return (
     <div className="flex min-w-0 flex-col gap-sm pt-xs" data-auto-reply-cards={cards.length}>
       {cards.map((one) => (one.automation ? (
         <AutoCard key={one.automation.id} automation={one.automation} zone={zone} size={size} presses={presses} />
       ) : (
-        <AutoDraftCard key={`draft-${one.draft}`} card={one.card!} zone={zone} size={size} onRegister={(registration) => onRegister(one.draft!, registration)} onCompose={presses.onCompose} />
+        <AutoDraftCard key={`draft-${one.draft}`} card={one.card!} zone={zone} size={size} onRegister={onRegister ? (registration) => onRegister(one.draft!, registration) : null} onCompose={presses.onCompose} />
       )))}
     </div>
   );

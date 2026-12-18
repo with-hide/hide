@@ -36,6 +36,8 @@ import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { readMoreRows, useRoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
 import { closeOverTalk, openMission, openThread, useOwnRows, usePhone } from "./store";
+import { PhoneAutomationsTab } from "./botAutomations";
+import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 
 const NO_JOBS: Readonly<Record<string, never>> = {};
 const NO_HITS: ReadonlyMap<number, DeskThreadHit> = new Map();
@@ -168,6 +170,8 @@ function ListOfPosts({ bot, words, ...field }: { bot: PhoneBot } & Field) {
 
 function ListPage({ bot, listed, placeholder, search, words, setSearch, list, onScroll }: { bot: PhoneBot; listed: Listed; placeholder: string; onScroll?: () => void } & Field) {
   const { t } = useInterfaceTranslation();
+  // `스레드 · 자동화` under the head (S17 frame `_SE5CABJbz`), the desktop panel's two tabs the phone draws; 스레드 first.
+  const [tab, setTab] = useState<"threads" | "automations">("threads");
   const day = useDayWords();
   const dim = useDimmed();
   const own = useOwnRows();
@@ -194,8 +198,20 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
   const empty = finding ? listed.rows.length === 0 : now.numbers.size === 0 && listed.places.length === 0 && days.length === 0;
   return (
     <main className="flex h-full flex-col" data-phone-bot-threads={bot.id}>
-      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "threads" }} title={t("mobile.bots.threadsOf", { name: bot.name })} />
+      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "threads" }} title={t("mobile.bots.threadsOf", { name: bot.name })}>
+        <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
+          <TabsList className="grid w-full grid-flow-col auto-cols-fr" data-phone-bot-tabs="">
+            <TabsTrigger value="threads" className="min-h-(--size-touch-target)" data-phone-bot-tab="threads">{t("desk.roomPanel.tab.threads")}</TabsTrigger>
+            <TabsTrigger value="automations" className="min-h-(--size-touch-target)" data-phone-bot-tab="automations">{t("desk.roomPanel.tab.automations")}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </PageHead>
       <ConnectionLine dim={dim} waiting={false} />
+      {tab === "automations" ? (
+        <div className={cn("phone-safe-bottom flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain py-md", dim && "opacity-(--opacity-dimmed)")}>
+          <PhoneAutomationsTab bot={bot.id} name={bot.name} />
+        </div>
+      ) : (
       <div ref={list} onScroll={onScroll} className={cn("phone-safe-bottom flex min-h-0 flex-1 flex-col gap-lg overflow-auto overscroll-contain py-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         <div className="shrink-0 px-lg">
           <Input value={search} onChange={(event) => setSearch(event.target.value)} start={<SearchIcon />} placeholder={placeholder} aria-label={placeholder} enterKeyHint="search" autoComplete="off" autoCorrect="off" className="min-h-(--size-touch-target) text-title" data-phone-bot-search="true" />
@@ -232,6 +248,7 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
         {empty && listed.settled ? <p className="px-lg py-lg text-center text-body text-muted-foreground" role="status" data-phone-bot-threads-empty="true">{t(finding ? "desk.threads.none" : "mobile.bots.threadsNone")}</p> : null}
         {listed.foot}
       </div>
+      )}
     </main>
   );
 }

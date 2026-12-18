@@ -21,8 +21,9 @@ import { BotBoxComposer, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { BotTalk, useBotPage, useDimmed } from "./BotTalk";
 import { ThreadLooksPage } from "./BotThread";
-import { deskRowOf, postsOf } from "./botDesk";
-import { boxKey, clearStart, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
+import { deskItemsOf, deskRowOf, postsOf } from "./botDesk";
+import { usePhoneAutomationCards } from "./botAutomations";
+import { boxKey, clearStart, pageItems, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
 import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
@@ -156,18 +157,21 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   }).join(" "));
   const drafts = useMemo(() => new Set(written.split(" ").filter(Boolean).map(Number)), [written]);
   const onStart = useCallback((item: number) => openStart(bot.id, item), [bot.id]);
+  const held = useMemo(() => (page ? deskItemsOf(pageItems(page)).items : []), [page]);
+  const cards = usePhoneAutomationCards(bot.id, number, held);
   const lines = useMemo<MessageLines>(() => {
     const draw = (item: number): ReactNode => {
       const rows = started.get(item) ?? [];
       const draft = number !== null && drafts.has(item) ? { conversation: number, item } : null;
-      return rows.length === 0 && draft === null ? null : <Lines rows={rows} draft={draft} actions={actions} onDraft={onStart} />;
+      const own = cards.under(item);
+      return rows.length === 0 && draft === null ? own : <>{own}<Lines rows={rows} draft={draft} actions={actions} onDraft={onStart} /></>;
     };
     // A line of a message the page does not hold yet, the answer still being written, stands under that answer.
     const held = page?.page;
     const last = held ? held.items.at(-1)?.id ?? held.head.item : null;
     const coming = last === null || held?.newer ? [] : [...started.keys()].filter((item) => item > last).sort((a, b) => a - b);
     return { under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
-  }, [started, drafts, number, actions, onStart, page?.page]);
+  }, [started, drafts, number, actions, onStart, page?.page, cards]);
   const box = useMemo(() => ({ kind: "talk" as const, bot: bot.id }), [bot.id]);
   const { sends } = useBotBar({ bot });
   const looksUp = usePhone((s) => number !== null && s.threadLooks?.thread === number);
@@ -178,7 +182,7 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
       <StaleRows room={room} />
       <BotTalk
         bot={bot} thread={number} row={live ?? page?.page?.row ?? null} page={page} box={box} lasting scrollKey={`phone:${host ?? ""}:talk:${bot.id}`}
-        lines={lines} onStart={onStart} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
+        lines={lines} foot={cards.foot} onStart={onStart} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
         placeholder={t("desk.talk.to", { name: bot.name })} label={t("desk.composer.labelOf", { name: bot.name })}
       />
     </main>

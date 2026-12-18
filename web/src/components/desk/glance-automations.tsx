@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { AUTO_GROUPS, autoGroups, type AutoGroup } from "../../autoCard";
+import { AUTO_GROUPS, autoGroups, type AutoFacts, type AutoGroup } from "../../autoCard";
 import { useWordsIn } from "../../automationMarks";
 import { scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -63,7 +63,6 @@ function useRemoveConfirm(automations: readonly Automation[], presses: Automatio
   return { presses: asked, dialog };
 }
 
-const GROUP_WORDS = { say: "autoCard.group.say", watch: "autoCard.group.watch", planned: "autoCard.group.planned", ended: "autoCard.group.ended" } as const satisfies Record<AutoGroup, string>;
 
 /**
  * The 자동화 tab (S16 나, S17): its rows in their four groups, 끝남 folded behind `› 끝남 n`; a row opens into its card in
@@ -71,10 +70,7 @@ const GROUP_WORDS = { say: "autoCard.group.say", watch: "autoCard.group.watch", 
  */
 export function AutomationsTab({ automations, bot, zone, presses, size = "desk" }: { automations: readonly Automation[]; bot: string; zone: string | undefined; presses: AutomationPresses; size?: AutoCardSize }) {
   const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState<string | null>(null);
-  const [ended, setEnded] = useState(false);
   const confirm = useRemoveConfirm(automations, presses);
-  const groups = autoGroups(automations);
   const label = t("desk.roomPanel.tab.automations");
   if (automations.length === 0) {
     return (
@@ -83,14 +79,33 @@ export function AutomationsTab({ automations, bot, zone, presses, size = "desk" 
       </section>
     );
   }
-  const row = (automation: Automation) => (
+  return (
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto p-lg" aria-label={label} data-desk-automations-tab={automations.length}>
+      <AutoGroupsList automations={automations} zone={zone} size={size} presses={confirm.presses} />
+      {confirm.dialog}
+    </section>
+  );
+}
+
+const GROUP_WORDS = { say: "autoCard.group.say", watch: "autoCard.group.watch", planned: "autoCard.group.planned", ended: "autoCard.group.ended" } as const satisfies Record<AutoGroup, string>;
+
+/**
+ * The automations in their four groups (S16 나, S17; the phone's list too, frame `_SE5CABJbz`): 할 말 있음, 지켜보는 중 and 예정,
+ * then 끝남 folded behind its count; a row opens into its card in place, one at a time.
+ */
+export function AutoGroupsList<A extends AutoFacts>({ automations, zone, size = "desk", presses }: { automations: readonly A[]; zone: string | undefined; size?: AutoCardSize; presses: AutomationPresses }) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState<string | null>(null);
+  const [ended, setEnded] = useState(false);
+  const groups = autoGroups(automations);
+  const row = (automation: A) => (
     <div key={automation.id} className="flex min-w-0 flex-col gap-xs">
       <AutoRow automation={automation} zone={zone} size={size} open={open === automation.id} onToggle={() => setOpen((now) => (now === automation.id ? null : automation.id))} />
-      {open === automation.id ? <AutoCard automation={automation} zone={zone} size={size} presses={confirm.presses} /> : null}
+      {open === automation.id ? <AutoCard automation={automation} zone={zone} size={size} presses={presses} /> : null}
     </div>
   );
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-lg" aria-label={label} data-desk-automations-tab={automations.length}>
+    <div className="flex min-w-0 flex-col gap-lg" data-auto-groups={automations.length}>
       {AUTO_GROUPS.map((group) => {
         const rows = groups[group];
         if (rows.length === 0) return null;
@@ -109,8 +124,7 @@ export function AutomationsTab({ automations, bot, zone, presses, size = "desk" 
         }
         return <GlanceGroup key={group} name={name} label={name} count={rows.length} data-auto-group={group}>{rows.map(row)}</GlanceGroup>;
       })}
-      {confirm.dialog}
-    </section>
+    </div>
   );
 }
 
