@@ -302,7 +302,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           <span className="flex gap-xs">{t("desk.talk.sendThread")}<span className="text-muted-foreground">{fieldLabel("Enter")}</span></span>
         </span>
       ) : undefined}
-      contentClassName={onSendApart && !waits ? "max-w-none" : undefined}
+      contentClassName={onSendApart && !waits ? "max-w-max" : undefined}
     >
       {inline ? (
         // At rest it is a quiet round fill, not a dimmed button: the box holds nothing to send yet, which is no fault to show.
