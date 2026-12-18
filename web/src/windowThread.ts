@@ -1,9 +1,9 @@
 // Which of Hide Bot's conversations this window draws: the bot's lasting one in the centre, and the thread open at its
 // right. The core reads both as it reads a pane looked at (`docs/status-model.md`, Hide owns the read axis), as they open
 // and as each reply lands, so the daemon hears them whether or not the window holds the keyboard. The centre is named
-// only while nothing stands over it: a right side in a room too narrow for both, or the left over it, which dims it. They
-// are sent only when they change, and again on each new connection, for which the daemon holds nothing yet; the daemon
-// lets go of them with the connection. Another machine's page of this one says them the same way.
+// only while nothing stands over it: a right side in a room too narrow for both or widened over it (⤢), or the left over
+// it, which dims it. They are sent only when they change, and again on each new connection, for which the daemon holds
+// nothing yet; the daemon lets go of them with the connection. Another machine's page of this one says them the same way.
 
 import { deskTabCount, deskViewOf } from "./deskDesk";
 import { conversationRow } from "./talkLines";
@@ -24,8 +24,9 @@ export function shownTalk(): ShownTalk {
   const shell = useShellStore.getState();
   const kept = shell.desk?.lane.bot_sides?.[deskRoom.bot]?.glance_folded ?? false;
   const side = rightSide(deskRoom, panelFolded(deskRoom, kept, deskNarrow));
-  // A thread's left stands over the conversation; 파일, the conversation's own desk, stands beside it in the panel.
-  const covered = overviewOpen || (deskNarrow && side !== null) || (deskRoom.thread !== null && deskShown(deskRoom, deskTabCount(deskViewOf(shell.rest, deskThreadNow()))));
+  // A narrow room's panel and one widened with ⤢ stand over the conversation, and so does a thread's left; 파일, the
+  // conversation's own desk, stands beside it in the panel.
+  const covered = overviewOpen || ((deskNarrow || deskRoom.wide) && side !== null) || (deskRoom.thread !== null && deskShown(deskRoom, deskTabCount(deskViewOf(shell.rest, deskThreadNow()))));
   return { thread: side === "thread" ? deskRoom.thread : null, conversation: covered ? null : (conversationRow(shell.deskThreads, deskRoom.bot)?.number ?? null) };
 }
 

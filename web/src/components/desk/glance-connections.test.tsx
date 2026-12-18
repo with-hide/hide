@@ -105,4 +105,7 @@ it("stands one row per place in 개요 with its count, newest talk and time, and
   expect(onOpen).toHaveBeenLastCalledWith({ kind: "outside" });
   expect(all("[data-desk-outside-all]")[0]!.textContent).toBe("All 5");
   expect(all("[data-desk-outside-connect]")).toHaveLength(1);
+  // Past the places the core lists (`outside_more` counts places, not threads) the threads are more than these say.
+  await act(async () => useShellStore.setState({ deskThreads: { rows: [], live_rows: [], sources: [hotkey], asks: [], resting: [], sweep_rev: 0, bots: [{ bot: "b1", more: false, listed: 0, outside: [place("hotkey", { last_at_unix_ms: NOW - 12 * 60_000 }), place("connection", { id: "c1", name: "Hermes", threads: 4, last_at_unix_ms: NOW - 60 * 60_000 })], outside_more: 2 }] } } as never));
+  expect(all("[data-desk-outside-all]")[0]!.textContent).toBe("All 5+");
 });

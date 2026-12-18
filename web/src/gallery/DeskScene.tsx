@@ -449,7 +449,7 @@ function SceneDesk({ displays, active, actions }: { displays: ViewDisplaySnapsho
   const view = useMemo(() => ({ device_id: "local", path: "hide:desk", thread: null, opened: 0, in_front_since: 0, layout: { root: { area: { id: "a1", active, displays } }, active_area: "a1", display_count: displays.length, limits: { areas: 6, depth: 3, displays: 32 } } satisfies ViewLayoutSnapshot }), [displays, active]);
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-workspace-screen={DESK_SCREEN}>
-      <DeskViewAreas view={view} ends={{ onClose: noop, expanded: false, onExpand: noop }} actions={actions} />
+      <DeskViewAreas view={view} ends={{ onClose: noop, expanded: false, onExpand: noop, panel: false }} actions={actions} />
     </div>
   );
 }
@@ -636,7 +636,7 @@ function SceneGlance({ empty = false }: { empty?: boolean }) {
   return (
     <GlancePanel
       week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
-      automation={<NextAutomationPart automations={empty ? [] : sceneAutomations()} desk={null} presses={NO_AUTOMATION_PRESSES} onAll={noop} onNew={noop} />}
+      automation={<NextAutomationPart automations={empty ? [] : sceneAutomations()} desk={null} presses={NO_AUTOMATION_PRESSES} onAll={noop} newForm={null} />}
     />
   );
 }

@@ -331,6 +331,30 @@ impl PanelTab {
     }
 }
 
+impl DeskBotSide {
+    /// The side left on `thread` (none: on `tab` alone), with `session` and
+    /// `from` beside it, the one way a side's thread is set (mission-168
+    /// review): a thread stands in the 스레드 tab, which it says itself, so
+    /// `tab` is kept only without one and a side never names a tab its
+    /// thread contradicts.
+    pub(crate) fn stand(
+        &mut self,
+        thread: Option<u64>,
+        session: Option<String>,
+        from: Option<u64>,
+        tab: PanelTab,
+    ) {
+        self.thread = thread;
+        self.session = session;
+        self.from = from;
+        self.tab = if thread.is_some() {
+            PanelTab::default()
+        } else {
+            tab
+        };
+    }
+}
+
 /// The longest pane id a [`DeskBotSide`] keeps.
 pub const DESK_SIDE_PANE_BYTES: usize = 1024;
 

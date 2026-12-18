@@ -425,7 +425,7 @@ it("says a running call in the owl's one line by its kind, with no second line a
       running: { kind: "command", since_ms: Date.now() - 42_000 },
     });
     const foot = container.querySelector<HTMLElement>('[data-thread-row="~foot"]')!;
-    expect(foot.querySelector('[data-working-line="other"]')?.textContent).toMatch(/Running a command·42s/);
+    expect(foot.querySelector('[data-working-line="other"]')?.textContent).toMatch(/Running a command42s$/u);
     // The owl's line is the foot's only line: no live call line repeats its words under it.
     expect(foot.textContent).toBe(foot.querySelector("[data-working-line]")?.textContent);
     expect(container.querySelector("[data-conversation-live]")).toBeNull();
@@ -454,7 +454,7 @@ it("says a command runs by the clock from its start, never by what it runs", asy
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: 1 }], before: null, running: { kind: "command", since_ms: Date.now() - 42_000 } });
     const line = container.querySelector<HTMLElement>('[data-working-line="other"]')!;
-    expect(line.textContent).toMatch(/Running a command·42s/);
+    expect(line.textContent).toMatch(/Running a command42s$/u);
     // A command ended with no new word: the line goes back to what the turn does after the agent's last word.
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: null });
     expect(container.querySelector('[data-working-line="other"]')).toBeNull();
@@ -475,10 +475,10 @@ it("counts the owl's time from the turn's start the row carries, as the desktop'
   const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", changed_at_unix_ms: Date.now() - 2_000, turn: { phase: "working", started_at_unix_ms: started, left: { background: 0, children: 0, subagents: 0 } } }));
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: Date.now() - 5_000 }], before: null, running: null });
-    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·1m$/u);
+    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/\D1m$/u);
     // A command that began a second ago in the same turn names what runs, and the time stays the turn's.
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "command", since_ms: Date.now() - 1_000 } });
-    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/·1m$/u);
+    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/\D1m$/u);
   } finally {
     await unmount();
   }
@@ -491,9 +491,9 @@ it("times the owl as before for a Mac that sends no turn", async () => {
   const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", working: true, changed_at_unix_ms: Date.now() - 2_000 }));
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: Date.now() - 5_000 }], before: null, running: null });
-    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·2s$/u);
+    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/\D2s$/u);
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "command", since_ms: Date.now() - 42_000 } });
-    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/·42s$/u);
+    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/\D42s$/u);
   } finally {
     await unmount();
   }

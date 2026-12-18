@@ -403,8 +403,18 @@ export function openSession(was: DeskRoomWindow, pane: string, options: { answer
  * room of the bot they edit, what its tab in front drew set aside (`vacate`) to stand again when they close. A new bot
  * is made in a window over the screen in front (`ui.botCreate`, mission-132), never in a room.
  */
-export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskRoomWindow {
-  return { ...roomOf(vacate(room), open.id), ...RIGHT_CLEARED, settings: open };
+export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen, side?: DeskBotSide): DeskRoomWindow {
+  // Another bot's room comes on the side the core keeps for it (`side`), so the settings over it change none it kept.
+  const there = room.bot === open.id ? room : openBot(room, open.id, side);
+  return { ...vacate(there), ...RIGHT_CLEARED, settings: open };
+}
+
+/**
+ * The thread the room's side stands on as the core keeps it (`desk_front`): while the bot settings stand over the panel,
+ * the 스레드 tab's thread they set aside, so opening them changes no kept side (mission-168 review).
+ */
+export function standingThread(room: DeskRoomWindow): number | null {
+  return room.settings !== null && room.tab === "threads" ? (room.shelf?.thread ?? null) : room.thread;
 }
 
 /** The bot settings' `‹`, Escape in them or a save (drawing ⑪): they go, and the tab under them stands again. */

@@ -4,7 +4,7 @@
 // holds is the room's (`deskRoom.ts`, `tabFor`); this draws them.
 
 import { FolderIcon, ListIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, RepeatIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { PANEL_TABS, type PanelTab } from "../../deskRoom";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
@@ -12,7 +12,8 @@ import { Button } from "../ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
 
-const TAB_WORDS: Readonly<Record<PanelTab, MessageKey>> = {
+/** Each tab's name, also what a page over the panel goes back to (`‹ 자동화 › 봇 설정`). */
+export const PANEL_TAB_WORDS: Readonly<Record<PanelTab, MessageKey>> = {
   overview: "desk.roomPanel.tab.overview",
   threads: "desk.roomPanel.tab.threads",
   files: "desk.roomPanel.tab.files",
@@ -45,14 +46,20 @@ export function RoomPanel({ tab, threads, wide, narrow, onTab, onWide, onFold, c
   const { t } = useInterfaceTranslation();
   const widen = t(wide ? "desk.roomPanel.narrow" : "desk.roomPanel.widen");
   const fold = t(narrow ? "desk.roomPanel.close" : "desk.roomPanel.fold");
+  // A panel at its least width can hold fewer than four tabs in some languages: the list scrolls sideways rather than
+  // cutting one off (mission-168 review), and the tab that comes in front, pressed or opened, is scrolled to.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>(`[data-room-panel-tab="${tab}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [tab]);
   return (
     <Tabs value={tab} onValueChange={(value) => onTab(value as PanelTab)} className="flex min-h-0 min-w-0 flex-1 flex-col gap-none" data-room-panel={tab}>
       <div className="flex shrink-0 items-center gap-xs border-b border-border py-sm pr-sm pl-md" data-room-panel-head="true">
-        <TabsList variant="chip" aria-label={t("desk.room.side")} className="min-w-0 flex-1 overflow-hidden">
+        <TabsList ref={list} variant="chip" aria-label={t("desk.room.side")} className="min-w-0 flex-1 overflow-x-auto" data-room-panel-tabs="true">
           {PANEL_TABS.map((one) => (
             <TabsTrigger key={one} value={one} data-room-panel-tab={one}>
               {TAB_MARKS[one]}
-              {t(TAB_WORDS[one])}
+              {t(PANEL_TAB_WORDS[one])}
               {one === "threads" && threads !== null ? <span className="tabular-nums text-muted-foreground" data-room-panel-count={threads}>{threads}</span> : null}
             </TabsTrigger>
           ))}

@@ -5,7 +5,6 @@ import { pathParts } from "../../settings/skillsMcp";
 import { Button } from "../ui/button";
 import { Note } from "../settings-rows";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { GlanceSlot } from "./glance-panel";
 
 /** A project the menu offers: Hide's registered project on this machine, with its folder. */
 export type StartFolderChoice = { id: string; label: string; path: string };
@@ -57,14 +56,9 @@ export function StartFolder({ projects, error, onPick, onAdd }: { projects: read
   );
 }
 
-/** The line and button past the icon's column, on the part's name. */
+/** The line and button, on the edge of the words over them. */
 function OnName({ data, children }: { data: "none" | "pick"; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 gap-sm" data-desk-glance-start-folder={data}>
-      <GlanceSlot />
-      <div className="flex min-w-0 flex-col items-start gap-xs">{children}</div>
-    </div>
-  );
+  return <div className="flex min-w-0 flex-col items-start gap-xs" data-desk-glance-start-folder={data}>{children}</div>;
 }
 
 /** A folder in one line: the front cut first, so its own name stays (as Settings › Skills spells a path). */

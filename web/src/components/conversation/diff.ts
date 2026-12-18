@@ -5,7 +5,7 @@ import type { ThreadLine } from "../../desk";
 type DiffLine = { sign: "+" | "-" | " "; text: string };
 
 /** A file's change as lines: the unchanged ends trimmed to one line of context each. */
-function diffLines(oldText: string | null | undefined, newText: string): DiffLine[] {
+export function diffLines(oldText: string | null | undefined, newText: string): DiffLine[] {
   const before = oldText ? oldText.split("\n") : [];
   const after = newText.split("\n");
   let head = 0;

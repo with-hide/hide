@@ -390,7 +390,7 @@ fn legacy(kind: &str, payload: &Value, cwd: &str, thread: &mut Thread) {
         }
         "function_call" => {
             let name = payload["name"].as_str().unwrap_or_default();
-            let arguments = payload["arguments"]
+            let mut arguments = payload["arguments"]
                 .as_str()
                 .and_then(|text| serde_json::from_str::<Value>(text).ok())
                 .unwrap_or(Value::Null);
@@ -404,6 +404,14 @@ fn legacy(kind: &str, payload: &Value, cwd: &str, thread: &mut Thread) {
                         Value::String(command) => command.clone(),
                         _ => command_line(&arguments["command"]),
                     };
+                    // The input keeps the command line as this reader reads
+                    // it, as every agent's reader keeps it: a word list
+                    // (`bash -lc <script>`) becomes the script it ran.
+                    if let Some(fields) = arguments.as_object_mut()
+                        && !fields.get("cmd").is_some_and(Value::is_string)
+                    {
+                        fields.insert("command".into(), Value::String(command.clone()));
+                    }
                     Call::new(id, name, ToolKind::Execute)
                         .title(command)
                         .shell(HookDialect::Codex)
@@ -426,11 +434,13 @@ fn legacy(kind: &str, payload: &Value, cwd: &str, thread: &mut Thread) {
         }
         "local_shell_call" => {
             let action = &payload["action"];
+            let command = command_line(&action["command"]);
             thread.call(
                 Call::new(id, "shell", ToolKind::Execute)
-                    .title(command_line(&action["command"]))
+                    .title(command.clone())
                     .shell(HookDialect::Codex)
-                    .cwd(&ran_in(action["working_directory"].as_str(), cwd)),
+                    .cwd(&ran_in(action["working_directory"].as_str(), cwd))
+                    .input(&serde_json::json!({ "command": command })),
             );
         }
         "custom_tool_call" if payload["name"] == "apply_patch" => {
@@ -776,6 +786,71 @@ mod tests {
         assert_eq!(updates[4]["sessionUpdate"], "plan");
         assert_eq!(updates[4]["entries"][0]["status"], "in_progress");
         assert_eq!(updates.len(), 5);
+    }
+
+    /// Every record shape Codex writes a command in keeps the command line
+    /// in the call's input as its title reads it, as every agent's reader
+    /// does: a legacy `shell` call's and a `local_shell_call`'s word list
+    /// becomes the script it ran, and the rest of the arguments stay.
+    #[test]
+    fn every_command_shape_keeps_its_command_line_in_its_input() {
+        let header = json!({"type":"session_meta","payload":{"cwd":"/work/app"}});
+        let paginated =
+            json!({"type":"session_meta","payload":{"cwd":"/work/app","history_mode":"paginated"}});
+        let call = |id: &str, name: &str, arguments: Value| {
+            item(
+                "function_call",
+                json!({"call_id": id, "name": name, "arguments": arguments.to_string()}),
+            )
+        };
+        let mut thread = Thread::default();
+        for record in [
+            call(
+                "c1",
+                "exec_command",
+                json!({"cmd": "ls docs", "workdir": "docs"}),
+            ),
+            call(
+                "c2",
+                "shell",
+                json!({"command": ["bash", "-lc", "git status"], "timeout_ms": 1000}),
+            ),
+            item(
+                "local_shell_call",
+                json!({"call_id":"c3","action":{"command":["bash","-lc","cat README.md"]}}),
+            ),
+        ] {
+            super::record(&record, &header, &mut thread);
+        }
+        super::record(
+            &json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"e1","command":["/bin/zsh","-lc","pwd"],"exit_code":0}}}),
+            &paginated,
+            &mut thread,
+        );
+        let (updates, _) = thread.into_parts();
+        let calls = updates
+            .iter()
+            .map(|update| serde_json::to_value(update).unwrap())
+            .filter(|update| update["sessionUpdate"] == "tool_call")
+            .collect::<Vec<_>>();
+        let lines = calls
+            .iter()
+            .map(|call| {
+                let input = &call["rawInput"];
+                (call["title"].as_str().unwrap(), input["command"].as_str())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                ("ls docs", Some("ls docs")),
+                ("git status", Some("git status")),
+                ("cat README.md", Some("cat README.md")),
+                ("pwd", Some("pwd")),
+            ]
+        );
+        assert_eq!(calls[0]["rawInput"]["workdir"], "docs");
+        assert_eq!(calls[1]["rawInput"]["timeout_ms"], 1000);
     }
 
     /// Where each command ran, as the screen reads it under a failed

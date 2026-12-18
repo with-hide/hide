@@ -34,7 +34,7 @@ const NO_PROJECT = "none";
  * action. A refusal is said under the fields; they stay until the core takes the save. Drawn from props: the caller
  * owns the core calls (`BotSettingsPanel`).
  */
-export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack }: {
+export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack, back }: {
   /** The bot whose settings these are; null makes a new one. */
   bot: DeskBot | null;
   /** `이름 바꾸기`: the name field takes the keyboard with its words selected. */
@@ -50,8 +50,10 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   onPhoto: () => void;
   onSave: () => void;
   onDelete: () => void;
-  /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go; absent in a window, which has its own title and ✕. */
+  /** `‹`: the panel's tab under the settings stands again, and what was not saved is let go; absent in a window, which has its own title and ✕. */
   onBack?: () => void;
+  /** What `‹` goes back to: the panel's tab under the settings (mission-168), 개요 unless said. */
+  back?: string;
 }) {
   const { t } = useInterfaceTranslation();
   const name = useRef<HTMLInputElement>(null);
@@ -75,7 +77,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
     <section className={cn("flex min-h-0 min-w-0 flex-1 flex-col text-body", onBack && "bg-background")} aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
-      {onBack ? <GlanceCrumb title={title} onBack={onBack} /> : null}
+      {onBack ? <GlanceCrumb title={title} back={back} onBack={onBack} /> : null}
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-md py-md">
           <section className="flex flex-col gap-sm" aria-label={t("deskBots.settings.nameFace")}>
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.nameFace")}</span>

@@ -704,3 +704,10 @@ html[data-view-drag="row-resize"] * {
     animation: none;
   }
 }
+/*
+ * A step's title on a conversation's rail (`RailProgress`, Doop frame dqk_SRhC8M ②): its Markdown takes the title's
+ * colour, the subtle grey or the newest step's text colour, never the editor chrome's own text colour.
+ */
+[data-rail-progress] .cm-editor {
+  color: inherit;
+}
