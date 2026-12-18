@@ -520,8 +520,8 @@ export function AskCard({ platform, known = true, folded = false, picking = fals
 }
 
 /**
- * `앱 붙이기` under the box: picking comes on as the chord turns it on, with the window where it stands; while it is on
- * the button is lime and says `고르는 중`, and a press turns it off with the window kept.
+ * `앱 붙이기` under the box, a crosshair icon named by its tooltip: a press turns picking on in the window where it
+ * stands; while it is on the icon stands pressed in lime, named `고르는 중`, and a press turns it off with the window kept.
  */
 export function AttachButton({ picking, onPress }: { picking: boolean; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
