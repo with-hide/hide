@@ -933,7 +933,10 @@ pub async fn guest_socket(
         Err(reason) => return unavailable(reason),
     };
     let screens = Arc::clone(&state.remote_screens);
-    ws.on_upgrade(move |socket| join_view(socket, link, device, screens))
+    // The microphone is this machine's: its daemon transcribes, never the
+    // host the view shows (`voice`).
+    let voice = state.voice.connection();
+    ws.on_upgrade(move |socket| join_view(socket, link, device, screens, voice))
 }
 
 /// The close a desktop's view socket gets when the host's view could not be
@@ -945,7 +948,13 @@ fn host_gone(reason: &str) -> Message {
     }))
 }
 
-async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: Arc<RemoteScreens>) {
+async fn join_view(
+    mut socket: WebSocket,
+    link: Link,
+    device: String,
+    screens: Arc<RemoteScreens>,
+    mut voice: crate::voice::Connection,
+) {
     let mut view = [0_u8; 12];
     getrandom::getrandom(&mut view).expect("getrandom");
     let view = hex::encode(view);
@@ -979,12 +988,22 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: A
         tokio::select! {
             frame = socket.recv() => match frame {
                 Some(Ok(Message::Text(text))) => {
-                    if to_host.send(tungstenite::Message::Text(text.as_str().into())).await.is_err() {
+                    if let Some(replies) = crate::voice::text_here(&mut voice, &text) {
+                        if !send_all(&mut socket, replies).await {
+                            break "closed";
+                        }
+                    } else if to_host.send(tungstenite::Message::Text(text.as_str().into())).await.is_err() {
                         break "host_gone";
                     }
                 }
                 Some(Ok(Message::Binary(bytes))) => {
-                    if to_host.send(tungstenite::Message::Binary(bytes)).await.is_err() {
+                    let voiced = crate::server::split_bytes_frame(&bytes)
+                        .and_then(|(header, audio)| voice.audio(&header, audio));
+                    if let Some(replies) = voiced {
+                        if !send_all(&mut socket, replies).await {
+                            break "closed";
+                        }
+                    } else if to_host.send(tungstenite::Message::Binary(bytes)).await.is_err() {
                         break "host_gone";
                     }
                 }
@@ -999,6 +1018,11 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: A
                 }
                 None => break "host_gone",
             },
+            frame = voice.next() => {
+                if socket.send(Message::Text(frame.into())).await.is_err() {
+                    break "closed";
+                }
+            }
             frame = from_bulk.next() => match frame.and_then(Result::ok).and_then(to_desktop) {
                 Some(frame) => {
                     if socket.send(frame).await.is_err() {
@@ -1012,6 +1036,16 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: A
     if ended == "host_gone" {
         let _ = socket.send(host_gone("host_gone")).await;
     }
+}
+
+/// Sends each of `frames` to the desktop; false once it is gone.
+async fn send_all(socket: &mut WebSocket, frames: Vec<String>) -> bool {
+    for frame in frames {
+        if socket.send(Message::Text(frame.into())).await.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 /// The guest's record of a view it holds open, taken out as the view ends

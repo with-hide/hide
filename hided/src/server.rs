@@ -178,6 +178,8 @@ pub struct AppState {
     pub daemon_info: Arc<Value>,
     /// Settings › Devices and the phones it pairs (`mobile/`).
     pub mobile: Arc<crate::mobile::Mobile>,
+    /// Dictation for this machine's windows (`voice`).
+    pub voice: Arc<crate::voice::Dictation>,
     /// This machine's endpoint for other Hides (`peer_host`).
     pub peers: Arc<crate::peer_host::PeerHost>,
     /// Pairing this machine with other Hides, for Settings > Devices
@@ -276,7 +278,7 @@ fn role_ended_frame() -> CloseFrame {
     }
 }
 
-mod event_class;
+pub(crate) mod event_class;
 mod relay_routes;
 
 use event_class::Client;
@@ -1036,6 +1038,8 @@ async fn screen_loop(
     // listing of a device checkout) arrive here from their own tasks, so a
     // slow device never holds up this socket's snapshot stream.
     let (device_frames_tx, mut device_frames) = tokio::sync::mpsc::channel::<String>(16);
+    // This connection's dictation: its session ends with the connection.
+    let mut voice = state.voice.connection();
     // Device file reads for this client, each in its own task: their frames
     // come back through `device_bytes`, at most two ranges ahead of the
     // socket, and every read ends with the connection.
@@ -1356,6 +1360,11 @@ async fn screen_loop(
                     break;
                 }
             }
+            frame = voice.next() => {
+                if socket.send(Message::Text(frame.into())).await.is_err() {
+                    break;
+                }
+            }
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
@@ -1555,6 +1564,14 @@ async fn screen_loop(
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, &state.mobile, event, device_frames_tx.clone());
                             }
+                            Ok(ClientAction::Voice(event)) => {
+                                let kind = event["kind"].as_str().unwrap_or_default();
+                                let mut failed = false;
+                                for frame in voice.event(kind, &event["payload"]) {
+                                    if socket.send(Message::Text(frame.into())).await.is_err() { failed = true; break; }
+                                }
+                                if failed { break; }
+                            }
                             Ok(ClientAction::Feedback(event)) => {
                                 let job = FeedbackJob { event, png: None };
                                 if let Some(refusal) = queue_feedback(&state, &mut feedback, job, &device_frames_tx)
@@ -1580,7 +1597,15 @@ async fn screen_loop(
                         }
                     }
                     Some(Ok(Message::Binary(bytes))) => {
-                        if let Some((request_id, reason)) = state.attachments.receive(connection, &bytes)
+                        let voiced = split_bytes_frame(&bytes)
+                            .and_then(|(header, audio)| voice.audio(&header, audio));
+                        if let Some(replies) = voiced {
+                            let mut failed = false;
+                            for frame in replies {
+                                if socket.send(Message::Text(frame.into())).await.is_err() { failed = true; break; }
+                            }
+                            if failed { break; }
+                        } else if let Some((request_id, reason)) = state.attachments.receive(connection, &bytes)
                             && socket
                                 .send(Message::Text(
                                     attachment_refused(&request_id, reason).to_string().into(),
@@ -3492,6 +3517,8 @@ enum ClientAction {
     /// Settings › Bots' call whose answer carries a made bot's code
     /// (`access_screen`), from this machine's own window only.
     Access(Value),
+    /// A window's dictation (`voice`), answered by this connection's own.
+    Voice(Value),
     /// Comment mode on a browser View, answered when its page is ready.
     BrowserComment(Value),
     /// The operator's comment or Send, which the screen's feedback queue
@@ -3598,6 +3625,7 @@ fn handle_client_text(
             );
         }
         Some("access_call") => return Ok(ClientAction::Access(event)),
+        Some(kind) if crate::voice::KINDS.contains(&kind) => return Ok(ClientAction::Voice(event)),
         Some("project_target" | "clone_target")
             if event_device(&state.boundary, &event).is_some() =>
         {

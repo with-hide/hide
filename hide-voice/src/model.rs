@@ -385,7 +385,12 @@ mod tests {
                     Serve::StopsHalfway => {
                         stream.write_all(&sent[..sent.len() / 2]).unwrap();
                         stream.flush().unwrap();
-                        std::thread::sleep(Duration::from_millis(900));
+                        // Held open past the stall bound, off this thread,
+                        // so the next request is answered meanwhile.
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_secs(3));
+                            drop(stream);
+                        });
                     }
                     _ => {
                         let _ = stream.write_all(&sent);
