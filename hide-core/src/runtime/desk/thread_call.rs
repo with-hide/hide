@@ -362,9 +362,7 @@ impl Runtime {
         let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
         let before = self.desk.stored.lane.bot_sides.get(&bot).cloned();
         self.desk.stored.lane.change_side(bot.clone(), |side| {
-            side.thread = Some(thread);
-            side.session = None;
-            side.from = None;
+            side.stand(Some(thread), None, None, crate::model::PanelTab::default());
         });
         if self.desk.stored.lane.bot_sides.get(&bot) == before.as_ref() {
             return Ok(false);
@@ -650,9 +648,7 @@ impl Runtime {
             && let Some(bot) = send.bot.clone()
         {
             self.desk.stored.lane.change_side(bot, |side| {
-                side.thread = Some(thread);
-                side.session = None;
-                side.from = None;
+                side.stand(Some(thread), None, None, crate::model::PanelTab::default());
             });
         }
         self.desk_changed();
@@ -3573,6 +3569,39 @@ pub(super) mod tests {
             Err("thread_not_found".into())
         );
         assert_eq!(side(&runtime), Some(1));
+
+        // mission-168 review: a room left on 파일 or 자동화 opens on the
+        // thread named, its tab let go, both by name and by the hotkey's
+        // `open`, so the window never finds a thread with a tab that hides it.
+        let left_on = |runtime: &mut Runtime, tab: crate::model::PanelTab| {
+            runtime
+                .desk
+                .stored
+                .lane
+                .change_side("hide".to_owned(), |side| {
+                    side.stand(None, None, None, tab);
+                });
+        };
+        let kept = |runtime: &Runtime| runtime.desk.stored.lane.bot_sides.get("hide").cloned();
+        left_on(&mut runtime, crate::model::PanelTab::Files);
+        call(&mut runtime, json!({"open": {"thread": 2}})).unwrap();
+        assert_eq!(
+            kept(&runtime),
+            Some(crate::model::DeskBotSide {
+                thread: Some(2),
+                ..Default::default()
+            })
+        );
+        left_on(&mut runtime, crate::model::PanelTab::Automations);
+        let again = json!({"send": {"text": "또 질문", "source": "hotkey", "bot": "hide", "open": true}});
+        assert_eq!(call(&mut runtime, again).unwrap()["thread"], 1);
+        assert_eq!(
+            kept(&runtime),
+            Some(crate::model::DeskBotSide {
+                thread: Some(1),
+                ..Default::default()
+            })
+        );
     }
 
     /// Mission-156 round 2 A5: a hotkey message's agent prompt includes short,

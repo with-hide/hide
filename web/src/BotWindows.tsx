@@ -81,7 +81,7 @@ export function useRefusalWords(): (code: string) => string {
  * forward. `standing` says whether they still stand where they opened, so a save answered after the operator moved on
  * moves nothing.
  */
-export function BotSettingsPanel({ open, actions, onClose, standing }: { open: BotSettingsOpen | null; actions: Actions; onClose: () => void; standing: () => boolean }) {
+export function BotSettingsPanel({ open, actions, onClose, standing, back }: { open: BotSettingsOpen | null; actions: Actions; onClose: () => void; standing: () => boolean; /** In a room, the panel's tab under the settings, which `‹` goes back to. */ back?: string }) {
   const desk = useShellStore((s) => s.desk);
   const rest = useShellStore((s) => s.rest);
   const bot = open ? (botsOf(desk).find((one) => one.id === open.id) ?? null) : null;
@@ -163,8 +163,9 @@ export function BotSettingsPanel({ open, actions, onClose, standing }: { open: B
       onPhoto={choosePhoto}
       onSave={() => save()}
       onDelete={() => bot && useUiStore.getState().setBotDelete(bot.id)}
-      // The room's right goes back to 개요; a window has its own ✕ and title.
+      // The room's right goes back to the tab under it; a window has its own ✕ and title.
       onBack={open ? close : undefined}
+      back={back}
     />
   );
 }

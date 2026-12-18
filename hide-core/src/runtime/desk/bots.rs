@@ -1350,10 +1350,7 @@ impl Runtime {
         let lane = &mut self.desk.stored.lane;
         let before = lane.bot_sides.get(&bot).cloned();
         lane.change_side(bot.clone(), |side| {
-            side.thread = thread;
-            side.session = session;
-            side.from = from;
-            side.tab = tab.unwrap_or_default();
+            side.stand(thread, session, from, tab.unwrap_or_default());
         });
         if lane.bot_sides.get(&bot) == before.as_ref() {
             return false;

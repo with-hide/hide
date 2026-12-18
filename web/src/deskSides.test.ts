@@ -152,6 +152,24 @@ describe("each bot room's right side", () => {
     expect([room(), tab()]).toEqual([{ bot: "b1", thread: 9, session: null }, "threads"]);
   });
 
+  // mission-168 review: the bot settings stand over the panel and change no side the core keeps: another bot's, opened
+  // from its tile, come on the tab it was left on, and ⚙ over an open thread keeps that thread.
+  it("keeps every side as it was while the bot settings stand over the panel", () => {
+    kept = { b1: { tab: "automations" } };
+    useShellStore.setState({ desk: section() });
+    actions.openDeskThread(4, "hide");
+    actions.openBotSettings({ id: "b1" });
+    expect(kept).toEqual({ hide: { thread: 4 }, b1: { tab: "automations" } });
+    expect(tab(), "the edited bot's room stands under them on its own tab").toBe("automations");
+    actions.closeBotSettings(useUiStore.getState().deskRoom.settings!);
+    expect(tab()).toBe("automations");
+    actions.openDeskBot("hide");
+    actions.openBotSettings({ id: "hide" });
+    expect(kept.hide).toEqual({ thread: 4 });
+    actions.closeBotSettings(useUiStore.getState().deskRoom.settings!);
+    expect([room(), tab()]).toEqual([{ bot: "hide", thread: 4, session: null }, "threads"]);
+  });
+
   it("names the room again to a new connection, a move made while it was down included", () => {
     actions.openDeskThread(4, "hide");
     useShellStore.setState({ connection: "connecting" } as never);

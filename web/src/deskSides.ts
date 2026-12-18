@@ -7,7 +7,7 @@
 
 import { standingFolds } from "./deskBoxes";
 import { botThreads } from "./deskBots";
-import { DEFAULT_BOT, DESK_ROOM_CLOSED, keptRoom, openBot, openThread, type DeskRoomWindow } from "./deskRoom";
+import { DEFAULT_BOT, DESK_ROOM_CLOSED, keptRoom, openBot, openThread, standingThread, type DeskRoomWindow } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -53,7 +53,9 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
       // The change names the room through the subscription below.
       useUiStore.getState().setDeskRoom((room) => (room === DESK_ROOM_CLOSED && kept ? keptRoom(room, kept) : room));
     }
-    const { deskRoom: { bot, thread, tab }, screen, remoteScreen } = useUiStore.getState();
+    const { deskRoom, screen, remoteScreen } = useUiStore.getState();
+    const { bot, tab } = deskRoom;
+    const thread = standingThread(deskRoom);
     const row = botThreads(deskThreads, bot);
     // A hidden default room at startup must not claim the old tabs before the operator opens a room.
     if (row?.desk !== undefined && (screen?.kind !== "desk" || remoteScreen !== null)) {

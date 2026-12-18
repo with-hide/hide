@@ -63,7 +63,7 @@ import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
 import { NowList } from "./components/desk/glance-now";
 import { AutomationForm } from "./AutomationForm";
-import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type AutomationPresses, type AutomationRowAction } from "./components/desk/glance-automations";
+import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type AutomationPresses, type AutomationRowAction, type NewAutomationForm } from "./components/desk/glance-automations";
 import { AutomationDetail } from "./AutomationScreen";
 import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
 import { StartFolder } from "./components/desk/start-folder";
@@ -85,7 +85,7 @@ import { Button } from "./components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import type { MentionInputHandle } from "./components/desk/mention-input";
 import { DeskChatHead, DeskRoom, DeskRoomHead } from "./components/desk/desk-room";
-import { RoomPanel } from "./components/desk/room-panel";
+import { PANEL_TAB_WORDS, RoomPanel } from "./components/desk/room-panel";
 import { DeskSettingsTab } from "./components/desk/desk-settings";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -475,7 +475,7 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
       expanded={place.left?.expanded ?? false}
       wide={place.wide}
       side={side === null ? null : side === "settings" && place.settings ? (
-        <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} />
+        <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} back={t(PANEL_TAB_WORDS[place.tab])} />
       ) : (
         <RoomPanel tab={place.tab} threads={threads} wide={place.wide} narrow={narrow} onTab={(next) => actions.deskSelectTab(next)} onWide={() => actions.deskToggleWide()} onFold={() => actions.deskPanelFold(true)}>{tab}</RoomPanel>
       )}
@@ -970,7 +970,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
       <GlancePanel
         top={top}
         now={<NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
-        automation={<NextAutomationPart automations={automations} desk={desk} presses={automationPresses} onAll={() => actions.deskSelectTab("automations")} onNew={() => actions.deskSelectTab("automations")} />}
+        automation={<NextAutomationPart automations={automations} desk={desk} presses={automationPresses} onAll={() => actions.deskSelectTab("automations")} newForm={newAutomationForm(automationSection, bot, actions)} />}
         outside={own ? <OutsideSources bot={{ id: bot, face: own }} rows={outside} connections={reach.connections} invites={reach.invites} own={ownWindowOnly} connectable={access !== null && access !== undefined} actions={actions} onOpen={(listing) => actions.deskOpenOutside(listing)} /> : null}
         week={<BotWeekLine read={read} onOpen={() => actions.deskOpenPage("week")} />}
       />
@@ -1053,6 +1053,11 @@ function FilesTabEmpty({ bot, actions }: { bot: string; actions: Actions }) {
   );
 }
 
+/** `＋ 새 자동화`'s form over bot `bot`, in 개요 and the 자동화 tab alike: the automation form in a dialog, its bot fixed. */
+function newAutomationForm(section: import("./snapshot").AutomationsSection | null, bot: string, actions: Actions): NewAutomationForm {
+  return (close) => (section ? <AutomationForm section={section} automation={null} dialog={{ bot, close }} actions={actions} /> : null);
+}
+
 /**
  * The 자동화 tab (mission-168 frame 8; B71-B73): a card per automation that writes to the bot, or the detail of the one
  * pressed (`automation`) under `‹ 자동화 › <name>`, a run row there opening its thread in 스레드 and `편집` standing the
@@ -1072,7 +1077,7 @@ function DeskAutomations({ bot, automation: id, actions }: { bot: string; automa
   // Removed here, the cards stand again once the section no longer holds it (above).
   const place = useMemo(() => ({ onBack: null, onEdit: () => (id === null ? undefined : actions.editAutomation(id, "bot")), onRemoved: () => undefined }), [actions, id]);
   if (id === null) {
-    return <AutomationsTab automations={automations} desk={desk} presses={presses} newForm={(close) => (section ? <AutomationForm section={section} automation={null} dialog={{ bot, close }} actions={actions} /> : null)} />;
+    return <AutomationsTab automations={automations} desk={desk} presses={presses} newForm={newAutomationForm(section, bot, actions)} />;
   }
   // The way back stands whatever the section holds, so a detail whose automation has not come yet still leads back.
   return (

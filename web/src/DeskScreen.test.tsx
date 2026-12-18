@@ -598,6 +598,8 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-chat-head] [data-desk-head-settings]");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, settings: { id: "hide" } });
     expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
+    // Their `‹` names the tab under them, 스레드 here (mission-168 review).
+    expect(document.body.querySelector("[data-bot-settings='edit'] [data-desk-glance-crumb]")?.textContent).toBe("ThreadsBot settings");
     expect(gear()?.getAttribute("aria-pressed")).toBe("true");
     await press("[data-desk-chat-head] [data-desk-head-settings]");
     expect(useUiStore.getState().deskRoom.settings).toBeNull();
@@ -3550,6 +3552,9 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-tab-panel='left']")).toBeNull();
     expect(document.body.querySelector("[data-desk-dim]")).toBeNull();
     expect(right()!.querySelector("[data-desk-desk]")?.getAttribute("data-desk-desk")).toBe("1");
+    // The panel's head widens and folds it: its View strip draws no `⤢` and no `✕` of its own (mission-168 review).
+    expect(right()!.querySelectorAll("[data-desk-panel-close], [data-desk-expand]")).toHaveLength(0);
+    expect(document.body.querySelectorAll("aside [data-room-panel-wide], aside [data-room-panel-fold]")).toHaveLength(2);
 
     // A thread opened over it waits in 스레드, and 파일 stands again as it was.
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));

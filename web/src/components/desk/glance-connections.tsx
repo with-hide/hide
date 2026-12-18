@@ -103,11 +103,13 @@ export function OutsideSources({ bot, rows, connections, invites, own, connectab
   const [shown, setShown] = useState<MadeBot | null>(null);
   const held = useShellStore((s) => botThreads(s.deskThreads, bot.id));
   const groups = useMemo(() => places(held?.outside ?? [], held?.outside ? [] : rows, connections, false), [held?.outside, rows, connections]);
-  const total = groups.reduce((sum, place) => sum + (place.threads ?? 0), 0) + (held?.outside_more ?? 0);
+  // Past the places the core lists (`outside_more`, a count of places) there are more threads than these say: `n+`.
+  const total = groups.reduce((sum, place) => sum + (place.threads ?? 0), 0);
+  const past = (held?.outside_more ?? 0) > 0;
   const waiting = own ? invites : [];
   const title = t("desk.glance.outside");
   return (
-    <GlanceGroup name={title} label={title} end={total > 0 ? <GlanceMore label={t("desk.glance.outsideAll", { count: total })} onOpen={() => onOpen("all")} data-desk-outside-all={total} /> : null} data-desk-glance-part="outside">
+    <GlanceGroup name={title} label={title} end={total > 0 || past ? <GlanceMore label={t(past ? "desk.glance.outsideAllPast" : "desk.glance.outsideAll", { count: total })} onOpen={() => onOpen("all")} data-desk-outside-all={past ? `${total}+` : total} /> : null} data-desk-glance-part="outside">
       {groups.map((place) => {
         const from = rows.filter((row) => cameFrom(row, place));
         return <SourceRow key={`${place.place}:${place.id ?? place.name ?? ""}`} place={place} newest={from[0] ?? null} fresh={from.some((row) => row.unread)} own={own} actions={actions} onOpen={onOpen} />;

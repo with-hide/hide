@@ -3269,7 +3269,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openBotSettings(open: BotSettingsOpen) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      ui().setDeskRoom((room) => openDeskSettings(room, open));
+      ui().setDeskRoom((room) => openDeskSettings(room, open, useShellStore.getState().desk?.lane.bot_sides?.[open.id]));
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
     },
 
