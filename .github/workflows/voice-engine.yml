@@ -14,7 +14,7 @@ on:
   pull_request:
     paths:
       - 'hide-voice/**'
-      - '.cargo/config.toml'
+      - 'scripts/verify-cargo.sh'
       - '.github/workflows/voice-engine.yml'
 permissions:
   contents: read

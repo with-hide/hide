@@ -155,7 +155,6 @@
       "code": [
         "hide-voice/Cargo.toml",
         "hide-voice/build.rs",
-        ".cargo/config.toml",
         ".github/workflows/voice-engine.yml"
       ],
       "sections": [

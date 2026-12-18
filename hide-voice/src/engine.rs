@@ -365,7 +365,7 @@ fn end(shared: &Shared, session: u64) {
 }
 
 /// Whether this processor runs the speech engine: the x86-64 build asks
-/// for SSE4.2, AVX, AVX2, BMI2, FMA and F16C (`.cargo/config.toml`,
+/// for SSE4.2, AVX, AVX2, BMI2, FMA and F16C (`scripts/verify-cargo.sh`,
 /// docs/build/voice.md), which a processor older than about 2013 lacks and
 /// would crash on.
 pub fn cpu_supported() -> bool {

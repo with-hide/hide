@@ -71,6 +71,18 @@ for name in $(compgen -e); do
     esac
 done
 
+# whisper.cpp (hide-voice, through whisper-rs-sys, which hands every GGML_*
+# variable to CMake) builds for the processor that compiles it unless told
+# otherwise, and a daemon CI built that way stops with an illegal
+# instruction on an older one. Off, it builds for a fixed baseline, named in
+# full because whisper.cpp's own defaults turn every one of these off under
+# SOURCE_DATE_EPOCH or a cross build: SSE4.2, AVX, AVX2, BMI2, FMA and F16C
+# on x86-64 (other processors ignore them), which hide_voice::cpu_supported
+# checks at run time. Set here, over any value the caller carried, since
+# every build goes through this script; hide-voice's build.rs refuses a
+# build without them (docs/build/voice.md).
+export GGML_NATIVE=OFF GGML_SSE42=ON GGML_AVX=ON GGML_AVX2=ON GGML_BMI2=ON GGML_FMA=ON GGML_F16C=ON
+
 # A test that runs git reads none of the account's git settings. The account's
 # commit.gpgsign with an SSH signer made a fixture commit fail whenever the
 # signing agent did not answer, under load (with-hide/hide-private#620, #333),

@@ -1,9 +1,8 @@
 //! Refuses a build whose whisper.cpp would not run on the processors Hide
 //! supports (docs/build/voice.md): whisper-rs-sys passes every `GGML_*`
-//! variable to CMake, and `.cargo/config.toml` sets them, but a cargo run
-//! that misses that file (from outside the checkout) would build for the
-//! compiling machine alone, and the binary would stop with an illegal
-//! instruction elsewhere.
+//! variable to CMake, and `scripts/verify-cargo.sh` sets them, but a cargo
+//! run past that script would build for the compiling machine alone, and the
+//! binary would stop with an illegal instruction elsewhere.
 
 fn main() {
     let mut wanted = vec![("GGML_NATIVE", "OFF")];
@@ -18,7 +17,7 @@ fn main() {
         let set = std::env::var(name).unwrap_or_default();
         assert!(
             set == value,
-            "{name} must be {value} for whisper.cpp, as .cargo/config.toml sets it (found {set:?}); build from inside the checkout"
+            "{name} must be {value} for whisper.cpp (found {set:?}); build through scripts/verify-cargo.sh, which sets it"
         );
     }
 }

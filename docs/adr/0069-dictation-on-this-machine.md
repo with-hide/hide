@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-18
-- Code: `hide-voice/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-kit/src/https.rs`, `.cargo/config.toml`, `.github/workflows/voice-engine.yml`
+- Code: `hide-voice/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-kit/src/https.rs`, `.github/workflows/voice-engine.yml`
 
 ## Context
 
@@ -17,7 +17,7 @@ The phone is a later step and does not use this engine.
 
 `hide-voice` runs Whisper (whisper.cpp 1.8.3 through whisper-rs 0.16) inside `hided`; the C++ build stays in that one crate, through `whisper-rs-sys`.
 It uses Metal on macOS and the processor on Windows and Linux.
-whisper.cpp builds for the machine that compiles it unless told otherwise, so `.cargo/config.toml` sets `GGML_NATIVE=OFF` for every build, with `force`, and names the x86-64 baseline in full (SSE4.2, AVX, AVX2, BMI2, FMA and F16C), which whisper.cpp's own defaults would turn off under `SOURCE_DATE_EPOCH` or a cross build; `hide-voice/build.rs` refuses a build those settings did not reach, such as a cargo run from outside the checkout.
+whisper.cpp builds for the machine that compiles it unless told otherwise, so `scripts/verify-cargo.sh`, which every build goes through, sets `GGML_NATIVE=OFF` and names the x86-64 baseline in full (SSE4.2, AVX, AVX2, BMI2, FMA and F16C), which whisper.cpp's own defaults would turn off under `SOURCE_DATE_EPOCH` or a cross build; `hide-voice/build.rs` refuses a build those settings did not reach, such as a cargo run past that script.
 `hide_voice::cpu_supported` checks the same instructions and refuses a processor without them (`cpu_unsupported`), at a start and at a model read or download, so such a machine is never offered the download and the daemon never crashes on a first phrase.
 What a build machine needs is in [docs/build/voice.md](../build/voice.md).
 
@@ -71,8 +71,8 @@ The machine whose window has the microphone transcribes: a desktop showing anoth
 
 ## Consequences
 
-Every build of `hided` compiles whisper.cpp, which adds cmake, a C++ compiler and libclang to what a build machine needs, and a few minutes to a clean build.
+Every build of `hided` compiles whisper.cpp, which adds cmake, a C++ compiler and libclang to what a build machine needs, and a few minutes to a clean build; a build that skips `scripts/verify-cargo.sh` is refused.
 whisper.cpp runs in the daemon's process, so a fault inside it ends the daemon; a separate process for the engine would contain that at the cost of moving audio between processes, and is the step to take if it happens.
 On Windows and Linux large-v3-turbo runs on the processor, so a phrase comes out later than on a Mac's GPU; a GPU there (CUDA or Vulkan) is a later change of the crate's features.
-The real engine is read by `.github/workflows/voice-engine.yml`, which runs the ignored real-model test on Linux, Windows and macOS weekly, on demand and for a pull request that changes `hide-voice/` or its build settings, outside `verify`, with the small model cached; the pull-request lanes run every other test with a stand-in engine.
+The real engine is read by `.github/workflows/voice-engine.yml`, which runs the ignored real-model test on Linux, Windows and macOS weekly, on demand and for a pull request that changes `hide-voice/` or `scripts/verify-cargo.sh`, outside `verify`, with the small model cached; the pull-request lanes run every other test with a stand-in engine.
 A processor without AVX2 cannot dictate, which `docs/INSTALL.md`, What each system supports, says.
