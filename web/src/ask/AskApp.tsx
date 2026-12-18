@@ -441,11 +441,15 @@ export function AskCard({ platform, known = true, folded = false, picking = fals
  */
 export function AttachButton({ picking, onPress }: { picking: boolean; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
+  const label = t(picking ? "ask.attach.picking" : "ask.attach.label");
+  // Where the bot room's box has its paperclip, drawn as that button is, its name its tooltip (operator option A,
+  // 2026-12-18: beside the words the bar's agent, model and effort were cut); on while picking.
   return (
-    <Button variant={picking ? "tint" : "outline"} size="sm" className={cn("-ml-xxs h-(--size-control-sm) gap-xs px-sm text-caption", picking && "inset-ring inset-ring-primary")} aria-pressed={picking} onClick={onPress} data-ask-attach={picking ? "picking" : "true"}>
-      <CrosshairIcon />
-      {t(picking ? "ask.attach.picking" : "ask.attach.label")}
-    </Button>
+    <Hint label={label}>
+      <Button variant={picking ? "tint" : "ghost"} size="icon-sm" className={cn("-ml-xs", picking ? "inset-ring inset-ring-primary" : "text-muted-foreground")} aria-label={label} aria-pressed={picking} onClick={onPress} data-ask-attach={picking ? "picking" : "true"}>
+        <CrosshairIcon />
+      </Button>
+    </Hint>
   );
 }
 
