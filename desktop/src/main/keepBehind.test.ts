@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BrowserWindow } from "electron";
 import { keepBehind } from "./keepBehind";
@@ -12,7 +13,7 @@ describe("keeping Hide behind a pressed window", () => {
       const keep = keepBehind(platform, "/app/dist", { event: () => undefined }, (file) => (loads.push(file), { standApart: (handle: Buffer) => (told.push(handle[0]!), true) }));
       keep(window(1));
       keep(window(2));
-      expect([platform, loads, told]).toEqual(platform === "darwin" ? [platform, ["/app/dist/hide-window.node"], [1, 2]] : [platform, [], []]);
+      expect([platform, loads, told]).toEqual(platform === "darwin" ? [platform, [path.join("/app/dist", "hide-window.node")], [1, 2]] : [platform, [], []]);
     }
   });
 

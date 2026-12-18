@@ -1,9 +1,11 @@
 // A message's activity as a timeline (Doop page `Activity lines 12-04`, option B; operator 2026-12-04, "B가 훨
-// 나은듯?"): inside an agent's or a bot's message, each step it took is one short gray line on a thin rail at the
-// words' left edge, its mark telling its kind: a small dot for a step (a mission, where background work ended), ＋ for a new session (option D, operator 2026-12-04), an envelope for a letter, a green
-// check for a session that finished, a red square for one whose program ended, and a turn cut short a plain dot. The steps that follow one another in one message share one
-// rail, including words before a later call. Closing words, a run of calls (one quiet line and its list, frame
-// fXcC-a1HGH, operator 2026-12-18), questions, Views and cards stand off it and break it.
+// 나은듯?"; frame dqk_SRhC8M, operator 2026-12-18): inside an agent's or a bot's message, each step it took is one
+// short line on a thin rail at the words' left edge, its mark telling its kind: a small dot for a step (words before
+// a later call as its title, a run of calls, a mission, where background work ended), the working blue dot for the
+// running turn's newest step, ＋ for a new session (option D, operator 2026-12-04), an envelope for a letter, a green
+// check for a session that finished, a red square for one whose program ended, and a turn cut short a plain dot.
+// A turn's steps share one rail from two steps on; closing words, a turn's one step, a finished turn's one line, the
+// working line, questions, Views and cards stand off it and break it.
 // The desktop draws its conversations
 // so (a bot's thread, a session beside Desk, a pane's conversation), and the phone draws a session's conversation with
 // the same parts at its own reading size (`size="phone"`, mission-131 phone-rail).
@@ -108,6 +110,16 @@ export function onRail(row: ConversationRow): boolean {
 }
 
 const plainWords = (text: string): ReactNode => text;
+
+/**
+ * A run's line where the rail puts it (frame dqk_SRhC8M ②): off the rail as a turn's one line (`bare`), hung with no
+ * mark of its own under the words right before it (`under`), else a step of its own, the running turn's newest on the
+ * working blue dot (`now`). `children` is the run's line and its list (`RunTrail`).
+ */
+export function RailRun({ row, link, size, children }: { row: Extract<ConversationRow, { kind: "run" }>; link: RailLink; size?: RailSize; children: ReactNode }) {
+  if (row.bare) return children;
+  return <RailItem mark={row.under ? "none" : row.now ? "now" : "step"} link={link} size={size} data-rail-run={row.under ? "under" : "step"}>{children}</RailItem>;
+}
 
 /**
  * Words before a later call as a step's title (frame dqk_SRhC8M ②): in the subtle grey, the running turn's newest step

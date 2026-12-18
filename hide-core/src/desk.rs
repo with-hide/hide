@@ -148,10 +148,11 @@ const MAX_CALL_WORD_BYTES: usize = 256;
 const MAX_CALL_DIFF_BYTES: usize = 8 * 1024;
 
 /// The inputs a call keeps, the ones a line names it by (`subjectOf` and
-/// `commandOf` in `web/src/desk.ts`): a command, a term, a place.
-const CALL_INPUTS: [&str; 14] = [
+/// `commandOf` in `web/src/desk.ts`): a command, under `command` whichever
+/// word its agent used (`hide_session::calls::with_command`), a term, a
+/// place.
+const CALL_INPUTS: [&str; 13] = [
     "command",
-    "cmd",
     "pattern",
     "query",
     "q",
@@ -209,11 +210,11 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
             kept.insert(key.into(), json!(cut_text(value, MAX_CALL_WORD_BYTES)));
         }
     }
-    match call.get("rawInput") {
+    match call.get("rawInput").map(hide_session::calls::with_command) {
         Some(Value::String(input)) => {
             kept.insert(
                 "rawInput".into(),
-                json!(cut_text(input, MAX_CALL_TEXT_BYTES)),
+                json!(cut_text(&input, MAX_CALL_TEXT_BYTES)),
             );
         }
         Some(Value::Object(input)) => {
@@ -227,19 +228,12 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
                 if !CALL_INPUTS.contains(&key.to_lowercase().as_str()) {
                     continue;
                 }
-                let value = match value {
-                    Value::String(value) => value.clone(),
-                    // Codex's `command` is the words of the line, as an array.
-                    Value::Array(words) => words
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    _ => continue,
+                let Value::String(value) = value else {
+                    continue;
                 };
                 let value = cut_text(&value, left);
                 left = left.saturating_sub(key.len() + value.len());
-                inputs.insert(key.clone(), Value::String(value));
+                inputs.insert(key, Value::String(value));
             }
             if !inputs.is_empty() {
                 kept.insert("rawInput".into(), Value::Object(inputs));
@@ -3510,6 +3504,29 @@ mod tests {
         assert_eq!(content.len(), 1);
         assert_eq!(content[0]["path"], "/p/a.md");
         assert_eq!(kept["_meta"]["hide"]["at_ms"], 42);
+    }
+
+    /// A live call keeps its shell command under `command`, whichever word
+    /// its agent's adapter sent it under, as a session's thread does
+    /// (`hide_session::calls::with_command`): the screen reads that one word.
+    #[test]
+    fn a_kept_call_keeps_its_command_line_under_command_whatever_its_agent_named_it() {
+        for input in [
+            serde_json::json!({"command": "git status", "description": "Show changes"}),
+            serde_json::json!({"cmd": "git status", "workdir": "app"}),
+            serde_json::json!({"CommandLine": "git status", "Cwd": "/p"}),
+            serde_json::json!({"command": ["git", "status"]}),
+        ] {
+            let kept = kept_call(
+                &serde_json::json!({"toolCallId": "t1", "kind": "execute", "rawInput": input}),
+                1,
+            );
+            assert_eq!(
+                kept["rawInput"],
+                serde_json::json!({"command": "git status"}),
+                "{input}"
+            );
+        }
     }
 
     #[test]

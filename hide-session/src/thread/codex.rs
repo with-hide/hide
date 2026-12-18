@@ -795,7 +795,8 @@ mod tests {
     #[test]
     fn every_command_shape_keeps_its_command_line_in_its_input() {
         let header = json!({"type":"session_meta","payload":{"cwd":"/work/app"}});
-        let paginated = json!({"type":"session_meta","payload":{"cwd":"/work/app","history_mode":"paginated"}});
+        let paginated =
+            json!({"type":"session_meta","payload":{"cwd":"/work/app","history_mode":"paginated"}});
         let call = |id: &str, name: &str, arguments: Value| {
             item(
                 "function_call",
@@ -804,7 +805,11 @@ mod tests {
         };
         let mut thread = Thread::default();
         for record in [
-            call("c1", "exec_command", json!({"cmd": "ls docs", "workdir": "docs"})),
+            call(
+                "c1",
+                "exec_command",
+                json!({"cmd": "ls docs", "workdir": "docs"}),
+            ),
             call(
                 "c2",
                 "shell",
@@ -832,10 +837,7 @@ mod tests {
             .iter()
             .map(|call| {
                 let input = &call["rawInput"];
-                (
-                    call["title"].as_str().unwrap(),
-                    input["cmd"].as_str().or(input["command"].as_str()),
-                )
+                (call["title"].as_str().unwrap(), input["command"].as_str())
             })
             .collect::<Vec<_>>();
         assert_eq!(

@@ -7,12 +7,12 @@
 // sent before a pick go alone; the overlay stays over the screen, and a click
 // picks the app it outlined there, a drag a region, each moving the small window
 // there with its words. Escape closes both; `고르는 중` ends the pick and leaves
-// the small window; the chord, or its `앱 붙이기`, while the window stands turns
-// picking on again with the window where it is.
+// the small window; its `앱 붙이기` while the window stands turns picking on again
+// with the window where it is, and the chord then folds it (`chordPressed`).
 //
-//   idle -> choosing   the hotkey or `앱 붙이기`; Escape is held from here
+//   idle -> choosing   the hotkey with nothing out, or `앱 붙이기`; Escape is held from here
 //   choosing -> picked a click or a drag; the next one picks again
-//   any -> idle        Escape, `고르는 중`, the small window's close, its
+//   any -> idle        Escape, `고르는 중`, the chord, the small window's close, its
 //                      endPicking, the switch going off, quit, or a part failing
 //
 // The order at the press is the system's. On macOS the overlay takes the mouse
@@ -29,7 +29,7 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, readAskActivity, readAskEdge, readCardBox, type AskActivity, type AskEdge, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -224,7 +224,7 @@ const FACE_AFTER_CAPTURE_MS = 40;
  * Electron says nothing when the front app changes, so this light read is the sign: macOS's list takes about 0.03 s,
  * Windows' (agent-desktop's) about 0.5 s, read less often. Pictures are taken again only when it changed.
  */
-const RESTACK_MS = process.platform === "darwin" ? 600 : 1_500;
+const restackMs = (): number => (process.platform === "darwin" ? 600 : 1_500);
 /** A page that has not said it drew nothing by then is put away all the same; it is drawn again before it shows. */
 const PARK_DEADLINE_MS = 400;
 /**
@@ -276,6 +276,8 @@ export class AskHost {
   private last: AskUpdate | null = null;
   /** The desk thread the small window's page shows, as it last said (`AskActivity.thread`). */
   private thread: number | null = null;
+  /** The conversation the desk Hide's pose speaks of, as the page last said (`AskActivity.about`). */
+  private about: number | null = null;
   /** `shownThread` as `smallMoved` last told it. */
   private toldThread: number | null = null;
   private watchingDisplays = false;
@@ -338,8 +340,8 @@ export class AskHost {
     ipcMain.on(ASK_FOLD_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.fold();
     });
-    // Hide's own window opens beside the small one, which stays as the operator left it: a pick still up ends, since its
-    // overlay would take every press on that window, and the keyboard is Hide's own window's from now on.
+    // Hide's own window opens: a pick still up ends, since its overlay would take every press on that window, and the
+    // keyboard is Hide's own window's from now on, so the small window folds into the desk Hide (`otherWindowFocused`).
     ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
       if (!this.fromAsk(event)) return;
       this.endPicking("open");
@@ -560,7 +562,7 @@ export class AskHost {
     this.drawOverlays(session);
     // From here on picking follows the screen: the list is read again, and what changed is taken again (`restack`).
     clearInterval(session.restacking);
-    session.restacking = setInterval(() => void this.restack(session), RESTACK_MS);
+    session.restacking = setInterval(() => void this.restack(session), restackMs());
   }
 
   /**
@@ -1192,11 +1194,15 @@ export class AskHost {
 
   /**
    * A press on the desk Hide, or its bubble's `보기`: the small window folds into it when it is out, else unfolds beside it
-   * with its conversation, or opens as the chord does when no conversation stood in it yet.
+   * with the conversation Hide's pose speaks of (the one that asks or answered, `about`, review S1), or the one it showed,
+   * or opens as the chord does when no conversation stood in it yet.
    */
   private toggle(): void {
     if (this.askOut()) return this.fold();
-    if (this.ask && !this.ask.isDestroyed() && this.last && !this.session) return this.back(true);
+    if (this.ask && !this.ask.isDestroyed() && this.last && !this.session) {
+      if (this.about !== null && this.about !== this.thread) this.ask.webContents.send(ASK_CONTINUE_CHANNEL, this.about);
+      return this.back(true);
+    }
     void this.press();
   }
 
@@ -1204,6 +1210,7 @@ export class AskHost {
   private followActivity(next: AskActivity): void {
     this.desk.follow(next);
     this.thread = next.thread;
+    this.about = next.about;
     this.moved();
   }
 
@@ -1237,12 +1244,14 @@ export class AskHost {
 
   /**
    * What the small window and the cards stand beside: the desk Hide (where a docked one peeks out), or the tray's item
-   * while the operator took Hide off the screen (Doop ⑧), else the work area's corner the tray stands in; null while
-   * Hide & Peek is off, and while the desk Hide could not be made.
+   * while the operator took Hide off the screen (Doop ⑧) or its window could not be made again, else the work area's
+   * corner the tray stands in; null while Hide & Peek is off, and while the desk Hide is being made.
    */
   private spot(): Rectangle | null {
     if (!this.warmed) return null;
-    if (this.desk.enabled) return this.desk.spot();
+    // Hide stands where it was put; once its window could not be made again (`DeskHide.gaveUp`), what stood beside it
+    // opens under the tray, as with Hide off the screen.
+    if (this.desk.enabled && !this.desk.gaveUp) return this.desk.spot();
     const tray = this.deps.trayAnchor();
     if (tray) return tray;
     const area = screen.getPrimaryDisplay().workArea;

@@ -299,17 +299,17 @@ describe("Hide Bot's room", () => {
         });
       }
     };
-    // Two boxes stand, one unfolded: a press unfolds the other.
-    const unfold = (at: string) => press(`${at} [data-desk-composer-unfold]`);
-    await unfold("[data-desk-chat-drop]");
+    // Two boxes stand, the one the cursor is not in dimmed: a press on it gives it the cursor.
+    const enter = (at: string) => press(`${at} [data-desk-composer-dimmed]`);
+    await enter("[data-desk-chat-drop]");
     const before = { ...drawn };
     await typeIn(roomBox, "deploy it");
     expect(held(ROOM)?.draft.text).toBe("deploy it");
-    await unfold(OPEN);
+    await enter(OPEN);
     await typeIn(replyBox, "한글 답장");
     expect(replyDraft().text).toBe("한글 답장");
     expect(drawn, "no message, line or reply was drawn again by a key").toEqual(before);
-    // The seat preload heard each box start once, not each key, and the conversation's let go as it folded (R-103).
+    // The seat preload heard each box start once, not each key, and the conversation's let go as it dimmed (R-103).
     expect(sent("desk_typing")).toEqual([{ thread: TALK, typing: true }, { thread: TALK, typing: false }, { thread: 1, typing: true }]);
 
     // Closed and opened again, the thread's box holds its words; the room's box held its own all along.
@@ -325,7 +325,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
     await settle();
     expect(replyBox().textContent).toBe("한글 답장");
-    expect(document.body.querySelector("[data-desk-chat-drop] [data-desk-composer-folded-words]")?.textContent).toBe("deploy it");
+    expect(roomBox().textContent).toBe("deploy it");
     // ↵ sends the words the box holds.
     await act(async () => { replyBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
     await settle();

@@ -576,18 +576,15 @@ function emptyInput(raw: unknown): boolean {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.keys(raw).length === 0;
 }
 
-/** The input words a shell call's command is kept under: Claude Code's and most readers' `command`, Codex's `cmd`, Antigravity's `CommandLine`. */
-const COMMAND_KEYS = ["command", "cmd", "CommandLine"] as const;
-
-/** A shell call's command as its input keeps it, which every agent's reader does as a line; null where the input keeps none. */
+/**
+ * A shell call's command as its input keeps it under `command`, where every agent's reader and Desk's live calls put
+ * it whichever word the agent used (`with_command` in `hide-session/src/calls.rs`); null where the input keeps none.
+ */
 function commandOf(raw: unknown): string | null {
   if (typeof raw === "string") return raw;
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  for (const key of COMMAND_KEYS) {
-    const value = (raw as Record<string, unknown>)[key];
-    if (typeof value === "string") return value;
-  }
-  return null;
+  const command = (raw as Record<string, unknown>).command;
+  return typeof command === "string" ? command : null;
 }
 
 /** The input words that name what a call works on, in the order a reader trusts them: a term before a place. */

@@ -8,7 +8,7 @@ import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSes
 import type { DeskAutomationMention, DeskReplyEnd } from "../../snapshot";
 import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
 import { markdownSyntax } from "../../markdownSyntax";
-import { conversationRows, conversationTurns, cutShort, isStep, lastWordsAsAnswer, trailSummary, type AgentLine, type ConversationRow, type TrailSummary } from "../conversation/rows";
+import { conversationRows, conversationTurns, cutShort, isStep, lastWordsAsAnswer, loneRun, newestStep, trailSummary, type AgentLine, type ConversationRow, type TrailSummary } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
 export type DeskTurnSource = {
@@ -49,8 +49,8 @@ export type DeskRow =
   | { key: string; kind: "segment"; segment: DeskSegment }
   /** A turn with no words or calls, its finished command said alone. */
   | { key: string; kind: "end"; source: DeskTurnSource }
-  /** Where a turn was stopped or its program ended: one end line, no one's, that unfolds the turn's steps (operator 2026-12-06). */
-  | { key: string; kind: "turn_end"; source: DeskTurnSource; steps: ThreadLine[] }
+  /** Where a turn was stopped or its program ended: one end line, no one's (operator 2026-12-06); its steps open from the reply's one line. */
+  | { key: string; kind: "turn_end"; source: DeskTurnSource }
   /**
    * A finished reply's steps, its pieces' and the items that came inside it alike, folded into one line over its answer
    * (Doop frame dqk_SRhC8M ③): its counts, and while `open` the steps stand under it as they were drawn while it worked.
@@ -82,7 +82,7 @@ function foldReply(rows: DeskRow[], start: number, source: DeskTurnSource, open:
   const items = own.filter((row): row is Extract<DeskRow, { kind: "item" }> => row.kind === "item" && row.turn === source.key && stepItem(row.item));
   const steps = own.flatMap((row) => (row.kind === "segment" ? row.segment.rows.filter(isStep) : []));
   if (steps.length + items.length === 0) return;
-  if (items.length === 0 && steps.length === 1 && steps[0]!.kind === "run") {
+  if (loneRun(steps, items.length)) {
     for (const row of own) if (row.kind === "segment") row.segment.rows = row.segment.rows.map((one) => (one.kind === "run" ? { ...one, bare: true } : one));
     return;
   }
@@ -111,13 +111,11 @@ function settleLive(rows: readonly DeskRow[], start: number, source: DeskTurnSou
   const items = rows.slice(start).filter((row) => row.kind === "item" && row.turn === source.key && stepItem(row.item)).length;
   const steps = segments.flatMap((segment) => segment.rows.filter(isStep));
   const last = steps.at(-1);
-  const one = steps.length + items === 1;
   for (const segment of segments) {
     segment.rows = segment.rows.map((row) => {
       if (row.kind !== "run" && row.kind !== "progress") return row;
-      const rest: ConversationRow = { ...row, bare: false, now: false };
-      if (row !== last) return rest;
-      return one ? { ...rest, bare: true } : { ...rest, now: true };
+      const rest = { ...row, bare: false, now: false };
+      return row === last ? newestStep(rest, steps.length + items) : rest;
     });
   }
 }
@@ -355,8 +353,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     if (source.live) settleLive(rows, start, source);
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
     if (source.end && !source.live) {
-      const steps = pieces.flatMap((piece) => (Array.isArray(piece) ? piece.filter((line) => line.kind === "tool" || line.kind === "thought" || line.kind === "plan") : []));
-      rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source, steps });
+      rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source });
     } else if (lastWords === null && !source.live && source.lines.length === 0) rows.push({ key: `${source.key}~end`, kind: "end", source });
     return start;
   };

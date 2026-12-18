@@ -2184,13 +2184,14 @@ impl Runtime {
             ))
         });
         let mut kept: HashMap<String, usize> = HashMap::new();
+        let mut sources_more: BTreeMap<String, u32> = BTreeMap::new();
         sources.retain(|row| {
             if row.source != Some(crate::model::DeskThreadSource::Hotkey) {
                 return true;
             }
             let held = kept.entry(row.bot.clone()).or_default();
             *held += 1;
-            *held <= crate::model::DESK_HOTKEY_ROWS
+            let stays = *held <= crate::model::DESK_HOTKEY_ROWS
                 || row.unread
                 || matches!(
                     row.state,
@@ -2198,7 +2199,11 @@ impl Runtime {
                         | DeskThreadState::Thinking
                         | DeskThreadState::Waiting
                         | DeskThreadState::Working
-                )
+                );
+            if !stays {
+                *sources_more.entry(row.bot.clone()).or_default() += 1;
+            }
+            stays
         });
         // Past the cap, rows that only read unread or ask leave first,
         // oldest first; a row with work never leaves.
@@ -2251,6 +2256,7 @@ impl Runtime {
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
             sources,
+            sources_more,
             sweep_rev: threads.sweep_rev(),
             counts,
             asking,
@@ -3731,6 +3737,55 @@ mod tests {
         // Its 내 차례 line's pick (`Facts::asks`) comes before everything.
         let asks = Facts { asks: true, ..turn };
         assert_eq!(desk_thread_state(&thread, &asks), DeskThreadState::Asking);
+    }
+
+    /// The [`crate::model::DESK_HOTKEY_ROWS`] cap on a bot's Hide & Peek
+    /// conversations in `sources`: newest first, past it the oldest at rest
+    /// leave the list, one that asks stays however old, and each that left
+    /// is still a thread of the room.
+    #[test]
+    fn past_the_hide_and_peek_list_cap_the_oldest_at_rest_leave_it_and_one_that_asks_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = super::super::tests::runtime(root.path());
+        let total = crate::model::DESK_HOTKEY_ROWS as u64 + 2;
+        for number in 1..=total {
+            let mut thread = ThreadLine {
+                bot: Some("hide".into()),
+                source: Some(crate::model::DeskThreadSource::Hotkey),
+                last_at_ms: number * 1000,
+                ..line(number)
+            };
+            if number == 1 {
+                thread.replies = 1;
+                thread.last_reply = Some(2);
+                thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                    reply: 2,
+                    line: "Which build?".into(),
+                    question: true,
+                });
+            }
+            runtime.desk.threads.lines.insert(number, thread);
+        }
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_ref().unwrap();
+        let listed = section
+            .sources
+            .iter()
+            .filter(|row| row.source == Some(crate::model::DeskThreadSource::Hotkey))
+            .map(|row| row.number)
+            .collect::<Vec<_>>();
+        let mut expected = (3..=total).rev().collect::<Vec<_>>();
+        expected.push(1);
+        assert_eq!(listed, expected);
+        // The list says what it left out.
+        assert_eq!(
+            section.sources_more,
+            std::collections::BTreeMap::from([("hide".to_owned(), 1)])
+        );
+        assert!(
+            runtime.desk.threads.line(2).is_some(),
+            "still a thread of the room"
+        );
     }
 
     /// Review round 1: a thread whose only fact is the question it holds

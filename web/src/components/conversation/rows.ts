@@ -381,7 +381,7 @@ type RowOf =
    * end, where both are known; `steps` the turn's calls, thoughts and plan changes in order, which it unfolds under it
    * while `open`.
    */
-  | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null; steps: ThreadLine[]; open: boolean }
+  | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null }
   /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
   | { kind: "foot"; live: ToolLine | null };
 
@@ -429,6 +429,25 @@ export function lastWordsAsAnswer<Row extends ConversationRow>(rows: readonly Ro
   return rows.map((row, index) => (index === at && row.kind === "progress" ? { ...row, kind: "text", live: false } : row)) as Row[];
 }
 
+/** A run's line or a step's title: the steps a working turn marks as its newest. */
+type StepLine = Extract<ConversationRow, { kind: "run" | "progress" }>;
+
+/**
+ * The running turn's newest step as its rail draws it, `steps` counting the turn's steps with it: the turn's one step
+ * stands alone off the rail (`bare`; a rail starts at two steps), and from two on the newest is `now` on the rail.
+ */
+export function newestStep(row: StepLine, steps: number): StepLine {
+  return steps === 1 ? { ...row, bare: true } : { ...row, now: true };
+}
+
+/**
+ * Whether a finished turn's steps are one run and nothing else (`others` counting the turn's steps its rows do not
+ * hold, Desk's items): that run's line stands as the turn's one line (`bare`) instead of folding into a `trail`.
+ */
+export function loneRun(steps: readonly ConversationRow[], others = 0): boolean {
+  return others === 0 && steps.length === 1 && steps[0]!.kind === "run";
+}
+
 /** Marks a run right after words as hung under them (`under`), their step's calls on the rail (frame dqk_SRhC8M ②). */
 export function hangRuns<Row extends ConversationRow>(rows: readonly Row[]): Row[] {
   return rows.map((row, index) => (row.kind === "run" && rows[index - 1]?.kind === "progress" ? { ...row, under: true } : row));
@@ -447,7 +466,7 @@ export function shapeSteps(rows: readonly ConversationRow[], { working, open, ke
     const last = steps.at(-1);
     if (!last || (last.kind !== "run" && last.kind !== "progress")) return shaped;
     // One step draws no rail, no dot and no line: its line alone, the working line under it (operator 2026-12-18).
-    return shaped.map((row) => (row === last ? (steps.length === 1 ? { ...row, bare: true } : { ...row, now: true }) : row));
+    return shaped.map((row) => (row === last ? newestStep(last, steps.length) : row));
   }
   return foldSteps(lastWordsAsAnswer(shaped), open, key);
 }
@@ -456,7 +475,7 @@ export function shapeSteps(rows: readonly ConversationRow[], { working, open, ke
 function foldSteps(shaped: readonly ConversationRow[], open: ReadonlySet<string>, key: string): ConversationRow[] {
   const steps = shaped.filter(isStep);
   if (steps.length === 0) return [...shaped];
-  if (steps.length === 1 && steps[0]!.kind === "run") return shaped.map((row) => (row.kind === "run" ? { ...row, bare: true } : row));
+  if (loneRun(steps)) return shaped.map((row) => (row.kind === "run" ? { ...row, bare: true } : row));
   const first = shaped.indexOf(steps[0]!);
   const trailKey = `${key}~trail`;
   const unfolded = open.has(trailKey);
@@ -586,8 +605,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           const sent = turn.user?.atMs ?? null;
           const ended = item.line.atMs;
           const workedMs = sent !== null && ended !== null && ended >= sent ? ended - sent : null;
-          const steps = turn.items.flatMap((one) => (one.kind === "run" ? one.run.lines : []));
-          push({ key, kind: "turn_end", line: item.line, workedMs, steps, open: steps.length > 0 && open.has(key) });
+          // The turn's steps open from its one line (`trail`) or its one run's, never a second time from here.
+          push({ key, kind: "turn_end", line: item.line, workedMs });
           return;
         }
         case "question":
@@ -628,8 +647,6 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       return gap + 22 + (row.live ? 22 : 0);
     case "background":
       return gap + 22 + (row.open ? 22 * Math.max(2, (row.line.output ?? "").split("\n").length) : 0);
-    case "turn_end":
-      return gap + 22 + (row.open ? 22 * row.steps.length : 0);
     default:
       return gap + 22;
   }

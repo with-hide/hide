@@ -58,6 +58,42 @@ pub fn ends(waited: &str, name: &str, input: Option<&str>) -> bool {
         && (waited_input.is_empty() || input.is_none_or(|input| input == waited_input))
 }
 
+/// The words a call's input keeps a shell command under, by the agent that
+/// wrote it: most agents' `command` (a line, or a word list), Codex's `cmd`
+/// and Antigravity's `CommandLine`.
+const COMMAND_INPUTS: [&str; 3] = ["command", "cmd", "CommandLine"];
+
+/// The command line a call's input states, under whichever word its agent
+/// keeps it, a word list joined by spaces; `None` for an input that holds
+/// none.
+pub fn command_of(input: &Value) -> Option<String> {
+    COMMAND_INPUTS.iter().find_map(|key| match input.get(key)? {
+        Value::String(line) => Some(line.clone()),
+        Value::Array(words) if words.iter().all(Value::is_string) => Some(
+            words
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    })
+}
+
+/// `input` with its command line ([`command_of`]) as one line under
+/// `command`, the one word a screen reads it by, whichever word its agent
+/// kept it under: a session's thread and Desk's live calls both keep a
+/// call's input so. Any other input is returned as it is.
+pub fn with_command(input: &Value) -> Value {
+    let mut input = input.clone();
+    if let Some(line) = command_of(&input)
+        && let Some(fields) = input.as_object_mut()
+    {
+        fields.insert("command".into(), Value::String(line));
+    }
+    input
+}
+
 /// The digest half of [`key`].
 pub fn digest(input: &Value) -> String {
     let mut hasher = sha2::Sha256::new();

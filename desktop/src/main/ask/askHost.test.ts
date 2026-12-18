@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_PROBE_PATHS_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_CONTINUE_CHANNEL, ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_PROBE_PATHS_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -158,7 +158,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
     distDir: "/app/dist",
     chord: () => "⇧⌘Space",
     showInactive: !stops.focus,
-    keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace("/app/dist/", "")),
+    keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace(/^.*[\\/]/, "")),
     menu: () => void world.steps.push("menu"),
     trayAnchor: () => null,
     said: (pose: string, doing: string | null) => void world.said.push([pose, doing]),
@@ -182,7 +182,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
   const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
   const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
-  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread });
+  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null, about: number | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread, about });
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
   // The overlay tells the window under the pointer, as the page sends it.
   const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
@@ -1044,7 +1044,7 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
   });
 
   it("poses for the most pressing of what goes on", () => {
-    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null };
+    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null, about: null };
     expect([
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, true, "using"),
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, false, "using"),
@@ -1121,6 +1121,28 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     expect(ask().visible).toBe(true);
     host.turnOff();
     expect(host.miniAnchor()).toBeNull();
+  });
+
+  // Review S1: its `보기` and a press on it show the conversation Hide speaks of (one that asks or answered), not the one
+  // the small window showed last.
+  it("unfolds the small window on the conversation Hide speaks of, not the one it showed last", async () => {
+    const { host, ask, activity, endPicking } = setup({ focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    endPicking();
+    const continued = () => ask().sent.filter(([channel]) => channel === ASK_CONTINUE_CHANNEL).map(([, thread]) => thread);
+    activity(true, "desk:7:2", false, null, 4, 7);
+    pressDesk();
+    expect(ask().visible).toBe(false);
+    pressDesk();
+    expect([ask().visible, continued()]).toEqual([true, [7]]);
+    // The one it shows already is not sent again.
+    activity(false, null, true, null, 7, 7);
+    pressDesk();
+    pressDesk();
+    expect(continued()).toEqual([7]);
+    host.cool();
   });
 
   // Doop ⑦: put against a screen edge, Hide half hides there and peeks out when it has something to say.
@@ -1218,6 +1240,24 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     // What the page tells again unchanged is told to no one.
     activity(true, null, false, null, 4);
     expect([out, folded, back, world.smallMoved]).toEqual([[false, 4, 1], [null, 2], [4, 3], 3]);
+    host.cool();
+  });
+
+  // Review O6, 2026-12-18: a desk Hide whose page went never came back while the switch stayed on.
+  it("makes the desk Hide again when its page goes, a few times in a row, then gives up and opens beside the tray", async () => {
+    const { host, logged } = setup();
+    host.warm();
+    const desks = () => world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("desk-hide-preload.js"));
+    const gone = () => desks().at(-1)!.page["render-process-gone"]!({}, { reason: "crashed" });
+    gone();
+    const again = [desks().length, desks()[0]!.destroyed, desks().at(-1)!.visible];
+    gone();
+    gone();
+    gone();
+    const given = logged.filter(([event]) => event === "ask.desk_hide_given_up").length;
+    expect([again, desks().length, desks().every((window) => window.destroyed), given]).toEqual([[2, true, true], 4, true, 1]);
+    // Nothing stands on the screen: the small window opens where the tray is, not beside a Hide that is gone.
+    expect(host.miniAnchor()).not.toBeNull();
     host.cool();
   });
 
