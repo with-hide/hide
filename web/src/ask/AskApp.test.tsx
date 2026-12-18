@@ -1,3 +1,4 @@
+import { Blob as NodeBlob } from "node:buffer";
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -177,6 +178,38 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   expect(calls.sends[0]).toMatchObject({ bot: "hide", text: "요약해 줘", source: "hotkey" });
   expect(calls.sends[0]).not.toHaveProperty("stages");
   expect((calls.sends[0] as { context: string }).context).toContain('"배포 몇 시?"');
+});
+
+/** A file of `bytes` as the system hands it to the box, read through its stream as a browser's is. */
+function systemFile(name: string, bytes: number[]): File {
+  const file = new File([new Uint8Array(bytes)], name);
+  file.stream = () => new NodeBlob([new Uint8Array(bytes)]).stream() as ReadableStream<Uint8Array<ArrayBuffer>>;
+  return file;
+}
+const tiles = () => [...document.querySelectorAll("[data-desk-composer-frame] [data-desk-attachment]")].map((tile) => [tile.getAttribute("data-desk-attachment"), tile.textContent]);
+
+// Operator, 2026-12-18: the small window takes files as the bot room's box does.
+it("takes a file by the room's paperclip and a drop on the card, and sends each with the words and the pick's picture", async () => {
+  await render();
+  await act(async () => push(ready("p1")));
+  // The paperclip stands after 앱 붙이기, named as the room's.
+  const named = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.getAttribute("aria-label") === name)!;
+  expect(named("Picking").compareDocumentPosition(named("Attach")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const input = document.querySelector<HTMLInputElement>("[data-desk-composer] input[type=file]")!;
+  Object.defineProperty(input, "files", { value: [systemFile("notes.txt", [1, 2, 3])], configurable: true });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  // A drop anywhere on the card lands in the box too.
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [systemFile("plan.md", [4])] } });
+  await act(async () => void document.querySelector("[data-window-card]")!.dispatchEvent(drop));
+  await vi.waitFor(() => expect(tiles().map(([state]) => state)).toEqual(["ready", "ready"]));
+  expect(tiles().map(([, words]) => words)).toEqual([expect.stringContaining("notes.txt"), expect.stringContaining("plan.md")]);
+  await type("이거 같이 봐 줘");
+  await press("Enter");
+  // The pick's picture first, then the files, staged at once and sent with the message as the room's are.
+  expect((calls.staged[0] as { name: string }[]).map((one) => one.name)).toEqual(["Slack · whole app.jpg", "notes.txt", "plan.md"]);
+  expect(calls.sends[0]).toMatchObject({ text: "이거 같이 봐 줘", source: "hotkey", stages: ["r-0", "r-1", "r-2"] });
+  await vi.waitFor(() => expect(tiles()).toEqual([]));
 });
 
 it("sends the words with the picture and the read to the hotkey conversation on Enter, and keeps the window for the answer", async () => {
@@ -796,7 +829,7 @@ it("moves the window by its handle alone, names its conversation, opens with ↗
   expect([...document.querySelectorAll("[data-ask-handle] button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Past conversations", "New conversation", "Open in Hide", "Fold"]);
 });
 
-it("is the bot room's box with 앱 붙이기 and its agent bar over the default bot's own settings, with no files, no mentions and no keys under it", async () => {
+it("is the bot room's box with 앱 붙이기, its paperclip and its agent bar over the default bot's own settings, with no mentions and no keys under it", async () => {
   const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [], efforts: [] };
   const codex = { ...claude, id: "codex", label: "Codex" };
   useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", selection: { agent: "codex", model: null, effort: null } }] } as never });
@@ -806,7 +839,7 @@ it("is the bot room's box with 앱 붙이기 and its agent bar over the default 
   // The bot's own agent, which the hotkey conversation runs on, stands before the box's pick for the room's next post.
   await act(async () => useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "codex", model: null, effort: null } }] } as never }));
   expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Claude Code");
-  expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
+  expect(document.querySelector("[data-desk-composer-attach]")).not.toBeNull();
   // 앱 붙이기 is an icon in the paperclip's place, named by its label (operator option A, 2026-12-18); picking is on, so it
   // stands pressed, named for picking, and turns it off; no keys stand under the box (operator, 2026-12-18).
   const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.getAttribute("aria-label") === name) ?? null;

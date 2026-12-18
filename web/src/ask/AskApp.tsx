@@ -13,9 +13,10 @@
 // ⌘N), ↗ (⌘Enter's open) and – (fold); a press continues the conversation
 // that moved in the last 30 minutes, else starts a new one with a line to go
 // back to it (Doop page `Hide & Peek 작은 창 · 이어지는 흐름`); the box is the
-// bot room's own, without files or mentions, with `앱 붙이기` and the room's
-// agent bar under it. A link or a file the conversation names opens outside
-// Hide: the small window has no Views to open it in.
+// bot room's own, its files included (the room's tray: paperclip, chips, drop
+// and paste) and its mentions left out, with `앱 붙이기`, the paperclip and the
+// room's agent bar under it. A link or a file the conversation names opens
+// outside Hide: the small window has no Views to open it in.
 
 import { ArrowLeftIcon, ArrowUpRightIcon, CrosshairIcon, HistoryIcon, MinusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -25,6 +26,8 @@ import { useAppearance } from "../appearance";
 import { createActions } from "../actions";
 import { useDeskTyping } from "../deskTyping";
 import { stageDeskFiles } from "../attachments";
+import { FileDropZone } from "../components/desk/file-drop";
+import { keepSent, useComposerTray, type ComposerTray } from "../deskComposer";
 import { browserClipboard } from "../clipboard";
 import { HideBotFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
@@ -121,8 +124,11 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpd
   return held;
 }
 
-/** What one send carries, fixed when it was pressed (review S1): the conversation, the words, the pick it goes with (or none), Hide opened after. */
-type Pressed = { /** The conversation it continues; null starts a new one. */ thread: number | null; text: string; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number };
+/** The files a send carries from the box's tray, read when it was pressed. */
+type Outgoing = NonNullable<ReturnType<ComposerTray["outgoing"]>>;
+
+/** What one send carries, fixed when it was pressed (review S1): the conversation, the words, the files, the pick it goes with (or none), Hide opened after. */
+type Pressed = { /** The conversation it continues; null starts a new one. */ thread: number | null; text: string; /** The tray's files at Enter, which go with the words; none but the pick's picture otherwise. */ files: Outgoing; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number };
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
 
@@ -150,6 +156,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, []);
   const hotkeyPick = useHotkeyPick(row, visible, live, dispatch);
   const [draft, setDraft] = useState("");
+  // Files go with the words as from the bot room's box, by its own tray: the paperclip, a drop or a paste.
+  const tray = useComposerTray();
   // The box is its conversation's, as each of the room's is (`boxOf`): words a stopped answer gives back (`deskStop`)
   // land there and stand before what was typed since, as in the room (operator, 2026-12-18).
   const boxKey = row ? boxOf(section, row.number) : null;
@@ -247,22 +255,29 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     setNotice(null);
     const bundle = target?.state === "ready" ? target.bundle : null;
     const name = bundle ? targetWords(target!, t).name : null;
-    const staged = bundle?.image ? stageDeskFiles(bundleFiles(bundle, name!)) : { request_id: "", stages: [] };
+    // The pick's picture and the tray's files are staged together, the picture first, as the room stages a message's files.
+    const shots = bundle?.image ? bundleFiles(bundle, name!) : [];
+    const all = [...shots, ...pressed.files.map(({ name: file, bytes }) => ({ name: file, bytes }))];
+    const staged = all.length > 0 ? stageDeskFiles(all) : { request_id: "", stages: [] };
     if (staged === null || "refused" in staged) {
       setSending(false);
       return setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
     }
-    // The same words with the same pick are the same thing sent, Enter or ⌘Enter; another pick is another (review S10).
-    const intent = key.current.of(JSON.stringify([pressed.thread, pressed.text, pressed.pick, pressed.agent]));
+    // The sent bubble draws each file of the tray as the room's does (`keepSent`).
+    pressed.files.forEach((file, at) => keepSent(staged.stages[shots.length + at]!, file.name, file.image));
+    // The same words with the same pick and files are the same thing sent, Enter or ⌘Enter; another pick is another (review S10).
+    const intent = key.current.of(JSON.stringify([pressed.thread, pressed.text, pressed.pick, pressed.agent, pressed.files.map((file) => file.id)]));
     const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, thread: pressed.thread, text: pressed.text, bundle, stages: staged.stages, intent, open: pressed.open, pick: pressed.agent }));
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
-    if (!answer.ok && answer.code === STAGE_LOST && bundle && !retried) return go(pressed, true, from);
+    if (!answer.ok && answer.code === STAGE_LOST && all.length > 0 && !retried) return go(pressed, true, from);
     setSending(false);
     const same = now.current.press === from.press && now.current.pick === from.pick;
     const shownStill = same && now.current.hid === from.hid;
     const untouched = edits.current === pressed.edits;
     if (!answer.ok) return same || (untouched && now.current.press === from.press) ? setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t)) : undefined;
     key.current.taken();
+    // The files that went leave the tray, wherever the window is now; files added since stay.
+    for (const file of pressed.files) tray.remove(file.id);
     // What went leaves the box wherever the window is now (hidden, back beside the desk Hide with no pick, on another pick), so
     // nothing sends it a second time; words written since stay, and under the same pick only when they differ.
     if (untouched) setDraft("");
@@ -302,11 +317,14 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // A drag under way folds the card: nothing goes before what it picks shows.
     if (folded) return;
     const text = draft.trim();
+    // Files still read in, or past a cap, hold the send, as in the room's box.
+    const files = tray.outgoing();
+    if (files === null) return;
     // ⌘Enter on an empty box sends nothing; with a conversation drawn here it opens that conversation in Hide (verify
     // round 1, finding 4), as Enter on an empty box does nothing at all.
-    if (text === "" && open && drawn !== null && !sending) return void openHide();
-    if (text === "" || sending) return;
-    const pressed = { thread: talk.thread, text, pick: pickKey, open, agent: hotkeyPick.pick, edits: edits.current };
+    if (text === "" && files.length === 0 && open && drawn !== null && !sending) return void openHide();
+    if ((text === "" && files.length === 0) || sending) return;
+    const pressed = { thread: talk.thread, text, files, pick: pickKey, open, agent: hotkeyPick.pick, edits: edits.current };
     if (target?.state === "reading") return setPending(pressed);
     void go(pressed);
   };
@@ -447,37 +465,40 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, [bridge, working, doing, asking, unread, thread, about]);
 
   return (
-    <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
-      <AskHead platform={platform} title={row?.title || t("ask.keys.new")} listing={listing} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onHistory={() => setListing((open) => !open)} onNew={newTalk} onOpen={() => send(true)} onFold={() => away("fold")} />
-      {listing ? <AskHistory rows={rows} shown={talk.thread} more={section?.sources_more?.[DEFAULT_BOT] ?? 0} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} onDrawn={setThread} /></LinkOpenContext.Provider> : null}
-      {!listing && talk.thread === null && talk.previous ? <AskPrevious row={threadRow(talk.previous.thread, section)} just={talk.previous.just} onContinue={continueTalk} /> : null}
-      <AskBox
-        update={target}
-        draft={draft}
-        textRef={textRef}
-        talking={drawn !== null}
-        waiting={sending || pending !== null}
-        offline={!live}
-        notice={notice}
-        held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
-        hint={pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
-        lead={<AttachButton picking={picking} onPress={() => bridge?.pick()} />}
-        bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
-        onChange={(words) => {
-          edits.current += 1;
-          setDraft(words);
-          typed(words);
-        }}
-        answering={answering}
-        onStop={answering && row ? () => actions.deskStop(row.number) : undefined}
-        onKeyDown={onKeyDown}
-        onSend={() => send(false)}
-        onRemove={() => {
-          if (target) setSpent({ press: target.session, pick: target.pick });
-        }}
-        onSettings={() => bridge?.openSettings()}
-      />
-    </AskCard>
+    <FileDropZone tray={tray} className="contents" data-ask-drop="true">
+      <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
+        <AskHead platform={platform} title={row?.title || t("ask.keys.new")} listing={listing} canOpen={!sending && (draft.trim() !== "" || tray.files.length > 0 || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onHistory={() => setListing((open) => !open)} onNew={newTalk} onOpen={() => send(true)} onFold={() => away("fold")} />
+        {listing ? <AskHistory rows={rows} shown={talk.thread} more={section?.sources_more?.[DEFAULT_BOT] ?? 0} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} onDrawn={setThread} /></LinkOpenContext.Provider> : null}
+        {!listing && talk.thread === null && talk.previous ? <AskPrevious row={threadRow(talk.previous.thread, section)} just={talk.previous.just} onContinue={continueTalk} /> : null}
+        <AskBox
+          update={target}
+          draft={draft}
+          textRef={textRef}
+          talking={drawn !== null}
+          waiting={sending || pending !== null}
+          offline={!live}
+          notice={notice}
+          held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
+          hint={pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
+          lead={<AttachButton picking={picking} onPress={() => bridge?.pick()} />}
+          bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
+          onChange={(words) => {
+            edits.current += 1;
+            setDraft(words);
+            typed(words);
+          }}
+          answering={answering}
+          onStop={answering && row ? () => actions.deskStop(row.number) : undefined}
+          onKeyDown={onKeyDown}
+          onSend={() => send(false)}
+          onRemove={() => {
+            if (target) setSpent({ press: target.session, pick: target.pick });
+          }}
+          onSettings={() => bridge?.openSettings()}
+          tray={tray}
+        />
+      </AskCard>
+    </FileDropZone>
   );
 }
 
@@ -513,10 +534,10 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
 
 /**
  * The small window's box (E1): the bot room's own (`DeskComposer`), with the pick as its chip, the words, and under them
- * the room's agent bar (`bar`); it takes no files and no mentions. The page decides what a send and a key do; the keys are
+ * the room's agent bar (`bar`); it takes files by the room's own tray (`tray`), and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, tray, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -536,6 +557,8 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   bar?: ReactNode;
   /** The bot answers: send gives way to the room's ■ (`onStop`), the one stop here; Esc in the box is the page's (`onKeyDown`). */
   answering?: boolean;
+  /** The files the box takes, the room's own tray: its paperclip after `lead`, its chips over the words, a drop and a paste. */
+  tray?: ComposerTray;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
@@ -562,6 +585,7 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       onChange={(value) => onChange(value)}
       answering={answering}
       escapeStops={false}
+      tray={tray}
       onKeyDown={onKeyDown}
       onSend={onSend}
       onStop={onStop}
