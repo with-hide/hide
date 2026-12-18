@@ -82,7 +82,7 @@ function Clock({ since }: { since: number }) {
     return () => window.clearInterval(timer);
   }, []);
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
-  return <span className="font-mono text-caption tabular-nums text-muted-foreground" data-voice-clock={seconds}>{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</span>;
+  return <span className="text-caption tabular-nums text-muted-foreground" data-voice-clock={seconds}>{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</span>;
 }
 
 /** `다 말했어요 ↵`: the lime press that ends the listening; `compact`, the one-line box's, is its check and ↵ alone. */

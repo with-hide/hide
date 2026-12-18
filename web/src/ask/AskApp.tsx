@@ -425,7 +425,7 @@ export function AskCard({ platform, known = true, folded = false, cardRef, maxHe
  * the room's agent bar (`bar`); it takes no files and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, bar = null, voice = "ask", onChange, onKeyDown, onSend, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -441,6 +441,8 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   hint?: string | null;
   /** Which agent answers, the room's own bar (`AskAgentBar`). */
   bar?: ReactNode;
+  /** The box's dictation key (docs/ui-behavior/voice-input.md); the gallery names one per box it draws. */
+  voice?: string;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
@@ -457,7 +459,7 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       label={t("ask.label")}
       placeholder={t(talking ? "ask.placeholderNone" : "ask.placeholder")}
       // Its one box dictates as the room's does (docs/ui-behavior/voice-input.md).
-      voice="ask"
+      voice={voice}
       target={update ? <TargetChip update={update} onRemove={onRemove} /> : null}
       focused
       waiting={waiting}
