@@ -22,7 +22,7 @@ import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom, DeskRoomHead } from "../components/desk/desk-room";
 import { RoomPanel } from "../components/desk/room-panel";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
-import { GlanceBack, GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
+import { GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
 import { NextAutomationPart, type AutomationPresses } from "../components/desk/glance-automations";
 import { AskBox, AskCard, AskHead, AskHistory, AskPrevious, AttachButton } from "../ask/AskApp";
 import { standInDesktop, TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
@@ -1166,10 +1166,6 @@ function ThreadLeftStates() {
         ))}
         <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar">
           <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={<ThreadFilesButton back folders={LIST_HEAD_FOLDERS[1]!} shown="w1" chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} />
-        </div>
-        {/* The conversation's project tree in 개요's place (operator decision 2026-12-18): `‹ 개요` leads, no list to go back to. */}
-        <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar" data-desk-scene-list-head-glance="true">
-          <ListHead lead={<GlanceBack onBack={noop} />} mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={null} />
         </div>
       </div>
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">
