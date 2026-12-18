@@ -346,7 +346,7 @@ function caseAutomations(bot: DeskBot, now: number): Automation[] {
   const base = { agent: { kind: "claude" as const }, folder: { path: "/Users/me/creator", default: false, worktree: false }, running: false, done: false, unseen: 0, bot: { id: bot.id, name: bot.name } };
   return [
     { ...base, id: "a-brief", name: "아침 브리핑", task: "어제 올라온 강의 질문을 모아 정리해 줘.", schedule: { kind: "weekdays", time: "09:00" }, reads_as: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: now + 15 * hour, records: [run(3, 9, "succeeded", 53), run(2, 33, "failed"), run(1, 57, "succeeded")] },
-    { ...base, id: "a-comments", name: "새 댓글 확인", task: "새 댓글을 주제별로 나눠 줘.", schedule: { kind: "daily", time: "14:00" }, reads_as: { kind: "daily", time: "14:00" }, next_run_at_unix_ms: now + 20 * hour, running: true, records: [run(4, 0, "succeeded")] },
+    { ...base, id: "a-comments", name: "새 댓글 확인", task: "새 댓글을 주제별로 나눠 줘.", schedule: { kind: "daily", time: "14:00" }, reads_as: { kind: "daily", time: "14:00" }, next_run_at_unix_ms: now + 20 * hour, running: true, records: [run(4, 24, "succeeded")] },
     { ...base, id: "a-weekly", name: "주간 회고 초안", task: "이번 주 스레드를 읽고 회고 초안을 써 줘.", schedule: { kind: "weekly", days: ["fri"], time: "17:00" }, reads_as: { kind: "weekly", days: ["fri"], time: "17:00" }, next_run_at_unix_ms: null, paused: { reason: "operator", at_unix_ms: now - 20 * hour }, records: [] },
   ] as Automation[];
 }
