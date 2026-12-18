@@ -13,7 +13,7 @@ import { DIGITS, type Digit } from "./shortcuts";
 import type { DeskBotEdit } from "./deskThreadCall";
 import { botWorking, type Notices } from "./notices";
 import type { SnapshotRest } from "./snapshot";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskBot, DeskOutsidePlace, DeskBotFilter, DeskBotLook, DeskThreadsOpened, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -94,6 +94,44 @@ export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskB
   return filter.kind === "no_project" ? projects.length === 0 : projects.some((project) => project.id === filter.id);
 }
 
+/** How many threads the 스레드 tab lists with nothing picked: every one, from a core that counts by where each was opened, else those started in Hide; none before either. */
+export function threadCount(own: Pick<DeskBotThreads, "listed" | "opened"> | null): number | null {
+  if (own?.opened) return own.opened.room + own.opened.automation + own.opened.outside;
+  return own?.listed ?? null;
+}
+
+/** A place outside as a pick of `거르기` names it (`DeskThreadsOpened`); none for the room's own conversation, which is no place outside. */
+export function placeOpened({ place, id, name }: Pick<DeskOutsidePlace, "place" | "id" | "name">): DeskThreadsOpened | null {
+  if (place === "conversation") return null;
+  return { kind: "place", place, ...(id === undefined ? {} : { id }), ...(name === undefined ? {} : { name }) };
+}
+
+/** Whether `place`, as the core lists it, is the one pick `opened` names: a connection by its id, a program by its name. */
+export function samePlace(place: Pick<DeskOutsidePlace, "place" | "id" | "name">, opened: Extract<DeskThreadsOpened, { kind: "place" }>): boolean {
+  if (place.place !== opened.place) return false;
+  if (opened.place === "connection") return place.id === opened.id;
+  return opened.place !== "program" || place.name === opened.name;
+}
+
+/**
+ * Whether a row was opened as `opened` says (mission-168 T1, `거르기 › 어디서 연 스레드`), as the core's `threads` read
+ * judges it (`opened_in` in `hide-core/src/runtime/desk/thread_call.rs`): in the room by the operator or the bot, by an
+ * automation, from outside, or in one place outside, a connection by its id and a program by its name; none takes every
+ * one.
+ */
+export function openedIn(row: Pick<DeskThreadRow, "source" | "opener">, opened: DeskThreadsOpened | null): boolean {
+  const outside = row.source !== undefined && row.source !== null;
+  const automation = row.opener.kind === "automation";
+  if (opened === null) return true;
+  if (opened.kind === "room") return !outside && !automation;
+  if (opened.kind === "automation") return !outside && automation;
+  if (opened.kind !== "place") return outside;
+  if (row.source !== opened.place) return false;
+  if (opened.place === "connection") return row.opener.kind === "connection" && row.opener.id === opened.id;
+  if (opened.place === "program") return row.opener.kind === "operator" && row.opener.from === opened.name;
+  return true;
+}
+
 /**
  * What a thread's row names at its bar's end (drawing ⑫): the projects it worked in other than its bot's working
  * project, `add` (`+ hide-app`) when it worked in that one too, and every one when the bot has no start folder; a
@@ -115,7 +153,7 @@ export type RoomProject = { project: DeskThreadProject; start: boolean; count: n
  * 개요's projects: the core's parts of the bot (`desk_threads.bots[].parts`, composed from every thread of the bot) in
  * its order, then a project only a file lies in (`lies`), which no thread of the bot recorded yet, by name. Such a
  * project is one Hide lists, since a file's checkout is found only among listed ones, so it is never gone. The threads
- * that worked in no project are no row of it (drawings 01, 09): `모든 스레드` keeps them under `프로젝트 없음`.
+ * that worked in no project are no row of it (drawings 01, 09): the 스레드 tab's `거르기` keeps them under `프로젝트 없음`.
  */
 export function roomProjects(parts: readonly DeskBotPart[], lies: readonly ({ id: string; label: string } | null)[]): RoomProject[] {
   const rows = new Map(parts.flatMap(({ project, start, threads }) => (project ? [[project.id, { project, start, count: threads }] as const] : [])));

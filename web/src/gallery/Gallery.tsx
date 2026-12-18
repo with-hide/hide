@@ -177,6 +177,7 @@ const renderers: Renderers = {
     "Placeholder": () => <Input aria-label="Purpose" placeholder="What this worktree is for" className="w-(--size-settings-control-w)" />,
     "Filled": () => <Input aria-label="Purpose" defaultValue="결제 모듈 리팩터링" className="w-(--size-settings-control-w)" />,
     "Focus": () => <Input aria-label="Purpose" defaultValue="결제 모듈 리팩터링" data-gallery-state="focus" className="w-(--size-settings-control-w)" />,
+    "Sunken search": () => <Input look="sunken" type="search" aria-label="스레드 찾기" placeholder="스레드 찾기" start={<SearchIcon aria-hidden="true" />} className="w-(--size-settings-control-w)" />,
     "Invalid": () => <Input aria-label="Branch" defaultValue="main" aria-invalid className="w-(--size-settings-control-w)" mono />,
     "Disabled": () => <Input aria-label="Branch" defaultValue="feature/login" disabled className="w-(--size-settings-control-w)" mono />,
     "Start mark": () => <div className="w-(--size-settings-control-w)"><Input aria-label="Filter" placeholder="거르기, 또는 ~/ 로 경로 입력" start={<SearchIcon />} /></div>,

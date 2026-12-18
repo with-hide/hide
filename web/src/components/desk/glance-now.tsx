@@ -8,7 +8,7 @@ import { agentGroupTitle } from "../../navigation";
 import { BadgeMarks } from "../status-badge";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
-import { ReadState } from "./all-threads";
+import { ReadState } from "./threads-list";
 import { CountedName, GlanceGroup, MoreLine } from "./glance-panel";
 import { ThreadRow, type ThreadRowPresses } from "./thread-row";
 

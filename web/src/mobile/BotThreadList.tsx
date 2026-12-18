@@ -8,7 +8,7 @@ import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { laterFirst } from "../activityPages";
 import { agentProductName } from "../agentAdapters";
-import { useReadOn } from "../components/desk/all-threads";
+import { useReadOn } from "../components/desk/threads-list";
 import { useDayWords } from "../components/desk/day-caption";
 import { ThreadMark } from "../components/desk/thread-mark";
 import { ThreadRowView, type ThreadRowFound } from "../components/desk/thread-row";

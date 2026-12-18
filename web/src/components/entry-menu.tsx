@@ -270,6 +270,7 @@ export function EntryDropdown<Id extends string>({
   hint,
   align = "end",
   onOpenChange,
+  open: given,
   ...data
 }: {
   label: string;
@@ -281,13 +282,17 @@ export function EntryDropdown<Id extends string>({
   hint?: string;
   align?: "start" | "center" | "end";
   onOpenChange?: (open: boolean) => void;
+  /** Open as the caller says, for a menu a chord opens too (a thread's `⋯` on ⇧⌘E); its own presses still reach `onOpenChange`. */
+  open?: boolean;
 } & Record<`data-${string}`, string>) {
-  const [open, setOpen] = useState(false);
+  const [held, setOpen] = useState(false);
+  const open = given ?? held;
   const returnFocus = useReturnFocus(open);
   const entries = typeof items === "function" ? (open ? items() : []) : items;
   const control = <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>;
   return (
     <DropdownMenu
+      open={open}
       onOpenChange={(open) => {
         setOpen(open);
         onOpenChange?.(open);

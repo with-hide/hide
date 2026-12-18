@@ -79,7 +79,7 @@ test("a bot thread's line shows its sessions and mission at work under it, what 
     await screenshot(page, "bot-thread-child-mission-turn");
     await bar(page).locator("[data-desk-line-open]").click();
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
-    await page.locator("[data-desk-thread-close]").click();
+    await page.locator("[data-desk-thread-back]").click();
 
     await threadMission(stack, "cancelled");
     await expect(bar(page)).toBeVisible();

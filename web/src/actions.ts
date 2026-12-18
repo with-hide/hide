@@ -72,6 +72,7 @@ import {
   type Checkout,
   type DeskAgentId,
   type DeskBotFilter,
+  type DeskThreadsOpened,
   type DeskLocation,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -107,7 +108,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, closeOutside, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type OutsideListing, type PanelTab, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskPicture, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3175,6 +3176,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_filter: { bot, filter } } });
     },
 
+    /** Where a room's 스레드 tab takes its threads from (`거르기 › 어디서 연 스레드`, mission-168 T1), or every place; kept per bot by the core. */
+    deskBotOpened(bot: string, opened: DeskThreadsOpened | null) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_opened: { bot, opened } } });
+    },
+
+    /** Both of a room's picks at once (개요's source row, `모든 스레드 보기`): one event, so no frame lists by one and not the other. */
+    deskBotPicks(bot: string, picks: { filter: DeskBotFilter | null; opened: DeskThreadsOpened | null }) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_filter: { bot, filter: picks.filter }, bot_opened: { bot, opened: picks.opened } } });
+    },
+
     /** `모두 읽음으로 표시` on a bot's tile (B12): every thread of that bot read, in one event. */
     deskBotSeen(bot: string) {
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { bot } });
@@ -3343,14 +3354,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((room) => selectTab(room, tab));
     },
 
-    /** 개요's `바깥에서 온 대화`: a place's row or `모두 n` lists that talk in the 스레드 tab (design.md settled 4). */
-    deskOpenOutside(listing: OutsideListing) {
-      ui().setDeskRoom((room) => openOutside(room, listing));
+    /**
+     * 개요's `바깥에서 온 대화` (design.md settled 4): a place's row or `모두 n` lists that talk in the 스레드 tab, the tab's
+     * `거르기` kept on it by the core (`deskBotOpened`) and its project filter let go, so every thread from there stands.
+     */
+    deskOpenOutside(bot: string, opened: DeskThreadsOpened) {
+      this.deskBotPicks(bot, { filter: null, opened });
+      ui().setDeskRoom(openOutside);
     },
 
-    /** The `‹` over the talk from outside in the 스레드 tab: its list holds the room's threads again. */
-    deskOutsideBack() {
-      ui().setDeskRoom(closeOutside);
+    /** Where bot `bot`'s 스레드 tab list was left as a thread opens over it or another tab comes in front (frame 20). */
+    deskThreadsListLeave(bot: string, place: ThreadsListPlace) {
+      ui().setDeskRoom((room) => leaveThreadsList(room, bot, place));
     },
 
     /** The automation's detail `‹` in the 자동화 tab, or its automation gone: its cards stand again. */

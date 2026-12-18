@@ -291,6 +291,37 @@ describe("Hide Bot's room", () => {
     await act(async () => { element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })); });
   };
 
+  // Mission-168 frames 1, 11, 20 (design.md settled 2): a thread stands in the 스레드 tab under `‹`, a tab switch keeps it,
+  // `‹` gives the list back with its words as they were left, and every way in (개요's row, the sidebar's, ⌘K, a line in
+  // the conversation, all through `openDeskThread`) opens it there again.
+  it("opens a thread inside the 스레드 tab, keeps it across a tab switch, and ‹ gives the list back with its words", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread());
+    const panel = (tab: string) => `[data-room-panel='${tab}']`;
+    expect(document.body.querySelector(`${panel("threads")} ${OPEN} [data-desk-thread-back]`)).not.toBeNull();
+    expect(document.body.querySelector("[data-desk-thread-close]")).toBeNull();
+    await pressTab("files");
+    expect(document.body.querySelector(OPEN)).toBeNull();
+    await pressTab("threads");
+    expect(document.body.querySelector(`${panel("threads")} ${OPEN}`), "the tab switch kept it").not.toBeNull();
+    await press(`${OPEN} [data-desk-thread-back]`);
+    expect(document.body.querySelector(`${panel("threads")} [data-desk-threads-list] [data-desk-thread-row='1']`)).not.toBeNull();
+    const field = () => document.body.querySelector<HTMLInputElement>("[data-desk-threads-find]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), "first");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await press("[data-desk-thread-row='1'] [data-desk-thread-row-open]");
+    expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
+    await press(`${OPEN} [data-desk-thread-back]`);
+    expect(field().value, "‹ comes back to the words it was left with").toBe("first");
+    await pressTab("overview");
+    await act(async () => actions.openDeskThread(1));
+    await settle();
+    expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
+  });
+
   // Mission-132 bot-typing (operator 2026-12-06: typing in a bot's box stuttered where a terminal did not): a key in the
   // room's box or a thread's reply box draws that box alone, never the conversation, its lines or the open thread's replies, and
   // the words are the store's draft all the same, so they stay through closing the thread and go with ↵.
@@ -1398,7 +1429,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ deskJobs: { jobs, workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     // One row, the session tabs gone: the panel toggle, the number and title, the way to the Workspace and ✕ (operator decision 2026-12-09, thread #66).
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-tab], ${OPEN} [role=tablist]`)).toBeNull();
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-title]`)?.textContent).toBe("#1 first post");
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-title]`)?.textContent).toBe("first post#1");
     expect(document.body.querySelectorAll(`${OPEN} [data-desk-thread-head-row]`)).toHaveLength(1);
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-head-row='1'] [data-desk-thread-toggle]`)).not.toBeNull();
     // The two sessions standing, in the order the thread started them, each with its sidebar row's mark, named as one.

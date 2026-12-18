@@ -258,6 +258,15 @@ pub struct DeskLane {
         deserialize_with = "lane_field_leniently"
     )]
     pub bot_filters: std::collections::BTreeMap<String, DeskBotFilter>,
+    /// Where each bot room's 스레드 tab takes its threads from (mission-168
+    /// T1, `거르기 › 어디서 연 스레드`), by bot id, beside its project filter
+    /// so an older Hide reads that one as ever and passes this by; a bot
+    /// with no entry lists every one. An entry leaves with its bot.
+    #[serde(
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub bot_opened: std::collections::BTreeMap<String, DeskThreadsOpened>,
     /// What stands at the right of each bot's room, by bot id, so a room
     /// comes back as it was left: after another bot's, another screen and a
     /// restart. A bot with no entry shows 개요, unfolded. An entry leaves
@@ -385,6 +394,45 @@ impl DeskLane {
 pub enum DeskBotFilter {
     Project { id: String },
     NoProject,
+}
+
+/// Where a thread was opened (`거르기 › 어디서 연 스레드`): in the room, by
+/// the operator or the bot; by an automation; from outside, anywhere or in
+/// one place as `DeskOutsidePlace` names it (a connection by its id, a
+/// program by its name, the hotkey, a terminal).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeskThreadsOpened {
+    Room,
+    Automation,
+    Outside,
+    Place {
+        place: DeskThreadSource,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+/// The characters a kept place outside names its connection's id or a
+/// program's name in at most: what one place carries, never a body of text.
+pub const DESK_OPENED_NAME_CHARS: usize = 128;
+
+impl DeskThreadsOpened {
+    /// Whether the lane may keep it: a place outside is one a thread can
+    /// come from (never the room's own conversation), named within
+    /// [`DESK_OPENED_NAME_CHARS`].
+    pub fn keepable(&self) -> bool {
+        let Self::Place { place, id, name } = self else {
+            return true;
+        };
+        let short = |text: &Option<String>| {
+            text.as_ref()
+                .is_none_or(|text| text.chars().count() <= DESK_OPENED_NAME_CHARS)
+        };
+        *place != DeskThreadSource::Conversation && short(id) && short(name)
+    }
 }
 
 /// 한눈에's two tabs.
@@ -2959,7 +3007,8 @@ pub struct DeskBotThreads {
     /// no thread, then the projects its threads worked in by how many, then
     /// by name, the project its room is filtered to among them even with
     /// none, at most [`DESK_BOT_PARTS`] of them; then the threads that worked
-    /// in no project, while there is one.
+    /// in no project, while there is one. Every thread the 스레드 tab lists
+    /// counts: talk from outside and the hotkey's conversations too.
     pub parts: Vec<DeskBotPart>,
     /// Projects left out past [`DESK_BOT_PARTS`], the fewest threads'
     /// first; the start folder and the filtered project never are. Absent
@@ -2969,6 +3018,9 @@ pub struct DeskBotThreads {
     /// How many threads `모든 스레드` lists: every one started in Hide, so
     /// neither its lasting conversations nor what was written from outside.
     pub listed: u32,
+    /// Its threads by where each was opened, as the 스레드 tab's `거르기`
+    /// counts them (mission-168 T1), every project's.
+    pub opened: DeskOpenedCounts,
     /// Where talk from outside came from, its hotkey first, then the one
     /// that moved last first (`외부 대화`, bot contract B17), at most
     /// [`DESK_OUTSIDE_PLACES`].
@@ -2982,6 +3034,16 @@ pub struct DeskBotThreads {
     /// A thread written from outside has an answer no window has read,
     /// which 개요's 외부 대화 line says, since it counts nowhere else there.
     pub outside_unread: bool,
+}
+
+/// A bot's threads by where each was opened ([`DeskThreadsOpened`]):
+/// `room` and `automation` add up to `listed`, and `outside` counts what was
+/// written from outside, the hotkey's conversations among it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DeskOpenedCounts {
+    pub room: u32,
+    pub automation: u32,
+    pub outside: u32,
 }
 
 /// One place a bot's talk from outside comes from, with how many of its
@@ -3387,6 +3449,10 @@ pub struct DeskThreadsRead {
     pub place: DeskThreadsPlace,
     #[serde(default)]
     pub filter: Option<DeskBotFilter>,
+    /// Only the threads opened as this says (the 스레드 tab's kept
+    /// `bot_opened`); none takes every one the place holds.
+    #[serde(default)]
+    pub opened: Option<DeskThreadsOpened>,
     /// Words to find, in either case: in a thread's title, its first post,
     /// the line under its title or anything the operator and the bot wrote
     /// in it, or its number (`#12` finds 12 and 120).
@@ -3404,6 +3470,11 @@ pub struct DeskThreadsRead {
     /// Only the threads in 읽을 것 (`desk_threads.reads`).
     #[serde(default)]
     pub unread: bool,
+    /// Only the threads that go on (`true`: in 내 차례, 읽을 것 or 작업 중,
+    /// the section's `asking`, `reads` and `active`) or only the others
+    /// (`false`), the 스레드 tab's `진행 중` and `끝남`.
+    #[serde(default)]
+    pub ongoing: Option<bool>,
     /// Which list asks, and which of its turns this is: the next read of
     /// the same turn, any read of a later one, or a `threads_stop` ends what
     /// the list still has reading, which answers `desk_threads_stopped`.
@@ -3437,6 +3508,10 @@ pub enum DeskThreadsPlace {
     Room,
     /// `외부 대화`: those a connection, a program or a terminal wrote.
     Outside,
+    /// The 스레드 tab (mission-168 T1): every one, started in Hide or
+    /// written from outside, the hotkey's conversations among them, as the
+    /// filter's `opened` narrows it.
+    All,
 }
 
 /// A place in a bot's threads by when each last moved. Reading goes on after
@@ -3469,6 +3544,11 @@ pub struct DeskThreadsPage {
     /// Threads where the search encountered a gap. A readable part of
     /// the same thread may also have supplied a hit.
     pub unreadable: Vec<u64>,
+    /// How many threads the read takes, its words aside: what a group's
+    /// head counts before every page was read. None for a find, whose
+    /// count is what it found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
 }
 
 /// The line of a thread a find's words stand in.

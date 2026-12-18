@@ -4,7 +4,7 @@
 
 export const GALLERY = {
   "Button": ["Default", "Default Hover", "Default Focus", "Default Disabled", "Pending", "Secondary", "Secondary Hover", "Outline", "Ghost", "Ghost Hover", "Destructive", "Destructive Hover", "Link", "Text", "Text Hover", "Text Link", "Text Link Hover", "Practice", "Practice Hover", "Tint", "Tint Hover", "Ask", "Ask Hover", "Small", "Large", "Icon", "Icon Small", "Icon Extra Small", "Row Action", "Row Action Hover"],
-  "Input": ["Default", "Placeholder", "Filled", "Focus", "Invalid", "Disabled", "Mono", "Start mark", "End control"],
+  "Input": ["Default", "Placeholder", "Filled", "Focus", "Invalid", "Disabled", "Mono", "Start mark", "End control", "Sunken search"],
   "Textarea": ["Default", "Placeholder", "Focus", "Invalid", "Disabled", "Bare"],
   "Row Button": ["Default", "Hover", "Focus", "Disabled", "Overlay", "Overlay Hover"],
   "Select": ["Default", "Placeholder", "Focus", "Disabled", "Open", "Open With Descriptions", "Ghost", "Ghost Focus"],

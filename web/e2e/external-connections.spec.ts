@@ -22,11 +22,12 @@ async function openOutside(page: Page) {
   return part;
 }
 
-/** The talk from outside listed in the 스레드 tab by place, from 개요's `모두 n ›` (design.md settled 4). */
+/** The talk from outside listed in the 스레드 tab, its 거르기 on 외부 대화, from 개요's `모두 n ›` (design.md settled 4). */
 async function listOutside(page: Page) {
   await (await openOutside(page)).locator("[data-desk-outside-all]").click();
-  const outside = page.locator("[data-room-panel='threads'] [data-desk-outside]");
+  const outside = page.locator("[data-room-panel='threads'] [data-desk-threads-list]");
   await expect(outside).toBeVisible();
+  await expect(page.locator("[data-desk-threads-filter]")).toHaveText("Outside talk");
   return outside;
 }
 
@@ -124,7 +125,7 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
 
     // Its press lists its talk in the 스레드 tab, opening no settings.
     await row.locator("[data-desk-outside-open]").click();
-    await expect(page.locator("[data-room-panel='threads'] [data-desk-glance-crumb]")).toContainText("Hermes");
+    await expect(page.locator("[data-room-panel='threads'] [data-desk-threads-filter]")).toHaveText("Hermes");
     await expect(page.locator("[data-settings]")).toHaveCount(0);
     await openOutside(page);
     await row.hover();
@@ -160,10 +161,11 @@ test("what a local program and a connection write stands in the bot's outside ta
     ok(hermes(["bot", "send", "hide", "--body", "Send me this week's views", "--intent", "views", "--json"]), "connection's send");
 
     const outside = await listOutside(page);
-    const groups = outside.locator("[data-desk-outside-place]");
-    await expect(groups).toHaveCount(2);
-    await expect(groups.filter({ hasText: "Muse" }).locator("[data-desk-thread-row]")).toContainText("Summarize the notes");
-    await expect(groups.filter({ hasText: "Hermes" }).locator("[data-desk-thread-row]")).toContainText("Send me this week's views");
+    const rows = outside.locator("[data-desk-thread-row]");
+    await expect(rows).toHaveCount(2);
+    // Each row's line says where it came from (frame 11).
+    await expect(rows.filter({ hasText: "Summarize the notes" })).toContainText("From Muse");
+    await expect(rows.filter({ hasText: "Send me this week's views" })).toContainText("From Hermes");
     await screenshot(page, "bot-outside-talks");
 
     // Its rows in 개요 say an answer waits; nothing of it stands among what goes on there, no thread of Hide's own
@@ -173,18 +175,21 @@ test("what a local program and a connection write stands in the bot's outside ta
     await expect(part).toContainText("New answer");
     await expect(page.locator("[data-desk-now-group]")).toHaveCount(0);
     await listOutside(page);
-    await groups.filter({ hasText: "Muse" }).locator("[data-desk-thread-row]").click();
+    await rows.filter({ hasText: "Summarize the notes" }).click();
     await expect(page.locator("[data-desk-chat-column] [data-desk-line], [data-desk-chat-column] [data-scroll-anchor]")).toHaveCount(0);
     await expect(page.locator("[data-hide-bot-thread] [data-post-author]")).toHaveText("Me · via Muse");
 
-    // Cut, the connection can write no more, and what it wrote stays under its name with nothing left to cut.
-    await page.locator("[data-desk-thread-close]").click();
-    await listOutside(page);
-    const cut = groups.filter({ hasText: "Hermes" });
-    await cut.getByText("Hermes").click({ button: "right" });
+    // Cut from its row in 개요, the connection can write no more, and what it wrote stays under its name with nothing
+    // left to cut; its row's press lists that talk alone.
+    await page.locator("[data-desk-thread-back]").click();
+    const cut = (await openOutside(page)).locator('[data-desk-outside-place="connection"]');
+    await cut.click({ button: "right" });
     await page.getByRole("menuitem").click();
     await expect(cut.locator("[data-desk-outside-more]")).toHaveCount(0);
-    await expect(cut.locator("[data-desk-thread-row]")).toHaveCount(1);
+    await cut.locator("[data-desk-outside-open]").click();
+    await expect(page.locator("[data-desk-threads-filter]")).toHaveText("Hermes");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("From Hermes");
   } finally {
     daemon.stop();
     engine.stop();

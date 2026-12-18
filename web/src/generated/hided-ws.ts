@@ -1406,11 +1406,11 @@ export interface DeskMentionThread {
   state: "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
 }
 /**
- * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default) or `outside` (those a connection, a program or a terminal wrote); the lasting conversations stand in `desk_threads.bots[].conversation` and `desk_threads.sources`, never here. `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves can stand ahead of every `from`, so a list catches up with `since`, the `rev` of a page it read before: only the threads that changed after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.
+ * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default), `outside` (those a connection, a program or a terminal wrote) or `all` (the 스레드 tab: every one, the hotkey's conversations among them); the room's lasting conversation stands in `desk_threads.bots[].conversation`, never here, and the hotkey's in `desk_threads.sources`, here only for `all`. `filter` keeps one project's threads or those of none, and `opened` those opened in one way: `room` (by the operator or the bot), `automation`, `outside`, or one `place` outside as `deskOutsidePlace` names it. `ongoing` keeps only the threads in 내 차례, 읽을 것 or 작업 중 (`true`) or only the others (`false`). `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves can stand ahead of every `from`, so a list catches up with `since`, the `rev` of a page it read before: only the threads that changed after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.
  */
 export interface DeskThreadsRead {
   bot: string;
-  place?: "room" | "outside";
+  place?: "room" | "outside" | "all";
   filter?:
     | null
     | {
@@ -1420,10 +1420,22 @@ export interface DeskThreadsRead {
     | {
         kind: "no_project";
       };
+  opened?:
+    | null
+    | {
+        kind: "room" | "automation" | "outside";
+      }
+    | {
+        kind: "place";
+        place: "hotkey" | "connection" | "program" | "terminal";
+        id?: string;
+        name?: string;
+      };
   find?: string | null;
   from?: null | DeskThreadSpot;
   since?: number | null;
   unread?: boolean;
+  ongoing?: boolean | null;
   search?: DeskThreadsSearch;
 }
 /**
@@ -1442,7 +1454,7 @@ export interface DeskThreadsSearch {
   turn: number;
 }
 /**
- * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `rev` is how far the threads had changed when this was answered, counted anew by each core that starts, and `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there.
+ * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `rev` is how far the threads had changed when this was answered, counted anew by each core that starts, `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there, and `total` how many threads the read takes, its words aside, absent for a find.
  */
 export interface DeskThreadsPage {
   rows: DeskThreadRowLabel[];
@@ -1450,6 +1462,7 @@ export interface DeskThreadsPage {
   next: null | DeskThreadSpot;
   rev: number;
   unreadable: number[];
+  total?: number;
 }
 /**
  * The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.

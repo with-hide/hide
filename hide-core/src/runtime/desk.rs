@@ -631,6 +631,17 @@ pub(super) struct LanePayload {
     /// A bot room's project filter picked, or cleared with `null` (B11).
     #[serde(default)]
     bot_filter: Option<BotFilterPayload>,
+    /// Where a bot room's 스레드 tab takes its threads from, or every
+    /// place with `null` (mission-168 T1).
+    #[serde(default)]
+    bot_opened: Option<BotOpenedPayload>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BotOpenedPayload {
+    bot: String,
+    opened: Option<crate::model::DeskThreadsOpened>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1405,6 +1416,7 @@ impl Runtime {
             && payload.glance_group.is_none()
             && payload.bots_folded.is_none()
             && payload.bot_filter.is_none()
+            && payload.bot_opened.is_none()
             || !valid(payload.view_width)
             || !valid(payload.session_width)
             || !valid(payload.list_width)
@@ -1425,6 +1437,16 @@ impl Runtime {
                 && !self.desk_bot_records_project(bot, id)
             {
                 return refused("desk_bot_project_unknown");
+            }
+        }
+        // Where threads were opened names a live bot and a place outside
+        // that can be one, its id and name held to what a place carries.
+        if let Some(BotOpenedPayload { bot, opened }) = &payload.bot_opened {
+            if let Err(code) = self.desk.bots.live(Some(bot)) {
+                return refused(code);
+            }
+            if opened.as_ref().is_some_and(|opened| !opened.keepable()) {
+                return refused("desk_bot_opened_invalid");
             }
         }
         if let Some(GlanceFoldPayload { bot, .. }) = &payload.glance_fold
@@ -1450,6 +1472,12 @@ impl Runtime {
             match filter {
                 Some(filter) => lane.bot_filters.insert(bot, filter),
                 None => lane.bot_filters.remove(&bot),
+            };
+        }
+        if let Some(BotOpenedPayload { bot, opened }) = payload.bot_opened {
+            match opened {
+                Some(opened) => lane.bot_opened.insert(bot, opened),
+                None => lane.bot_opened.remove(&bot),
             };
         }
         *lane != before

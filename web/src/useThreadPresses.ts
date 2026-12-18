@@ -1,5 +1,5 @@
-// What a press on a thread's line does wherever a list draws one (the conversation's lines, 개요, `모든 스레드`,
-// `외부 대화`): `취소` on one waiting for a seat, `다시 시도` on one whose answer did not finish, and its menu, a refusal
+// What a press on a thread's line does wherever a list draws one (the conversation's lines, 개요, the 스레드 tab's
+// list): `취소` on one waiting for a seat, `다시 시도` on one whose answer did not finish, and its menu, a refusal
 // said on that line until the next press.
 
 import { useCallback, useRef, useState, type ReactNode } from "react";

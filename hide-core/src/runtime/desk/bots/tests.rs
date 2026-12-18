@@ -2003,11 +2003,65 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         "a restart keeps both"
     );
 
+    // Mission-168 T1: where the 스레드 tab takes its threads from is kept
+    // beside the project filter, which stays in the shape an older Hide
+    // reads, and leaves with its bot too.
+    let opened = |bot: &str, opened: Value| json!({"bot_opened": {"bot": bot, "opened": opened}});
+    let hermes = json!({"kind": "place", "place": "connection", "id": "c1"});
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        opened("b1", hermes.clone())
+    ));
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        opened("hide", json!({"kind": "automation"}))
+    ));
+    assert!(!event(
+        &mut runtime,
+        "desk_lane",
+        opened("b9", hermes.clone())
+    ));
+    // Never the room's own conversation, and no name longer than a place's.
+    let room = json!({"kind": "place", "place": "conversation"});
+    assert!(!event(&mut runtime, "desk_lane", opened("b1", room)));
+    let long = "x".repeat(crate::model::DESK_OPENED_NAME_CHARS + 1);
+    let long = json!({"kind": "place", "place": "program", "name": long});
+    assert!(!event(&mut runtime, "desk_lane", opened("b1", long)));
+    // Both picks in one event, as 개요's source row sends them.
+    let both = json!({
+        "bot_filter": {"bot": "b1", "filter": null},
+        "bot_opened": {"bot": "b1", "opened": hermes.clone()},
+    });
+    assert!(event(&mut runtime, "desk_lane", both));
+    assert!(lane(&runtime)["bot_filters"].get("b1").is_none());
+    assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
+    assert_eq!(
+        lane(&runtime)["bot_filters"],
+        json!({"b1": app, "hide": {"kind": "no_project"}}),
+        "the project filter keeps its shape"
+    );
+    assert_eq!(
+        lane(&runtime)["bot_opened"],
+        json!({"b1": hermes, "hide": {"kind": "automation"}})
+    );
+    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    let restored = crate::desk::decode_for_test(&saved).unwrap();
+    assert_eq!(restored.lane, runtime.desk.stored.lane);
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        opened("hide", Value::Null)
+    ));
+    assert!(lane(&runtime)["bot_opened"].get("hide").is_none());
+
     delete(&mut runtime, "b1").unwrap();
     assert_eq!(
         lane(&runtime)["bot_filters"],
         json!({"hide": {"kind": "no_project"}})
     );
+    assert!(lane(&runtime).get("bot_opened").is_none());
     assert!(event(
         &mut runtime,
         "desk_lane",

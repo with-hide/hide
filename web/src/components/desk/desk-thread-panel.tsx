@@ -8,14 +8,14 @@
 // being written comes through `desk_live`.
 
 import { ThreadPostHint } from "./thread-post-hint";
-import { ArrowUpRightIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRightIcon, ChevronLeftIcon, EllipsisIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ENDED_JOB_STATES, textMentions } from "../../desk";
 import { keepThreadWindow } from "../../threadHistory";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskItem, DeskJob, DeskThreadPage } from "../../snapshot";
+import type { DeskItem, DeskJob, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
 import { StatusMark } from "../status-mark";
@@ -27,6 +27,10 @@ import { MarkWithCornerDot } from "../bot-mark";
 import { RowButton } from "../ui/row-button";
 import { Hint, Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { threadTabName } from "../../threadTabs";
+import { AgentMark } from "../../AgentMark";
+import { EntryDropdown, type MenuEntry } from "../entry-menu";
+import { ThreadMark } from "./thread-mark";
+import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed"; /** Why it could not be read. */ code?: string };
@@ -256,24 +260,23 @@ export function useThreadFilesRequest(request: number, onPress: () => boolean): 
 }
 
 /**
- * A thread's `파일` (Doop 12-04 ⑨, 3; operator decision 2026-12-12, mission-152), on its head row and at the right end
- * of its list column's head (`back`, `ListHead`): the file tree of the project the thread worked in, in the left's
- * column. A press is the thread's one rule (`onPress`, `threadFilesPress`), true when it asks for the pick: with several
- * projects and none remembered the press opens `파일 트리 열기`, one row per project, its name and folder, `picking`
- * saying it is open (`useThreadFilesRequest`, which ⇧⌘E opens too), and a row opens that project (`onPick`). Its hint
- * names the project a press opens, `파일` alone while none is decided. `shown` is the project whose folder the column
- * lists now; `back` draws it as the list column head's button, the list icon while the tree stands there, and dimmed,
- * pressing nothing, for a thread with no project listed (the head row draws none then).
+ * A thread's `파일` at the right end of its list column's head (`ListHead`; mission-152, design.md settled 2): the file
+ * tree of the project the thread worked in, in the left's column; its head's `⋯` holds the same (`ThreadMoreMenu`). A
+ * press is the thread's one rule (`onPress`, `threadFilesPress`), true when it asks for the pick: with several projects
+ * and none remembered the press opens `파일 트리 열기`, one row per project, its name and folder, `picking` saying it is
+ * open, and a row opens that project (`onPick`). Its hint names the project a press opens, `파일` alone while none is
+ * decided. `shown` is the project whose folder the column lists now, the list icon standing for it while the tree does;
+ * dimmed, pressing nothing, for a thread with no project listed.
  */
-export function ThreadFilesButton({ folders, shown, remembered = null, chord, picking, onPicking, onPress, onPick, back = false, ...data }: { folders: readonly ThreadFolder[]; shown: string | null; /** The project this thread remembers opening, still listed. */ remembered?: string | null; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onPress: () => boolean; onPick: (project: string) => void; back?: boolean } & { [mark: `data-${string}`]: string | undefined }) {
+export function ThreadFilesButton({ folders, shown, remembered = null, chord, picking, onPicking, onPress, onPick, ...data }: { folders: readonly ThreadFolder[]; shown: string | null; /** The project this thread remembers opening, still listed. */ remembered?: string | null; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onPress: () => boolean; onPick: (project: string) => void } & { [mark: `data-${string}`]: string | undefined }) {
   const { t } = useInterfaceTranslation();
   const target = folders.length === 1 ? folders[0]! : folders.find((folder) => folder.id === remembered) ?? null;
-  const hint = back && shown !== null ? t("panes.lane.toList") : target ? `${t("desk.room.files")} · ${target.label}` : t("desk.room.files");
+  const hint = shown !== null ? t("panes.lane.toList") : target ? `${t("desk.room.files")} · ${target.label}` : t("desk.room.files");
   const marks = { "data-desk-thread-files": String(folders.length), ...data };
   if (folders.length <= 1) {
     return (
       <Hint label={hint} shortcut={chord ?? undefined}>
-        <FilesButton open={shown !== null} back={back} disabled={folders.length === 0} size="icon" className="shrink-0" onClick={() => onPress()} {...marks} />
+        <FilesButton open={shown !== null} back disabled={folders.length === 0} size="icon" className="shrink-0" onClick={() => onPress()} {...marks} />
       </Hint>
     );
   }
@@ -281,7 +284,7 @@ export function ThreadFilesButton({ folders, shown, remembered = null, chord, pi
     <DropdownMenu open={picking} onOpenChange={(open) => (open ? onPress() && onPicking(true) : onPicking(false))}>
       <Hint label={hint} shortcut={chord ?? undefined}>
         <DropdownMenuTrigger asChild>
-          <FilesButton open={shown !== null} back={back} menu size="icon" className="shrink-0" {...marks} />
+          <FilesButton open={shown !== null} back menu size="icon" className="shrink-0" {...marks} />
         </DropdownMenuTrigger>
       </Hint>
       <ThreadFolderPick folders={folders} shown={shown} onPick={onPick} />
@@ -311,48 +314,63 @@ type ThreadHeadProps = {
   thread: number;
   /** Its title: Hide AI's, else its first post's first line (PRD bot-thread-analysis D-05, B1, B3). */
   title: string;
+  /** Its row, whose status dot and agent logo lead the title; none while the window holds none. */
+  row: DeskThreadRow | null;
   /** `작업공간 ↗` and the sessions it marks; null while the thread has no session standing anywhere and no tab. */
   workspace: WorkspaceChipProps | null;
-  /** `파일`; null for a thread with no project listed. */
-  files: ReactNode;
-  onClose: () => void;
+  /** `‹`: the 스레드 tab's list stands again where it was left. */
+  onBack: () => void;
   /** Its first post as the title's hover shows it (`threadPost`, B2); null for none. */
   post?: string | null;
   /** The title pressed: the conversation goes to the message the thread started from (contract B23); null for one that started from none. */
   onStart?: (() => void) | null;
-  /** The panel toggle at its left end (`ThreadPanelToggle`). */
+  /** The left's toggle with its count and dot (`ThreadPanelToggle`). */
   panel: ReactNode;
   /** The mission chips and the PR chip, each opening the left's list at its item. */
   chips: ReactNode;
+  /** `⋯`: the thread's `파일` (⇧⌘E) and its menu (`ThreadMoreMenu`). */
+  more: ReactNode;
 };
 
 /**
- * The thread's head in the window, one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
- * rDxwRPDU0I, frame 1): at its left end the panel toggle, which opens and folds the left with the thread's list, and
- * `파일`, which turns that list's column into the file tree and back, both at the edge the left opens at; then
- * `#n <its title>`, its first post on hover; then the mission and PR chips, which open the left at their line of the list; then
- * `작업공간 ↗` and `✕`, which goes back to 개요. The phone's is its page head (`PageHead`). A session's pane head starts its
- * second row with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
+ * The thread's head in the 스레드 tab, one row (mission-168 frame 1, design.md settled 2): `‹`, which gives the tab's list
+ * back, the thread's status dot and its agent's logo, `<its title> #n`, its first post on hover; then the mission and PR
+ * chips, which open the left at their line of the list, `작업공간 ↗`, the left's toggle with the list's count and dot, and
+ * `⋯`, which holds the thread's `파일` and its menu. The phone's is its page head (`PageHead`). A session's pane head starts
+ * its second row with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
  */
-export function ThreadHead({ thread, title, workspace, files, onClose, post = null, onStart = null, panel, chips }: ThreadHeadProps) {
-  const { t } = useInterfaceTranslation();
+export function ThreadHead({ thread, title, row, workspace, onBack, post = null, onStart = null, panel, chips, more }: ThreadHeadProps) {
   const name = threadTabName(thread, title);
   return (
-    <header className="@container/pane flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pl-xs pr-xs text-caption" data-desk-thread-top={thread} data-desk-thread-head-row="1">
-      {panel}
-      {files}
+    <header className="@container/pane flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border pl-xs pr-xs text-caption" data-desk-thread-top={thread} data-desk-thread-head-row="1">
+      <BackButton onBack={onBack} />
+      {row ? <HeadMarks row={row} /> : null}
       <ThreadPostHint post={post} label={name} reveals>
-        <h2 className="flex min-w-0 flex-1 gap-xs truncate pl-xxs text-body font-semibold text-foreground" data-desk-thread-title={thread}>
-          <StartPress onPress={onStart}><span className="shrink-0 text-muted-foreground">#{thread} </span><span className="min-w-0 truncate">{title}</span></StartPress>
+        <h2 className="flex min-w-0 flex-1 gap-xs truncate text-body font-semibold text-foreground" data-desk-thread-title={thread}>
+          <StartPress onPress={onStart}><span className="min-w-0 truncate">{title}</span><span className="shrink-0 font-normal text-muted-foreground">#{thread}</span></StartPress>
         </h2>
       </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
       <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{chips}</div>
       {workspace ? <WorkspaceChip {...workspace} /> : null}
-      <Hint label={t("desk.panel.close")}>
-        <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
-      </Hint>
+      {panel}
+      {more}
     </header>
+  );
+}
+
+/** The thread's status dot and its agent's logo, drawn again only when its row changes, not as its box is typed in. */
+const HeadMarks = memo(function HeadMarks({ row }: { row: DeskThreadRow }) {
+  return <span className="flex shrink-0 items-center gap-xs" data-desk-thread-head-marks="true"><ThreadMark row={row} />{row.agent ? <AgentMark kind={row.agent} /> : null}</span>;
+});
+
+/** `‹` at a thread's head: the 스레드 tab's list again. */
+function BackButton({ onBack }: { onBack: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Hint label={t("desk.panel.back")}>
+      <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.back")} data-desk-thread-back="true" onClick={onBack}><ChevronLeftIcon /></Button>
+    </Hint>
   );
 }
 
@@ -361,16 +379,44 @@ function StartPress({ onPress, children }: { onPress: (() => void) | null; child
   return onPress ? <Button variant="text" size="inline" className="min-w-0 justify-start gap-xs font-semibold text-foreground" onClick={onPress} data-desk-thread-start="title">{children}</Button> : <>{children}</>;
 }
 
-/** The head of a new thread not sent yet (contract B6, drawing 07): `새 스레드` and `✕`, with no number, panel or project until its first message. */
-export function StartHead({ onClose }: { onClose: () => void }) {
+/** The head of a new thread not sent yet (contract B6, drawing 07): `‹` back to the tab's list, and `새 스레드`, with no number, panel or project until its first message. */
+export function StartHead({ onBack }: { onBack: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <header className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pr-xs pl-sm text-caption" data-desk-start-head="true">
+    <header className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-xs text-caption" data-desk-start-head="true">
+      <BackButton onBack={onBack} />
       <h2 className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{t("desk.talk.new")}</h2>
-      <Hint label={t("desk.panel.close")}>
-        <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
-      </Hint>
     </header>
+  );
+}
+
+/** What a thread's `⋯` picks: its `파일`, one project's when it worked in several, or an action of its menu. */
+export type ThreadMoreId = "files" | `files:${string}` | Exclude<ThreadRowAction, "open">;
+
+/**
+ * A thread's `⋯` (design.md settled 2): its `파일`, the file tree of the project it worked in at the left (⇧⌘E, one rule
+ * with the left's explorer, `threadFilesPress`), one item per project when it worked in several, dimmed with its reason
+ * when in none; then its menu as its row's (`threadRowMenu`), but `열기`. ⇧⌘E asking which project opens it (`picking`).
+ */
+export function ThreadMoreMenu({ row, folders, chord, picking, onPicking, onFiles, onPick, onMenu }: { row: DeskThreadRow | null; folders: readonly ThreadFolder[]; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onFiles: () => void; onPick: (project: string) => void; onMenu: (action: Exclude<ThreadRowAction, "open">) => void }) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  const files: MenuEntry<ThreadMoreId>[] = folders.length > 1
+    ? folders.map((folder) => ({ id: `files:${folder.id}`, label: `${t("desk.room.files")} · ${folder.label}`, unavailable: null }))
+    : [{ id: "files", label: folders.length === 1 ? `${t("desk.room.files")} · ${folders[0]!.label}` : t("desk.room.files"), unavailable: folders.length === 0 ? t("desk.panel.filesNone") : null, shortcut: chord ?? undefined }];
+  const menu = row ? threadRowMenu(row, t).filter((entry): entry is MenuEntry<Exclude<ThreadRowAction, "open">> => entry.id !== "open") : [];
+  const items: MenuEntry<ThreadMoreId>[] = [...files, ...menu.map((entry, index) => (index === 0 ? { ...entry, separated: true } : entry))];
+  const label = t("desk.panel.menu");
+  return (
+    <EntryDropdown
+      label={label}
+      items={items}
+      open={open || picking}
+      onOpenChange={(next) => { setOpen(next); if (!next) onPicking(false); }}
+      onSelect={(id) => (id === "files" ? onFiles() : id.startsWith("files:") ? onPick(id.slice("files:".length)) : onMenu(id as Exclude<ThreadRowAction, "open">))}
+      data-desk-thread-more-menu={String(row?.number ?? "")}
+      trigger={<Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={label} data-desk-thread-more="true" data-desk-thread-files={String(folders.length)}><EllipsisIcon /></Button>}
+    />
   );
 }
 

@@ -34,10 +34,10 @@ export const HIDE_BOT_TALK_SCENES = [
   { state: "mine", label: "My messages as bubbles at the right: a thread hanging from my bubble's right, the bot answering twice under one head, a long message of mine folded to six lines with 더 보기, and a long answer of the bot's whole" },
   { state: "records", label: "A tool call and a letter as one folded line inside the bot's own reply, on both sides" },
   { state: "first", label: "A bot never talked to: its face, one line and four first tasks; 개요 keeps what it can start, 외부 대화, the automations and the start folder" },
-  { state: "returned", label: "개요 with one thread at work, named by its mission's step, then 모든 스레드 and 외부 대화 with how many each holds" },
-  { state: "all-threads", label: "개요 › 모든 스레드: the field, a chip per project, and every thread under the day it last moved" },
-  { state: "outside", label: "개요 › 외부 대화: the hotkey's talk, then Hermes's four, and 연결하기" },
-  { state: "outside-codes", label: "개요 › 외부 대화 with no talk yet: what it is for, a code that waits and one that ran out over 연결하기" },
+  { state: "returned", label: "개요 with one thread at work, named by its mission's step, and 바깥에서 온 대화 with how many each place holds" },
+  { state: "threads-tab", label: "스레드 tab (T1, frame 11): 스레드 찾기, 거르기, 진행 중 and 끝남, the outside rows saying where they came from" },
+  { state: "outside", label: "모두 n › from 개요: the 스레드 tab kept on 외부 대화, the hotkey's talk and Hermes's four" },
+  { state: "outside-codes", label: "개요's 바깥에서 온 대화 with no talk yet: a code that waits and one that ran out over 다른 곳과 연결하기" },
 ] as const;
 
 type SceneState = (typeof HIDE_BOT_TALK_SCENES)[number]["state"];
@@ -61,7 +61,7 @@ const DESK: DeskSection = {
 };
 
 /** The moment a scene is drawn at, on the afternoon's own clock. */
-const DRAWN_AT: Record<SceneState, string> = { talk: "10:08", opened: "10:01", thread: "10:08", both: "10:10", waits: "10:12", idle: "10:14", start: "10:15", sent: "10:19", blocked: "09:18", lines: "10:20", many: "10:20", mine: "15:52", records: "10:35", first: "10:00", returned: "10:42", "all-threads": "14:04", outside: "10:42", "outside-codes": "10:42" };
+const DRAWN_AT: Record<SceneState, string> = { talk: "10:08", opened: "10:01", thread: "10:08", both: "10:10", waits: "10:12", idle: "10:14", start: "10:15", sent: "10:19", blocked: "09:18", lines: "10:20", many: "10:20", mine: "15:52", records: "10:35", first: "10:00", returned: "10:42", "threads-tab": "14:04", outside: "10:42", "outside-codes": "10:42" };
 
 /** `HH:MM` of the afternoon the scene draws, as a time before `now`; `days` before it for another day. */
 type Clock = (time: string, days?: number) => number;
@@ -118,7 +118,7 @@ const ROOM = openBot(DESK_ROOM_CLOSED, BOT);
 
 function drawn(state: SceneState, now: number): Drawn {
   const at = clockOf(state, now);
-  if (state === "first" || state === "outside-codes") return { talk: [], rows: [], asks: [], live: {}, missions: [], sides: {}, room: state === "first" ? ROOM : openOutside(ROOM, "all"), boxes: {} };
+  if (state === "first" || state === "outside-codes") return { talk: [], rows: [], asks: [], live: {}, missions: [], sides: {}, room: state === "first" ? ROOM : openOutside(ROOM), boxes: {} };
   if (state === "blocked") return blockedMorning(at, now);
   if (state === "lines" || state === "many") return everyLine(state, at, now);
   const yesterday: DeskItem[] = [
@@ -218,10 +218,10 @@ function drawn(state: SceneState, now: number): Drawn {
       return {
         talk: [...told, me(16, at("10:09"), "그리고 영상 길이는 8분 안쪽으로 하자"), bot(17, at("10:09"), "네, 8분 안쪽으로 잡을게요. 구성안 쓸 때 반영할게요.")],
         rows: [{ ...thumbnails, unread: false, mark: "quiet", summary: "두 번째 문구로 정함" }, rest(130, "첫 장면 정하기", "10:09", "실제 사례로 시작, 알림 온 폰 화면이 먼저"), rest(129, "지난 영상 댓글 분석", "10:38", "처음 쓰는 사람 질문 21개까지 표로 정리"), trailerRow],
-        asks: [], live: {}, missions: [trailer(now, 4, "화질 확인하는 중")], sides: {}, room: state === "outside" ? openOutside(ROOM, "all") : ROOM, boxes: {},
+        asks: [], live: {}, missions: [trailer(now, 4, "화질 확인하는 중")], sides: {}, room: state === "outside" ? openOutside(ROOM) : ROOM, boxes: {},
       };
     }
-    case "all-threads":
+    case "threads-tab":
       return { talk: told, rows: everyThread(at), asks: [{ ...askOf(at("14:02")), id: "desk:131:4", thread: 131, title: "예고편 만들기", ask: { kind: "bot", line: "배경 음악을 A와 B 중에 골라 주세요" } }], live: {}, missions: [], sides: {}, room: selectTab(ROOM, "threads"), boxes: {} };
   }
 }
@@ -269,12 +269,12 @@ function everyThread(at: Clock): DeskThreadRow[] {
   const one = (number: number, title: string, time: string, days: number, summary: string | null, extra: Partial<DeskThreadRow> = {}) => row(number, title, at(time, days), { item: 8 }, { summary, preview: summary === null ? null : { kind: "text", text: summary }, ...extra });
   const older = ["썸네일 글꼴 바꾸기", "지난달 조회수 정리", "커뮤니티 글 초안", "협찬 메일 답장", "배경 음악 저작권 확인", "대본 맞춤법 보기"];
   return [
-    one(133, "새 댓글 확인 · 12-15", "14:00", 0, "답할 만한 댓글 3개를 골라 뒀어요", { unread: true, mark: "done" }),
+    one(133, "새 댓글 확인 · 12-15", "14:00", 0, "답할 만한 댓글 3개를 골라 뒀어요", { unread: true, mark: "done", opener: { kind: "automation", id: "a-comments", name: "새 댓글 확인", day: "12-15" } }),
     one(131, "예고편 만들기", "13:50", 0, "배경 음악 후보 두 개", { state: "asking", mark: "turn" }),
     one(129, "지난 영상 댓글 분석", "11:38", 0, "처음 쓰는 사람 질문 21개까지 표로 정리"),
     one(132, "영상 제목 정하기", "10:19", 0, "‘자는 동안 봇한테 일을 맡겨 봤어요’로 정함"),
     one(130, "첫 장면 정하기", "10:09", 0, "실제 사례로 시작, 알림 온 폰 화면이 먼저"),
-    one(128, "새 댓글 확인 · 12-14", "14:00", 1, "새로 답할 댓글 없음"),
+    one(128, "새 댓글 확인 · 12-14", "14:00", 1, "새로 답할 댓글 없음", { opener: { kind: "automation", id: "a-comments", name: "새 댓글 확인", day: "12-14" } }),
     one(127, "썸네일 문구 후보", "13:30", 1, "두 번째 문구로 정함"),
     one(126, "12월 영상 일정 짜기", "16:00", 3, "네 편, 매주 목요일 공개"),
     one(125, "경쟁 채널 구독자 변화", "15:00", 3, null, { state: "stopped" }),
@@ -289,7 +289,7 @@ function outsideTalk(at: Clock): { source: DeskThreadRow; threads: DeskThreadRow
   const one = (number: number, title: string, time: string, days: number, summary: string): DeskThreadRow => ({ ...row(number, title, at(time, days), null, { summary }), source: "connection", opener: { kind: "connection", ...HERMES } });
   return {
     source: { ...row(88, "댓글에 뭐라고 답할지", at("10:30"), null, { summary: "짧게 고맙다고 하고 다음 영상 얘기로 이으면 좋아요" }), source: "hotkey" },
-    threads: [one(119, "이번 주 조회수 보내 줘", "09:40", 0, "목요일에 올린 영상이 2.1만이에요"), one(118, "다음 공개일 확인", "10:10", 1, "목요일 저녁 7시예요"), one(117, "채널 소개 글 보내 줘", "10:10", 3, "짧은 버전으로 보냈어요"), one(116, "지난달 영상 목록", "10:10", 5, "다섯 편을 표로 정리했어요")],
+    threads: [one(141, "이번 주 조회수 보내 줘", "09:40", 0, "목요일에 올린 영상이 2.1만이에요"), one(140, "다음 공개일 확인", "10:10", 1, "목요일 저녁 7시예요"), one(139, "채널 소개 글 보내 줘", "10:10", 3, "짧은 버전으로 보냈어요"), one(138, "지난달 영상 목록", "10:10", 5, "다섯 편을 표로 정리했어요")],
   };
 }
 function accessOf(state: SceneState, now: number) {
@@ -404,12 +404,16 @@ function section(rows: readonly DeskThreadRow[], asks: DeskThreadAsk[], resting:
   const recent = [...list].reverse().slice(0, 10).map((one) => ({ number: one.number, title: one.title, replies: one.replies, last_at_unix_ms: one.last_at_unix_ms }));
   const listed = counted?.listed ?? rows.length;
   const video = counted?.video ?? rows.filter((one) => (one.projects ?? []).length > 0).length;
-  const parts: DeskBotPart[] = listed === 0 ? [] : [{ project: { id: PROJECT.id, label: PROJECT.label }, start: true, threads: video, recent }, ...(listed > video ? [{ project: null, start: false, threads: listed - video, recent: [] }] : [])];
+  // Every thread the 스레드 tab lists counts in a project part, the talk from outside (in no project here) too.
+  const every = listed + (outside ? outside.threads.length + 1 : 0);
+  const parts: DeskBotPart[] = listed === 0 ? [] : [{ project: { id: PROJECT.id, label: PROJECT.label }, start: true, threads: video, recent }, ...(every > video ? [{ project: null, start: false, threads: every - video, recent: [] }] : [])];
+  const automated = rows.filter((one) => one.opener.kind === "automation").length;
+  const opened = { room: listed - automated, automation: automated, outside: outside ? outside.threads.length + 1 : 0 };
   const came: DeskOutsidePlace[] = outside ? [{ place: "hotkey", threads: 1, last_at_unix_ms: outside.source.last_at_unix_ms }, { place: "connection", ...HERMES, threads: outside.threads.length, last_at_unix_ms: outside.threads[0]!.last_at_unix_ms }] : [];
   return {
     ...(outside ? { sources: [outside.source] } : {}),
     rows: list, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active, reads, unread: reads.length > 0, asks, resting, unreadable: false,
-    bots: [{ bot: BOT, rows_rev: 1, conversation, unread: reads.length > 0, turn: asking.length > 0, counts, more: false, parts, listed, outside: came }],
+    bots: [{ bot: BOT, rows_rev: 1, conversation, unread: reads.length > 0, turn: asking.length > 0, counts, more: false, parts, listed, opened, outside: came }],
   };
 }
 
@@ -469,10 +473,12 @@ export function HideBotTalkScene({ params }: { params: URLSearchParams }) {
     const cards = state === "waits" || state === "records" ? [job(now)] : [];
     // Drawn before any talk, the bot has neither a start folder nor work of its own yet.
     const fresh = state === "first" || state === "outside-codes";
-    const desk = fresh ? { ...DESK, bots: [{ ...MARKETING, project: null, threads: 0, running: 0 }] } : shown.agents ? { ...DESK, agents: shown.agents } : DESK;
-    const outside = state === "returned" || state === "outside" ? outsideTalk(at) : null;
+    const kept = fresh ? { ...DESK, bots: [{ ...MARKETING, project: null, threads: 0, running: 0 }] } : shown.agents ? { ...DESK, agents: shown.agents } : DESK;
+    // 개요's `모두 n ›` keeps the 스레드 tab's 거르기 on the talk from outside, as the core would.
+    const desk = state === "outside" || state === "outside-codes" ? { ...kept, lane: { ...kept.lane, bot_opened: { [BOT]: { kind: "outside" } } } } : kept;
+    const outside = state === "returned" || state === "outside" || state === "threads-tab" ? outsideTalk(at) : null;
     // The afternoon's drawings count threads the scene holds no row of.
-    const counted = fresh ? null : state === "returned" || state === "outside" ? { listed: 43, video: 39 } : state === "all-threads" ? null : { listed: 42, video: 38 };
+    const counted = fresh ? null : state === "returned" || state === "outside" ? { listed: 43, video: 39 } : state === "threads-tab" ? null : { listed: 42, video: 38 };
     const first = section(shown.rows, shown.asks, shown.resting ?? [], shown.talk, now, outside, counted);
     let current = first;
     configureDeskThreadCalls((event) => {
