@@ -1,18 +1,18 @@
 // A bot's automations on the phone (round-3, S18 and the phone frames; mission-169): the desktop's own parts at the phone's
 // size, read from the phone's `automations` frame. A reply's cards (`ReplyAutomationCards`), the questions at the foot of the
 // bot's conversation (`BottomAskCard`), the ↻ and ◷ of a thread's line (`ThreadAutos`) and the 자동화 tab's groups
-// (`AutoGroupsList`). The phone runs, stops and turns an automation on again as it did; registering a draft and changing a
-// card's 알림 and 끝 stay on the computer until the phone's request takes them, so those presses are not drawn here.
+// (`AutoGroupsList`). The phone runs, stops and turns an automation on again as it did, registers a reply's draft and changes
+// a card's 알림 and 끝 through its `automation` request; 편집 and 삭제, the automation screen's form and confirm, stay on the computer.
 
 import { useMemo, type ReactNode } from "react";
 import { bottomAsks, replyCards, threadAuto, type AutoFacts } from "../autoCard";
-import { BottomAskCard, ReplyAutomationCards, type AutoCardPresses } from "../components/desk/auto-card";
+import { BottomAskCard, ReplyAutomationCards, type AutoCardPresses, type DraftRegistration } from "../components/desk/auto-card";
 import { AutoGroupsList, AutomationExamples } from "../components/desk/glance-automations";
 import type { ThreadAutoReads } from "../components/desk/thread-face";
 import type { DeskItem } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { answerBot, boxKey } from "./botThreads";
-import { pressAutomation } from "./connection";
+import { phoneAutomationCall, pressAutomation } from "./connection";
 import type { PhoneAutomation } from "./protocol";
 import { closeOverTalk, openThread, setBotDraft, usePhone } from "./store";
 
@@ -39,7 +39,7 @@ function usePhonePresses(bot: string): AutoCardPresses {
     onAction: (id, action) => {
       if (action === "run" || action === "pause" || action === "resume") pressAutomation(id, action);
     },
-    onChange: null,
+    onChange: (id, change) => void phoneAutomationCall({ action: "edit", id, ...change }),
     edits: false,
     onCompose: (text) => {
       setBotDraft(boxKey({ kind: "talk", bot }), { text });
@@ -60,7 +60,8 @@ export function usePhoneAutomationCards(bot: string, conversation: number | null
   const under = useMemo(() => (item: number): ReactNode => {
     const reply = items.find((one) => one.id === item);
     if (conversation === null || reply?.kind !== "reply") return null;
-    return <ReplyAutomationCards cards={replyCards(reply.automation_drafts, automations as readonly AutoFacts[], conversation, item)} zone={zone} size="phone" presses={presses} onRegister={null} />;
+    const register = (draft: number, { schedule, notify, until, runNow }: DraftRegistration) => phoneAutomationCall({ action: "add", card: { thread: conversation, item, draft }, schedule, notify, ...(until ? { until } : {}), run_now: runNow });
+    return <ReplyAutomationCards cards={replyCards(reply.automation_drafts, automations as readonly AutoFacts[], conversation, item)} zone={zone} size="phone" presses={presses} onRegister={register} />;
   }, [items, conversation, automations, zone, presses]);
   const asks = useMemo(() => bottomAsks(automations, bot, t), [automations, bot, t]);
   const foot = asks.length === 0 ? null : (

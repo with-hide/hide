@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoMark, bottomAsks, endText, lastText, runShow, threadAuto, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoMark, bottomAsks, endText, lastText, replyCards, runShow, threadAuto, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -111,5 +111,27 @@ describe("an automation's one thread", () => {
     expect(threadAuto(170, [at(170, {})])).toEqual({ kind: "repeat", next: NOW + 9 * 3_600_000 });
     expect(threadAuto(131, [at(131, { schedule: once("2026-12-19"), next_run_at_unix_ms: NOW + 5 }), at(131, { schedule: once("2026-12-20"), next_run_at_unix_ms: NOW + 1 })])).toEqual({ kind: "clock", next: NOW + 1 });
     expect(threadAuto(9, [at(170, {})])).toBeNull();
+  });
+});
+
+// round-3 decisions 18, 23 (screen c3): an automation from a Mac before stage 3 has none of the new fields, and a reply none
+// of the drafts; the room then draws what it drew before: a row, no card under the reply, nothing at the foot.
+describe("an older Mac's automations", () => {
+  const older = { id: "old", name: "새 댓글 확인", schedule: { kind: "daily", time: "14:00" }, next_run_at_unix_ms: NOW + 3_600_000, running: false, records: [{ kind: "run" }] } as AutoFacts;
+
+  it("reads as a watched row since the update, with no card, no question and no thread mark", () => {
+    expect([autoGroup(older), autoMark(older)]).toEqual(["watch", "rest"]);
+    expect(lastText(older, words)).toBe("업데이트 뒤 아직 안 돌았어요");
+    expect(endText(older, t)).toBe("계속 · 끌 때까지");
+    expect(replyCards(undefined, [older], 1, 2)).toEqual([]);
+    expect(bottomAsks([older], "creator", t)).toEqual([]);
+    expect(threadAuto(128, [older])).toBeNull();
+  });
+
+  it("pairs a draft with the automation registered from it, and an outright one with its reply", () => {
+    const card = { name: "인프런 질문 확인", task: "질문 찾기", bot: { id: "creator" } };
+    const made = { ...older, id: "made", origin: { thread: 1, item: 2, draft: 0 } };
+    const outright = { ...older, id: "outright", origin: { thread: 1, item: 2 } };
+    expect(replyCards([card, card], [made, outright], 1, 2).map((one) => [one.draft, one.automation?.id ?? null])).toEqual([[0, "made"], [1, null], [null, "outright"]]);
   });
 });
