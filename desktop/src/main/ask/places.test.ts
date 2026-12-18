@@ -17,31 +17,52 @@ afterAll(() => {
 });
 const quiet = { event: () => undefined };
 
-describe("where the small window and its pill were put", () => {
+describe("where the desk Hide was put", () => {
   it("answers a place only on the displays it was put on, whatever order they are listed in, and across launches", () => {
     const at = file();
     const places = new AskPlaces(at, quiet);
-    places.keep("card", { x: 100.4, y: 200.6 }, [LEFT, RIGHT]);
-    expect(places.of("card", [RIGHT, LEFT])).toEqual({ x: 100, y: 201 });
-    expect(new AskPlaces(at, quiet).of("card", [LEFT, RIGHT])).toEqual({ x: 100, y: 201 });
-    expect(places.of("pill", [LEFT, RIGHT])).toBeNull();
+    places.keep({ x: 100.4, y: 200.6 }, [LEFT, RIGHT]);
+    expect(places.of([RIGHT, LEFT])).toEqual({ x: 100, y: 201 });
+    expect(new AskPlaces(at, quiet).of([LEFT, RIGHT])).toEqual({ x: 100, y: 201 });
     // One display less, or another scale, is other displays.
-    expect(places.of("card", [LEFT])).toBeNull();
-    expect(places.of("card", [LEFT, { ...RIGHT, scaleFactor: 1.5 }])).toBeNull();
+    expect(places.of([LEFT])).toBeNull();
+    expect(places.of([LEFT, { ...RIGHT, scaleFactor: 1.5 }])).toBeNull();
     expect(displaysKey([LEFT, RIGHT])).toBe(displaysKey([RIGHT, LEFT]));
   });
 
   it("forgets every place when the displays change, and starts empty from a file it cannot read", () => {
     const at = file();
     const places = new AskPlaces(at, quiet);
-    places.keep("card", { x: 1, y: 2 }, [LEFT]);
-    places.keep("pill", { x: 3, y: 4 }, [LEFT]);
+    places.keep({ x: 1, y: 2 }, [LEFT]);
     places.forget();
-    expect([places.of("card", [LEFT]), places.of("pill", [LEFT])]).toEqual([null, null]);
+    expect(places.of([LEFT])).toBeNull();
     fs.writeFileSync(at, "{not json");
     const logged: string[] = [];
-    expect(new AskPlaces(at, { event: (name) => void logged.push(name) }).of("card", [LEFT])).toBeNull();
+    expect(new AskPlaces(at, { event: (name) => void logged.push(name) }).of([LEFT])).toBeNull();
     expect(logged).toEqual(["ask.places_unreadable"]);
+  });
+
+  it("keeps the edge Hide stands against, and whether it sits on the screen whatever the displays", () => {
+    const at = file();
+    const places = new AskPlaces(at, quiet);
+    expect(places.deskShown()).toBe(true);
+    places.keep({ x: 1700, y: 900 }, [LEFT], "right");
+    places.setDeskShown(false);
+    places.forget();
+    const again = new AskPlaces(at, quiet);
+    expect([again.of([LEFT]), again.deskShown()]).toEqual([null, false]);
+    again.keep({ x: 1, y: 2 }, [LEFT], "left");
+    expect([new AskPlaces(at, quiet).of([LEFT]), new AskPlaces(at, quiet).deskShown()]).toEqual([{ x: 1, y: 2, dock: "left" }, false]);
+  });
+
+  it("keeps the small window's size with Hide's place on the same displays, and forgets both when they change", () => {
+    const at = file();
+    const places = new AskPlaces(at, quiet);
+    places.keepSize({ width: 500.4, height: 420 }, [LEFT]);
+    places.keep({ x: 10, y: 20 }, [LEFT]);
+    expect([places.sizeOf([LEFT]), new AskPlaces(at, quiet).sizeOf([LEFT]), places.sizeOf([LEFT, RIGHT])]).toEqual([{ width: 500, height: 420 }, { width: 500, height: 420 }, null]);
+    places.forget();
+    expect(places.sizeOf([LEFT])).toBeNull();
   });
 
   it("keeps a box whole on the work area it covers most, or the nearest one when it covers none", () => {

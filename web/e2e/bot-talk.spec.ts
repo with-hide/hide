@@ -258,19 +258,24 @@ test("my message is a bubble at the right that folds past seven lines, its tools
     // A post with its thread: the tools stand over its bubble, 스레드 열기 first, and the line hangs from its right.
     const first = room.locator("[data-desk-message-mine]").filter({ has: page.locator("[data-desk-line='1']") });
     await first.scrollIntoViewIfNeeded();
-    const words = (await first.locator("[data-desk-user-words='mine']").boundingBox())!;
     await first.locator("[data-desk-user-words='mine']").hover();
     const tools = first.locator("[data-desk-post-tools='bubble']");
     await expect(tools).toBeVisible();
     await expect(tools.locator("[data-desk-post-tool]").first()).toHaveAttribute("data-desk-post-tool", "start");
-    const over = (await tools.boundingBox())!;
-    expect(over.y + over.height).toBeLessThanOrEqual(words.y + 1);
-    expect(Math.abs(over.x + over.width - (words.x + words.width))).toBeLessThanOrEqual(2);
     const line = first.locator("[data-desk-line='1']");
     await expect(line).toHaveAttribute("data-desk-line-side", "right");
-    const hung = (await line.boundingBox())!;
-    expect(Math.abs(hung.x + hung.width - (words.x + words.width))).toBeLessThanOrEqual(2);
-    expect(hung.y).toBeGreaterThanOrEqual(words.y + words.height - 1);
+    // One read of the three, since the conversation moves as the bot answers.
+    const at = await first.evaluate((message) => {
+      const box = (selector: string) => message.querySelector(selector)!.getBoundingClientRect();
+      const words = box("[data-desk-user-words='mine']");
+      const over = box("[data-desk-post-tools='bubble']");
+      const hung = box("[data-desk-line='1']");
+      return { toolsAbove: words.top - over.bottom, toolsRight: over.right - words.right, lineRight: hung.right - words.right, lineBelow: hung.top - words.bottom };
+    });
+    expect(at.toolsAbove).toBeGreaterThanOrEqual(-1);
+    expect(Math.abs(at.toolsRight)).toBeLessThanOrEqual(2);
+    expect(Math.abs(at.lineRight)).toBeLessThanOrEqual(2);
+    expect(at.lineBelow).toBeGreaterThanOrEqual(-1);
     await screenshot(page, "bot-talk-bubbles");
   } finally {
     daemon.stop();

@@ -6154,7 +6154,8 @@ pub struct UiStateSnapshot {
     /// The places the operator has been, newest first, at most
     /// `RECENT_PLACE_LIMIT`: the order Ctrl+Tab walks outside a View area
     /// (issue 301): the terminal panes the keyboard has been in, the missions
-    /// and automations whose detail was in front, and Desk. The shell reports
+    /// and automations whose detail was in front, and each bot's room and the
+    /// threads at its right. The shell reports
     /// each visit with `place_visit`; a remote pane is held by its
     /// device-scoped id. A store written before places existed holds its
     /// panes as `recent_pane_ids`, which load as pane places.
@@ -6195,11 +6196,16 @@ pub enum RecentPlace {
     Mission { mission_id: String },
     /// An automation whose detail the automation screen showed.
     Automation { automation_id: String },
-    /// A bot's room in Desk, each its own place. An order an earlier build
-    /// wrote names no bot, which is the default bot's room.
+    /// A bot's room in Desk, each its own place, or with `thread` one of
+    /// that bot's threads at the room's right, a place of its own beside the
+    /// room (operator 2026-12-18). An order an earlier build wrote names no
+    /// bot, which is the default bot's room; a build before thread places
+    /// reads one as its bot's room, since it ignores the field.
     Desk {
         #[serde(default = "default_place_bot")]
         bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
     },
 }
 

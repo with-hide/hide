@@ -302,30 +302,31 @@ const MINE_BUBBLE = "rounded-xl bg-card px-[calc(var(--spacing-md)+var(--spacing
 const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog rounded-br-xs bg-secondary px-[calc(var(--spacing-md)-var(--size-hairline))] py-[calc(var(--spacing-sm)-var(--size-hairline))] text-body leading-[calc(19/13)]";
 
 /**
- * What was picked, as the press took its picture (operator 2026-12-15), at one size in the small ask
- * window's box and over its bubble: its own shape up to a height, past which its foot is cut, and its foot fades out.
+ * What was picked, small, as the pointer's label showed it (Doop `Hide & Peek 최종 UI`, 01 and 02): the press's picture of
+ * it, cut to a small landscape from its top left, with the app's icon on its corner once the system gave one; in the
+ * small ask window's chip and in the bubble of the message it went with.
  */
-export function PickedPicture({ src }: { src: string }) {
+export function PickedThumb({ src, icon = null }: { src: string; icon?: string | null }) {
   return (
-    <span className="relative block max-h-[calc(var(--size-control)*4)] w-[calc(var(--size-control)*6)] max-w-full overflow-hidden rounded-md bg-card mask-b-from-70%" data-ask-picture="true">
-      <img src={src} alt="" className="block min-h-(--size-control) w-full object-cover object-left-top" />
-      <span aria-hidden="true" className="absolute inset-0 rounded-md inset-ring inset-ring-border" />
+    <span className="relative flex shrink-0" data-ask-picture="true">
+      <img src={src} alt="" className="block h-(--size-icon-lg) w-(--size-control) rounded-xs bg-card object-cover object-left-top inset-ring inset-ring-border" />
+      {icon ? <img src={icon} alt="" className="absolute -right-xxs -bottom-xxs size-(--size-hide-badge)" data-ask-target-icon="true" /> : null}
     </span>
   );
 }
 
 /**
- * What went with a message of the small ask window: its picture, and under it the chip's words, which name the file
- * (`bundleFiles`); `name`, those words alone for a pick that had no picture.
+ * What went with a message of the small ask window, on one line at the top of its bubble: its picture, small, and the
+ * chip's words, which name the file (`bundleFiles`); `name`, those words alone for a pick that had no picture.
  */
 function PickedWith({ attachments, name }: { attachments: readonly DeskAttachment[]; name: string | null }) {
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes >= 0 ? file.bytes : null), name: file.name })), [attachments]);
   const files = useSentPictures(sent, null);
-  const said = (words: string) => <span className="max-w-full truncate text-micro text-muted-foreground">{words}</span>;
-  if (files.length === 0) return name === null ? null : <div className="flex min-w-0 max-w-full" data-ask-picked={name}>{said(name)}</div>;
+  const said = (words: string) => <span className="min-w-0 truncate text-micro text-muted-foreground">{words}</span>;
+  if (files.length === 0) return name === null ? null : <div className="flex min-w-0 max-w-full items-center" data-ask-picked={name}>{said(name)}</div>;
   return files.map((file, index) => (
-    <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full flex-col items-end gap-xxs" data-ask-picked={file.name}>
-      {file.preview ? <PickedPicture src={file.preview} /> : null}
+    <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full items-center gap-xs" data-ask-picked={file.name}>
+      {file.preview ? <PickedThumb src={file.preview} /> : null}
       {said(file.name.replace(/\.[^.]+$/, ""))}
     </div>
   ));
@@ -366,16 +367,16 @@ export function DeskUserMessage({ text, mentions, attachments = [], mine = false
     </>
   );
   const body = !text ? null : inWindow ? (
-    <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-foreground", WINDOW_BUBBLE)} data-desk-user-words="true">{said}</div>
+    <div className="min-w-0 whitespace-pre-wrap break-keep text-foreground" data-desk-user-words="true">{said}</div>
   ) : (
     <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", mine && MINE_BUBBLE)} data-desk-user-words={mine ? "mine" : "true"}>
       <FoldedWords found={found !== null}>{said}</FoldedWords>
     </div>
   );
   if (inWindow) {
-    // What was picked stands over the words that went with it (Doop 리디자인 ②).
+    // What was picked heads the bubble of the words that went with it (Doop `Hide & Peek 최종 UI`, 02).
     return (
-      <div className="flex min-w-0 max-w-full flex-col items-end gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]" data-desk-item="user">
+      <div className={cn("flex min-w-0 flex-col gap-xxs", WINDOW_BUBBLE)} data-desk-item="user">
         <PickedWith attachments={attachments} name={picked} />
         {body}
       </div>
@@ -1512,7 +1513,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           // carry their own gaps.
           <li key={drawnKey(row, handed)} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
+            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
         return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;

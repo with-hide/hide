@@ -1,5 +1,5 @@
 // A window that follows the pointer while the operator holds it by its handle
-// (the small window's top, the pill): its page says only when the press began
+// (the small window's top, the desk Hide): its page says only when the press began
 // and ended, and the host reads the pointer itself, in screen DIPs, as
 // `CardPointer` does, so no page coordinate or scale ever moves a window.
 

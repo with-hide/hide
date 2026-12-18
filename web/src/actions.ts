@@ -3098,6 +3098,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * A bot's room on its conversation, from any screen (the recent place cycle's row of the room, operator 2026-12-18):
+     * as its tile opens it, but a thread it was left with at its right closes, the cursor going to the conversation's box.
+     */
+    openDeskConversation(bot: string) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      ui().setDeskRoom((room) => {
+        const there = comeToBot(room, bot);
+        return there.thread === null ? there : closeDeskSession(there, true);
+      });
+      if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
+    },
+
+    /**
      * Settings › Agents' 에이전트 추가 › Hide 봇에게 맡기기 (mission-164): `text` goes to the operator's Hide bot as a new
      * thread's first message, the path ⌘↵ in its box takes (`start: "new"`), and once the core took it Settings closes and
      * that thread opens. `intent` is the press's retry key. The refusal's code, or null once taken.
