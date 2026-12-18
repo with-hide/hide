@@ -291,6 +291,58 @@ fn a_time_while_its_run_still_works_is_skipped_and_counted() {
     assert_eq!(records[1]["state"], "running");
 }
 
+/// Round-3 decisions 8, 17: a run whose message waits for a seat at the
+/// bot's cap longer than five minutes is taken back unsent and the time is
+/// skipped, while the run holding the seat goes on.
+#[test]
+fn a_run_left_waiting_for_a_seat_is_taken_back_and_its_time_skipped() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    runtime.desk.stored.settings.threads_cap = Some(1);
+    let (first, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let (second, _) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    let working = sent(&received);
+    let numbers: Vec<u64> = [&first, &second]
+        .iter()
+        .map(|id| show(&mut runtime, id)["thread"]["number"].as_u64().unwrap())
+        .collect();
+    let (seated, waiting) = if working.thread == numbers[0] {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    let waiting_thread = show(&mut runtime, waiting)["thread"]["number"]
+        .as_u64()
+        .unwrap();
+    runtime.tick_automations(due + 4 * MINUTE_MS);
+    assert_eq!(records(&mut runtime, waiting)[0]["state"], "running");
+    runtime.tick_automations(due + 6 * MINUTE_MS);
+    let skipped = records(&mut runtime, waiting);
+    assert_eq!(
+        (&skipped[0]["kind"], &skipped[0]["reason"]["kind"]),
+        (&json!("skipped"), &json!("seats_full")),
+        "{skipped:?}"
+    );
+    assert!(
+        runtime
+            .desk
+            .threads
+            .body(waiting_thread)
+            .is_some_and(|body| body.queued.is_empty()),
+        "its message is taken back unsent"
+    );
+    assert_eq!(records(&mut runtime, seated)[0]["state"], "running");
+    assert!(
+        std::iter::from_fn(|| received.try_recv().ok()).all(|order| !matches!(
+            order,
+            super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
+        )),
+        "the message taken back never reaches an agent"
+    );
+}
+
 /// Round-3 decisions 7, 22: deleting the automation's thread stops it, a run
 /// going there ending stopped, with its own line and no ring; turned on
 /// again, its next run makes a new thread.
