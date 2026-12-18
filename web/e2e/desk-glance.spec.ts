@@ -115,8 +115,9 @@ test("▯| folds 개요 so Desk's chat takes the room, the core keeps it folded 
   }
 });
 
-// Operator decision 2026-12-09 (thread #66): a session opened in the room stands at its left, 개요 staying at the right.
-test("a session opened from the room stands at the left under a strip naming it with ⤢ and ✕, 개요 staying at the right, Escape folds nothing, and its head keeps ↗ @platform", async ({ page }) => {
+// Operator decisions 2026-12-09 (thread #66) and 2026-12-18 (mockup views-unify ②): a session opened from the room's
+// conversation stands in 개요's place, never over the conversation, under a strip led by `‹ 개요`.
+test("a session opened from the room stands in 개요's place under a strip led by ‹ 개요 naming it with ⤢ and ✕, Escape folds nothing, and its head keeps ↗ @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-crumb");
   try {
@@ -124,7 +125,9 @@ test("a session opened from the room stands at the left under a strip naming it 
     await openBesideHideBot(page, parent!);
     const strip = page.locator("[data-desk-left-strip]");
     await expect(strip).toContainText("Agent one");
-    await expect(page.locator("[data-desk-session-panel] [data-desk-glance]")).toBeVisible();
+    await expect(strip.locator("[data-desk-glance-back]")).toBeVisible();
+    await expect(page.locator("[data-desk-session-panel] [data-desk-glance]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-dim]")).toHaveCount(0);
     await expect(page.locator("[data-desk-glance-crumb]")).toHaveCount(0);
     await expect(page.locator("[data-desk-session-head] [data-desk-session-close]")).toHaveCount(0);
     await expect(page.locator("[data-desk-session-head] [data-desk-session-own-tab]")).toBeVisible();
@@ -132,9 +135,13 @@ test("a session opened from the room stands at the left under a strip naming it 
 
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").focus();
     await page.keyboard.press("Escape");
-    // Escape never closes (operator decision 2026-12-04): the session stays at the left.
-    await expect(room(page)).toHaveAttribute("data-desk-room", "panel");
+    // Escape never closes (operator decision 2026-12-04): the session stays.
+    await expect(room(page)).toHaveAttribute("data-desk-room", "side");
     await strip.locator("[data-desk-panel-close]").click();
+    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    // `‹ 개요` goes back to 개요 as ✕ does.
+    await openBesideHideBot(page, parent!);
+    await strip.locator("[data-desk-glance-back]").click();
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
   } finally {
     daemon.stop();
@@ -142,7 +149,7 @@ test("a session opened from the room stands at the left under a strip naming it 
   }
 });
 
-test("the width dragged on 개요's edge stays the right side's when a session opens at the left @platform", async ({ page }) => {
+test("the width dragged on 개요's edge is the session's when it opens in 개요's place @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-width");
   try {
@@ -158,7 +165,8 @@ test("the width dragged on 개요's edge stays the right side's when a session o
     await page.mouse.up();
     await expect.poll(width).toBe(before + 120);
     await openBesideHideBot(page, parent!);
-    await expect(room(page)).toHaveAttribute("data-desk-room", "panel");
+    await expect(room(page)).toHaveAttribute("data-desk-room", "side");
+    await expect(right.locator(`[data-desk-left-session="${parent}"]`)).toBeVisible();
     await expect.poll(width).toBe(before + 120);
   } finally {
     daemon.stop();
