@@ -27,9 +27,9 @@
 // window that cannot be focused on Windows).
 
 import path from "node:path";
-import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
+import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, readAskActivity, readAskEdge, readCardBox, type AskActivity, type AskEdge, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -69,6 +69,15 @@ export type AskHostDeps = {
   language: () => { code: string; t: TFunction<"translation"> };
   /** Hide's own window forward with Hide Bot's room (`DesktopHost.openHideBot`). */
   openHide: () => void;
+  /**
+   * What the small window has no Views for goes to the system, as the main window's checks hand it there
+   * (`DesktopHost.openExternal`, `probeLocalPaths`, `openLocalPath`): a web or mail address its conversation links, and
+   * a path it names, probed for whether it is there and opened in its default app (a folder, or a file that would run,
+   * shown in the file manager).
+   */
+  openExternal: (url: string) => void;
+  probePaths: (reported: unknown) => Promise<unknown[]>;
+  openPath: (reported: unknown) => void;
   /** A notice through the host's own notification path. */
   notify: (id: string, title: string, body: string) => void;
   /** The small window was hidden or closed: whether the app's last window closed is asked again (`index.ts`). */
@@ -90,6 +99,15 @@ export type AskHostDeps = {
   /** What goes on, as the desk Hide's pose says it, for the tray's dot and status; told on each change, the desk Hide shown or not. */
   said: (pose: DeskPose, doing: string | null) => void;
 };
+
+/** Whether `url` is on `origin`; an address that does not parse is not. */
+function onOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
 
 /** One display's overlay: loaded once (`ready`), and between picks drawn empty and put away (`parked`), then used again. */
 type Overlay = { window: BrowserWindow; display: Rectangle; ready: Promise<boolean>; parked: Promise<void> };
@@ -288,6 +306,13 @@ export class AskHost {
     ipcMain.on(ASK_ACTIVITY_CHANNEL, (event, value: unknown) => {
       const activity = readAskActivity(value);
       if (this.fromAsk(event) && activity) this.followActivity(activity);
+    });
+    ipcMain.handle(ASK_PROBE_PATHS_CHANNEL, async (event, reported: unknown) => {
+      if (!this.fromAsk(event)) return [];
+      return this.deps.probePaths(reported);
+    });
+    ipcMain.on(ASK_OPEN_PATH_CHANNEL, (event, reported: unknown) => {
+      if (this.fromAsk(event)) this.deps.openPath(reported);
     });
     ipcMain.on(ASK_GET_CHANNEL, (event) => {
       if (this.fromAsk(event) && this.last) event.sender.send(ASK_UPDATE_CHANNEL, this.last);
@@ -1631,8 +1656,11 @@ export class AskHost {
       event.preventDefault();
       this.deps.log.event("ask.navigation_refused", {});
     });
-    window.webContents.setWindowOpenHandler(() => {
-      this.deps.log.event("ask.window_refused", {});
+    // A link its conversation opens leaves for the system's default browser, as a page's own link in the main window
+    // does (whose check refuses any other address); nothing opens a window of its own here, Hide's own pages included.
+    window.webContents.setWindowOpenHandler(({ url: opened }) => {
+      if (onOrigin(opened, origin)) this.deps.log.event("ask.window_refused", {});
+      else this.deps.openExternal(opened);
       return { action: "deny" };
     });
     // Whether the keyboard is with the small window while a pick is up is the focus split's one sign (D3).
@@ -1709,7 +1737,7 @@ export class AskHost {
   }
 
   /** A message from the small window's own top frame, on the daemon origin it loaded. */
-  private fromAsk(event: IpcMainEvent): boolean {
+  private fromAsk(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
     const frame = event.senderFrame;
     if (!this.ask || this.ask.isDestroyed() || event.sender !== this.ask.webContents || !frame || frame.parent !== null || !this.askUrl) return false;
     try {

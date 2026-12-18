@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_PROBE_PATHS_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], smallMoved: 0, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], external: [] as string[], paths: [] as unknown[][], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], smallMoved: 0, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
 /** The pick overlay's windows, by their preload: the desk Hide cannot be focused either. */
 const isOverlay = (options: Record<string, unknown>): boolean => String((options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("pick-preload.js");
 type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
@@ -22,7 +22,7 @@ vi.mock("electron", () => {
     visible = false;
     destroyed = false;
     bounds: AdRect;
-    webContents = { send: (channel: string, payload: unknown) => this.sent.push([channel, payload]), on: (name: string, run: (...args: unknown[]) => void) => void (this.page[name] = run), once: () => undefined, setWindowOpenHandler: () => undefined };
+    webContents = { send: (channel: string, payload: unknown) => this.sent.push([channel, payload]), on: (name: string, run: (...args: unknown[]) => void) => void (this.page[name] = run), once: () => undefined, setWindowOpenHandler: (run: (...args: unknown[]) => void) => void (this.page.windowOpen = run) };
     constructor(options: Record<string, unknown>) {
       // An overlay the test says fails to make (`world.overlayFailsAt`, counted from 1) throws as Electron would.
       // `world.overlaysFail` makes every overlay from then on fail.
@@ -76,7 +76,7 @@ vi.mock("electron", () => {
   const same = (_window: unknown, rect: AdRect) => rect;
   return {
     BrowserWindow,
-    ipcMain: { on: (channel: string, handler: (...args: unknown[]) => void) => world.ipc.set(channel, handler) },
+    ipcMain: { on: (channel: string, handler: (...args: unknown[]) => void) => world.ipc.set(channel, handler), handle: (channel: string, handler: (...args: unknown[]) => void) => world.ipc.set(channel, handler) },
     nativeTheme: { shouldUseDarkColors: false },
     screen: { getAllDisplays: () => Array.from({ length: world.displays }, (_, index) => ({ ...display, id: index + 1, bounds: { ...display.bounds, x: index * display.bounds.width } })), getDisplayMatching: () => display, getDisplayNearestPoint: () => display, getPrimaryDisplay: () => display, getCursorScreenPoint: () => world.cursor, on: (name: string, run: (event: unknown, display: unknown, changed: string[]) => void) => void world.displaysChanged.set(name, run), screenToDipRect: same, dipToScreenRect: same },
     app: { on: (event: string, run: (...args: unknown[]) => void) => void world.appEvents.set(event, run), hide: () => void world.steps.push("app-hide") },
@@ -149,6 +149,9 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
     openHide: () => void (world.openedHide += 1),
+    openExternal: (url: string) => void world.external.push(url),
+    probePaths: async (reported: unknown) => (world.paths.push(["probe", reported]), [{ real: "/Users/me/guide.pdf", kind: "file" }]),
+    openPath: (reported: unknown) => void world.paths.push(["open", reported]),
     notify: (id: string) => void world.notified.push(id),
     windowsChanged: () => undefined,
     smallMoved: () => void (world.smallMoved += 1),
@@ -183,7 +186,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
   // The overlay tells the window under the pointer, as the page sends it.
   const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
-  return { move, activity, openHide, fold, attach, host, reads, order, frames, updates, drawn, click, drag, outline, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
+  return { move, activity, openHide, fold, attach, host, reads, order, frames, updates, drawn, click, drag, outline, pageDrew, endPicking, closePick, openSettings, card, ask, askEvent, logged };
 }
 
 const machine = process.platform;
@@ -202,6 +205,8 @@ beforeEach(() => {
   world.smallMoved = 0;
   world.notified = [];
   world.opened = [];
+  world.external = [];
+  world.paths = [];
   world.openedHide = 0;
   world.keptBehind = [];
   world.shortcuts.clear();
@@ -1343,6 +1348,24 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     openHide();
     expect(world.openedHide).toBe(1);
     expect([ask().visible, ask().minimized, ask().onTop, ask().level]).toEqual([true, false, true, "screen-saver"]);
+    host.cool();
+  });
+
+  // Operator 2026-12-18: the small window has no Views, so a link or a file its conversation names leaves for the system.
+  it("hands a link its page opens to the default browser and a path it names to the system, and hears no other page", async () => {
+    const { host, click, endPicking, ask, askEvent } = setup({ focus: true });
+    await host.press();
+    click(300, 300, "w-1");
+    endPicking();
+    const open = ask().page.windowOpen!;
+    expect([open({ url: "https://www.ydp.go.kr/kiosk" }), open({ url: "http://127.0.0.1:4100/?ask=1" })]).toEqual([{ action: "deny" }, { action: "deny" }]);
+    expect(world.external).toEqual(["https://www.ydp.go.kr/kiosk"]);
+    expect(await world.ipc.get(ASK_PROBE_PATHS_CHANNEL)!(askEvent(), ["/Users/me/guide.pdf"])).toEqual([{ real: "/Users/me/guide.pdf", kind: "file" }]);
+    world.ipc.get(ASK_OPEN_PATH_CHANNEL)!(askEvent(), "/Users/me/guide.pdf");
+    const other = { sender: {}, senderFrame: { parent: null, url: "http://127.0.0.1:4100/" } };
+    expect(await world.ipc.get(ASK_PROBE_PATHS_CHANNEL)!(other, ["/etc/hosts"])).toEqual([]);
+    world.ipc.get(ASK_OPEN_PATH_CHANNEL)!(other, "/etc/hosts");
+    expect(world.paths).toEqual([["probe", ["/Users/me/guide.pdf"]], ["open", "/Users/me/guide.pdf"]]);
     host.cool();
   });
 
