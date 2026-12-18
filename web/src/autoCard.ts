@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { onceText, onceTaken, pauseReasonText, scheduleText, whenText } from "./automationWords";
 import type { InterfaceLanguage } from "./i18n/locale";
 import { withParticle } from "./i18n/particle";
-import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
+import type { Automation, AutomationDraftCard, AutomationRunMark, DeskItem, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
 
 // A bot automation as its room draws it (round-3, mission-169 scenarios S1-S18): the card that stands in the conversation,
 // the 자동화 tab's row that is that card folded, the tab's four groups, and the question Hide places at the bottom of the
@@ -252,4 +252,76 @@ export function threadAuto(thread: number, automations: readonly AutoFacts[]): T
     else found = { kind: found.kind === "repeat" || kind === "repeat" ? "repeat" : "clock", next: found.next === null ? next : next === null ? found.next : Math.min(found.next, next) };
   }
   return found;
+}
+
+/**
+ * How an automation's one thread shows its runs (S5, S13, 정한 것 6, 14, 30): each run's message, the task as Hide sent it,
+ * stands as the day it ran (`head` `day`, only where the day changes, and the first run's time); a run that reported
+ * nothing folds with the quiet runs next to it into one line (`quiet`), its messages hidden; under a run that could not check,
+ * that is done, or that ended without reporting, one line says so (`foot`). A thread with no run marks shows as it is.
+ */
+export type RunHead = { kind: "day"; at: number; first: boolean } | { kind: "quiet"; runs: readonly { at: number; note: string | null }[] };
+export type RunFoot = { kind: "miss" | "done" | "unreported"; note: string | null };
+export type RunShow = { hidden: ReadonlySet<number>; heads: ReadonlyMap<number, RunHead>; foots: ReadonlyMap<number, RunFoot> };
+
+const NO_RUNS: RunShow = { hidden: new Set(), heads: new Map(), foots: new Map() };
+
+/** The run mark on an automation's message in its thread, none on any other item. */
+export function runMark(item: DeskItem): AutomationRunMark | null {
+  return item.kind === "user" && item.author?.kind === "automation" ? (item.author.run ?? null) : null;
+}
+
+export function runShow(items: readonly DeskItem[], sameDay: (a: number, b: number) => boolean): RunShow {
+  type Span = { head: Extract<DeskItem, { kind: "user" }>; run: AutomationRunMark; rest: DeskItem[] };
+  const spans: Span[] = [];
+  let open: Span | null = null;
+  for (const item of items) {
+    const run = runMark(item);
+    if (run && item.kind === "user") spans.push((open = { head: item, run, rest: [] }));
+    else if (item.kind === "user") open = null;
+    else if (open) open.rest.push(item);
+  }
+  if (spans.length === 0) return NO_RUNS;
+  const hidden = new Set<number>();
+  const heads = new Map<number, RunHead>();
+  const foots = new Map<number, RunFoot>();
+  let fold: { head: number; runs: { at: number; note: string | null }[] } | null = null;
+  let lastDay: number | null = null;
+  for (const span of spans) {
+    const at = span.head.at_ms;
+    if (span.run.outcome === "nothing") {
+      for (const item of span.rest) hidden.add(item.id);
+      if (fold && heads.get(fold.head)?.kind === "quiet" && isNext(items, spans, span, fold.head)) {
+        hidden.add(span.head.id);
+        fold.runs.push({ at, note: span.run.note ?? null });
+      } else {
+        fold = { head: span.head.id, runs: [{ at, note: span.run.note ?? null }] };
+        heads.set(span.head.id, { kind: "quiet", runs: fold.runs });
+      }
+      lastDay = at;
+      continue;
+    }
+    fold = null;
+    if (lastDay !== null && sameDay(lastDay, at)) hidden.add(span.head.id);
+    else heads.set(span.head.id, { kind: "day", at, first: span.run.number === 1 });
+    lastDay = at;
+    const end = span.rest.at(-1);
+    const answered = span.rest.some((item) => item.kind === "reply");
+    const foot: RunFoot | null = span.run.outcome === "unchecked" ? { kind: "miss", note: span.run.note ?? null }
+      : span.run.outcome === "done" ? { kind: "done", note: span.run.note ?? null }
+        : span.run.outcome === undefined && answered ? { kind: "unreported", note: null } : null;
+    if (foot && end) foots.set(end.id, foot);
+  }
+  return { hidden, heads, foots };
+}
+
+/** Whether `span` follows the quiet fold headed by `head` with nothing shown between: the spans in between are all quiet. */
+function isNext(items: readonly DeskItem[], spans: readonly { head: DeskItem; run: AutomationRunMark }[], span: { head: DeskItem }, head: number): boolean {
+  const from = spans.findIndex((one) => one.head.id === head);
+  const to = spans.indexOf(span as never);
+  if (spans.slice(from, to).some((one) => one.run.outcome !== "nothing")) return false;
+  // Nothing the operator wrote stands between them.
+  const start = items.findIndex((item) => item.id === head);
+  const end = items.findIndex((item) => item.id === span.head.id);
+  return !items.slice(start + 1, end).some((item) => item.kind === "user" && runMark(item) === null);
 }

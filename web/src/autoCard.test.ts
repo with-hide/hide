@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoMark, bottomAsks, endText, lastText, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoMark, bottomAsks, endText, lastText, runShow, threadAuto, type AutoFacts, type Words } from "./autoCard";
+import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
 
@@ -70,5 +71,41 @@ describe("the bottom of a bot's conversation", () => {
     ], "creator", t);
     expect(asks.map((ask) => [ask.kind, ask.automation.id])).toEqual([["stop", "stop"], ["ask", "ask"], ["call", "call"]]);
     expect(asks[0]!.question).toBe("세 번 이어서 못 봐서 멈췄어요. 마지막 이유: 게시판 주소가 열리지 않았어요");
+  });
+});
+
+describe("an automation's one thread", () => {
+  const DAY = 86_400_000;
+  const run = (id: number, at: number, number: number, outcome?: "found" | "nothing" | "unchecked" | "done", note?: string): DeskItem =>
+    ({ kind: "user", id, text: "질문 확인", at_ms: at, mentions: [], attachments: [], author: { kind: "automation", id: "a1", name: "인프런", day: "", run: { number, ...(outcome ? { outcome } : {}), ...(note ? { note } : {}) } } }) as DeskItem;
+  const reply = (id: number, at: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: "답", at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [] }) as DeskItem;
+  const sameDay = (a: number, b: number) => Math.floor(a / DAY) === Math.floor(b / DAY);
+
+  it("shows each run as its day, folds quiet runs next to each other into one line, and says a miss, an end and an unreported run (S5, S13)", () => {
+    const items = [
+      run(1, 0, 1, "found"), reply(2, 60_000),
+      run(3, DAY, 2, "nothing", "없음"), reply(4, DAY + 60_000),
+      run(5, 2 * DAY, 3, "nothing", "답 안 한 질문 없음"), reply(6, 2 * DAY + 60_000),
+      run(7, 3 * DAY, 4, "unchecked", "로그인 화면"), reply(8, 3 * DAY + 60_000),
+      run(9, 4 * DAY, 5), reply(10, 4 * DAY + 60_000),
+      run(11, 5 * DAY, 6, "done", "머지됨"), reply(12, 5 * DAY + 60_000),
+    ];
+    const show = runShow(items, sameDay);
+    expect([...show.hidden].sort((a, b) => a - b)).toEqual([4, 5, 6]);
+    expect(show.heads.get(1)).toEqual({ kind: "day", at: 0, first: true });
+    expect(show.heads.get(3)).toEqual({ kind: "quiet", runs: [{ at: DAY, note: "없음" }, { at: 2 * DAY, note: "답 안 한 질문 없음" }] });
+    expect([...show.foots]).toEqual([[8, { kind: "miss", note: "로그인 화면" }], [10, { kind: "unreported", note: null }], [12, { kind: "done", note: "머지됨" }]]);
+  });
+
+  it("leaves a thread with no run marks as it is", () => {
+    expect(runShow([reply(1, 0)], sameDay).hidden.size).toBe(0);
+  });
+
+  it("marks a thread ↻ for a repeating automation and ◷ with the soonest next time for follow-ups (S15, S17)", () => {
+    const at = (thread: number, extra: Partial<AutoFacts>) => facts({ thread: { number: thread, bot: "creator", state: "done" }, ...extra });
+    const once = (date: string) => ({ kind: "once", date, time: "19:00" }) as AutoFacts["schedule"];
+    expect(threadAuto(170, [at(170, {})])).toEqual({ kind: "repeat", next: NOW + 9 * 3_600_000 });
+    expect(threadAuto(131, [at(131, { schedule: once("2026-12-19"), next_run_at_unix_ms: NOW + 5 }), at(131, { schedule: once("2026-12-20"), next_run_at_unix_ms: NOW + 1 })])).toEqual({ kind: "clock", next: NOW + 1 });
+    expect(threadAuto(9, [at(170, {})])).toBeNull();
   });
 });

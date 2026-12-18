@@ -63,6 +63,8 @@ import { scrollAnchor, scrollToItem } from "../../conversationScroll";
 import { conversationBot } from "../../deskBoxes";
 import { rowBotFace } from "../../deskBots";
 import { sameDay, threadRow } from "../../deskThreads";
+import { runShow } from "../../autoCard";
+import { RunFootLine, RunHeadLine } from "./run-fold";
 import { withParticle } from "../../i18n/particle";
 import { AgentLogo } from "../../AgentLogo";
 import { DayCaption } from "./day-caption";
@@ -1147,7 +1149,7 @@ function HeldMessage({ hold, post, children }: { hold: MessageHold | undefined; 
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1193,6 +1195,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   /** An outside connection can read this bot's threads, so an approval card says only Hide answers it (PRD external-connections B13). */
   outsideReaches?: boolean;
 } & DeskChatActions) {
+  // An automation's thread shows its runs by day, its quiet runs folded (round-3, `runShow`): the items those hide are left out here.
+  const runs = useMemo(() => runShow(given, sameDay), [given]);
+  const items = useMemo(() => (runs.hidden.size === 0 ? given : given.filter((item) => !runs.hidden.has(item.id))), [given, runs]);
   const { t } = useInterfaceTranslation();
   const hover = useMessageHover();
   // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives a redraw.
@@ -1292,6 +1297,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null; author?: PostAuthor }) | null => {
     switch (item.kind) {
       case "user":
+        // A run's message in its automation's thread is drawn as the day it ran, a line between messages.
+        if (runs.heads.has(item.id)) return null;
         return { key: authorKey(item.author), at: item.at_ms, agent: null, author: item.author };
       // The operator's answer to a mission is a line between messages, in time order, as a model change is.
       case "model":
@@ -1358,6 +1365,14 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const linkList = railLinks(units);
   let linkAt = 0;
   const links = built.rows.map((row) => linkList.slice(linkAt, (linkAt += row.kind === "segment" ? row.segment.rows.length : 1)));
+  // Under a run that could not check, is done or ended without reporting, its line, in the run's last message.
+  if (runs.foots.size > 0) {
+    built.rows.forEach((row, index) => {
+      const id = row.kind === "item" ? row.item.id : row.kind === "segment" ? replyOf.get(row.segment.source.key)?.id : undefined;
+      const foot = id === undefined ? undefined : runs.foots.get(id);
+      if (foot) under[index] = <>{under[index]}<RunFootLine foot={foot} size={size === "phone" ? "phone" : "desktop"} /></>;
+    });
+  }
   // A post's writer is its author (the operator, an automation, an outside connection); every other row is the bot's.
   const posted = (by: { key: string }) => by.key !== "bot";
   const faceOf = (by: { key: string; agent: string | null; author?: PostAuthor }) => (posted(by) ? <AuthorFace author={by.author} bot={writer.face} agent={writer.agent} /> : <BotFace bot={writer.face} size={inWindow ? "bar" : "message"} agent={inWindow ? null : by.agent} />);
@@ -1394,6 +1409,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const own = (item: DeskItem, index: number, link: RailLink): ReactNode => {
     switch (item.kind) {
       case "user": {
+        const head = runs.heads.get(item.id);
+        if (head) return <RunHeadLine head={head} size={size === "phone" ? "phone" : "desktop"} />;
         const menu = posts ? { post: { item: item.id, who: toldBy(item.author), at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
         return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
       }

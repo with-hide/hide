@@ -151,7 +151,7 @@ export function NextAutomationPart({ automations, zone, presses, onAll, newForm 
   const title = t("desk.glance.nextAutomation");
   return (
     <GlanceGroup name={title} label={title} end={automations.length > 0 ? <GlanceMore label={t("desk.glance.automations", { count: automations.length })} onOpen={onAll} data-desk-glance-automations-all={automations.length} /> : null} data-desk-glance-part="automations">
-      {next ? <AutoCard automation={next} zone={zone} look="fold" presses={confirm.presses} /> : (
+      {next ? <div className="flex min-w-0 flex-col rounded-lg" data-desk-glance-automation={next.id}><AutoCard automation={next} zone={zone} look="fold" presses={confirm.presses} /></div> : (
         <div className="flex min-w-0 flex-col gap-xs" data-desk-glance-automations-empty="true">
           <GlanceEmpty>{t("desk.glance.automationEmpty")}</GlanceEmpty>
           <Button variant="text" size="inline" className="gap-sm self-start py-xs text-body font-normal text-subtle-foreground" ref={add} onClick={open} data-desk-glance-automation-new="true">

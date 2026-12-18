@@ -88,6 +88,12 @@ export const autoCardEnglish = {
   "autoCard.threadResting": "Resting · next {{when}}",
   "autoCard.whenOwn": "Other",
   "autoCard.prompt.when": "Run {{name}} ",
+  "autoCard.run.first": "first run {{time}}",
+  "autoCard.run.quiet": "Ended quietly",
+  "autoCard.run.quietCount": "Ended quietly {{count}} times",
+  "autoCard.run.miss": "Could not check",
+  "autoCard.run.done": "Done · this automation ended",
+  "autoCard.run.unreported": "Ended without reporting, so it was shown in the main conversation",
   "autoCard.threadNext": "Next {{when}}",
 };
 
@@ -177,6 +183,12 @@ const ko = {
   "autoCard.threadResting": "쉬는 중 · 다음 {{when}}",
   "autoCard.whenOwn": "직접",
   "autoCard.prompt.when": "{{name}} · 이때 해 줘: ",
+  "autoCard.run.first": "첫 회차 {{time}}",
+  "autoCard.run.quiet": "조용히 끝남",
+  "autoCard.run.quietCount": "조용히 끝남 {{count}}번",
+  "autoCard.run.miss": "못 봄",
+  "autoCard.run.done": "다 됨 · 자동화를 끝냈어요",
+  "autoCard.run.unreported": "결과를 알리지 않고 끝나서 메인에 보여 줌",
   "autoCard.threadNext": "다음 {{when}}",
 } satisfies Catalog<typeof autoCardEnglish>;
 
@@ -266,6 +278,12 @@ const zh = {
   "autoCard.threadResting": "休息中 · 下次 {{when}}",
   "autoCard.whenOwn": "自定",
   "autoCard.prompt.when": "{{name}} 在这时运行：",
+  "autoCard.run.first": "第一次 {{time}}",
+  "autoCard.run.quiet": "安静结束",
+  "autoCard.run.quietCount": "安静结束 {{count}} 次",
+  "autoCard.run.miss": "没能查看",
+  "autoCard.run.done": "已完成 · 自动化已结束",
+  "autoCard.run.unreported": "没有报告结果就结束了，所以在主对话中显示",
   "autoCard.threadNext": "下次 {{when}}",
 } satisfies Catalog<typeof autoCardEnglish>;
 
@@ -355,6 +373,12 @@ const ja = {
   "autoCard.threadResting": "休憩中 · 次は {{when}}",
   "autoCard.whenOwn": "自分で",
   "autoCard.prompt.when": "{{name}} をこの時に: ",
+  "autoCard.run.first": "初回 {{time}}",
+  "autoCard.run.quiet": "静かに終了",
+  "autoCard.run.quietCount": "静かに終了 {{count}} 回",
+  "autoCard.run.miss": "確認できず",
+  "autoCard.run.done": "完了 · 自動化を終えました",
+  "autoCard.run.unreported": "結果を知らせずに終わったのでメインに表示",
   "autoCard.threadNext": "次は {{when}}",
 } satisfies Catalog<typeof autoCardEnglish>;
 
