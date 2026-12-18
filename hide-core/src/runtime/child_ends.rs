@@ -216,10 +216,13 @@ pub(in crate::runtime) fn end_note(end: &ChildEnd) -> String {
         SessionEnd::Interrupted => "stopped: its turn was interrupted",
         SessionEnd::Error => "stopped on an error from its provider",
         SessionEnd::Limit => "stopped at its account's usage limit",
-        SessionEnd::Exited => "exited: its program ended and its pane went",
+        SessionEnd::Exited => "exited: its program ended",
     };
     let next = if *how == SessionEnd::Exited {
-        String::new()
+        format!(
+            " Its pane went, or stays as a shell, where `hide pane read {pane_id}` shows what \
+             it left."
+        )
     } else {
         format!(
             " Read its screen with `hide pane read {pane_id}`, then send it the next step with \

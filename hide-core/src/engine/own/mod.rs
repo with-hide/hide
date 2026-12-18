@@ -759,10 +759,10 @@ impl OwnEngine<'_> {
     /// ([`agents::Left`]): an agent that ended leaves the pane running no
     /// agent, which is published; one the shell stopped (Ctrl+Z) or runs in
     /// the background still runs. A node that cannot say is asked again,
-    /// up to [`agents::LEFT_TRIES`] times with a wait between, and so is one
-    /// whose shell drew a prompt meanwhile; then the shell's next prompt
-    /// looks again. One look per pane at a time, each bounded by the node's
-    /// ask wait.
+    /// up to [`agents::LEFT_TRIES`] times with the wait the pane's look says,
+    /// and so is one whose shell drew a prompt meanwhile; then the shell's
+    /// next prompt looks again. One look per pane at a time, each bounded by
+    /// the node's ask wait, and no wait or announcement holds the topology.
     #[allow(clippy::disallowed_methods)] // waits between looks the node could not answer, bounded by LEFT_TRIES
     fn ask_left(&self, pane: &str, pid: u32) {
         let shared = Arc::clone(&self.shared);
@@ -775,7 +775,6 @@ impl OwnEngine<'_> {
                     gates: Vec::new(),
                     saver: None,
                 };
-                let mut unanswered = 0;
                 loop {
                     let runs = match engine.shared.holders.process(
                         &watched,
@@ -784,27 +783,27 @@ impl OwnEngine<'_> {
                     ) {
                         Ok(process) => Some(process.is_some()),
                         Err(error) => {
-                            unanswered += 1;
                             crate::diagnostic!(serde_json::json!({
                                 "component": "own_engine",
                                 "kind": "agent.left_unread",
                                 "pane_id": watched,
                                 "pid": pid,
-                                "try": unanswered,
                                 "message": error.to_string(),
                             }));
                             None
                         }
                     };
-                    match engine.topology().left_answered(&watched, pid, runs) {
+                    // The topology's lock ends with this statement: nothing
+                    // below, a wait or the announcement that settles early
+                    // facts under that lock, holds it.
+                    let look = engine.topology().left_answered(&watched, pid, runs);
+                    match look {
                         agents::LeftLook::Gone => {
                             engine.changed();
                             break;
                         }
                         agents::LeftLook::Kept => break,
-                        agents::LeftLook::Again if runs.is_none() => {
-                            std::thread::sleep(agents::left_retry_wait(unanswered));
-                        }
+                        agents::LeftLook::Retry(wait) => std::thread::sleep(wait),
                         agents::LeftLook::Again => {}
                     }
                     if engine.running().is_err() {
@@ -8417,6 +8416,27 @@ mod tests {
             runs_no_agent(&engine, &pane)
         });
         assert_eq!(*holders.programs_read.lock().unwrap(), [77, 77]);
+    }
+
+    /// Review of #4135 (N1): the look lets go of the topology before it
+    /// announces the agent gone, whose announcement settles the facts kept
+    /// for panes the topology does not hold yet under that lock: with such
+    /// facts waiting, the pane still reads as running no agent and the
+    /// engine keeps answering, where the look held the lock into the
+    /// announcement and locked itself out.
+    #[test]
+    fn an_agent_found_gone_while_early_facts_wait_leaves_the_topology_free() {
+        let (holders, engine, pane) = shell_pane();
+        holders.say(&pane, &claude_at_prompt());
+        holders.say("w9:p9", &shell_alone(1));
+        assert_eq!(engine.shared.early.lock().unwrap().len(), 1);
+        holders.say(&pane, &shell_alone(1));
+        settles("the agent is found gone", || runs_no_agent(&engine, &pane));
+        assert_eq!(
+            engine.shared.early.lock().unwrap().len(),
+            1,
+            "the waiting facts stay for their pane"
+        );
     }
 
     /// Issue 653: the resumes of a restore are typed one pane after another,

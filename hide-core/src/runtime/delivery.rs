@@ -7287,9 +7287,9 @@ pub(crate) mod tests {
     /// its pane, cleanly, with a failure or after its resume, left its pane
     /// a shell and its registration running for days, so the Hide Bot thread
     /// that started it stood among 작업 중. The engine reads such a pane as
-    /// its shell alone, and the store ends the registration and the watches
-    /// on it as a closed pane's; a registration made before this build ends
-    /// on the first read with nothing else to do.
+    /// its shell alone, and once the core saw the agent leave it, the store
+    /// ends the registration and the watches on it as a closed pane's; one
+    /// an earlier run left there ends on the first read (the next test).
     #[test]
     fn an_agent_whose_program_ended_in_its_pane_ends_its_registration() {
         let root = tempfile::tempdir().unwrap();
@@ -7332,6 +7332,32 @@ pub(crate) mod tests {
             [("agent-1".to_owned(), false), ("agent-2".to_owned(), true)]
         );
         assert!(persisted.watches.is_empty());
+    }
+
+    /// The operator's three registrations of 2026-12-18 (review of #4135):
+    /// made by an earlier run, their agents never seen by this one, their
+    /// panes shells already. The machine's first read ends them, with
+    /// nothing else to do.
+    #[test]
+    fn a_registration_an_earlier_run_left_in_a_shell_ends_on_the_first_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, _) = fixture(root.path());
+        let mut guard = runtime.lock().unwrap();
+        registered_pair(&mut guard);
+        // A new run: no agent observed yet, and its first snapshot asked for.
+        guard.delivery_observations.clear();
+        guard.delivery_panes.clear();
+        guard.begin_delivery_pane_read(crate::node::TEST_NODE);
+        guard.observe_delivery_laid(
+            crate::node::TEST_NODE,
+            &lead_with_the_child_gone_from_its_pane(true),
+            Some("scope"),
+            None,
+        );
+        assert_eq!(
+            gone_reasons(&guard),
+            [("agent-2".to_owned(), "agent_exited")]
+        );
     }
 
     /// A pane whose shell holds the terminal while the agent may still run

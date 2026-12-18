@@ -3583,7 +3583,9 @@ pub(crate) struct PaneRead {
 /// be after its agent ran there: it was made before the snapshot was asked
 /// for, or the core saw its agent leave the pane (`seen_leave`). A read
 /// projected before a spawn's agent started and laid after the spawn
-/// registered it lists that pane as a fresh shell, and ends nothing.
+/// registered it lists that pane as a fresh shell, and ends nothing. So a
+/// registration made after the snapshot whose agent no read ever listed
+/// does not end in a shell, only when its pane goes.
 pub(crate) fn gone_registrations(
     ledger: &Ledger,
     device: &str,

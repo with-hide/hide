@@ -702,8 +702,11 @@ pub(super) enum LeftLook {
     /// It still runs, or the node could not say [`LEFT_TRIES`] times: the
     /// pane holds it until the shell's next prompt looks again.
     Kept,
-    /// Look again now: the node could not say, or the shell drew a new
-    /// prompt while the look was under way.
+    /// The node could not say: look again after this wait
+    /// ([`left_retry_wait`] of this prompt's unanswered looks).
+    Retry(std::time::Duration),
+    /// Look again now: the shell drew a new prompt while the look was under
+    /// way.
     Again,
 }
 
@@ -716,7 +719,7 @@ pub(super) const LEFT_TRIES: u32 = 4;
 
 /// How long the look after `unanswered` unanswered ones waits: 1, 4, then
 /// 16 seconds.
-pub(super) fn left_retry_wait(unanswered: u32) -> std::time::Duration {
+fn left_retry_wait(unanswered: u32) -> std::time::Duration {
     std::time::Duration::from_secs(4u64.saturating_pow(unanswered.saturating_sub(1)))
 }
 
@@ -742,7 +745,7 @@ impl PaneLive {
             None => {
                 left.unanswered += 1;
                 if left.unanswered < LEFT_TRIES {
-                    LeftLook::Again
+                    LeftLook::Retry(left_retry_wait(left.unanswered))
                 } else {
                     LeftLook::Kept
                 }
@@ -754,7 +757,7 @@ impl PaneLive {
             }
             Some(true) => LeftLook::Kept,
         };
-        left.asking = look == LeftLook::Again;
+        left.asking = matches!(look, LeftLook::Again | LeftLook::Retry(_));
         look
     }
 
