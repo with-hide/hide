@@ -251,7 +251,7 @@ describe("a bot's lasting conversation", () => {
     expect(mine.map((one) => one.querySelector("[data-desk-user-words]")?.textContent)).toEqual([(talk[0] as Extract<DeskItem, { kind: "user" }>).text, "썸네일도 바꾸고 싶어"]);
     for (const one of mine) {
       expect(one.querySelector("[data-message-face], [data-desk-message-head]")).toBeNull();
-      expect(one.querySelector("[data-desk-user-words]")?.dataset.deskUserWords).toBe("mine");
+      expect(one.querySelector<HTMLElement>("[data-desk-user-words]")?.dataset.deskUserWords).toBe("mine");
     }
     expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tools]")?.dataset.deskPostTools).toBe("bubble");
     expect(mine[1]!.querySelector<HTMLElement>("[data-desk-post-tool]")?.dataset.deskPostTool).toBe("start");
