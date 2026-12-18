@@ -20,6 +20,9 @@ const MODEL = {
   sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
 };
 
+/** What makes a HOME a fixture's to the daemon (`hide_kit::layout::FIXTURE_HOME_MARKER`). */
+const FIXTURE_HOME_MARKER = ".hide-e2e-device-home";
+
 /** "Please check the settings page." spoken once, then two seconds of quiet, which the fake device plays in a loop. */
 const RECORDING = path.join(__dirname, "voice-english.wav");
 
@@ -43,7 +46,14 @@ async function testModel(): Promise<string> {
 test("dictates into the bot room's box: words as they are heard, then in the box at ↵, never sent; the chord and esc leave it as it was", { tag: "@platform" }, async () => {
   test.setTimeout(240_000);
   const model = await testModel();
-  const stack = await startStack("voice-input", { agents: false, prepare: (_fixture, run) => { run.env.HIDE_TEST_VOICE_MODEL = model; } });
+  const stack = await startStack("voice-input", {
+    agents: false,
+    // The daemon reads the test model only under a fixture HOME: one in the temporary folder that carries the marker.
+    prepare: (_fixture, run) => {
+      fs.writeFileSync(path.join(run.env.HOME!, FIXTURE_HOME_MARKER), "");
+      run.env.HIDE_TEST_VOICE_MODEL = model;
+    },
+  });
   try {
     const { app, page } = await launchShell(stack.run.env, {
       switches: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${RECORDING}`],
