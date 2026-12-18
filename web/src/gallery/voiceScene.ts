@@ -12,7 +12,17 @@ export const VOICE_SCENES = [
   { state: "voice-model", label: "말로 쓰기: 처음 누름, 모델 받기 한 줄" },
   { state: "voice-downloading", label: "말로 쓰기: 모델 받는 중, 🎤 밑 진행 막대와 한 줄" },
   { state: "voice-failed", label: "말로 쓰기: 모델을 못 받음, 다시 받기" },
-  { state: "voice-denied", label: "말로 쓰기: 마이크가 꺼짐, 켜는 곳 한 줄" },
+  { state: "voice-loading", label: "말로 쓰기: 처음 한 번 모델을 올리는 동안 듣는 중, 준비 중 한 줄" },
+  { state: "voice-disk", label: "말로 쓰기: 모델을 저장하지 못함, 다시 받기" },
+  { state: "voice-denied", label: "말로 쓰기: 마이크가 꺼짐, 켜는 곳 한 줄 (브라우저)" },
+  { state: "voice-denied-mac", label: "말로 쓰기: 마이크가 꺼짐 (데스크톱 앱, macOS)" },
+  { state: "voice-denied-windows", label: "말로 쓰기: 마이크가 꺼짐 (데스크톱 앱, Windows)" },
+  { state: "voice-denied-linux", label: "말로 쓰기: 마이크를 열지 못함 (데스크톱 앱, Linux)" },
+  { state: "voice-missing", label: "말로 쓰기: 마이크를 찾지 못함" },
+  { state: "voice-stalled", label: "말로 쓰기: 마이크에서 소리가 안 들어옴" },
+  { state: "voice-unfinished", label: "말로 쓰기: 마지막 말을 글자로 바꾸지 못함" },
+  { state: "voice-cpu", label: "말로 쓰기: 이 프로세서에서는 못 함" },
+  { state: "voice-capped", label: "말로 쓰기: 2분이 지나 거기까지 채움" },
   { state: "voice-busy", label: "말로 쓰기: 다른 창에서 듣는 중" },
   { state: "voice-ask", label: "Hide & Peek 작은 창: 🎤, 듣는 중, 채움 (mission-167)" },
 ] as const;
@@ -40,13 +50,43 @@ export function voiceSceneState(state: VoiceSceneState, box: string, now: number
       return { model: { ...MODEL, state: "downloading", percent: 42 }, line: { box, kind: "model" } };
     case "voice-failed":
       return { model: { ...MODEL, state: "failed", reason: "network" }, line: { box, kind: "model" } };
+    case "voice-loading":
+      return { model: { ...MODEL, state: "loading" }, session: session("listening", []), levels: TALKING };
+    case "voice-disk":
+      return { model: { ...MODEL, state: "failed", reason: "disk" }, line: { box, kind: "model" } };
     case "voice-denied":
+    case "voice-denied-mac":
+    case "voice-denied-windows":
+    case "voice-denied-linux":
       return { model: MODEL, line: { box, kind: "mic_denied" } };
+    case "voice-missing":
+      return { model: MODEL, line: { box, kind: "mic_missing" } };
+    case "voice-stalled":
+      return { model: MODEL, line: { box, kind: "stalled" } };
+    case "voice-unfinished":
+      return { model: MODEL, line: { box, kind: "unfinished" } };
+    case "voice-cpu":
+      return { model: null, line: { box, kind: "cpu_unsupported" } };
+    case "voice-capped":
+      return { model: MODEL, line: { box, kind: "capped" }, filled: { box, text: "두 분 넘게 말한 내용이 여기까지 채워졌어요", id: 2 } };
     case "voice-busy":
       return { model: MODEL, line: { box, kind: "busy" } };
     default:
       return { model: MODEL };
   }
+}
+
+/**
+ * The desktop app a refusal scene stands in: the gallery is a browser page, so it takes the small window's mark
+ * (`hideAsk`, which makes it a desktop page to the refusal's words) and the system's platform name. Gallery pages only.
+ */
+export function standInDesktop(state: VoiceSceneState): void {
+  const platform = { "voice-denied-mac": "macOS", "voice-denied-windows": "Windows", "voice-denied-linux": "Linux" }[state as string];
+  if (!platform) return;
+  Object.assign(window, { hideAsk: {} });
+  // The browser's own report comes before `navigator.platform` (`hostPlatform`).
+  Object.defineProperty(navigator, "userAgentData", { value: { platform }, configurable: true });
+  Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
 }
 
 /** Seeds the window's dictation store for a scene, before the box it shows reads it. */

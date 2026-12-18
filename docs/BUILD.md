@@ -18,7 +18,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [Phone WebAssembly, hosted phone release and relay servers](build/phone-and-relays.md) | `hide-relay-protocol/`, `scripts/build-relay-wasm.sh`, `scripts/phone-release.mjs`, `scripts/relay-deploy.py`, `scripts/build-iroh-relay.sh`, `deploy/relay/`, `.github/workflows/relay-artifact.yml`, `.github/workflows/relay-deploy-check.yml` |
 | [iOS app build, store page and release](build/ios-app.md) | `mobile/scripts/build-ios.sh`, `mobile/scripts/mini-release.sh`, `mobile/scripts/check-release-app.sh`, `mobile/scripts/bundle-manifest.mjs`, `mobile/scripts/release-version.mjs`, `mobile/store/` |
 | [Android app build, store page and release](build/android-app.md) | `mobile/android/`, `mobile/scripts/build-android.sh`, `mobile/scripts/mini-android.sh`, `mobile/scripts/check-versions.mjs`, `mobile/store/android/` |
-| [The speech engine's native build](build/voice.md) | `hide-voice/Cargo.toml`, `hide-voice/build.rs`, `.github/workflows/voice-engine.yml` |
+| [The speech engine's native build](build/voice.md) | `hide-voice/Cargo.toml`, `hide-voice/build.rs`, `vendor/whisper-rs-sys/`, `.github/workflows/voice-engine.yml` |
 
 ## One rule: build output lives in the worktree
 

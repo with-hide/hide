@@ -94,7 +94,7 @@ it("listens on ⇧⌘S, shows each phrase, and on ↵ puts the words at the care
   await box.key(box.field, { code: "KeyS", key: "S", metaKey: true, shiftKey: true });
   expect(sent).toEqual(["voice_start"]);
   expect(box.field.closest(".hidden")).not.toBeNull();
-  mic.frame!(Int16Array.of(1), 0.3);
+  await act(async () => mic.frame!(Int16Array.of(1), 0.3));
   await act(async () => receiveVoiceFrame({ type: "voice_phrase", payload: { session, index: 0, text: "윈도우에서 확인 안 된" } }));
   expect(box.container.querySelector("[data-voice-words]")!.textContent).toBe("윈도우에서 확인 안 된");
   expect(box.container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
@@ -125,7 +125,7 @@ it("says how to get the model under the box on a press before it is there, and s
   const box = await mountBox("", 0);
   await act(async () => box.container.querySelector<HTMLElement>("[data-voice-button]")!.click());
   const line = box.container.querySelector<HTMLElement>("[data-voice-line='model']")!;
-  expect(line.textContent).toBe("To dictate, download the speech model (about 547 MB) to this computer.Download");
+  expect(line.textContent).toBe("To dictate, download the speech model (about 550 MB) to this computer.Download");
   await act(async () => line.querySelector<HTMLElement>("[data-voice-download-press]")!.click());
   expect(sent).toEqual(["voice_model_download"]);
   await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "downloading", percent: 42, reason: null, size_bytes: 574_041_195 } }));
@@ -149,4 +149,25 @@ it("says the dictation is getting ready under the box while the model loads for 
   expect(box.container.querySelector("[data-voice-line='loading']")!.textContent).toBe("Getting dictation ready · only the first time");
   await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 } }));
   expect(box.container.querySelector("[data-voice-line]")).toBeNull();
+});
+
+it("keeps the box's own warning over the model's download line, and the download line over a quiet hint", async () => {
+  receiveVoiceFrame({ type: "voice_model", payload: { state: "downloading", percent: 10, reason: null, size_bytes: 574_041_195 } });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const draw = (notice: string | null) => root.render(
+    <TooltipProvider><DeskComposer value="" label="box" placeholder="" voice="room" notice={notice} hint="Pick an agent" onChange={() => undefined} onSend={() => undefined} /></TooltipProvider>,
+  );
+  await act(async () => draw(null));
+  await act(async () => container.querySelector<HTMLElement>("[data-voice-button]")!.click());
+  expect(container.querySelector("[data-voice-line='model']")).not.toBeNull();
+  expect(container.querySelector("[data-desk-composer-hint]")).toBeNull();
+  await act(async () => draw("Couldn't send: the bot is not running"));
+  expect(container.querySelector("[data-desk-composer-notice]")!.textContent).toBe("Couldn't send: the bot is not running");
+  expect(container.querySelector("[data-voice-line]")).toBeNull();
 });

@@ -4,6 +4,7 @@ The external commands record the argv and environment received by CI, and
 fail on demand. Real build freshness remains test_verification_builds.py's job.
 """
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -467,6 +468,41 @@ if name == 'playwright' and '--list' in args:
                 received = self.records()[0]["env"]
                 self.assertEqual([key for key in received if key in pane], [])
                 self.assertEqual({key: received[key] for key in inputs}, inputs)
+
+    def test_every_cargo_mode_hands_whisper_cpp_its_processor_baseline(self):
+        # hide-voice's build.rs refuses a packaged build without these
+        # (docs/build/voice.md); a caller's own value never wins.
+        baseline = {"GGML_NATIVE": "OFF", "GGML_SSE42": "ON", "GGML_AVX": "ON", "GGML_AVX2": "ON",
+                    "GGML_BMI2": "ON", "GGML_FMA": "ON", "GGML_F16C": "ON"}
+        for mode in (("test",), ("release",), ("cli",), ("build", "--release", "-p", "hided"),
+                     ("test-scoped", "-p", "hide-voice"), ("nextest", "-p", "hide-voice"),
+                     ("nextest-list", "-p", "hide-voice"), ("check", "--workspace"), ("clippy", "--workspace")):
+            with self.subTest(mode=mode[0]):
+                self.record.unlink(missing_ok=True)
+                self.assertEqual(self.run_entry("verify-cargo.sh", *mode, GGML_NATIVE="ON", GGML_AVX2="OFF").returncode, 0)
+                received = self.records()[-1]["env"]
+                self.assertEqual({key: received.get(key) for key in baseline}, baseline)
+
+    def test_nothing_builds_rust_past_verify_cargo(self):
+        # Every place that runs cargo to build or test goes through the one
+        # entrypoint, which carries whisper.cpp's baseline; a new caller that
+        # runs cargo itself would ship a daemon built for one processor.
+        # A shell line that runs cargo (at a command's start), and a program
+        # that names it as the command of a process it starts.
+        shell = re.compile(r"(^|&&|\|\||;|\||run:)\s*(env\s+(\S+=\S+\s+)*)?cargo\s+(build|test|check|clippy|nextest|run|rustc)\b")
+        program = re.compile(r"""["']cargo["']\s*[,\]]""")
+        places = [*ROOT.glob(".github/workflows/*.yml"), *ROOT.glob(".github/actions/*/action.yml"),
+                  *ROOT.glob("scripts/*.sh"), *ROOT.glob("mobile/scripts/*.sh"),
+                  *ROOT.glob("scripts/*.py"), *ROOT.glob("desktop/scripts/*.mjs"), *ROOT.glob("web/scripts/*.mjs")]
+        found = []
+        for place in places:
+            if place.name == "verify-cargo.sh":
+                continue
+            pattern = shell if place.suffix in (".sh", ".yml") else program
+            for number, line in enumerate(place.read_text().splitlines(), 1):
+                if not line.lstrip().startswith("#") and pattern.search(line):
+                    found.append(f"{place.relative_to(ROOT)}:{number}: {line.strip()}")
+        self.assertEqual(found, [])
 
     def test_a_test_run_reads_none_of_the_account_s_git_settings(self):
         for mode in (("test",), ("test-scoped", "-p", "hide-kit"), ("nextest", "-p", "hide-kit")):

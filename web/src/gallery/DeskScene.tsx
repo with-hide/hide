@@ -24,7 +24,7 @@ import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/de
 import { botGlance, GlanceBack, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
 import { AskBox, AskCard, AskHead } from "../ask/AskApp";
-import { TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
+import { standInDesktop, TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
 import { useVoiceStore } from "../voice/dictation";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
@@ -526,6 +526,8 @@ function sceneShots() {
 /** The small ask window in its eight states, in the order and words of Doop 리디자인 ② (mission-156 round 2). */
 /** The room's box in one dictation state (`voiceScene.ts`), with words written before it where the state fills. */
 function VoiceComposer({ state, now }: { state: VoiceSceneState; now: number }) {
+  // Before the box draws, so a refusal's words are the desktop app's of that system.
+  useState(() => standInDesktop(state));
   useVoiceScene(state, "room", now);
   return <ChatComposer selection={CLAUDE} voice="room" focused={state !== "voice-idle"} value={state === "voice-filled" ? "어제 머지된 PR 중에" : ""} />;
 }
@@ -537,7 +539,8 @@ function AskVoiceBoard({ now }: { now: number }) {
       model: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 },
       session: { id: "scene", box: "ask-listening", phase: "listening", phrases: ["이 에러 메시지"], startedAt: now - 3_000 },
       levels: TALKING,
-      filled: null,
+      // The third box takes these words at its caret, lit once, as a finished dictation leaves them.
+      filled: { box: "ask-filled", text: "이 에러 메시지 무슨 뜻이야", id: 1 },
     });
   }, [now]);
   const bar = <DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />;
@@ -546,7 +549,7 @@ function AskVoiceBoard({ now }: { now: number }) {
   const boxes: { name: string; voice: string; draft: string }[] = [
     { name: "1 열렸을 때", voice: "ask-idle", draft: "" },
     { name: "2 듣는 중", voice: "ask-listening", draft: "" },
-    { name: "3 채워짐", voice: "ask-filled", draft: "이 에러 메시지 무슨 뜻이야" },
+    { name: "3 채워짐", voice: "ask-filled", draft: "" },
   ];
   return (
     <div className="grid grid-cols-3 items-start bg-card">
@@ -555,12 +558,18 @@ function AskVoiceBoard({ now }: { now: number }) {
           <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
           <AskCard platform="darwin">
             <AskHead platform="darwin" canOpen={draft !== ""} onMove={noop} onOpen={noop} onFold={noop} onClose={noop} />
-            <AskBox update={update} draft={draft} voice={voice} onChange={noop} onSend={noop} onRemove={noop} bar={bar} />
+            <SceneAskBox update={update} draft={draft} voice={voice} bar={bar} />
           </AskCard>
         </div>
       ))}
     </div>
   );
+}
+
+/** The small window's box keeping its own words, so a dictation's words land in it. */
+function SceneAskBox({ draft, ...box }: { update: AskPicked; draft: string; voice: string; bar: ReactNode }) {
+  const [words, setWords] = useState(draft);
+  return <AskBox {...box} draft={words} onChange={setWords} onSend={noop} onRemove={noop} />;
 }
 
 function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
@@ -831,7 +840,17 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "voice-model":
     case "voice-downloading":
     case "voice-failed":
+    case "voice-loading":
+    case "voice-disk":
     case "voice-denied":
+    case "voice-denied-mac":
+    case "voice-denied-windows":
+    case "voice-denied-linux":
+    case "voice-missing":
+    case "voice-stalled":
+    case "voice-unfinished":
+    case "voice-cpu":
+    case "voice-capped":
     case "voice-busy":
       body = <Room chat={chat(turnLineItems(now), <VoiceComposer state={state} now={now} />)} />;
       break;

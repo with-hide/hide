@@ -43,10 +43,21 @@ function rowsOf(reg, host, group, registryOf) {
 
 const groupsOf = (registry) => [...new Set(registry.map((command) => command.group))];
 
+/** Where a passthrough command is answered, by its kind (`Passthrough` in `web/src/shortcuts.ts`); a terminal keeps the keys everywhere else. */
+const PASSTHROUGH_WHERE = {
+  explorer: "Only while the Explorer holds the keyboard",
+  explorer_terminal_clears_line: "Only while the Explorer holds the keyboard",
+  message_box: "Only while a message box holds the keyboard",
+};
+
 function note(reg, command, editable) {
   const parts = [];
-  // A passthrough command is answered by the Explorer's tree while it holds the keyboard; a terminal keeps the keys otherwise.
-  if (command.passthrough || reg.systemRegistry("pc").find((row) => row.id === command.id)?.passthrough) parts.push("Only while the Explorer holds the keyboard");
+  const passthrough = command.passthrough ?? reg.systemRegistry("pc").find((row) => row.id === command.id)?.passthrough;
+  if (passthrough) {
+    const where = PASSTHROUGH_WHERE[passthrough];
+    if (!where) throw new Error(`no words for the passthrough ${passthrough} of ${command.id}`);
+    parts.push(where);
+  }
   parts.push(editable.has(command.id) ? "Change in Settings" : "Fixed");
   return parts.join(". ");
 }
