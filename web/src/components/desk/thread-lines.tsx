@@ -80,9 +80,14 @@ const WINDOW_LINES: ThreadLineSource = {
 
 export const ThreadLineReads = createContext<ThreadLineSource>(WINDOW_LINES);
 
+/** Where the first line's branch leaves the words: clear at the top, whole a little below. */
+const OUT_OF_WORDS = "[mask-image:linear-gradient(to_bottom,transparent,currentColor_calc(var(--spacing-xs)+var(--spacing-xxs)))]";
+
 /**
- * A line's frame: the branch down from the message's words, turning to the line at its title's middle and running on to
- * the next one (`last` ends it); the first grows out of the words, faint where it leaves them (operator 2026-12-18). Then
+ * A line's frame: the branch down from the message's words, turning at its title's middle with the agent tree's corner
+ * and running on to the state's mark, above the line's fill, then on to the next one (`last` ends it); the first grows
+ * out of the words, its upright pieces faint where they leave them, so its turn is never cut at the rail (operator
+ * 2026-12-18, a turn stopping short of the mark read as broken). Then
  * the line itself, pressed whole behind what it holds; the one open at the right stands on a hovered line's fill inside
  * an edge, with no colour, since lime there read as a second focus in the conversation (operator 2026-12-18).
  */
@@ -91,9 +96,9 @@ function LineFrame({ first, last, selected, label, onOpen, arrived = false, chil
   const phone = useContext(ThreadLineReads).size === "phone";
   return (
     <div className={cn("group/line flex min-w-0", arrived && "motion-safe:animate-line-arrive")} {...data}>
-      <span aria-hidden="true" className={cn("relative w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-xs [mask-image:linear-gradient(to_bottom,transparent,currentColor_calc(var(--spacing-xs)+var(--spacing-xxs)))]")}>
-        {last ? null : <span className="absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail" />}
-        <span className={cn("absolute top-0 left-0 w-md", first ? "h-[calc(var(--spacing-xs)*2+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]", RAIL_ELBOW, "rounded-bl-lg")} />
+      <span aria-hidden="true" className={cn("pointer-events-none relative z-1 w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-xs")}>
+        {last ? null : <span className={cn("absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail", first && OUT_OF_WORDS)} />}
+        <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", first ? "h-[calc(var(--spacing-xs)*2+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]", RAIL_ELBOW, first && OUT_OF_WORDS)} />
       </span>
       <div className={cn("relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? "bg-accent ring-1 ring-border ring-inset" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
         {lit ? <span className="motion-reduce:hidden"><FoundWash press={1} onEnd={() => setLit(false)} /></span> : null}
