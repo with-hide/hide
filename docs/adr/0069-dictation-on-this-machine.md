@@ -28,6 +28,7 @@ It is kept in `~/.hide/cache/voice-models` (`hide_kit::layout::voice_models`) an
 The download writes `<name>.part`, reports each whole percent, and on a network failure keeps what arrived so the next request asks for the rest (HTTP Range); a server that ignores the range starts the file over.
 The part file becomes the model only once its size and SHA-256 match, by a rename, so a file at the model's name is always a checked one; bytes that do not match are removed.
 The first use in each daemon reads the whole file again and checks its SHA-256, so a file changed on disk since is removed and reads as missing, never loaded.
+A window may stop a download under way (`voice_model_download_cancel`): what arrived is kept for the next download to resume from, and the model reads `missing` once the download saw the stop, checked between its reads and while it waits for another daemon; a download asked for again before then goes on.
 One download runs at a time: within the daemon by the model's state, and across this account's daemons by `download.lock`, after which a daemon that waited finds the model in place.
 A daemon waits at most an hour for another daemon's download of the model before it reports the network.
 The HTTPS client is the one the device kit cache downloads with (`hide_kit::https::agent`): a wait for bytes longer than 30 seconds fails the download, however long a download that keeps arriving takes.
@@ -53,6 +54,7 @@ The clock bounds a session too, so a window that stops sending never holds the m
 Transcription runs on one engine thread, never on a socket's task and never under the core's `Mutex<Runtime>`; the core never hears of dictation.
 The engine thread starts with the machine's first session and owns the loaded model; it frees the machine's session before it sends a session's last frame, so a window may start again on that news.
 The model stays loaded while dictation is in use and is dropped, with the thread, five minutes after the last session ended (`IDLE_UNLOAD`).
+A session that starts on an unloaded model waits for the load (the SHA-256 read, and on a Mac the GPU's first shader build, 5 to 13 seconds on the Mac mini the first time); the model reads `loading` meanwhile and `ready` after, so a window says so rather than guess from the delay, and the session takes its audio all the while.
 Audio lives only in memory: a phrase's samples are dropped once it is transcribed, and nothing of it is written to disk or to the log, which names a session by its id and how it ended.
 The engine waits for room when a connection has 32 results unsent, so a slow socket slows the engine rather than piling results up.
 
