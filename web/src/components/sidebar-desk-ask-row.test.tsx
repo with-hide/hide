@@ -240,3 +240,20 @@ it("lists a hotkey conversation's answer as a line to read and opens that conver
   await act(async () => document.querySelector<HTMLElement>("[data-desk-read='12'] button, [data-desk-read='12'] [role='button']")!.click());
   expect(opened.mock.calls[0]?.[0]).toBe(12);
 });
+
+// Operator 2026-12-18: talked to in its room, the bot is at work, its conversation one row of 작업 중 under the bot's
+// name alone, since the conversation has no number for people; a press opens the room.
+it("names a bot's room conversation at work by the bot alone and opens the room from it", async () => {
+  const room: DeskThreadRow = { ...threadRowOf(false), number: 4503599627370496, source: "conversation", title: "호봇", state: "thinking", mark: "going" };
+  const actions = createActions(() => true);
+  const opened = vi.spyOn(actions, "openDeskThread").mockImplementation(() => undefined);
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith([]) });
+    root.render(<TooltipProvider><ul><SidebarDeskThreadRow line={{ thread: room.number, row: room, since_unix_ms: Date.now(), device_id: "local" }} work inset="0" actions={actions} /></ul></TooltipProvider>);
+  });
+  const title = document.querySelector(`[data-desk-work='${room.number}'] [data-session-row-head]`)?.textContent ?? "";
+  expect(title).toContain("호봇");
+  expect(title).not.toContain(`#${room.number}`);
+  await act(async () => document.querySelector<HTMLElement>(`[data-desk-work-open='${room.number}']`)!.click());
+  expect(opened).toHaveBeenCalledWith(room.number);
+});

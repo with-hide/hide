@@ -1072,6 +1072,58 @@ mod tests {
         assert_eq!(line.model.as_deref(), Some("new"));
     }
 
+    /// Operator 2026-12-18: the room's conversation is its bot's own work.
+    /// Talked to there, the bot is at work as a thread at work is: the one
+    /// item of the notice list that breathes its tile stands the
+    /// conversation in 작업 중; its answer, come while no window showed the
+    /// room, is a line to read in 읽을 것, as a thread's finished reply is.
+    #[test]
+    fn the_room_at_work_breathes_its_bot_and_its_unread_answer_is_a_line_to_read() {
+        use crate::agent_state::notice_table::NoticeKind;
+        use crate::agent_state::notices::{Memo, NoticePlace};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"source":"conversation","text":"hello"}}),
+        )
+        .unwrap();
+        let first = sent(&rx);
+        let room = first.thread;
+        opened(&mut runtime, first.adapter);
+        let notices = |runtime: &mut super::Runtime| -> Vec<NoticeKind> {
+            runtime.compose_desk_sections();
+            runtime.snapshot_delta_payload(0);
+            Memo::default()
+                .compose(&runtime.snapshot)
+                .items
+                .iter()
+                .filter(|item| matches!(item.place, NoticePlace::Bot { thread, .. } if thread == room))
+                .map(|item| item.kind)
+                .collect()
+        };
+        let lists = |runtime: &super::Runtime| {
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            (section.active.clone(), section.reads.clone())
+        };
+        assert_eq!(notices(&mut runtime), vec![NoticeKind::BotThreadWorking]);
+        assert_eq!(lists(&runtime), (vec![room], vec![]));
+
+        assert!(runtime.test_seat_report(SeatReport::Text {
+            tag: first.tag,
+            text: "hi".into(),
+        }));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(
+            notices(&mut runtime),
+            vec![NoticeKind::BotThreadUnreadReply]
+        );
+        assert_eq!(lists(&runtime), (vec![], vec![room]));
+    }
+
     #[test]
     fn editing_words_during_an_answer_refreshes_the_same_session_once() {
         use super::super::seat::{SeatReport, TurnOutcome};

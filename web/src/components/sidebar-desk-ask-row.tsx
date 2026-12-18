@@ -30,7 +30,7 @@ import { FoldLane } from "./sidebar-agent-row";
 import { EntryContextMenu } from "./entry-menu";
 import { RowTimeSlot } from "./row-time-slot";
 import { threadRowMenu, useThreadRowMenu, type ThreadRowAction } from "./desk/thread-row-menu";
-import { previewText, threadRow, threadToLook, threadWorkWords } from "../deskThreads";
+import { previewText, threadRow, threadRowName, threadToLook, threadWorkWords } from "../deskThreads";
 import type { DeskBot, DeskOutput, DeskThreadMade, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
 import { ThreadMissionChips } from "./mission-chip";
@@ -186,7 +186,7 @@ export function SidebarDeskThreadRow({ line, work = false, inset, actions, class
   const doing = work ? threadWorkWords(row, t) : null;
   const look = useThreadLook(row.made);
   const menu = useThreadRowMenu(actions);
-  const title = `#${line.thread} ${row.title}`;
+  const title = threadRowName(row);
   const place = bot ? bot.name : t("desk.name");
   const name = [title, place, reply ?? doing].filter(Boolean).join(", ");
   const label = t("deskBots.row.menu");

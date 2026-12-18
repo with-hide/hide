@@ -29,13 +29,24 @@ type DeleteFailure = "thread" | "sessions";
 export type ThreadRowAction = "open" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
 type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
-  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending">>;
+  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending" | "source">>;
+
+/**
+ * What a bot's lasting conversation leaves out where it stands in a list as its bot's own work (operator 2026-12-18):
+ * it has no first post to quote or copy, and it is never deleted (the core refuses it).
+ */
+const THREAD_ONLY: ReadonlySet<ThreadRowAction> = new Set(["quote", "copy", "delete"]);
 
 /**
  * The thread's menu, each pick dimmed with its reason where it cannot apply. `읽음으로 표시` is a 내 차례 line's
  * 무시하기: a question Hide AI read leaves 내 차례 for 쉬는 중, and `안 읽음으로 표시` brings it back.
  */
 export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
+  const entries = threadMenuEntries(row, t);
+  return row.source === "conversation" ? entries.filter((entry) => !THREAD_ONLY.has(entry.id)) : entries;
+}
+
+function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
   return [
     { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
     { id: "read", label: t("deskBots.row.read"), unavailable: row.unread ? null : t("deskBots.row.readAlready") },

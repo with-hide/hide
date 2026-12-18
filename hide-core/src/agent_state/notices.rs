@@ -20,7 +20,7 @@ use serde::Serialize;
 use super::notice_table::{self, NoticeKind};
 use super::{AgentGroup, RowMark};
 use crate::automations::{AutomationSnapshot, AutomationsSnapshot, RecordSnapshot, Schedule};
-use crate::model::{DeskThreadState, DeskThreadsSection, Snapshot};
+use crate::model::{DeskThreadRow, DeskThreadState, DeskThreadsSection, Snapshot};
 
 /// The list and each device's tile, published as `navigator.notices`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -379,13 +379,20 @@ impl Memo {
     }
 }
 
-/// The bot whose room thread `number` is in, as its row or its line names it.
-fn thread_bot(section: &DeskThreadsSection, number: u64) -> Option<String> {
+/// Every row of the section a notice can stand for: the threads, and each
+/// bot's lasting conversation, the bot's own work (operator 2026-12-18).
+fn thread_rows(section: &DeskThreadsSection) -> impl Iterator<Item = &DeskThreadRow> {
     section
         .rows
         .iter()
         .chain(&section.live_rows)
         .chain(&section.sources)
+        .chain(section.bots.iter().filter_map(|bot| bot.conversation.as_ref()))
+}
+
+/// The bot whose room thread `number` is in, as its row or its line names it.
+fn thread_bot(section: &DeskThreadsSection, number: u64) -> Option<String> {
+    thread_rows(section)
         .find(|row| row.number == number)
         .map(|row| row.bot.clone())
         .or_else(|| {
@@ -457,12 +464,9 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
     // over a session's work stands to read instead, as a session's turn
     // over its children does (`thread_mark`, with-hide/hide#3821). One item
     // is the bot tile's working dot and the thread's one row in 작업 중, so
-    // the two come and go together.
-    let working = section
-        .rows
-        .iter()
-        .chain(&section.live_rows)
-        .chain(&section.sources)
+    // the two come and go together; the bot's lasting conversation is one
+    // such row, the bot's own.
+    let working = thread_rows(section)
         .filter(|row| {
             matches!(
                 row.state,
