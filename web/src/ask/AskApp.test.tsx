@@ -891,7 +891,7 @@ it("tells the host whether the hotkey conversation works and what it does, asks 
   // Hide still speaks of the one that answered.
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
   expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: null, about: 4, talking: true });
-  // A new conversation is chosen in none yet: the size chosen by the window's edges stands at its height only with one (review of #4154).
+  // A new conversation is chosen in none yet: the size chosen by the window's edges stands at its height only with one.
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-new]")!.click());
   expect(bridge.activity).toHaveBeenLastCalledWith(expect.objectContaining({ thread: null, talking: false }));
 });
