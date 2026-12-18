@@ -71,7 +71,7 @@ const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ sessio
 
 let push: (update: AskUpdate) => void = () => undefined;
 let continued: (thread: number) => void = () => undefined;
-let bridge: HideAskBridge & { resize: ReturnType<typeof vi.fn>; move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; pick: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { resize: ReturnType<typeof vi.fn>; move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; pick: ReturnType<typeof vi.fn>; openPath: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -108,6 +108,8 @@ beforeEach(() => {
     move: vi.fn(),
     resize: vi.fn(),
     activity: vi.fn(),
+    probePaths: async () => [],
+    openPath: vi.fn(),
   };
   useShellStore.setState({ connection: "live" });
 });
@@ -615,6 +617,29 @@ it("draws the sent message as a bubble under its pick, its answer under the bot'
   expect(talk.querySelector("[data-conversation-run]")).not.toBeNull();
 });
 
+// Operator 2026-12-18: the small window has no Views and Hide's window coming forward would cover what was asked over,
+// so a link the conversation names goes to the default browser and a file to its default app, at once.
+it("opens a link the conversation names in the default browser and a file it names in its default app", async () => {
+  const page = "https://www.ydp.go.kr/kiosk";
+  const file = "/Users/me/Downloads/guide.pdf";
+  const opened = vi.fn();
+  vi.stubGlobal("open", opened);
+  bridge.probePaths = async (paths) => paths.map((path) => (path === file ? { real: path, kind: "file" as const } : null));
+  // The page finds a path through the host the preload gave it, as it does in Hide's window.
+  vi.stubGlobal("hideAsk", bridge);
+  conversationOf([
+    { kind: "reply", id: 3, agent: "claude", text: `안내문은 ${file} 에 있어요.`, at_ms: 3, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "user", id: 4, text: `이것도 봐 ${page}`, at_ms: 4, mentions: [], attachments: [] },
+  ]);
+  const talk = await goOn();
+  await act(async () => talk.querySelector<HTMLElement>(`a[href="${page}"]`)!.click());
+  expect(opened).toHaveBeenCalledWith(page, "_blank", "noopener,noreferrer");
+  await vi.waitFor(() => expect(talk.querySelector("[data-desk-file-chip='outside']")).not.toBeNull());
+  await act(async () => talk.querySelector<HTMLElement>("[data-desk-file-chip='outside']")!.click());
+  expect(bridge.openPath).toHaveBeenCalledWith(file);
+  expect(bridge.openHide).not.toHaveBeenCalled();
+});
+
 /** The conversation's row as the core says it. */
 const rowSays = (over: object) => act(async () => useShellStore.setState(({ deskThreads }) => ({ deskThreads: { ...deskThreads, sources: deskThreads!.sources!.map((row) => ({ ...row, ...over })) } as never })));
 /** A press over the conversation, its chip taken off. */
@@ -798,18 +823,22 @@ it("tells the host whether the hotkey conversation works and what it does, asks 
   withConversation();
   await render();
   await act(async () => push(ready("p1")));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: false, thread: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: false, thread: 4, about: null });
   await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: "Thinking", asking: null, unread: false, thread: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: "Thinking", asking: null, unread: false, thread: 4, about: null });
   const section = useShellStore.getState().deskThreads!;
   await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:4:9", thread: 4, title: "t", since_unix_ms: 1, ask: { kind: "bot", line: "" } }] } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4, about: 4 });
   // The answer ended unread: the pill says so until it is read.
   await act(async () => useShellStore.setState({ deskLive: { threads: {} } as never, deskThreads: { ...section, asks: [], sources: (section.sources ?? []).map((row) => ({ ...row, unread: true })) } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: 4, about: 4 });
   const told = bridge.activity.mock.calls.length;
   await act(async () => useShellStore.setState({ connection: "live" }));
   expect(bridge.activity.mock.calls.length).toBe(told);
+  // Its list of past conversations in the conversation's place shows none, so the screen mini asks for it (review S2);
+  // Hide still speaks of the one that answered.
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: null, about: 4 });
 });
 
 /** What the host says once it brought the window back from its pill: its press with no pick (`AskHost.back`). */
@@ -1080,8 +1109,11 @@ it("starts a new conversation on + and ⌘N with a line back to the one before, 
   expect(calls.sends[0]).toMatchObject({ text: "새 질문", new_conversation: true });
   expect(calls.sends[0]).not.toHaveProperty("thread");
   // The clock lists the conversations; a press continues one, which the next message goes to.
+  // A list its cap cut says how many older ones it left out (review O7).
+  await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, sources_more: { hide: 3 } } as never }));
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
   expect(document.querySelectorAll("[data-ask-history-row]")).toHaveLength(1);
+  expect(document.querySelector("[data-ask-history-more]")?.textContent).toBe("3 older conversations left this list");
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history-row='4']")!.click());
   expect(document.querySelector("[data-ask-history-list]")).toBeNull();
   expect(document.querySelector("[data-ask-talk-title]")!.textContent).toBe("t");

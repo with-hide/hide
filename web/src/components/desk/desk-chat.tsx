@@ -42,7 +42,8 @@ import { RuleLine } from "../conversation/rule-line";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
-import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
+import { pickedWords } from "../../ask/ask";
+import { JOINED_ROOM, MESSAGE_COLUMN, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
 import { useSentPictures, type PictureReads } from "../../sentPictures";
@@ -324,7 +325,7 @@ function PickedWith({ attachments, name }: { attachments: readonly DeskAttachmen
   return files.map((file, index) => (
     <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full items-center gap-xs" data-ask-picked={file.name}>
       {file.preview ? <PickedThumb src={file.preview} /> : null}
-      {said(file.name.replace(/\.[^.]+$/, ""))}
+      {said(pickedWords(file.name))}
     </div>
   ));
 }
@@ -371,7 +372,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   }
   return (
     <div className="flex min-w-0 flex-col gap-xs" data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
-      <div className={cn("flex min-w-0 flex-col items-start gap-xs", queued && "opacity-(--opacity-secondary)")}>
+      <div className={cn(MESSAGE_COLUMN, "gap-xs", queued && "opacity-(--opacity-secondary)")}>
         {body && menu ? <PostMenu post={menu.post} menu={menu.actions}>{body}</PostMenu> : body}
         <SentFiles attachments={attachments} menu={menu} />
       </div>
@@ -634,7 +635,7 @@ function ApprovalCommand({ command }: { command: string }) {
   const [whole, setWhole] = useState(false);
   const long = useOverflowing(block, !whole, command);
   return (
-    <div className="flex min-w-0 flex-col items-start gap-xxs">
+    <div className={cn(MESSAGE_COLUMN, "gap-xxs")}>
       {/* The clamp sits inside the padding, so a folded block ends on its second line. */}
       <pre className="w-full min-w-0 whitespace-pre-wrap break-all rounded-sm bg-secondary px-sm py-xs font-mono text-caption text-foreground" data-desk-approval-command={whole ? "whole" : long ? "folded" : "short"}>
         <span ref={block} className={whole ? "block" : "line-clamp-2"}>{command}</span>

@@ -9,7 +9,6 @@ import { DeskAgentBar } from "./components/desk/desk-composer";
 import { DeskEmpty, GoneThreads, type MessageLines } from "./components/desk/desk-chat";
 import type { MentionInputHandle } from "./components/desk/mention-input";
 import { ThreadLines, type ThreadLineActions } from "./components/desk/thread-lines";
-import { BotFace } from "./components/bot-mark";
 import { DeskFindBar } from "./Overlays";
 import { botBox, EMPTY_BOX, startBox, type ThreadStart } from "./deskBoxes";
 import { HIDE_FACE } from "./deskBots";
@@ -75,7 +74,7 @@ export function DeskConversation({ bot, botId, head, look, actions, room }: { bo
           bot={botId}
           face={face}
           look={look}
-          words={{ label: t("desk.composer.labelOf", { name: face.name }), to, lead: <BotFace bot={face} size="mark" />, folded: to }}
+          words={{ label: t("desk.composer.labelOf", { name: face.name }), to }}
           sends={sends}
           head={(
             <>

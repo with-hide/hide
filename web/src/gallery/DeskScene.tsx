@@ -21,7 +21,7 @@ import { HideBotFace } from "../components/bot-mark";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
-import { botGlance, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
+import { botGlance, GlanceBack, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
 import { AskBox, AskCard, AskHead, AttachButton } from "../ask/AskApp";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
@@ -543,7 +543,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
     { name: "2 쓰는 중", box: { update: pick(region), draft: SCENE_WORDS } },
     { name: "3 창 읽는 중", box: { update: pick({ state: "reading", preview: picture(shots.window) }), draft: SCENE_WORDS, waiting: true, hint: "다 읽으면 보내요" } },
     { name: "4 답 기다림", box: { talking: true }, talk: { items: [mine], live: live(""), working: { phase: "thinking", since: null } } },
-    { name: "5 답 쓰는 중", box: { talking: true }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
+    { name: "5 답 쓰는 중", box: { talking: true, answering: true, onStop: noop }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
     { name: "과정 보이기", box: { talking: true }, talk: { items: [mine], live: live("", [...steps, call("add", "gws calendar insert", "in_progress")]), working: { phase: "files", since: null } } },
     { name: "6 답 끝", box: { talking: true }, talk: { items: [mine, answer] } },
     { name: "7 읽지 못함", box: { update: pick({ state: "failed", failure: platform === "win32" ? "read" : "permission" }), draft: SCENE_WORDS } },
@@ -665,6 +665,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
         { kind: "user", id: 1, text: "갤러리 캡처 라이트·다크로 비교해줘", at_ms: now, mentions: [] },
         { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "갤러리 비교를 새 스레드로 띄웠어요.", at_ms: now, state: "done", thought_ms: null },
         { kind: "job", id: 3, job_id: "gallery" },
+        // A post that starts with a long quote: its head is cut at the message's width, never wider than the conversation.
+        { kind: "user", id: 4, text: "> [갤러리 비교를 새 스레드로 띄웠어요. 라이트와 다크 캡처를 나란히 놓고 글자 대비와 테두리, 그림자까지 비교해 볼게요](#item-2)\n> 갤러리 비교를 새 스레드로 띄웠어요.\n\n테두리만 먼저 봐 줘", at_ms: now, mentions: [] },
       ];
       body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, { jobs: { gallery } })}
         session={<ThreadColumn job={gallery} updates={thread.updates} parts={thread.parts} />} />;
@@ -1093,6 +1095,10 @@ function ThreadLeftStates() {
         ))}
         <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar">
           <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={<ThreadFilesButton back folders={LIST_HEAD_FOLDERS[1]!} shown="w1" chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} />
+        </div>
+        {/* The conversation's project tree in 개요's place (operator decision 2026-12-18): `‹ 개요` leads, no list to go back to. */}
+        <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar" data-desk-scene-list-head-glance="true">
+          <ListHead lead={<GlanceBack onBack={noop} />} mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={null} />
         </div>
       </div>
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">

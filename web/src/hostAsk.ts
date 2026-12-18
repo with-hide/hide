@@ -6,6 +6,8 @@
 // preload exposes. This file is the contract both sides compile against:
 // the page owns the input, the chip and the answer; the host owns the read.
 
+import type { ProbedPath } from "./host";
+
 /** A rectangle as `[x, y, width, height]` in the bundle's `unit`. */
 export type AskRect = [number, number, number, number];
 
@@ -305,10 +307,13 @@ export type CardBox = { x: number; y: number; width: number; height: number; hel
  * question) or null, and whether an answer waits unread: the desk Hide shows them by its pose and the bubble over it.
  */
 /**
- * What the hotkey conversation does now (`hotkeyActivity`), and `thread`, the desk thread the small window shows, which
- * the screen mini steps aside for: a question of that thread stands in the small window alone (`miniWindow.ts`).
+ * What the hotkey conversations do now (`hotkeyActivity`); `thread`, the desk thread whose conversation the small window
+ * shows drawn, which the screen mini steps aside for: a question of that thread stands in the small window alone
+ * (`miniWindow.ts`), and none while its list of past conversations stands in its place; and `about`, the conversation
+ * the desk Hide's pose and bubble speak of, the one that asks, else the one with an answer not read yet, which its `보기`
+ * and a press on it show (review S1); null for neither.
  */
-export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null };
+export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null; about: number | null };
 
 /** The most of `doing` the host takes, a bubble's one line. */
 export const ASK_DOING_MAX = 120;
@@ -317,8 +322,9 @@ export const ASK_DOING_MAX = 120;
 export function readAskActivity(value: unknown): AskActivity | null {
   if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
   if (!(value.doing === null || (typeof value.doing === "string" && value.doing.length <= ASK_DOING_MAX))) return null;
-  if (!(value.thread === null || (typeof value.thread === "number" && Number.isInteger(value.thread) && value.thread > 0))) return null;
-  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread };
+  const thread = (one: unknown): one is number | null => one === null || (typeof one === "number" && Number.isInteger(one) && one > 0);
+  if (!thread(value.thread) || !thread(value.about)) return null;
+  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread, about: value.about };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
@@ -361,6 +367,10 @@ export type HideAskBridge = {
   resize(phase: "start" | "end", edge: AskEdge): void;
   /** Whether the conversation works, asks or holds an answer not read yet, told on each change. */
   activity(activity: AskActivity): void;
+  /** Which of these paths of this computer exist and what they are, as the main window's host answers (`HostBridge.probePaths`): what the conversation's file chips are found by. */
+  probePaths(paths: string[]): Promise<ProbedPath[]>;
+  /** A path of this computer the conversation names, handed to the system as the main window's ⌘-click hands it (`HostBridge.openPath`): the small window has no Views to open it in. */
+  openPath(path: string): void;
 };
 
 /**

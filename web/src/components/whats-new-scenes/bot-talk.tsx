@@ -41,7 +41,7 @@ export function SceneTalk({ bot, items, threads, asks = [], working = null, firs
       if (rows.length === 0) return null;
       return (
         <div className="mt-xxs flex min-w-0 flex-col">
-          {rows.map((row, index) => <ThreadLineView key={row.number} row={row} last={index === rows.length - 1} jobs={NO_JOBS} facts={{ live: null, ask: asks.find((ask) => ask.thread === row.number) ?? null, resting: null }} actions={NO_PRESS} />)}
+          {rows.map((row, index) => <ThreadLineView key={row.number} row={row} first={index === 0} last={index === rows.length - 1} jobs={NO_JOBS} facts={{ live: null, ask: asks.find((ask) => ask.thread === row.number) ?? null, resting: null }} actions={NO_PRESS} />)}
         </div>
       );
     },

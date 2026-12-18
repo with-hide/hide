@@ -50,7 +50,15 @@
     },
     {
       "surface": "screen_mini",
-      "says": "The desktop's screen mini over other apps: only Hide's own question for using the screen"
+      "says": "The desktop's screen mini over other apps: only Hide's own question for using the screen, stepping aside while Hide & Peek's small window shows that question's conversation"
+    },
+    {
+      "surface": "desk_hide",
+      "says": "Hide & Peek's desk Hide, its pose and the bubble over it: Hide's question for using the screen, and the Hide & Peek conversations' own question, work and answer not read"
+    },
+    {
+      "surface": "peek_tray",
+      "says": "Hide & Peek's face in the menu bar or tray: its dot and status line, which follow the desk Hide's pose"
     }
   ],
   "kinds": [
@@ -70,7 +78,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -89,7 +99,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -108,7 +120,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -127,7 +141,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -146,7 +162,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -165,7 +183,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -184,7 +204,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -203,7 +225,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -222,7 +246,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -241,7 +267,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -260,7 +288,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -279,7 +309,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -298,7 +330,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -317,7 +351,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -336,7 +372,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -355,7 +393,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -374,7 +414,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -393,7 +435,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -412,7 +456,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": "needs_you",
+        "peek_tray": "needs_you"
       }
     },
     {
@@ -431,7 +477,9 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": "needs_you"
+        "screen_mini": "needs_you",
+        "desk_hide": "needs_you",
+        "peek_tray": "needs_you"
       }
     },
     {
@@ -450,7 +498,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": "done",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": "done",
+        "peek_tray": "done"
       }
     },
     {
@@ -469,7 +519,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -488,7 +540,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": "working",
+        "peek_tray": "working"
       }
     },
     {
@@ -507,7 +561,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -526,7 +582,9 @@
         "push": null,
         "app_badge": null,
         "device_tile": null,
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -545,7 +603,9 @@
         "push": "counted",
         "app_badge": null,
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -564,7 +624,9 @@
         "push": "counted",
         "app_badge": null,
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     },
     {
@@ -583,7 +645,9 @@
         "push": null,
         "app_badge": "counted",
         "device_tile": "needs_you",
-        "screen_mini": null
+        "screen_mini": null,
+        "desk_hide": null,
+        "peek_tray": null
       }
     }
   ],

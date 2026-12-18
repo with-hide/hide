@@ -4354,8 +4354,10 @@ export type DeskThreadsSection = {
   /** Live threads older than `rows[0]`, oldest first, at most 200; never drawn in the list. */
   live_rows: DeskThreadRow[];
   live_more: number;
-  /** Every bot's source conversations, at most one per bot and place, never in `rows`, `live_rows` or a list page (mission-156, E3); absent from a core before them. */
+  /** Every bot's source conversations, one per bot and place but Hide & Peek's, the newest 20 a bot's at rest, never in `rows`, `live_rows` or a list page (mission-156, E3); absent from a core before them. */
   sources?: DeskThreadRow[];
+  /** A bot's Hide & Peek conversations at rest left out of `sources` past its cap, by bot; absent when none was. */
+  sources_more?: Record<string, number>;
   /** Moves when the sweep deletes threads: read again every thread held in neither list. */
   sweep_rev: number;
   /** Every bot's threads in each group; each bot's own are its `bots[].counts`. */

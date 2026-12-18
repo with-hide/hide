@@ -1171,7 +1171,10 @@ impl Topology {
                             .foreground
                             .as_ref()
                             .map(|program| program.name.clone()),
-                        shell_foreground: pane.live.facts.shell_foreground,
+                        runs_no_agent: pane.live.facts.shell_foreground
+                            && listed.is_none()
+                            && pane.live.left.is_none()
+                            && !matches!(pane.restored, Some(Restored::Resume(_))),
                         agent_status: listed
                             .map_or(Status::Unknown, |agent| agent.live.status)
                             .screen(),
@@ -1857,6 +1860,30 @@ impl Topology {
     /// for want of a holder on the new link.
     pub(super) fn left_uncarried(&mut self, panes: Vec<NotCarried>) {
         self.not_carried = Some(panes);
+    }
+
+    /// Lays what a look at the process of the agent that left `pane`
+    /// ([`agents::Left`]) answered, and what comes of it; a pane gone since
+    /// is looked at no more.
+    pub(super) fn left_answered(
+        &mut self,
+        pane: &str,
+        pid: u32,
+        runs: Option<bool>,
+    ) -> agents::LeftLook {
+        self.pane_mut(pane).map_or(agents::LeftLook::Kept, |held| {
+            held.live.left_answered(pid, runs)
+        })
+    }
+
+    /// A look at the process of the agent that left `pane` could not start:
+    /// the shell's next prompt looks again.
+    pub(super) fn left_unasked(&mut self, pane: &str, pid: u32) {
+        if let Ok(held) = self.pane_mut(pane)
+            && let Some(left) = held.live.left.as_mut().filter(|left| left.pid == pid)
+        {
+            left.asking = false;
+        }
     }
 
     /// Says that no resume will be typed into `pane` and why: the agent is

@@ -77,7 +77,8 @@ export function PostMenu({ post, menu, children }: { post: QuotedPost; menu: Des
 /**
  * A message's tools over its top right while it is hovered, the keyboard is in it (`:focus-visible`, never after a
  * mouse press) or its `⋯` is open; at rest they are clear but stay in the tab order, so Tab reaches them and shows them (Doop page `가독성 (Slack처럼) 12-03`, HoverTools): icons only, each named in its
- * tooltip (operator 2026-12-04), but for `스레드 열기`, which a bot's conversation puts first in words (`starts`, contract B6): `글 복사`, `인용해 답글` where the box takes a quote (a Hide Bot thread's; a session's
+ * tooltip (operator 2026-12-04), `스레드 열기` first where a bot's conversation offers it (`starts`, contract B6; an icon
+ * like the rest since operator 2026-12-18), then `글 복사`, `인용해 답글` where the box takes a quote (a Hide Bot thread's; a session's
  * box takes none), and `⋯`, the same as a menu. The message carries `group/message` and `relative` (`ThreadMessage`).
  */
 export function PostTools({ actions = POST_ACTIONS, starts = false, onAction }: { actions?: readonly PostAction[]; starts?: boolean; onAction: (action: PostAction) => void }) {
@@ -85,7 +86,9 @@ export function PostTools({ actions = POST_ACTIONS, starts = false, onAction }: 
   return (
     <span className="pointer-events-none absolute -top-xs right-md z-10 flex h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs opacity-0 shadow-overlay ring-1 ring-border group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-has-[:focus-visible]/message:pointer-events-auto group-has-[:focus-visible]/message:opacity-100 group-has-[[data-state=open]]/message:pointer-events-auto group-has-[[data-state=open]]/message:opacity-100" data-desk-post-tools="true">
       {starts ? (
-        <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs bg-accent px-sm text-caption font-medium text-foreground" onClick={() => onAction("start")} data-desk-post-tool="start"><MessageSquarePlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.start")}</Button>
+        <Hint label={t("deskBots.post.start")}>
+          <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.start")} onClick={() => onAction("start")} data-desk-post-tool="start"><MessageSquarePlusIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
+        </Hint>
       ) : null}
       <Hint label={t("deskBots.post.copy")}>
         <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.copy")} onClick={() => onAction("copy")} data-desk-post-tool="copy"><CopyIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>

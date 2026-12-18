@@ -1,11 +1,14 @@
-// The threads started from one message of a bot's conversation, each one line under it (contract B5; drawing 00): its
-// status mark, title, `#n` and pull request mark, what it does or says now, and the way on at its end. The whole line
+// The threads started from one message of a bot's conversation, each one line under it (contract B5; drawing 00): a
+// branch that grows out of the message's words and turns into it, its status mark, its agent's logo, title, `#n`, pull
+// request mark, its replies and how long ago, what it does or says now, and the way on at its end. The whole line
 // opens the thread at the right. A new thread not sent yet is a dashed line with the words written so far. The core
 // decides a thread's state and mark; `talkLines.ts` says what the line reads from them.
 
 import { ChevronRightIcon, CircleDashedIcon } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { agentProductName } from "../../agentAdapters";
+import { AgentMark } from "../../AgentMark";
+import { useAgentLogosShown } from "../../agentLogoMode";
 import { startBox, type ThreadStart } from "../../deskBoxes";
 import { useTrayNames } from "../../deskComposer";
 import { namedText } from "../../deskQuote";
@@ -56,6 +59,8 @@ export type ThreadLineSource = {
   useFacts: (thread: number) => LineFacts;
   /** A new thread's words so far, and how many files its box holds. */
   useDraft: (start: ThreadStart) => { words: string; files: number };
+  /** Whether a line draws its agent's logo: the window's view mode (`agentLogoMode.ts`); the phone always draws it, as its rows do. */
+  useLogos: () => boolean;
 };
 
 /** The window's stores, which the desktop's conversation reads. */
@@ -70,24 +75,32 @@ const WINDOW_LINES: ThreadLineSource = {
     const files = useTrayNames(key);
     return { words: draft ? namedText(draft.text, draft.mentions) : "", files: (files === "" ? 0 : files.split("\n").length) + kept };
   },
+  useLogos: useAgentLogosShown,
 };
 
 export const ThreadLineReads = createContext<ThreadLineSource>(WINDOW_LINES);
 
+/** Where the first line's branch leaves the words: clear at the top, whole a little below. */
+const OUT_OF_WORDS = "[mask-image:linear-gradient(to_bottom,transparent,currentColor_calc(var(--spacing-xs)+var(--spacing-xxs)))]";
+
 /**
- * A line's frame: the branch down from the message's words, turning to the line at its title's middle and running on to
- * the next one (`last` ends it), then the line itself, pressed whole behind what it holds.
+ * A line's frame: the branch down from the message's words, turning at its title's middle with the agent tree's corner
+ * and running on to the state's mark, above the line's fill, then on to the next one (`last` ends it); the first grows
+ * out of the words, its upright pieces faint where they leave them, so its turn is never cut at the rail (operator
+ * 2026-12-18, a turn stopping short of the mark read as broken). Then
+ * the line itself, pressed whole behind what it holds; the one open at the right stands on a hovered line's fill inside
+ * an edge, with no colour, since lime there read as a second focus in the conversation (operator 2026-12-18).
  */
-function LineFrame({ last, selected, label, onOpen, arrived = false, children, ...data }: { last: boolean; selected: boolean; label: string; onOpen: () => void; arrived?: boolean; children: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
+function LineFrame({ first, last, selected, label, onOpen, arrived = false, children, ...data }: { first: boolean; last: boolean; selected: boolean; label: string; onOpen: () => void; arrived?: boolean; children: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
   const [lit, setLit] = useState(arrived);
   const phone = useContext(ThreadLineReads).size === "phone";
   return (
-    <div className={cn("flex min-w-0", arrived && "motion-safe:animate-line-arrive")} {...data}>
-      <span aria-hidden="true" className="relative w-lg shrink-0 opacity-(--opacity-secondary)">
-        {last ? null : <span className="absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail" />}
-        <span className={cn("absolute top-0 left-0 h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)] w-md", RAIL_ELBOW)} />
+    <div className={cn("group/line flex min-w-0", arrived && "motion-safe:animate-line-arrive")} {...data}>
+      <span aria-hidden="true" className={cn("pointer-events-none relative z-1 w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-[calc(var(--spacing-sm)+var(--spacing-xxs))]")}>
+        {last ? null : <span className={cn("absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail", first && OUT_OF_WORDS)} />}
+        <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", first ? "h-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]", RAIL_ELBOW, first && OUT_OF_WORDS)} />
       </span>
-      <div className={cn("group/line relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? "bg-selected" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
+      <div className={cn("relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? "bg-accent ring-1 ring-border ring-inset" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
         {lit ? <span className="motion-reduce:hidden"><FoundWash press={1} onEnd={() => setLit(false)} /></span> : null}
         <RowOverlayButton hover={false} aria-label={label} aria-current={selected ? "true" : undefined} className="rounded-sm" onClick={onOpen} data-desk-line-open="true" />
         <div className="pointer-events-none relative flex min-w-0 flex-col">{children}</div>
@@ -96,22 +109,27 @@ function LineFrame({ last, selected, label, onOpen, arrived = false, children, .
   );
 }
 
-/** The way on at a line's end. */
-const ON = <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />;
+/**
+ * The way on at a line's end: shown while the line is hovered or open at the right, and always on the phone, which has
+ * no pointer to hover with.
+ */
+function On({ shown }: { shown: boolean }) {
+  return <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0 text-muted-foreground", !shown && "opacity-0 group-hover/line:opacity-100")} />;
+}
 
 /**
  * One thread's line. While its agent works its second line is the conversation's own working line, Hide AI's words once
  * they came, with the time counting beside the title; its missions and sessions at work hang under it, left out while the one thing
  * it says is what one of them asks.
  */
-const ThreadLine = memo(function ThreadLine({ row, last, selected, arrived, jobs, failure, actions }: { row: DeskThreadRow; last: boolean; selected: boolean; arrived: Set<number>; jobs: Readonly<Record<string, DeskJob>>; failure: string | null; actions: ThreadLineActions }) {
+const ThreadLine = memo(function ThreadLine({ row, first, last, selected, arrived, jobs, failure, actions }: { row: DeskThreadRow; first: boolean; last: boolean; selected: boolean; arrived: Set<number>; jobs: Readonly<Record<string, DeskJob>>; failure: string | null; actions: ThreadLineActions }) {
   const { t } = useInterfaceTranslation();
   const number = row.number;
   // Drawn again (a fold, another page) it has arrived already.
   const [slides] = useState(() => arrived.has(number));
   useEffect(() => void arrived.delete(number), [arrived, number]);
   const facts = useContext(ThreadLineReads).useFacts(number);
-  const line = <ThreadLineView row={row} last={last} selected={selected} slides={slides} jobs={jobs} failure={failure} facts={facts} actions={actions} />;
+  const line = <ThreadLineView row={row} first={first} last={last} selected={selected} slides={slides} jobs={jobs} failure={failure} facts={facts} actions={actions} />;
   const { onMenu } = actions;
   if (!onMenu) return line;
   return (
@@ -122,10 +140,12 @@ const ThreadLine = memo(function ThreadLine({ row, last, selected, arrived, jobs
 }, sameData);
 
 /** The line as drawn, from what it is given alone: a picture of one (the What's new window) gives it an example's. */
-export function ThreadLineView({ row, last, selected = false, slides = false, jobs, failure = null, facts, actions }: { row: DeskThreadRow; last: boolean; selected?: boolean; slides?: boolean; jobs: Readonly<Record<string, DeskJob>>; failure?: string | null; facts: LineFacts; actions: Pick<ThreadLineActions, "onOpen" | "onCancel" | "onRetry" | "child" | "pulls"> }) {
+export function ThreadLineView({ row, first = true, last, selected = false, slides = false, jobs, failure = null, facts, actions }: { row: DeskThreadRow; first?: boolean; last: boolean; selected?: boolean; slides?: boolean; jobs: Readonly<Record<string, DeskJob>>; failure?: string | null; facts: LineFacts; actions: Pick<ThreadLineActions, "onOpen" | "onCancel" | "onRetry" | "child" | "pulls"> }) {
   const { t } = useInterfaceTranslation();
   const number = row.number;
-  const phone = useContext(ThreadLineReads).size === "phone";
+  const source = useContext(ThreadLineReads);
+  const phone = source.size === "phone";
+  const logos = source.useLogos();
   const { ask } = facts;
   const child = useSteady(actions.child)!;
   const own = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs }, t);
@@ -137,12 +157,13 @@ export function ThreadLineView({ row, last, selected = false, slides = false, jo
   const strong = words.tone === "ask" || words.tone === "read";
   const back = !strong && words.tone !== "stop" && words.turn === null && row.state === "done" && !row.child_work;
   return (
-    <LineFrame last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
+    <LineFrame first={first} last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
       <ThreadFace
         name="desk-line" place={phone ? "phone-line" : "line"} mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />} title={row.title} weight={strong ? "bold" : back ? "back" : "plain"}
+        logo={logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null}
         number={number} row={row} ask={ask}
         beside={pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
-        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} action={action} end={ON}
+        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} action={action} end={<On shown={selected || phone} />}
       />
       {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={() => actions.onOpen(number)} actions={lines} /> : null}
     </LineFrame>
@@ -153,16 +174,16 @@ export function ThreadLineView({ row, last, selected = false, slides = false, jo
  * A new thread not sent yet (contract B6, drawing 07): a dashed ring, `새 스레드` and the words written so far; `지우기` lets
  * it go without a trace.
  */
-function DraftLine({ start, last, selected, onOpen, onClear }: { start: ThreadStart; last: boolean; selected: boolean; onOpen: () => void; onClear: () => void }) {
+function DraftLine({ start, first, last, selected, onOpen, onClear }: { start: ThreadStart; first: boolean; last: boolean; selected: boolean; onOpen: () => void; onClear: () => void }) {
   const { t } = useInterfaceTranslation();
   const source = useContext(ThreadLineReads);
   const draft = source.useDraft(start);
   const words = draft.words.replace(/\s+/gu, " ").trim();
   return (
-    <LineFrame last={last} selected={selected} label={t("desk.talk.new")} onOpen={onOpen} data-desk-line-draft={start.item}>
+    <LineFrame first={first} last={last} selected={selected} label={t("desk.talk.new")} onOpen={onOpen} data-desk-line-draft={start.item}>
       <ThreadFace
         name="desk-line" place={source.size === "phone" ? "phone-line" : "line"} mark={<CircleDashedIcon aria-hidden="true" className="size-(--size-agent-mark) shrink-0 text-muted-foreground" />} title={t("desk.talk.new")} weight="back"
-        says={{ tone: "draft", text: `${t("desk.talk.draft")} · ${words || t("desk.list.files", { count: draft.files })}`, turn: null }} action={{ name: "clear", label: t("desk.line.clear"), onPress: onClear }} end={ON}
+        says={{ tone: "draft", text: `${t("desk.talk.draft")} · ${words || t("desk.list.files", { count: draft.files })}`, turn: null }} action={{ name: "clear", label: t("desk.line.clear"), onPress: onClear }} end={<On shown={selected || source.size === "phone"} />}
       />
     </LineFrame>
   );
@@ -194,11 +215,11 @@ export function ThreadLines({ rows, draft, open, openDraft, arrived, jobs, failu
   const { shown, folded } = shownLines(rows, open, unfolded);
   const more = folded > 0 || unfolded;
   return (
-    <div className="mt-xxs flex min-w-0 flex-col" data-desk-lines={rows.length}>
+    <div className="mt-sm flex min-w-0 flex-col" data-desk-lines={rows.length}>
       {shown.map((row, index) => (
-        <ThreadLine key={row.number} row={row} last={index === shown.length - 1 && !draft} selected={open === row.number} arrived={arrived} jobs={jobs} failure={failure?.thread === row.number ? failure.text : null} actions={actions} />
+        <ThreadLine key={row.number} row={row} first={index === 0} last={index === shown.length - 1 && !draft} selected={open === row.number} arrived={arrived} jobs={jobs} failure={failure?.thread === row.number ? failure.text : null} actions={actions} />
       ))}
-      {draft ? <DraftLine start={draft} last selected={openDraft} onOpen={() => onDraft(draft)} onClear={() => onClearDraft(draft)} /> : null}
+      {draft ? <DraftLine start={draft} first={shown.length === 0} last selected={openDraft} onOpen={() => onDraft(draft)} onClear={() => onClearDraft(draft)} /> : null}
       {more ? (
         <Button variant="text" size="inline" className="mt-xxs self-start pl-lg text-caption text-subtle-foreground" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} data-desk-lines-more={folded}>
           {unfolded ? t("desk.list.postLess") : t("desk.line.more", { count: folded })}

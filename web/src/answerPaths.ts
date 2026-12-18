@@ -23,7 +23,7 @@
 // diagnostic), so a device gone quiet keeps no answer's chips from showing.
 
 import { requestFileBytesWithTotal } from "./fileBytes";
-import { hostBridge } from "./host";
+import { pathHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import type { DeskOutput } from "./desk";
 import { projectPlace } from "./projects";
@@ -274,7 +274,7 @@ export async function findAnswerPaths(written: readonly string[], place: AnswerP
   const found = new Map<string, FoundAnswerPath>();
   const spellings = [...new Set(written)].slice(0, MAX_PATHS);
   const window = windowDeviceId(rest?.navigator?.devices);
-  const bridge = place.device === window ? hostBridge() : null;
+  const bridge = place.device === window ? pathHost() : null;
   const outside: { written: string; lookups: string[] }[] = [];
   await Promise.all(spellings.map(async (spelling) => {
     // A `~/` path names the home of the machine that reads it; only this computer's host can say which file that is.
