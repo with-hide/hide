@@ -299,8 +299,23 @@ fn a_run_left_waiting_for_a_seat_is_taken_back_and_its_time_skipped() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
     runtime.desk.stored.settings.threads_cap = Some(1);
-    let (first, due) = add_bot(&mut runtime, json!({"id": "hide"}));
-    let (second, _) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let time = later();
+    let mut add = |name: &str| {
+        let added = automations(
+            &mut runtime,
+            json!({
+                "call": "add", "name": name, "task": TASK,
+                "schedule": {"kind": "daily", "time": time}, "bot": {"id": "hide"},
+            }),
+        )
+        .expect("the automation is made");
+        (
+            added["id"].as_str().unwrap().to_owned(),
+            added["next_run_at_unix_ms"].as_u64().unwrap(),
+        )
+    };
+    let (first, due) = add("Issues");
+    let (second, _) = add("Releases");
     assert!(runtime.tick_automations(due));
     settle(&mut runtime, due);
     let working = sent(&received);
