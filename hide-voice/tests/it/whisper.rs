@@ -179,7 +179,7 @@ fn a_spoken_recording_splits_where_its_speaker_paused() {
     let file = folder.path().join("stand-in.bin");
     std::fs::write(&file, b"no model").unwrap();
     let voice = Voice::with(
-        ModelStore::fixed(file, 8),
+        ModelStore::fixed(file, 8, |_| {}),
         Box::new(|| Ok(Box::new(Numbered(0)) as Box<dyn hide_voice::Transcriber>)),
         IDLE_UNLOAD,
         true,

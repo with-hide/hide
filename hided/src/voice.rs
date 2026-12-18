@@ -21,9 +21,10 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
 /// The client event kinds this module answers.
-pub(crate) const KINDS: [&str; 5] = [
+pub(crate) const KINDS: [&str; 6] = [
     "voice_model_read",
     "voice_model_download",
+    "voice_model_download_cancel",
     "voice_start",
     "voice_stop",
     "voice_cancel",
@@ -54,6 +55,10 @@ impl Dictation {
     pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>) -> Arc<Self> {
         let (model, _) = watch::channel(ModelState::Missing);
         let told = model.clone();
+        let listener = move |state| {
+            log_model(state);
+            told.send_replace(state);
+        };
         let voice = match test_model {
             Some((path, size)) => {
                 // The SHA-256 pin is off: said once, for whoever reads why a
@@ -62,12 +67,9 @@ impl Dictation {
                     "component": "voice", "kind": "voice.test_model",
                     "path": path.display().to_string(), "size": size,
                 }));
-                Voice::over(hide_voice::ModelStore::fixed(path, size))
+                Voice::over(hide_voice::ModelStore::fixed(path, size, listener))
             }
-            None => Voice::new(hide_kit::layout::voice_models(home), move |state| {
-                log_model(state);
-                told.send_replace(state);
-            }),
+            None => Voice::new(hide_kit::layout::voice_models(home), listener),
         };
         Self::around(voice, model)
     }
@@ -124,7 +126,7 @@ impl Connection {
     /// Answers a voice event of `kind`; what to send this connection now.
     pub fn event(&mut self, kind: &str, payload: &Value) -> Vec<String> {
         match kind {
-            "voice_model_read" | "voice_model_download" => {
+            "voice_model_read" | "voice_model_download" | "voice_model_download_cancel" => {
                 // A processor the engine cannot run on gets no model to
                 // download.
                 if !self.dictation.voice.runs_here() {
@@ -133,6 +135,8 @@ impl Connection {
                 self.follow_model();
                 if kind == "voice_model_download" {
                     self.dictation.voice.models().download();
+                } else if kind == "voice_model_download_cancel" {
+                    self.dictation.voice.models().stop_download();
                 }
                 vec![self.dictation.model_frame()]
             }
@@ -426,6 +430,7 @@ fn model_frame(state: ModelState, size: u64) -> String {
         ModelState::Missing => ("missing", None, None),
         ModelState::Downloading { percent } => ("downloading", Some(percent), None),
         ModelState::Ready => ("ready", None, None),
+        ModelState::Loading => ("loading", None, None),
         ModelState::Failed(failure) => ("failed", None, Some(failure.as_str())),
     };
     frame(
@@ -439,7 +444,7 @@ fn model_frame(state: ModelState, size: u64) -> String {
 fn log_model(state: ModelState) {
     let kind = match state {
         ModelState::Downloading { percent: 0 } => "voice.model_downloading",
-        ModelState::Downloading { .. } => return,
+        ModelState::Downloading { .. } | ModelState::Loading => return,
         ModelState::Ready => "voice.model_ready",
         ModelState::Missing => "voice.model_missing",
         ModelState::Failed(_) => "voice.model_failed",

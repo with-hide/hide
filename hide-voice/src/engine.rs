@@ -149,6 +149,8 @@ pub(crate) struct Body {
     pub loader: Arc<Loader>,
     pub idle: Duration,
     pub stall: Duration,
+    /// Told when the model is being loaded, so a window can say so.
+    pub models: Arc<crate::model::ModelStore>,
 }
 
 /// The engine thread's body: runs until it has been idle with no session
@@ -161,6 +163,7 @@ pub(crate) fn run(body: Body) {
         loader,
         idle,
         stall,
+        models,
     } = body;
     let mut model: Option<Box<dyn Transcriber>> = None;
     let mut current: Option<(Run, Vec<String>)> = None;
@@ -218,7 +221,10 @@ pub(crate) fn run(body: Body) {
         match job {
             Job::Begin(begun) => {
                 if model.is_none() {
-                    match loader() {
+                    models.loading();
+                    let loaded = loader();
+                    models.loaded();
+                    match loaded {
                         Ok(loaded) => {
                             model = Some(loaded);
                             stop_at_exit();

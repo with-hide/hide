@@ -183,6 +183,7 @@ fn the_contract_names_every_kind_and_frame_the_daemon_speaks() {
         ModelState::Missing,
         ModelState::Downloading { percent: 42 },
         ModelState::Ready,
+        ModelState::Loading,
         ModelState::Failed(hide_voice::DownloadFailure::Network),
         ModelState::Failed(hide_voice::DownloadFailure::Checksum),
         ModelState::Failed(hide_voice::DownloadFailure::Disk),

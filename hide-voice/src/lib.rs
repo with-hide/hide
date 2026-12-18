@@ -145,7 +145,7 @@ impl Voice {
         if !self.cpu {
             return Err(StartRefusal::CpuUnsupported);
         }
-        if self.models.state() != ModelState::Ready {
+        if !matches!(self.models.state(), ModelState::Ready | ModelState::Loading) {
             return Err(StartRefusal::ModelMissing);
         }
         let mut slot = lock(&self.shared);
@@ -221,6 +221,7 @@ impl Voice {
             loader: Arc::clone(&self.loader),
             idle: self.idle,
             stall: self.stall,
+            models: Arc::clone(&self.models),
         };
         std::thread::Builder::new()
             .name("voice-engine".to_owned())

@@ -79,6 +79,8 @@ struct Rig {
     panics: Arc<AtomicBool>,
     /// The most models alive at once.
     most: Arc<AtomicUsize>,
+    /// Every change of the model's state.
+    states: Receiver<ModelState>,
 }
 
 fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
@@ -92,7 +94,11 @@ fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) ->
     if model_on_disk {
         std::fs::write(dir.path().join("model.bin"), b"four").unwrap();
     }
-    let models = ModelStore::new(dir.path().to_owned(), spec, |_| {});
+    let (states_tx, states) = mpsc::channel();
+    let states_tx = Mutex::new(states_tx);
+    let models = ModelStore::new(dir.path().to_owned(), spec, move |state| {
+        let _ = states_tx.lock().unwrap().send(state);
+    });
     let loads = Arc::new(AtomicUsize::new(0));
     let alive = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(Mutex::new(None));
@@ -136,6 +142,7 @@ fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) ->
         drop_gate,
         panics,
         most,
+        states,
     }
 }
 
@@ -526,4 +533,19 @@ fn audio_for_an_engine_that_failed_says_the_session_is_over() {
         }
     }
     assert_eq!(said, Err(AudioError::EngineGone));
+}
+
+#[test]
+fn the_first_session_says_the_model_is_loading_until_it_is_loaded_and_the_next_does_not() {
+    let rig = rig();
+    for _ in 0..2 {
+        let (mut session, events) = start_when_free(&rig.voice);
+        send(&mut session, &speech(300));
+        session.stop().unwrap();
+        assert!(matches!(next(&events), Event::Phrase { .. }));
+        assert!(matches!(next(&events), Event::Final { .. }));
+    }
+    let states: Vec<ModelState> = rig.states.try_iter().collect();
+    assert_eq!(states, [ModelState::Loading, ModelState::Ready]);
+    assert_eq!(rig.voice.models().state(), ModelState::Ready);
 }
