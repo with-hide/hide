@@ -148,6 +148,20 @@
       "sections": [
         "The Android app"
       ]
+    },
+    {
+      "name": "voice",
+      "title": "The speech engine's native build",
+      "code": [
+        "hide-voice/Cargo.toml",
+        "hide-voice/build.rs",
+        "vendor/whisper-rs-sys/",
+        ".github/workflows/voice-engine.yml"
+      ],
+      "sections": [
+        "What a build machine needs for dictation",
+        "A build any processor of its kind runs"
+      ]
     }
   ]
 }

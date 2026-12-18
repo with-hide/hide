@@ -113,6 +113,7 @@ pub mod thread_cli;
 pub mod state_move;
 mod supervisor;
 pub mod terminal_hub;
+mod voice;
 pub mod watch;
 mod work_names;
 pub mod workspace_cli;
@@ -875,6 +876,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
             "core_instance": core_instance(),
         })),
         mobile: Arc::clone(&mobile),
+        voice: voice::Dictation::new(&env.home, env.voice_test_model.clone()),
         peers: Arc::clone(&peers),
         pairing: Arc::clone(&pairing),
         guests: Arc::clone(&guests),

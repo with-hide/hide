@@ -22,6 +22,7 @@ members = [
     "hide-session",
     "hide-screen-rules",
     "hide-shell",
+    "hide-voice",
     "hide-vt",
     "hided",
     "workspace-hack",
@@ -31,6 +32,9 @@ resolver = "3"
 # portable-pty with Herdr's patches and Hide's changes (vendor/portable-pty/PATCHES.md).
 [patch.crates-io]
 portable-pty = { path = "vendor/portable-pty" }
+# whisper-rs-sys with a library search path only for the folders that hold a
+# library (vendor/whisper-rs-sys/PATCHES.md).
+whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
 
 [profile.release]
 lto = "thin"
