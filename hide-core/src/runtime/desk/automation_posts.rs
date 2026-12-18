@@ -606,12 +606,16 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
         tag: send.tag,
         outcome: super::seat::TurnOutcome::Done,
     });
-    // Resting, the work thread it follows up is not over: 끝남 leaves it to
-    // `자동화가`, which lists it though the operator opened it.
+    // Resting, the work thread it follows up is not over: it stands in 진행
+    // 중, opened in the room, never in `자동화가`, which holds what an
+    // automation opened (round-3 S17, 정한 것 28).
+    runtime.snapshot_delta_payload(0);
+    let going = json!({"bot": "hide", "place": "all", "ongoing": true});
+    assert!(listed(&mut runtime, going).0.contains(&send.thread));
     let over = json!({"bot": "hide", "place": "all", "ongoing": false});
     assert!(!listed(&mut runtime, over).0.contains(&send.thread));
     let automated = json!({"bot": "hide", "place": "all", "opened": {"kind": "automation"}});
-    assert_eq!(listed(&mut runtime, automated).0, vec![send.thread]);
+    assert!(listed(&mut runtime, automated).0.is_empty());
 
     thread_call(
         &mut runtime,
@@ -1042,6 +1046,52 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
         .unwrap();
     assert_eq!(run["state"], "succeeded", "{shown}");
     assert!(shown["thread"].get("ask").is_none(), "{shown}");
+}
+
+/// Review S4, round 2: folding a call (×) ends its run as `했어` would,
+/// and no call stands or rings again over the folded one.
+#[test]
+fn a_folded_call_ends_its_run_and_rings_no_more() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let added = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "name": "Papers", "task": TASK, "bot": {"id": "hide"},
+            "schedule": {"kind": "daily", "time": later()}, "notify": "call",
+        }),
+    )
+    .unwrap();
+    let id = added["id"].as_str().unwrap().to_owned();
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    let now = super::super::unix_milliseconds();
+    settle(&mut runtime, now);
+    answer(&mut runtime, &received, None, now + 2_000);
+    runtime.compose_desk_threads();
+    let asked = runtime
+        .snapshot
+        .desk_threads
+        .as_deref()
+        .and_then(|section| section.asks.iter().find(|ask| ask.thread == 1))
+        .map(|ask| ask.id.clone())
+        .expect("the call stands in 내 차례");
+    assert!(event(
+        &mut runtime,
+        "desk_ask_fold",
+        json!({"id": asked, "status": "dismissed"}),
+    ));
+    runtime.snapshot_delta_payload(0);
+    runtime.tick_automations(now + 10_000);
+    runtime.tick_automations(now + 20_000);
+    runtime.compose_desk_threads();
+    let section = runtime.snapshot.desk_threads.clone().unwrap();
+    assert!(
+        section.asks.iter().all(|ask| ask.thread != 1),
+        "no call rings again: {:?}",
+        section.asks
+    );
+    let run = &records(&mut runtime, &id)[0];
+    assert_eq!(run["state"], "succeeded", "{run}");
 }
 
 /// Round-3 S20: a bot automation from before one thread per automation

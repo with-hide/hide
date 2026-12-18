@@ -305,6 +305,16 @@ impl Runtime {
         Some((line.agent, line.profile.clone()))
     }
 
+    /// Whether thread `thread` holds automation `id`'s call, open or folded
+    /// (불러 주기): its line keeps the call until it is answered.
+    pub(in crate::runtime) fn desk_automation_call_stands(&self, thread: u64, id: &str) -> bool {
+        self.desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.ask.as_ref())
+            .is_some_and(|ask| ask.call.as_deref() == Some(id))
+    }
+
     /// Whether thread `thread` puts a question to the operator: its
     /// agent's, Hide AI's read of its last reply, or an automation's call;
     /// a time comes to nothing while one stands (round-3 decision 8).

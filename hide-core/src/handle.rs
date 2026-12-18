@@ -323,11 +323,16 @@ impl PreparedChanges {
 /// `desk_typing`, at most the boxes the core holds as written in
 /// ([`crate::model::DESK_MAX_WRITING`]; a body memory holds is not read
 /// again), whose seat opens ahead
-/// with the thread's conversation (mission-132). Only an event that names a
-/// Hide Bot kind is parsed here, and `desk_thread_seen` moves the line
-/// alone.
+/// with the thread's conversation (mission-132); and an automation's
+/// registration of a draft card the thread of its card, whose reply holds
+/// it (round-3 카드, the phone's `add`). Only an event that names a Hide Bot
+/// kind or `automation_add` is parsed here, and `desk_thread_seen` moves the
+/// line alone.
 fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
-    if !bytes.windows(6).any(|window| window == b"\"desk_") {
+    const ADD: &[u8] = b"\"automation_add\"";
+    if !bytes.windows(6).any(|window| window == b"\"desk_")
+        && !bytes.windows(ADD.len()).any(|window| window == ADD)
+    {
         return Vec::new();
     }
     #[derive(serde::Deserialize)]
@@ -342,6 +347,8 @@ fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
         thread: Option<u64>,
         #[serde(default)]
         boxes: Vec<Named>,
+        #[serde(default)]
+        card: Option<Named>,
     }
     #[derive(serde::Deserialize)]
     struct Named {
@@ -351,6 +358,13 @@ fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
     let Ok(event) = serde_json::from_slice::<Event>(bytes) else {
         return Vec::new();
     };
+    if event.kind == "automation_add" {
+        return event
+            .payload
+            .and_then(|payload| payload.card?.thread)
+            .into_iter()
+            .collect();
+    }
     if !event.kind.starts_with("desk_") || event.kind == "desk_thread_seen" {
         return Vec::new();
     }
@@ -2661,6 +2675,25 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use std::io::Read;
+
+    /// Review S5, round 2: the phone's registration of a draft card names
+    /// the card's thread, whose body is read in before the call, as a Hide
+    /// Bot event names its thread; a plain `add` names none.
+    #[test]
+    fn a_draft_card_s_registration_reads_its_thread_in_first() {
+        let add = |payload: serde_json::Value| {
+            super::desk_event_threads(
+                json!({"schema_version": 1, "kind": "automation_add", "payload": payload})
+                    .to_string()
+                    .as_bytes(),
+            )
+        };
+        assert_eq!(
+            add(json!({"card": {"thread": 7, "item": 3, "draft": 0}, "schedule": {}})),
+            vec![7]
+        );
+        assert!(add(json!({"name": "n", "task": "t"})).is_empty());
+    }
     use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 

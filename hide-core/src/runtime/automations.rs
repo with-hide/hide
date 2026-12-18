@@ -1124,13 +1124,17 @@ impl Runtime {
                     .map(|automation| {
                         (
                             automation.bot_run.again_at_unix_ms.is_some(),
+                            self.desk_automation_call_stands(post.number, &automation.id),
                             (automation.id.clone(), automation.name.clone()),
                         )
                     });
                 match call {
-                    Some((true, _)) => return false,
+                    Some((true, ..)) => return false,
+                    // The operator folded the call (×): this run is over as
+                    // `했어` would end it, and no call rings again.
+                    Some((false, true, _)) => {}
                     // A call that cannot stand ends the run as its turn did.
-                    Some((false, call)) => {
+                    Some((false, false, call)) => {
                         if self.desk_automation_call(post.number, call) {
                             return true;
                         }
@@ -1211,10 +1215,14 @@ impl Runtime {
         let Some(automation) = self.automation_mut(id) else {
             return;
         };
-        let run = automation.active_run().map(|run| run.number);
+        // A call answered after its run ended (a folded one opened again)
+        // has no run left to call for.
+        let Some(number) = automation.active_run().map(|run| run.number) else {
+            return;
+        };
         if again {
             automation.bot_run.again_at_unix_ms = Some(now.saturating_add(CALL_AGAIN_MS));
-        } else if let Some(number) = run {
+        } else {
             let key = (id.to_owned(), number);
             self.finish_run(&key, RunState::Succeeded, None, Close::Now, now);
             if let Some(automation) = self.automation_mut(id) {

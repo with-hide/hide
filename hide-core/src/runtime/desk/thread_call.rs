@@ -1531,21 +1531,15 @@ fn passes_filter(line: &ThreadLine, filter: Option<&crate::model::DeskBotFilter>
 
 /// Whether `line`, one of a bot's threads other than its lasting
 /// conversation, was opened as `opened` says (`거르기 › 어디서 연 스레드`);
-/// none takes every one. `자동화가` takes a thread an automation opened
-/// and one a live automation wakes (`automated`), as a work thread it
-/// follows up. A place outside is named as `DeskOutsidePlace` names it: a
-/// connection by its id, a program by its name.
-fn opened_in(
-    line: &ThreadLine,
-    opened: Option<&crate::model::DeskThreadsOpened>,
-    automated: bool,
-) -> bool {
+/// none takes every one. A place outside is named as `DeskOutsidePlace`
+/// names it: a connection by its id, a program by its name.
+fn opened_in(line: &ThreadLine, opened: Option<&crate::model::DeskThreadsOpened>) -> bool {
     use crate::model::{DeskThreadOpener, DeskThreadsOpened};
     let automation = matches!(line.opener, DeskThreadOpener::Automation { .. });
     match opened {
         None => true,
         Some(DeskThreadsOpened::Room) => line.source.is_none() && !automation,
-        Some(DeskThreadsOpened::Automation) => line.source.is_none() && (automation || automated),
+        Some(DeskThreadsOpened::Automation) => line.source.is_none() && automation,
         Some(DeskThreadsOpened::Outside) => line.source.is_some(),
         Some(DeskThreadsOpened::Place { place, id, name }) => {
             line.source == Some(*place)
