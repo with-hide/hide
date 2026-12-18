@@ -919,7 +919,8 @@ def windows_lanes(status, name, crates, root=ROOT, change=None):
     path = PurePosixPath(name)
     lanes, _, _ = classify(path, status, crates, root) if status in ("A", "M", "D") else (None, None, None)
     rust = (name == "Cargo.lock" or (lanes is not None and (
-        path.parts[0] in crates or path.parts[:2] == ("vendor", "portable-pty"))))
+        path.parts[0] in crates
+        or path.parts[:2] in (("vendor", "portable-pty"), ("vendor", "whisper-rs-sys")))))
     if rust:
         return own - set(RUST_WINDOWS_OFF), why
     return own, why
@@ -1318,6 +1319,9 @@ def classify(path, status, crates, root):
     if parts[:2] == ("vendor", "portable-pty"):
         # The root manifest patches it in for the holder, its one user.
         crate = crates.get("hide-holder")
+    if parts[:2] == ("vendor", "whisper-rs-sys"):
+        # The root manifest patches it in for hide-voice, its one user.
+        crate = crates.get("hide-voice")
     if path.as_posix() == DEVICE_KIT_CONTRACT:
         crate = crates.get("hide-node")
     if path.as_posix() == PEER_LINK_CONTRACT:
