@@ -2121,6 +2121,7 @@ impl Runtime {
                 attachments: files,
                 author,
                 intent,
+                spoken,
             });
             self.desk.threads.changed(thread);
             self.automation_call_answered(&automation, again);

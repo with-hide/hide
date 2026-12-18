@@ -214,6 +214,7 @@ impl Runtime {
             intent: Some(post.intent),
             hotkey: None,
             turn: None,
+            spoken: false,
         });
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
