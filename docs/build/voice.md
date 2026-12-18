@@ -1,6 +1,6 @@
 # The speech engine's native build
 
-- Code: `hide-voice/Cargo.toml`, `.cargo/config.toml`
+- Code: `hide-voice/Cargo.toml`, `hide-voice/build.rs`, `scripts/verify-cargo.sh`, `.github/workflows/voice-engine.yml`
 - Index: [BUILD.md](../BUILD.md)
 
 ## What a build machine needs for dictation
@@ -19,7 +19,9 @@ GitHub's macOS, Windows and Linux images carry all three; the Mac mini runner ne
 ## A build any processor of its kind runs
 
 whisper.cpp's build turns on every instruction the compiling processor has unless `GGML_NATIVE` is off, and a binary CI built that way would stop with an illegal instruction on an older processor.
-`.cargo/config.toml` sets `GGML_NATIVE=OFF` for every cargo command in the workspace, which `whisper-rs-sys` passes to CMake.
-On x86-64 the code then needs AVX2, FMA and F16C (processors since about 2013), and `hide_voice::cpu_supported` refuses a session on one without them instead of letting it crash ([0069](../adr/0069-dictation-on-this-machine.md#the-crate)); on Apple silicon and 64-bit Arm the baseline needs nothing beyond what every such processor has.
+`scripts/verify-cargo.sh`, which every build and check goes through, sets `GGML_NATIVE=OFF` over any value the caller carried, and `whisper-rs-sys` passes it to CMake.
+It also names the x86-64 baseline in full, `GGML_SSE42`, `GGML_AVX`, `GGML_AVX2`, `GGML_BMI2`, `GGML_FMA` and `GGML_F16C` on (processors since about 2013): whisper.cpp's own defaults turn every one of them off when `SOURCE_DATE_EPOCH` is set or the build is a cross build, which would leave a much slower engine with no error. Other processors ignore them.
+`hide-voice/build.rs` refuses a build these settings did not reach, a plain `cargo` run past the script included, rather than ship a binary for one machine: build through `bash scripts/verify-cargo.sh`.
+`hide_voice::cpu_supported` checks the same instructions at run time and refuses a processor without them ([0069](../adr/0069-dictation-on-this-machine.md#the-crate)); on Apple silicon and 64-bit Arm the baseline needs nothing beyond what every such processor has.
 A debug build still compiles whisper.cpp with optimizations (`whisper-rs-sys` builds it `RelWithDebInfo`), so a test transcribes at nearly release speed.
 On macOS the Metal backend's shaders are embedded in the binary (`GGML_METAL_EMBED_LIBRARY`), so nothing beside `hided` is shipped for it.

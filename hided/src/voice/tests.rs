@@ -41,8 +41,13 @@ fn assert_invalid(def: &str, instance: Value) {
     assert!(!validator.is_valid(&instance), "{def} took {instance}");
 }
 
-/// A stand-in engine: each phrase reads as `말 <n> words`.
-struct Fake(usize);
+/// A stand-in engine: each phrase reads as `말 <n> words`; while a gate is
+/// set, its second phrase says it reached the gate and waits there until
+/// the gate is released, so the first one's result is on its way by then.
+struct Fake {
+    count: usize,
+    gate: Gate,
+}
 
 impl Transcriber for Fake {
     fn transcribe(
@@ -51,13 +56,33 @@ impl Transcriber for Fake {
         _language: Option<&'static str>,
         _abort: &Arc<AtomicBool>,
     ) -> Result<String, hide_voice::EngineFailed> {
-        self.0 += 1;
-        Ok(format!("말 {} words", self.0))
+        let gated = if self.count == 1 {
+            self.gate.lock().unwrap().take()
+        } else {
+            None
+        };
+        if let Some((entered, release)) = gated {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
+        self.count += 1;
+        Ok(format!("말 {} words", self.count))
     }
 }
 
+/// Where the stand-in engine reached its gate, and what releases it.
+type GateEnds = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+type Gate = Arc<std::sync::Mutex<Option<GateEnds>>>;
+
 /// A dictation service whose model is in place when `ready`.
 fn dictation(ready: bool) -> (Arc<Dictation>, tempfile::TempDir) {
+    let (dictation, dir, _) = rig(ready, true);
+    (dictation, dir)
+}
+
+/// A dictation service, its processor able to run the engine when `cpu`,
+/// and the gate its stand-in engine waits at.
+fn rig(ready: bool, cpu: bool) -> (Arc<Dictation>, tempfile::TempDir, Gate) {
     let dir = tempfile::tempdir().unwrap();
     if ready {
         std::fs::write(dir.path().join("model.bin"), b"four").unwrap();
@@ -73,30 +98,24 @@ fn dictation(ready: bool) -> (Arc<Dictation>, tempfile::TempDir) {
     let models = ModelStore::new(dir.path().to_owned(), spec, move |state| {
         told.send_replace(state);
     });
-    let loader: Loader = Box::new(|| Ok(Box::new(Fake(0)) as Box<dyn Transcriber>));
-    let voice = Voice::with(models, loader, Duration::from_secs(60), true);
-    (Dictation::around(voice, model), dir)
+    let gate: Gate = Arc::default();
+    let shared = Arc::clone(&gate);
+    let loader: Loader = Box::new(move || {
+        Ok(Box::new(Fake {
+            count: 0,
+            gate: Arc::clone(&shared),
+        }) as Box<dyn Transcriber>)
+    });
+    let voice = Voice::with(models, loader, Duration::from_secs(60), cpu);
+    (Dictation::around(voice, model), dir, gate)
 }
 
-/// `ms` of a voice: a tone with a syllable gap every 400 ms.
 fn speech(ms: usize) -> Vec<u8> {
-    (0..ms * 16)
-        .flat_map(|i| {
-            let t = i as f32 / 16_000.0;
-            let loud = if (4_800..6_080).contains(&(i % 6_400)) {
-                0.001
-            } else {
-                0.2
-            };
-            (((t * 220.0 * std::f32::consts::TAU).sin() * loud * 32_767.0) as i16).to_le_bytes()
-        })
-        .collect()
+    hide_voice::sample::pcm(&hide_voice::sample::speech(ms))
 }
 
 fn hush(ms: usize) -> Vec<u8> {
-    (0..ms * 16)
-        .flat_map(|i| (if i % 2 == 0 { 30_i16 } else { -30 }).to_le_bytes())
-        .collect()
+    hide_voice::sample::pcm(&hide_voice::sample::hush(ms))
 }
 
 /// The header of a binary audio frame, as a window frames one.
@@ -121,6 +140,20 @@ async fn next(connection: &mut Connection) -> String {
     tokio::time::timeout(Duration::from_secs(10), connection.next())
         .await
         .expect("a frame")
+}
+
+/// The next frame that is not the model's state, whose states it keeps in
+/// `models`.
+async fn next_result(connection: &mut Connection, models: &mut Vec<String>) -> String {
+    loop {
+        let frame = next(connection).await;
+        let read: Value = serde_json::from_str(&frame).unwrap();
+        if read["type"] != "voice_model" {
+            return frame;
+        }
+        assert_frame(&frame, "voiceModel");
+        models.push(read["payload"]["state"].as_str().unwrap().to_owned());
+    }
 }
 
 fn start(session: &str) -> Value {
@@ -148,22 +181,23 @@ fn the_contract_names_every_kind_and_frame_the_daemon_speaks() {
         schema["$defs"]["voiceAudioHeader"]["properties"]["type"]["const"],
         AUDIO
     );
-    // Every reason the daemon may send is one the contract lists.
-    for reason in [
-        "busy",
-        "model_missing",
-        "model_failed",
-        "cpu_unsupported",
-        "invalid_request",
-        "unknown_session",
-        "transcribe_failed",
-    ] {
+    // The reasons the daemon sends are the ones the contract lists.
+    for reason in Reason::ALL {
         assert_frame(&error_frame(Some("s"), reason), "voiceError");
     }
+    let listed: Vec<&str> = schema["$defs"]["voiceError"]["properties"]["reason"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reason| reason.as_str().unwrap())
+        .collect();
+    let sent: Vec<&str> = Reason::ALL.iter().map(|reason| reason.as_str()).collect();
+    assert_eq!(listed, sent);
     for state in [
         ModelState::Missing,
         ModelState::Downloading { percent: 42 },
         ModelState::Ready,
+        ModelState::Loading,
         ModelState::Failed(hide_voice::DownloadFailure::Network),
         ModelState::Failed(hide_voice::DownloadFailure::Checksum),
         ModelState::Failed(hide_voice::DownloadFailure::Disk),
@@ -195,6 +229,7 @@ fn the_contract_names_every_kind_and_frame_the_daemon_speaks() {
 async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
     let (dictation, _dir) = dictation(true);
     let mut window = dictation.connection();
+    let mut models = Vec::new();
     let ready = assert_frame(
         &window.event("voice_model_read", &json!({}))[0],
         "voiceModel",
@@ -203,12 +238,15 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
     assert!(window.event("voice_start", &start("s1")).is_empty());
     assert!(send(&mut window, "s1", &speech(1_000)).is_empty());
     assert!(send(&mut window, "s1", &hush(1_400)).is_empty());
-    let phrase = assert_frame(&next(&mut window).await, "voicePhrase");
+    let phrase = assert_frame(&next_result(&mut window, &mut models).await, "voicePhrase");
     assert_eq!(
         phrase["payload"],
         json!({"session": "s1", "index": 0, "text": "말 1 words"})
     );
-    let end = assert_frame(&next(&mut window).await, "voiceUtteranceEnd");
+    let end = assert_frame(
+        &next_result(&mut window, &mut models).await,
+        "voiceUtteranceEnd",
+    );
     assert_eq!(end["payload"], json!({"session": "s1"}));
     assert!(send(&mut window, "s1", &speech(600)).is_empty());
     assert_valid(
@@ -221,13 +259,21 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
             .event("voice_stop", &json!({"session": "s1"}))
             .is_empty()
     );
-    let phrase = assert_frame(&next(&mut window).await, "voicePhrase");
+    let phrase = assert_frame(&next_result(&mut window, &mut models).await, "voicePhrase");
     assert_eq!(phrase["payload"]["index"], 1);
-    let last = assert_frame(&next(&mut window).await, "voiceFinal");
+    let last = assert_frame(&next_result(&mut window, &mut models).await, "voiceFinal");
     assert_eq!(
         last["payload"],
         json!({"session": "s1", "text": "말 1 words 말 2 words", "capped": false})
     );
+    // A window that follows the model saw it load for the first session.
+    assert!(
+        models
+            .iter()
+            .all(|state| state == "loading" || state == "ready"),
+        "{models:?}"
+    );
+    assert_eq!(*dictation.model.borrow(), ModelState::Ready);
     // Audio and a stop sent before the window read its final are dropped.
     assert!(send(&mut window, "s1", &speech(100)).is_empty());
     assert!(
@@ -348,4 +394,75 @@ fn a_test_s_own_model_reads_ready_and_is_never_downloaded() {
         );
     }
     assert!(!hide_kit::layout::voice_models(home.path()).exists());
+}
+
+#[test]
+fn a_processor_the_engine_cannot_run_on_is_offered_no_model() {
+    let (dictation, dir, _) = rig(false, false);
+    let mut window = dictation.connection();
+    for kind in ["voice_model_read", "voice_model_download"] {
+        let refused = assert_frame(&window.event(kind, &json!({}))[0], "voiceError");
+        assert_eq!(
+            refused["payload"],
+            json!({"session": null, "reason": "cpu_unsupported"})
+        );
+    }
+    // Nothing was downloaded.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_session_sends_nothing_more_even_what_was_on_its_way() {
+    let (dictation, _dir, gate) = rig(true, true);
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    *gate.lock().unwrap() = Some((entered_tx, released));
+    let mut window = dictation.connection();
+    assert!(window.event("voice_start", &start("s")).is_empty());
+    for _ in 0..2 {
+        assert!(send(&mut window, "s", &speech(600)).is_empty());
+        assert!(send(&mut window, "s", &hush(600)).is_empty());
+    }
+    // The first phrase's text waits to be sent and the engine reads the
+    // second when the window cancels.
+    tokio::task::block_in_place(|| entered.recv_timeout(Duration::from_secs(10))).unwrap();
+    assert!(
+        window
+            .event("voice_cancel", &json!({"session": "s"}))
+            .is_empty()
+    );
+    drop(release);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), window.next())
+            .await
+            .is_err()
+    );
+    // A session that reuses the id gets only its own results.
+    let free = tokio::task::block_in_place(|| dictation.voice.wait_free(Duration::from_secs(10)));
+    assert!(free);
+    assert!(window.event("voice_start", &start("s")).is_empty());
+    assert!(send(&mut window, "s", &speech(600)).is_empty());
+    assert!(send(&mut window, "s", &hush(600)).is_empty());
+    let phrase = assert_frame(&next(&mut window).await, "voicePhrase");
+    assert_eq!(phrase["payload"]["index"], 0);
+}
+
+#[test]
+fn a_view_of_another_machine_answers_its_voice_frames_here_and_passes_the_rest_on() {
+    let (dictation, _dir) = dictation(true);
+    let mut view = dictation.connection();
+    let read = json!({"schema_version": 2, "kind": "voice_model_read", "payload": {}});
+    let answered = text_here(&mut view, &read.to_string()).expect("answered here");
+    assert_eq!(
+        assert_frame(&answered[0], "voiceModel")["payload"]["state"],
+        "ready"
+    );
+    // Another kind, even one whose text names a voice kind, goes on.
+    let key = json!({"schema_version": 2, "kind": "key", "payload": {"text": "\"voice_start"}});
+    assert!(text_here(&mut view, &key.to_string()).is_none());
+    // So does an attachment's binary frame.
+    assert!(
+        view.audio(&json!({"request_id": "r", "offset": 0, "eof": true}), &[1])
+            .is_none()
+    );
 }

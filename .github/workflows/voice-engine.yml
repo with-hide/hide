@@ -1,0 +1,59 @@
+# Real Whisper on every system: hide-voice's ignored test, which downloads a
+# pinned model and transcribes a Korean recording with English words phrase
+# by phrase (hide-voice/tests/it/whisper.rs, docs/adr/0069). The pull-request
+# lanes leave it out, since a download may never fail CI at random
+# (docs/testing/flaky.md); this workflow is outside `verify`, so a failed
+# download blocks no merge, and the model is cached by its digest. It runs
+# weekly, on demand, and for a pull request that changes the engine or its
+# build settings, so a whisper-rs or whisper.cpp bump is read by a real model.
+name: voice engine
+on:
+  schedule:
+    - cron: '23 19 * * 0'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'hide-voice/**'
+      - 'scripts/verify-cargo.sh'
+      - '.github/workflows/voice-engine.yml'
+permissions:
+  contents: read
+concurrency:
+  group: voice-engine-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  real-model:
+    name: real Whisper (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            runner: ubuntu-latest
+          - system: windows
+            runner: windows-latest
+          - system: macos
+            runner: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      # Reads the workspace set another lane saves (docs/BUILD.md, "CI's Rust caches").
+      - uses: ./.github/actions/rust-cache
+        with:
+          set: workspace
+          save: false
+      # The small model the test pins, by its SHA-256 (`SMALL` in whisper.rs).
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/voice-models
+          key: voice-model-ggml-small-q5_1-ae85e4a935d7a567
+      - name: A Korean recording with English words, phrase by phrase
+        timeout-minutes: 45
+        env:
+          HIDE_TEST_VOICE_MODELS: ${{ runner.temp }}/voice-models
+        run: bash scripts/verify-cargo.sh test-scoped -p hide-voice --test it -- --include-ignored --nocapture

@@ -1,8 +1,0 @@
-# Build settings every cargo command in this workspace gets.
-
-[env]
-# whisper.cpp (hide-voice, through whisper-rs-sys) builds for the machine it
-# compiles on unless told otherwise, so a binary CI built would crash on an
-# older processor. Off, it builds for a fixed baseline: AVX2, FMA and F16C on
-# x86-64, which hide-voice checks at run time (docs/build/voice.md).
-GGML_NATIVE = "OFF"

@@ -43,13 +43,21 @@ pub const DICTATION: ModelSpec = ModelSpec {
 /// stops; the next request resumes it.
 const STALL: Duration = Duration::from_secs(30);
 const LOCK: &str = "download.lock";
+/// The longest a download waits for another daemon's download of the same
+/// model.
+const LOCK_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// Where the model stands on this machine.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModelState {
     Missing,
-    Downloading { percent: u8 },
+    Downloading {
+        percent: u8,
+    },
     Ready,
+    /// Ready, and being loaded for a session that started: the first
+    /// session after a while waits for it, while its audio is kept.
+    Loading,
     Failed(DownloadFailure),
 }
 
@@ -84,12 +92,39 @@ pub enum UseFailure {
 
 type Listener = Box<dyn Fn(ModelState) + Send + Sync>;
 
+/// What a store knows of its model, under one lock.
+#[derive(Default)]
+struct Known {
+    /// `None` until the folder was read.
+    state: Option<ModelState>,
+    /// A download thread runs.
+    fetching: bool,
+    /// Its stop was asked and not taken back.
+    stop: bool,
+}
+
+/// Why a download ended without the model.
+enum Stop {
+    /// The person stopped it.
+    Asked,
+    Failed(DownloadFailure),
+}
+
+impl From<DownloadFailure> for Stop {
+    fn from(failure: DownloadFailure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
 /// One model's folder and what is known of it in this process.
 pub struct ModelStore {
     dir: PathBuf,
     spec: ModelSpec,
     stall: Duration,
-    state: Mutex<Option<ModelState>>,
+    state: Mutex<Known>,
+    /// Asks a download under way to stop; read between its reads, and
+    /// settled under `state`'s lock ([`ModelStore::stop_confirmed`]).
+    stopping: AtomicBool,
     /// The file at the model's name matched its SHA-256 in this process.
     checked: AtomicBool,
     /// A test's own model file, used as it is ([`ModelStore::fixed`]).
@@ -109,7 +144,8 @@ impl ModelStore {
             dir,
             spec,
             stall: STALL,
-            state: Mutex::new(None),
+            state: Mutex::new(Known::default()),
+            stopping: AtomicBool::new(false),
             checked: AtomicBool::new(false),
             fixed: None,
             listener: Box::new(listener),
@@ -119,7 +155,11 @@ impl ModelStore {
     /// A store of one model file a test supplies (`HIDE_TEST_VOICE_MODEL`):
     /// always ready, never downloaded and never checked, so a test runs a
     /// small model of its choice where dictation would run the pinned one.
-    pub fn fixed(path: PathBuf, size: u64) -> Arc<Self> {
+    pub fn fixed(
+        path: PathBuf,
+        size: u64,
+        listener: impl Fn(ModelState) + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new(Self {
             dir: path.parent().map(Path::to_owned).unwrap_or_default(),
             spec: ModelSpec {
@@ -129,10 +169,14 @@ impl ModelStore {
                 size,
             },
             stall: STALL,
-            state: Mutex::new(Some(ModelState::Ready)),
+            state: Mutex::new(Known {
+                state: Some(ModelState::Ready),
+                ..Known::default()
+            }),
+            stopping: AtomicBool::new(false),
             checked: AtomicBool::new(true),
             fixed: Some(path),
-            listener: Box::new(|_| {}),
+            listener: Box::new(listener),
         })
     }
 
@@ -151,29 +195,39 @@ impl ModelStore {
     /// The model's state, read from the folder the first time: a file at
     /// the model's name and size is ready, anything else missing.
     pub fn state(&self) -> ModelState {
-        *self.lock_state().get_or_insert_with(|| {
-            match fs::metadata(self.dir.join(self.spec.file)) {
+        let mut known = self.lock_state();
+        self.known_state(&mut known)
+    }
+
+    fn known_state(&self, known: &mut Known) -> ModelState {
+        *known
+            .state
+            .get_or_insert_with(|| match fs::metadata(self.dir.join(self.spec.file)) {
                 Ok(meta) if meta.is_file() && meta.len() == self.spec.size => ModelState::Ready,
                 _ => ModelState::Missing,
-            }
-        })
+            })
     }
 
     /// Starts downloading the model unless it is ready or already
-    /// downloading, and answers its state after the request.
+    /// downloading, and answers its state after the request. A download
+    /// asked to stop that has not stopped yet goes on instead.
     pub fn download(self: &Arc<Self>) -> ModelState {
-        if self.fixed.is_some() {
-            return ModelState::Ready;
-        }
-        let read = self.state();
-        let mut state = self.lock_state();
-        let now = state.unwrap_or(read);
-        if matches!(now, ModelState::Ready | ModelState::Downloading { .. }) {
+        let mut known = self.lock_state();
+        let now = self.known_state(&mut known);
+        if matches!(now, ModelState::Ready | ModelState::Loading) {
             return now;
         }
+        if known.fetching {
+            known.stop = false;
+            self.stopping.store(false, Ordering::Release);
+            return now;
+        }
+        known.fetching = true;
+        known.stop = false;
+        self.stopping.store(false, Ordering::Release);
         let started = ModelState::Downloading { percent: 0 };
-        *state = Some(started);
-        drop(state);
+        known.state = Some(started);
+        drop(known);
         (self.listener)(started);
         let store = Arc::clone(self);
         let spawned = std::thread::Builder::new()
@@ -181,14 +235,70 @@ impl ModelStore {
             .spawn(move || {
                 let end = match store.fetch() {
                     Ok(()) => ModelState::Ready,
-                    Err(failure) => ModelState::Failed(failure),
+                    // The stop already said where the model stands.
+                    Err(Stop::Asked) => return,
+                    Err(Stop::Failed(failure)) => ModelState::Failed(failure),
                 };
+                store.lock_state().fetching = false;
                 store.set(end);
             });
+        // A thread the system refuses is out of resources, as a full disk
+        // is; the person's next try is the same either way.
         if spawned.is_err() {
+            self.lock_state().fetching = false;
             self.set(ModelState::Failed(DownloadFailure::Disk));
         }
         self.state()
+    }
+
+    /// Asks the download under way to stop. What arrived is kept for the
+    /// next download to resume from, and the model reads as missing once
+    /// the download stopped. Answers the state now.
+    pub fn stop_download(&self) -> ModelState {
+        let mut known = self.lock_state();
+        if known.fetching {
+            known.stop = true;
+            self.stopping.store(true, Ordering::Release);
+        }
+        self.known_state(&mut known)
+    }
+
+    /// Says the model is being loaded for a session, when it is ready.
+    pub(crate) fn loading(&self) {
+        if self.state() == ModelState::Ready {
+            self.set(ModelState::Loading);
+        }
+    }
+
+    /// Says a load ended: ready again, unless the load found the file
+    /// changed and said it is missing.
+    pub(crate) fn loaded(&self) {
+        if self.state() == ModelState::Loading {
+            self.set(ModelState::Ready);
+        }
+    }
+
+    /// Settles a stop the download saw asked for: it stops only when the
+    /// request still stands, which a new download takes back, and then the
+    /// model is missing, under one hold of the lock, so the next download
+    /// starts a fetch of its own.
+    fn stop_confirmed(&self) -> bool {
+        let mut known = self.lock_state();
+        if !known.stop {
+            return false;
+        }
+        known.fetching = false;
+        known.stop = false;
+        let changed = known.state.replace(ModelState::Missing) != Some(ModelState::Missing);
+        drop(known);
+        if changed {
+            (self.listener)(ModelState::Missing);
+        }
+        true
+    }
+
+    fn asked_to_stop(&self) -> bool {
+        self.stopping.load(Ordering::Acquire) && self.stop_confirmed()
     }
 
     /// The model's path once its bytes are checked in this process: the
@@ -215,14 +325,14 @@ impl ModelStore {
         }
     }
 
-    fn lock_state(&self) -> MutexGuard<'_, Option<ModelState>> {
+    fn lock_state(&self) -> MutexGuard<'_, Known> {
         self.state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
     fn set(&self, state: ModelState) {
-        let changed = self.lock_state().replace(state) != Some(state);
+        let changed = self.lock_state().state.replace(state) != Some(state);
         if changed {
             (self.listener)(state);
         }
@@ -230,13 +340,37 @@ impl ModelStore {
 
     /// Downloads the model into place, one download at a time across this
     /// account's daemons.
-    fn fetch(&self) -> Result<(), DownloadFailure> {
+    fn fetch(&self) -> Result<(), Stop> {
         hide_platform::fs::private::create_dir_all(&self.dir).map_err(|_| DownloadFailure::Disk)?;
         let lock = hide_platform::fs::private::open_or_create_file(&self.dir.join(LOCK))
             .map_err(|_| DownloadFailure::Disk)?;
         // Another daemon of this account may be downloading the same file:
-        // wait for it, then find the model in place.
-        lock.lock().map_err(|_| DownloadFailure::Disk)?;
+        // wait for it, then find the model in place. Its download fails
+        // once nothing arrives for the stall bound, so a wait past
+        // [`LOCK_WAIT`] is a holder that hung, reported as the network.
+        let mut lock = Some(lock);
+        let _held = loop {
+            let file = lock.take().expect("the lock file, until it is held");
+            let file_again = file.try_clone().map_err(|_| DownloadFailure::Disk)?;
+            match hide_platform::fs::lock::lock_file(
+                file,
+                hide_platform::fs::lock::Mode::Exclusive,
+                LOCK_WAIT,
+                &|| self.stopping.load(Ordering::Acquire),
+            ) {
+                Ok(hide_platform::fs::lock::Waited::Locked(held)) => break held,
+                Ok(hide_platform::fs::lock::Waited::Cancelled) => {
+                    if self.stop_confirmed() {
+                        return Err(Stop::Asked);
+                    }
+                    lock = Some(file_again);
+                }
+                Ok(hide_platform::fs::lock::Waited::TimedOut) => {
+                    return Err(DownloadFailure::Network.into());
+                }
+                Err(_) => return Err(DownloadFailure::Disk.into()),
+            }
+        };
         let finished = self.dir.join(self.spec.file);
         if fs::metadata(&finished).is_ok_and(|meta| meta.len() == self.spec.size) {
             return Ok(());
@@ -265,7 +399,7 @@ impl ModelStore {
         drop(file);
         if have != self.spec.size || sum != self.spec.sha256 {
             let _ = fs::remove_file(&part);
-            return Err(DownloadFailure::Checksum);
+            return Err(DownloadFailure::Checksum.into());
         }
         fs::rename(&part, &finished).map_err(|_| DownloadFailure::Disk)?;
         self.checked.store(true, Ordering::Release);
@@ -274,7 +408,7 @@ impl ModelStore {
 
     /// Appends the rest of the model to `file`, which holds `have` bytes,
     /// and answers how many it holds after.
-    fn receive(&self, file: &mut File, mut have: u64) -> Result<u64, DownloadFailure> {
+    fn receive(&self, file: &mut File, mut have: u64) -> Result<u64, Stop> {
         let agent = hide_kit::https::agent(self.spec.url, None, self.stall);
         let mut request = agent.get(self.spec.url);
         if have > 0 {
@@ -288,7 +422,7 @@ impl ModelStore {
                 file.set_len(0).map_err(|_| DownloadFailure::Disk)?;
                 have = 0;
             }
-            _ => return Err(DownloadFailure::Network),
+            _ => return Err(DownloadFailure::Network.into()),
         }
         file.seek(SeekFrom::Start(have))
             .map_err(|_| DownloadFailure::Disk)?;
@@ -301,13 +435,17 @@ impl ModelStore {
         let mut shown = percent(have, self.spec.size);
         self.set(ModelState::Downloading { percent: shown });
         loop {
+            if self.asked_to_stop() {
+                let _ = file.sync_all();
+                return Err(Stop::Asked);
+            }
             let read = match body.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => read,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => {
                     let _ = file.sync_all();
-                    return Err(DownloadFailure::Network);
+                    return Err(DownloadFailure::Network.into());
                 }
             };
             file.write_all(&buffer[..read])
@@ -577,11 +715,38 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_download_reads_missing_and_a_new_request_downloads_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = body();
+        let server = serve(body.clone(), vec![Serve::Whole]);
+        let (store, states) = store(dir.path(), spec_for(&body, &server.url));
+        // Another daemon is downloading: this one waits for the lock.
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let other = File::create(dir.path().join(LOCK)).unwrap();
+        other.lock().unwrap();
+        store.download();
+        assert_eq!(
+            states.recv().unwrap(),
+            ModelState::Downloading { percent: 0 }
+        );
+        store.stop_download();
+        assert_eq!(
+            states.recv_timeout(Duration::from_secs(20)).unwrap(),
+            ModelState::Missing
+        );
+        assert_eq!(store.state(), ModelState::Missing);
+        drop(other);
+        store.download();
+        assert_eq!(until_end(&states).last(), Some(&ModelState::Ready));
+        assert_eq!(fs::read(dir.path().join("model.bin")).unwrap(), body);
+    }
+
+    #[test]
     fn a_test_s_own_model_file_is_ready_as_it_is_and_never_downloaded() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tiny.bin");
         fs::write(&path, b"not the pinned model").unwrap();
-        let store = ModelStore::fixed(path.clone(), 20);
+        let store = ModelStore::fixed(path.clone(), 20, |_| {});
         assert_eq!(store.state(), ModelState::Ready);
         assert_eq!(store.download(), ModelState::Ready);
         assert_eq!(store.checked_path(), Ok(path));

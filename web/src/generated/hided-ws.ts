@@ -1499,7 +1499,7 @@ export interface VoiceStart {
   language?: string | null;
 }
 /**
- * Payload of a `voice_stop` or `voice_cancel` event: the session it ends. One naming a session this connection does not hold is answered with voice_error `unknown_session`, except the session that just ended, whose late stop or cancel changes nothing.
+ * Payload of a `voice_stop` or `voice_cancel` event: the session it ends. One naming a session this connection does not hold is answered with voice_error `unknown_session`, except the session that just ended, whose late stop or cancel changes nothing. A window may start a new session under an id it used before; the daemon tells the two apart itself, and nothing of the earlier one reaches the later.
  */
 export interface VoiceSession {
   session: string;
@@ -1512,10 +1512,10 @@ export interface VoiceAudioHeader {
   session: string;
 }
 /**
- * Payload of a voice_model frame: where the speech model stands on this machine. `missing` until it is downloaded, `downloading` with `percent` while it is fetched, `ready` once its file is whole and its SHA-256 matched, `failed` with `reason` when a download stopped: `network` (nothing arrived, or the server refused; what arrived is kept and the next download resumes from it), `checksum` (the file was not the pinned model; it was removed), `disk` (the file could not be written). `size_bytes` is the model's whole size.
+ * Payload of a voice_model frame: where the speech model stands on this machine. `missing` until it is downloaded, `downloading` with `percent` while it is fetched, `ready` once its file is whole and its SHA-256 matched, `loading` while a session that started waits for the model to load (the first session after the daemon started or after five idle minutes; its audio is kept meanwhile), then `ready` again, `failed` with `reason` when a download stopped: `network` (nothing arrived, or the server refused; what arrived is kept and the next download resumes from it), `checksum` (the file was not the pinned model; it was removed), `disk` (the file could not be written). `size_bytes` is the model's whole size.
  */
 export interface VoiceModel {
-  state: "missing" | "downloading" | "ready" | "failed";
+  state: "missing" | "downloading" | "ready" | "loading" | "failed";
   percent: number | null;
   reason: "network" | "checksum" | "disk" | null;
   size_bytes: number;
@@ -1543,7 +1543,7 @@ export interface VoiceFinal {
   capped: boolean;
 }
 /**
- * Payload of a voice_error frame: why a voice event failed, none of it about the microphone, which is the window's. `busy` refuses a start while another session runs on this machine; `model_missing` a start before the model is ready; `model_failed` a model that could not be loaded; `cpu_unsupported` a processor without the instructions the speech engine needs (AVX2, FMA and F16C on x86-64); `invalid_request` a payload or audio frame this contract does not allow; `unknown_session` a stop, cancel or audio frame naming no session of this connection; `transcribe_failed` a phrase the engine could not transcribe, which ends the session. `session` is null for an event that names none.
+ * Payload of a voice_error frame: why a voice event failed, none of it about the microphone, which is the window's. `busy` refuses a start while another session runs on this machine, or while this connection's own waits for its final; `model_missing` a start before the model is ready; `model_failed` a model that could not be loaded; `cpu_unsupported` a processor without the instructions the speech engine needs (AVX2, FMA and F16C on x86-64); `invalid_request` a payload or audio frame this contract does not allow; `unknown_session` a stop, cancel or audio frame naming no session of this connection; `transcribe_failed` a phrase the engine could not transcribe, or an engine that ended on a failure, which ends the session; `audio_stalled` a session that got no audio for 15 seconds, which it ends. `session` is null for an event that names none.
  */
 export interface VoiceError {
   session: string | null;
@@ -1554,5 +1554,6 @@ export interface VoiceError {
     | "cpu_unsupported"
     | "invalid_request"
     | "unknown_session"
-    | "transcribe_failed";
+    | "transcribe_failed"
+    | "audio_stalled";
 }
