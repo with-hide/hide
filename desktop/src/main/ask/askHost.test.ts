@@ -1243,6 +1243,24 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Review O6, 2026-12-18: a desk Hide whose page went never came back while the switch stayed on.
+  it("makes the desk Hide again when its page goes, a few times in a row, then gives up and opens beside the tray", async () => {
+    const { host, logged } = setup();
+    host.warm();
+    const desks = () => world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("desk-hide-preload.js"));
+    const gone = () => desks().at(-1)!.page["render-process-gone"]!({}, { reason: "crashed" });
+    gone();
+    const again = [desks().length, desks()[0]!.destroyed, desks().at(-1)!.visible];
+    gone();
+    gone();
+    gone();
+    const given = logged.filter(([event]) => event === "ask.desk_hide_given_up").length;
+    expect([again, desks().length, desks().every((window) => window.destroyed), given]).toEqual([[2, true, true], 4, true, 1]);
+    // Nothing stands on the screen: the small window opens where the tray is, not beside a Hide that is gone.
+    expect(host.miniAnchor()).not.toBeNull();
+    host.cool();
+  });
+
   // Operator, 2026-12-18: checked again, the desk Hide stood as an empty window, its page told nothing after the null.
   it("draws Hide again when it is put back on the screen", () => {
     const { host } = setup();

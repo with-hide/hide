@@ -279,12 +279,12 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (!shownStill) return;
     bridge?.endPicking();
     // A main window open now comes to the conversation by the `window_call` the send made; with none, the host opens one.
-    // The small window stays as it is, beside it.
+    // The small window folds into the desk Hide as that window takes the keyboard (the host's `otherWindowFocused`).
     if (pressed.open) bridge?.openHide();
   };
   // What a press inside the conversation would open is Hide's: the windows of this machine come forward on that
   // conversation by its number (a window open on another thread since included), the host shows one when none is open,
-  // and the small window stays as it is beside it, until the operator folds or closes it.
+  // and the small window folds into the desk Hide as that window takes the keyboard (the host's `otherWindowFocused`).
   // Only the conversation drawn here is opened, and only once the core took its number (it may have left): a refusal
   // keeps the window and says why (review round 2, S13). The core also moves the bot's kept side to it, so a main window
   // the host makes now lands on it.

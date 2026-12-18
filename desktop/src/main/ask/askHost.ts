@@ -7,12 +7,12 @@
 // sent before a pick go alone; the overlay stays over the screen, and a click
 // picks the app it outlined there, a drag a region, each moving the small window
 // there with its words. Escape closes both; `고르는 중` ends the pick and leaves
-// the small window; the chord, or its `앱 붙이기`, while the window stands turns
-// picking on again with the window where it is.
+// the small window; its `앱 붙이기` while the window stands turns picking on again
+// with the window where it is, and the chord then folds it (`chordPressed`).
 //
-//   idle -> choosing   the hotkey or `앱 붙이기`; Escape is held from here
+//   idle -> choosing   the hotkey with nothing out, or `앱 붙이기`; Escape is held from here
 //   choosing -> picked a click or a drag; the next one picks again
-//   any -> idle        Escape, `고르는 중`, the small window's close, its
+//   any -> idle        Escape, `고르는 중`, the chord, the small window's close, its
 //                      endPicking, the switch going off, quit, or a part failing
 //
 // The order at the press is the system's. On macOS the overlay takes the mouse
@@ -340,8 +340,8 @@ export class AskHost {
     ipcMain.on(ASK_FOLD_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.fold();
     });
-    // Hide's own window opens beside the small one, which stays as the operator left it: a pick still up ends, since its
-    // overlay would take every press on that window, and the keyboard is Hide's own window's from now on.
+    // Hide's own window opens: a pick still up ends, since its overlay would take every press on that window, and the
+    // keyboard is Hide's own window's from now on, so the small window folds into the desk Hide (`otherWindowFocused`).
     ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
       if (!this.fromAsk(event)) return;
       this.endPicking("open");
@@ -1244,12 +1244,14 @@ export class AskHost {
 
   /**
    * What the small window and the cards stand beside: the desk Hide (where a docked one peeks out), or the tray's item
-   * while the operator took Hide off the screen (Doop ⑧), else the work area's corner the tray stands in; null while
-   * Hide & Peek is off, and while the desk Hide could not be made.
+   * while the operator took Hide off the screen (Doop ⑧) or its window could not be made again, else the work area's
+   * corner the tray stands in; null while Hide & Peek is off, and while the desk Hide is being made.
    */
   private spot(): Rectangle | null {
     if (!this.warmed) return null;
-    if (this.desk.enabled) return this.desk.spot();
+    // Hide stands where it was put; once its window could not be made again (`DeskHide.gaveUp`), what stood beside it
+    // opens under the tray, as with Hide off the screen.
+    if (this.desk.enabled && !this.desk.gaveUp) return this.desk.spot();
     const tray = this.deps.trayAnchor();
     if (tray) return tray;
     const area = screen.getPrimaryDisplay().workArea;

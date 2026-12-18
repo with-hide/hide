@@ -111,7 +111,9 @@ listed! {
         Push = "push", "A notice: the desktop's, another computer's or the phone's";
         AppBadge = "app_badge", "The number on the desktop app's icon";
         DeviceTile = "device_tile", "The machine's tile on the device rail: its number or done dot";
-        ScreenMini = "screen_mini", "The desktop's screen mini over other apps: only Hide's own question for using the screen";
+        ScreenMini = "screen_mini", "The desktop's screen mini over other apps: only Hide's own question for using the screen, stepping aside while Hide & Peek's small window shows that question's conversation";
+        DeskHide = "desk_hide", "Hide & Peek's desk Hide, its pose and the bubble over it: Hide's question for using the screen, and the Hide & Peek conversations' own question, work and answer not read";
+        PeekTray = "peek_tray", "Hide & Peek's face in the menu bar or tray: its dot and status line, which follow the desk Hide's pose";
     }
 }
 
@@ -160,6 +162,8 @@ pub struct Row {
     pub app_badge: Option<Place>,
     pub device_tile: Option<Place>,
     pub screen_mini: Option<Place>,
+    pub desk_hide: Option<Place>,
+    pub peek_tray: Option<Place>,
 }
 
 impl Row {
@@ -179,6 +183,8 @@ impl Row {
             Surface::AppBadge => self.app_badge,
             Surface::DeviceTile => self.device_tile,
             Surface::ScreenMini => self.screen_mini,
+            Surface::DeskHide => self.desk_hide,
+            Surface::PeekTray => self.peek_tray,
         }
     }
 }
@@ -208,6 +214,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // A pane of a connected device is the same as one of this machine.
         DeviceAgentTurn => Row {
@@ -224,6 +232,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AgentDone => Row {
             sidebar: DONE,
@@ -239,6 +249,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AgentWorking => Row {
             sidebar: None,
@@ -254,6 +266,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AgentResting => Row {
             sidebar: None,
@@ -269,6 +283,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         MissionAsk => Row {
             sidebar: NEEDS_YOU,
@@ -284,6 +300,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // A finished mission that still asks shows where an open one does
         // (operator decision 2026-12-05).
@@ -301,6 +319,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Put away, it leaves 내 차례 everywhere until a newer ask
         // (`docs/status-model/questions.md`).
@@ -318,6 +338,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Its question calls once, as its thread's line (BotThreadAsks),
         // never as the mission's own line as well (with-hide/hide#3802,
@@ -338,6 +360,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationPaused => Row {
             sidebar: NEEDS_YOU,
@@ -353,6 +377,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationPausedByOperator => Row {
             sidebar: None,
@@ -368,6 +394,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationLook => Row {
             sidebar: DONE,
@@ -383,6 +411,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Rests are the desktop's alone (`docs/ui-behavior/automations.md`).
         AutomationRest => Row {
@@ -399,6 +429,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationUnseenRun => Row {
             sidebar: None,
@@ -414,6 +446,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Past the frame's cap the phone lists it as a number of more lines,
         // and every count still counts it.
@@ -431,6 +465,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // A bot automation's results are the bot's: its post is a thread
         // (PRD bot-automation D-18, B14), whose reply is that thread's line
@@ -449,6 +485,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // With no post it is read as an agent's run is
         // (`docs/ui-behavior/automations.md`).
@@ -466,6 +504,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         BotAutomationPaused => Row {
             sidebar: NEEDS_YOU,
@@ -481,16 +521,25 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Hide's own question for using the screen stands where the
         // thread's question does, and in the desktop's screen mini too
         // (mission-156 takeover); read, it never rests as a read question
         // does, but stays a turn until answered: its agent waits on it,
         // stopped, and it is a permission no screen may miss (verify O-V5).
+        // The desk Hide and the tray take it from the thread's question
+        // (any thread's, the screen being one), and the small window too
+        // while it shows that thread, the mini then stepping aside.
         BotThreadScreenAsks => Row {
             screen_mini: NEEDS_YOU,
             ..row(BotThreadAsks)
         },
+        // The desk Hide and the tray show a thread's own question, work and
+        // unread reply only for Hide & Peek's conversations (`hotkeyActivity`),
+        // every one of the default bot's, the one shown or not, and Hide's
+        // `보기` opens the one that asks or answered (`AskActivity.about`).
         BotThreadAsks => Row {
             sidebar: NEEDS_YOU,
             tasks: NEEDS_YOU,
@@ -505,6 +554,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: NEEDS_YOU,
+            peek_tray: NEEDS_YOU,
         },
         // A thread is a session whose parent is its bot: its finished reply
         // not read stands where a session's finished turn does (mission-132
@@ -525,6 +576,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: DONE,
+            peek_tray: DONE,
         },
         // It rests on the phone as on the desktop (operator decision
         // 2026-12-05).
@@ -542,6 +595,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // A thread at work stands in the 태스크 list's 작업 중 and the
         // phone's as its own row, for itself and every session it started,
@@ -561,6 +616,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: WORKING,
+            peek_tray: WORKING,
         },
         // Off, Hide Bot calls no one (PRD bot-automation D-17): its ask is
         // drawn as a read one.
@@ -578,6 +635,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         BotThreadReadWhileOff => Row {
             sidebar: None,
@@ -593,6 +652,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Only this computer's Help on that machine's screen asks again,
         // so it rings nothing and no phone shows it (with-hide/hide#3786).
@@ -610,6 +671,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Beside this machine's own work, never in its numbers or its phone
         // (PRD device-connect-iroh D-50); its own machine rings this one.
@@ -627,6 +690,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         PeerOwnLine => Row {
             sidebar: NEEDS_YOU,
@@ -642,6 +707,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
     }
 }
