@@ -276,6 +276,8 @@ export class AskHost {
   private last: AskUpdate | null = null;
   /** The desk thread the small window's page shows, as it last said (`AskActivity.thread`). */
   private thread: number | null = null;
+  /** The conversation the desk Hide's pose speaks of, as the page last said (`AskActivity.about`). */
+  private about: number | null = null;
   /** `shownThread` as `smallMoved` last told it. */
   private toldThread: number | null = null;
   private watchingDisplays = false;
@@ -1192,11 +1194,15 @@ export class AskHost {
 
   /**
    * A press on the desk Hide, or its bubble's `보기`: the small window folds into it when it is out, else unfolds beside it
-   * with its conversation, or opens as the chord does when no conversation stood in it yet.
+   * with the conversation Hide's pose speaks of (the one that asks or answered, `about`, review S1), or the one it showed,
+   * or opens as the chord does when no conversation stood in it yet.
    */
   private toggle(): void {
     if (this.askOut()) return this.fold();
-    if (this.ask && !this.ask.isDestroyed() && this.last && !this.session) return this.back(true);
+    if (this.ask && !this.ask.isDestroyed() && this.last && !this.session) {
+      if (this.about !== null && this.about !== this.thread) this.ask.webContents.send(ASK_CONTINUE_CHANNEL, this.about);
+      return this.back(true);
+    }
     void this.press();
   }
 
@@ -1204,6 +1210,7 @@ export class AskHost {
   private followActivity(next: AskActivity): void {
     this.desk.follow(next);
     this.thread = next.thread;
+    this.about = next.about;
     this.moved();
   }
 

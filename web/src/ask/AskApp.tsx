@@ -423,9 +423,12 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const asks = section?.asks ?? NO_ASKS;
   // The desk Hide shows every Hide & Peek conversation of the bot, the one shown first: one that works, asks or holds an
   // answer while another stands in the window still shows.
-  const { working, asking, unread } = useMemo(() => {
-    const each = [row, ...rows.filter((one) => one.number !== row?.number)].map((one) => hotkeyActivity(one, one !== null && one.number === row?.number && liveTurn !== null, asks));
-    return { working: each.some((one) => one.working), asking: each.find((one) => one.asking !== null)?.asking ?? null, unread: each.some((one) => one.unread) };
+  // Its `보기` shows the conversation that asks, else the one that answered, wherever the window stood (review S1).
+  const { working, asking, unread, about } = useMemo(() => {
+    const each = [row, ...rows.filter((one) => one.number !== row?.number)].map((one) => ({ number: one?.number ?? null, ...hotkeyActivity(one, one !== null && one.number === row?.number && liveTurn !== null, asks) }));
+    const asked = each.find((one) => one.asking !== null);
+    const answered = each.find((one) => one.unread);
+    return { working: each.some((one) => one.working), asking: asked?.asking ?? null, unread: answered !== undefined, about: (asked ?? answered)?.number ?? null };
   }, [row, rows, liveTurn, asks]);
   // The bot answers: the box's send becomes the room's ■, which ends that answer (`deskStop`); Esc never does here.
   const answering = liveTurn !== null;
@@ -436,16 +439,17 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // never waits unseen (engineering principle 10).
   const agents = useShellStore((s) => s.desk?.agents);
   const held = row?.blocked ? { blocked: row.blocked, agent: agents?.find((one) => one.id === row.agent)?.label ?? agentProductName(row.agent) ?? "" } : null;
-  // Which thread it shows, so the screen mini never asks again what this window asks already.
-  const thread = row?.number ?? null;
+  // Which thread's conversation it shows drawn, so the screen mini never asks again what this window asks already; none
+  // while the list of past conversations stands in its place or the conversation's page is not drawn yet (review S2).
+  const [thread, setThread] = useState<number | null>(null);
   useEffect(() => {
-    bridge?.activity({ working, doing, asking, unread, thread });
-  }, [bridge, working, doing, asking, unread, thread]);
+    bridge?.activity({ working, doing, asking, unread, thread, about });
+  }, [bridge, working, doing, asking, unread, thread, about]);
 
   return (
     <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
       <AskHead platform={platform} title={row?.title || t("ask.keys.new")} listing={listing} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onHistory={() => setListing((open) => !open)} onNew={newTalk} onOpen={() => send(true)} onFold={() => away("fold")} />
-      {listing ? <AskHistory rows={rows} shown={talk.thread} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} /></LinkOpenContext.Provider> : null}
+      {listing ? <AskHistory rows={rows} shown={talk.thread} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} onDrawn={setThread} /></LinkOpenContext.Provider> : null}
       {!listing && talk.thread === null && talk.previous ? <AskPrevious row={threadRow(talk.previous.thread, section)} just={talk.previous.just} onContinue={continueTalk} /> : null}
       <AskBox
         update={target}
@@ -787,7 +791,7 @@ const NOT_BEGUN: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], m
  * first drew it, on through everything after it, its answer being written included and a message that waits for the
  * turn before it. A press keeps it.
  */
-function AskConversation({ row, named, dispatch, press, onOpenHide, onFile }: { row: DeskThreadRow; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void; onFile: (file: FoundAnswerPath) => void }) {
+function AskConversation({ row, named, dispatch, press, onOpenHide, onFile, onDrawn }: { row: DeskThreadRow; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void; onFile: (file: FoundAnswerPath) => void; /** Its thread once its page is drawn, null when it goes. */ onDrawn: (thread: number | null) => void }) {
   const { t } = useInterfaceTranslation();
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
   const read = useDeskThreadPage(row.number, row.rev, sweep);
@@ -815,6 +819,10 @@ function AskConversation({ row, named, dispatch, press, onOpenHide, onFile }: { 
   // Read only once its page holds what this window sent, so a page that failed or came late is never read for it.
   const drawn = read.state === "ready" && (first !== null || items.length > 0);
   useShownHere(dispatch, drawn ? row.number : null, press);
+  useEffect(() => {
+    onDrawn(drawn ? row.number : null);
+    return () => onDrawn(null);
+  }, [drawn, row.number, onDrawn]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
   const working = useMemo(() => threadTurnLine(liveTurn, row, asks, read.page?.queued[0]?.at_ms ?? null), [liveTurn, row, asks, read.page]);
   // The answer stays on its line from its last written word to the stored reply the page reads after the turn's end.

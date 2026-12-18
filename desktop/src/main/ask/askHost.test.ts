@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_PROBE_PATHS_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_CONTINUE_CHANNEL, ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_PROBE_PATHS_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -182,7 +182,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
   const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
   const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
-  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread });
+  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null, about: number | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread, about });
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
   // The overlay tells the window under the pointer, as the page sends it.
   const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
@@ -1044,7 +1044,7 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
   });
 
   it("poses for the most pressing of what goes on", () => {
-    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null };
+    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null, about: null };
     expect([
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, true, "using"),
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, false, "using"),
@@ -1121,6 +1121,28 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     expect(ask().visible).toBe(true);
     host.turnOff();
     expect(host.miniAnchor()).toBeNull();
+  });
+
+  // Review S1: its `보기` and a press on it show the conversation Hide speaks of (one that asks or answered), not the one
+  // the small window showed last.
+  it("unfolds the small window on the conversation Hide speaks of, not the one it showed last", async () => {
+    const { host, ask, activity, endPicking } = setup({ focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    endPicking();
+    const continued = () => ask().sent.filter(([channel]) => channel === ASK_CONTINUE_CHANNEL).map(([, thread]) => thread);
+    activity(true, "desk:7:2", false, null, 4, 7);
+    pressDesk();
+    expect(ask().visible).toBe(false);
+    pressDesk();
+    expect([ask().visible, continued()]).toEqual([true, [7]]);
+    // The one it shows already is not sent again.
+    activity(false, null, true, null, 7, 7);
+    pressDesk();
+    pressDesk();
+    expect(continued()).toEqual([7]);
+    host.cool();
   });
 
   // Doop ⑦: put against a screen edge, Hide half hides there and peeks out when it has something to say.
