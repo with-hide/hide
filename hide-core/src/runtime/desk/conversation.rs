@@ -474,6 +474,31 @@ impl Runtime {
         })
     }
 
+    /// Bot `named`'s conversation, made empty at `at_ms` when it has none
+    /// yet: a post placed there and a result returned there need one. Its
+    /// number.
+    pub(super) fn desk_room_made(
+        &mut self,
+        named: Option<String>,
+        at_ms: u64,
+    ) -> Result<u64, &'static str> {
+        let room = number(named.as_deref())?;
+        if self.desk.threads.line(room).is_none() {
+            let bot = self.desk.bots.owner(named.as_deref()).to_owned();
+            let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
+            let own = self.desk_post_selection(&bot, None);
+            let mut centre = ThreadLine::centre(named, &name, own, at_ms);
+            centre.number = room;
+            centre.profile_name = centre
+                .agent
+                .zip(centre.profile.as_deref())
+                .map(|(agent, id)| self.desk_profile_name(agent, id));
+            let empty = ThreadBody::centre(&centre);
+            self.desk.threads.insert(centre, empty);
+        }
+        Ok(room)
+    }
+
     /// A direct post is visible in the room but never enters its prompt
     /// queue. A draft instead points back to the exact item already there.
     pub(super) fn desk_place_post(
@@ -482,7 +507,6 @@ impl Runtime {
         body: &mut ThreadBody,
         initial: Initial,
     ) -> Result<(), &'static str> {
-        let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
         let room = number(line.bot.as_deref())?;
         let automation = line.opener.automation().is_some();
         let (item, asked_in) = if let Some(item) = initial.start {
@@ -495,18 +519,7 @@ impl Runtime {
                 (item, DeskThreadAskedIn::Thread)
             }
         } else {
-            if self.desk.threads.line(room).is_none() {
-                let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
-                let own = self.desk_post_selection(&bot, None);
-                let mut centre = ThreadLine::centre(line.bot.clone(), &name, own, body.head.at_ms);
-                centre.number = room;
-                centre.profile_name = centre
-                    .agent
-                    .zip(centre.profile.as_deref())
-                    .map(|(agent, id)| self.desk_profile_name(agent, id));
-                let empty = ThreadBody::centre(&centre);
-                self.desk.threads.insert(centre, empty);
-            }
+            self.desk_room_made(line.bot.clone(), body.head.at_ms)?;
             if self.desk.threads.retry_full_history(room) {
                 return Err("desk_thread_unsaved");
             }

@@ -1105,6 +1105,7 @@ mod tests {
             id: "a1".into(),
             name: "아침 이슈 정리".into(),
             day: "12-04".into(),
+            run: None,
         };
         let threads = DeskThreadsSection {
             rows: vec![posted, row(2, "hide")],

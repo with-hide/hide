@@ -1560,6 +1560,7 @@ impl Runtime {
                 (self.desk_owes(line) && self.desk_thread_can_move(line))
                     || line.ends.to_draw()
                     || !line.answers_to_draw.is_empty()
+                    || self.automation_wakes(line.number)
             })
             .map(|line| line.number)
             .collect();
@@ -1613,6 +1614,7 @@ impl Runtime {
             && !self.desk_goes(line)
             && self.desk.threads.body(number).is_some()
             && !self.desk.parent.told.contains_key(&number)
+            && !self.automation_wakes(number)
         {
             self.desk.threads.drop_body(number);
         }

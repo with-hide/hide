@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation remove <id|name>\nhide automation preview --schedule <when>";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -38,6 +38,11 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--effort",
             "--repo",
             "--bot",
+            "--notify",
+            "--until",
+            "--until-done",
+            "--method",
+            "--method-step",
         ],
         &["--worktree", "--run-now"],
     ),
@@ -58,12 +63,48 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--effort",
             "--repo",
             "--bot",
+            "--notify",
+            "--until",
+            "--until-done",
+            "--method",
+            "--method-step",
         ],
-        &["--no-repo", "--worktree", "--no-worktree", "--no-bot"],
+        &[
+            "--no-repo",
+            "--worktree",
+            "--no-worktree",
+            "--no-bot",
+            "--no-until",
+            "--no-method",
+        ],
     ),
     ("remove", &[], &[]),
     ("preview", &["--schedule"], &[]),
+    ("report", &["--note"], &[]),
+    (
+        "draft",
+        &[
+            "--name",
+            "--brief",
+            "--schedule",
+            "--kind",
+            "--profile",
+            "--model",
+            "--effort",
+            "--repo",
+            "--bot",
+            "--notify",
+            "--until",
+            "--until-done",
+            "--method",
+            "--method-step",
+        ],
+        &[],
+    ),
 ];
+
+/// The options given more than once, each value kept in order.
+const REPEATED: &[&str] = &["--method-step"];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AutomationCli {
@@ -98,10 +139,16 @@ pub enum Request {
     Add {
         name: String,
         task: String,
-        schedule: String,
+        /// None only for a draft (`hide automation draft`), whose 언제 the
+        /// operator fills.
+        schedule: Option<String>,
         /// What it runs: an agent in a folder, or a post to a bot.
         runs: Runs,
         run_now: bool,
+        keeps: Keeps,
+        /// Put it on the reply under way as a draft card (`hide automation
+        /// draft`).
+        draft: bool,
     },
     Edit {
         id: String,
@@ -115,6 +162,12 @@ pub enum Request {
         /// `Some(Some(_))` makes it write to a bot (`--bot`), `Some(None)`
         /// runs an agent again (`--no-bot`).
         bot: Option<Option<Bot>>,
+        keeps: Keeps,
+    },
+    /// A bot run tells how it ended (round-3 decision 4).
+    Report {
+        outcome: String,
+        note: Option<String>,
     },
     List,
     Show {
@@ -135,6 +188,32 @@ pub enum Request {
     Preview {
         schedule: String,
     },
+}
+
+/// A bot automation's notify, end and check method (round-3), as
+/// `--notify`, `--until`, `--until-done`, `--method` and `--method-step`
+/// give them, and on an edit `--no-until` and `--no-method`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Keeps {
+    pub notify: Option<String>,
+    /// `Some(None)`: until it is turned off (`--no-until`).
+    pub until: Option<Option<Until>>,
+    /// `Some(None)`: no check method (`--no-method`).
+    pub method: Option<Option<(String, Vec<String>)>>,
+}
+
+impl Keeps {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// When a bot automation ends by itself: through a day, or once a run
+/// reports `done`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Until {
+    Date(String),
+    Done(String),
 }
 
 /// What an added automation runs.
@@ -180,6 +259,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
     }
     let (_, valued, switches) = FLAGS.iter().find(|(name, ..)| *name == verb).ok_or(USAGE)?;
     let mut values = std::collections::BTreeMap::<&str, String>::new();
+    let mut repeated = Vec::<String>::new();
     let mut on = std::collections::BTreeSet::<&str>::new();
     let mut positional = Vec::new();
     let mut words = rest.iter();
@@ -195,6 +275,10 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             };
             if !admitted {
                 return Err(format!("{flag} needs a value"));
+            }
+            if REPEATED.contains(flag) {
+                repeated.push(value.clone());
+                continue;
             }
             if values.insert(flag, value.clone()).is_some() {
                 return Err(format!("{flag} is given twice"));
@@ -229,6 +313,44 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             None => Ok(None),
         }
     };
+    let keeps = {
+        let until = match (
+            take("--until"),
+            take("--until-done"),
+            on.contains("--no-until"),
+        ) {
+            (None, None, false) => None,
+            (Some(date), None, false) => Some(Some(Until::Date(date))),
+            (None, Some(condition), false) => Some(Some(Until::Done(condition))),
+            (None, None, true) => Some(None),
+            _ => return Err("give one of --until, --until-done and --no-until".to_owned()),
+        };
+        let method = match (take("--method"), on.contains("--no-method")) {
+            (Some(_), true) => return Err("give --method or --no-method, not both".to_owned()),
+            (Some(_), false) if repeated.len() > hide_core::automations::METHOD_STEPS_CAP => {
+                return Err(format!(
+                    "--method-step is given at most {} times",
+                    hide_core::automations::METHOD_STEPS_CAP
+                ));
+            }
+            (Some(line), false) => Some(Some((line, std::mem::take(&mut repeated)))),
+            (None, true) if repeated.is_empty() => Some(None),
+            (None, false) if repeated.is_empty() => None,
+            (None, _) => return Err("--method-step goes with --method".to_owned()),
+        };
+        let notify = take("--notify");
+        if notify
+            .as_deref()
+            .is_some_and(|notify| !matches!(notify, "found" | "collect" | "call"))
+        {
+            return Err("--notify takes found, collect or call".to_owned());
+        }
+        Keeps {
+            notify,
+            until,
+            method,
+        }
+    };
     let id = |positional: &[String]| match positional {
         [id] if key(id) => Ok(id.clone()),
         _ => Err(format!(
@@ -236,15 +358,21 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
         )),
     };
     let request = match verb.as_str() {
-        "add" => {
+        // A draft is an add the operator finishes: a bot's, which may leave
+        // its schedule out (round-3 카드).
+        "add" | "draft" => {
             if !positional.is_empty() {
                 return Err(USAGE.to_owned());
             }
-            let (Some(name), Some(task), Some(schedule)) =
+            let draft = verb == "draft";
+            let (Some(name), Some(task), schedule) =
                 (take("--name"), take("--brief"), take("--schedule"))
             else {
-                return Err("hide automation add needs --name, --brief and --schedule".to_owned());
+                return Err(format!("hide automation {verb} needs --name and --brief"));
             };
+            if schedule.is_none() && !draft {
+                return Err("hide automation add needs --name, --brief and --schedule".to_owned());
+            }
             let agent = agent(
                 take("--kind"),
                 take("--profile"),
@@ -261,6 +389,17 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                         agent,
                         project: folder,
                     })
+                }
+                None if draft => {
+                    return Err(
+                        "hide automation draft needs --bot, the bot whose reply holds it"
+                            .to_owned(),
+                    );
+                }
+                None if !keeps.is_empty() => {
+                    return Err(
+                        "--notify, --until, --until-done and --method go with --bot".to_owned()
+                    );
                 }
                 None => {
                     let Some(agent) = agent else {
@@ -282,6 +421,8 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 schedule,
                 runs,
                 run_now: on.contains("--run-now"),
+                keeps,
+                draft,
             }
         }
         "edit" => {
@@ -339,6 +480,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 && folder.is_none()
                 && worktree.is_none()
                 && bot.is_none()
+                && keeps.is_empty()
             {
                 return Err("hide automation edit needs at least one change".to_owned());
             }
@@ -351,8 +493,23 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 folder,
                 worktree,
                 bot,
+                keeps,
             }
         }
+        "report" => match positional.as_slice() {
+            [outcome] if matches!(outcome.as_str(), "found" | "nothing" | "unchecked" | "done") => {
+                Request::Report {
+                    outcome: outcome.clone(),
+                    note: take("--note"),
+                }
+            }
+            _ => {
+                return Err(
+                    "hide automation report takes one of found, nothing, unchecked or done"
+                        .to_owned(),
+                );
+            }
+        },
         "preview" => {
             if !positional.is_empty() {
                 return Err(USAGE.to_owned());
@@ -623,6 +780,44 @@ pub fn next_action(code: &str) -> &'static str {
         "automation_runs_bot" => {
             "It writes to a bot: change the bot's picks with --bot <bot> [--kind <kind> --model <model>] [--repo <path>], or run an agent with --no-bot --kind <kind>"
         }
+        "automation_runs_agent" => {
+            "--notify, --until, --until-done and --method go with a bot automation: add --bot <bot>, or leave them out for an agent automation"
+        }
+        "automation_until_past" => {
+            "That day has already passed on the machine that runs Hide; give today or a later day as YYYY-MM-DD"
+        }
+        "automation_until_invalid" => {
+            "Give --until a day as YYYY-MM-DD, such as 2026-12-31, or --until-done one line of at most 200 characters that says when it is done, such as \"#4139 is merged\""
+        }
+        "automation_method_invalid" => {
+            "Give --method one line of at most 200 characters, and at most 8 --method-step lines of the same length"
+        }
+        "automation_note_invalid" => "Give --note one line of at most 200 characters",
+        "automation_schedule_missing" => {
+            "Give --schedule; only a draft (hide automation draft) leaves it for the operator to choose"
+        }
+        "automation_draft_no_turn" => {
+            "Only a bot puts a draft on the reply it is writing, from its thread while its turn goes; make the automation with --schedule instead"
+        }
+        "automation_draft_no_bot" => "A draft writes to a bot: give --bot <bot>",
+        "automation_drafts_full" => {
+            "One reply holds four drafts at most; put the next one on your next reply"
+        }
+        "automation_card_unknown" => {
+            "That card is not on a thread of this bot any more; make the automation again from the bot's conversation"
+        }
+        "automation_report_no_run" => {
+            "Only an automation's run reports, from the bot thread it woke while that run goes; nothing here is an automation's run"
+        }
+        "automation_report_not_until_done" => {
+            "This automation runs until it is turned off or a day passes, not until done: report found or nothing"
+        }
+        "automation_thread_deleted" => {
+            "The operator deleted the thread it wakes, which stopped it: run hide automation resume <id>, and its next run makes a new thread"
+        }
+        "automation_unchecked" => {
+            "Three runs in a row could not check what they look at: tell the operator the last run's reason, and after it is fixed run hide automation resume <id>"
+        }
         other => crate::cli::request_next_action(other),
     }
 }
@@ -673,6 +868,31 @@ fn bot_json(bot: &Bot) -> Result<Value, &'static str> {
     Ok(value)
 }
 
+/// A bot automation's notify, end and check method as the core reads them
+/// (`hide_core::automations::{Notify, Until, Method}`), added to `call`.
+/// A day that is no `YYYY-MM-DD` is refused here with the core's own
+/// reason, since the core reads the call's shape before its lines.
+fn keeps_json(keeps: &Keeps, call: &mut Value) -> Result<(), &'static str> {
+    if let Some(notify) = &keeps.notify {
+        call["notify"] = json!(notify);
+    }
+    match &keeps.until {
+        Some(Some(Until::Date(date))) => {
+            hide_core::automations::Day::parse(date).map_err(|_| "automation_until_invalid")?;
+            call["until"] = json!({"date": date});
+        }
+        Some(Some(Until::Done(condition))) => call["until"] = json!({"done": condition}),
+        Some(None) => call["until"] = Value::Null,
+        None => {}
+    }
+    match &keeps.method {
+        Some(Some((line, steps))) => call["method"] = json!({"line": line, "steps": steps}),
+        Some(None) => call["method"] = Value::Null,
+        None => {}
+    }
+    Ok(())
+}
+
 /// The core's call for a parsed command, or the reason it is not one.
 fn call_json(request: &Request) -> Result<Value, &'static str> {
     let schedule = |text: &str| read_schedule(text).map(|schedule| json!(schedule));
@@ -684,14 +904,21 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             schedule: when,
             runs,
             run_now,
+            keeps,
+            draft,
         } => {
             let mut call = json!({
                 "call": "add",
                 "name": name,
                 "task": checked_task(task)?,
-                "schedule": schedule(when)?,
                 "run_now": run_now,
             });
+            if let Some(when) = when {
+                call["schedule"] = schedule(when)?;
+            }
+            if *draft {
+                call["draft"] = json!(true);
+            }
             match runs {
                 Runs::Agent {
                     agent,
@@ -704,6 +931,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
                 }
                 Runs::Bot(bot) => call["bot"] = bot_json(bot)?,
             }
+            keeps_json(keeps, &mut call)?;
             call
         }
         Request::Edit {
@@ -715,8 +943,10 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             folder: path,
             worktree,
             bot,
+            keeps,
         } => {
             let mut call = json!({"call": "edit", "id": id});
+            keeps_json(keeps, &mut call)?;
             match bot {
                 Some(Some(bot)) => call["bot"] = bot_json(bot)?,
                 Some(None) => call["bot"] = Value::Null,
@@ -742,6 +972,9 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
                 call["worktree"] = json!(worktree);
             }
             call
+        }
+        Request::Report { outcome, note } => {
+            json!({"call": "report", "outcome": outcome, "note": note})
         }
         Request::List => json!({"call": "list"}),
         Request::Show { id } => json!({"call": "show", "id": id}),
@@ -826,6 +1059,7 @@ pub fn from_wire(call: &Value) -> Option<Call> {
             | Call::List
             | Call::Show { .. }
             | Call::Preview { .. }
+            | Call::Report { .. }
     )
     .then_some(call)
 }
@@ -980,6 +1214,7 @@ pub fn answer(
     core: &crate::core::CoreHandle,
     call: Call,
     from_device: bool,
+    caller: &str,
 ) -> Result<Value, Refusal> {
     if from_device && device_folder(&call) {
         return Err(refusal("automation_folder_on_device".to_owned()));
@@ -1021,8 +1256,12 @@ pub fn answer(
                 "records": removed["records"],
             }}))
         }
+        // A draft is on the bot's reply, not in the book.
+        Call::Add(draft) if draft.draft => core
+            .automation_by(Call::Add(draft), caller)
+            .map_err(refusal),
         change => {
-            let changed = core.automation(change).map_err(refusal)?;
+            let changed = core.automation_by(change, caller).map_err(refusal)?;
             let Some(id) = changed["id"].as_str() else {
                 return Err(refusal("automations_unavailable".to_owned()));
             };
@@ -1056,6 +1295,28 @@ fn changed_answer(read_back: Value, changed: &Value, from_device: bool) -> Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How a bot automation's run reports, and asking before a change the
+    /// operator did not ask for, are one text for every agent, in a bot's
+    /// thread (Hide Bot's instructions) and in a pane (`hide automation
+    /// help`) (round-3 decisions 4, 10).
+    #[test]
+    fn a_bot_thread_and_a_pane_are_taught_the_same_report_and_ask_first_lines() {
+        let shared: Vec<&str> = HELP
+            .lines()
+            .filter(|line| {
+                line.starts_with("- Ask the operator in the conversation before")
+                    || line.starts_with("- A bot automation's run ends with")
+            })
+            .collect();
+        assert_eq!(shared.len(), 2, "{shared:?}");
+        for line in shared {
+            assert!(
+                hide_desk::INSTRUCTIONS.lines().any(|taught| taught == line),
+                "{line}"
+            );
+        }
+    }
 
     /// A manual run that could not start for a person's reason answers its
     /// code at `paused.code` (the core's `run_now`), which a run in a test
@@ -1243,7 +1504,7 @@ mod tests {
             Request::Add {
                 name: "이슈 정리".into(),
                 task: "새 이슈를 정리해\n라벨도 붙여".into(),
-                schedule: "daily 09:00".into(),
+                schedule: Some("daily 09:00".into()),
                 runs: Runs::Agent {
                     agent: Agent {
                         kind: "claude".into(),
@@ -1255,6 +1516,8 @@ mod tests {
                     worktree: false,
                 },
                 run_now: false,
+                keeps: Keeps::default(),
+                draft: false,
             }
         );
         let base = [
@@ -1310,6 +1573,12 @@ mod tests {
             call_json(&request(&base)).unwrap()["bot"],
             json!({"id": "triage"})
         );
+        // A day that is no day is refused with the core's reason, which
+        // says how to write one.
+        let mut dated = base.to_vec();
+        dated.extend(["--until", "2026-13-40"]);
+        assert_eq!(call_json(&request(&dated)), Err("automation_until_invalid"));
+        assert!(next_action("automation_until_invalid").contains("YYYY-MM-DD"));
         // Which kinds Hide Bot talks with is the core's to say, since a
         // definition file adds one while Hide runs (mission-164): any kind
         // of the right shape is sent, one a file adds among them, and only
@@ -1371,6 +1640,7 @@ mod tests {
                 folder: Some(None),
                 worktree: Some(false),
                 bot: None,
+                keeps: Keeps::default(),
             }
         );
         assert!(parse(&words(&["edit", "k3x9a2"])).is_err());
@@ -1502,12 +1772,14 @@ mod tests {
             MachineChanged,
             FolderInRepository,
             BotDeleted,
+            ThreadDeleted,
+            Unchecked,
         ];
         // A reason the core adds fails to compile here until it is listed.
         for reason in reasons {
             match reason {
                 Operator | LoginExpired | FolderMissing | AgentMissing | FolderDetached
-                | MachineChanged | FolderInRepository | BotDeleted => {}
+                | MachineChanged | FolderInRepository | BotDeleted | ThreadDeleted | Unchecked => {}
             }
         }
         let codes = reasons.iter().map(|reason| reason.code()).chain(

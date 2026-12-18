@@ -6,12 +6,15 @@ A wait or a check inside this conversation (watch CI every ten minutes until it 
 
 ```
 hide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]
-hide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]
+hide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]
+hide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when>] [the options add takes with --bot]
 hide automation list        hide automation show <id|name>        hide automation preview --schedule <when>
 hide automation run <id|name>        hide automation pause <id|name>        hide automation resume <id|name>
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
+hide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]
 hide automation remove <id|name>
+hide automation report found|nothing|unchecked|done [--note <text>]
 ```
 
 ## Making one from the operator's words
@@ -38,11 +41,16 @@ hide automation remove <id|name>
   Give `--repo` only when the operator named a project, or the task is plainly about one (this repository's issues or pull requests): the project's root folder as Hide has it open on the machine that runs Hide, Git or not, never a folder inside it or a worktree of your own that will go.
   An automation runs on the machine that runs Hide: from a pane of a connected device, leave out `--repo` (it is refused with `automation_folder_on_device`), and tell the operator it runs on that machine.
   `--worktree` gives each run a new worktree of that Git project; a run that changed nothing leaves none behind.
-- `--bot <id|name>` makes it write to one of the operator's Hide Bot bots instead of starting an agent: at each time Hide writes `--brief` as a new post in that bot's room, and the bot does the work as it does a post the operator writes, with its own settings, memory and words.
+- `--bot <id|name>` makes it write to one of the operator's Hide Bot bots instead of starting an agent: its first time makes a thread of its own in that bot's room, every time after wakes that same thread with `--brief` and a new conversation of the bot's agent, which is handed how it checks and what its last runs reported, and the bot does the work as it does a post the operator writes, with its own settings, memory and words.
   Use it when the operator asks a bot by name ("have the triage bot sort the issues every morning"); `hide thread list` names the bots. It needs Hide Bot on in Settings › Bots (`automation_bot_off`).
   With `--bot`, `--kind`, `--profile`, `--model` and `--effort` name the agent its posts take in place of the bot's own, as Hide Bot names agents (`claude`, `codex`, `agy`, ...), the profile by its name on the machine that runs Hide; leave them out to follow the bot's settings. An edit with `--kind` replaces the whole pick, so give `--profile` again to keep one.
   `--repo` names the project the post goes to, as the room's `@` names one; leave it out for the bot's own project. `--worktree` is an agent automation's alone.
-  A bot automation's run ends once its post is placed and saved, and its record carries the thread's number (`thread`); read what the bot did with `hide thread read <n>`.
+  `--notify` is where a run's finding goes: `found` (the default) has the bot say it in its conversation when a run found something, `collect` keeps every run in its thread and only a question reaches the operator, and `call` calls the operator at each run, with done and again in 30 minutes as its answers.
+  `--until <YYYY-MM-DD>` ends it after that day, and `--until-done <condition>` once a run reports `done`; without either it runs until it is paused.
+  `--method <line>` and `--method-step <step>` say how a run checks, as the operator reads it on the automation's card.
+  `hide automation draft`, from a bot's thread while its turn goes, makes nothing: it puts the automation as a draft card on the reply the bot is writing, `--schedule` left out when the time is the operator's to choose, and their press on the card registers it; the answer names the reply (`draft.thread`, `draft.item`) and the draft's place there (`draft.index`).
+  A bot automation's run lasts while its thread works or waits for the operator, and a time that comes meanwhile is skipped and counted; its record carries the thread's number (`thread`) and what it reported (`outcome`, `note`); read what the bot did with `hide thread read <n>`.
+  Three runs in a row that report `unchecked` stop it for the operator (`automation_unchecked`), and the operator deleting its thread stops it (`automation_thread_deleted`); resumed, its next run makes a new thread.
 - `--run-now` starts a run as soon as the automation is made, marked manual; do it when the operator wants to see one now.
 - Each run starts with the agent permissions the operator set in Settings › Agents, with no one watching: say so when the task writes outside its folder.
 
@@ -65,3 +73,5 @@ Each command prints one line, `{"ok":true,"value":…}` or `{"ok":false,"error":
 - `run` starts a manual run now, refused while one goes (`automation_running`); on a done once automation it runs once more and it stays done.
 - `edit --schedule` with a new once time or a repeating schedule sets a done once automation going again from that time.
 - `remove` only when the operator asked for it: it ends a run going, closes its terminals and forgets its records; its folder and the files in it stay.
+- Ask the operator in the conversation before you change, pause or remove an automation they did not ask you to; what they asked in words is their confirmation, `hide automation pause` turns one off, and `hide automation remove` is only for when they say to delete it.
+- A bot automation's run ends with `hide automation report found|nothing|unchecked|done --note "<one line>"` from the thread it woke: `found` when the operator should see what it found, `nothing` when there is nothing, `unchecked` when it could not check (a sign-in page, an address that did not open), and `done` only when its `--until-done` condition holds; a run that reports nothing counts as `found`.

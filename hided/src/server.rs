@@ -2951,7 +2951,12 @@ async fn scoped_client_loop(
                                     ScopedRequest::Automation(call) => {
                                         let from_device =
                                             cap.context.device_id != core.node().as_str();
-                                        crate::automation_cli::answer(&core, *call, from_device)?
+                                        crate::automation_cli::answer(
+                                            &core,
+                                            *call,
+                                            from_device,
+                                            &cap.pane_id,
+                                        )?
                                     }
                                     ScopedRequest::FoldAsk { id, reason } => core
                                         .fold_ask_scope(

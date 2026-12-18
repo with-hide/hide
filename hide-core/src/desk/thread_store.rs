@@ -383,6 +383,12 @@ pub(crate) struct ThreadLine {
     /// The item the operator read the replies through (D-16).
     #[serde(default)]
     pub seen: u64,
+    /// The last reply a bot automation's run ended its turn with (round-3
+    /// decision 21): the main bot tells what a run found, so that reply is
+    /// no line to read; the operator never read it, so a question Hide AI
+    /// reads in it still stands in 내 차례 (`question_read` reads `seen`).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub run_read: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
     /// Hide AI's short title of the thread, its conversation's goal, renamed
@@ -520,6 +526,11 @@ pub(crate) struct ThreadAsk {
     /// while that instance runs (review S7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen_host: Option<String>,
+    /// The automation whose call this is (불러 주기, round-3): its two
+    /// answers are Hide's own, which wake no agent. An older Hide reads past
+    /// it and sends an answer to the thread's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -545,6 +556,7 @@ impl ThreadAsk {
                 session: session.clone(),
                 screen: screen.clone(),
                 screen_host: None,
+                call: None,
             }),
             _ => None,
         }
@@ -588,15 +600,19 @@ pub(crate) const POST_TITLE_CHARS: usize = 120;
 /// A post's title (PRD Hide Bot D-05, D-14): the first line of its own
 /// words `text`, after a quote it starts with (`인용해 말하기`), with no
 /// control characters, cut at [`POST_TITLE_CHARS`]; an automation's post is
-/// titled by its name and day (PRD bot-automation D-16), its body being the
-/// task as written. A thread's title until Hide AI names it, and the words a
-/// room's list draws for the post (PRD bot-thread-analysis B3, B5).
+/// titled by its name, and a post of one run's own thread from before one
+/// thread per automation by its name and day (PRD bot-automation D-16;
+/// ADR 0070), its body being the task as written. A thread's title until
+/// Hide AI names it, and the words a room's list draws for the post (PRD
+/// bot-thread-analysis B3, B5).
 pub(crate) fn post_title(opener: &crate::model::DeskThreadOpener, text: &str) -> String {
     if let crate::model::DeskThreadOpener::Automation { name, day, .. } = opener {
-        return format!("{name} · {day}")
-            .chars()
-            .take(POST_TITLE_CHARS)
-            .collect();
+        let title = if day.is_empty() {
+            name.clone()
+        } else {
+            format!("{name} · {day}")
+        };
+        return title.chars().take(POST_TITLE_CHARS).collect();
     }
     quote_words(text)
         .lines()
@@ -704,6 +720,7 @@ impl ThreadLine {
             last_reply_at_ms: None,
             last_reply_cut: false,
             seen: 0,
+            run_read: 0,
             verdict: None,
             ai_title: None,
             line_since_ms: None,
@@ -1114,11 +1131,12 @@ impl ThreadLine {
         self.reply_unread() || !self.ended_missions.is_empty()
     }
 
-    /// Whether its last reply stands unread, apart from a mission's end.
+    /// Whether its last reply stands unread, apart from a mission's end; a
+    /// reply a bot automation's run ended with (`run_read`) does not.
     pub(crate) fn reply_unread(&self) -> bool {
         self.last_reply_to_read
             .or(self.last_reply)
-            .is_some_and(|reply| reply > self.seen)
+            .is_some_and(|reply| reply > self.seen.max(self.run_read))
     }
 
     /// Whether the operator read the reply `reply` that a question Hide AI

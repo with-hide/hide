@@ -177,6 +177,24 @@ impl Runtime {
             }
             None => None,
         };
+        let (id, written) =
+            self.desk_place_ask(thread, question, choices, session, screen, None)?;
+        Ok((json!({"thread": thread, "item": id}), written))
+    }
+
+    /// Thread `thread`'s question card, placed: the one question that waits
+    /// on its line (`ThreadLine::ask`), a card it replaces saying so; with
+    /// `call`, an automation's call whose answers are Hide's (round-3
+    /// 불러 주기). Its item, and the wait for the index holding it.
+    pub(super) fn desk_place_ask(
+        &mut self,
+        thread: u64,
+        question: &str,
+        choices: &[String],
+        session: Option<DeskAskSession>,
+        screen: Option<(&str, &str)>,
+        call: Option<String>,
+    ) -> Result<(u64, Option<crate::latest_file::Written>), String> {
         // The line keeps the one question that waits (`ThreadLine::ask`);
         // the card it replaces says so.
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -214,6 +232,7 @@ impl Runtime {
         };
         line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {
             screen_host: screen.map(|(_, host)| host.to_owned()),
+            call,
             ..ask
         });
         body.conversation.push(card);
@@ -228,7 +247,7 @@ impl Runtime {
         }
         let written = self.desk.threads.changed_written(thread);
         self.desk_changed();
-        Ok((json!({"thread": thread, "item": id}), written))
+        Ok((id, written))
     }
 
     /// A reply to thread `thread` while its agent asks answers the ask: the

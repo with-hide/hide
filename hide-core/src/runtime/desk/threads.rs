@@ -2128,6 +2128,7 @@ impl Runtime {
         let mut reads = Vec::new();
         let mut active = Vec::new();
         let calls = self.desk_threads_call();
+        let waking = self.automation_waking();
         for line in shown.iter().copied() {
             let facts = fact(line.number);
             let ask = self.desk_thread_ask(line, facts);
@@ -2144,7 +2145,9 @@ impl Runtime {
             // 2026-12-18): talked to in its room, the bot is at work, and a
             // reply that came while no window showed it is a line to read.
             if reads_as_finished(&row, ask.as_ref()) {
-                if calls {
+                // A run's reply is read when the run ends with it
+                // (`desk_automation_read`), never a line to read before.
+                if calls && !waking.contains(&line.number) {
                     reads.push((read_since(&row), row.number));
                 }
             } else if matches!(
@@ -2312,6 +2315,7 @@ impl Runtime {
                         || (line.reporting && line.last_reply.is_some())
                         || has_work(line, fact(number))
                 })
+                || self.automation_wakes(number)
         };
         let kept: Vec<u64> = self
             .desk
@@ -3230,9 +3234,14 @@ impl Runtime {
     pub(super) fn desk_threads_sweep(&mut self) {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
+        // A thread an automation still wakes sleeps most of the time, so it
+        // would go first: it stays while its automation does (round-3
+        // decision 15).
+        let woken = self.automation_threads();
         self.desk.threads.sweep(|line| {
             (line.reporting && line.last_reply.is_some())
                 || has_work(line, facts.get(&line.number).unwrap_or(&none))
+                || woken.contains(&line.number)
         });
     }
 
@@ -3582,6 +3591,7 @@ mod tests {
             last_reply_at_ms: None,
             last_reply_cut: false,
             seen: 0,
+            run_read: 0,
             verdict: None,
             ai_title: None,
             line_since_ms: None,

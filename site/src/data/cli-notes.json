@@ -371,7 +371,7 @@
     "example": "hide automation help"
   },
   "automation add": {
-    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project; with --bot it writes the task as a new post in that Hide Bot bot's room instead. An automation runs at most every five minutes.",
+    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project; with --bot it wakes one thread of its own in that Hide Bot bot's room instead, and --notify, --until, --until-done and --method say where a run's finding goes, when it ends and how it checks. An automation runs at most every five minutes.",
     "example": "hide automation add --name 'Morning issues' --brief 'Sort the new issues' --schedule 'weekdays 09:00' --kind claude"
   },
   "automation list": {
@@ -395,7 +395,7 @@
     "example": "hide automation resume 'Morning issues'"
   },
   "automation edit": {
-    "line": "Changes an automation's name, task, schedule, agent, folder or bot from its next run on; a run going keeps what it started with.",
+    "line": "Changes an automation's name, task, schedule, agent, folder or bot, and a bot automation's notify, end and check method, from its next run on; a run going keeps what it started with.",
     "example": "hide automation edit 'Morning issues' --schedule 'weekly mon,thu 09:00'"
   },
   "automation remove": {
@@ -405,6 +405,14 @@
   "automation preview": {
     "line": "Shows what a schedule reads as and when it would run next, without making anything.",
     "example": "hide automation preview --schedule 'cron 0 9 * * 1-5'"
+  },
+  "automation report": {
+    "line": "Tells how one run of a bot automation ended, from the bot thread it woke: found, nothing, unchecked when it could not check, or done when its --until-done condition holds; a run that reports nothing counts as found.",
+    "example": "hide automation report nothing --note 'No unanswered questions'"
+  },
+  "automation draft": {
+    "line": "Puts an automation as a draft card on the reply a Hide Bot bot is writing, from its thread, with --schedule left out when the time is the operator's to choose; nothing is made until the operator registers the card with one press.",
+    "example": "hide automation draft --name 'Course questions' --brief 'Find unanswered course questions' --bot Creator"
   },
   "pane read": {
     "line": "Prints the last lines of a pane, unwrapped, so you can see what its program last showed.",

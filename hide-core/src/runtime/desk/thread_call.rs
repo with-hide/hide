@@ -1301,6 +1301,8 @@ impl Runtime {
                 "component": "desk", "kind": "desk.thread_deleted", "thread": thread,
                 "end_sessions": end_sessions,
             }));
+            // An automation that wakes it stops (round-3 decision 7).
+            self.automations_thread_deleted(thread);
             self.compose_desk_sections();
         }
         self.desk_thread_end_sessions(thread, ending);
@@ -4710,6 +4712,7 @@ pub(super) mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
         });
         assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([]));
         call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();

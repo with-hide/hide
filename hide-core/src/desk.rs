@@ -3336,6 +3336,7 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
         }
     }
 
@@ -3591,6 +3592,7 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3631,6 +3633,7 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3671,6 +3674,7 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
         assert!(carried.contains("hide thread read 1 --before 2"));

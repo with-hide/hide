@@ -19,6 +19,7 @@
 //! end closes a waiting card as a refusal.
 
 mod ask;
+pub(super) mod automation_threads;
 mod bot_files;
 pub(super) mod bots;
 mod conducting;
@@ -107,9 +108,19 @@ pub(in crate::runtime) enum DeskPosts {
     On,
 }
 
-/// An automation's post (`Runtime::desk_automation_post`).
+/// A bot automation's run in its bot's room (`Runtime::desk_automation_run`):
+/// a message in the automation's thread, or the post that makes the thread
+/// on its first run (round-3).
 pub(in crate::runtime) struct AutomationPost {
     pub bot: String,
+    /// The thread the run wakes; none makes the automation's thread.
+    pub thread: Option<u64>,
+    /// Where a thread it makes starts in the bot's conversation (decision
+    /// 13); none starts it in no message.
+    pub origin: Option<u64>,
+    /// Whether the run's last reply returns to the main bot unless its
+    /// report says otherwise (`Notify::speaks`).
+    pub reporting: bool,
     pub task: String,
     /// The intent that makes the same time's post one thread.
     pub intent: String,
@@ -454,6 +465,9 @@ struct Turn {
     read: parent::Read,
     /// The files it opened for the operator, which its reply carries.
     files: Vec<crate::model::DeskReplyFile>,
+    /// The automation drafts its agent put on its reply (`hide automation
+    /// draft`, round-3 카드), which its reply carries.
+    drafts: Vec<crate::automations::DraftCard>,
     /// ■ gave its message back to the box (`desk_stop`), so a second ■
     /// before the turn ends gives nothing more.
     given_back: bool,
@@ -1613,17 +1627,17 @@ impl Runtime {
         Ok(thread)
     }
 
-    /// An automation's post in bot `bot`'s room (PRD bot-automation D-01,
-    /// B8, B10): the operator's own post path, on the agent, model and
-    /// effort the automation picked or else the bot's own settings, never
-    /// the room's box; the visible post is the task as written, and the
-    /// project and Hide's lines for the bot reach its agent alone
-    /// (`to_agent`). A post of the same `intent`, after a restart too,
-    /// answers the thread it made. Refused with nothing made: `desk_off`
-    /// while Hide Bot is off, `desk_bot_unknown` for a bot that is gone,
-    /// `desk_agent_missing` for an agent the bot cannot run, else the
-    /// post's own refusal.
-    pub(in crate::runtime) fn desk_automation_post(
+    /// The post that makes an automation's thread in bot `bot`'s room on
+    /// its first run (PRD bot-automation D-01, B8, B10; round-3): the
+    /// operator's own post path, on the agent, model and effort the
+    /// automation picked or else the bot's own settings, never the room's
+    /// box; the visible post is the task as written, and the project and
+    /// Hide's lines for the bot reach its agent alone (`to_agent`). A post
+    /// of the same `intent`, after a restart too, answers the thread it
+    /// made. Refused with nothing made: `desk_off` while Hide Bot is off,
+    /// `desk_bot_unknown` for a bot that is gone, `desk_agent_missing` for
+    /// an agent the bot cannot run, else the post's own refusal.
+    pub(super) fn desk_automation_post(
         &mut self,
         post: AutomationPost,
     ) -> Result<u64, &'static str> {
@@ -1633,23 +1647,18 @@ impl Runtime {
         if let Some(made) = self.desk.threads.by_intent(&post.intent, None) {
             return Ok(made);
         }
-        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
-        let selection = self.desk_post_selection(&bot, post.selection);
-        let agent = selection.agent.ok_or("desk_agent_missing")?;
-        // A message waits in the seat line while its agent is still read or
-        // set up; one the machine cannot run is a person's to fix.
-        if !matches!(
-            self.desk_agent_state(agent),
-            DeskAgentState::Ready
-                | DeskAgentState::Checking
-                | DeskAgentState::NotFetched
-                | DeskAgentState::Preparing
-        ) {
-            return Err("desk_agent_missing");
-        }
+        let (bot, selection) = self.desk_automation_runner(&post)?;
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
-            initial: Some(Box::default()),
+            // The thread starts from the reply holding the automation's
+            // card, else in no message: no run is posted up front in the
+            // bot's conversation (round-3 decision 13).
+            initial: post.origin.map(|start| {
+                Box::new(crate::desk::Initial {
+                    start: Some(start),
+                    carried: None,
+                })
+            }),
             text: &post.task,
             mentions: post.project.into_iter().collect(),
             files: Vec::new(),
@@ -1661,9 +1670,37 @@ impl Runtime {
             surface: None,
             spoken: false,
         })?;
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.reporting = post.reporting;
+        }
+        self.desk.threads.changed(thread);
         // As a window's post does: the room shows it and its seat line moves.
         self.desk_changed();
         Ok(thread)
+    }
+
+    /// The bot automation `post` writes to and the agent and profile its
+    /// run takes (`desk_post_selection`): refused `desk_bot_unknown` for a
+    /// bot that is gone and `desk_agent_missing` for an agent the machine
+    /// cannot run, a person's to fix; a message waits in the seat line while
+    /// its agent is still read or set up.
+    pub(in crate::runtime) fn desk_automation_runner(
+        &self,
+        post: &AutomationPost,
+    ) -> Result<(String, crate::model::DeskSelection), &'static str> {
+        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
+        let selection = self.desk_post_selection(&bot, post.selection.clone());
+        let agent = selection.agent.ok_or("desk_agent_missing")?;
+        if !matches!(
+            self.desk_agent_state(agent),
+            DeskAgentState::Ready
+                | DeskAgentState::Checking
+                | DeskAgentState::NotFetched
+                | DeskAgentState::Preparing
+        ) {
+            return Err("desk_agent_missing");
+        }
+        Ok((bot, selection))
     }
 
     /// The agent a post to `bot` takes: `picked`, else the bot's own, else
@@ -1699,14 +1736,6 @@ impl Runtime {
             (true, false) => DeskPosts::Waking,
             (true, true) => DeskPosts::On,
         }
-    }
-
-    /// The thread a post keyed `intent` opened and the bot whose room it is
-    /// in, when one did.
-    pub(in crate::runtime) fn desk_posted(&self, intent: &str) -> Option<(u64, String)> {
-        let number = self.desk.threads.by_intent(intent, None)?;
-        let line = self.desk.threads.line(number)?;
-        Some((number, self.desk.bots.owner(line.bot.as_deref()).to_owned()))
     }
 
     /// Whether thread `number`'s file and the index that lists it are on
@@ -2062,6 +2091,12 @@ impl Runtime {
         // It waits in its thread's line; `desk_dispatch`, the one place a
         // turn starts, sends it as soon as nothing stands before it.
         let id = body.conversation.next_id();
+        // An automation's call answered with one of its own two answers is
+        // Hide's to act on: the answer stands in the conversation and no
+        // agent wakes (round-3 불러 주기).
+        let call = answers
+            .then(|| self.desk_call_answer(thread, text))
+            .flatten();
         let to_agent = if answers {
             self.desk_answer_ask(
                 thread,
@@ -2074,6 +2109,24 @@ impl Runtime {
         } else {
             None
         };
+        if let Some((automation, again)) = call {
+            let Some(body) = self.desk.threads.body_mut(thread) else {
+                return Err("thread_not_found");
+            };
+            body.conversation.push(DeskItem::User {
+                id,
+                text: text.to_owned(),
+                at_ms: crate::links::now_ms(),
+                mentions,
+                attachments: files,
+                author,
+                intent,
+                spoken,
+            });
+            self.desk.threads.changed(thread);
+            self.automation_call_answered(&automation, again);
+            return Ok(id);
+        }
         // Where it was asked reaches the agent after what it reads of the
         // words, an answer's question included (mission-156).
         let to_agent = match context {
@@ -2641,6 +2694,7 @@ impl Runtime {
             kind,
             read,
             files: Vec::new(),
+            drafts: Vec::new(),
             given_back: false,
             own: false,
         });
@@ -2748,6 +2802,7 @@ impl Runtime {
             kind: hide_desk::commands::Kind::Message,
             read: parent::Read::default(),
             files: Vec::new(),
+            drafts: Vec::new(),
             given_back: false,
             own: true,
         });
@@ -3761,8 +3816,9 @@ impl Runtime {
             || !closing.trim().is_empty()
             || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
             // The files it opened ride on a reply, words or none (PRD
-            // external-connections B15).
+            // external-connections B15), and so do its automation drafts.
             || !turn.files.is_empty()
+            || !turn.drafts.is_empty()
             // ■ before anything: its end line stands on a reply of its own.
             || turn.given_back && cut.is_some()
         {
@@ -3818,6 +3874,7 @@ impl Runtime {
                 missions,
                 automations,
                 files: turn.files,
+                automation_drafts: turn.drafts,
             });
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
@@ -4235,25 +4292,17 @@ impl Runtime {
                 // thread on its agent and session, held (mission-163 switch).
                 let switched =
                     thread.is_some_and(|thread| self.desk_switch_failed(thread, adapter));
-                let mut opened_by = None;
-                if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
-                    if !switched {
-                        line.stopped = Some(if error == OpenError::Login {
-                            ThreadStopped::SignIn
-                        } else {
-                            ThreadStopped::Process
-                        });
-                    }
-                    opened_by = line.opener.automation().map(|automation| {
-                        (
-                            automation.to_owned(),
-                            self.desk.bots.owner(line.bot.as_deref()).to_owned(),
-                        )
+                // A bot automation's run reads its thread's sign-in refusal
+                // when it follows the thread (`follow_bot_run`, B15).
+                if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread))
+                    && !switched
+                {
+                    line.stopped = Some(if error == OpenError::Login {
+                        ThreadStopped::SignIn
+                    } else {
+                        ThreadStopped::Process
                     });
                 }
-                // An automation's post its agent refused for the sign-in
-                // stops that automation (PRD bot-automation B15), when it
-                // still writes to that bot with that agent.
                 // The account that refused: the seat's process opened in its
                 // thread's profile (mission-132).
                 let profile = self
@@ -4261,11 +4310,6 @@ impl Runtime {
                     .seats
                     .get(seat)
                     .and_then(|held| held.profile.clone());
-                if error == OpenError::Login
-                    && let Some((automation, bot)) = opened_by
-                {
-                    self.automation_post_signed_out(&automation, &bot, adapter, profile.as_deref());
-                }
                 if error == OpenError::Login {
                     self.desk.sign_in.insert((adapter, profile.clone()), false);
                 }
@@ -5543,6 +5587,7 @@ impl Runtime {
             kind: hide_desk::commands::Kind::Message,
             read: parent::Read::default(),
             files: Vec::new(),
+            drafts: Vec::new(),
             given_back: false,
             own: false,
         });
@@ -11136,6 +11181,7 @@ mod tests {
                 id: "a1".into(),
                 name: "아침 이슈 정리".into(),
                 day: "12-10".into(),
+                run: None,
             };
         assert!(runtime.desk_thread_labels(vec![ThreadLabel {
             number: thread,
