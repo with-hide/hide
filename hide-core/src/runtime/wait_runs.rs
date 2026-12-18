@@ -655,9 +655,7 @@ impl Runtime {
 
     /// The last run of stored wait `id`, while it has one.
     pub(super) fn agent_last_run(&self, id: &str) -> Option<RunSeen> {
-        self.missions
-            .wait_runs
-            .last(&RunOwner::Wait(id.to_owned()))
+        self.missions.wait_runs.last(&RunOwner::Wait(id.to_owned()))
     }
 
     /// The last run of waiting node `node` of mission `mission`.

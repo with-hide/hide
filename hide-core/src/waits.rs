@@ -909,7 +909,10 @@ mod tests {
         let written = serde_json::to_value(&held).unwrap();
         assert_eq!(written["automation"], "auto-1");
         assert!(written.get("agent_id").is_none() && written.get("actor").is_none());
-        assert_eq!(serde_json::from_value::<OwnedWait>(written.clone()).unwrap(), held);
+        assert_eq!(
+            serde_json::from_value::<OwnedWait>(written.clone()).unwrap(),
+            held
+        );
         // What an earlier build reads a wait as: its agent is required.
         #[derive(Deserialize)]
         #[allow(dead_code)]

@@ -75,7 +75,10 @@ fn a_check_command_wakes_its_thread_on_exit_zero_and_checks_again_a_period_later
 
     check_ends(&mut runtime, now, 1);
     runtime.tick_automations(now + 2_000);
-    assert!(waits(&runtime, &id), "an exit other than 0 keeps it waiting");
+    assert!(
+        waits(&runtime, &id),
+        "an exit other than 0 keeps it waiting"
+    );
     assert!(records(&mut runtime, &id).is_empty());
 
     let at = now + MINUTE_MS + 1_000;
@@ -106,11 +109,16 @@ fn a_check_command_wakes_its_thread_on_exit_zero_and_checks_again_a_period_later
     assert_eq!(show(&mut runtime, &id)["ended_at_unix_ms"], Value::Null);
 
     // Deleting its thread stops it, which lets go of its wait (decision 24).
-    let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
+    let thread = show(&mut runtime, &id)["thread"]["number"]
+        .as_u64()
+        .unwrap();
     runtime.automations_thread_deleted(thread);
     runtime.tick_automations(at + 2 * MINUTE_MS);
     assert!(!waits(&runtime, &id));
-    assert_eq!(show(&mut runtime, &id)["paused"]["reason"], "thread_deleted");
+    assert_eq!(
+        show(&mut runtime, &id)["paused"]["reason"],
+        "thread_deleted"
+    );
 }
 
 /// S10: a wait that wakes once ends its automation with that run; nothing
@@ -131,7 +139,12 @@ fn a_wait_that_wakes_once_ends_the_automation_with_its_run() {
     assert_eq!(shown["done"], true);
     runtime.tick_automations(now + 10 * MINUTE_MS);
     assert!(!waits(&runtime, &id));
-    assert!(runtime.take_wait_runs(None, now + 10 * MINUTE_MS).start.is_empty());
+    assert!(
+        runtime
+            .take_wait_runs(None, now + 10 * MINUTE_MS)
+            .start
+            .is_empty()
+    );
 }
 
 /// Decision 24: turning it off lets go of its wait and turning it on holds
@@ -172,14 +185,30 @@ fn a_wait_it_cannot_hold_is_refused_when_made() {
     };
     let bot = json!({"bot": {"id": "hide"}});
     assert_eq!(
-        make(&mut runtime, check(false), json!({"agent": {"kind": "claude"}})),
+        make(
+            &mut runtime,
+            check(false),
+            json!({"agent": {"kind": "claude"}})
+        ),
         "automation_wait_bot_only"
     );
     for (schedule, code) in [
-        (json!({"kind": "wait", "target": {"pr": 12}, "repeat": true}), "automation_wait_once"),
-        (json!({"kind": "wait", "target": {"memory": true}}), "automation_wait_memory"),
-        (json!({"kind": "wait", "target": {"ci": 12}}), "wait_project_unknown"),
-        (json!({"kind": "wait", "target": {"mission": "mission-9"}}), "wait_mission_unknown"),
+        (
+            json!({"kind": "wait", "target": {"pr": 12}, "repeat": true}),
+            "automation_wait_once",
+        ),
+        (
+            json!({"kind": "wait", "target": {"memory": true}}),
+            "automation_wait_memory",
+        ),
+        (
+            json!({"kind": "wait", "target": {"ci": 12}}),
+            "wait_project_unknown",
+        ),
+        (
+            json!({"kind": "wait", "target": {"mission": "mission-9"}}),
+            "wait_mission_unknown",
+        ),
     ] {
         assert_eq!(make(&mut runtime, schedule, bot.clone()), code);
     }

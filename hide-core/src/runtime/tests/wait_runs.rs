@@ -169,7 +169,10 @@ fn a_run_wait_is_met_by_exit_zero_alone_and_shows_its_last_run() {
             said.ends_with(&format!("(last run just now · {words})")),
             "{said}"
         );
-        let agent = runtime.snapshot.ui_state.waits.waits[0].agent().unwrap().to_owned();
+        let agent = runtime.snapshot.ui_state.waits.waits[0]
+            .agent()
+            .unwrap()
+            .to_owned();
         assert_eq!(
             runtime
                 .wait_line_of(&agent)
@@ -472,7 +475,10 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     // No answer past the agent's 10s timeout and the grace: not run.
     let late = start + 1 + 10_000 + RUN_ANSWER_GRACE_MS;
     tick(&mut runtime, late);
-    let agent = runtime.snapshot.ui_state.waits.waits[0].agent().unwrap().to_owned();
+    let agent = runtime.snapshot.ui_state.waits.waits[0]
+        .agent()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         runtime
             .wait_line_of(&agent)

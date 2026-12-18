@@ -1147,7 +1147,9 @@ impl Automation {
             && self.bot_run.woke.as_ref().is_none_or(|woke| {
                 matches!(
                     woke.outcome,
-                    WaitOutcome::CiPassed | WaitOutcome::CiFailed { .. } | WaitOutcome::RunSucceeded
+                    WaitOutcome::CiPassed
+                        | WaitOutcome::CiFailed { .. }
+                        | WaitOutcome::RunSucceeded
                 )
             })
     }
@@ -1185,9 +1187,8 @@ impl Automation {
         let note = run.note.clone();
         // A wait that wakes once has had its one wake once that run ended; a
         // run made by hand leaves it waiting.
-        let woken_once = run.trigger != Trigger::Manual
-            && self.schedule.wait().is_some()
-            && !self.waits_again();
+        let woken_once =
+            run.trigger != Trigger::Manual && self.schedule.wait().is_some() && !self.waits_again();
         let last = self.last_run() || woken_once;
         let tally = &mut self.bot_run.outcomes;
         tally.last = Some(Report {

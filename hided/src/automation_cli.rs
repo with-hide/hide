@@ -259,12 +259,19 @@ fn wait_of(
     );
     let (node, every, timeout) = (take("--node"), take("--every"), take("--timeout"));
     let (ci, repeat) = (on.contains("--ci"), on.contains("--repeat"));
-    let named = [pr.is_some(), branch.is_some(), mission.is_some(), run.is_some()]
-        .into_iter()
-        .filter(|named| *named)
-        .count();
+    let named = [
+        pr.is_some(),
+        branch.is_some(),
+        mission.is_some(),
+        run.is_some(),
+    ]
+    .into_iter()
+    .filter(|named| *named)
+    .count();
     if named > 1 {
-        return Err("give one of --wait-pr, --wait-branch, --wait-mission and --wait-run".to_owned());
+        return Err(
+            "give one of --wait-pr, --wait-branch, --wait-mission and --wait-run".to_owned(),
+        );
     }
     if ci && pr.is_none() {
         return Err("--ci goes with --wait-pr".to_owned());
@@ -1300,7 +1307,11 @@ fn schedule_words(schedule: &Value) -> Option<String> {
                     format!("when {} is done", target.words())
                 }
                 hide_core::waits::WaitTarget::Run(ask) => {
-                    format!("when {} exits 0, checked every {}", target.words(), ask.every())
+                    format!(
+                        "when {} exits 0, checked every {}",
+                        target.words(),
+                        ask.every()
+                    )
                 }
                 hide_core::waits::WaitTarget::Memory(_) => format!("when {} frees", target.words()),
             };
@@ -1829,7 +1840,8 @@ mod tests {
             all.extend_from_slice(more);
             all
         };
-        let sent = |more: &[&str]| call_json(&request(&with(more))).map(|call| call["schedule"].clone());
+        let sent =
+            |more: &[&str]| call_json(&request(&with(more))).map(|call| call["schedule"].clone());
         assert_eq!(
             sent(&["--wait-pr", "#4139"]),
             Ok(json!({"kind": "wait", "target": {"pr": 4139}}))
@@ -1844,7 +1856,9 @@ mod tests {
         );
         assert_eq!(
             sent(&["--wait-mission", "mission-170", "--node", "core"]),
-            Ok(json!({"kind": "wait", "target": {"node": {"mission": "mission-170", "node": "core"}}}))
+            Ok(
+                json!({"kind": "wait", "target": {"node": {"mission": "mission-170", "node": "core"}}})
+            )
         );
         assert_eq!(
             sent(&["--wait-run", "node check.js", "--every", "30m", "--repeat"]),
@@ -1854,7 +1868,10 @@ mod tests {
                 "repeat": true,
             }))
         );
-        assert_eq!(sent(&["--wait-run", "true", "--every", "5s"]), Err("wait_run_invalid"));
+        assert_eq!(
+            sent(&["--wait-run", "true", "--every", "5s"]),
+            Err("wait_run_invalid")
+        );
         let edit = call_json(&request(&["edit", "k3x9a2", "--wait-run", "true"])).unwrap();
         assert_eq!(edit["schedule"]["target"]["run"]["command"], "true");
         for refused in [
@@ -1870,7 +1887,10 @@ mod tests {
         ] {
             assert!(parse(&words(&with(refused))).is_err(), "{refused:?}");
         }
-        assert!(parse(&words(&base)).is_err(), "neither a schedule nor a wait");
+        assert!(
+            parse(&words(&base)).is_err(),
+            "neither a schedule nor a wait"
+        );
     }
 
     #[test]

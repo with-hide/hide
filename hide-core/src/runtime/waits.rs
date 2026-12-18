@@ -26,8 +26,8 @@ use super::Runtime;
 use super::mission_outside::{Found, Watch};
 use crate::delivery::Actor;
 use crate::waits::{
-    AGENT_WAIT_LIMIT, InputRefusal, MACHINE_WAIT_LIMIT, OwnedWait, WaitInput, WaitOutcome, WaitOwner,
-    WaitTarget,
+    AGENT_WAIT_LIMIT, InputRefusal, MACHINE_WAIT_LIMIT, OwnedWait, WaitInput, WaitOutcome,
+    WaitOwner, WaitTarget,
 };
 
 /// How often the tick passes deadlines and looks at the followed projects;
@@ -488,7 +488,11 @@ impl Runtime {
             .find(|wait| wait.id == id)
             .and_then(|wait| wait.automation().map(str::to_owned));
         if let Some(automation) = automation {
-            self.snapshot.ui_state.waits.waits.retain(|wait| wait.id != id);
+            self.snapshot
+                .ui_state
+                .waits
+                .waits
+                .retain(|wait| wait.id != id);
             self.persist_ui_state();
             self.automation_wait_ended(&automation, outcome, head, now);
             return true;
@@ -1163,7 +1167,13 @@ impl Runtime {
             .waits
             .open()
             .find(|wait| wait.id == id)
-            .map(|wait| (wait.target.clone(), wait.device.clone(), wait.project.clone()))
+            .map(|wait| {
+                (
+                    wait.target.clone(),
+                    wait.device.clone(),
+                    wait.project.clone(),
+                )
+            })
         else {
             return;
         };
@@ -1224,7 +1234,10 @@ impl Runtime {
             return Ok((None, Some(root.to_owned())));
         }
         Ok((
-            target.code_host().then(|| root.map(str::to_owned)).flatten(),
+            target
+                .code_host()
+                .then(|| root.map(str::to_owned))
+                .flatten(),
             None,
         ))
     }
@@ -1288,7 +1301,11 @@ impl Runtime {
         else {
             return false;
         };
-        self.snapshot.ui_state.waits.waits.retain(|wait| wait.id != id);
+        self.snapshot
+            .ui_state
+            .waits
+            .waits
+            .retain(|wait| wait.id != id);
         self.missions.outside.forget_agent(&id);
         self.forget_wait_run(&super::wait_runs::RunOwner::Wait(id.clone()));
         crate::diagnostic!(json!({

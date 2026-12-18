@@ -166,7 +166,8 @@ impl Runtime {
         }
         let mut wanted = Vec::new();
         for automation in &self.automations.book.automations {
-            let (Some((target, repeat)), Some(bot)) = (automation.schedule.wait(), automation.bot())
+            let (Some((target, repeat)), Some(bot)) =
+                (automation.schedule.wait(), automation.bot())
             else {
                 continue;
             };
@@ -184,7 +185,10 @@ impl Runtime {
             // A check command rests `every` after it woke the thread, so a
             // command still exiting 0 wakes it once a period.
             if let (true, WaitTarget::Run(ask), Some(woke)) = (repeat, target, woke)
-                && now < woke.at_unix_ms.saturating_add(u64::from(ask.every_secs) * 1000)
+                && now
+                    < woke
+                        .at_unix_ms
+                        .saturating_add(u64::from(ask.every_secs) * 1000)
             {
                 continue;
             }

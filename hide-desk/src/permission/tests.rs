@@ -497,7 +497,10 @@ fn an_automation_with_a_check_command_is_asked_as_a_wait_run_is() {
         ),
         &place(),
     );
-    assert!(!answered && card.runs.contains(&"true".to_owned()), "{card:?}");
+    assert!(
+        !answered && card.runs.contains(&"true".to_owned()),
+        "{card:?}"
+    );
     for line in [
         "hide automation add --name q --brief b --bot hobot --schedule 'daily 09:00'",
         "hide automation add --name q --brief b --bot hobot --wait-pr 4139 --ci --repeat",

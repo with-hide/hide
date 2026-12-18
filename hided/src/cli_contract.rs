@@ -471,7 +471,11 @@ const fn wait_target(name: &'static str, value: Input, conflicts: &'static [&'st
 }
 
 /// What goes beside one wait target only (`--ci` beside `--wait-pr`).
-const fn wait_beside(name: &'static str, value: Option<Input>, target: &'static [&'static str]) -> Opt {
+const fn wait_beside(
+    name: &'static str,
+    value: Option<Input>,
+    target: &'static [&'static str],
+) -> Opt {
     Opt {
         name,
         value,
@@ -3106,12 +3110,33 @@ pub const COMMANDS: &[Spec] = &[
                 Text,
                 &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
             ),
-            wait_target("--wait-pr", Unsigned, &["--schedule", "--wait-branch", "--wait-mission", "--wait-run"]),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
             wait_beside("--ci", None, &["--wait-pr"]),
-            wait_target("--wait-branch", Key, &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"]),
-            wait_target("--wait-mission", Key, &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"]),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
             wait_beside("--node", Some(Key), &["--wait-mission"]),
-            wait_target("--wait-run", Text, &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"]),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
             wait_beside("--every", Some(RunSpan), &["--wait-run"]),
             wait_beside("--timeout", Some(RunSpan), &["--wait-run"]),
             switch("--repeat"),
@@ -3208,12 +3233,33 @@ pub const COMMANDS: &[Spec] = &[
                 Text,
                 &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
             ),
-            wait_target("--wait-pr", Unsigned, &["--schedule", "--wait-branch", "--wait-mission", "--wait-run"]),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
             wait_beside("--ci", None, &["--wait-pr"]),
-            wait_target("--wait-branch", Key, &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"]),
-            wait_target("--wait-mission", Key, &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"]),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
             wait_beside("--node", Some(Key), &["--wait-mission"]),
-            wait_target("--wait-run", Text, &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"]),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
             wait_beside("--every", Some(RunSpan), &["--wait-run"]),
             wait_beside("--timeout", Some(RunSpan), &["--wait-run"]),
             switch("--repeat"),
@@ -3300,12 +3346,33 @@ pub const COMMANDS: &[Spec] = &[
                 Text,
                 &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
             ),
-            wait_target("--wait-pr", Unsigned, &["--schedule", "--wait-branch", "--wait-mission", "--wait-run"]),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
             wait_beside("--ci", None, &["--wait-pr"]),
-            wait_target("--wait-branch", Key, &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"]),
-            wait_target("--wait-mission", Key, &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"]),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
             wait_beside("--node", Some(Key), &["--wait-mission"]),
-            wait_target("--wait-run", Text, &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"]),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
             wait_beside("--every", Some(RunSpan), &["--wait-run"]),
             wait_beside("--timeout", Some(RunSpan), &["--wait-run"]),
             switch("--repeat"),
