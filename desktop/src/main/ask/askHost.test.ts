@@ -182,7 +182,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
   const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
   const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
-  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null, about: number | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread, about });
+  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null, about: number | null = null, talking = thread !== null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread, about, talking });
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
   // The overlay tells the window under the pointer, as the page sends it.
   const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
@@ -1044,7 +1044,7 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
   });
 
   it("poses for the most pressing of what goes on", () => {
-    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null, about: null };
+    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null, about: null, talking: false };
     expect([
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, true, "using"),
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, false, "using"),
@@ -1272,6 +1272,24 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Operator, 2026-12-18: ⌘W (Ctrl+W) in the small window should close it as an ordinary window closes; the menu's close
+  // went on to Hide's main window and closed a tab there.
+  it("folds the small window on the menu's close while it holds the keyboard, keeping the command from Hide's main window", async () => {
+    const { host, click, ask } = setup();
+    host.warm();
+    host.chordPressed();
+    await flush();
+    click(300, 300, "w-1");
+    // Another window holds the keyboard: the close is Hide's main window's, as before.
+    ask().focused = false;
+    const elsewhere = host.menuCommand("close_tab");
+    ask().focused = true;
+    const other = host.menuCommand("new_tab");
+    const closed = host.menuCommand("close_tab");
+    expect([elsewhere, other, closed, ask().visible, ask().destroyed, world.shortcuts.has("Escape")]).toEqual([false, false, true, false, false, false]);
+    host.cool();
+  });
+
   // Operator, 2026-12-18: the chord while the small window is out puts it away in one press, whatever stands in it.
   it("hides the small window on the chord while it is out, a pick up or not, and brings it back on the next", async () => {
     const { host, click, ask, updates } = setup();
@@ -1312,10 +1330,12 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
   // Operator, 2026-12-18: the small window sized by its edges, the size kept; its height then stands whatever it holds.
   it("sizes the small window by its outer edges within its bounds beside Hide, keeps the size, and holds its height", async () => {
     const places = placesFile();
-    const { host, ask, updates } = setup({ places, focus: true });
+    const { host, ask, updates, activity } = setup({ places, focus: true });
     host.warm();
     pressDesk();
     await flush();
+    // A conversation stands in the window.
+    activity(false, null, false, null, 4);
     const resize = (phase: string, edge: string) => world.ipc.get(ASK_RESIZE_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, phase, edge);
     const from = cardOf(ask().bounds);
     world.cursor = { x: from.x, y: from.y };
@@ -1338,6 +1358,38 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     card = cardOf(ask().bounds);
     expect(card.width).toBe(720);
     expect(new AskPlaces(places, { event: () => undefined }).sizeOf([{ bounds: { x: 0, y: 0, width: 1728, height: 1117 }, scaleFactor: 2 }])).toEqual({ width: 720, height: from.height + 150 });
+    host.cool();
+  });
+
+  // Operator, 2026-12-18: on a new conversation the window stood at the chosen height, the box at its top over an empty card.
+  it("fits a window with no conversation yet to what it holds at the chosen width, and takes the chosen height with one", async () => {
+    const places = placesFile();
+    const { host, ask, updates, activity } = setup({ places, focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    activity(false, null, false, null, 4);
+    const resize = (phase: string, edge: string) => world.ipc.get(ASK_RESIZE_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, phase, edge);
+    const from = cardOf(ask().bounds);
+    world.cursor = { x: from.x, y: from.y };
+    resize("start", "top-left");
+    world.cursor = { x: from.x - 100, y: from.y - 300 };
+    resize("end", "top-left");
+    const chosen = cardOf(ask().bounds);
+    const height = (value: number) => world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, value);
+    // Its list of past conversations, or a switch to another still read, draws none, but one is chosen: the height stands.
+    activity(false, null, false, null, null, null, true);
+    height(150);
+    const listing = cardOf(ask().bounds).height;
+    // A new conversation: nothing in it yet, so the card is as tall as what it holds, as wide as chosen.
+    activity(false, null, false, null, null);
+    height(150);
+    const empty = cardOf(ask().bounds);
+    const told = (updates().at(-1) as unknown as { height: number | null }).height;
+    // Its first words made the conversation: the chosen height stands again.
+    activity(true, null, false, null, 5);
+    const talking = cardOf(ask().bounds);
+    expect([listing, [empty.width, empty.height, told], [talking.width, talking.height, (updates().at(-1) as unknown as { height: number | null }).height]]).toEqual([chosen.height, [chosen.width, 150, null], [chosen.width, chosen.height, chosen.height]]);
     host.cool();
   });
 
