@@ -83,7 +83,8 @@ export type LinkOpener = { open: (url: string, modifier: boolean) => void; modif
  * where the app draws it: a pull request's body, a turn's answer): the app's
  * `actions.openClickedLink`, and inside a pane's conversation the same with
  * that pane named, so its device's address goes through it and its agent
- * opens the View. Null outside the app (a gallery scene) and on the phone,
- * whose links leave for its browser.
+ * opens the View; in Hide & Peek's small window, which has no Views, the
+ * default browser's always (`AskApp`). Null outside the app (a gallery scene)
+ * and on the phone, whose links leave for its browser.
  */
 export const LinkOpenContext = createContext<LinkOpener | null>(null);
