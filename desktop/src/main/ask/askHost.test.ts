@@ -1308,10 +1308,12 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
   // Operator, 2026-12-18: the small window sized by its edges, the size kept; its height then stands whatever it holds.
   it("sizes the small window by its outer edges within its bounds beside Hide, keeps the size, and holds its height", async () => {
     const places = placesFile();
-    const { host, ask, updates } = setup({ places, focus: true });
+    const { host, ask, updates, activity } = setup({ places, focus: true });
     host.warm();
     pressDesk();
     await flush();
+    // A conversation stands in the window.
+    activity(false, null, false, null, 4);
     const resize = (phase: string, edge: string) => world.ipc.get(ASK_RESIZE_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, phase, edge);
     const from = cardOf(ask().bounds);
     world.cursor = { x: from.x, y: from.y };
@@ -1334,6 +1336,34 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     card = cardOf(ask().bounds);
     expect(card.width).toBe(720);
     expect(new AskPlaces(places, { event: () => undefined }).sizeOf([{ bounds: { x: 0, y: 0, width: 1728, height: 1117 }, scaleFactor: 2 }])).toEqual({ width: 720, height: from.height + 150 });
+    host.cool();
+  });
+
+  // Operator, 2026-12-18: on a new conversation the window stood at the chosen height, the box at its top over an empty card.
+  it("fits a window with no conversation yet to what it holds at the chosen width, and takes the chosen height with one", async () => {
+    const places = placesFile();
+    const { host, ask, updates, activity } = setup({ places, focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    activity(false, null, false, null, 4);
+    const resize = (phase: string, edge: string) => world.ipc.get(ASK_RESIZE_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, phase, edge);
+    const from = cardOf(ask().bounds);
+    world.cursor = { x: from.x, y: from.y };
+    resize("start", "top-left");
+    world.cursor = { x: from.x - 100, y: from.y - 300 };
+    resize("end", "top-left");
+    const chosen = cardOf(ask().bounds);
+    const height = (value: number) => world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, value);
+    // A new conversation: nothing in it yet, so the card is as tall as what it holds, as wide as chosen.
+    activity(false, null, false, null, null);
+    height(150);
+    const empty = cardOf(ask().bounds);
+    const told = (updates().at(-1) as unknown as { height: number | null }).height;
+    // Its first words made the conversation: the chosen height stands again.
+    activity(true, null, false, null, 5);
+    const talking = cardOf(ask().bounds);
+    expect([[empty.width, empty.height, told], [talking.width, talking.height, (updates().at(-1) as unknown as { height: number | null }).height]]).toEqual([[chosen.width, 150, null], [chosen.width, chosen.height, chosen.height]]);
     host.cool();
   });
 

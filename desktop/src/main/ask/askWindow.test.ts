@@ -60,6 +60,9 @@ describe("the small window", () => {
     expect(card(askWindowResized(at(900), 400, SCREEN))).toEqual({ x: 512, y: 717, width: 382, height: 400 });
     expect(card(askWindowResized(at(200), 5000, SCREEN))?.height).toBe(640);
     expect(card(askWindowResized(at(200), 10, SCREEN))?.height).toBe(60);
+    // A size the operator chose: its width always, its height only while a conversation stands (`height` not null).
+    expect(card(askWindowResized(at(200), 150, SCREEN, { width: 500, height: 700 }))).toMatchObject({ width: 500, height: 700 });
+    expect(card(askWindowResized(at(200), 150, SCREEN, { width: 500, height: null }))).toMatchObject({ width: 500, height: 150 });
     expect(askWindowResized(at(200), "tall", SCREEN)).toBeNull();
     // A 150% display answers a rounded width; resizing again and again never carries it on.
     let bounds = { x: 492, y: 188, width: 423, height: 169 };
