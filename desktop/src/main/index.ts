@@ -352,7 +352,7 @@ if (!app.requestSingleInstanceLock()) {
             showTray();
           },
         });
-        hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
+        hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => ask?.chordPressed());
         // The small window's page is loaded from the core before a press needs it.
         host.listenAttached(() => ask?.attached());
         askSwitch = new AskSwitch(hotkey, system, {

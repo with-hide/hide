@@ -1227,6 +1227,25 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Operator, 2026-12-18: the chord while the small window is out puts it away in one press, whatever stands in it.
+  it("hides the small window on the chord while it is out, a pick up or not, and brings it back on the next", async () => {
+    const { host, click, ask, updates } = setup();
+    host.warm();
+    host.chordPressed();
+    await flush();
+    click(300, 300, "w-1");
+    const picking = [ask().visible, updates().at(-1)!.picking];
+    host.chordPressed();
+    // The pick ended with it: Escape is let go.
+    const hidden = [ask().visible, world.shortcuts.has("Escape")];
+    host.chordPressed();
+    await flush();
+    const back = [ask().visible, updates().at(-1)!.picking];
+    host.chordPressed();
+    expect([picking, hidden, back, ask().visible]).toEqual([[true, true], [false, false], [true, true], false]);
+    host.cool();
+  });
+
   // Operator, 2026-12-17: picked -> Esc -> nothing picked, still picking -> Esc -> hidden.
   it("drops the pick alone on Escape, picking on, and hides the window on the next", async () => {
     const { host, click, ask, updates, drag } = setup();

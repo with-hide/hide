@@ -390,8 +390,18 @@ export class AskHost {
   }
 
   /**
-   * The hotkey, and `앱 붙이기`. A press while a pick is up is ignored; one while the small window stands open turns
-   * picking on with the window where it is and its conversation and words as they are.
+   * The chord: while the small window is out or a pick is up, it hides in one press whatever stands in it (a pick, the
+   * list of past conversations), folding into the desk Hide with the work going on (operator decision, 2026-12-18);
+   * else a press (`press`), which brings it back with its conversation.
+   */
+  chordPressed(): void {
+    if (this.session || this.askOut()) return this.fold();
+    void this.press();
+  }
+
+  /**
+   * A press: the chord with nothing out, and `앱 붙이기`. A press while a pick is up is ignored; one while the small window
+   * stands open turns picking on with the window where it is and its conversation and words as they are.
    */
   async press(): Promise<void> {
     // Every press is one line, so a press that changes nothing on the screen still shows in the log.
@@ -1146,7 +1156,7 @@ export class AskHost {
     if (this.askOut()) this.hideAsk(this.ask!);
   }
 
-  /** The operator folded the small window (`–`): it folds into the desk Hide, as Esc does. */
+  /** The operator folded the small window (`–`, Esc in it, the chord while it is out): it folds into the desk Hide. */
   private fold(): void {
     this.endPicking("fold");
     this.letGo();
