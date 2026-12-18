@@ -212,10 +212,8 @@ impl Runtime {
         // wakes was opened in the room, so it stands in 진행 중 with its
         // next time, the work it was given not done.
         let automated = self.automation_threads();
-        let by_automation =
-            |line: &ThreadLine| line.opener.automation().is_some();
-        let followed =
-            |line: &ThreadLine| automated.contains(&line.number) && !by_automation(line);
+        let by_automation = |line: &ThreadLine| line.opener.automation().is_some();
+        let followed = |line: &ThreadLine| automated.contains(&line.number) && !by_automation(line);
         let resting = read.ongoing == Some(false)
             && !matches!(opened, Some(crate::model::DeskThreadsOpened::Automation));
         let mut lines: Vec<&ThreadLine> = self
@@ -247,9 +245,7 @@ impl Runtime {
                     (going.contains(&line.number) || followed(line)) == *wanted
                 })
             })
-            .filter(|line| {
-                !resting || !(automated.contains(&line.number) && by_automation(line))
-            })
+            .filter(|line| !resting || !(automated.contains(&line.number) && by_automation(line)))
             .collect();
         let total = needle
             .is_empty()
