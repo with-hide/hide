@@ -101,6 +101,8 @@ export const KEYBOARD_ONLY: readonly CommandId[] = [
   "explorer_cut",
   "explorer_copy",
   "explorer_paste",
+  // The message box that holds the keyboard answers it, so the menu leaves the chord to a terminal everywhere else.
+  "voice_input",
   ...REGISTRY.map((command) => command.id).filter(isNumberedCommand),
 ];
 

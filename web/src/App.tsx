@@ -64,6 +64,7 @@ import { AutomationScreen } from "./AutomationScreen";
 import { configureAccessCalls } from "./accessCall";
 import { configureAutomationCalls } from "./automationCall";
 import { configureDeskThreadCalls } from "./deskThreadCall";
+import { configureVoice } from "./voice/dictation";
 import { configureGuestCloseCalls } from "./guestCloseCall";
 import { OpeningStatus } from "./OpeningStatus";
 import { LinkOpenContext, type LinkOpener } from "./linkOpen";
@@ -139,6 +140,8 @@ export function App() {
     configureAccessCalls(session.dispatch);
     configureGuestCloseCalls(session.dispatch);
     configurePlaceVisits(actions.placeVisit);
+    // Dictation speaks to this window's own daemon through its actions, its audio on the same socket.
+    configureVoice({ events: actions, sendAudio: session.sendBinary });
     const keyboard = installKeyboard(actions);
     // Which machine's screen this window shows, told to each new connection;
     // an action that changes it tells it after its own events.
@@ -262,6 +265,7 @@ export function App() {
       keyboard();
       windowScreen();
       configurePlaceVisits(() => {});
+      configureVoice(null);
       socketOpenRef.current = () => false;
       session.close();
     };

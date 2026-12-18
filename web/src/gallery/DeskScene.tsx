@@ -24,6 +24,8 @@ import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/de
 import { botGlance, GlanceBack, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
 import { AskBox, AskCard, AskHead } from "../ask/AskApp";
+import { TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
+import { useVoiceStore } from "../voice/dictation";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
@@ -139,6 +141,7 @@ export const DESK_SCENES = [
   { state: "file-chips", label: "답 속 파일 칩: 프로젝트 안 · 밖 · 없는 경로 · 코드 (피드백 2, M [2], 가)" },
   { state: "settings", label: "Settings › 봇 (B4, B19, B21)" },
   { state: "settings-off", label: "Settings › 봇 꺼짐, 기본값 (D-76, B41)" },
+  ...VOICE_SCENES,
 ] as const;
 
 type SceneState = (typeof DESK_SCENES)[number]["state"];
@@ -187,13 +190,13 @@ function ChatHead({ bot = false }: { bot?: boolean }) {
 }
 
 /** Desk's composer with its bar in the box's foot, as a scene sets them. */
-function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], queued = [] }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; queued?: DeskQueuedMessage[] }) {
+function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], queued = [], voice = null }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; queued?: DeskQueuedMessage[]; /** The box's dictation key (`voiceScene.ts`). */ voice?: string | null }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState(value);
   return (
     <div className="flex min-w-0 flex-col gap-xs">
     <QueueGroup state="waiting" lines={queued.map((one) => ({ id: one.id, text: one.text, files: [] }))} sendable={!answering} onAction={noop} />
-    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} onChange={setText} onSend={noop} onStop={noop}>
+    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} voice={voice} onChange={setText} onSend={noop} onStop={noop}>
       <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} />
     </DeskComposer>
     </div>
@@ -521,6 +524,45 @@ function sceneShots() {
 }
 
 /** The small ask window in its eight states, in the order and words of Doop 리디자인 ② (mission-156 round 2). */
+/** The room's box in one dictation state (`voiceScene.ts`), with words written before it where the state fills. */
+function VoiceComposer({ state, now }: { state: VoiceSceneState; now: number }) {
+  useVoiceScene(state, "room", now);
+  return <ChatComposer selection={CLAUDE} voice="room" focused={state !== "voice-idle"} value={state === "voice-filled" ? "어제 머지된 PR 중에" : ""} />;
+}
+
+/** Hide & Peek's one box (mockup section 2): 🎤 at rest, listening, and the words it filled. */
+function AskVoiceBoard({ now }: { now: number }) {
+  useLayoutEffect(() => {
+    useVoiceStore.setState({
+      model: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 },
+      session: { id: "scene", box: "ask-listening", phase: "listening", phrases: ["이 에러 메시지"], startedAt: now - 3_000 },
+      levels: TALKING,
+      filled: null,
+    });
+  }, [now]);
+  const bar = <DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />;
+  const shots = useMemo(sceneShots, []);
+  const update: AskPicked = { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "Safari", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, bundle: SCENE_BUNDLE, failure: null };
+  const boxes: { name: string; voice: string; draft: string }[] = [
+    { name: "1 열렸을 때", voice: "ask-idle", draft: "" },
+    { name: "2 듣는 중", voice: "ask-listening", draft: "" },
+    { name: "3 채워짐", voice: "ask-filled", draft: "이 에러 메시지 무슨 뜻이야" },
+  ];
+  return (
+    <div className="grid grid-cols-3 items-start bg-card">
+      {boxes.map(({ name, voice, draft }) => (
+        <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }}>
+          <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
+          <AskCard platform="darwin">
+            <AskHead platform="darwin" canOpen={draft !== ""} onMove={noop} onOpen={noop} onFold={noop} onClose={noop} />
+            <AskBox update={update} draft={draft} voice={voice} onChange={noop} onSend={noop} onRemove={noop} bar={bar} />
+          </AskCard>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   keepSent("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c-0", "메신저.png", samplePicture());
   const shots = useMemo(sceneShots, []);
@@ -782,6 +824,21 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
         session={<ThreadColumn job={jobs.conductor!} updates={thread.updates} parts={thread.parts} draft="이 로그도 같이 봐 줘" files={[log]} />} />;
       break;
     }
+    case "voice-idle":
+    case "voice-listening":
+    case "voice-finishing":
+    case "voice-filled":
+    case "voice-model":
+    case "voice-downloading":
+    case "voice-failed":
+    case "voice-denied":
+    case "voice-busy":
+      body = <Room chat={chat(turnLineItems(now), <VoiceComposer state={state} now={now} />)} />;
+      break;
+    case "voice-ask":
+      sidebar = null;
+      body = <AskVoiceBoard now={now} />;
+      break;
     case "ask-window":
     case "ask-window-windows":
       sidebar = null;

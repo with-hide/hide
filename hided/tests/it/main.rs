@@ -46,5 +46,6 @@ mod stress_gate_canary;
 #[cfg(unix)]
 mod support;
 mod system_ssh;
+mod voice;
 mod windows_ssh_device;
 mod wsl_device;

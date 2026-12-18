@@ -104,6 +104,9 @@ pub const HIDE_DEV_DEVICE_HOME: &str = hide_node::ssh::DEVICE_HOME_VARIABLE;
 /// Test-only: a file holding the memory pressure this machine's node
 /// answers in place of the system's (`hide_host::memory`).
 pub const HIDE_TEST_MEMORY_PRESSURE_FILE: &str = hide_host::memory::TEST_PRESSURE_FILE;
+/// Test-only: a speech model file dictation runs in place of the pinned one
+/// (`voice`).
+pub const HIDE_TEST_VOICE_MODEL: &str = "HIDE_TEST_VOICE_MODEL";
 
 pub const REGISTRY: &[EnvKey] = &[
     EnvKey {
@@ -305,6 +308,12 @@ pub const REGISTRY: &[EnvKey] = &[
         absent_behavior: "This machine's node answers the memory pressure its operating system reports (`hide_platform::memory::pressure`), which agent sleep reads to put the longest-idle agent to sleep under pressure and a wait on free memory reads to be met",
     },
     EnvKey {
+        key: HIDE_TEST_VOICE_MODEL,
+        required: false,
+        format: "absolute path of an existing whisper.cpp model file (ggml .bin), used as it is: no download and no checksum; read only when HOME is a fixture HOME (in the temporary folder, carrying .hide-e2e-device-home, and not the account's own); test-only, set by a runtime test or an isolated candidate",
+        absent_behavior: "Dictation uses the pinned large-v3-turbo model in ~/.hide/cache/voice-models, downloaded on a window's first request and checked by its SHA-256 (docs/adr/0069-dictation-on-this-machine.md)",
+    },
+    EnvKey {
         key: HOME,
         required: true,
         format: "absolute home-directory path",
@@ -373,6 +382,9 @@ pub struct Env {
     pub search_path: Option<String>,
     /// Names the page proxy answers itself (`HIDE_TEST_SCREEN_NET_HOSTS`).
     pub screen_net_hosts: std::collections::HashMap<String, std::net::IpAddr>,
+    /// The model file dictation runs in place of the pinned one, with its
+    /// size (`HIDE_TEST_VOICE_MODEL`).
+    pub voice_test_model: Option<(PathBuf, u64)>,
 }
 
 /// What [`EnvError`] says when `HIDE_BOT` and `HIDE_ACCESS` name two bots.
@@ -603,6 +615,23 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
             kind: "invalid",
         });
     }
+    // It turns off the model's SHA-256 pin, so, as the build overrides, it
+    // is read only under a fixture HOME (`fixture_home`).
+    let voice_test_model = match read(HIDE_TEST_VOICE_MODEL).filter(|_| fixture_home(&home)) {
+        Some(value) => match std::fs::metadata(&value) {
+            Ok(meta) if Path::new(&value).is_absolute() && meta.is_file() && meta.len() > 0 => {
+                Some((PathBuf::from(value), meta.len()))
+            }
+            _ => {
+                errors.push(EnvError {
+                    key: HIDE_TEST_VOICE_MODEL,
+                    kind: "invalid",
+                });
+                None
+            }
+        },
+        None => None,
+    };
     let host_cli_dir = match read(HIDE_HOST_CLI_DIR) {
         Some(value) if !valid_helper_root(&value) => {
             errors.push(EnvError {
@@ -738,6 +767,7 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         peer_relay_only,
         search_path,
         screen_net_hosts,
+        voice_test_model,
     };
     (env, errors)
 }
@@ -1013,6 +1043,37 @@ mod tests {
             err.iter().map(ToString::to_string).collect::<Vec<_>>(),
             [format!("{HIDE_IDLE_SECS}: invalid")]
         );
+    }
+
+    #[test]
+    fn a_test_s_voice_model_is_an_existing_file_named_by_an_absolute_path_under_a_fixture_home() {
+        // A fixture HOME is made in the system's temporary folder: /tmp on
+        // Unix, the account's own on Windows (`hide_kit::layout::fixture_home`).
+        let home = if cfg!(windows) {
+            tempfile::tempdir()
+        } else {
+            tempfile::tempdir_in("/tmp")
+        }
+        .unwrap();
+        std::fs::write(home.path().join(FIXTURE_HOME_MARKER), "").unwrap();
+        let fixture = home.path().to_str().unwrap().to_owned();
+        let model = home.path().join("tiny.bin");
+        std::fs::write(&model, b"ggml").unwrap();
+        let model = model.to_str().unwrap().to_owned();
+        let env = from_map(&[(HOME, &fixture), (HIDE_TEST_VOICE_MODEL, &model)]).unwrap();
+        assert_eq!(env.voice_test_model, Some((PathBuf::from(&model), 4)));
+        let missing = home.path().join("gone.bin");
+        for refused in ["tiny.bin", missing.to_str().unwrap(), &fixture] {
+            let err = from_map(&[(HOME, &fixture), (HIDE_TEST_VOICE_MODEL, refused)]).unwrap_err();
+            assert_eq!(
+                err.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                [format!("{HIDE_TEST_VOICE_MODEL}: invalid")],
+                "{refused}"
+            );
+        }
+        // Under any other HOME it reads as unset, as every test-only key.
+        let env = from_map(&[(HOME, "/Users/example"), (HIDE_TEST_VOICE_MODEL, &model)]).unwrap();
+        assert_eq!(env.voice_test_model, None);
     }
 
     #[test]

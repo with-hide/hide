@@ -74,6 +74,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0066. Hide Bot threads and seats](adr/0066-hide-bot-threads.md) | `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs` |
 | [0067. A mission runs a workflow blueprint](adr/0067-workflow-blueprint.md) | `hide-core/src/workflow/`, `hide-core/src/missions.rs`, `hide-core/src/mission_record.rs` |
 | [0068. A Hide Bot seat gets Hide's hooks](adr/0068-hide-bot-seat-hooks.md) | `hide-agent-hooks/src/pane.rs`, `hide-agent-hooks/src/delivery.rs`, `hided/src/pane_auth.rs`, `hided/src/hook_request.rs`, `hide-desk/src/instructions.md` |
+| [0069. Dictation on this machine](adr/0069-dictation-on-this-machine.md) | `hide-voice/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-kit/src/https.rs`, `.github/workflows/voice-engine.yml` |
 
 ## Product usage statistics
 

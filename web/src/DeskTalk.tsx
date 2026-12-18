@@ -236,6 +236,7 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
       dimmed={dimmed}
       value={draft.text}
       draft={draft}
+      voice={boxKey}
       inputRef={inputRef}
       tray={tray}
       notice={notice}

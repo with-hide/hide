@@ -202,6 +202,12 @@ const APP_BUNDLE_ID = APP_ID;
 const LOCAL_NETWORK_REASON = APP_IDENTITY.usage.NSLocalNetworkUsageDescription;
 
 /**
+ * What macOS shows the first time the operator dictates (docs/ui-behavior/voice-input.md): why Hide listens, in place
+ * of Electron's own sentence, which names no reason. The contract states it, as the local network one.
+ */
+const MICROPHONE_REASON = APP_IDENTITY.usage.NSMicrophoneUsageDescription;
+
+/**
  * macOS's notification permission helper (PRD first-run-onboarding D-12):
  * one Swift file compiled for this machine's architecture, with the app's
  * identifier embedded as its Info.plist, since macOS keys notification
@@ -253,7 +259,7 @@ const [outputDir] = await packager({
   // a device, and without the key blocks every path to an address on the
   // same network, so two Macs on one Wi-Fi would connect only through the
   // relay (PRD device-connect-iroh D-83).
-  extendInfo: { NSLocalNetworkUsageDescription: LOCAL_NETWORK_REASON },
+  extendInfo: { NSLocalNetworkUsageDescription: LOCAL_NETWORK_REASON, NSMicrophoneUsageDescription: MICROPHONE_REASON },
   // The packager's own default (native modules unpacked), plus the status page: with the shipped
   // fuses `loadFile` cannot read a file inside the archive (`src/main/statusPage.ts`).
   asar: { unpack: "**/{.**,**}/**/*.node", unpackDir: "dist/static" },

@@ -36,6 +36,9 @@ hide-session = { path = "../hide-session" }
 # The retired-words table every reader of a `hide` command shares
 # (`hide_shell::retired`).
 hide-shell = { path = "../hide-shell" }
+# Dictation: a window's microphone stream turned into text on this machine
+# (`voice`).
+hide-voice = { path = "../hide-voice" }
 axum = { version = "=0.8.9", features = ["ws"] }
 tokio = { version = "=1.53.2", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -82,6 +85,8 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.12.0", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "service", "tokio"] }
 tower = "=0.5.3"
+# The dictation frames checked against their contract (`voice::tests`).
+jsonschema = { version = "=0.58.6", default-features = false }
 
 # The caller-origin walk's Windows tests set a test child's access list.
 [target.'cfg(windows)'.dev-dependencies]

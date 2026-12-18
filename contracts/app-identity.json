@@ -8,6 +8,6 @@
     "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
     "NSCameraUsageDescription": "This app needs access to the camera",
     "NSLocalNetworkUsageDescription": "Hide connects directly to your other computers on this network.",
-    "NSMicrophoneUsageDescription": "This app needs access to the microphone"
+    "NSMicrophoneUsageDescription": "Hide uses the microphone only while you dictate into a message box or talk to a bot, and turns your speech into text on this computer."
   }
 }

@@ -42,6 +42,7 @@ pub(crate) fn daemon_env(root: &Path) -> Env {
         peer_relay: None,
         peer_relay_only: false,
         screen_net_hosts: Default::default(),
+        voice_test_model: None,
         search_path: None,
     }
 }
