@@ -1615,7 +1615,12 @@ pub fn answer_paragraph(text: &str) -> Option<String> {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
+    /// Its name and task; a registration that names its draft card
+    /// (`card`) may leave them out, and the card's own are taken (the
+    /// phone sends only what the operator picked).
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub task: String,
     /// Its schedule; none only for a draft (`draft`), whose 언제 the
     /// operator fills when they register it.

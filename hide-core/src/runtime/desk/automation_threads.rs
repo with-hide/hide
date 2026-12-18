@@ -75,6 +75,25 @@ impl Runtime {
         Ok(((!line.lasting()).then_some(card.thread), Some(card)))
     }
 
+    /// Draft `index` on reply `item` of thread `thread`, as the bot put it
+    /// there; none once the reply or the body that holds it is gone.
+    pub(in crate::runtime) fn desk_automation_draft_card(
+        &self,
+        thread: u64,
+        item: u64,
+        index: u32,
+    ) -> Option<crate::automations::DraftCard> {
+        let body = self.desk.threads.body(thread)?;
+        body.conversation.items.iter().find_map(|placed| match placed {
+            DeskItem::Reply {
+                id,
+                automation_drafts,
+                ..
+            } if *id == item => automation_drafts.get(usize::try_from(index).ok()?).cloned(),
+            _ => None,
+        })
+    }
+
     /// Bot `bot`'s conversation's number, where an automation's thread
     /// starts from its card.
     pub(in crate::runtime) fn desk_conversation_number(&self, bot: &str) -> Option<u64> {
@@ -229,7 +248,14 @@ impl Runtime {
         item: u64,
     ) -> Option<AutomationTurn> {
         let line = self.desk.threads.line(thread)?;
-        let answered = line.last_reply.is_some_and(|reply| reply > item);
+        // Its turn ended: a reply after its message, or its message placed
+        // in the conversation (a turn that ended with no words leaves no
+        // reply), no longer waiting.
+        let placed = self.desk.threads.body(thread).is_some_and(|body| {
+            !body.queued.iter().any(|message| message.id == item)
+                && body.conversation.items.iter().any(|placed| placed.id() == item)
+        });
+        let answered = placed || line.last_reply.is_some_and(|reply| reply > item);
         Some(match self.desk_thread_state_of(thread) {
             Some(DeskThreadState::Asking) => AutomationTurn::Asking,
             Some(DeskThreadState::Stopped) => AutomationTurn::Stopped(line.stopped),
@@ -263,6 +289,8 @@ impl Runtime {
         if through > line.seen {
             line.seen = through;
             self.desk.threads.changed(thread);
+            // The lists the thread stood on as one to read are made again.
+            self.desk_changed();
         }
     }
 

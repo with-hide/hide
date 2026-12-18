@@ -3262,6 +3262,10 @@ impl Runtime {
         if draft.draft {
             return self.put_draft(draft, caller, now);
         }
+        let draft = match draft.card {
+            Some(card) => self.drafted(draft, card)?,
+            None => draft,
+        };
         let full = self.automations.book.automations.len() >= crate::automations::AUTOMATION_CAP;
         if full && self.automations.book.oldest_done().is_none() {
             return Err("automation_cap");
@@ -3491,6 +3495,36 @@ impl Runtime {
         };
         let (item, index) = self.desk_automation_draft(thread, card)?;
         Ok(json!({"draft": {"thread": thread, "item": item, "index": index}}))
+    }
+
+    /// A registration of draft card `card` with what it leaves out taken
+    /// from the card (round-3 카드): its name, task, bot, check method,
+    /// notify and end, the call's own winning where it names them.
+    fn drafted(
+        &self,
+        mut draft: Draft,
+        card: crate::automations::Origin,
+    ) -> Result<Draft, &'static str> {
+        let index = card.draft.ok_or("automation_card_unknown")?;
+        let drafted = self
+            .desk_automation_draft_card(card.thread, card.item, index)
+            .ok_or("automation_card_unknown")?;
+        if draft.name.trim().is_empty() {
+            draft.name = drafted.name;
+        }
+        if draft.task.trim().is_empty() {
+            draft.task = drafted.task;
+        }
+        draft.bot = draft.bot.or(Some(drafted.bot));
+        draft.method = draft.method.or(drafted.method);
+        draft.until = draft.until.or(drafted.until);
+        if draft.notify == crate::automations::Notify::Found {
+            draft.notify = drafted.notify;
+        }
+        if draft.schedule.is_none() {
+            draft.schedule = drafted.schedule.map(crate::automations::Asked::Schedule);
+        }
+        Ok(draft)
     }
 
     /// A bot run reports how it ended (round-3 decision 4): the run going in

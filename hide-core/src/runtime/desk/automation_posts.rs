@@ -505,7 +505,13 @@ fn a_resting_automation_thread_is_not_over_until_its_automation_ends() {
     let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
     assert!(runtime.tick_automations(due));
     settle(&mut runtime, due);
-    answer(&mut runtime, &received, None, due + 2_000);
+    answer(
+        &mut runtime,
+        &received,
+        Some(crate::automations::Outcome::Nothing),
+        due + 2_000,
+    );
+    runtime.tick_desk_results(u64::MAX);
     runtime.snapshot_delta_payload(0);
     let list = |runtime: &mut Runtime, read: Value| {
         let page = thread_call(runtime, json!({"threads": read})).unwrap();
@@ -517,6 +523,8 @@ fn a_resting_automation_thread_is_not_over_until_its_automation_ends() {
             .collect();
         (numbers, page["total"].clone())
     };
+    let going = json!({"bot": "hide", "place": "all", "ongoing": true});
+    assert_eq!(list(&mut runtime, going), (vec![], json!(0)), "it rests");
     let over = json!({"bot": "hide", "place": "all", "ongoing": false});
     assert_eq!(list(&mut runtime, over.clone()), (vec![], json!(0)));
     assert_eq!(
@@ -644,7 +652,26 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
             .unwrap()
             .to_owned()
     };
-    let id = register(&mut runtime);
+    // The phone sends only what the operator picked; the rest is the card's.
+    let picked = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "schedule": {"kind": "daily", "time": later()},
+            "card": {"thread": ROOM, "item": item, "draft": 0},
+        }),
+    )
+    .expect("registered from the phone");
+    let id = picked["id"].as_str().unwrap().to_owned();
+    let made = show(&mut runtime, &id);
+    assert_eq!(
+        (&made["name"], &made["task"], &made["method"]["line"]),
+        (
+            &json!("인프런 질문 확인"),
+            &json!(TASK),
+            &json!("질문 게시판의 미답변을 봐요")
+        ),
+        "{made}"
+    );
     assert_eq!(register(&mut runtime), id, "the same card answers the same one");
     assert_eq!(runtime.automation_book().len(), 1);
     let shown = show(&mut runtime, &id);
@@ -653,6 +680,7 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         json!({"thread": ROOM, "item": item, "draft": 0}),
         "{shown}"
     );
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, super::super::unix_milliseconds());
     let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
     let origin = runtime.desk.threads.line(thread).unwrap().origin.unwrap();
