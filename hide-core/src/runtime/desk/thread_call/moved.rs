@@ -1396,7 +1396,7 @@ mod tests {
         let compose = |stands: bool| {
             let mut outside = super::super::super::overview::Outside::default();
             for line in runtime.desk.threads.lines() {
-                outside.add(line);
+                outside.add(line, false);
             }
             let (places, more) = outside.compose(|id| stands && id == "id-Hermes");
             assert_eq!((places.len(), more), (crate::model::DESK_OUTSIDE_PLACES, 2));
