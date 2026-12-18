@@ -138,7 +138,15 @@ test("dictates into the bot room's box: words as they are heard, then in the box
   });
   try {
     const { app, page } = await launchShell(stack.run.env, {
-      switches: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${RECORDING}`],
+      switches: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+        `--use-file-for-fake-audio-capture=${RECORDING}`,
+        // On macOS the audio service's sandbox may not read the recording, and the fake device then plays silence (peak
+        // 0 in PR #4142's macOS run, and in Electron 44 on a Mac): the test's app runs that service unsandboxed. A real
+        // microphone needs no file, so the app itself keeps the sandbox.
+        ...(process.platform === "darwin" ? ["--disable-features=AudioServiceSandbox"] : []),
+      ],
     });
     try {
       await enterWorkspace(page, "fixture");
