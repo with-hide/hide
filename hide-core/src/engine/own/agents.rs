@@ -689,25 +689,73 @@ pub(super) struct Left {
     prompts: u64,
     /// A look is under way; another waits for the next prompt.
     pub(super) asking: bool,
+    /// The looks this prompt made that the node could not answer.
+    unanswered: u32,
+}
+
+/// What a look at the process of an agent that left came to
+/// ([`PaneLive::left_answered`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LeftLook {
+    /// It ended: the pane runs no agent now.
+    Gone,
+    /// It still runs, or the node could not say [`LEFT_TRIES`] times: the
+    /// pane holds it until the shell's next prompt looks again.
+    Kept,
+    /// Look again now: the node could not say, or the shell drew a new
+    /// prompt while the look was under way.
+    Again,
+}
+
+/// The most looks one prompt makes at the process of an agent that left
+/// while the node cannot say, each bounded by the node's ask wait and the
+/// next after [`left_retry_wait`]: about half a minute in all, so a node
+/// that answers again soon after a failed look still ends the pane's agent
+/// with no key typed there.
+pub(super) const LEFT_TRIES: u32 = 4;
+
+/// How long the look after `unanswered` unanswered ones waits: 1, 4, then
+/// 16 seconds.
+pub(super) fn left_retry_wait(unanswered: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(4u64.saturating_pow(unanswered.saturating_sub(1)))
 }
 
 impl PaneLive {
     /// What a look at the process of the agent that left (`pid`) answered:
     /// `Some(false)` it runs no more, so the pane runs nothing of it;
-    /// `Some(true)` it still runs under the pane's shell; `None` the node
-    /// could not say, which keeps it, to be looked for at the next prompt.
-    /// Whether the pane now runs no agent; an answer about another process
-    /// than the one that left now changes nothing.
-    pub(super) fn left_answered(&mut self, pid: u32, runs: Option<bool>) -> bool {
+    /// `Some(true)` it still runs under the pane's shell, looked at again
+    /// at once when the shell drew a prompt while the look was under way;
+    /// `None` the node could not say, looked at again up to [`LEFT_TRIES`]
+    /// times. An answer about another process than the one that left now
+    /// changes nothing.
+    pub(super) fn left_answered(&mut self, pid: u32, runs: Option<bool>) -> LeftLook {
+        let prompts = self.facts.prompts;
+        let shell = self.facts.shell_foreground;
         let Some(left) = self.left.as_mut().filter(|left| left.pid == pid) else {
-            return false;
+            return LeftLook::Kept;
         };
-        left.asking = false;
-        if runs == Some(false) {
-            self.left = None;
-            return true;
-        }
-        false
+        let look = match runs {
+            Some(false) => {
+                self.left = None;
+                return LeftLook::Gone;
+            }
+            None => {
+                left.unanswered += 1;
+                if left.unanswered < LEFT_TRIES {
+                    LeftLook::Again
+                } else {
+                    LeftLook::Kept
+                }
+            }
+            Some(true) if shell && prompts != left.prompts => {
+                left.prompts = prompts;
+                left.unanswered = 0;
+                LeftLook::Again
+            }
+            Some(true) => LeftLook::Kept,
+        };
+        left.asking = look == LeftLook::Again;
+        look
     }
 
     /// The agent whose rules the holder should have, when that is not the
@@ -863,6 +911,7 @@ pub(super) fn apply(
                         pid,
                         prompts: facts.prompts,
                         asking: true,
+                        unanswered: 0,
                     });
                     applied.ask_left = Some(pid);
                 }
@@ -885,6 +934,7 @@ pub(super) fn apply(
     {
         left.prompts = facts.prompts;
         left.asking = true;
+        left.unanswered = 0;
         applied.ask_left = Some(left.pid);
     }
     if let Some(current) = agent.as_mut()

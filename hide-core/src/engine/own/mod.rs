@@ -758,9 +758,12 @@ impl OwnEngine<'_> {
     /// that gave `pane`'s terminal back to its shell still runs under it
     /// ([`agents::Left`]): an agent that ended leaves the pane running no
     /// agent, which is published; one the shell stopped (Ctrl+Z) or runs in
-    /// the background still runs, and a node that cannot say leaves it to
-    /// be looked for at the shell's next prompt. One look per pane at a
-    /// time, each bounded by the node's ask wait.
+    /// the background still runs. A node that cannot say is asked again,
+    /// up to [`agents::LEFT_TRIES`] times with a wait between, and so is one
+    /// whose shell drew a prompt meanwhile; then the shell's next prompt
+    /// looks again. One look per pane at a time, each bounded by the node's
+    /// ask wait.
+    #[allow(clippy::disallowed_methods)] // waits between looks the node could not answer, bounded by LEFT_TRIES
     fn ask_left(&self, pane: &str, pid: u32) {
         let shared = Arc::clone(&self.shared);
         let watched = pane.to_owned();
@@ -772,25 +775,41 @@ impl OwnEngine<'_> {
                     gates: Vec::new(),
                     saver: None,
                 };
-                let runs = match engine.shared.holders.process(
-                    &watched,
-                    pid,
-                    hide_node_link::link_panes::ASK_WAIT,
-                ) {
-                    Ok(process) => Some(process.is_some()),
-                    Err(error) => {
-                        crate::diagnostic!(serde_json::json!({
-                            "component": "own_engine",
-                            "kind": "agent.left_unread",
-                            "pane_id": watched,
-                            "pid": pid,
-                            "message": error.to_string(),
-                        }));
-                        None
+                let mut unanswered = 0;
+                loop {
+                    let runs = match engine.shared.holders.process(
+                        &watched,
+                        pid,
+                        hide_node_link::link_panes::ASK_WAIT,
+                    ) {
+                        Ok(process) => Some(process.is_some()),
+                        Err(error) => {
+                            unanswered += 1;
+                            crate::diagnostic!(serde_json::json!({
+                                "component": "own_engine",
+                                "kind": "agent.left_unread",
+                                "pane_id": watched,
+                                "pid": pid,
+                                "try": unanswered,
+                                "message": error.to_string(),
+                            }));
+                            None
+                        }
+                    };
+                    match engine.topology().left_answered(&watched, pid, runs) {
+                        agents::LeftLook::Gone => {
+                            engine.changed();
+                            break;
+                        }
+                        agents::LeftLook::Kept => break,
+                        agents::LeftLook::Again if runs.is_none() => {
+                            std::thread::sleep(agents::left_retry_wait(unanswered));
+                        }
+                        agents::LeftLook::Again => {}
                     }
-                };
-                if engine.topology().left_answered(&watched, pid, runs) {
-                    engine.changed();
+                    if engine.running().is_err() {
+                        break;
+                    }
                 }
             });
         if let Err(error) = spawned {
@@ -801,7 +820,8 @@ impl OwnEngine<'_> {
                 "pid": pid,
                 "message": error.to_string(),
             }));
-            self.topology().left_answered(pane, pid, None);
+            // Kept until the shell's next prompt looks again.
+            self.topology().left_unasked(pane, pid);
         }
     }
 
@@ -3227,6 +3247,9 @@ mod tests {
         /// not name is no process in the pane. The pids read, in order.
         programs: Mutex<BTreeMap<u32, hide_node_link::holders::HolderProcess>>,
         programs_read: Mutex<Vec<u32>>,
+        /// How many of the next reads of a process are lost, as a node's
+        /// ask that never comes back.
+        programs_lost: Mutex<usize>,
     }
 
     impl Holders {
@@ -3525,6 +3548,14 @@ mod tests {
             _: Duration,
         ) -> Result<Option<hide_node_link::holders::HolderProcess>, HolderError> {
             self.programs_read.lock().unwrap().push(pid);
+            let mut lost = self.programs_lost.lock().unwrap();
+            if *lost > 0 {
+                *lost -= 1;
+                return Err(HolderError::Unreachable {
+                    message: "the ask was lost".to_owned(),
+                });
+            }
+            drop(lost);
             Ok(self.programs.lock().unwrap().get(&pid).cloned())
         }
         fn processes(&self, pane: &str, within: Duration) -> Result<HolderProcesses, HolderError> {
@@ -8373,6 +8404,21 @@ mod tests {
         });
     }
 
+    /// A look the node could not answer is made again a moment later, so an
+    /// agent that ended in a pane no one types into again is still found
+    /// gone (review of #4135, O1).
+    #[test]
+    fn a_look_the_node_did_not_answer_is_made_again_without_a_new_prompt() {
+        let (holders, engine, pane) = shell_pane();
+        holders.say(&pane, &claude_at_prompt());
+        *holders.programs_lost.lock().unwrap() = 1;
+        holders.say(&pane, &shell_alone(1));
+        settles("the second look finds the agent gone", || {
+            runs_no_agent(&engine, &pane)
+        });
+        assert_eq!(*holders.programs_read.lock().unwrap(), [77, 77]);
+    }
+
     /// Issue 653: the resumes of a restore are typed one pane after another,
     /// so an agent whose turn has not come yet is still the pane's saved agent:
     /// a daemon that ends first leaves it to the next restore, as one that
@@ -8387,6 +8433,12 @@ mod tests {
         admitted
             .recv_timeout(Duration::from_secs(10))
             .expect("the first resume reaches its holder");
+        // A pane whose resume is still to type runs its agent, whatever its
+        // shell alone in front says (review of #4135, O4).
+        for pane in &rebooted.panes {
+            holders.say(pane, &shell_alone(1));
+            assert!(!runs_no_agent(&next, pane), "{pane} waits for its resume");
+        }
         let saved = next.topology().to_saved();
         let kinds: Vec<_> = saved
             .workspaces

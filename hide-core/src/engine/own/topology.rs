@@ -1171,7 +1171,6 @@ impl Topology {
                             .foreground
                             .as_ref()
                             .map(|program| program.name.clone()),
-                        shell_foreground: pane.live.facts.shell_foreground,
                         runs_no_agent: pane.live.facts.shell_foreground
                             && listed.is_none()
                             && pane.live.left.is_none()
@@ -1863,17 +1862,34 @@ impl Topology {
         self.not_carried = Some(panes);
     }
 
+    /// Lays what a look at the process of the agent that left `pane`
+    /// ([`agents::Left`]) answered, and what comes of it; a pane gone since
+    /// is looked at no more.
+    pub(super) fn left_answered(
+        &mut self,
+        pane: &str,
+        pid: u32,
+        runs: Option<bool>,
+    ) -> agents::LeftLook {
+        self.pane_mut(pane).map_or(agents::LeftLook::Kept, |held| {
+            held.live.left_answered(pid, runs)
+        })
+    }
+
+    /// A look at the process of the agent that left `pane` could not start:
+    /// the shell's next prompt looks again.
+    pub(super) fn left_unasked(&mut self, pane: &str, pid: u32) {
+        if let Ok(held) = self.pane_mut(pane)
+            && let Some(left) = held.live.left.as_mut().filter(|left| left.pid == pid)
+        {
+            left.asking = false;
+        }
+    }
+
     /// Says that no resume will be typed into `pane` and why: the agent is
     /// not the pane's any more and is saved as nothing, and the session
     /// names it until an agent shows in the pane (`ProjectionState::not_resumed`).
     /// Answers whether the pane is there to say it.
-    /// Lays what a look at the process of the agent that left `pane`
-    /// ([`agents::Left`]) answered; whether the pane now runs no agent.
-    pub(super) fn left_answered(&mut self, pane: &str, pid: u32, runs: Option<bool>) -> bool {
-        self.pane_mut(pane)
-            .is_ok_and(|held| held.live.left_answered(pid, runs))
-    }
-
     pub(super) fn not_resumed(&mut self, pane: &str, left: NotResumed) -> bool {
         self.restore_leaves(pane, Restored::NotResumed(left))
     }

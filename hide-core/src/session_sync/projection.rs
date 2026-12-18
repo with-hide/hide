@@ -41,7 +41,6 @@ pub(crate) struct ProjectedPane {
     pub terminal_id: String,
     pub restore_error: Option<String>,
     pub(crate) foreground_process: Option<String>,
-    pub(crate) shell_foreground: bool,
     /// The engine reads the pane as its shell alone, running nothing of an
     /// agent: the shell holds the terminal, no agent is listed in it, no
     /// resume is still to be typed there, and no agent that gave the
@@ -268,7 +267,6 @@ impl ProjectionState {
                     .as_ref()
                     .map(|_| pane.terminal_id.clone()),
                 foreground_process: pane.foreground_process.clone(),
-                shell_foreground: pane.shell_foreground,
                 runs_no_agent: pane.runs_no_agent,
                 pane_id: pane.pane_id.clone(),
                 tokens: pane.tokens.clone(),

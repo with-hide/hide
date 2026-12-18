@@ -324,9 +324,6 @@ pub struct SessionPanePayload {
     pub failed_terminal_id: Option<String>,
     #[serde(default)]
     pub foreground_process: Option<String>,
-    /// The engine read the shell alone in the foreground of this pane.
-    #[serde(skip)]
-    pub(crate) shell_foreground: bool,
     /// The engine reads the pane as its shell alone, running nothing of an
     /// agent (`ProjectedPane::runs_no_agent`).
     #[serde(skip)]
