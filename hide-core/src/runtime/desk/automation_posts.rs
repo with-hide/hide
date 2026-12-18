@@ -505,7 +505,13 @@ fn a_resting_automation_thread_is_not_over_until_its_automation_ends() {
     let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
     assert!(runtime.tick_automations(due));
     settle(&mut runtime, due);
-    answer(&mut runtime, &received, None, due + 2_000);
+    answer(
+        &mut runtime,
+        &received,
+        Some(crate::automations::Outcome::Nothing),
+        due + 2_000,
+    );
+    runtime.tick_desk_results(u64::MAX);
     runtime.snapshot_delta_payload(0);
     let list = |runtime: &mut Runtime, read: Value| {
         let page = thread_call(runtime, json!({"threads": read})).unwrap();
@@ -517,6 +523,8 @@ fn a_resting_automation_thread_is_not_over_until_its_automation_ends() {
             .collect();
         (numbers, page["total"].clone())
     };
+    let going = json!({"bot": "hide", "place": "all", "ongoing": true});
+    assert_eq!(list(&mut runtime, going), (vec![], json!(0)), "it rests");
     let over = json!({"bot": "hide", "place": "all", "ongoing": false});
     assert_eq!(list(&mut runtime, over.clone()), (vec![], json!(0)));
     assert_eq!(
