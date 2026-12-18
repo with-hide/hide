@@ -215,7 +215,7 @@ it("drops the pick on Esc while picking, hides the window on the next, and keeps
   await press("Escape");
   expect([document.querySelector("[data-ask-target]"), bridge.close.mock.calls.length]).toEqual([null, 0]);
   await press("Escape");
-  expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([0, 1, 0]);
+  expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([0, 0, 1]);
   expect(bridge.openHide).not.toHaveBeenCalled();
   expect(calls.sends).toEqual([]);
   await act(async () => push(ready("p2", "KakaoTalk")));
@@ -854,28 +854,28 @@ it("takes the words a stop gives back into its own box, before what was typed si
   expect(Object.keys(useUiStore.getState().deskBoxes)).toEqual([]);
 });
 
-// Operator, 2026-12-18: the small window could not stop the bot. Esc in the box is the room's ■ while the bot answers,
-// Esc with the conversation pressed hides the window, the work going on, and idle Esc hides it as before.
-it("stops the answer on ■ and on Esc in the box, hides the window on Esc elsewhere while it goes on, and on any Esc once idle", async () => {
+// Operator, 2026-12-18: Esc in a floating window reads as "put it away", and putting it away must never cost the work:
+// only the box's ■ stops the bot, and Esc hides the window wherever the keyboard is, answering or not.
+it("stops the answer on ■ alone, and folds the window on Esc from the box or elsewhere, the work going on", async () => {
   withConversation();
   await render();
   await act(async () => push(cameBack("p1")));
   expect(document.querySelector("[data-desk-composer-stop]")).toBeNull();
   await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
-  // ■ stands in send's place, the room's own.
-  expect(document.querySelector("[data-desk-composer-send]")).toBeNull();
+  // ■ stands in send's place, the room's own, with no `esc` beside it.
+  expect([document.querySelector("[data-desk-composer-send]"), document.querySelector("[data-desk-composer-esc]")]).toEqual([null, null]);
   await act(async () => document.querySelector<HTMLButtonElement>("[data-desk-composer-stop]")!.click());
+  expect(calls.stops).toEqual([{ thread: 4 }]);
+  // Esc with the caret in the box while the bot answers: the window folds, nothing stops.
   await press("Escape");
-  expect([calls.stops, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([[{ thread: 4 }, { thread: 4 }], 0, 0]);
-  // The conversation pressed: the keyboard left the box, and Esc folds the window into the desk Hide without stopping.
+  expect([calls.stops.length, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([1, 1, 0]);
+  // The conversation pressed: the keyboard left the box, and Esc folds the window all the same.
   await act(async () => box().blur());
   await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-  expect([calls.stops.length, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([2, 1, 0]);
-  // Idle, Esc hides the window, from the box or from elsewhere, and stops nothing.
+  // Idle, the same.
   await act(async () => useShellStore.setState({ deskLive: { threads: {} } as never }));
   await press("Escape");
-  await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-  expect([calls.stops.length, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([2, 1, 2]);
+  expect([calls.stops.length, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([1, 3, 0]);
 });
 
 it("takes what went out of the box wherever the window is when the answer comes, so ↗ sends nothing again, and keeps words written since", async () => {
