@@ -1476,7 +1476,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             const link = linked[at]!;
             return (
               // A step that joins the one before keeps its room inside the rail, so the rail runs on unbroken.
-              <div key={one.key} className={cn("flex min-w-0 flex-col", !link.above && GAP[one.gap])} data-thread-row={one.key}>
+              // The segment's last row grows to its message row's bottom, so a step there meets the next row's on the rail.
+              <div key={one.key} className={cn("flex min-w-0 flex-col", at === row.segment.rows.length - 1 && "grow", !link.above && GAP[one.gap])} data-thread-row={one.key}>
                 <TurnRow row={one} segment={row.segment} context={context} link={link} />
               </div>
             );

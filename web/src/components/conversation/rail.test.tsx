@@ -191,7 +191,7 @@ describe("RailEnd", () => {
     expect(ends[3]?.textContent).toBe("release-checkTurn cut off");
     expect(ends[4]?.textContent).toBe("release-checkExited");
     // The one red mark is the ended program's; a cut turn's dot is the rail's grey step.
-    const marks = ends.map((end) => end.querySelector("[data-rail-gutter] span span")?.className ?? "");
+    const marks = ends.map((end) => end.querySelector("[data-rail-mark-box] > span")?.className ?? "");
     expect(marks.map((mark) => mark.includes("bg-destructive"))).toEqual([false, false, false, false, true]);
     expect(marks[1]).toContain("bg-muted-foreground");
   });

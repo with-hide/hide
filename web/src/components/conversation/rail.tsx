@@ -109,7 +109,8 @@ const plainWords = (text: string): ReactNode => text;
 
 /**
  * Words before a later call as a step's title (frame dqk_SRhC8M ②): in the subtle grey, the running turn's newest step
- * (`now`) in the text colour on the working blue dot, the calls after them hung under them.
+ * (`now`) in the text colour on the working blue dot, the calls after them hung under them. Their Markdown takes the
+ * title's colour, never the editor's own text colour.
  */
 export function RailProgress({ link, size, now = false, children, ...rest }: { link: RailLink; size?: RailSize; now?: boolean; children: ReactNode } & ComponentPropsWithRef<"div">) {
   return <RailItem {...rest} mark={now ? "now" : "step"} link={link} size={size} className={cn(now && "opacity-100")} data-rail-progress={now ? "now" : "true"}><div className={cn("min-w-0 wrap-anywhere", now ? "text-foreground" : "text-subtle-foreground")}>{children}</div></RailItem>;
@@ -129,6 +130,9 @@ function Mark({ mark }: { mark: RailMark }) {
     </span>
   );
 }
+
+/** The marks that are dots, which the rail's line runs through; an icon keeps its room clear. */
+const DOTS: ReadonlySet<RailMark> = new Set(["step", "now", "stopped"]);
 
 /** The rail's line above or below a mark: a hairline where it joins a step, room alone where it does not. */
 function Segment({ on, className }: { on: boolean; className: string }) {
@@ -166,15 +170,26 @@ function roomAbove(link: RailLink, apart: boolean): { words: string; line: strin
 export function RailItem({ mark, link, apart = false, size = "desktop", children, className, ...rest }: { mark: RailMark; link: RailLink; apart?: boolean; size?: RailSize; children: ReactNode } & Omit<ComponentPropsWithRef<"div">, "children">) {
   const room = roomAbove(link, apart);
   return (
-    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm leading-normal text-muted-foreground opacity-(--opacity-rail-step) hover:opacity-100 focus-within:opacity-100", RAIL_TEXT[size], className)} data-rail-size={size} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
+    // It grows to the bottom of the message row it stands in (one a taller face column sets), so the rail's line under
+    // its mark meets the next step's with no gap.
+    <div {...rest} className={cn("grid min-w-0 grow grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm leading-normal text-muted-foreground opacity-(--opacity-rail-step) hover:opacity-100 focus-within:opacity-100", RAIL_TEXT[size], className)} data-rail-size={size} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
       <span aria-hidden="true" className="flex flex-col items-center" data-rail-gutter="true">
         {mark === "none" ? (
           <Segment on={link.above || link.below} className="flex-1" />
         ) : (
           <>
             <Segment on={link.above} className={room.line} />
-            <span className="flex size-(--size-icon-sm) shrink-0 items-center justify-center">
-              <Mark mark={mark} />
+            <span className="relative flex size-(--size-icon-sm) shrink-0 items-center justify-center">
+              {/* A dot sits on the rail: the line runs on through its box, so the rail reads as one line (frame dqk_SRhC8M). */}
+              {DOTS.has(mark) ? (
+                <>
+                  <Segment on={link.above} className="absolute top-0 left-1/2 h-1/2 -translate-x-1/2" />
+                  <Segment on={link.below} className="absolute bottom-0 left-1/2 h-1/2 -translate-x-1/2" />
+                </>
+              ) : null}
+              <span className="relative flex items-center justify-center" data-rail-mark-box="true">
+                <Mark mark={mark} />
+              </span>
             </span>
             <Segment on={link.below} className="flex-1" />
           </>
