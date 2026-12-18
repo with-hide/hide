@@ -205,6 +205,14 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     return deliver({ draft: words, quote, files: ids, call }, files, false);
   };
   /**
+   * Talk mode's turn (docs/ui-behavior/voice-input.md, Talk mode): its words alone, marked spoken; `later` while the
+   * box's last send is still on its way, which talk holds and offers again.
+   */
+  const talk = async (text: string): Promise<"taken" | "refused" | "later"> => {
+    if (boxNow(key).pending?.waiting || resending) return "later";
+    return (await send({ text, mentions: [] }, { spoken: true })) ? "taken" : "refused";
+  };
+  /**
    * `다른 에이전트로 이어 가기` (contract, Q-5): agent `next` goes on with what the box holds and what waits (`waiting`). With
    * neither there is nothing to send, so the box keeps the pick and its next message goes with that agent.
    */
@@ -217,8 +225,8 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     }
     void send(undefined, { agent: next });
   };
-  /** `다시 시도`: the thread's message `id` again, its files going with it, a refusal said under the box (B34). */
-  const again = (message: { id: number; text: string; mentions: readonly DeskMention[] }) => {
+  /** `다시 시도`: the thread's message `id` again, its files and its 🎤 going with it, a refusal said under the box (B34). */
+  const again = (message: { id: number; text: string; mentions: readonly DeskMention[]; spoken?: boolean }) => {
     if (thread === null || sending) return;
     setNotice(null);
     setResending(true);
@@ -243,12 +251,13 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
   /** The kept files as the box's tiles draw them, each with its ✕. */
   const keptTiles = kept.map((file) => ({ name: file.name, path: file.path, size: file.bytes, onRemove: () => set(key, { kept: boxNow(key).kept.filter((one) => one.path !== file.path) }) }));
   const refused = refusal === "uncertain" ? t("desk.queue.failure.uncertain") : refusal ? deskSendRefusal(refusal, agent, t) : null;
-  return { send, goOn, again, answer, notice: notice ?? refused, sending, kept: keptTiles };
+  return { send, talk, goOn, again, answer, notice: notice ?? refused, sending, kept: keptTiles };
 }
 
-/** A thread's message sent again as it was; the refusal's code, or null once taken. */
-function sendAgain(thread: number, message: { id: number; text: string; mentions: readonly DeskMention[] }): Promise<string | null> {
-  return callDeskThreads({ send: { thread, text: message.text, mentions: message.mentions.map(({ kind, id, name }) => ({ kind, id, name })), again: message.id } }).then((answer) => (answer.ok ? null : answer.code));
+/** A thread's message sent again as it was, its 🎤 too; the refusal's code, or null once taken. */
+function sendAgain(thread: number, message: { id: number; text: string; mentions: readonly DeskMention[]; spoken?: boolean }): Promise<string | null> {
+  const spoken = marksSpoken({ spoken: message.spoken === true });
+  return callDeskThreads({ send: { thread, text: message.text, mentions: message.mentions.map(({ kind, id, name }) => ({ kind, id, name })), again: message.id, ...(spoken ? { spoken: true } : {}) } }).then((answer) => (answer.ok ? null : answer.code));
 }
 
 /**

@@ -360,9 +360,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const send = useTalkSend({ target, tray, agent: agent?.label ?? null, onSent: (way) => { if (!way.apart) stick.current = true; onSent?.(); } });
   // Talk mode (docs/ui-behavior/voice-input.md, Talk mode) in the conversation's and a thread's box: each turn goes as a
   // message of its words, marked spoken, and the answers that land are read. A message's new thread (`start`) takes none.
-  const sendRef = useRef(send.send);
-  sendRef.current = send.send;
-  const talkSend = useCallback((text: string) => sendRef.current({ text, mentions: [] }, { spoken: true }), []);
+  const talkRef = useRef(send.talk);
+  talkRef.current = send.talk;
+  const talkSend = useCallback((text: string) => talkRef.current(text), []);
   const talks = target.kind !== "start";
   useTalkAnswers(talks ? key : null, items);
   const blocked = row?.blocked ?? null;
@@ -592,6 +592,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               onStop={thread === null ? undefined : () => actions.deskStop(thread)}
               escapeStops={!asks}
               talkSend={talks ? talkSend : undefined}
+              // The core's say on whether the conversation answers: its turn runs, opens or waits, or a send is on its way.
+              busy={turnLine !== null || preparing || send.sending}
             >
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">

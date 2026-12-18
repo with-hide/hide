@@ -19,6 +19,7 @@ vi.mock("../../voice/microphone", async (actual) => ({
 import { configureVoice, receiveVoiceFrame } from "../../voice/dictation";
 import { configureSpeech } from "../../voice/speech";
 import { useTalkStore } from "../../voice/talk";
+import { CHORD_TWICE_MS } from "../../voice/useVoiceBox";
 
 const sent: string[] = [];
 let session = "";
@@ -33,7 +34,7 @@ async function mountBox(talks: boolean, posted: string[] = []) {
   });
   function Box() {
     const [value, setValue] = useState("쓰던 말");
-    return <DeskComposer value={value} label="box" placeholder="" voice="room" talkSend={talks ? async (text) => (posted.push(text), true) : undefined} onChange={(next) => setValue(next)} onSend={() => undefined} />;
+    return <DeskComposer value={value} label="box" placeholder="" voice="room" talkSend={talks ? async (text) => (posted.push(text), "taken" as const) : undefined} onChange={(next) => setValue(next)} onSend={() => undefined} />;
   }
   await act(async () => root.render(<TooltipProvider><Box /></TooltipProvider>));
   const field = container.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -113,11 +114,49 @@ it("turns talk on with the chord pressed twice, a single press staying dictation
   expect(box.bar()?.dataset.talkBar).toBe("converting");
   await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session, text: "들리니", capped: false } }));
   expect(posted).toEqual(["들리니"]);
-  expect(box.bar()?.dataset.talkBar).toBe("answering");
+  // Taken, with nothing said yet of the conversation answering: it listens for the next turn.
+  expect(box.bar()?.dataset.talkBar).toBe("listening");
   // `대화 끝` ends it; the words the box held before stay, the spoken turn never was the box's.
   await act(async () => box.container.querySelector<HTMLElement>("[data-talk-end]")!.click());
   expect(box.bar()).toBeNull();
   expect(box.field.value).toBe("쓰던 말");
+});
+
+it("reads a held chord's repeats as one press, and ends a talk once when the chord is pressed twice during it", async () => {
+  const box = await mountBox(true);
+  await box.key(box.field, CHORD);
+  await box.key(box.frame(), { ...CHORD, repeat: true });
+  // Held a little long: still dictation, not talk.
+  expect(box.container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
+  expect(box.bar()).toBeNull();
+  await box.key(box.frame(), { key: "Escape" });
+  const apart = () => act(async () => new Promise((done) => setTimeout(done, CHORD_TWICE_MS + 50)));
+  await apart();
+  await box.key(box.field, CHORD);
+  await box.key(box.frame(), CHORD);
+  expect(box.bar()?.dataset.talkBar).toBe("listening");
+  // Twice during the talk, as it began: it ends, and the second press does not start it again.
+  await box.key(box.frame(), CHORD);
+  await box.key(box.field, CHORD);
+  expect(box.bar()).toBeNull();
+  expect(box.container.querySelector("[data-voice-bar]")).toBeNull();
+});
+
+it("says 답하는 중 while the conversation answers, as the box is told", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const draw = (busy: boolean) => act(async () => root.render(<TooltipProvider><DeskComposer value="" label="box" placeholder="" voice="room" busy={busy} talkSend={async () => "taken" as const} onChange={() => undefined} onSend={() => undefined} /></TooltipProvider>));
+  await draw(false);
+  await act(async () => container.querySelector<HTMLElement>("[data-talk-button]")!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+  expect(container.querySelector<HTMLElement>("[data-talk-bar]")?.dataset.talkBar).toBe("listening");
+  await draw(true);
+  expect(container.querySelector<HTMLElement>("[data-talk-bar]")?.dataset.talkBar).toBe("answering");
 });
 
 it("marks a spoken message with 🎤 and a typed one with nothing", async () => {

@@ -7,7 +7,6 @@
 
 import { expect, type Page } from "@playwright/test";
 import { botSeatReady, installBotSeat, seedDeskStore } from "../../web/e2e/bot-seat";
-import { chord } from "../../web/e2e/chords";
 import { enterWorkspace } from "../../web/e2e/wire";
 import { launchShell, nodeOf, startStack, test } from "./fixture";
 import { fakeMicrophone, quietAfter, RECORDING, testModel, useTestModel } from "./voice-fixture";
@@ -101,8 +100,9 @@ test("talks in the bot room: the waveform listens, the words go marked 🎤 at t
       // And it listens again, on a new engine session for the next turn.
       await expect(box.locator("[data-talk-bar='listening']")).toBeVisible({ timeout: 30_000 }); // wait-ok: the reading ends
       const round = await watched(page);
-      const order = voices.length > 0 ? ["listening", "converting", "answering", "reading", "listening"] : ["listening", "converting", "answering", "listening"];
-      expect(round.phases.filter((one) => order.includes(one)).join(" ")).toContain(order.join(" "));
+      // 답하는 중 shows while the seat answers, which the stand-in may do faster than a frame.
+      const order = voices.length > 0 ? /listening converting (answering )?reading listening/ : /listening converting (answering )?listening/;
+      expect(round.phases.filter((one) => one !== "off").join(" ")).toMatch(order);
       expect(round.spoken).toEqual(voices.length > 0 ? ["Done"] : []);
       expect(round.starts).toBe(2);
 
@@ -114,10 +114,13 @@ test("talks in the bot room: the waveform listens, the words go marked 🎤 at t
       expect(await page.evaluate(() => speechSynthesis.speaking)).toBe(false);
       expect((await watched(page)).cancels).toBe(1);
 
-      // The dictation chord pressed twice turns talk on again; esc ends it.
+      // The dictation chord pressed twice turns talk on again; esc ends it. Both presses go in one step of the page, so a
+      // slow runner cannot stretch them past the pair's 450 ms.
       await field.click();
-      await page.keyboard.press(chord("voice_input", "electron"));
-      await page.keyboard.press(chord("voice_input", "electron"));
+      await page.evaluate((mac) => {
+        const target = document.activeElement ?? document.body;
+        for (let press = 0; press < 2; press += 1) target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "KeyS", key: "S", shiftKey: true, metaKey: mac, altKey: !mac }));
+      }, process.platform === "darwin");
       await expect(box.locator("[data-talk-bar='listening']")).toBeVisible({ timeout: 30_000 }); // wait-ok: the microphone opened and the engine's session started
       await expect(box.locator("[data-voice-bar]")).toHaveCount(0);
       await page.keyboard.press("Escape");

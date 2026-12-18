@@ -70,10 +70,10 @@ export function ListeningDot() {
   return <span aria-hidden="true" className="size-sm shrink-0 rounded-full bg-primary motion-safe:animate-working-pulse" data-voice-dot="true" />;
 }
 
-/** The sound's loudness over the last frames, one bar each, as tall as it was loud. */
-export function Waveform({ levels }: { levels: readonly number[] }) {
+/** The sound's loudness over the last frames, one bar each, as tall as it was loud; `tall` is the talk bar's, the mockup's 24 px. */
+export function Waveform({ levels, tall = false }: { levels: readonly number[]; tall?: boolean }) {
   return (
-    <span aria-hidden="true" className="flex h-lg shrink-0 items-center gap-xxs" data-voice-wave="true">
+    <span aria-hidden="true" className={cn("flex shrink-0 items-center gap-xxs", tall ? "h-xl" : "h-lg")} data-voice-wave="true">
       {levels.map((level, index) => (
         // A whisper still shows, a shout fills the row; speech's loudness is far under 1, so it is lifted first.
         <span key={index} className="w-xxs shrink-0 rounded-full bg-foreground transition-[height]" style={{ height: `${Math.round(15 + 85 * Math.min(1, Math.sqrt(level) * 2.5))}%` }} />
@@ -148,6 +148,7 @@ const LINE_WORDS: Record<Exclude<VoiceLineKind, "model" | "mic_denied">, Message
   stalled: "voice.stalled",
   cpu_unsupported: "voice.cpu",
   busy: "voice.busy",
+  talking: "voice.talking",
   capped: "voice.capped",
 };
 

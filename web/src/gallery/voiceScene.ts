@@ -105,7 +105,7 @@ export function useVoiceScene(state: VoiceSceneState, box: string, now: number):
 
 /** A talk scene's state: what the window's dictation and talk stores hold for the box `box` that talks. */
 export function talkSceneState(state: VoiceSceneState, box: string, now: number): { voice: Partial<VoiceState>; talk: TalkState | null } {
-  const talk = (over: Partial<TalkState>): TalkState => ({ box, since: now - 60_000, converting: false, waiting: 0, reading: null, voice: true, ...over });
+  const talk = (over: Partial<TalkState>): TalkState => ({ box, since: now - 60_000, converting: false, held: 0, reading: null, voice: true, ...over });
   const turn = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, mode: "talk" as const, phase, phrases, startedAt: now - 4_000 });
   switch (state) {
     case "talk-listening":
@@ -113,7 +113,7 @@ export function talkSceneState(state: VoiceSceneState, box: string, now: number)
     case "talk-converting":
       return { voice: { model: MODEL, session: turn("finishing", ["163 CI 끝나면", "알려 줘"]), levels: TALKING }, talk: talk({ converting: true }) };
     case "talk-answering":
-      return { voice: { model: MODEL, session: turn("listening", []), levels: QUIET_LEVELS }, talk: talk({ waiting: 1 }) };
+      return { voice: { model: MODEL, session: turn("listening", []), levels: QUIET_LEVELS }, talk: talk({}) };
     case "talk-reading":
     case "talk-ask":
       return { voice: { model: MODEL, session: turn("listening", []), levels: TALKING }, talk: talk({ reading: 2 }) };

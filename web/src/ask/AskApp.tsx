@@ -33,7 +33,7 @@ import { HideBotFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
 import { Hint } from "../components/ui/tooltip";
 import { DeskChat, PickedThumb, TalkSpeakingTurn, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
-import { useTalkAnswers } from "../voice/talk";
+import { useTalkAnswers, type TalkSend } from "../voice/talk";
 import { DeskAgentBar, DeskComposer, WaitRing } from "../components/desk/desk-composer";
 import { workingWords } from "../components/desk/working-line";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
@@ -313,10 +313,13 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (pressed.open) bridge?.openHide();
     return true;
   };
-  /** Talk mode's turn (`talk.ts`): its words go to the conversation shown, over what is picked now, as Enter would send them. */
-  const talkSend = (text: string): Promise<boolean> => {
-    if (folded || sending) return Promise.resolve(false);
-    return go({ thread: talk.thread, text, files: [], pick: pickKey, open: false, agent: hotkeyPick.pick, edits: edits.current, spoken: true });
+  /**
+   * Talk mode's turn (`talk.ts`): its words go to the conversation shown, over what is picked now, as Enter would send
+   * them; while a drag picks another area or the last send is on its way, the turn waits (`later`) and talk offers it again.
+   */
+  const talkSend = async (text: string): Promise<"taken" | "refused" | "later"> => {
+    if (folded || sending) return "later";
+    return (await go({ thread: talk.thread, text, files: [], pick: pickKey, open: false, agent: hotkeyPick.pick, edits: edits.current, spoken: true })) ? "taken" : "refused";
   };
   // What a press inside the conversation would open is Hide's: the windows of this machine come forward on that
   // conversation by its number (a window open on another thread since included), the host shows one when none is open,
@@ -474,6 +477,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const answered = each.find((one) => one.unread);
     return { working: each.some((one) => one.working), asking: asked?.asking ?? null, unread: answered !== undefined, about: (asked ?? answered)?.number ?? null };
   }, [row, rows, liveTurn, asks]);
+  // Whether the conversation shown works on an answer or waits to: talk's bar says 답하는 중 then.
+  const shownWorks = row !== null && hotkeyActivity(row, liveTurn !== null, asks).working;
   // The bot answers: the box's send becomes the room's ■, which ends that answer (`deskStop`); Esc never does here.
   const answering = liveTurn !== null;
   const turn = row ? threadTurnLine(liveTurn, row, asking !== null, null) : null;
@@ -524,6 +529,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
           }}
           onSettings={() => bridge?.openSettings()}
           talkSend={talkSend}
+          busy={shownWorks || sending}
           tray={tray}
         />
       </AskCard>
@@ -566,7 +572,7 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
  * the room's agent bar (`bar`); it takes files by the room's own tray (`tray`), and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, tray, voice = "ask", talkSend, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, busy = false, tray, voice = "ask", talkSend, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -591,7 +597,9 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   /** The box's dictation key (docs/ui-behavior/voice-input.md); the gallery names one per box it draws. */
   voice?: string;
   /** Sends talk mode's turns (docs/ui-behavior/voice-input.md, Talk mode); without it the box offers no talk. */
-  talkSend?: (text: string) => Promise<boolean>;
+  talkSend?: TalkSend;
+  /** The conversation answers or will (its turn runs or waits, a send is on its way): talk's bar says 답하는 중. */
+  busy?: boolean;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
@@ -612,6 +620,7 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       voice={voice}
       talkSend={talkSend}
       talkCompact
+      busy={busy}
       target={update ? <TargetChip update={update} onRemove={onRemove} /> : null}
       focused
       waiting={waiting}

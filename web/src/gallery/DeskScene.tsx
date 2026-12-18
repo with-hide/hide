@@ -185,18 +185,18 @@ function SceneSidebar({ jobs, selected }: { jobs: readonly DeskJob[]; selected: 
 }
 
 /** The chat column's head, as a scene sets it; a bot room's carries its `⚙`. */
-function ChatHead({ bot = false }: { bot?: boolean }) {
-  return <DeskChatHead settings={bot ? { open: false, onToggle: noop } : null} />;
+function ChatHead({ bot = false, talking = false }: { bot?: boolean; talking?: boolean }) {
+  return <DeskChatHead settings={bot ? { open: false, onToggle: noop } : null} talking={talking} />;
 }
 
 /** Desk's composer with its bar in the box's foot, as a scene sets them. */
-function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], queued = [], voice = null, talks = false }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; queued?: DeskQueuedMessage[]; /** The box's dictation key (`voiceScene.ts`). */ voice?: string | null; /** It offers talk mode, as the room's and a thread's box do. */ talks?: boolean }) {
+function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], queued = [], voice = null, talks = false, busy = false }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; queued?: DeskQueuedMessage[]; /** The box's dictation key (`voiceScene.ts`). */ voice?: string | null; /** It offers talk mode, as the room's and a thread's box do. */ talks?: boolean; /** The conversation answers (talk's 답하는 중). */ busy?: boolean }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState(value);
   return (
     <div className="flex min-w-0 flex-col gap-xs">
     <QueueGroup state="waiting" lines={queued.map((one) => ({ id: one.id, text: one.text, files: [] }))} sendable={!answering} onAction={noop} />
-    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} voice={voice} talkSend={talks ? sceneTalkSend : undefined} onChange={setText} onSend={noop} onStop={noop}>
+    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} voice={voice} talkSend={talks ? sceneTalkSend : undefined} busy={busy} onChange={setText} onSend={noop} onStop={noop}>
       <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} />
     </DeskComposer>
     </div>
@@ -205,7 +205,7 @@ function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "",
 
 const CLAUDE: DeskSelection = { agent: "claude", model: "opus", effort: "high" };
 /** A talk turn the gallery takes and sends nowhere. */
-const sceneTalkSend = async () => true;
+const sceneTalkSend = async () => "taken" as const;
 
 /** What Claude Code lists over ACP, its built-ins and the operator's own skills (mission-101 slash-research probe), shortened. */
 const SCENE_COMMANDS: DeskCommand[] = [
@@ -466,9 +466,9 @@ const S7_DESK = [
 const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: { kind: "mission", mission: "mission-1" } })];
 
 /** Desk's room as a scene sets it: its head across it, and what stands at the right in its panel, 개요 (`glance`) or 스레드. */
-function Room({ chat, session = null, glance = false, panel = null, bot = false }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode; /** The head carries the bot's `⚙`. */ bot?: boolean }) {
+function Room({ chat, session = null, glance = false, panel = null, bot = false, talking = false }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode; /** The head carries the bot's `⚙`. */ bot?: boolean; /** The room's box talks: `· 대화 중` in the head. */ talking?: boolean }) {
   const side = session === null ? null : <RoomPanel tab={glance ? "overview" : "threads"} threads={12} wide={false} narrow={false} onTab={noop} onWide={noop} onFold={noop}>{session}</RoomPanel>;
-  return <DeskRoom head={<DeskRoomHead><ChatHead bot={bot} /></DeskRoomHead>} chat={chat} side={side} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
+  return <DeskRoom head={<DeskRoomHead><ChatHead bot={bot} talking={talking} /></DeskRoomHead>} chat={chat} side={side} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
 const NO_AUTOMATION_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
@@ -548,7 +548,7 @@ function talkItems(now: number): DeskItem[] {
 function TalkRoom({ state, now }: { state: VoiceSceneState; now: number }) {
   useTalkScene(state, "room", now);
   return (
-    <DeskChatColumn composer={<ChatComposer selection={CLAUDE} voice="room" talks />}>
+    <DeskChatColumn composer={<ChatComposer selection={CLAUDE} voice="room" talks busy={state === "talk-answering"} />}>
       <DeskChat items={talkItems(now)} jobs={{}} agents={AGENTS} live={null} working={null} {...CHAT_ACTIONS} />
       <TalkSpeakingTurn box="room" />
     </DeskChatColumn>
@@ -907,7 +907,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "talk-answering":
     case "talk-reading":
     case "talk-no-voice":
-      body = <Room chat={<TalkRoom state={state} now={now} />} />;
+      body = <Room talking chat={<TalkRoom state={state} now={now} />} />;
       break;
     case "talk-ask":
       sidebar = null;

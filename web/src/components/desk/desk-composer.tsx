@@ -47,7 +47,7 @@ import { recallStep, type RecallPlace, type Recalled } from "./recall";
 import { useVoiceBox } from "../../voice/useVoiceBox";
 import { clearVoiceLine, useVoiceStore } from "../../voice/dictation";
 import { ListeningDot, TalkBar, TalkButton, VoiceBar, VoiceButton, VoiceStop, VoiceWords, voiceLine, Waveform } from "./voice-parts";
-import type { TalkSend } from "../../voice/talk";
+import { talkPhase, type TalkSend } from "../../voice/talk";
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
 
@@ -177,7 +177,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, talkSend, talkCompact = false, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, talkSend, talkCompact = false, busy = false, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -231,6 +231,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   talkSend?: TalkSend;
   /** The talk bar's short form (`끝` for `대화 끝 esc`), the small window's. */
   talkCompact?: boolean;
+  /**
+   * The conversation the box sends to is busy, as the core says: its turn runs, opens or waits, or a send is on its
+   * way. Talk mode's bar says 답하는 중 then (`talkPhase`).
+   */
+  busy?: boolean;
   menu?: ReactNode;
   menuOpen?: boolean;
   /** The open menu's list and highlighted row, which the box points at while the keyboard stays in it (`DeskMenuList`). */
@@ -335,7 +340,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if (dictation.isChord(event)) {
       event.preventDefault();
       event.stopPropagation();
-      dictation.chordPress();
+      // A held chord's repeats are the same press: held a little long it must not read as the second press of two.
+      if (!event.repeat) dictation.chordPress();
       return;
     }
     if (talking) {
@@ -480,7 +486,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             {inline && talking ? (
               <>
                 <div className="flex min-h-(--size-control-sm) min-w-0 items-center" data-talk-row="true">
-                  <TalkBar compact phase={talking.phase} wave={<HeardWave />} onEnd={dictation!.endTalk} />
+                  <TalkBar compact phase={talkPhase(talking.state, talking.session, busy)} wave={<HeardWave tall />} onEnd={dictation!.endTalk} />
                 </div>
                 {notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : unread}
               </>
@@ -516,7 +522,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             {wash ? <FillWash key={wash.id} frame={frame} start={wash.start} end={wash.end} onEnd={() => setWash(null)} /> : null}
             {inline ? null : talking ? (
               <div className="flex min-h-(--size-control-sm) min-w-0 items-center" data-talk-row="true">
-                <TalkBar compact={talkCompact} phase={talking.phase} wave={<HeardWave />} onEnd={dictation!.endTalk} />
+                <TalkBar compact={talkCompact} phase={talkPhase(talking.state, talking.session, busy)} wave={<HeardWave tall />} onEnd={dictation!.endTalk} />
               </div>
             ) : dictating ? (
               <div className="flex min-h-(--size-control-sm) min-w-0 items-center gap-xs">
@@ -572,9 +578,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
 }
 
 /** The waveform of what the microphone hears now, drawn from the window's dictation (`Waveform`). */
-function HeardWave() {
+function HeardWave({ tall = false }: { tall?: boolean }) {
   const levels = useVoiceStore((s) => s.levels);
-  return <Waveform levels={levels} />;
+  return <Waveform levels={levels} tall={tall} />;
 }
 
 /**

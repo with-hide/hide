@@ -2,34 +2,73 @@ import { describe, expect, it } from "vitest";
 import { isEcho } from "./echo";
 
 // Cases modelled on what Whisper (tiny and the shipped model) writes when a laptop's microphone hears the system voice
-// read an answer, and on what a person says over it. The sentences read are the two the reading stood at.
-const KOREAN = ["mission-166은 7단계 중 7단계 끝났고 설치까지 됐어요.", "mission-163은 #4135 CI 결과를 기다리는 중이에요."];
-const ENGLISH = ["Three pull requests wait for review.", "Number 4130 is the oldest, opened two days ago."];
+// read an answer, and on what a person says over it or after it. `reading` is every sentence of the answer read.
+const KOREAN = [
+  "mission-166은 7단계 중 7단계 끝났고 설치까지 됐어요.",
+  "mission-163은 #4135 CI 결과를 기다리는 중이에요.",
+  "리뷰어는 두 명이 배정됐어요.",
+  "윈도우 데스크톱 테스트는 내일 아침에 돌아요.",
+  "남은 일은 문서 정리 하나예요.",
+];
+const ENGLISH = [
+  "Three pull requests wait for review.",
+  "Number 4130 is the oldest, opened two days ago.",
+  "The release branch was cut this morning.",
+  "Windows packaging passed on the second try.",
+  "Nothing else blocks the merge queue.",
+];
+const READS = true;
+const ENDED = false;
 
 describe("talk mode's echo test", () => {
   it("drops the reading heard back, spelt as the engine spells it", () => {
     // An English name in Hangul and the spacing the engine chose.
-    expect(isEcho("미션 166은 7단계 중 7단계 끝났고", KOREAN)).toBe(true);
-    // A phrase that runs across the two sentences, punctuation gone.
-    expect(isEcho("설치까지 됐어요 미션 163은 4135", KOREAN)).toBe(true);
-    expect(isEcho("CI 결과를 기다리는 중이에요", KOREAN)).toBe(true);
-    expect(isEcho("three pull requests wait for review", ENGLISH)).toBe(true);
+    expect(isEcho("미션 166은 7단계 중 7단계 끝났고", KOREAN, READS)).toBe(true);
+    // A phrase that runs across two sentences, punctuation gone.
+    expect(isEcho("설치까지 됐어요 미션 163은 4135", KOREAN, READS)).toBe(true);
+    expect(isEcho("three pull requests wait for review", ENGLISH, READS)).toBe(true);
     // A number written as words where the voice read digits leaves most of the phrase in place.
-    expect(isEcho("Number forty one thirty is the oldest, opened two days ago", ENGLISH)).toBe(true);
-    // A short tail of the sentence, whole.
-    expect(isEcho("됐어요.", KOREAN)).toBe(true);
+    expect(isEcho("Number forty one thirty is the oldest, opened two days ago", ENGLISH, READS)).toBe(true);
+    // A short tail of a sentence, whole, while the voice reads.
+    expect(isEcho("됐어요.", KOREAN, READS)).toBe(true);
   });
 
-  it("keeps what the person says over the reading", () => {
-    expect(isEcho("잠깐, 그거 말고 PR 목록 보여 줘", KOREAN)).toBe(false);
-    expect(isEcho("Stop, open the oldest one", ENGLISH)).toBe(false);
+  it("drops the first sentence's echo written down while the fourth is read, as a processor without a GPU writes it late", () => {
+    expect(isEcho("미션 166은 7단계 중 7단계 끝났고 설치까지 됐어요", KOREAN, READS)).toBe(true);
+    expect(isEcho("three pull requests wait for review", ENGLISH, READS)).toBe(true);
+  });
+
+  it("drops five read sentences the engine joined into one phrase, in Korean and in English", () => {
+    expect(isEcho(KOREAN.join(" ").replace(/[.#]/g, ""), KOREAN, READS)).toBe(true);
+    expect(isEcho(ENGLISH.join(" ").replace(/[.,]/g, "").toLowerCase(), ENGLISH, READS)).toBe(true);
+    // The last four, the first one's words lost under the person's breath.
+    expect(isEcho(KOREAN.slice(1).join(" "), KOREAN, READS)).toBe(true);
+  });
+
+  it("keeps what the person says over the reading or after it", () => {
+    expect(isEcho("잠깐, 그거 말고 PR 목록 보여 줘", KOREAN, READS)).toBe(false);
+    expect(isEcho("Stop, open the oldest one", ENGLISH, READS)).toBe(false);
     // A short question that reuses the answer's words is the person's.
-    expect(isEcho("설치 됐어?", KOREAN)).toBe(false);
-    expect(isEcho("which one?", ENGLISH)).toBe(false);
+    expect(isEcho("설치 됐어?", KOREAN, READS)).toBe(false);
+    expect(isEcho("which one?", ENGLISH, READS)).toBe(false);
+    // Questions made of the words every English sentence has.
+    expect(isEcho("wait is it the right one", ENGLISH, READS)).toBe(false);
+    expect(isEcho("what about the other branch", ENGLISH, READS)).toBe(false);
+    expect(isEcho("no that is not what I asked for", ENGLISH, READS)).toBe(false);
+    // Quoting the choice the answer offered.
+    const choice = ["첫 번째 방법과 두 번째 방법 중 어느 걸로 할까요?"];
+    expect(isEcho("첫 번째 걸로", choice, READS)).toBe(false);
+  });
+
+  it("takes a short reply that stands whole in the answer as the person's once the reading has ended", () => {
+    const choice = ["A안과 B안 중 어느 걸로 할까요?"];
+    expect(isEcho("B안", choice, READS)).toBe(true);
+    expect(isEcho("B안", choice, ENDED)).toBe(false);
+    expect(isEcho("네", ["다 됐네요."], ENDED)).toBe(false);
   });
 
   it("drops a phrase with no words in it, and keeps everything while nothing is read", () => {
-    expect(isEcho("...", KOREAN)).toBe(true);
-    expect(isEcho("설치까지 됐어요", [])).toBe(false);
+    expect(isEcho("...", KOREAN, READS)).toBe(true);
+    expect(isEcho("설치까지 됐어요", [], ENDED)).toBe(false);
   });
 });

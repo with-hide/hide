@@ -37,9 +37,9 @@ export type VoiceLink = {
  * says follows the model's state: get it, its progress with a cancel, or why it failed with a retry), the microphone
  * refused, missing or silent (`stalled`: no sound reached the engine for a while), the last words not turned into text
  * in time (`unfinished`), a processor the engine cannot run on, another window already listening, and a recording the
- * two-minute cap ended.
+ * two-minute cap ended; `talking`, another box of this window holds a talk.
  */
-export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "stalled" | "unfinished" | "cpu_unsupported" | "busy" | "capped";
+export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "stalled" | "unfinished" | "cpu_unsupported" | "busy" | "talking" | "capped";
 
 /** Whose session it is: dictation's, which fills its box, or talk mode's, which sends each turn. */
 export type VoiceMode = "dictate" | "talk";
@@ -89,10 +89,13 @@ export type TalkHooks = {
   heard(text: string): boolean;
   /** The person stopped talking after speech (the engine's end of utterance). */
   paused(): void;
-  /** The turn ended with these words (the kept phrases), at the cap when `capped`; the next turn listens after it. */
-  finished(text: string, capped: boolean): void;
-  /** The talk session ended by itself (a refusal, the microphone, the engine, the box or the window gone): talk is over. */
-  ended(): void;
+  /**
+   * The turn ended with these words (the kept phrases), at the cap when `capped`; `took` is what the engine took from the
+   * turn's stop to its final, this machine's time for a phrase, none for a turn the cap ended. The next turn listens after.
+   */
+  finished(text: string, capped: boolean, took: number | null): void;
+  /** The talk of box `box` ended by itself (a refusal, the microphone, the engine, the box or the window gone): it is over. */
+  ended(box: string): void;
 };
 
 let link: VoiceLink | null = null;
@@ -103,6 +106,8 @@ let engine: string | null = null;
 /** Each microphone opened is numbered; `heldMic` is the one the session holds, whose sound and end count (0: none). */
 let opened = 0;
 let heldMic = 0;
+/** When the talk turn `id` was stopped, for the engine's time to write its last phrase down. */
+let turnStopped: { id: string; at: number } | null = null;
 /** The box whose press waits for the model's first state, started at once if it reads ready, in its mode. */
 let waiting: { box: string; mode: VoiceMode } | null = null;
 let finalTimer: number | undefined;
@@ -150,8 +155,10 @@ export function pressVoice(box: string, mode: VoiceMode = "dictate"): void {
       set({ session: { ...current, mode: "talk", phrases: [] } });
       return;
     }
+    // Another box of this window talks: this press starts nothing and says so; a talk ends by its own controls
+    // (`talk.ts`), never by a dictation's press.
+    if (current.mode === "talk" && current.box !== box) return refuse(box, mode, "talking");
     if (mode === "talk") return refuse(box, mode, current.box === box ? null : "busy");
-    // A talk ends by its own controls (`talk.ts`), never by a dictation's press.
     if (current.mode === "talk" || current.phase === "finishing") return;
     stopVoice();
     return;
@@ -186,7 +193,7 @@ export function pressVoice(box: string, mode: VoiceMode = "dictate"): void {
 /** A press that started nothing: the line under its box says why, if it says anything, and a talk it asked for is over. */
 function refuse(box: string, mode: VoiceMode, line: VoiceLineKind | null): void {
   if (line) set({ line: { box, kind: line } });
-  if (mode === "talk") talkHooks?.ended();
+  if (mode === "talk") talkHooks?.ended(box);
 }
 
 /** The model is on this computer: ready, or being loaded for the first session after the daemon started. */
@@ -236,6 +243,7 @@ export function stopTalkTurn(): void {
   if (!current || current.mode !== "talk" || current.phase !== "listening") return;
   set({ session: { ...current, phase: "finishing" } });
   engine = null;
+  turnStopped = { id: current.id, at: Date.now() };
   link?.events.voiceStop(current.id);
   if (state().model?.state === "loading") finalDue = current.id;
   else waitForFinal(current.id);
@@ -279,7 +287,7 @@ export function releaseVoiceBox(box: string): void {
   if (waiting?.box === box) {
     const was = waiting;
     waiting = null;
-    if (was.mode === "talk") talkHooks?.ended();
+    if (was.mode === "talk") talkHooks?.ended(was.box);
   }
   if (state().session?.box === box) cancelVoice();
   const { line, filled } = state();
@@ -304,7 +312,7 @@ export function loseVoiceConnection(): void {
   const was = waiting;
   waiting = null;
   window.clearTimeout(waitTimer);
-  if (was?.mode === "talk") talkHooks?.ended();
+  if (was?.mode === "talk") talkHooks?.ended(was.box);
   end();
   set({ model: null });
 }
@@ -357,7 +365,9 @@ function finishTurn(current: VoiceSession, capped: boolean): void {
   finalDue = null;
   engine = null;
   set({ session: { ...current, phase: "finishing" } });
-  talkHooks?.finished(current.phrases.filter(Boolean).join(" "), capped);
+  const took = turnStopped?.id === current.id && !capped ? Date.now() - turnStopped.at : null;
+  turnStopped = null;
+  talkHooks?.finished(current.phrases.filter(Boolean).join(" "), capped, took);
   // Talk ended while it took the words: nothing more listens.
   if (state().session?.id !== current.id) return;
   const id = crypto.randomUUID();
@@ -401,7 +411,7 @@ function heardError(error: VoiceError): void {
   // A session's error is its box's; one about the model (a read or a download refused) is the box that asked.
   const box = error.session !== null ? (current?.box ?? null) : (waiting?.box ?? state().line?.box ?? null);
   if (error.session === null) {
-    if (waiting?.mode === "talk") talkHooks?.ended();
+    if (waiting?.mode === "talk") talkHooks?.ended(waiting.box);
     waiting = null;
   }
   if (error.session !== null && current) end();
@@ -459,7 +469,8 @@ async function start(box: string, mode: VoiceMode): Promise<void> {
       },
     );
   } catch (error) {
-    if (state().session?.id !== id) return refuse(box, mode, null);
+    // Ended while the microphone opened: whatever ended it has said so, and a newer talk is not this press's to end.
+    if (state().session?.id !== id) return;
     end();
     const refusal = error instanceof MicrophoneError ? error.refusal : "other";
     log(`microphone: ${error instanceof Error ? error.message : String(error)}`);
@@ -501,18 +512,27 @@ function end(tell = true): void {
   finalTimer = undefined;
   finalDue = null;
   if (ended !== null) set({ session: null, levels: QUIET });
-  if (tell && ended?.mode === "talk") talkHooks?.ended();
+  if (tell && ended?.mode === "talk") talkHooks?.ended(ended.box);
+}
+
+/**
+ * The page went out of sight: the window hidden, the small one put away, or another machine's tile gone (whose page is
+ * never hidden to itself, so `ws.ts` calls this on the desktop's visibility message). A dictation stops and what was
+ * heard fills the box, unsent, since losing someone's words is worse than a filled box they can clear; esc is the only
+ * discard (operator decision 2026-12-18). A talk ends with nothing sent: no turn goes from a screen no one sees.
+ */
+export function hideVoice(): void {
+  if (waiting?.mode === "talk") {
+    const was = waiting;
+    waiting = null;
+    talkHooks?.ended(was.box);
+  }
+  if (state().session?.mode === "talk") cancelVoice();
+  else stopVoice();
 }
 
 if (typeof document !== "undefined") {
-  // A hidden window, the small one put away included, listens to nobody: the microphone stops and what was heard
-  // fills the box, unsent, since losing someone's words is worse than a filled box they can clear; esc is the only
-  // discard (operator decision 2026-12-18). Another machine's screen in the desktop window is never hidden to its
-  // page; its tile's own visibility does the same (`ws.ts`).
-  // A talk ends with the window: no turn is sent from a window no one sees.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "hidden") return;
-    if (state().session?.mode === "talk") cancelVoice();
-    else stopVoice();
+    if (document.visibilityState === "hidden") hideVoice();
   });
 }

@@ -16,14 +16,19 @@ vi.mock("./microphone", async (actual) => {
   };
 });
 
-import { configureVoice, loseVoiceConnection, pressVoice, receiveVoiceFrame, releaseVoiceBox, useVoiceStore, type VoiceLink } from "./dictation";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import type { DeskItem } from "../snapshot";
+import { configureVoice, hideVoice, loseVoiceConnection, pressVoice, receiveVoiceFrame, releaseVoiceBox, useVoiceStore, type VoiceLink } from "./dictation";
 import { configureSpeech, type SpeechHost } from "./speech";
-import { endTalk, openTalkPort, startTalk, talkAnswered, talkPhase, useTalkStore } from "./talk";
+import { echoGrace, endTalk, HOLD_RETRY_MS, openTalkPort, startTalk, talkAnswered, talkPhase, useTalkAnswers, useTalkStore } from "./talk";
 
 type Sent = { kind: string; session?: string };
 let sent: Sent[];
 let posted: string[];
-let taken: boolean;
+/** What the box answers a turn with, the core's say on whether the conversation answers (`busy`). */
+let answer: "taken" | "refused" | "later";
+let busy: boolean;
 let closePort: () => void;
 
 function link(): VoiceLink {
@@ -70,11 +75,15 @@ const kinds = () => sent.map((one) => one.kind);
 const session = () => useVoiceStore.getState().session;
 const phase = () => {
   const talk = useTalkStore.getState().talk;
-  return talk ? talkPhase(talk, session()) : null;
+  return talk ? talkPhase(talk, session(), busy) : null;
 };
 const phrase = (index: number, text: string) => receiveVoiceFrame({ type: "voice_phrase", payload: { session: session()!.id, index, text } });
 const pause = () => receiveVoiceFrame({ type: "voice_utterance_end", payload: { session: session()!.id } });
-const final = (capped = false) => receiveVoiceFrame({ type: "voice_final", payload: { session: session()!.id, text: "engine's own join", capped } });
+/** The engine's final for the turn, and the box's answer to the turn it sent. */
+const final = async (capped = false) => {
+  receiveVoiceFrame({ type: "voice_final", payload: { session: session()!.id, text: "engine's own join", capped } });
+  await flush();
+};
 
 /** Talk in the room's box, listening, its voices known. */
 async function talking() {
@@ -87,14 +96,17 @@ async function talking() {
 beforeEach(() => {
   sent = [];
   posted = [];
-  taken = true;
+  answer = "taken";
+  busy = false;
   Object.assign(mic, { opened: 0, closed: 0 });
   Object.assign(voice, { queue: [], spoken: [], cancelled: 0, voices: [{ lang: "ko-KR", name: "Yuna" }] });
   configureVoice(link());
   configureSpeech({ host, utterance: (text) => ({ text, lang: "", voice: null }) as unknown as SpeechSynthesisUtterance });
   closePort = openTalkPort("room", async (text) => {
-    posted.push(text);
-    return taken;
+    if (answer !== "later") posted.push(text);
+    // A turn the core took makes its conversation answer until the answer lands.
+    if (answer === "taken") busy = true;
+    return answer;
   });
 });
 
@@ -114,13 +126,14 @@ describe("talk mode", () => {
     pause();
     expect(kinds()).toEqual(["voice_start", "voice_stop"]);
     expect(phase()).toBe("converting");
-    final();
+    await final();
     // The person's words as heard, not the engine's join; the next turn listens on the same microphone.
     expect(posted).toEqual(["오늘 미션 어디까지 왔어"]);
     expect(kinds()).toEqual(["voice_start", "voice_stop", "voice_start"]);
     expect(sent[2]!.session).not.toBe(sent[0]!.session);
     expect(mic.opened).toBe(1);
     expect(phase()).toBe("answering");
+    busy = false;
     talkAnswered("room", { id: 9, text: "일곱 단계 중 일곱 단계 끝났어요. 설치까지 됐어요." });
     expect(phase()).toBe("reading");
     expect(useTalkStore.getState().talk?.reading).toBe(9);
@@ -134,7 +147,8 @@ describe("talk mode", () => {
     await talking();
     phrase(0, "PR 몇 개야");
     pause();
-    final();
+    await final();
+    busy = false;
     talkAnswered("room", { id: 9, text: "세 개예요. 4130번이 제일 오래됐어요. 리뷰를 기다리고 있어요." });
     readOn(false);
     const before = voice.cancelled;
@@ -149,7 +163,7 @@ describe("talk mode", () => {
     expect(phase()).toBe("listening");
     expect(session()!.phrases.filter(Boolean)).toEqual(["잠깐 그거 말고 미션 보여 줘"]);
     pause();
-    final();
+    await final();
     expect(posted).toEqual(["PR 몇 개야", "잠깐 그거 말고 미션 보여 줘"]);
   });
 
@@ -157,18 +171,20 @@ describe("talk mode", () => {
     await talking();
     phrase(0, "첫 질문");
     pause();
-    final();
+    await final();
     expect(phase()).toBe("answering");
     // Spoken while the bot answers: it goes as the next message, as typed words would, and waits in the line there.
     phrase(0, "그리고 하나 더");
     expect(phase()).toBe("listening");
     // The first answer lands while they speak: shown, not read.
+    busy = false;
     talkAnswered("room", { id: 9, text: "첫 답이에요." });
     expect(voice.queue).toEqual([]);
     pause();
-    final();
+    await final();
     expect(posted).toEqual(["첫 질문", "그리고 하나 더"]);
     expect(phase()).toBe("answering");
+    busy = false;
     talkAnswered("room", { id: 11, text: "둘째 답이에요." });
     expect(readOn()).toBe("둘째 답이에요.");
   });
@@ -176,7 +192,7 @@ describe("talk mode", () => {
   it("sends what was heard when the engine's two-minute cap ends a turn mid-utterance, then listens again", async () => {
     await talking();
     phrase(0, "아주 긴 이야기");
-    final(true);
+    await final(true);
     expect(posted).toEqual(["아주 긴 이야기"]);
     expect(kinds()).toEqual(["voice_start", "voice_start"]);
     expect(phase()).toBe("answering");
@@ -184,12 +200,12 @@ describe("talk mode", () => {
 
   it("goes back to listening when the core refuses a turn, and sends nothing for a pause with no words", async () => {
     await talking();
-    taken = false;
+    answer = "refused";
     pause();
     expect(kinds()).toEqual(["voice_start"]);
     phrase(0, "보내지 마");
     pause();
-    final();
+    await final();
     await flush();
     expect(posted).toEqual(["보내지 마"]);
     expect(phase()).toBe("listening");
@@ -202,7 +218,8 @@ describe("talk mode", () => {
     await vi.waitFor(() => expect(useTalkStore.getState().talk?.voice).toBe(false), { timeout: 3000 });
     phrase(0, "들려?");
     pause();
-    final();
+    await final();
+    busy = false;
     talkAnswered("room", { id: 9, text: "들려요." });
     expect(voice.queue).toEqual([]);
     expect(phase()).toBe("listening");
@@ -228,11 +245,14 @@ describe("talk mode", () => {
       Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     }],
     ["the connection lost", () => loseVoiceConnection()],
+    // Another machine's screen in the desktop window is never hidden to its page: its tile's message hides it (`ws.ts`).
+    ["another machine's tile hidden", () => hideVoice()],
   ])("ends the microphone, the engine's session and the reading on %s", async (_, leave) => {
     await talking();
     phrase(0, "질문");
     pause();
-    final();
+    await final();
+    busy = false;
     talkAnswered("room", { id: 9, text: "답이에요." });
     readOn(false);
     const cancelled = voice.cancelled;
@@ -244,4 +264,112 @@ describe("talk mode", () => {
     // The connection's close cancels its session on the daemon itself; every other way out cancels it here.
     if (!kinds().includes("voice_cancel")) expect(_).toBe("the connection lost");
   });
+
+  it("drops a talk still waiting for the model when the window or the tile is hidden, so none starts later", () => {
+    startTalk("room");
+    expect(kinds()).toEqual(["voice_model_read"]);
+    hideVoice();
+    expect(useTalkStore.getState().talk).toBeNull();
+    receiveVoiceFrame(ready);
+    expect(kinds()).toEqual(["voice_model_read"]);
+  });
+
+  it("holds a turn the box cannot take yet and sends it once it can", async () => {
+    await talking();
+    answer = "later";
+    phrase(0, "드래그하는 동안 말했어");
+    pause();
+    await final();
+    await flush();
+    expect(posted).toEqual([]);
+    expect(phase()).toBe("answering");
+    answer = "taken";
+    await new Promise((done) => setTimeout(done, HOLD_RETRY_MS + 50));
+    expect(posted).toEqual(["드래그하는 동안 말했어"]);
+  });
+
+  it("says under another box of the window that a talk runs here, and leaves the talk alone", async () => {
+    await talking();
+    startTalk("thread:7");
+    expect(useVoiceStore.getState().line).toEqual({ box: "thread:7", kind: "talking" });
+    expect(useTalkStore.getState().talk?.box).toBe("room");
+    pressVoice("thread:7");
+    expect(useTalkStore.getState().talk?.box).toBe("room");
+  });
 });
+
+describe("the grace after a reading", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("follows this machine's time for a phrase, between three and ten seconds", () => {
+    expect([echoGrace(null), echoGrace(300), echoGrace(2500), echoGrace(4500)]).toEqual([3000, 3000, 6000, 10_000]);
+  });
+
+  /** One turn whose phrase the engine wrote down in `took` ms, its answer read through. */
+  async function turnRead(took: number, text: string) {
+    await talking();
+    phrase(0, "질문");
+    pause();
+    vi.setSystemTime(Date.now() + took);
+    await final();
+    busy = false;
+    talkAnswered("room", { id: 9, text });
+    while (voice.queue.length > 0) readOn();
+    expect(phase()).toBe("listening");
+  }
+
+  it("takes a reply that reuses the answer's words as the person's once a fast machine's grace has passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await turnRead(300, "CI 결과를 기다리는 중이에요.");
+    vi.setSystemTime(Date.now() + 3500);
+    phrase(0, "CI 결과 기다리는 중이야?");
+    expect(session()!.phrases).toEqual(["CI 결과 기다리는 중이야?"]);
+  });
+
+  it("drops the first sentence's late echo inside a slow machine's grace", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await turnRead(4500, "mission-166은 7단계 중 7단계 끝났어요. 리뷰어는 두 명이에요. 내일 아침에 돌아요. 남은 일은 하나예요.");
+    vi.setSystemTime(Date.now() + 8000);
+    phrase(0, "미션 166은 7단계 중 7단계 끝났어요");
+    expect(session()!.phrases).toEqual([]);
+  });
+});
+
+describe("the answers a talk reads", () => {
+  /** Draws `items` as the box `room`'s conversation reads them for talk. */
+  async function conversation() {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    function Answers({ items }: { items: DeskItem[] }) {
+      useTalkAnswers("room", items);
+      return null;
+    }
+    return {
+      show: (items: DeskItem[]) => act(async () => root.render(<Answers items={items} />)),
+      close: () => act(async () => root.unmount()),
+    };
+  }
+  const reply = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+
+  it("never reads an older page drawn during the talk, nor one that arrived after it started, and reads a new answer", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const view = await conversation();
+    try {
+      await talking();
+      const since = useTalkStore.getState().talk!.since;
+      // The page arrives after the start, with what was there before it.
+      await view.show([reply(3, since - 60_000, "예전 답이에요.")]);
+      // 이전 대화 보기 prepends older answers.
+      await view.show([reply(1, since - 600_000, "아주 예전 답이에요."), reply(2, since - 300_000, "또 예전 답이에요."), reply(3, since - 60_000, "예전 답이에요.")]);
+      expect(voice.queue).toEqual([]);
+      await view.show([reply(1, since - 600_000, "아주 예전 답이에요."), reply(3, since - 60_000, "예전 답이에요."), reply(9, since + 5_000, "새 답이에요.")]);
+      expect(readOn()).toBe("새 답이에요.");
+    } finally {
+      await view.close();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+

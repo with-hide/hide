@@ -22,10 +22,27 @@ function lastPart(words: string): string {
   return parts.length > 1 ? parts[parts.length - 1]! : words;
 }
 
+/**
+ * A word with slashes as it is said: a path (two or more separators, a drive, `~` or `.` before it, or a file name at
+ * its end) says its file; a date or a fraction (`2026/12/19`, `1/2/3`), capitals joined (`TCP/IP/UDP`) and two words
+ * joined (`and/or`) are read as they are.
+ */
+function pathWord(word: string): string {
+  const [, core = word, tail = ""] = /^(.*?)([.,;:!?)]*)$/u.exec(word) ?? [];
+  if (!/[\\/]/u.test(core) || /^[\d\\/.:-]+$/u.test(core) || /^[A-Z0-9]+(?:[\\/][A-Z0-9]+)+$/u.test(core)) return word;
+  const separators = core.match(/[\\/]/gu)?.length ?? 0;
+  const anchored = /^(?:~|\.{1,2}|[A-Za-z]:)?[\\/]/u.test(core) || /^[A-Za-z]:\\/u.test(core);
+  const file = /\.[A-Za-z0-9]{1,8}$/u.test(core);
+  return separators >= 2 || anchored || file ? lastPart(core) + tail : word;
+}
+
 /** Inline code as it is said: short words whole, a path or a long one its last part. */
 function codeWords(code: string): string {
   const trimmed = code.trim();
-  if (/[\\/]/u.test(trimmed)) return lastPart(trimmed);
+  if (/[\\/]/u.test(trimmed) && !/\s/u.test(trimmed)) {
+    const said = pathWord(trimmed);
+    if (said !== trimmed) return said;
+  }
   return trimmed.length <= SHORT_CODE ? trimmed : "";
 }
 
@@ -42,15 +59,16 @@ function hostOf(url: string): string {
 function plainLine(line: string): string {
   return (
     line
-      // Hide's chips in an answer: `@session(<pane> <name>)`, `@mission(<id> <title>)` say their name.
-      .replace(/@(?:session|mission|thread|automation)\(\S+ ([^)]*)\)/gu, "$1")
+      // Hide's chips in an answer: `@session(<pane> <name>)`, `@mission(<id> <title>)`, `@project(<path> <name>)` say their name.
+      .replace(/@(?:session|mission|thread|automation|project)\(\S+ ([^)]*)\)/gu, "$1")
       .replace(/!\[([^\]]*)\]\([^)]*\)/gu, "$1")
       .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
       .replace(/`([^`]+)`/gu, (_, code: string) => codeWords(code))
       .replace(/<?(https?:\/\/[^\s>)]+)>?/gu, (_, url: string) => hostOf(url))
-      // A bare path with two or more folders says its file.
-      .replace(/(?:~|\.{1,2})?(?:[\\/][\w.@-]+){2,}[\\/]?/gu, (path) => lastPart(path))
-      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/u, "")
+      // Inline HTML says only its text.
+      .replace(/<\/?[A-Za-z][^>]*>/gu, "")
+      .replace(/\S*[\\/]\S*/gu, (word) => pathWord(word))
+      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/u, "")
       .replace(/(\*\*|__|~~|\*|_)(\S(?:.*?\S)?)\1/gu, "$2")
       .replace(/\s+/gu, " ")
       .trim()
@@ -70,7 +88,10 @@ export function speechParts(markdown: string, words: SpeechWords): string[] {
   const parts: string[] = [];
   let fence: string | null = null;
   let table = false;
-  for (const raw of markdown.split(/\r?\n/u)) {
+  const lines = markdown.split(/\r?\n/u);
+  // A table's divider row (`---|:---:`), with or without the pipes at its ends, marks the header above it as a table too.
+  const divider = (line: string | undefined) => line !== undefined && /\|/u.test(line) && /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/u.test(line);
+  for (const [index, raw] of lines.entries()) {
     const line = raw.trimEnd();
     const opens = /^\s{0,3}(`{3,}|~{3,})/u.exec(line);
     if (fence !== null) {
@@ -82,7 +103,7 @@ export function speechParts(markdown: string, words: SpeechWords): string[] {
       parts.push(words.code);
       continue;
     }
-    if (/^\s*\|/u.test(line)) {
+    if (/^\s*\|/u.test(line) || divider(line) || divider(lines[index + 1]) || (table && /\|/u.test(line))) {
       if (!table) parts.push(words.table);
       table = true;
       continue;
@@ -104,7 +125,7 @@ export function speechParts(markdown: string, words: SpeechWords): string[] {
   return kept;
 }
 
-/** The language an answer is read in, by the script most of its letters are in; Latin letters read as English. */
+/** The language a sentence is read in, by the script most of its letters are in; Latin letters read as English. */
 export function speechLanguage(text: string): string {
   const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
   const scripts: [string, number][] = [
@@ -164,13 +185,16 @@ export type ReadEnd = "done" | "stopped" | "failed";
 
 /** Each reading's number: a stopped one's late events change nothing. */
 let reading = 0;
+/** This page has a reading under way, so a stop has something of its own to cancel. */
+let speaking = false;
 
 /**
- * Reads `parts` one after another in `language`, telling `onSentence` each sentence as its voice starts it and `onEnd`
- * once as it ends by itself (read through, or the voice failed); one `stopReading` ends says nothing more. A reading
- * already under way is stopped first.
+ * Reads `parts` one after another, each in the language of its own letters (`speechLanguage`) with a voice of that
+ * language where the system has one, else its default voice, which `onNoVoice` is told of once per language. `onEnd` is
+ * told once as the reading ends by itself (read through, or the voice failed, or it did not start within
+ * `READ_START_MS`); one `stopReading` ends says nothing more. A reading already under way is stopped first.
  */
-export function readAloud(parts: readonly string[], language: string, onSentence: (sentence: string) => void, onEnd: (end: ReadEnd, why?: string) => void): void {
+export function readAloud(parts: readonly string[], onEnd: (end: ReadEnd, why?: string) => void, onNoVoice?: (language: string) => void): void {
   const speech = host;
   stopReading();
   const number = ++reading;
@@ -178,32 +202,44 @@ export function readAloud(parts: readonly string[], language: string, onSentence
     onEnd(speech ? "done" : "failed", speech ? undefined : "no speech");
     return;
   }
-  // A voice of the answer's language when the system has one; else the system's own default speaks it.
-  const prefix = language.split("-")[0]!;
-  const voice = speech.getVoices().find((one) => one.lang.replace("_", "-").toLowerCase().startsWith(prefix)) ?? null;
+  speaking = true;
+  const voices = speech.getVoices();
+  const missing = new Set<string>();
+  const voiceOf = (language: string) => {
+    const prefix = language.split("-")[0]!;
+    const voice = voices.find((one) => one.lang.replace("_", "-").toLowerCase().startsWith(prefix)) ?? null;
+    if (!voice && !missing.has(language)) {
+      missing.add(language);
+      onNoVoice?.(language);
+    }
+    return voice;
+  };
   let left = parts.length;
+  const over = () => {
+    reading += 1;
+    speaking = false;
+    window.clearTimeout(starting);
+  };
   const fail = (why: string) => {
     if (number !== reading) return;
-    reading += 1;
-    window.clearTimeout(starting);
+    over();
     speech.cancel();
     onEnd("failed", why);
   };
   const starting = window.setTimeout(() => fail("no start"), READ_START_MS);
   for (const part of parts) {
     const said = utterance(part);
+    const language = speechLanguage(part);
     said.lang = language;
+    const voice = voiceOf(language);
     if (voice) said.voice = voice;
     said.onstart = () => {
-      if (number !== reading) return;
-      window.clearTimeout(starting);
-      onSentence(part);
+      if (number === reading) window.clearTimeout(starting);
     };
     said.onend = () => {
       left -= 1;
       if (number === reading && left === 0) {
-        reading += 1;
-        window.clearTimeout(starting);
+        over();
         onEnd("done");
       }
     };
@@ -211,8 +247,7 @@ export function readAloud(parts: readonly string[], language: string, onSentence
       if (number !== reading) return;
       // `interrupted` and `canceled` are a stop this page asked for.
       if (event.error === "interrupted" || event.error === "canceled") {
-        reading += 1;
-        window.clearTimeout(starting);
+        over();
         speech.cancel();
         onEnd("stopped", event.error);
         return;
@@ -223,8 +258,10 @@ export function readAloud(parts: readonly string[], language: string, onSentence
   }
 }
 
-/** Stops what is being read; its late events change nothing. */
+/** Stops what this page reads; its late events change nothing. Another page's reading, in another window, is left alone. */
 export function stopReading(): void {
   reading += 1;
+  if (!speaking) return;
+  speaking = false;
   host?.cancel();
 }

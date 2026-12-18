@@ -45,6 +45,10 @@ app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
 // Windows groups and attributes the app's notifications by this identifier (PRD first-run-onboarding D-13).
 if (process.platform === "win32") app.setAppUserModelId(APP_ID);
 
+// Chromium lists Linux's system voices, speech-dispatcher's, only with this switch; talk mode reads its answers with
+// them (docs/ui-behavior/voice-input.md, Talk mode). macOS's and Windows's voices need none.
+if (process.platform === "linux") app.commandLine.appendSwitch("enable-speech-dispatcher");
+
 // Another machine's Hide screen loads on its own scheme, which must be named before the app is ready.
 registerRemoteScheme();
 
