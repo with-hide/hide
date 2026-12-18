@@ -121,7 +121,8 @@ describe("Desk's room", () => {
     expect(deskShown(openSession(DESK_ROOM_CLOSED, "p1"), 0)).toBe(true);
     expect(deskShown(toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0), 0)).toBe(true);
     expect(closeLastTab(shown).left, "the last tab closing folds it").toBeNull();
-    for (const holds of [openSession(DESK_ROOM_CLOSED, "p1"), toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0)]) expect(closeLastTab(holds)).toBe(holds);
+    const thread = openThread(DESK_ROOM_CLOSED, 4);
+    for (const holds of [openSession(thread, "p1"), toggleProjectFiles(thread, "ws-app", 0)]) expect(closeLastTab(holds)).toBe(holds);
   });
 
   it("opens and closes the session's tree with 파일 ⇧⌘E, and only with a session at the left (B37)", () => {
@@ -637,8 +638,9 @@ describe("a thread's left with its list", () => {
       expect(selectTab(over, "files").left?.session).toEqual({ pane: "p1", terminal: true });
     }
     expect(selectTab(sentStart(openStart(tree, start), start, 9), "files").left?.tree, "a new thread sent, then 파일 again").toEqual({ project: "repo" });
-    // Closed with ✕ it is gone, and 파일 shows the desk's tabs alone.
-    expect(selectTab(selectTab(hideDesk(session), "overview"), "files").left).toBeNull();
+    // Its ✕ takes the session away and gives the panel back to the tab it came over; 파일 then shows the desk's tabs alone.
+    expect(hideDesk(session)).toMatchObject({ tab: "overview", back: null });
+    expect(selectTab(hideDesk(session), "files").left?.session).toBeNull();
     // ⌘E brings 파일 in front, and pressed there 개요 comes back.
     expect(toggleLeft(DESK_ROOM_CLOSED, 0)).toMatchObject({ tab: "files", shown: true });
     expect(toggleLeft(tree, 0)).toMatchObject({ tab: "overview", left: null });
@@ -650,7 +652,7 @@ describe("a thread's left with its list", () => {
 // tab keeping its thread while another is in front, the fold and the narrow rule, and the tab a room comes back on.
 describe("the panel's tabs", () => {
   it("opens each kind in one tab: a thread, a new thread and the talk from outside in 스레드, the conversation's desk in 파일, an automation in 자동화", () => {
-    expect([tabFor("thread"), tabFor("start"), tabFor("outside"), tabFor("desk"), tabFor("automation"), tabFor("overview")]).toEqual(["threads", "threads", "threads", "files", "automations", "overview"]);
+    expect([tabFor("thread", "room"), tabFor("start", "room"), tabFor("outside", "room"), tabFor("desk", "room"), tabFor("automation", "room"), tabFor("overview", "room")]).toEqual(["threads", "threads", "threads", "files", "automations", "overview"]);
     expect(openThread(DESK_ROOM_CLOSED, 4).tab).toBe("threads");
     expect(openSession(DESK_ROOM_CLOSED, "p1").tab).toBe("files");
     expect(openOutside(DESK_ROOM_CLOSED, "all")).toMatchObject({ tab: "threads", outside: "all", shown: true });

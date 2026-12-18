@@ -19,9 +19,13 @@ import { answerPlace, type AnswerPlace, type ThreadProject } from "./answerPaths
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
-import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesShown, followMoved, LEFT_OPENED, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type TalkSide } from "./deskRoom";
+import { ImagePreview } from "./components/conversation/image-preview";
+import { useFileSource, useImageFile } from "./imageFile";
+import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesProject, filesShown, followMoved, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type DeskTree, type TalkSide } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
-import { botOf, botThreads, handingCard, HIDE_FACE, rowBot, rowBotFace } from "./deskBots";
+import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace } from "./deskBots";
+import { madeFiles, madeMarks, wireKey } from "./filesTab";
+import { FilesExplorer } from "./components/desk/files-explorer";
 import { botNowParts, nowSections } from "./deskNow";
 import { threadRow } from "./deskThreads";
 import { callDeskThreads } from "./deskThreadCall";
@@ -38,7 +42,7 @@ import { layoutDisplays, listKey, shownLine, staleListKeys, threadList, type Lis
 import { AgentPrMark } from "./components/pr-mark";
 import { activeDisplay } from "./areaLayout";
 import { StoredMissionChip } from "./components/mission-chip";
-import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen, type DeskPicture } from "./deskDesk";
 import { CardOnDesk, useDeskThread } from "./deskFront";
 import { DeskConversation, type ConversationOpens } from "./DeskConversation";
 import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
@@ -272,7 +276,7 @@ function useRoomActions(actions: Actions): RoomActions {
 
 function roomActions(actions: Actions, at: PressedIn): RoomActions {
   const front = () => {
-    if (at === CONVERSATION) return actions.deskToFiles();
+    if (at === CONVERSATION) return actions.deskConversationPress();
     // What the press opens at the left takes the cursor, not the thread it comes with.
     if (at) actions.openDeskThread(at.thread, at.bot, { reply: false });
   };
@@ -373,7 +377,14 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
   const view = useShellStore((s) => deskViewOf(s.rest, deskOf));
   // What the left's tree lists (B37; Doop 12-04 ⑨, 3): a session's checkout or a project's folder; with no tree, the
   // checkout of the session at the left, where its Explorer's opens land.
-  const tree = place.left?.tree ?? null;
+  // The conversation's own desk is the panel's 파일 tab rather than a left over the conversation (operator decisions
+  // 2026-12-17 and 2026-12-18; mission-168): it shows whatever the desk holds, its tabs or a session, beside its explorer.
+  const inFiles = filesShown(place);
+  // 파일's explorer lists the bot's projects with one unfolded (frame 22, P1), its start folder until the operator picks.
+  const start = useShellStore((s) => (inFiles ? (botOf(s.desk, place.bot)?.project?.id ?? null) : null));
+  const unfolded = inFiles ? filesProject(place, start) : null;
+  const kept = place.left?.tree ?? null;
+  const tree: DeskTree | null = inFiles && (kept === null || "project" in kept) ? (unfolded === null ? null : { project: unfolded }) : kept;
   const leftPane = place.left?.session?.pane ?? null;
   const scopePlace = (rest: SnapshotRest | null) => (tree ? ("pane" in tree ? checkoutOfPane(rest, tree.pane) : projectPlace(rest, tree.project)) : leftPane ? checkoutOfPane(rest, leftPane) : null);
   const scopeCheckout = useShellStore((s) => scopePlace(s.rest)?.checkout ?? null);
@@ -381,10 +392,7 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
   const scope = useMemo<ExplorerScope | null>(() => (scopeCheckout && scopeDevice ? { device: scopeDevice, checkout: scopeCheckout } : null), [scopeCheckout, scopeDevice]);
   const deskActions = useDeskPartActions(actions, room, scope);
   const tabs = view?.layout.display_count ?? 0;
-  // The conversation's own desk is the panel's 파일 tab rather than a left over the conversation (operator decisions
-  // 2026-12-17 and 2026-12-18; mission-168): it shows whatever the desk holds, its tabs, a tree or a session.
-  const inFiles = filesShown(place);
-  const shown = deskShown(inFiles ? { ...place, left: place.left ?? LEFT_OPENED } : place, tabs);
+  const shown = inFiles || deskShown(place, tabs);
   const floating = shown && !inFiles;
   // What the thread at the right tells the left: its list, and the gone sessions it knows past the snapshot's caps (its
   // page's records), so one it names opens its record at the left too.
@@ -456,14 +464,15 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
     opener.current = null;
     if (back?.isConnected) back.focus();
   }, [floating]);
+  const filesColumn = inFiles && (tree === null || "project" in tree) ? <RoomFiles bot={place.bot} start={start} unfolded={unfolded} scope={scope} view={view} actions={actions} deskActions={deskActions} /> : null;
   const desk = shown ? (
-    <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} treeHead={treeHead} column={column} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session} panel={inFiles}>
+    <DeskDeskView view={view} actions={deskActions} scope={tree && !filesColumn ? scope : null} treeHead={treeHead} column={filesColumn ?? column} tool={filesColumn ? "explorer" : "list"} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session} panel={inFiles}>
       {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} panel={inFiles} actions={actions} deskActions={deskActions} room={room} /> : views}
     </DeskDeskView>
   ) : null;
   const tab = side === "glance" ? <DeskGlance key={place.bot} actions={actions} bot={place.bot} />
     : side === "thread" || side === "start" || side === "threads" ? <ThreadsTab place={place} look={sideLook} actions={actions} room={room} onThread={onThread} />
-    : side === "files" ? <FilesTab bot={place.bot} actions={actions}>{desk}</FilesTab>
+    : side === "files" ? <div className="flex min-h-0 min-w-0 flex-1" data-desk-tab-panel="right">{desk}</div>
     : side === "automations" ? <DeskAutomations key={place.bot} bot={place.bot} automation={place.automation} actions={actions} />
     : null;
   return (
@@ -486,6 +495,7 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
       onNarrow={(now) => useUiStore.getState().setDeskNarrow(now)}
     />
     <DeskAutomationEdit bot={place.bot} editing={place.editing} actions={actions} />
+    {place.picture ? <RoomPictureView key={`${place.picture.device}:${place.picture.path}`} picture={place.picture} actions={actions} /> : null}
     </>
   );
 }
@@ -551,6 +561,20 @@ function ThreadStrip({ onBack }: { onBack: () => void }) {
       </Hint>
     </div>
   );
+}
+
+/**
+ * A picture pressed anywhere in the room, opened large where it is (design.md, Where a press opens, rule 1): the
+ * conversation's picture viewer (`ImagePreview`), its file read from its machine under its checkout, nothing at the right
+ * or left moving; Esc, ✕ or a press beside it closes it.
+ */
+function RoomPictureView({ picture, actions }: { picture: DeskPicture; actions: Actions }) {
+  const read = useImageFile(picture.path, useFileSource(picture.device, picture.root));
+  useEffect(() => {
+    if (read === "failed") useShellStore.getState().noteDiagnostic("desk picture: the file could not be read");
+  }, [read]);
+  const images = useMemo(() => [{ src: read === "failed" ? null : read, name: picture.name }], [read, picture.name]);
+  return <ImagePreview images={images} at={0} onAt={(at) => { if (at === null) actions.deskClosePicture(); }} />;
 }
 
 /**
@@ -1010,18 +1034,46 @@ function ThreadsTabList({ bot, outside, actions }: { bot: string; outside: DeskR
 }
 
 /**
- * The 파일 tab (mission-168, frames 3, 21): the bot conversation's own desk (`DeskDeskView`), what the conversation, 개요
- * and ⌘K open; with nothing open, its empty place (`FilesTabEmpty`). The `files` node puts the explorer tree in its place.
+ * 파일's explorer column (mission-168, frames 3 and 22, P1; design.md, 파일 tab): every project of the bot in one tree,
+ * the start folder first and unfolded until the operator picks another (`filesProject`), the unfolded one's tree under
+ * its row, and what the bot's threads opened, each with its thread's `#n` there and in the tree; a press opens it in
+ * 파일 (`tabFor`), a picture in the picture viewer. With no project, `시작 폴더 정하기` stands in the tree's place.
  */
-function FilesTab({ bot, actions, children }: { bot: string; actions: Actions; children: ReactNode }) {
-  return <div className="flex min-h-0 min-w-0 flex-1" data-desk-tab-panel="right">{children ?? <FilesTabEmpty bot={bot} actions={actions} />}</div>;
+function RoomFiles({ bot, start, unfolded, scope, view, actions, deskActions }: { bot: string; start: string | null; unfolded: string | null; scope: ExplorerScope | null; view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; deskActions: Actions }) {
+  const parts = useShellStore((s) => botThreads(s.deskThreads, bot)?.parts ?? NO_PARTS);
+  const conversation = useShellStore((s) => botThreads(s.deskThreads, bot)?.conversation?.number ?? null);
+  const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const made = useMemo(() => madeFiles(files, bot, conversation), [files, bot, conversation]);
+  const rest = useShellStore((s) => s.rest);
+  // A project only a made file, or the tree the operator unfolded (one just added), lies in stands too, after the core's.
+  const projects = useMemo(() => {
+    const listed = catalogWorkspaces(rest);
+    const lies = [...made.map((file) => listed.find((one) => file.checkout !== null && one.device_id === file.device_id && wireKey(one.path) === wireKey(file.checkout)) ?? null), unfolded === null ? null : (listed.find((one) => one.id === unfolded) ?? null)];
+    return roomProjects(parts, lies);
+  }, [parts, made, unfolded, rest]);
+  const marks = useMemo(() => (scope ? madeMarks(made, scope.device, scope.checkout.path) : undefined), [made, scope]);
+  const opened = useMemo(() => openedFiles(view, scope ? { device: scope.device, root: scope.checkout.path } : null), [view, scope]);
+  const device = localDeviceId(rest);
+  return (
+    <FilesExplorer
+      projects={projects}
+      unfolded={unfolded}
+      tree={scope ? <ExplorerTree inline actions={deskActions} scope={scope} opened={opened} marks={marks} /> : null}
+      made={made}
+      start={<FilesStart bot={bot} actions={actions} />}
+      onProject={(project) => actions.deskFilesProject(project, start)}
+      onAdd={() => actions.openAddProject(device, { purpose: null, onAdded: (project) => actions.deskFilesProject(project.id, start) })}
+      onMade={(file) => actions.deskOpen({ kind: "output", output: file })}
+      onSearch={() => actions.openFilePalette()}
+    />
+  );
 }
 
 /**
- * The 파일 tab with nothing open: one quiet line, and, for a bot with no start folder, `시작 폴더 정하기` (design.md, 파일
- * tab: no project), which saves the bot's start folder as its settings do (mission-134 decisions 8, 9).
+ * 파일 with no project (design.md, 파일 tab: no project): `시작 폴더 정하기`, which saves the bot's start folder as its
+ * settings do (mission-134 decisions 8, 9); a bot that has one shows nothing here.
  */
-function FilesTabEmpty({ bot, actions }: { bot: string; actions: Actions }) {
+function FilesStart({ bot, actions }: { bot: string; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const refusal = useRefusalWords();
   const own = useShellStore((s) => (s.desk?.bots === undefined ? null : botOf(s.desk, bot)));
@@ -1038,18 +1090,14 @@ function FilesTabEmpty({ bot, actions }: { bot: string; actions: Actions }) {
       setStartError(t("desk.glance.startFolder.failed", { reason: refusal(answer.code) }));
     });
   };
+  if (!own || own.project !== null) return null;
   return (
-    <div className="m-auto flex max-w-(--size-editor-measure) flex-col gap-md px-lg" data-desk-files-empty="true">
-      <p className="text-caption text-muted-foreground">{t("desk.roomPanel.filesEmpty")}</p>
-      {own && own.project === null ? (
-        <StartFolder
-          projects={catalogWorkspaces(rest).filter((workspace) => workspace.device_id === device).map((workspace) => ({ id: workspace.id, label: workspace.label, path: workspace.path }))}
-          error={startError}
-          onPick={saveStart}
-          onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
-        />
-      ) : null}
-    </div>
+    <StartFolder
+      projects={catalogWorkspaces(rest).filter((workspace) => workspace.device_id === device).map((workspace) => ({ id: workspace.id, label: workspace.label, path: workspace.path }))}
+      error={startError}
+      onPick={saveStart}
+      onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
+    />
   );
 }
 
@@ -1124,14 +1172,14 @@ function useDeskLastTab() {
  * a Workspace's Agent tab's, kept by the core. The keyboard owner names the desk as Desk's (`DESK_SCREEN`), so ⌘W and
  * the area keys act on it, and never while a session stands in its place.
  */
-function DeskDeskView({ view, actions, scope, treeHead, column, rail, lane, onColumn, expanded, session, panel, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; /** The tree's head, over it in the column (`ListHead`). */ treeHead: ReactNode; /** A thread's list, in the column while no tree takes it. */ column: ReactNode; /** The list folded to its rail. */ rail: ReactNode; /** The column's width and fold, the core's. */ lane: import("./snapshot").DeskLane; onColumn: (change: ListColumnChange) => void; expanded: boolean; session: DeskLeftSession | null; /** The desk is 파일 in the panel, whose head widens it and whose tabs replace its `✕`. */ panel: boolean; /** One session, or 볼 것 all; none for the desk's View areas. */ children: ReactNode }) {
+function DeskDeskView({ view, actions, scope, treeHead, column, tool = "list", rail, lane, onColumn, expanded, session, panel, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; /** The tree's head, over it in the column (`ListHead`). */ treeHead: ReactNode; /** A thread's list, or 파일's explorer (`tool`), in the column while no tree takes it. */ column: ReactNode; tool?: "list" | "explorer"; /** The list folded to its rail. */ rail: ReactNode; /** The column's width and fold, the core's. */ lane: import("./snapshot").DeskLane; onColumn: (change: ListColumnChange) => void; expanded: boolean; session: DeskLeftSession | null; /** The desk is 파일 in the panel, whose head widens it and whose tabs replace its `✕`. */ panel: boolean; /** One session, or 볼 것 all; none for the desk's View areas. */ children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const ends = useMemo(() => ({ onClose: () => actions.deskHideDesk(), expanded, onExpand: () => actions.deskToggleExpanded(), panel }), [actions, expanded, panel]);
   // A file the desk already shows reads `열림` in the tree, matched by its machine, checkout and path (`openedFiles`).
   const opened = useMemo(() => openedFiles(view, scope ? { device: scope.device, root: scope.checkout.path } : null), [view, scope]);
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-workspace-screen={session ? undefined : DESK_SCREEN} data-desk-desk={view?.layout.display_count ?? 0} data-desk-left={session ? "session" : children ? "all_views" : "views"}>
-      {scope ? <DeskListColumn tool="explorer" lane={lane} rail={null} onChange={onColumn}>{treeHead}<ExplorerTree actions={actions} scope={scope} opened={opened} /></DeskListColumn> : column ? <DeskListColumn tool="list" lane={lane} rail={rail} onChange={onColumn}>{column}</DeskListColumn> : null}
+      {scope ? <DeskListColumn tool="explorer" lane={lane} rail={null} onChange={onColumn}>{treeHead}<ExplorerTree actions={actions} scope={scope} opened={opened} /></DeskListColumn> : column ? <DeskListColumn tool={tool} lane={lane} rail={tool === "list" ? rail : null} onChange={onColumn}>{column}</DeskListColumn> : null}
       {children && !session ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div> : session ? (
         // One place for Escape and ⌘F, as the right side is (`ESCAPE_PLACE`): the ■ standing in the session, its find.
         <div className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" tabIndex={-1} {...{ [ESCAPE_PLACE]: "true" }} data-desk-find-scope="left" data-desk-left-session={session.pane}>{children}</div>

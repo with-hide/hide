@@ -107,9 +107,9 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, closeOutside, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type OutsideListing, type PanelTab, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, closeOutside, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type OutsideListing, type PanelTab, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
-import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
+import { deskOpenSend, deskPicture, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -3196,6 +3196,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
       // A View a session's card lists, or one 한눈에 lists (a file Desk's own agent opened is on Desk's desk already).
       const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
+      // A picture opens large where it was pressed, nothing in the room moving (design.md, Where a press opens, rule 1).
+      const picture = deskPicture(open);
+      if (picture !== null && tabFor("picture", pressPlace(ui().deskRoom)) === "picture") {
+        if (ui().screen?.kind !== "desk") this.openDesk();
+        ui().setDeskRoom((room) => showPicture(room, picture));
+        return undefined;
+      }
       const sent = deskOpenSend(rest(), open, listed, options);
       if ("refused" in sent) {
         diagnostic(sent.refused);
@@ -3261,6 +3268,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!listed && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
       const tabs = deskTabCount(deskViewOf(rest(), deskThreadNow()));
       ui().setDeskRoom((now) => toggleProjectFiles(now, project, tabs));
+    },
+
+    /**
+     * A project's row in 파일's explorer (frame 22, P1): its tree unfolds there, the one unfolded before folding, or it
+     * folds; `start` is the bot's start folder, unfolded until the operator picks. A project the catalog no longer lists
+     * unfolds nothing.
+     */
+    deskFilesProject(project: string, start: string | null) {
+      const room = ui().deskRoom;
+      if (ui().screen?.kind !== "desk" || !filesShown(room)) return diagnostic("desk files: 파일 is not in front");
+      if (filesProject(room, start) !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
+      ui().setDeskRoom((now) => toggleFilesProject(now, project, start));
     },
 
     /**
@@ -3338,11 +3357,17 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A press in the bot's conversation that opens something (design.md, Where a press opens, rule 2): 파일 comes in front
-     * to take it, the 스레드 tab keeping its thread.
+     * A press in the bot's conversation that opens a file, page, session, mission map or pull request (design.md, Where
+     * a press opens, rule 2): it lands where `tabFor` puts it from the room, 파일 coming in front to take it with the tab
+     * it came over kept for its ✕, the 스레드 tab keeping its thread. A picture moves nothing (`deskOpen`).
      */
-    deskToFiles() {
-      ui().setDeskRoom((room) => selectTab(room, tabFor("desk")));
+    deskConversationPress() {
+      ui().setDeskRoom((room) => takeRight(room, "room"));
+    },
+
+    /** The picture open large in the room closes (its ✕, Escape, a press beside it). */
+    deskClosePicture() {
+      ui().setDeskRoom((room) => showPicture(room, null));
     },
 
     /**
@@ -3366,7 +3391,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * sends it, moving nothing in the room.
      */
     deskConversationFile(file: import("./answerPaths").FoundAnswerPath, external: boolean) {
-      if (!external) this.deskToFiles();
+      const picture = file.kind === "project" && deskPicture({ kind: "file", device_id: file.device, root: file.root, path: file.path }) !== null;
+      if (!external && !picture) this.deskConversationPress();
       this.openFileLink(file, external);
     },
 

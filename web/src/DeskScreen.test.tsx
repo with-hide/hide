@@ -2317,14 +2317,18 @@ describe("Hide Bot's room", () => {
     expect(lastOpen()).toMatchObject({ kind: "file", device_id: "deepbox", path: "/home/me/repo/new.md" });
   });
 
-  it("draws and opens an image the card lists from the card's own checkout, not the session's", async () => {
+  it("draws an image the card lists from the card's own checkout, not the session's, and opens it large where it is", async () => {
     const listed: DeskOutput = { id: "view-9", kind: "image", label: "shot.png", thumb: null, seen: true, pr_state: null, device_id: "deepbox", checkout: "/home/me/wt", path: "/home/me/wt/shot.png", url: null };
     const reads = await remoteSessionShowed(["/home/me/wt/shot.png"], [listed]);
     // The shelf and the conversation draw the same file, read once.
     expect(reads).toMatchObject([{ path: "/home/me/wt/shot.png", length: 1, device_id: "deepbox", root: "/home/me/wt" }]);
+    const before = useUiStore.getState().deskRoom;
     await press("[data-desk-hide-part='view'] [data-desk-output='view-9'] [data-desk-tile-open]");
-    // The card lists it: the core opens the same file on Desk's desk and marks the session's View seen.
-    expect(lastOpen()).toEqual({ kind: "output", thread: null, device_id: "deepbox", checkout: "/home/me/wt", id: "view-9" });
+    // A picture opens in the picture viewer where it was pressed (design.md, Where a press opens, rule 1): read from the
+    // card's own checkout on its device, nothing opened on a desk and nothing at the right or left moving.
+    expect(useUiStore.getState().deskRoom).toEqual({ ...before, picture: { device: "deepbox", root: "/home/me/wt", path: "/home/me/wt/shot.png", name: "shot.png" } });
+    expect(lastOpen()).toBeUndefined();
+    expect(document.body.querySelector("[data-image-preview]")).not.toBeNull();
   });
 
   // mission-135 tray-views: beside Desk the tray's 볼 것 reads the session's card, the list its head's `뷰 N` chip reads.
@@ -3558,12 +3562,13 @@ describe("Hide Bot's room", () => {
     expect(right()?.querySelector("[data-desk-desk]")?.getAttribute("data-desk-desk")).toBe("1");
     expect(room().shelf).toEqual({ thread: 1, start: null });
 
-    // 개요 is a tab away, the desk's tab staying; with nothing open 파일 says so.
+    // 개요 is a tab away, the desk's tab staying; with nothing open 파일 stands on its explorer and says where a file opens.
     await pressTab("overview");
     expect([room().tab, right()]).toEqual(["overview", null]);
     await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: "hide:desk", layout: { ...layout, root: { area: { id: "a1", active: null, displays: [] } }, display_count: 0 }, opened: 2, in_front_since: 1 } } as unknown as SnapshotRest }));
     await pressTab("files");
-    expect(document.body.querySelector("aside [data-desk-files-empty] p")?.textContent).toBe("What you open from the conversation opens here");
+    expect(right()?.querySelector("[data-desk-files-explorer]")).not.toBeNull();
+    expect(right()?.querySelector("[data-desk-panel-empty='pick']")?.textContent).toBe("Pick a file to open it here");
   });
 
   // Operator decision 2026-12-18 (mockup views-unify ①, ②; mission-168): a project's tree and a session opened from 개요
@@ -3580,27 +3585,30 @@ describe("Hide Bot's room", () => {
     const right = () => document.body.querySelector("aside [data-room-panel='files'] [data-desk-tab-panel='right']");
     const covered = () => [document.body.querySelector("[data-desk-tab-panel='left']"), document.body.querySelector("[data-desk-dim]")];
 
-    // ① The project's tree, beside the desk's empty place.
-    await act(async () => actions.deskToggleProjectFiles("w-repo"));
+    // ① 파일's explorer, its project unfolded on its tree, beside the desk's empty place.
+    await pressTab("files");
+    await act(async () => actions.deskFilesProject("w-repo", null));
     expect([room().tab, room().left?.tree]).toEqual(["files", { project: "w-repo" }]);
-    expect(right()?.querySelector("[data-desk-tool-column='explorer']")).not.toBeNull();
+    expect(right()?.querySelector("[data-desk-tool-column='explorer'] [data-desk-files-project='w-repo'][data-desk-files-open='true']")).not.toBeNull();
+    expect(right()?.querySelector("[data-explorer-inline]")).not.toBeNull();
     expect(covered()).toEqual([null, null]);
-    expect(document.body.querySelector("[data-desk-glance-back]")).toBeNull();
     // 개요's tab puts it away; 파일 brings it back as it was.
     await pressTab("overview");
     expect([room().left, right()]).toEqual([null, null]);
     expect(document.body.querySelector("[data-desk-glance]")).not.toBeNull();
 
-    // ② A session, on its terminal, beside the tree, its strip with no `⤢` of its own, the panel's head widening it.
+    // ② A session opened from 개요, on its terminal, in 파일 beside the explorer, its strip with no `⤢` of its own.
     await act(async () => actions.openDeskSession("w1:p2"));
+    expect(room()).toMatchObject({ tab: "files", back: "overview" });
     expect(right()?.querySelector("[data-desk-left-session='w1:p2'] [data-desk-session-terminal-panel='w1:p2']")).not.toBeNull();
     expect(right()?.querySelector("[data-desk-tool-column='explorer']")).not.toBeNull();
     expect(covered()).toEqual([null, null]);
     expect(right()?.querySelector("[data-desk-left-strip] [data-desk-expand]")).toBeNull();
-    // `✕` closes it all, and 파일 stands with nothing open.
+    // Its `✕` takes the session away and gives the panel back to 개요, which it came over; 파일 keeps its explorer.
     await press("[data-desk-left-strip] [data-desk-panel-close]");
-    expect([room().tab, room().left, room().kept]).toEqual(["files", null, []]);
-    expect(document.body.querySelector("aside [data-desk-files-empty]")).not.toBeNull();
+    expect(room().tab).toBe("overview");
+    await pressTab("files");
+    expect([room().left?.session, room().left?.tree]).toEqual([null, { project: "w-repo" }]);
   });
 
   // Operator, thread #94, 2026-12-11: closing a thread's last tab left its list and an empty desk standing. A left opened
