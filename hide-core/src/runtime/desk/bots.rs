@@ -1315,6 +1315,7 @@ impl Runtime {
             thread,
             session,
             from,
+            tab,
             ..
         } = room;
         let shown = thread.or(from);
@@ -1339,6 +1340,7 @@ impl Runtime {
             side.thread = thread;
             side.session = session;
             side.from = from;
+            side.tab = tab.unwrap_or_default();
         });
         if lane.bot_sides.get(&bot) == before.as_ref() {
             return false;
@@ -1506,6 +1508,8 @@ impl Runtime {
             by_bot.iter().map(|_| Default::default()).collect();
         let mut outside_by_bot: Vec<super::overview::Outside> =
             by_bot.iter().map(|_| Default::default()).collect();
+        // A place's newest talk is named by the title its thread's row shows.
+        let ai = self.agent_summary();
         // Each thread's bot, by its place in `by_bot`.
         let mut owners: HashMap<u64, usize> = HashMap::new();
         // What was written from outside stands in 외부 대화, and beside it
@@ -1536,7 +1540,7 @@ impl Runtime {
             // its project parts, whose rows a press filters the list to
             // (mission-156, E3; review S5). What was written from outside
             // is a row and counts in its place alone (bot contract B17).
-            outside_by_bot[index].add(line);
+            outside_by_bot[index].add(line, ai);
             if line.lasting() {
                 continue;
             }

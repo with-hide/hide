@@ -967,8 +967,8 @@ mod tests {
         assert_eq!(
             bot["outside"],
             json!([
-                {"place": "connection", "id": "id-Hermes", "name": "Hermes", "threads": 2, "last_at_unix_ms": 2000},
-                {"place": "program", "name": "Muse", "threads": 1, "last_at_unix_ms": 500},
+                {"place": "connection", "id": "id-Hermes", "name": "Hermes", "threads": 2, "last_at_unix_ms": 2000, "last_words": "공개일"},
+                {"place": "program", "name": "Muse", "threads": 1, "last_at_unix_ms": 500, "last_words": "메모"},
             ])
         );
         let counted: Vec<u64> = bot["parts"]

@@ -77,7 +77,7 @@ it("draws a card per automation: its switch, schedule and agent, last run with i
   expect(document.querySelector("[data-desk-automations-tab] h2 [data-desk-glance-count]")?.textContent).toBe("3");
   const card = (id: string) => document.querySelector<HTMLElement>(`[data-desk-glance-automation='${id}']`)!;
   expect(card("daily").textContent).toContain("Weekdays 09:00 · Bot's setting");
-  expect(card("daily").querySelector("[data-desk-glance-automation-last]")?.textContent).toContain("#129");
+  expect(card("daily").querySelector("[data-desk-glance-automation-thread]")?.getAttribute("data-desk-glance-automation-thread")).toBe("129");
   expect(card("paused").className, "a paused one is dimmed").toContain("opacity-(--opacity-dimmed)");
   expect(card("paused").querySelector("[data-desk-glance-automation-next]")?.textContent).toBe("Paused");
   expect(card("going").querySelector("[data-desk-glance-automation-running]")?.textContent).toBe("Running");

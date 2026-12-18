@@ -162,9 +162,11 @@ impl<'a> Parts<'a> {
 pub(super) struct Outside(Vec<DeskOutsidePlace>);
 
 impl Outside {
-    /// Counts line `line` in the place it came from; one started in Hide,
-    /// the bot's lasting conversation among them, has none.
-    pub(super) fn add(&mut self, line: &ThreadLine) {
+    /// Counts line `line` in the place it came from, naming the place's
+    /// newest talk by its title as the thread's row shows it (`ai`, Hide
+    /// AI's titles on); one started in Hide, the bot's lasting conversation
+    /// among them, has none.
+    pub(super) fn add(&mut self, line: &ThreadLine, ai: bool) {
         let Some(place) = line
             .source
             .filter(|place| *place != DeskThreadSource::Conversation)
@@ -193,6 +195,7 @@ impl Outside {
                 if line.last_at_ms >= held.last_at_unix_ms {
                     held.last_at_unix_ms = line.last_at_ms;
                     held.name = name.cloned();
+                    held.last_words = Some(super::threads::shown_title(line, ai));
                 }
             }
             None => self.0.push(DeskOutsidePlace {
@@ -201,6 +204,7 @@ impl Outside {
                 name: name.cloned(),
                 threads: 1,
                 last_at_unix_ms: line.last_at_ms,
+                last_words: Some(super::threads::shown_title(line, ai)),
             }),
         }
     }
