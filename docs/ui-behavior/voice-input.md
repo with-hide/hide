@@ -15,6 +15,7 @@ The sound goes to the Hide that serves the window, which turns it into text on t
 🎤 is a quiet icon button right after 📎 in the box's bar (in the small window after its `앱 붙이기` icon and 📎), and the bar's first control in a box with neither; in the one-line box it stands before send (`VoiceButton`).
 Hovering it says `말로 쓰기` with the chord the registry gives on this system: `⇧⌘S` on macOS, `Alt+Shift+S` on Windows and Linux by the rule, since `Ctrl+Shift+S` is Save file's there ([navigation.md](navigation.md#keyboard-shortcuts-per-system)).
 The chord is the registry's `voice_input`, listed in Settings › Shortcuts and rebound there, and answered only by the box that holds the keyboard (`passthrough: "message_box"`): the window never runs it and the app menu carries no accelerator for it, so in a terminal the keys reach the program as before.
+While an input method composes (a Hangul syllable not yet finished), the chord is the input method's and does nothing, as every chord of the registry does then (`composingKey`), so the syllable stays whole; the chord pressed after the composition listens.
 The small window reads the desktop app's stored chord, as the main window does.
 The approved mockup's second ⇧⌘Space press to start listening in the small window is superseded by ⇧⌘S in every box (operator, 2026-12-18), so it is not built.
 A page that cannot record (no secure page, no media or worklet interface) draws no 🎤.
