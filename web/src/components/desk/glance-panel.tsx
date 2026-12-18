@@ -51,17 +51,6 @@ export function GlanceMore({ label, onOpen, ...data }: { label: string; onOpen: 
   );
 }
 
-/** A line of 개요 that opens a page of it: its name, how many it holds (none said for none), and the way on. */
-export function GlanceLine({ label, count, note = null, onOpen, ...data }: { label: string; count: number | null; /** What it has to say besides (`새 답`). */ note?: string | null; onOpen: () => void } & Record<`data-${string}`, string | number | undefined>) {
-  return (
-    <RowButton className={cn(GLANCE_ROW, "h-(--size-control) gap-sm py-none text-caption")} onClick={onOpen} {...data}>
-      <span className="truncate text-subtle-foreground">{label}</span>
-      <span className="min-w-0 flex-1 tabular-nums text-muted-foreground" data-desk-glance-line-count={count ?? undefined}>{count}{note ? <span className="text-subtle-foreground" data-desk-glance-line-note="true">{count === null ? null : " · "}{note}</span> : null}</span>
-      <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
-    </RowButton>
-  );
-}
-
 /** A group of threads under its name, quiet over its rows, with how many it holds or what stands in that place (`end`). */
 export function GlanceGroup({ name, count = null, end = null, label, children, ...data }: { name: ReactNode; count?: number | string | null; end?: ReactNode; label: string; children?: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
   return (

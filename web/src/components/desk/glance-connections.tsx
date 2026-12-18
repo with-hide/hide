@@ -73,11 +73,6 @@ export function outsideRows(section: DeskThreadsSection | null, bot: string): De
   return [...(section?.sources ?? []), ...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => fromOutside(row) && rowBot(row) === bot);
 }
 
-/** How many places the bot's talk from outside comes from, its line's number: a live connection that has not talked is one. A core before `outside` names none, so what the window holds (`rows`) does. */
-export function outsideCount(own: Pick<DeskBotThreads, "outside" | "outside_more"> | null, rows: readonly DeskThreadRow[], connections: readonly AccessConnection[]): number {
-  return places(own?.outside ?? [], own?.outside ? [] : rows, connections, true).length + (own?.outside_more ?? 0);
-}
-
 /** Whether `place` is the one `listing` picks; `all` picks every place. */
 function picked(listing: OutsideListing, place: Pick<DeskOutsidePlace, "place" | "id" | "name">): boolean {
   return listing === "all" || (listing.place === place.place && listing.id === place.id && (listing.id !== undefined || listing.name === place.name));

@@ -11,7 +11,7 @@ import { DEFAULT_BOT, DESK_ROOM_CLOSED, keptRoom, openBot, openThread, type Desk
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
-/** What the window names to the core of its room: the bot, the thread at the room's right and the panel's tab, absent for 개요. */
+/** What the window names to the core of its room: the bot, the thread at the room's right and the panel's tab, absent where the thread says it. */
 export type DeskRoomSide = Pick<DeskRoomWindow, "bot" | "thread"> & { desk?: number; tab?: Exclude<DeskRoomWindow["tab"], "overview"> };
 
 /** The thread each bot's room was last named with by this window (`installDeskRoom`), so a side the core moved since reads as moved. */
@@ -61,13 +61,15 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
       return;
     }
     const desk = row?.desk === undefined ? undefined : thread ?? row.desk;
-    // Older cores reject unknown fields and need another report when the conversation first gets a row; 개요, a room's
-    // first tab, is named by no tab at all, so an older core still takes it.
+    // Older cores reject unknown fields and need another report when the conversation first gets a row; the tab is
+    // named only where the side does not already say it (개요 with no thread, 스레드 with one), so an older core takes
+    // every side it kept before.
     const key = JSON.stringify([bot, thread, desk, tab, desk === undefined && thread === null ? row?.conversation?.number : null]);
     if (key === sent) return;
     sent = key;
     named.set(bot, thread);
-    send({ bot, thread, desk, ...(tab === "overview" ? {} : { tab }) });
+    const said = tab === (thread === null ? "overview" : "threads");
+    send({ bot, thread, desk, ...(said ? {} : { tab }) });
   };
   const unsubscribeShell = useShellStore.subscribe((state, previous) => {
     if (state.deskThreads && state.deskThreads !== previous.deskThreads && state.desk?.settings?.enabled !== false) {

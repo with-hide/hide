@@ -779,6 +779,7 @@ export function closeOutside(room: DeskRoomWindow): DeskRoomWindow {
  * `‹` goes back to its cards.
  */
 export function openAutomationSide(room: DeskRoomWindow, automation: string): DeskRoomWindow {
+  if (room.tab === tabFor("automation") && room.settings === null && room.automation === automation && room.shown) return room;
   return { ...toTab(room, tabFor("automation")), automation, shown: true };
 }
 
@@ -816,14 +817,14 @@ export function showPanel(room: DeskRoomWindow, shown: boolean): DeskRoomWindow 
 }
 
 /**
- * The room left for another screen (operator decision 2026-11-27): the panel stays on its tab for the operator's return,
+ * The room left for another screen (operator decision 2026-11-27): the panel stays on its tab, shown or folded, for the operator's return,
  * and every left, which floats over the room, is folded, a session there with it; a `답하기` press its box has not taken
  * yet is let go with the room, and a session's terminal goes back to its tab. The bot settings, an automation's detail
  * and a page of 개요 close (B13). The box the cursor was in takes it again when the room stands again (contract B21).
  */
 export function leaveRoom(was: DeskRoomWindow): DeskRoomWindow {
   const room = closeSettings(was);
-  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], page: null, top: 0, shown: false, outside: null, automation: null, editing: null };
+  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], page: null, top: 0, outside: null, automation: null, editing: null };
 }
 
 /**

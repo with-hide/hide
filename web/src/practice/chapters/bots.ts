@@ -2,7 +2,7 @@
 import { chapter } from "../chapter";
 import { BOTS_WORLD, CONNECTION, copied, joined, made, SENT, type BotsModel } from "../worlds/bots";
 
-const OUTSIDE = '[data-desk-glance-line="outside"]';
+const OUTSIDE = '[data-desk-glance-part="outside"]';
 const CREATE = "[data-desk-outside-connect]";
 const NAME = "[data-access-create-name]";
 
@@ -11,7 +11,8 @@ export default chapter<BotsModel>({
   number: 8,
   version: 4,
   // In v2, steps 2 through 9 ran from opening the dialog through joining, which were v3's whole chapter; the Settings
-  // steps and the tour after joining have no counterpart. v4 opens 외부 대화 before all of them.
+  // steps and the tour after joining have no counterpart. v4 opens 외부 대화 before all of them; since mission-168 that
+  // talk stands in 개요 itself (`바깥에서 온 대화`), so its first step only shows where.
   resumeStep: (version, step) => {
     const before = version === 2 ? step - 2 : version === 3 ? step : 0;
     return before >= 1 && before <= 7 ? before + 1 : 0;
@@ -21,7 +22,7 @@ export default chapter<BotsModel>({
   quest: true,
   preview: "rows",
   steps: [
-    { id: "open", quest: true, target: OUTSIDE, scene: 1500, side: "left", gesture: { click: true }, shown: "[data-desk-outside]" },
+    { id: "open", target: OUTSIDE, scene: 1500, side: "left" },
     { id: "create", quest: true, target: CREATE, side: "left", gesture: { click: true }, shown: "[data-access-create-dialog]" },
     { id: "name", quest: true, target: NAME, side: "bottom", gesture: { type: { input: NAME, text: "nightly", open: CREATE } }, shown: "[data-access-create-submit]:not(:disabled)" },
     { id: "make", quest: true, target: "[data-access-create-submit]", side: "left", gesture: { click: true }, done: made },

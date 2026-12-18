@@ -6,7 +6,7 @@ import type { Actions } from "../../actions";
 import type { AccessConnection, AccessInvite, DeskOutsidePlace, DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
-import { OutsideTalks, outsideCount, outsideRows } from "./glance-connections";
+import { OutsideSources, OutsideTalks } from "./glance-connections";
 
 // Contract B17, drawing 18 and inventory Q-16: the bot's talk from outside grouped by where it came from, the hotkey's
 // first; a live connection's `⋯` and right-click hold 끊기, a cut one stays while it has a thread; a code stands over
@@ -47,7 +47,7 @@ afterEach(async () => {
 
 async function render({ outside = [], rows = [], sources = [], connections = [], invites = [], own = true, connectable = true, actions = {} }: { /** Null as a core that names no place sends none. */ outside?: DeskOutsidePlace[] | null; rows?: DeskThreadRow[]; sources?: DeskThreadRow[]; connections?: AccessConnection[]; invites?: AccessInvite[]; own?: boolean; connectable?: boolean; actions?: Partial<Actions> }) {
   useShellStore.setState({ deskThreads: { rows, live_rows: [], sources, asks: [], resting: [], sweep_rev: 0, bots: [{ bot: "b1", more: false, ...(outside ? { listed: 0, outside } : {}) }] } as never });
-  await act(async () => root.render(<TooltipProvider><OutsideTalks bot={BOT} sources={sources} connections={connections} invites={invites} own={own} connectable={connectable} jobs={{}} presses={{ onOpen: opened, onMenu: menu }} actions={actions as Actions} onBack={() => undefined} onFold={() => undefined} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><OutsideTalks bot={BOT} sources={sources} connections={connections} invites={invites} own={own} connectable={connectable} jobs={{}} listing="all" presses={{ onOpen: opened, onMenu: menu }} actions={actions as Actions} onBack={() => undefined} /></TooltipProvider>));
 }
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const groups = () => all("[data-desk-outside-place]").map((group) => [group.querySelector("h3")!.textContent, all(`[data-desk-outside-place][aria-label="${group.getAttribute("aria-label")}"] [data-desk-thread-row]`).map((line) => Number(line.dataset.deskThreadRow))]);
@@ -81,7 +81,6 @@ it("groups a thread whose place the core did not list by where it says it came f
   const rows = [hermes(12, "이번 주 조회수 보내 줘", 60), muse, shell];
   await render({ outside: null, rows, sources: [hotkey], connections: [connection("c1", "Hermes")] });
   expect(groups()).toEqual([["Hide & Peek", [9]], ["Hermes1", [12]], ["Muse1", [30]], ["Terminal1", [31]]]);
-  expect(outsideCount(null, outsideRows(useShellStore.getState().deskThreads, "b1"), [connection("c1", "Hermes")])).toBe(4);
 });
 
 it("cuts a connection at once from its group's right-click", async () => {
@@ -97,7 +96,7 @@ it("cuts a connection at once from its group's right-click", async () => {
 
 it("says what it is for with no talk yet, and offers 연결하기", async () => {
   await render({});
-  expect(document.body.querySelector("[data-desk-outside]")?.textContent).toBe("OverviewOutside talksAn outside AI talks to this botConnect");
+  expect(document.body.querySelector("[data-desk-outside]")?.textContent).toBe("ThreadsOutside talksAn outside AI talks to this botConnect");
 });
 
 it("stands a code that waits, and one that ran out, over 연결하기", async () => {
@@ -115,9 +114,28 @@ it("shows the talk without controls in another computer's window, and no way to 
   expect(document.body.querySelector("[data-desk-outside-connect]")).toBeNull();
 });
 
-it("counts the places, one that has not talked yet and those past the core's cap among them", () => {
-  expect(outsideCount({ outside: [place("hotkey"), place("connection", { id: "c1" })], outside_more: 2 }, [hotkey], [connection("c1", "Hermes"), connection("c2", "nightly")])).toBe(5);
-  // A core before it names the places sends the hotkey's talk and the connections.
-  expect(outsideCount(null, [hotkey], [connection("c1", "Hermes")])).toBe(2);
-  expect(outsideCount(null, [], [])).toBe(0);
+// mission-168 (frame 17, design.md settled 4): 개요's `바깥에서 온 대화` is one row per place with its count, its newest
+// talk and when; a row's press lists that place's talk in the 스레드 tab, `모두 n ›` all of it, and the 스레드 tab's list
+// then holds that place's threads alone.
+it("stands one row per place in 개요 with its count, newest talk and time, and a press lists that place's talk", async () => {
+  const onOpen = vi.fn();
+  useShellStore.setState({ deskThreads: { rows: [], live_rows: [], sources: [hotkey], asks: [], resting: [], sweep_rev: 0, bots: [{ bot: "b1", more: false, listed: 0, outside: [place("hotkey", { last_at_unix_ms: NOW - 12 * 60_000 }), place("connection", { id: "c1", name: "Hermes", threads: 4, last_at_unix_ms: NOW - 60 * 60_000, last_words: "이번 주 조회수 보내 줘" })] }] } } as never);
+  await act(async () => root.render(<TooltipProvider><OutsideSources bot={BOT} rows={[hotkey]} connections={[connection("c1", "Hermes")]} invites={[]} own connectable actions={{} as Actions} onOpen={onOpen} /></TooltipProvider>));
+  const rows = all("[data-desk-glance-part='outside'] [data-desk-outside-place]");
+  expect(rows.map((one) => [one.dataset.deskOutsidePlace, one.querySelector("[data-desk-outside-words]")?.textContent ?? null])).toEqual([["hotkey", "댓글에 뭐라고 답할지"], ["connection", "이번 주 조회수 보내 줘"]]);
+  expect(rows[1]!.textContent).toContain("connected · 4");
+  expect(rows[1]!.textContent).toContain("1h");
+  await act(async () => rows[1]!.querySelector<HTMLElement>("[data-desk-outside-open]")!.click());
+  expect(onOpen).toHaveBeenLastCalledWith({ place: "connection", id: "c1", name: "Hermes" });
+  await act(async () => all("[data-desk-outside-all]")[0]!.click());
+  expect(onOpen).toHaveBeenLastCalledWith("all");
+  expect(all("[data-desk-outside-all]")[0]!.textContent).toBe("All 5");
+  expect(all("[data-desk-outside-connect]")).toHaveLength(1);
+});
+
+it("lists one place's talk alone in the 스레드 tab once 개요 picked it", async () => {
+  useShellStore.setState({ deskThreads: { rows: [hermes(12, "이번 주 조회수 보내 줘", 60)], live_rows: [], sources: [hotkey], asks: [], resting: [], sweep_rev: 0, bots: [{ bot: "b1", more: false, listed: 0, outside: [place("hotkey"), place("connection", { id: "c1", name: "Hermes", threads: 1 })] }] } } as never);
+  await act(async () => root.render(<TooltipProvider><OutsideTalks bot={BOT} listing={{ place: "connection", id: "c1", name: "Hermes" }} sources={[hotkey]} connections={[connection("c1", "Hermes")]} invites={[]} own connectable jobs={{}} presses={{ onOpen: opened, onMenu: menu }} actions={{} as Actions} onBack={() => undefined} /></TooltipProvider>));
+  expect(groups()).toEqual([["Hermes1", [12]]]);
+  expect(document.body.querySelector("[data-desk-glance-crumb]")?.textContent).toBe("ThreadsHermes");
 });

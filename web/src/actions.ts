@@ -3339,10 +3339,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskPanelFold(folded: boolean) {
       ui().setDeskRoom((room) => showPanel(room, !folded));
-      if (ui().deskNarrow) return;
-      const { bot } = ui().deskRoom;
-      const kept = useShellStore.getState().desk?.lane.bot_sides?.[bot]?.glance_folded ?? false;
-      if (kept !== folded) dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_fold: { bot, folded } } });
+      if (!ui().deskNarrow) dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_fold: { bot: ui().deskRoom.bot, folded } } });
     },
 
     /** The panel's `⤢` (frame 1; B11): it widens over the conversation, or goes back to its width. */
