@@ -111,7 +111,7 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
         </span>
       </div>
       {found ? <span className={cn("truncate text-muted-foreground", look.small, under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
-        : says?.turn ? <span className={cn("flex min-w-0", under)} {...part("words", "turn")}><WorkingLine dense owl={false} className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
+        : says?.turn ? <span className={cn("flex min-w-0", under)} {...part("words", "turn")}><WorkingLine dense className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
           : says?.text ? <span className={cn("min-w-0 truncate", look.small, under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
     </>
   );

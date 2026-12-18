@@ -196,8 +196,10 @@ impl Call {
         self
     }
 
+    /// The call's input as its record states it, a shell command kept under
+    /// `command` whichever word its agent used (`crate::calls::with_command`).
     pub fn input(mut self, input: &Value) -> Self {
-        self.input = Some(input.clone());
+        self.input = Some(crate::calls::with_command(input));
         self
     }
 
