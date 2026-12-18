@@ -11053,7 +11053,12 @@
                         "--bot"
                     ],
                     "value": {
-                        "type": "text"
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "collect",
+                            "call"
+                        ]
                     }
                 },
                 {
@@ -11263,7 +11268,12 @@
                     "required": false,
                     "requires": [],
                     "value": {
-                        "type": "text"
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "collect",
+                            "call"
+                        ]
                     }
                 },
                 {
@@ -11616,7 +11626,12 @@
                     "required": false,
                     "requires": [],
                     "value": {
-                        "type": "text"
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "collect",
+                            "call"
+                        ]
                     }
                 },
                 {
@@ -11790,7 +11805,13 @@
                 {
                     "name": "outcome",
                     "value": {
-                        "type": "key"
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "nothing",
+                            "unchecked",
+                            "done"
+                        ]
                     }
                 }
             ],
@@ -14748,7 +14769,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:b0d9b7acc1725e6f5f2696b699810cc9bb190739945e0ca0a0f984f21c3b4558",
+    "digest": "sha256:bd49c061ada53bca7e06d0942d7f465a4fe816982740180f37c878fe7da9e141",
     "envelopes": {
         "access": {
             "answer": "value",
