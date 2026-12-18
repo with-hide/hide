@@ -102,9 +102,12 @@ test("a web address in the operator's words is an answer's link in the room, a t
     const display = page.locator("[data-browser-address]");
     await post.getByText(SHORT).click();
     await expect(display).toHaveText(bare(SHORT));
-    // The desk floats over the room; Escape puts it away, as it does after an answer's link.
+    // Pressed in the conversation it stands in the panel's 파일 tab, never over the conversation (design.md, Where a press
+    // opens, rule 2); another tab puts it away, as Escape never steps back from a tab.
     const desk = page.locator("[data-desk-tab-panel]");
-    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-room-panel]")).toHaveAttribute("data-room-panel", "files");
+    await expect(desk).toHaveAttribute("data-desk-tab-panel", "right");
+    await page.locator('[data-room-panel-tab="overview"]').click();
     await expect(desk).toBeHidden();
 
     // The thread: the addresses of the message it started from are links that open a page of Hide Bot's desk, as the reply's link does.
