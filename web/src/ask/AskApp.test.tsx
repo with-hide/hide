@@ -807,15 +807,17 @@ it("is the bot room's box with 앱 붙이기 and its agent bar over the default 
   await act(async () => useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "codex", model: null, effort: null } }] } as never }));
   expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Claude Code");
   expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
-  // Picking is on: 앱 붙이기 says so and turns it off; no keys stand under the box (operator, 2026-12-18).
-  const attach = document.querySelector<HTMLButtonElement>("[data-ask-attach]")!;
-  expect(attach.getAttribute("data-ask-attach")).toBe("picking");
+  // 앱 붙이기 is an icon in the paperclip's place, named by its label (operator option A, 2026-12-18); picking is on, so it
+  // stands pressed, named for picking, and turns it off; no keys stand under the box (operator, 2026-12-18).
+  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.getAttribute("aria-label") === name) ?? null;
+  const attach = button("Picking")!;
+  expect([attach.getAttribute("aria-pressed"), attach.textContent]).toEqual(["true", ""]);
   expect(document.querySelector("[data-window-card] > div")!.className).toContain("border-primary");
   await act(async () => attach.click());
   expect(bridge.pick).toHaveBeenCalledOnce();
   expect(document.querySelector("[data-ask-keys]")).toBeNull();
   await act(async () => push({ ...ready("p1"), picking: false }));
-  expect(document.querySelector("[data-ask-attach]")!.getAttribute("data-ask-attach")).toBe("true");
+  expect([button("Attach app")?.getAttribute("aria-pressed"), button("Picking")]).toEqual(["false", null]);
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 
