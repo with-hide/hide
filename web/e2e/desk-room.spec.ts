@@ -100,15 +100,16 @@ async function openDeskFile(page: Page, desk: Desk, name: string) {
   return page.locator("[data-desk-tab-panel] [data-editor-body] .cm-content");
 }
 
-test("a session opened in Hide Bot's room stands in 개요's place, is marked on its sidebar row, Escape leaves it open, and the row's press goes to its own tab (PRD desk-2-ui B4, B6, B21; Hide Bot 2 B22; operator decisions 2026-12-09, 2026-12-18) @platform", async ({ page }) => {
+test("a session opened in Hide Bot's room stands in its panel's 파일 tab, is marked on its sidebar row, Escape leaves it open, and the row's press goes to its own tab (PRD desk-2-ui B4, B6, B21; Hide Bot 2 B22; operator decisions 2026-12-09, 2026-12-18) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-beside");
   try {
-    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    await expect(page.locator("[data-room-panel]")).toHaveAttribute("data-room-panel", "overview");
     await openBesideHideBot(page, desk.pane);
     await expect(room(page)).toHaveAttribute("data-desk-room", "side");
+    await expect(page.locator("[data-room-panel]")).toHaveAttribute("data-room-panel", "files");
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
-    // It takes 개요's place at the right, the conversation and the sidebar left uncovered (operator decision 2026-12-18).
+    // It stands in the panel's 파일 tab, the conversation and the sidebar left uncovered (operator decision 2026-12-18; mission-168).
     await expect(page.locator(`[data-desk-session-panel] [data-desk-tab-panel="right"] [data-desk-left-session="${desk.pane}"] [data-desk-thread-panel="${desk.pane}"]`)).toBeVisible();
     await expect(page.locator("[data-desk-session-panel] [data-desk-glance]")).toHaveCount(0);
     await expect(page.locator("[data-desk-dim]")).toHaveCount(0);
@@ -119,9 +120,9 @@ test("a session opened in Hide Bot's room stands in 개요's place, is marked on
     await expect(room(page)).toHaveAttribute("data-desk-room", "side");
     await expect(row(page, desk.pane)).toHaveAttribute("data-desk-beside", "true");
 
-    // Its ✕ folds it and 개요 stands again.
+    // Its ✕ closes it and 파일 stands with nothing open.
     await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
-    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    await expect(page.locator("[data-desk-files-empty]")).toBeVisible();
     await expect(row(page, desk.pane)).not.toHaveAttribute("data-desk-beside", "true");
 
     await row(page, desk.pane).click();
@@ -560,9 +561,9 @@ test("a child session beside Desk names its ancestors before its name, as its pa
     const head = page.locator("[data-desk-session-head]");
     const ancestor = head.locator(`[data-pane-return="${parent}"]`);
     await expect(head.locator("[data-desk-session-title]")).toHaveText("Agent two");
-    // It stands in 개요's place at 개요's width, where the head keeps only the ancestor's mark; `⤢` gives it the room
-    // (operator decision 2026-12-18, mockup views-unify).
-    await page.locator("[data-desk-left-strip] [data-desk-expand]").click();
+    // It stands in 파일 at the panel's width, where the head keeps only the ancestor's mark; the panel's `⤢` gives it the
+    // room (operator decision 2026-12-18, mockup views-unify; mission-168).
+    await page.locator("[data-room-panel-wide]").click();
     await screenshot(page, "desk-room-ancestors");
     await expect(ancestor.getByText("Agent one", { exact: true })).toBeVisible();
     // The parent opens on its terminal, as every way in opens a session (operator, thread #94, 2026-12-11).

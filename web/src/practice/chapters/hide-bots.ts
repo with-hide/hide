@@ -29,7 +29,7 @@ export default chapter<HideBotsModel>({
     // Its agent thinks about it and answers a few seconds later, opening a thread for the work.
     { id: "reply", target: "[data-desk-line]", side: "bottom", wait: true, done: replied },
     { id: "open", quest: true, target: "[data-desk-line-open]", side: "bottom", gesture: { click: true }, shown: "[data-hide-bot-thread]" },
-    // Closing the thread shows 개요, the session and the report it opened gathered there; a window too narrow for both folds it to its button.
-    { id: "glance", quest: true, target: "[data-desk-thread-close]", side: "left", gesture: { click: true }, shown: "[data-desk-glance-file], [data-desk-glance-unfold]" },
+    // 개요, the panel's first tab, holds what the bot works on now, the thread among it (mission-168, frame 17).
+    { id: "glance", quest: true, target: '[data-room-panel-tab="overview"]', side: "left", gesture: { click: true }, shown: "[data-desk-glance]" },
   ],
 });

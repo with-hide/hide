@@ -977,6 +977,7 @@ mod tests {
                     name: Some("Hermes".into()),
                     threads: 3,
                     last_at_unix_ms: 8,
+                    last_words: None,
                 }],
                 ..DeskBotThreads::default()
             }],

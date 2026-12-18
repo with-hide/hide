@@ -9,7 +9,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { botBox, startBox, threadBox, type DeskBox, EMPTY_BOX } from "../deskBoxes";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openBot, openPage, openStart, openThread, enterBox, DESK_ROOM_CLOSED, type DeskRoomWindow } from "../deskRoom";
+import { DESK_ROOM_CLOSED, type DeskRoomWindow, enterBox, openBot, openOutside, openStart, openThread, selectTab } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { NOTHING_UNDER_WAY } from "../pairing";
@@ -117,7 +117,7 @@ const ROOM = openBot(DESK_ROOM_CLOSED, BOT);
 
 function drawn(state: SceneState, now: number): Drawn {
   const at = clockOf(state, now);
-  if (state === "first" || state === "outside-codes") return { talk: [], rows: [], asks: [], live: {}, missions: [], sides: {}, room: state === "first" ? ROOM : openPage(ROOM, "outside"), boxes: {} };
+  if (state === "first" || state === "outside-codes") return { talk: [], rows: [], asks: [], live: {}, missions: [], sides: {}, room: state === "first" ? ROOM : openOutside(ROOM, "all"), boxes: {} };
   if (state === "blocked") return blockedMorning(at, now);
   if (state === "lines" || state === "many") return everyLine(state, at, now);
   const yesterday: DeskItem[] = [
@@ -215,11 +215,11 @@ function drawn(state: SceneState, now: number): Drawn {
       return {
         talk: [...told, me(16, at("10:09"), "그리고 영상 길이는 8분 안쪽으로 하자"), bot(17, at("10:09"), "네, 8분 안쪽으로 잡을게요. 구성안 쓸 때 반영할게요.")],
         rows: [{ ...thumbnails, unread: false, mark: "quiet", summary: "두 번째 문구로 정함" }, rest(130, "첫 장면 정하기", "10:09", "실제 사례로 시작, 알림 온 폰 화면이 먼저"), rest(129, "지난 영상 댓글 분석", "10:38", "처음 쓰는 사람 질문 21개까지 표로 정리"), trailerRow],
-        asks: [], live: {}, missions: [trailer(now, 4, "화질 확인하는 중")], sides: {}, room: state === "outside" ? openPage(ROOM, "outside") : ROOM, boxes: {},
+        asks: [], live: {}, missions: [trailer(now, 4, "화질 확인하는 중")], sides: {}, room: state === "outside" ? openOutside(ROOM, "all") : ROOM, boxes: {},
       };
     }
     case "all-threads":
-      return { talk: told, rows: everyThread(at), asks: [{ ...askOf(at("14:02")), id: "desk:131:4", thread: 131, title: "예고편 만들기", ask: { kind: "bot", line: "배경 음악을 A와 B 중에 골라 주세요" } }], live: {}, missions: [], sides: {}, room: openPage(ROOM, "threads"), boxes: {} };
+      return { talk: told, rows: everyThread(at), asks: [{ ...askOf(at("14:02")), id: "desk:131:4", thread: 131, title: "예고편 만들기", ask: { kind: "bot", line: "배경 음악을 A와 B 중에 골라 주세요" } }], live: {}, missions: [], sides: {}, room: selectTab(ROOM, "threads"), boxes: {} };
   }
 }
 

@@ -44,7 +44,7 @@ const section = (rows: DeskThreadRow[], { more = false, rev = 1, sweep = 0, filt
     bots: [{ bot: "b1", rows_rev: rev, more, ...(listed === null ? {} : { listed }), parts: [{ project: START, start: true, threads: 40, recent: [] }, { project: null, start: false, threads: 4, recent: [] }] }],
   } as never,
 }));
-const render = () => act(async () => root.render(<TooltipProvider><AllThreads bot="b1" jobs={{}} presses={presses} actions={actions} onBack={() => undefined} onFold={() => undefined} /></TooltipProvider>));
+const render = () => act(async () => root.render(<TooltipProvider><AllThreads bot="b1" jobs={{}} presses={presses} actions={actions} /></TooltipProvider>));
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const listed = () => all("[data-desk-thread-row]").map((one) => Number(one.dataset.deskThreadRow));

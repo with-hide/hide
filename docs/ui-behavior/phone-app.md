@@ -318,7 +318,7 @@ The list reads on near its end through `threads` (`listed` on the bot's frame).
 Its field finds a thread by its title, the words exchanged in it or `#n`, and a thread whose words were found opens at that message; the search and the place in the list stand when a thread opened from it is left.
 As on the [desktop](hide-bot/room.md#every-thread), a thread with a match can also count once in the warning about gaps.
 A computer that sends no `listed` is asked for older threads by number instead, with `이전 스레드 더 보기`, and there the field finds a thread by its title, its first words, its last reply's line or `#n`, reading back through the older threads while a search stands.
-개요's automations, projects, files and usage stay on the computer.
+개요's next automation, talk from outside and usage, and the panel's 파일 and 자동화 tabs, stay on the computer.
 With nothing said yet the room is the desktop's empty one (`DeskEmpty`), its examples one to a row.
 A computer whose bots keep a list of posts sends no `conversation`, and its room shows that list in the same parts, each post a message with its thread's line under it and `이전 스레드 더 보기` past the newest; its box starts a thread with each message, as that computer takes it, its words say so (`<bot>에게 부탁하기`), and a post there opens no tools.
 That computer is told by the bot alone, so `PHONE_PROTOCOL` stays 6: a phone before this is sent every field it read, posts from outside keep their place on its list (`outside` beside `source`), and what it posts still starts a thread.

@@ -107,7 +107,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, enterBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, putConversationAway, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, closeOutside, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type OutsideListing, type PanelTab, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -1823,12 +1823,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "window_focus", payload: screen ? { focused: true, screen } : { focused: false } });
     },
     /**
-     * The room this window shows (`deskSides.ts`): the core keeps its right side for its bot and brings the desk of its
-     * thread in front (`desk_front`).
+     * The room this window shows (`deskSides.ts`): the core keeps its right side for its bot, the panel's tab with it,
+     * and brings the desk of its thread in front (`desk_front`).
      */
-    noteDeskFront({ bot, thread, desk }: DeskRoomSide) {
+    noteDeskFront({ bot, thread, desk, tab }: DeskRoomSide) {
       // A session no longer stands at the right (operator decision 2026-12-09, thread #66), so the side names none.
-      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session: null, from: null, ...(desk === undefined ? {} : { desk }) } });
+      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session: null, from: null, ...(desk === undefined ? {} : { desk }), ...(tab === undefined ? {} : { tab }) } });
     },
     /** The bot's conversation and the thread this window draws (`windowThread.ts`): the core reads both while they show. */
     noteShownTalk({ thread, conversation }: ShownTalk) {
@@ -3105,7 +3105,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       ui().setDeskRoom((room) => {
         const there = comeToBot(room, bot);
-        return there.thread === null ? there : closeDeskSession(there, true);
+        return there.thread === null ? there : closeThread(there, true);
       });
       if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
     },
@@ -3174,7 +3174,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * read again at once, so it closes there first.
      */
     deskThreadUnread(thread: number) {
-      if (ui().deskRoom.thread === thread) ui().setDeskRoom((room) => closeDeskSession(room));
+      if (ui().deskRoom.thread === thread) ui().setDeskRoom((room) => closeThread(room, false, thread));
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, unread: true } });
     },
 
@@ -3269,7 +3269,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openBotSettings(open: BotSettingsOpen) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      ui().setDeskRoom((room) => openDeskSettings(room, open));
+      ui().setDeskRoom((room) => openDeskSettings(room, open, useShellStore.getState().desk?.lane.bot_sides?.[open.id]));
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
     },
 
@@ -3283,71 +3283,90 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * The bot settings' `‹ 개요`, Escape in them, or a save the core took (drawing ⑪; review round 1, S2): only while
-     * `open` still stands at the room's right, they go and 개요 stands there again, unfolded, as `‹ 개요` above a
-     * session brings it; settings the operator already left move nothing.
+     * The bot settings' `‹`, Escape in them, or a save the core took (drawing ⑪; review round 1, S2): only while `open`
+     * still stands over the room's panel, they go and the tab under them stands again; settings the operator already left
+     * move nothing.
      */
     closeBotSettings(open: BotSettingsOpen) {
       if (ui().deskRoom.settings !== open) return;
-      this.deskGlanceBack();
+      ui().setDeskRoom(closeSettings);
     },
 
-    /** A line of 개요 pressed: `최근 7일`, `모든 스레드` or `외부 대화` stands in its place until `‹ 개요`. */
+    /** `최근 7일` at 개요's foot pressed: its page stands in the 개요 tab until its `‹`. */
     deskOpenPage(page: GlancePage) {
       ui().setDeskRoom((room) => openPage(room, page));
     },
 
-    /** The room head's counts (contract B19): 개요 at the right, unfolded and at its top, in place of whatever stood there. */
+    /** The `‹` of 개요's page: 개요 itself stands in its tab again. */
+    deskPageBack() {
+      ui().setDeskRoom(closePage);
+    },
+
+    /** The room head's counts (contract B19, B23): the 개요 tab in front, at its top, the panel showing. */
     deskGlanceTop() {
-      this.deskGlanceBack();
-      // What the right side gave back is put away too, so 개요 itself stands.
-      ui().setDeskRoom((room) => toTop(putConversationAway(room)));
+      ui().setDeskRoom(toTop);
     },
 
-    /** A thread's `✕`: 개요 stands there again, Desk's desk stays (B13), and the cursor goes to the conversation's box (contract B21). */
+    /** A tab pressed in the panel's head (mission-168): it comes in front, the 스레드 tab's thread kept while another is. */
+    deskSelectTab(tab: PanelTab) {
+      ui().setDeskRoom((room) => selectTab(room, tab));
+    },
+
+    /** 개요's `바깥에서 온 대화`: a place's row or `모두 n` lists that talk in the 스레드 tab (design.md settled 4). */
+    deskOpenOutside(listing: OutsideListing) {
+      ui().setDeskRoom((room) => openOutside(room, listing));
+    },
+
+    /** The `‹` over the talk from outside in the 스레드 tab: its list holds the room's threads again. */
+    deskOutsideBack() {
+      ui().setDeskRoom(closeOutside);
+    },
+
+    /** The automation's detail `‹` in the 자동화 tab, or its automation gone: its cards stand again. */
+    deskAutomationBack() {
+      ui().setDeskRoom(closeAutomation);
+    },
+
+    /** A thread's `✕` (B44): the 스레드 tab's list stands again, its desk's left kept, and the cursor goes to the conversation's box (contract B21). */
     deskCloseSession() {
-      ui().setDeskRoom((room) => closeDeskSession(room, true));
+      ui().setDeskRoom((room) => closeThread(room, true));
     },
 
-    /** The thread at the right is no longer kept, or was set aside: its side closes and the cursor goes nowhere. */
-    deskDropSide() {
-      ui().setDeskRoom((room) => closeDeskSession(room));
+    /** Thread `thread` is no longer kept, or was set aside: it goes from the 스레드 tab, or its shelf, and the cursor goes nowhere. */
+    deskDropSide(thread: number | null = null) {
+      ui().setDeskRoom((room) => closeThread(room, false, thread));
     },
 
     /**
-     * `▯|` on 개요, or the same icon in the room's head: this bot room's 개요 folds or unfolds, which the core keeps; in a
-     * narrow room it stands over the conversation and folds again, this window's own (drawing 13).
+     * A press in the bot's conversation that opens something (design.md, Where a press opens, rule 2): 파일 comes in front
+     * to take it, the 스레드 tab keeping its thread.
      */
-    deskGlanceFold(folded: boolean) {
-      if (ui().deskNarrow) return ui().setDeskRoom((room) => showGlance(room, !folded));
-      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_fold: { bot: ui().deskRoom.bot, folded } } });
-    },
-
-    /** `‹ 개요` above the session beside Desk: the session closes, kept for ⌘E, and 개요 stands there again, unfolded. */
-    deskGlanceBack() {
-      ui().setDeskRoom((room) => closeDeskSession(room));
-      if (ui().deskNarrow) return ui().setDeskRoom((room) => showGlance(room, true));
-      const { bot } = ui().deskRoom;
-      if (useShellStore.getState().desk?.lane.bot_sides?.[bot]?.glance_folded) this.deskGlanceFold(false);
+    deskToFiles() {
+      ui().setDeskRoom((room) => selectTab(room, tabFor("desk")));
     },
 
     /**
-     * `‹ 개요` at the start of the conversation's left standing in 개요's place (operator decisions 2026-12-17 and
-     * 2026-12-18): the left is put away, its tabs, tree and session kept, and 개요 stands there again, unfolded, as
-     * `‹ 개요` over the bot settings brings it.
+     * The panel's `▯`, or the same icon in the room's head (mission-168, frames 1, 20): this bot room's panel folds or
+     * unfolds, which the core keeps (`glance_fold`), on the tab and thread it was left on; in a narrow room it stands over
+     * the conversation and its `✕` puts it away, this window's own (drawing 13).
      */
-    deskDeskBack() {
-      ui().setDeskRoom(putConversationAway);
-      this.deskGlanceBack();
+    deskPanelFold(folded: boolean) {
+      ui().setDeskRoom((room) => showPanel(room, !folded));
+      if (!ui().deskNarrow) dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_fold: { bot: ui().deskRoom.bot, folded } } });
+    },
+
+    /** The panel's `⤢` (frame 1; B11): it widens over the conversation, or goes back to its width. */
+    deskToggleWide() {
+      ui().setDeskRoom(toggleWide);
     },
 
     /**
-     * A file chip in the bot's conversation pressed (operator decision 2026-12-17): it opens on the conversation's desk,
-     * which stands at the right in 개요's place, a thread standing there giving way since the operator asked; a press on
-     * the modifier goes where `openFileLink` sends it, moving nothing in the room.
+     * A file chip in the bot's conversation pressed (operator decision 2026-12-17; design.md rule 2): it opens on the
+     * conversation's desk in 파일, the 스레드 tab keeping its thread; a press on the modifier goes where `openFileLink`
+     * sends it, moving nothing in the room.
      */
     deskConversationFile(file: import("./answerPaths").FoundAnswerPath, external: boolean) {
-      if (!external) ui().setDeskRoom((room) => closeDeskSession(room));
+      if (!external) this.deskToFiles();
       this.openFileLink(file, external);
     },
 

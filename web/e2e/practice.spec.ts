@@ -206,8 +206,8 @@ for (const id of CHAPTER_IDS) {
       await expect(row).toHaveAttribute("data-status", "new");
       await playFromList(practice, id);
       if (id === "bots") {
-        await expect(practice.locator('[data-desk-glance-line="outside"]')).toBeVisible();
-        const outside = practice.locator("[data-desk-outside]");
+        const outside = practice.locator('[data-desk-glance-part="outside"]');
+        await expect(outside).toBeVisible();
         const steps = await practice.locator("[data-practice-layer]").getAttribute("data-practice-steps");
         await pressTo(practice, id, Number(steps) - 1, hurry);
         await expect(outside.locator("[data-desk-outside-connection]")).toContainText("nightly");

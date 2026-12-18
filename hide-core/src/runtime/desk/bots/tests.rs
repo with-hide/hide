@@ -2114,6 +2114,74 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
     assert!(sides(&runtime).is_null());
 }
 
+/// mission-168 (frame 20; inventory B12, B13): the panel's tab is kept with
+/// the room's side, written only where the thread does not say it, so a
+/// room comes back on it after a restart and an older Hide reads the side as
+/// before; a tab this Hide does not know, written by a newer one, reads as
+/// 개요, and a window naming one is refused.
+#[test]
+fn each_bot_room_s_panel_tab_is_kept_with_its_side_and_written_only_when_it_is_not_overview() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    post(&mut runtime, Some("b1"), "first").unwrap();
+    let front = |runtime: &mut Runtime, room: Value| event(runtime, "desk_front", room);
+    let sides = |runtime: &Runtime| {
+        serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()["bot_sides"]
+            .clone()
+    };
+    let room = |bot: &str, thread: Value, tab: Option<&str>| {
+        let mut room = json!({"bot": bot, "thread": thread, "session": null, "from": null});
+        if let Some(tab) = tab {
+            room["tab"] = json!(tab);
+        }
+        room
+    };
+
+    assert!(front(
+        &mut runtime,
+        room("hide", Value::Null, Some("files"))
+    ));
+    assert!(front(&mut runtime, room("b1", json!(1), None)));
+    assert_eq!(
+        sides(&runtime),
+        json!({"hide": {"tab": "files"}, "b1": {"thread": 1}})
+    );
+    assert!(front(
+        &mut runtime,
+        room("b1", Value::Null, Some("automations"))
+    ));
+    assert!(front(&mut runtime, room("hide", Value::Null, None)));
+    assert_eq!(
+        sides(&runtime),
+        json!({"b1": {"tab": "automations"}}),
+        "개요 is written as no side at all"
+    );
+    assert!(
+        super::super::DeskEvent::decode("desk_front", room("hide", Value::Null, Some("views")))
+            .is_none(),
+        "a tab this Hide does not know is refused"
+    );
+
+    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    let restored = crate::desk::decode_for_test(&saved).unwrap();
+    assert_eq!(
+        restored.lane, runtime.desk.stored.lane,
+        "a restart keeps it"
+    );
+    let mut file: Value = serde_json::from_slice(&saved).unwrap();
+    file["panel_widths"]["bot_sides"]["b1"] = json!({"thread": 1, "tab": "views"});
+    let newer = crate::desk::decode_for_test(&serde_json::to_vec(&file).unwrap()).unwrap();
+    assert_eq!(
+        newer.lane.bot_sides["b1"],
+        crate::model::DeskBotSide {
+            thread: Some(1),
+            ..Default::default()
+        },
+        "a newer Hide's tab reads as 개요, its thread kept"
+    );
+}
+
 /// A thread at a room's right is a place of the recent order of its own,
 /// beside its bot's room (operator 2026-12-18): only a thread of that bot
 /// that is still there is recorded, a room left for one of its threads gives

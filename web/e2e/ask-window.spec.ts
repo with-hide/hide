@@ -124,10 +124,11 @@ test("a question from the small window joins the hotkey conversation, answers th
     expect(prompt).toContain("<asked-over>");
     expect(prompt).toContain('"Ship 1.4.4 at seven?"');
 
-    // Hide's window: no line in the bot's conversation, its hotkey talk in 개요's 외부 대화, which opens it with its picture.
+    // Hide's window: no line in the bot's conversation, its hotkey talk a row of 개요's 바깥에서 온 대화, whose press lists
+    // it in the 스레드 tab, which opens it with its picture (mission-168, frame 17).
     await expect(page.locator("[data-desk-line]")).toHaveCount(0);
-    await page.locator('[data-desk-glance-line="outside"]').click();
-    const source = page.locator('[data-desk-outside-place="hotkey"]');
+    await page.locator('[data-desk-glance-part="outside"] [data-desk-outside-place="hotkey"] [data-desk-outside-open]').click();
+    const source = page.locator('[data-room-panel="threads"] [data-desk-outside-place="hotkey"]');
     await expect(source).toContainText("Hide & Peek");
     await source.locator("[data-desk-thread-row]").click();
     const thread = page.locator("[data-hide-bot-thread]");

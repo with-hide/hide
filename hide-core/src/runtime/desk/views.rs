@@ -85,6 +85,9 @@ pub(in crate::runtime) struct FrontPayload {
     pub(in crate::runtime) thread: Option<u64>,
     pub(in crate::runtime) session: Option<String>,
     pub(in crate::runtime) from: Option<u64>,
+    /// The panel's tab, absent where the side says it: 개요, or 스레드 with
+    /// its thread (mission-168).
+    pub(in crate::runtime) tab: Option<crate::model::PanelTab>,
 }
 
 /// `desk_view_open`: what a press in Desk's room opens on Desk's desk, in

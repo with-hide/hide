@@ -62,7 +62,8 @@ async function held(page: Page, box: Locator, scroll: Locator) {
       const shown = [...element.querySelectorAll<HTMLElement>("[data-scroll-anchor]")].find((one) => one.getBoundingClientRect().bottom > top);
       return shown ? `${shown.dataset.scrollAnchor}@${Math.round(shown.getBoundingClientRect().top - top)}` : null;
     }),
-    right: await page.locator("[data-desk-room]").getAttribute("data-desk-room"),
+    // The panel's tab in front at the room's right (mission-168), or none while it is folded.
+    right: await page.evaluate(() => document.querySelector("[data-room-panel]")?.getAttribute("data-room-panel") ?? null),
   };
 }
 
@@ -88,7 +89,7 @@ test("typing in the conversation keeps the keyboard, a syllable being composed, 
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.imeSetComposition", { text: "궁", selectionStart: 1, selectionEnd: 1 });
     const before = await held(page, box, scroll);
-    expect(before).toMatchObject({ words: "사람들이 제일 궁", focused: true, right: "glance" });
+    expect(before).toMatchObject({ words: "사람들이 제일 궁", focused: true, right: "overview" });
 
     // A thread opens under the message of post 3, its line coming in there.
     const message = room.locator("[data-scroll-anchor]").filter({ has: page.locator("[data-desk-line='3']") });
@@ -170,13 +171,14 @@ test("a thread pressed on its line opens at the right with the conversation's bo
     await expect(start).toHaveCount(0);
     await expect(message.locator("[data-desk-line-draft]")).toBeVisible();
 
-    // A narrow window: the thread stands over the conversation alone, and closing it brings the conversation back as it was.
+    // A narrow window: the panel stands over the conversation alone, and its ✕ brings the conversation back as it was.
     await line.locator("[data-desk-line-open]").click();
     await page.setViewportSize({ width: 900, height: 900 });
     await expect(side.locator("[data-desk-composer-input]")).toBeVisible();
     await expect(room.locator("[data-desk-composer-frame]")).toHaveCount(0);
     await screenshot(page, "bot-talk-13");
-    await side.locator("[data-desk-thread-close]").click();
+    await expect(page.locator("[data-room-panel-fold]")).toHaveAttribute("data-room-panel-fold", "close");
+    await page.locator("[data-room-panel-fold]").click();
     await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로!");
   } finally {
     daemon.stop();

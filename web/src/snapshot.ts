@@ -3771,7 +3771,8 @@ export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thum
  * A thread, or 개요, folded (`▯|`) or not. `session` and `from` are an older window's session beside the room, which this
  * window reads past and sends as null since a session opens at the left (operator decision 2026-12-09, thread #66).
  */
-export type DeskBotSide = { thread?: number; session?: string; from?: number; glance_folded?: boolean };
+/** A bot room's right side as the core keeps it: the thread open in 스레드, the tab in front (absent for 개요) and the panel's fold. */
+export type DeskBotSide = { thread?: number; session?: string; from?: number; tab?: "overview" | "threads" | "files" | "automations"; glance_folded?: boolean };
 /** The widths of Desk's two panels and a thread's list column as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
 export type DeskLane = {
   view_width: number | null;

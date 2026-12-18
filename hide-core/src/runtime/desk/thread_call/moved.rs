@@ -967,8 +967,8 @@ mod tests {
         assert_eq!(
             bot["outside"],
             json!([
-                {"place": "connection", "id": "id-Hermes", "name": "Hermes", "threads": 2, "last_at_unix_ms": 2000},
-                {"place": "program", "name": "Muse", "threads": 1, "last_at_unix_ms": 500},
+                {"place": "connection", "id": "id-Hermes", "name": "Hermes", "threads": 2, "last_at_unix_ms": 2000, "last_words": "공개일"},
+                {"place": "program", "name": "Muse", "threads": 1, "last_at_unix_ms": 500, "last_words": "메모"},
             ])
         );
         let counted: Vec<u64> = bot["parts"]
@@ -1396,7 +1396,7 @@ mod tests {
         let compose = |stands: bool| {
             let mut outside = super::super::super::overview::Outside::default();
             for line in runtime.desk.threads.lines() {
-                outside.add(line);
+                outside.add(line, false);
             }
             let (places, more) = outside.compose(|id| stands && id == "id-Hermes");
             assert_eq!((places.len(), more), (crate::model::DESK_OUTSIDE_PLACES, 2));

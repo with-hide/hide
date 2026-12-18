@@ -275,7 +275,7 @@ pub struct DeskLane {
 /// One bot room's right side (`desk.lane.bot_sides`), as the window's room
 /// last showed it (`desk_front`): a thread (its replies tab, or the tab of
 /// `session`), a session beside the room (with `from`, a quick view out of
-/// that thread), or with neither, 개요.
+/// that thread), or with neither, 개요; and the tab its panel stood on.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeskBotSide {
@@ -289,10 +289,61 @@ pub struct DeskBotSide {
     pub session: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<u64>,
-    /// 개요 is folded (`▯|`), so the room's chat takes the room's width while
-    /// nothing is open beside it.
+    /// The panel's tab where `thread` alone does not say it (mission-168):
+    /// 파일, 자동화, or 스레드 on its list. Written only when it is not 개요,
+    /// so an older Hide reads the side as before, and read leniently, a tab
+    /// this Hide does not know coming back as 개요.
+    #[serde(
+        skip_serializing_if = "PanelTab::is_overview",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub tab: PanelTab,
+    /// The panel is folded (`▯`), so the room's chat takes the room's width
+    /// until something opens in the panel.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub glance_folded: bool,
+}
+
+/// The tab a bot room's right panel stands on (mission-168, Doop
+/// `RoomPanelTabs`): 개요, a room's first, then 스레드, 파일 and 자동화.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelTab {
+    #[default]
+    Overview,
+    Threads,
+    Files,
+    Automations,
+}
+
+impl PanelTab {
+    fn is_overview(&self) -> bool {
+        *self == Self::Overview
+    }
+}
+
+impl DeskBotSide {
+    /// The side left on `thread` (none: on `tab` alone), with `session` and
+    /// `from` beside it, the one way a side's thread is set (mission-168
+    /// review): a thread stands in the 스레드 tab, which it says itself, so
+    /// `tab` is kept only without one and a side never names a tab its
+    /// thread contradicts.
+    pub(crate) fn stand(
+        &mut self,
+        thread: Option<u64>,
+        session: Option<String>,
+        from: Option<u64>,
+        tab: PanelTab,
+    ) {
+        self.thread = thread;
+        self.session = session;
+        self.from = from;
+        self.tab = if thread.is_some() {
+            PanelTab::default()
+        } else {
+            tab
+        };
+    }
 }
 
 /// The longest pane id a [`DeskBotSide`] keeps.
@@ -2948,6 +2999,10 @@ pub struct DeskOutsidePlace {
     pub name: Option<String>,
     pub threads: u32,
     pub last_at_unix_ms: u64,
+    /// The title of the newest thread that came from there, which 개요's
+    /// row shows under its name (mission-168, frame 17).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_words: Option<String>,
 }
 
 /// The outside places one bot's `외부 대화` lists. A core holds 16 live

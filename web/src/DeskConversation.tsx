@@ -39,7 +39,7 @@ export type ConversationOpens = TalkOpens & {
   line: Pick<ThreadLineActions, "child" | "pulls">;
 };
 
-export function DeskConversation({ bot, botId, head, look, actions, room }: { bot: DeskBot | null; botId: string; head: ReactNode; look: BoxLook; actions: Actions; room: ConversationOpens }) {
+export function DeskConversation({ bot, botId, look, actions, room }: { bot: DeskBot | null; botId: string; look: BoxLook; actions: Actions; room: ConversationOpens }) {
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   const usage = useShellStore((s) => s.usage);
@@ -76,12 +76,7 @@ export function DeskConversation({ bot, botId, head, look, actions, room }: { bo
           look={look}
           words={{ label: t("desk.composer.labelOf", { name: face.name }), to }}
           sends={sends}
-          head={(
-            <>
-              <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md text-caption" data-desk-chat-head="true">{head}</div>
-              <DeskFindBar actions={actions} place={findPlace} />
-            </>
-          )}
+          head={<DeskFindBar actions={actions} place={findPlace} />}
           empty={(send) => <DeskEmpty bot={face} project={hasProject} onExample={(words) => send(examplePost(words, exampleProject(useShellStore.getState().rest, bot)))} />}
           lines={lines}
           posts={posts}
