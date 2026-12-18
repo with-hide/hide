@@ -255,7 +255,7 @@ export function HideBotsScene({ at }: SceneProps) {
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar">
         <GlancePanel
           week={<BotWeekLine read={{ state: "ready", week: WEEK, failed: false }} onOpen={noop} />}
-          automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} onNew={noop} />}
+          automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} newForm={null} />}
         />
       </div>
       {menuOpen ? <AgentMenu at={at} place={menu} /> : null}

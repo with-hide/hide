@@ -136,18 +136,22 @@ it("books a once automation not yet run and folds the ones already run behind `E
   expect(ended.querySelector("[data-desk-glance-automation-switch]"), "nothing is left to turn on").toBeNull();
 });
 
-it("names the soonest automation that runs on its own in 개요, else what automations do and `＋ 새 자동화` (frame 17)", async () => {
+it("names the soonest automation that runs on its own in 개요, else what automations do and `＋ 새 자동화`, whose form opens over the bot (frame 17)", async () => {
   const now = Date.now();
   const onAll = vi.fn();
-  const onNew = vi.fn();
-  await render(<NextAutomationPart automations={[automation({ id: "later", next_run_at_unix_ms: now + 5 * HOUR }), automation({ id: "paused", paused: { reason: "operator", at_unix_ms: 0 } }), automation({ id: "soon", next_run_at_unix_ms: now + HOUR })]} desk={null} presses={presses()} onAll={onAll} onNew={onNew} />);
+  const made = vi.fn((close: () => void) => <button type="button" onClick={close} data-test-form="true">form</button>);
+  await render(<NextAutomationPart automations={[automation({ id: "later", next_run_at_unix_ms: now + 5 * HOUR }), automation({ id: "paused", paused: { reason: "operator", at_unix_ms: 0 } }), automation({ id: "soon", next_run_at_unix_ms: now + HOUR })]} desk={null} presses={presses()} onAll={onAll} newForm={made} />);
   expect([...document.querySelectorAll<HTMLElement>("[data-desk-glance-automation]")].map((one) => one.dataset.deskGlanceAutomation)).toEqual(["soon"]);
   expect(document.querySelector("[data-desk-glance-automations-all]")?.textContent).toBe("Automations 3");
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-automations-all]")!.click());
   expect(onAll).toHaveBeenCalledTimes(1);
   document.body.innerHTML = "";
-  await render(<NextAutomationPart automations={[automation({ paused: { reason: "operator", at_unix_ms: 0 } })]} desk={null} presses={presses()} onAll={onAll} onNew={onNew} />);
+  await render(<NextAutomationPart automations={[automation({ paused: { reason: "operator", at_unix_ms: 0 } })]} desk={null} presses={presses()} onAll={onAll} newForm={made} />);
   expect(document.querySelector("[data-desk-glance-automations-empty]")?.textContent).toBe("Hand this bot work on a scheduleNew automation");
+  // The verify of mission-168: the press opens the new automation's form over the bot, as the 자동화 tab's does, not the tab.
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-automation-new]")!.click());
-  expect(onNew).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("[data-desk-glance-automation-dialog] [data-test-form]")).not.toBeNull();
+  await act(async () => document.querySelector<HTMLElement>("[data-test-form]")!.click());
+  expect(document.querySelector("[data-desk-glance-automation-dialog]")).toBeNull();
+  expect(onAll).toHaveBeenCalledTimes(1);
 });

@@ -77,7 +77,7 @@ export function BotAutomationScene({ at }: SceneProps) {
         </div>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance-automations={automations.length}>
-        <GlancePanel week={null} automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} onNew={noop} />} />
+        <GlancePanel week={null} automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} newForm={null} />} />
       </div>
     </div>
   );

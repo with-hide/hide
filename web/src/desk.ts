@@ -576,10 +576,15 @@ function emptyInput(raw: unknown): boolean {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.keys(raw).length === 0;
 }
 
+/**
+ * A shell call's command as its input keeps it under `command`, where every agent's reader and Desk's live calls put
+ * it whichever word the agent used (`with_command` in `hide-session/src/calls.rs`); null where the input keeps none.
+ */
 function commandOf(raw: unknown): string | null {
   if (typeof raw === "string") return raw;
-  if (typeof raw === "object" && raw !== null && "command" in raw && typeof (raw as { command: unknown }).command === "string") return (raw as { command: string }).command;
-  return null;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const command = (raw as Record<string, unknown>).command;
+  return typeof command === "string" ? command : null;
 }
 
 /** The input words that name what a call works on, in the order a reader trusts them: a term before a place. */
@@ -755,8 +760,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         }
         const part = parts[update.toolCallId];
         if (part) {
-          // Every reader titles a shell call by its command, whatever input it keeps (Codex's `cmd`, Antigravity's `CommandLine`, none at all).
-          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) ?? (update.title || null) });
+          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) });
           return;
         }
         const asked = update._meta?.hide?.question;

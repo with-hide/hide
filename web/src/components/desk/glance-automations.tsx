@@ -63,16 +63,28 @@ export type AutomationPresses = {
  * The 자동화 tab (frame 8): `자동화 N` over what automations are for, `＋ 새 자동화`, then one card each, the ended once
  * automations behind `› 끝남 n`; with none, the line that says what one does.
  */
+/** The new automation's form a `＋ 새 자동화` opens in a dialog over the bot, handed what closes it; null: a `+` with nothing behind it (a scene). */
+export type NewAutomationForm = ((close: () => void) => ReactNode) | null;
+
+/**
+ * `＋ 새 자동화`, in the 자동화 tab and under an empty 다음 자동화 alike (mission-132 three-asks 3, mission-168): the form in a
+ * dialog over the bot, its bot this one; the press that opens it, the button focus goes back to, and the dialog.
+ */
+function useNewAutomation(newForm: NewAutomationForm) {
+  const [creating, setCreating] = useState(false);
+  const add = useRef<HTMLButtonElement>(null);
+  const dialog = newForm ? <AutomationDialog open={creating} onClose={() => setCreating(false)} returnFocusTo={() => add.current}>{creating ? newForm(() => setCreating(false)) : null}</AutomationDialog> : null;
+  return { add, open: () => { if (newForm) setCreating(true); }, dialog };
+}
+
 export function AutomationsTab({ automations, desk, newForm, presses }: {
   automations: readonly Automation[];
   desk: DeskSection | null;
-  /** The new automation's form the `+` opens in a dialog, handed what closes it; null draws the `+` with nothing behind it (a scene). */
-  newForm: ((close: () => void) => ReactNode) | null;
+  newForm: NewAutomationForm;
   presses: AutomationPresses;
 }) {
   const { t } = useInterfaceTranslation();
-  const [creating, setCreating] = useState(false);
-  const add = useRef<HTMLButtonElement>(null);
+  const { add, open, dialog } = useNewAutomation(newForm);
   const label = automations.length > 0 ? t("desk.glance.automations", { count: automations.length }) : t("desk.glance.automationsNone");
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-lg" aria-label={label} data-desk-automations-tab={automations.length}>
@@ -81,7 +93,7 @@ export function AutomationsTab({ automations, desk, newForm, presses }: {
           <h2 className="truncate text-subhead font-semibold text-foreground">{automations.length > 0 ? <CountedName phrase={(options) => t("desk.glance.automations", options)} count={automations.length} /> : label}</h2>
           <p className="text-caption text-muted-foreground">{t("desk.glance.automationEmpty")}</p>
         </div>
-        <Button variant="secondary" size="sm" className="shrink-0" ref={add} onClick={() => newForm && setCreating(true)} data-desk-glance-automation-new="true">
+        <Button variant="secondary" size="sm" className="shrink-0" ref={add} onClick={open} data-desk-glance-automation-new="true">
           <PlusIcon aria-hidden="true" />
           {t("desk.glance.automationAdd")}
         </Button>
@@ -91,7 +103,7 @@ export function AutomationsTab({ automations, desk, newForm, presses }: {
           {(automation) => <AutomationCard key={automation.id} automation={automation} desk={desk} presses={presses} />}
         </Folded>
       </div>
-      {newForm ? <AutomationDialog open={creating} onClose={() => setCreating(false)} returnFocusTo={() => add.current}>{creating ? newForm(() => setCreating(false)) : null}</AutomationDialog> : null}
+      {dialog}
     </section>
   );
 }
@@ -100,8 +112,9 @@ export function AutomationsTab({ automations, desk, newForm, presses }: {
  * 개요's `다음 자동화` (frame 17): the next automation to run as its card, with `자동화 n ›` to the 자동화 tab (`onAll`);
  * with none that will run on its own, what automations do and `＋ 새 자동화` (`onNew`).
  */
-export function NextAutomationPart({ automations, desk, presses, onAll, onNew }: { automations: readonly Automation[]; desk: DeskSection | null; presses: AutomationPresses; onAll: () => void; onNew: () => void }) {
+export function NextAutomationPart({ automations, desk, presses, onAll, newForm }: { automations: readonly Automation[]; desk: DeskSection | null; presses: AutomationPresses; onAll: () => void; newForm: NewAutomationForm }) {
   const { t } = useInterfaceTranslation();
+  const { add, open, dialog } = useNewAutomation(newForm);
   const next = nextAutomation(automations);
   const title = t("desk.glance.nextAutomation");
   return (
@@ -109,12 +122,13 @@ export function NextAutomationPart({ automations, desk, presses, onAll, onNew }:
       {next ? <AutomationCard automation={next} desk={desk} presses={presses} /> : (
         <div className="flex min-w-0 flex-col gap-xs" data-desk-glance-automations-empty="true">
           <GlanceEmpty>{t("desk.glance.automationEmpty")}</GlanceEmpty>
-          <Button variant="text" size="inline" className="gap-sm self-start py-xs text-body font-normal text-subtle-foreground" onClick={onNew} data-desk-glance-automation-new="true">
+          <Button variant="text" size="inline" className="gap-sm self-start py-xs text-body font-normal text-subtle-foreground" ref={add} onClick={open} data-desk-glance-automation-new="true">
             <PlusIcon aria-hidden="true" className="size-(--size-icon)" />
             {t("desk.glance.automationAdd")}
           </Button>
         </div>
       )}
+      {dialog}
     </GlanceGroup>
   );
 }

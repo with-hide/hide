@@ -78,7 +78,7 @@ export function RoomMenu({ onTopic, size = "desktop" }: { onTopic: () => void; s
       items={items}
       onSelect={onTopic}
       data-desk-room-menu="true"
-      trigger={<Button variant="ghost" size={size === "phone" ? "icon" : "icon-sm"} className={cn("text-subtle-foreground", size === "phone" && "size-(--size-touch-target)")} aria-label={label} data-desk-room-more="true"><EllipsisIcon /></Button>}
+      trigger={<Button variant="ghost" size="icon" className={cn("text-subtle-foreground", size === "phone" && "size-(--size-touch-target)")} aria-label={label} data-desk-room-more="true"><EllipsisIcon /></Button>}
     />
   );
 }

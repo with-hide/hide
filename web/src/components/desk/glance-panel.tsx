@@ -78,35 +78,15 @@ export function GlancePageFrame({ title, onBack = null, back, head = null, scrol
   );
 }
 
-/**
- * A part's name (operator 2026-12-06, Doop `YGr_N3Z_iL` A): its kind's icon once, here and on none of its rows, then the
- * name in the body's ink; `end` stands at its right (`＋ 새 자동화`, `＋ 연결하기`).
- */
-export function PartHead({ icon, label, end = null }: { icon: ReactNode; label: ReactNode; end?: ReactNode }) {
-  return (
-    <h3 className="flex min-w-0 items-center gap-sm pb-xs text-subhead font-semibold text-foreground" data-desk-glance-head="true">
-      <GlanceSlot className="text-muted-foreground [&_svg]:size-(--size-icon)">{icon}</GlanceSlot>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {end}
-    </h3>
-  );
-}
-
-/**
- * The column a part's name holds its icon in: a row under it leaves it empty or puts its own state there (a mission's
- * dot, a file's kind), so the row's words stand on the name's.
- */
+/** The column a row's own state stands in at its start (a thread's dot, the way back's `‹`), so its words line up. */
 export function GlanceSlot({ className, children = null }: { className?: string; children?: ReactNode }) {
   return <span className={cn("flex w-(--size-icon) shrink-0 items-center justify-center", className)} data-desk-glance-slot={children ? "true" : undefined}>{children}</span>;
 }
 
-/** What a part says while it lists nothing (`정해진 시간마다 이 봇에게 일을 맡겨요`): one quiet line, its words on the name's. */
+/** What a part says while it lists nothing (`정해진 시간마다 이 봇에게 일을 맡겨요`): one quiet line on the part's name's edge. */
 export function GlanceEmpty({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string>) {
   return (
-    <p className="flex min-w-0 items-start gap-sm text-body text-muted-foreground" {...data}>
-      <GlanceSlot />
-      <span className="min-w-0">{children}</span>
-    </p>
+    <p className="min-w-0 text-body text-muted-foreground" {...data}>{children}</p>
   );
 }
 

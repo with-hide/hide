@@ -18,7 +18,7 @@ const edit = (id: string, place: string, lines: string[] | null) =>
 
 const conversation = (updates: PhoneThreadUpdate[], rest: Partial<Conversation> = {}): Conversation => ({ messages: [], updates, parts: {}, sessions: {}, before: null, ...rest });
 const rowsOf = (value: Conversation, agents: PhoneAgent[] = [], open: ReadonlySet<string> = new Set()) =>
-  conversationRows(conversationTurns(phoneLines(value, agents).lines), { working: false, open, handed: false, foot: false });
+  conversationRows(conversationTurns(phoneLines(value, agents).lines), { working: false, open, handed: false, foot: false, fold: false });
 
 function shape(rows: readonly ConversationRow[]): string[] {
   return rows.map((row) => {

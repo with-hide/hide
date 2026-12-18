@@ -661,6 +661,56 @@ fn every_command_call_names_the_folder_it_ran_in_where_its_record_says_it() {
     }
 }
 
+/// Every command call keeps the command line it ran in its input under
+/// `command`, whichever word its agent named it by (Codex's `cmd`,
+/// Antigravity's `CommandLine`; `hide_session::calls::with_command`), so a
+/// screen reads a command by one word for every agent and never guesses it
+/// from a title. A call's kind and input are read as
+/// its later updates refine them (Grok states both in its first update).
+#[test]
+fn every_command_call_keeps_its_command_line_in_its_input() {
+    for sample in SAMPLES {
+        let name = format!("{:?}", sample.format);
+        let mut calls: Vec<(String, Value, Value)> = Vec::new();
+        for update in Placed::new(sample).read_all() {
+            if !matches!(
+                update["sessionUpdate"].as_str(),
+                Some("tool_call" | "tool_call_update")
+            ) {
+                continue;
+            }
+            let id = update["toolCallId"].as_str().unwrap_or_default();
+            let at = match calls.iter().position(|(seen, ..)| seen == id) {
+                Some(at) => at,
+                None => {
+                    calls.push((id.to_owned(), Value::Null, Value::Null));
+                    calls.len() - 1
+                }
+            };
+            if !update["kind"].is_null() {
+                calls[at].1 = update["kind"].clone();
+            }
+            if !update["rawInput"].is_null() {
+                calls[at].2 = update["rawInput"].clone();
+            }
+        }
+        let commands = calls
+            .iter()
+            .filter(|(_, kind, _)| *kind == "execute")
+            .collect::<Vec<_>>();
+        for (id, _, input) in &commands {
+            let line = input["command"].as_str();
+            assert!(
+                line.is_some_and(|line| !line.trim().is_empty()),
+                "{name}: {id} keeps {input}"
+            );
+        }
+        if sample.format != SessionFormat::Cursor {
+            assert!(!commands.is_empty(), "{name}: the sample ran commands");
+        }
+    }
+}
+
 #[test]
 fn every_declaration_matches_its_converter_and_has_a_sample() {
     let sampled = SAMPLES

@@ -598,6 +598,8 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-chat-head] [data-desk-head-settings]");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, settings: { id: "hide" } });
     expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
+    // Their `‹` names the tab under them, 스레드 here (mission-168 review).
+    expect(document.body.querySelector("[data-bot-settings='edit'] [data-desk-glance-crumb]")?.textContent).toBe("ThreadsBot settings");
     expect(gear()?.getAttribute("aria-pressed")).toBe("true");
     await press("[data-desk-chat-head] [data-desk-head-settings]");
     expect(useUiStore.getState().deskRoom.settings).toBeNull();
@@ -2353,7 +2355,7 @@ describe("Hide Bot's room", () => {
     expect(foot()?.textContent).toContain("Running a command");
     await show(desk(), thread([answered], { state: "thinking", row: { mark: "going", working_line: "시안 두 개 만드는 중" } }));
     expect(foot()?.getAttribute("data-working-line-ai")).toBe("true");
-    expect(foot()?.textContent).toMatch(/^시안 두 개 만드는 중·\ds$/);
+    expect(foot()?.textContent).toMatch(/^시안 두 개 만드는 중\ds$/);
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
     const bar = () => document.body.querySelector("[data-desk-line='1']")!;
     expect(bar().querySelector("[data-working-line]")?.textContent).toBe("시안 두 개 만드는 중");
@@ -3554,6 +3556,9 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-tab-panel='left']")).toBeNull();
     expect(document.body.querySelector("[data-desk-dim]")).toBeNull();
     expect(right()!.querySelector("[data-desk-desk]")?.getAttribute("data-desk-desk")).toBe("1");
+    // The panel's head widens and folds it: its View strip draws no `⤢` and no `✕` of its own (mission-168 review).
+    expect(right()!.querySelectorAll("[data-desk-panel-close], [data-desk-expand]")).toHaveLength(0);
+    expect(document.body.querySelectorAll("aside [data-room-panel-wide], aside [data-room-panel-fold]")).toHaveLength(2);
 
     // A thread opened over it waits in 스레드, and 파일 stands again as it was.
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
