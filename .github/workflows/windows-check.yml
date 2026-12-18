@@ -88,7 +88,7 @@ jobs:
       TEST_TARGETS: >-
         -p hided -p hide-host -p hide-node -p hide-kit -p hide-agent-hooks -p hide-core -p hide-ai
         -p hide-agent-adapter -p hide-desk -p hide-shell -p hide-session
-        -p hide-peer -p hide-peer-protocol -p hide-peer-iroh
+        -p hide-peer -p hide-peer-protocol -p hide-peer-iroh -p hide-voice
         --lib --bin hide-agent-hooks --test it
     steps:
       - name: Keep line endings as committed
@@ -133,6 +133,16 @@ jobs:
           bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'binary_id(hided::it) & test(/^mobile_relay::/)'
           bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'binary_id(hided::it) & test(/^pairing::/)'
           bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'binary_id(hided::it) & test(/^agent_exec::/)'
+      - name: Dictation's sessions, its model download and the library path its C++ build adds
+        # hide-voice with a stand-in engine, under this run's nextest, which
+        # puts every build script's library folders on each test binary's
+        # PATH: whisper-rs-sys's whole CMake tree there once made PATH too
+        # long for cmd.exe to start powershell.exe in every other crate's
+        # tests (vendor/whisper-rs-sys/PATCHES.md). Real Whisper runs in the
+        # voice engine workflow.
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        timeout-minutes: 5
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-voice)'
       - name: A browser display's file page in the core
         # The core reads the `file:` address `hide browser open` sends, which
         # for a drive is `file:///C:/...`, against the calling checkout; the
