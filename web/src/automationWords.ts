@@ -3,6 +3,7 @@ import { agentProductName } from "./agentAdapters";
 import { formatElapsed } from "./components/elapsed";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationSchedule, AutomationSpend, AutomationWeekday } from "./snapshot";
+import { targetAim, waitConditionWords } from "./missionLine";
 import { compactTokens } from "./usageHistory";
 
 // The words of an automation (PRD automations B3, B6, B11, B16-B23, B34),
@@ -44,6 +45,11 @@ export function scheduleText(schedule: AutomationSchedule, language: InterfaceLa
       return t("automation.schedule.cron", { expr: schedule.expr });
     case "once":
       return t("automation.schedule.once");
+    case "wait": {
+      const aim = targetAim(schedule.target);
+      const when = aim ? waitConditionWords(aim, t) : "";
+      return t(schedule.repeat ? "automation.schedule.waitRepeat" : "automation.schedule.waitOnce", { when });
+    }
   }
 }
 

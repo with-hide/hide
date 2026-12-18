@@ -26,7 +26,7 @@ use super::Runtime;
 use super::mission_outside::{Found, Watch};
 use crate::delivery::Actor;
 use crate::waits::{
-    AGENT_WAIT_LIMIT, AgentWait, InputRefusal, MACHINE_WAIT_LIMIT, WaitInput, WaitOutcome,
+    AGENT_WAIT_LIMIT, InputRefusal, MACHINE_WAIT_LIMIT, OwnedWait, WaitInput, WaitOutcome, WaitOwner,
     WaitTarget,
 };
 
@@ -78,7 +78,7 @@ pub(super) fn settle_wait_deadlines(book: &mut crate::missions::MissionBook, now
 /// memory target whose machine cannot give a value it names says which
 /// (`unread`), and its words with it.
 fn wait_json(
-    wait: &AgentWait,
+    wait: &OwnedWait,
     unread: Option<crate::waits::MemoryValue>,
     last_run: Option<crate::waits::RunSeen>,
     now: u64,
@@ -317,7 +317,7 @@ impl Runtime {
         self.missions.outside.keep_deadline_reads(&due);
         let mut ended = false;
         for id in expired {
-            ended |= self.end_agent_wait(&id, WaitOutcome::Expired, now);
+            ended |= self.end_wait(&id, WaitOutcome::Expired, now);
         }
         for (device, project) in look {
             ended |= self.follow_outside_read(&device, &project);
@@ -405,7 +405,7 @@ impl Runtime {
             })
             .collect();
         for (id, outcome) in ends {
-            self.end_agent_wait(&id, outcome, now);
+            self.end_wait(&id, outcome, now);
         }
         book_moved
     }
@@ -428,7 +428,7 @@ impl Runtime {
             .waits
             .waits
             .iter()
-            .filter(|wait| !live(&wait.agent_id))
+            .filter(|wait| wait.agent().is_some_and(|agent| !live(agent)))
             .map(|wait| (wait.id.clone(), wait.open()))
             .collect();
         if gone.is_empty() {
@@ -452,19 +452,47 @@ impl Runtime {
         true
     }
 
-    /// Ends agent wait `id` with `outcome` at `now`: its notice stands for
-    /// its agent from now on and wakes it if it sleeps (B17). Whether it
-    /// ended.
-    pub(super) fn end_agent_wait(&mut self, id: &str, outcome: WaitOutcome, now: u64) -> bool {
+    /// Ends wait `id` with `outcome` at `now`. An agent's notice stands for
+    /// its agent from now on and wakes it if it sleeps (B17); an
+    /// automation's wait goes at once, telling no one, and wakes the
+    /// automation's thread (`automation_wait_ended`). Whether it ended.
+    pub(super) fn end_wait(&mut self, id: &str, outcome: WaitOutcome, now: u64) -> bool {
+        self.end_wait_on(id, outcome, None, now)
+    }
+
+    /// Ends wait `id` as [`Self::end_wait`] does, with the head a CI
+    /// target's end was read on, which an automation's repeating CI wait
+    /// passes over from then on.
+    fn end_wait_on(
+        &mut self,
+        id: &str,
+        outcome: WaitOutcome,
+        head: Option<String>,
+        now: u64,
+    ) -> bool {
         let key = outcome.key();
-        if !self.snapshot.ui_state.waits.end(id, outcome, now) {
+        if !self.snapshot.ui_state.waits.end(id, outcome.clone(), now) {
             return false;
         }
         crate::diagnostic!(json!({
             "component": "waits", "kind": "wait.ended", "wait": id, "outcome": key,
         }));
         self.missions.outside.forget_agent(id);
-        self.forget_wait_run(&super::wait_runs::RunOwner::Agent(id.to_owned()));
+        self.forget_wait_run(&super::wait_runs::RunOwner::Wait(id.to_owned()));
+        let automation = self
+            .snapshot
+            .ui_state
+            .waits
+            .waits
+            .iter()
+            .find(|wait| wait.id == id)
+            .and_then(|wait| wait.automation().map(str::to_owned));
+        if let Some(automation) = automation {
+            self.snapshot.ui_state.waits.waits.retain(|wait| wait.id != id);
+            self.persist_ui_state();
+            self.automation_wait_ended(&automation, outcome, head, now);
+            return true;
+        }
         for dropped in self.snapshot.ui_state.waits.bound_ended() {
             crate::diagnostic!(json!({
                 "component": "waits", "kind": "wait.notice_dropped_full",
@@ -480,7 +508,7 @@ impl Runtime {
             .waits
             .iter()
             .find(|wait| wait.id == id)
-            .map(|wait| wait.agent_id.clone());
+            .and_then(|wait| wait.agent().map(str::to_owned));
         if let Some(agent) = agent {
             self.unmark_wait_sleep(&agent, id);
         }
@@ -493,7 +521,7 @@ impl Runtime {
     /// The value an open wait on free memory names that its machine cannot
     /// give now (mission-151): it still waits, and where it is named it says
     /// which.
-    fn memory_unread(&self, wait: &AgentWait) -> Option<crate::waits::MemoryValue> {
+    fn memory_unread(&self, wait: &OwnedWait) -> Option<crate::waits::MemoryValue> {
         match &wait.target {
             WaitTarget::Memory(ask) if wait.open() => self.memory_unread_on(&wait.device, *ask),
             _ => None,
@@ -612,7 +640,7 @@ impl Runtime {
             self.missions.memory_released.insert(machine, now);
             match first {
                 MemoryWaiter::Agent(id) => {
-                    self.end_agent_wait(&id, WaitOutcome::MemoryFree, now);
+                    self.end_wait(&id, WaitOutcome::MemoryFree, now);
                 }
                 MemoryWaiter::Node { mission, at } => {
                     book_moved |=
@@ -742,12 +770,12 @@ impl Runtime {
             changed = true;
         }
         let outcome = match found {
-            Found::InMain(_) => Some(WaitOutcome::Merged),
-            Found::Ended(outcome) => Some(outcome.clone()),
+            Found::InMain(_) => Some((WaitOutcome::Merged, None)),
+            Found::Ended(outcome, head) => Some((outcome.clone(), head.clone())),
             _ => None,
         };
         match outcome {
-            Some(outcome) => self.end_agent_wait(id, outcome, now),
+            Some((outcome, head)) => self.end_wait_on(id, outcome, head, now),
             None if changed => {
                 self.persist_ui_state();
                 true
@@ -939,7 +967,7 @@ impl Runtime {
                     .ui_state
                     .waits
                     .open()
-                    .filter(|wait| wait.agent_id == agent)
+                    .filter(|wait| wait.agent() == Some(agent.as_str()))
                     .map(|wait| {
                         let mut listed = wait_json(
                             wait,
@@ -967,7 +995,7 @@ impl Runtime {
                     .open()
                     .find(|wait| wait.id == id)
                     .ok_or("wait_unknown")?;
-                if wait.agent_id != agent {
+                if wait.agent() != Some(agent.as_str()) {
                     return Err("wait_not_yours".into());
                 }
                 self.snapshot
@@ -977,7 +1005,7 @@ impl Runtime {
                     .retain(|wait| wait.id != id);
                 self.missions.outside.forget_agent(&id);
                 // No run of it starts again, and one going is stopped.
-                self.forget_wait_run(&super::wait_runs::RunOwner::Agent(id.clone()));
+                self.forget_wait_run(&super::wait_runs::RunOwner::Wait(id.clone()));
                 self.unmark_wait_sleep(&agent, &id);
                 crate::diagnostic!(json!({
                     "component": "waits", "kind": "wait.cancelled", "wait": id,
@@ -1057,7 +1085,7 @@ impl Runtime {
             .ui_state
             .waits
             .open()
-            .filter(|wait| wait.agent_id == agent)
+            .filter(|wait| wait.agent() == Some(agent))
             .count();
         if held >= AGENT_WAIT_LIMIT {
             crate::diagnostic!(json!({
@@ -1074,10 +1102,12 @@ impl Runtime {
         }
         let store = &mut self.snapshot.ui_state.waits;
         let id = store.allocate();
-        let wait = AgentWait {
+        let wait = OwnedWait {
             id: id.clone(),
-            agent_id: agent.to_owned(),
-            actor: actor.clone(),
+            owner: WaitOwner::Agent {
+                agent_id: agent.to_owned(),
+                actor: actor.clone(),
+            },
             device: device.to_owned(),
             project: target
                 .code_host()
@@ -1088,6 +1118,7 @@ impl Runtime {
             created_at_unix_ms: now,
             until_unix_ms: crate::waits::deadline(now, minutes),
             branch_ahead: None,
+            passed_head: None,
             ended: None,
         };
         let answer = wait_json(&wait, None, None, now);
@@ -1101,28 +1132,7 @@ impl Runtime {
         self.mark_wait_sleep(agent, &id);
         self.persist_ui_state();
         self.wait_rows_moved();
-        // Judged at once: a mission already closed ends it now, and a code
-        // host target is read without waiting for the next look.
-        if target.mission().is_some() {
-            if let Some(outcome) = crate::waits::judge_book(&self.missions.book, &target) {
-                self.end_agent_wait(&id, outcome, now);
-            }
-        } else if matches!(target, WaitTarget::Memory(_)) {
-            // Met at once when the memory is free and no waiter there was
-            // let go in the last minute; the pass may let go an older
-            // waiting node instead, which the book keeps.
-            if self.release_memory_waits(now) && self.missions.unreadable.is_none() {
-                self.save_missions();
-            }
-        } else if run {
-            // Its first run is due at once: the coordinator of its machine
-            // starts it on its next quarter second.
-            if self.sync_wait_runs(now) && self.missions.unreadable.is_none() {
-                self.save_missions();
-            }
-        } else if let Some(project) = project {
-            self.follow_outside_stored(device, project);
-        }
+        self.begin_wait(&id, now);
         // The answer says how the wait stands now, ended at once included.
         let answer = self
             .snapshot
@@ -1142,14 +1152,161 @@ impl Runtime {
         Ok((answer, true))
     }
 
+    /// Judges stored wait `id` at once, as it was just made: a mission
+    /// already closed ends it now, a free memory or a command line is looked
+    /// at on the next pass of its machine, and a code host target is read
+    /// without waiting for the next look.
+    fn begin_wait(&mut self, id: &str, now: u64) {
+        let Some((target, device, project)) = self
+            .snapshot
+            .ui_state
+            .waits
+            .open()
+            .find(|wait| wait.id == id)
+            .map(|wait| (wait.target.clone(), wait.device.clone(), wait.project.clone()))
+        else {
+            return;
+        };
+        if target.mission().is_some() {
+            if let Some(outcome) = crate::waits::judge_book(&self.missions.book, &target) {
+                self.end_wait(id, outcome, now);
+            }
+        } else if matches!(target, WaitTarget::Memory(_)) {
+            // Met at once when the memory is free and no waiter there was
+            // let go in the last minute; the pass may let go an older
+            // waiting node instead, which the book keeps.
+            if self.release_memory_waits(now) && self.missions.unreadable.is_none() {
+                self.save_missions();
+            }
+        } else if matches!(target, WaitTarget::Run(_)) {
+            // Its first run is due at once: the coordinator of its machine
+            // starts it on its next quarter second.
+            if self.sync_wait_runs(now) && self.missions.unreadable.is_none() {
+                self.save_missions();
+            }
+        } else if let Some(project) = project {
+            self.follow_outside_stored(&device, &project);
+        }
+    }
+
+    /// Where an automation's wait on `target` is held on this machine
+    /// (mission-169, round-3 decision 14): a code host target is read in
+    /// project `root`; a command line runs in it, or, with none, in
+    /// `thread_folder`, the folder the automation's thread works in; a
+    /// mission or a node is the book's. Refused, with why, as `hide wait`
+    /// refuses the same target: no project for a code host target
+    /// (`wait_project_unknown`), a project Hide does not read or no folder
+    /// at all for a command (`wait_run_folder_unknown`), a mission or node
+    /// this book does not hold, a host that reads no change request by
+    /// number. Returns its project and folder.
+    pub(super) fn automation_wait_place(
+        &self,
+        target: &WaitTarget,
+        root: Option<&str>,
+        thread_folder: Option<String>,
+    ) -> Result<(Option<String>, Option<String>), &'static str> {
+        let node = self.node.as_str();
+        if target.code_host() && root.is_none() {
+            return Err("wait_project_unknown");
+        }
+        if let Some(code) = self.wait_refusal(target, None, node, root, &[]) {
+            return Err(code);
+        }
+        if matches!(target, WaitTarget::Run(_)) {
+            let Some(root) = root else {
+                return thread_folder
+                    .map(|folder| (None, Some(folder)))
+                    .ok_or("wait_run_folder_unknown");
+            };
+            if let Some(code) = self.run_folder_refusal(node, Some(root)) {
+                return Err(code);
+            }
+            return Ok((None, Some(root.to_owned())));
+        }
+        Ok((
+            target.code_host().then(|| root.map(str::to_owned)).flatten(),
+            None,
+        ))
+    }
+
+    /// Holds a wait on `target` for automation `automation` on this
+    /// machine, in `place` (`automation_wait_place`): one per automation,
+    /// counted in the machine's limit (D-13), with no deadline of its own,
+    /// since it lasts as long as its automation holds it. Judged at once, so
+    /// a target already met wakes the automation's thread now. Its id, or
+    /// `wait_full`.
+    pub(super) fn hold_automation_wait(
+        &mut self,
+        automation: &str,
+        target: &WaitTarget,
+        (project, folder): (Option<String>, Option<String>),
+        passed_head: Option<String>,
+        now: u64,
+    ) -> Result<String, &'static str> {
+        if let Some(held) = self.snapshot.ui_state.waits.of_automation(automation) {
+            return Ok(held.id.clone());
+        }
+        if self.open_wait_count() >= MACHINE_WAIT_LIMIT {
+            return Err("wait_full");
+        }
+        let store = &mut self.snapshot.ui_state.waits;
+        let id = store.allocate();
+        store.waits.push(OwnedWait {
+            id: id.clone(),
+            owner: WaitOwner::Automation {
+                automation: automation.to_owned(),
+            },
+            device: self.node.as_str().to_owned(),
+            project,
+            folder,
+            target: target.clone(),
+            created_at_unix_ms: now,
+            until_unix_ms: crate::waits::NO_DEADLINE,
+            branch_ahead: None,
+            passed_head,
+            ended: None,
+        });
+        crate::diagnostic!(json!({
+            "component": "waits", "kind": "wait.started", "wait": id,
+            "automation": automation, "target": target.words(),
+        }));
+        self.persist_ui_state();
+        self.begin_wait(&id, now);
+        Ok(id)
+    }
+
+    /// Lets go of the open wait automation `automation` holds, with no one
+    /// told: it was turned off, removed, ended, its run goes, or its wait
+    /// changed (round-3 decision 24). Whether one went.
+    pub(super) fn let_go_automation_wait(&mut self, automation: &str) -> bool {
+        let Some(id) = self
+            .snapshot
+            .ui_state
+            .waits
+            .of_automation(automation)
+            .map(|wait| wait.id.clone())
+        else {
+            return false;
+        };
+        self.snapshot.ui_state.waits.waits.retain(|wait| wait.id != id);
+        self.missions.outside.forget_agent(&id);
+        self.forget_wait_run(&super::wait_runs::RunOwner::Wait(id.clone()));
+        crate::diagnostic!(json!({
+            "component": "waits", "kind": "wait.let_go", "wait": id,
+            "automation": automation,
+        }));
+        self.persist_ui_state();
+        true
+    }
+
     /// The open wait an asleep agent's row says it waits on (D-15, B18):
     /// its first open wait by id, and its deadline.
-    pub(crate) fn sleeping_wait_of(&self, agent_id: &str) -> Option<&AgentWait> {
+    pub(crate) fn sleeping_wait_of(&self, agent_id: &str) -> Option<&OwnedWait> {
         self.snapshot
             .ui_state
             .waits
             .open()
-            .find(|wait| wait.agent_id == agent_id)
+            .find(|wait| wait.agent() == Some(agent_id))
     }
 
     /// The line under the row of sleeping agent `agent_id` (D-15, B18): its
@@ -1176,7 +1333,7 @@ impl Runtime {
     /// Lays the wait line on each sleeping row: the open wait of the live
     /// registration in its pane.
     pub(super) fn lay_wait_lines(&self, agents: &mut [crate::model::SidebarAgentSnapshot]) {
-        if self.snapshot.ui_state.waits.open().next().is_none() {
+        if self.snapshot.ui_state.waits.agents_open().next().is_none() {
             return;
         }
         let Ok(ledger) = self.delivery_ledger.as_ref() else {
@@ -1235,8 +1392,8 @@ impl Runtime {
             .snapshot
             .ui_state
             .waits
-            .open()
-            .map(|wait| wait.agent_id.clone())
+            .agents_open()
+            .filter_map(|wait| wait.agent().map(str::to_owned))
             .collect();
         self.missions
             .wait_marks_refused
@@ -1254,16 +1411,16 @@ impl Runtime {
             .snapshot
             .ui_state
             .waits
-            .open()
-            .filter(|wait| {
-                !self.missions.wait_marks_refused.contains(&wait.agent_id)
+            .agents_open()
+            .filter_map(|wait| Some((wait.agent()?.to_owned(), wait.id.clone())))
+            .filter(|(agent, _)| {
+                !self.missions.wait_marks_refused.contains(agent)
                     && !self
                         .missions
                         .sleep_marks
                         .iter()
-                        .any(|mark| mark.agent_id == wait.agent_id)
+                        .any(|mark| mark.agent_id == *agent)
             })
-            .map(|wait| (wait.agent_id.clone(), wait.id.clone()))
             .collect();
         for (agent, id) in open {
             let asleep = ledger.as_ref().is_some_and(|ledger| {
@@ -1292,16 +1449,23 @@ impl Runtime {
             .iter()
             .filter_map(|wait| {
                 let ended = wait.ended.as_ref()?;
+                let WaitOwner::Agent {
+                    agent_id,
+                    actor: asked_from,
+                } = &wait.owner
+                else {
+                    return None;
+                };
                 let actor = ledger
                     .and_then(|ledger| {
                         ledger
                             .agents
                             .iter()
-                            .find(|record| record.id == wait.agent_id && !record.ended)
+                            .find(|record| record.id == *agent_id && !record.ended)
                     })
-                    .map_or_else(|| wait.actor.clone(), |record| record.actor.clone());
+                    .map_or_else(|| asked_from.clone(), |record| record.actor.clone());
                 Some(super::status_cells::Addressed {
-                    recipient: wait.agent_id.clone(),
+                    recipient: agent_id.clone(),
                     actor: Some(actor),
                     cell: super::status_cells::Cell {
                         subject: wait_subject(&wait.id),
@@ -1325,7 +1489,7 @@ impl Runtime {
         let before = self.snapshot.ui_state.waits.waits.len();
         self.snapshot.ui_state.waits.waits.retain(|wait| {
             wait.open()
-                || wait.agent_id != recipient
+                || wait.agent() != Some(recipient)
                 || !subjects.contains(&wait_subject(&wait.id).as_str())
         });
         if self.snapshot.ui_state.waits.waits.len() != before {
@@ -1344,11 +1508,11 @@ impl Runtime {
         let mut newest: std::collections::BTreeMap<String, (Actor, u64)> =
             std::collections::BTreeMap::new();
         for wait in &self.snapshot.ui_state.waits.waits {
-            let Some(ended) = wait.ended.as_ref() else {
+            let (Some(ended), Some(agent_id)) = (wait.ended.as_ref(), wait.agent()) else {
                 continue;
             };
             let looked = seen
-                .get(&wait.agent_id)
+                .get(agent_id)
                 .and_then(|seen| seen.get(&wait_subject(&wait.id)))
                 .copied()
                 .unwrap_or(0);
@@ -1359,12 +1523,12 @@ impl Runtime {
                 ledger
                     .agents
                     .iter()
-                    .find(|record| record.id == wait.agent_id && !record.ended)
+                    .find(|record| record.id == agent_id && !record.ended)
                     .map(|record| record.actor.clone())
             }) else {
                 continue;
             };
-            let entry = newest.entry(wait.agent_id.clone()).or_insert((actor, 0));
+            let entry = newest.entry(agent_id.to_owned()).or_insert((actor, 0));
             entry.1 = entry.1.max(ended.seq);
         }
         newest

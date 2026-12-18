@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -43,8 +43,15 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--until-done",
             "--method",
             "--method-step",
+            "--wait-pr",
+            "--wait-branch",
+            "--wait-mission",
+            "--node",
+            "--wait-run",
+            "--every",
+            "--timeout",
         ],
-        &["--worktree", "--run-now"],
+        &["--worktree", "--run-now", "--ci", "--repeat"],
     ),
     ("list", &[], &[]),
     ("show", &[], &[]),
@@ -68,6 +75,13 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--until-done",
             "--method",
             "--method-step",
+            "--wait-pr",
+            "--wait-branch",
+            "--wait-mission",
+            "--node",
+            "--wait-run",
+            "--every",
+            "--timeout",
         ],
         &[
             "--no-repo",
@@ -76,6 +90,8 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--no-bot",
             "--no-until",
             "--no-method",
+            "--ci",
+            "--repeat",
         ],
     ),
     ("remove", &[], &[]),
@@ -98,8 +114,15 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--until-done",
             "--method",
             "--method-step",
+            "--wait-pr",
+            "--wait-branch",
+            "--wait-mission",
+            "--node",
+            "--wait-run",
+            "--every",
+            "--timeout",
         ],
-        &[],
+        &["--ci", "--repeat"],
     ),
 ];
 
@@ -140,8 +163,10 @@ pub enum Request {
         name: String,
         task: String,
         /// None only for a draft (`hide automation draft`), whose 언제 the
-        /// operator fills.
+        /// operator fills, and beside a wait.
         schedule: Option<String>,
+        /// Its 언제 as a wait in place of a schedule (`--wait-…`).
+        wait: Option<Wait>,
         /// What it runs: an agent in a folder, or a post to a bot.
         runs: Runs,
         run_now: bool,
@@ -155,6 +180,7 @@ pub enum Request {
         name: Option<String>,
         task: Option<String>,
         schedule: Option<String>,
+        wait: Option<Wait>,
         agent: Option<Agent>,
         /// `Some(None)`: back to its own folder (`--no-repo`).
         folder: Option<Option<String>>,
@@ -206,6 +232,80 @@ impl Keeps {
     fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// A bot automation's 언제 as a wait (mission-169): the target as `hide
+/// wait` takes it (`--wait-pr <n> [--ci]`, `--wait-branch <name>`,
+/// `--wait-mission <id> [--node <key>]`, `--wait-run <command> [--every
+/// <span>] [--timeout <span>]`), and whether it waits again after each wake
+/// (`--repeat`, a pull request's CI or a command's).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Wait {
+    pub target: hide_core::waits::WaitInput,
+    pub repeat: bool,
+}
+
+/// The wait `--wait-…`, `--ci`, `--node`, `--every`, `--timeout` and
+/// `--repeat` name, none when they name none, or why they are not one.
+fn wait_of(
+    take: &mut impl FnMut(&str) -> Option<String>,
+    on: &std::collections::BTreeSet<&str>,
+) -> Result<Option<Wait>, String> {
+    let (pr, branch, mission, run) = (
+        take("--wait-pr"),
+        take("--wait-branch"),
+        take("--wait-mission"),
+        take("--wait-run"),
+    );
+    let (node, every, timeout) = (take("--node"), take("--every"), take("--timeout"));
+    let (ci, repeat) = (on.contains("--ci"), on.contains("--repeat"));
+    let named = [pr.is_some(), branch.is_some(), mission.is_some(), run.is_some()]
+        .into_iter()
+        .filter(|named| *named)
+        .count();
+    if named > 1 {
+        return Err("give one of --wait-pr, --wait-branch, --wait-mission and --wait-run".to_owned());
+    }
+    if ci && pr.is_none() {
+        return Err("--ci goes with --wait-pr".to_owned());
+    }
+    if node.is_some() && mission.is_none() {
+        return Err("--node goes with --wait-mission".to_owned());
+    }
+    if (every.is_some() || timeout.is_some()) && run.is_none() {
+        return Err("--every and --timeout go with --wait-run".to_owned());
+    }
+    if named == 0 {
+        return if repeat {
+            Err("--repeat goes with --wait-pr <n> --ci or --wait-run".to_owned())
+        } else {
+            Ok(None)
+        };
+    }
+    let pr = pr
+        .map(|number| {
+            number
+                .trim_start_matches(['#', '!'])
+                .parse::<u32>()
+                .ok()
+                .filter(|number| *number > 0)
+                .ok_or("--wait-pr is the pull request's number, such as 1232")
+        })
+        .transpose()?;
+    Ok(Some(Wait {
+        target: hide_core::waits::WaitInput {
+            pr,
+            ci,
+            branch,
+            mission,
+            node,
+            run,
+            every,
+            timeout,
+            ..hide_core::waits::WaitInput::default()
+        },
+        repeat,
+    }))
 }
 
 /// When a bot automation ends by itself: through a day, or once a run
@@ -370,8 +470,12 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             else {
                 return Err(format!("hide automation {verb} needs --name and --brief"));
             };
-            if schedule.is_none() && !draft {
-                return Err("hide automation add needs --name, --brief and --schedule".to_owned());
+            let wait = wait_of(&mut take, &on)?;
+            if schedule.is_some() && wait.is_some() {
+                return Err("give --schedule or a --wait-… option, not both".to_owned());
+            }
+            if schedule.is_none() && wait.is_none() && !draft {
+                return Err("hide automation add needs --name, --brief and --schedule, or a --wait-… option in place of --schedule".to_owned());
             }
             let agent = agent(
                 take("--kind"),
@@ -419,6 +523,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 name,
                 task,
                 schedule,
+                wait,
                 runs,
                 run_now: on.contains("--run-now"),
                 keeps,
@@ -473,9 +578,14 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 (false, false) => None,
             };
             let (name, task, schedule) = (take("--name"), take("--brief"), take("--schedule"));
+            let wait = wait_of(&mut take, &on)?;
+            if schedule.is_some() && wait.is_some() {
+                return Err("give --schedule or a --wait-… option, not both".to_owned());
+            }
             if name.is_none()
                 && task.is_none()
                 && schedule.is_none()
+                && wait.is_none()
                 && agent.is_none()
                 && folder.is_none()
                 && worktree.is_none()
@@ -489,6 +599,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 name,
                 task,
                 schedule,
+                wait,
                 agent,
                 folder,
                 worktree,
@@ -815,6 +926,36 @@ pub fn next_action(code: &str) -> &'static str {
         "automation_thread_deleted" => {
             "The operator deleted the thread it wakes, which stopped it: run hide automation resume <id>, and its next run makes a new thread"
         }
+        "automation_wait_bot_only" => {
+            "A wait wakes a bot automation's thread: give --bot <bot>, or a --schedule for an agent automation"
+        }
+        "automation_wait_once" => {
+            "Only --wait-pr <n> --ci and --wait-run wake again with --repeat: a merge, a branch reaching its default branch and a mission or node done happen once, so leave out --repeat"
+        }
+        "automation_wait_memory" => {
+            "An automation waits on a pull request, its CI, a branch, a mission or node, or a command; free memory is no moment to wake a thread"
+        }
+        "wait_target_invalid" => {
+            "Name one wait: --wait-pr <n> [--ci], --wait-branch <name>, --wait-mission <id> [--node <key>], or --wait-run <command> [--every <span>] [--timeout <span>]"
+        }
+        "wait_run_invalid" => {
+            "Give --wait-run one line of at most 4 KiB, not blank, with --every from 10s to 1h (default 1m) and --timeout from 1s to 1h (default 5m), such as --wait-run \"test -f done\" --every 30m"
+        }
+        "wait_project_unknown" => {
+            "A pull request, CI or branch is read in the bot automation's project: give --repo <path> with a project Hide has open on the machine that runs Hide, or set the bot's default project"
+        }
+        "wait_run_folder_unknown" => {
+            "The command runs in the automation's project, or with none in the folder the bot's thread works in, and Hide reads neither now: give --repo <path> with a project Hide has open on the machine that runs Hide"
+        }
+        "wait_mission_unknown" => {
+            "That mission or node is not on the machine that runs Hide, or the node's mission is already closed: run hide mission list, and wait on a closed mission itself"
+        }
+        "wait_unsupported" => {
+            "The project's code host reads no change request by its number, so Hide cannot follow it; wait on a branch or a command instead"
+        }
+        "wait_full" => {
+            "The machine that runs Hide holds 256 open waits; free some (hide wait list in each agent, or turn off an automation that waits) before adding this one"
+        }
         "automation_unchecked" => {
             "Three runs in a row could not check what they look at: tell the operator the last run's reason, and after it is fixed run hide automation resume <id>"
         }
@@ -893,6 +1034,21 @@ fn keeps_json(keeps: &Keeps, call: &mut Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A wait as the core's schedule (`Schedule::Wait`), or the reason its
+/// target is not one, as `hide wait` refuses it.
+fn wait_json(wait: &Wait) -> Result<Value, &'static str> {
+    let target = wait.target.target().map_err(|refusal| match refusal {
+        hide_core::waits::InputRefusal::Run => "wait_run_invalid",
+        hide_core::waits::InputRefusal::Target | hide_core::waits::InputRefusal::Deadline => {
+            "wait_target_invalid"
+        }
+    })?;
+    Ok(json!(Schedule::Wait {
+        target,
+        repeat: wait.repeat,
+    }))
+}
+
 /// The core's call for a parsed command, or the reason it is not one.
 fn call_json(request: &Request) -> Result<Value, &'static str> {
     let schedule = |text: &str| read_schedule(text).map(|schedule| json!(schedule));
@@ -902,6 +1058,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             name,
             task,
             schedule: when,
+            wait,
             runs,
             run_now,
             keeps,
@@ -915,6 +1072,9 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             });
             if let Some(when) = when {
                 call["schedule"] = schedule(when)?;
+            }
+            if let Some(wait) = wait {
+                call["schedule"] = wait_json(wait)?;
             }
             if *draft {
                 call["draft"] = json!(true);
@@ -939,6 +1099,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             name,
             task,
             schedule: when,
+            wait,
             agent,
             folder: path,
             worktree,
@@ -960,6 +1121,9 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             }
             if let Some(when) = when {
                 call["schedule"] = schedule(when)?;
+            }
+            if let Some(wait) = wait {
+                call["schedule"] = wait_json(wait)?;
             }
             if let Some(agent) = agent {
                 call["agent"] = agent_json(agent);
@@ -1121,6 +1285,30 @@ fn schedule_words(schedule: &Value) -> Option<String> {
                 date.date().strftime("%a %Y-%m-%d"),
                 clock(time)
             )
+        }
+        // `when #4139 merged, once`, `when command `make test` exits 0, again
+        // each time`: the target in the words `hide wait list` names it by.
+        Schedule::Wait { target, repeat } => {
+            let when = match target {
+                hide_core::waits::WaitTarget::Pr(_) => format!("when {} merges", target.words()),
+                hide_core::waits::WaitTarget::Ci(_) => format!("when {} ends", target.words()),
+                hide_core::waits::WaitTarget::Branch(_) => {
+                    format!("when {} reaches its default branch", target.words())
+                }
+                hide_core::waits::WaitTarget::Mission(_)
+                | hide_core::waits::WaitTarget::Node { .. } => {
+                    format!("when {} is done", target.words())
+                }
+                hide_core::waits::WaitTarget::Run(ask) => {
+                    format!("when {} exits 0, checked every {}", target.words(), ask.every())
+                }
+                hide_core::waits::WaitTarget::Memory(_) => format!("when {} frees", target.words()),
+            };
+            if *repeat {
+                format!("{when}, each time")
+            } else {
+                format!("{when}, once")
+            }
         }
     })
 }
@@ -1505,6 +1693,7 @@ mod tests {
                 name: "이슈 정리".into(),
                 task: "새 이슈를 정리해\n라벨도 붙여".into(),
                 schedule: Some("daily 09:00".into()),
+                wait: None,
                 runs: Runs::Agent {
                     agent: Agent {
                         kind: "claude".into(),
@@ -1627,6 +1816,63 @@ mod tests {
         );
     }
 
+    /// A bot automation's 언제 as a wait (mission-169): each `--wait-…`
+    /// names the target `hide wait` would, sent as the core's
+    /// `Schedule::Wait`; a wait beside a schedule, a second target, and
+    /// `--ci`, `--node`, `--every`, `--timeout` or `--repeat` without what
+    /// they go with are refused before anything is sent.
+    #[test]
+    fn a_wait_takes_the_schedules_place_with_the_target_hide_wait_names() {
+        let base = ["add", "--name", "n", "--brief", "t", "--bot", "hobot"];
+        let with = |more: &[&str]| {
+            let mut all = base.to_vec();
+            all.extend_from_slice(more);
+            all
+        };
+        let sent = |more: &[&str]| call_json(&request(&with(more))).map(|call| call["schedule"].clone());
+        assert_eq!(
+            sent(&["--wait-pr", "#4139"]),
+            Ok(json!({"kind": "wait", "target": {"pr": 4139}}))
+        );
+        assert_eq!(
+            sent(&["--wait-pr", "4139", "--ci", "--repeat"]),
+            Ok(json!({"kind": "wait", "target": {"ci": 4139}, "repeat": true}))
+        );
+        assert_eq!(
+            sent(&["--wait-branch", "feat/x"]),
+            Ok(json!({"kind": "wait", "target": {"branch": "feat/x"}}))
+        );
+        assert_eq!(
+            sent(&["--wait-mission", "mission-170", "--node", "core"]),
+            Ok(json!({"kind": "wait", "target": {"node": {"mission": "mission-170", "node": "core"}}}))
+        );
+        assert_eq!(
+            sent(&["--wait-run", "node check.js", "--every", "30m", "--repeat"]),
+            Ok(json!({
+                "kind": "wait",
+                "target": {"run": {"command": "node check.js", "every_secs": 1800, "timeout_secs": 300}},
+                "repeat": true,
+            }))
+        );
+        assert_eq!(sent(&["--wait-run", "true", "--every", "5s"]), Err("wait_run_invalid"));
+        let edit = call_json(&request(&["edit", "k3x9a2", "--wait-run", "true"])).unwrap();
+        assert_eq!(edit["schedule"]["target"]["run"]["command"], "true");
+        for refused in [
+            &["--wait-pr", "1", "--schedule", "daily 09:00"][..],
+            &["--wait-pr", "1", "--wait-branch", "b"],
+            &["--wait-pr", "pr-1"],
+            &["--ci"],
+            &["--wait-branch", "b", "--ci"],
+            &["--node", "core"],
+            &["--every", "1m"],
+            &["--wait-pr", "1", "--timeout", "1m"],
+            &["--repeat"],
+        ] {
+            assert!(parse(&words(&with(refused))).is_err(), "{refused:?}");
+        }
+        assert!(parse(&words(&base)).is_err(), "neither a schedule nor a wait");
+    }
+
     #[test]
     fn edit_names_what_changes_and_nothing_else() {
         assert_eq!(
@@ -1636,6 +1882,7 @@ mod tests {
                 name: None,
                 task: None,
                 schedule: None,
+                wait: None,
                 agent: None,
                 folder: Some(None),
                 worktree: Some(false),

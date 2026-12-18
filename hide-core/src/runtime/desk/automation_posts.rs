@@ -25,7 +25,7 @@ const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
 const TASK: &str = "Sort the new issues by priority";
 
 /// The Desk test core with an empty automations book, read in UTC.
-fn core(root: &Path) -> (Runtime, std::sync::mpsc::Receiver<super::worker::Order>) {
+pub(super) fn core(root: &Path) -> (Runtime, std::sync::mpsc::Receiver<super::worker::Order>) {
     let (mut runtime, received) = started(root);
     book(&mut runtime, root, crate::automations::Stored::default());
     (runtime, received)
@@ -40,7 +40,7 @@ fn book(runtime: &mut Runtime, root: &Path, stored: crate::automations::Stored) 
     runtime.hold_automation_zone();
 }
 
-fn automations(runtime: &mut Runtime, call: Value) -> Result<Value, String> {
+pub(super) fn automations(runtime: &mut Runtime, call: Value) -> Result<Value, String> {
     runtime
         .automation_call(serde_json::from_value(call).expect("a call"))
         .0
@@ -74,17 +74,17 @@ fn add_bot(runtime: &mut Runtime, bot: Value) -> (String, u64) {
     )
 }
 
-fn show(runtime: &mut Runtime, id: &str) -> Value {
+pub(super) fn show(runtime: &mut Runtime, id: &str) -> Value {
     automations(runtime, json!({"call": "show", "id": id})).expect("shown")
 }
 
-fn records(runtime: &mut Runtime, id: &str) -> Vec<Value> {
+pub(super) fn records(runtime: &mut Runtime, id: &str) -> Vec<Value> {
     show(runtime, id)["records"].as_array().unwrap().clone()
 }
 
 /// Ticks past the drive interval until every run has queued its message
 /// in its thread (`wake_bot_run`), as the clock does each second.
-fn settle(runtime: &mut Runtime, from: u64) {
+pub(super) fn settle(runtime: &mut Runtime, from: u64) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut at = from;
     while runtime.automation_book().iter().any(|automation| {
@@ -114,7 +114,7 @@ const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
 /// The run's turn in its thread: the session opens, the agent reports
 /// `report` from the thread's seat, says `words` and ends; then the clock
 /// follows the run to its end. The caller's id the report came from.
-fn answer(
+pub(super) fn answer(
     runtime: &mut Runtime,
     received: &std::sync::mpsc::Receiver<super::worker::Order>,
     report: Option<crate::automations::Outcome>,

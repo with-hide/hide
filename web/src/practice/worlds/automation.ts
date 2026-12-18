@@ -148,6 +148,9 @@ function read(schedule: AutomationSchedule): Read {
       if (Number.isNaN(at)) return { ok: false, code: "schedule_date_invalid" };
       return at > Date.now() ? { ok: true, reads_as: schedule } : { ok: false, code: "schedule_once_past" };
     }
+    // The practice's form makes no wait; a bot makes one in its conversation.
+    case "wait":
+      return { ok: false, code: "schedule_wait_not_timed" };
   }
 }
 
@@ -194,6 +197,8 @@ function nextAfter(schedule: AutomationSchedule, from: number): number | null {
       const when = onceAt(schedule);
       return when > from ? when : null;
     }
+    case "wait":
+      return null;
   }
 }
 
