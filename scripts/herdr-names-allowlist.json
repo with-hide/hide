@@ -423,7 +423,7 @@
     "web/src/importProjects.ts": {"max": 3, "reason": "old-value"},
     "web/src/navigation.test.ts": {"max": 6, "reason": "test"},
     "web/src/overviewGraph.css": {"max": 1, "reason": "to-rewrite"},
-    "web/src/releases.json": {"max": 28, "reason": "release-history"},
+    "web/src/releases.json": {"max": 32, "reason": "release-history"},
     "web/src/remote.test.ts": {"max": 2, "reason": "test"},
     "web/src/search.test.ts": {"max": 4, "reason": "test"},
     "web/src/search.ts": {"max": 1, "reason": "old-value"},
