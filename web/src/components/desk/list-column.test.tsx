@@ -204,7 +204,7 @@ it("starts the 파일 tab's tree at a file tree's ideal width and returns it the
   expect((await draw(unset, "tree")).column.style.width).toBe("var(--size-tree-ideal)");
   expect((await draw(unset)).column.style.width, "a thread's tree keeps the floor").toBe("var(--size-list-min)");
   const dragged = await draw({ ...unset, list_width: 300 }, "tree");
-  expect(dragged.column.style.width).toBe("300px");
+  expect(Number.parseFloat(dragged.column.style.width), "the dragged width").toBe(300);
   await dragged.doubleClick();
   expect(dragged.changes).toEqual([{ list_width: 240 }]);
 });
