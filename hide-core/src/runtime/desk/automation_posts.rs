@@ -1536,7 +1536,8 @@ fn a_usage_limit_skips_nothing_and_a_sign_in_refused_stops_it() {
         turn: send.tag,
     });
     // The run reads its thread's refusal when the clock follows it, the
-    // one place that does.
+    // one place that does, after the lists took the thread's new state.
+    runtime.snapshot_delta_payload(0);
     runtime.tick_automations(due + 2_000);
     assert_eq!(show(&mut runtime, &id)["paused"]["reason"], "login_expired");
     let run = &records(&mut runtime, &id)[0];
