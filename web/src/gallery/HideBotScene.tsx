@@ -61,6 +61,8 @@ export const HIDE_BOT_SCENES = [
   { state: "projects-none", label: "개요 C: a bot with no start folder works as well; its threads stand under 프로젝트 없음" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
+  { state: "files-tab", label: "파일 탭 (Doop 22 P1, 3): 프로젝트 2, creator unfolded with 시작 폴더 and its tree, hide-app folded with 스레드 n, 프로젝트 추가, 스레드가 만든 것 with #n; 구성안.md open under its project path, 서식/원문, copy and the thread that opened it (mission-168)" },
+  { state: "files-none", label: "파일 탭, no project (Doop 22): 시작 폴더 정하기 and 스레드가 만든 것 alone (mission-168)" },
   { state: "overview-first", label: "파일 탭 ②: a first bot with no start folder; with nothing open the tab says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134, mission-168)" },
   { state: "overview-zero", label: "파일 탭 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134, mission-168)" },
   { state: "overview-connections", label: "개요 탭의 바깥에서 온 대화: Hermes connected with no talk yet, its last use beside it, and a code that waits for its AI (PRD external-connections B1, B5; mission-168 frame 17)" },
@@ -234,6 +236,7 @@ type ProjectCase = {
   /** 개요's `최근 7일` detail stands at the right. */ weekOpen?: boolean;
   /** The bot's outside connection and a code made for it that waits (PRD external-connections B1, B5). */ connections?: boolean;
   /** Its threads in 내 차례, 읽을 것 and 작업 중 (`NOW_ROWS`). */ now?: boolean;
+  /** 파일 in front with what the bot's threads opened, and one file open on the conversation's desk (mission-168). */ files?: boolean;
 };
 
 /**
@@ -276,6 +279,13 @@ function projectCase(state: SceneState): ProjectCase | null {
         bot: creatorBot({ id: APP.id, name: "hide-app", gone: false }), listed: CASE_PROJECTS,
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [APP]]], parts: [APP, CREATOR],
       };
+    case "files-tab":
+      return {
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, files: true,
+        rows: [["썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["다음 영상 구성안 잡아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["예고편 30초 만들기", [CREATOR, APP]]], parts: [CREATOR, APP],
+      };
+    case "files-none":
+      return { bot: HIDE, listed: CASE_PROJECTS, files: true, rows: [["블로그 글 초안 써줘", []], ["이번 주 할 일 정리", []]], parts: [] };
     case "projects-new":
       return { bot: { ...creatorBot({ id: APP.id, name: "hide-app", gone: false }), id: "new", name: "새 봇", look: { animal: "rabbit", color: "lavender" }, threads: 0 }, listed: CASE_PROJECTS, rows: [], parts: [APP] };
     case "projects-none":
@@ -389,6 +399,31 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   const files = [file("deck", "deck-1-4.html", cards[1]!.pane_id!, 4), file("plan", "part3/plan.md", cards[0]!.pane_id!, 15), file("outline", "part3/outline.md", cards[0]!.pane_id!, 22), file("notes", "notes.md", cards[0]!.pane_id!, 40)];
   return { cards, files };
 }
+
+/**
+ * 파일's case (mission-168, Doop frames 3 and 22): the files the bot's threads opened, the start folder's tree as the
+ * core lists it, and 구성안.md open on the conversation's desk under its project.
+ */
+function caseFiles(drawn: readonly DeskThreadRow[], bot: string, project: boolean, now: number) {
+  const root = "/Users/me/creator";
+  const made = (id: string, name: string, thread: number, minutes: number, kind: DeskOutput["kind"] = "doc"): DeskGlanceFile =>
+    ({ ...OUTPUTS.notes, id, kind, label: name.split("/").at(-1)!, seen: true, device_id: "local", checkout: project ? root : null, path: `${project ? root : "/Users/me/.hide/bots/hide"}/${name}`, url: null, pane_id: null, thread, bot, opened_at_unix_ms: now - minutes * MINUTE });
+  const files = [made("plan", "기획/구성안.md", drawn[1]!.number, 12), made("thumb", "썸네일-후보.html", drawn[0]!.number, 40, "page")];
+  if (!project) return { files, view: null };
+  const path = `${root}/기획/구성안.md`;
+  const listing = (folder: string, entries: [string, boolean][]) => ({ kind: "file_list", root_path: folder, truncated: false, entries: entries.map(([name, is_directory]) => ({ name, path: `${folder}/${name}`, is_directory })) });
+  const listings = {
+    [root]: listing(root, [["기획", true], ["댓글", true], ["영상", true], ["썸네일", true], ["README.md", false]]),
+    [`${root}/기획`]: listing(`${root}/기획`, [["구성안.md", false], ["자막-규칙.md", false]]),
+  };
+  const tab = { id: "t-plan", device_id: "local", workspace_id: CREATOR.id, checkout_id: `${CREATOR.id}:main`, path, label: "구성안.md", kind: "file", diff_committed: null, markdown_live: true, wrap: true, dirty: false, preview: false };
+  const display = { id: "d-plan", tab_id: tab.id, path, label: "구성안.md", kind: "file", committed: null, preview: false, state: "open", reason: null, origin: { device_id: "local", path: root } };
+  const document = { path, language: "markdown", document_kind: "markdown", contents_utf8: PLAN, revision: "sha256:0", dirty: false, readonly_reason: null, conflict: null, save: null };
+  const desk = { device_id: "local", path: "hide:desk", thread: TALK, opened: 1, in_front_since: 1, layout: { root: { area: { id: "a1", active: display.id, displays: [display] } }, active_area: "a1", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } } };
+  return { files, view: { desk, listings, expanded: Object.keys(listings), editor: { tabs: [tab], active_tab_id: null }, documents: { [tab.id]: document } } };
+}
+
+const PLAN = "# 다음 영상 구성안\n\n“자고 일어나면 봇이 뭘 해 놓을 수 있나요?”라는 질문에서 시작해요. 처음 10초는 아침에 받은 결과 화면으로 엽니다.\n\n## 1. 처음 10초\n\n- 알림 온 폰 화면 → 밤새 정리된 댓글 표\n- “이걸 제가 자는 동안 봇이 했어요” 한 줄\n\n## 2. 본론 (6분 안쪽)\n\n| 시간 | 장면 |\n| --- | --- |\n| 0:30 | 자동화 만들기 `매일 14:00` |\n| 2:10 | 결과가 스레드로 쌓이는 모습 |\n| 4:00 | Hermes로 조회수 묻기 |\n";
 
 const OPEN: Partial<Record<SceneState, number>> = { thread: 42, "mission-asks": 42, "mission-net": 42, "mission-merge": 42, "mission-done": 42, running: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
 
@@ -622,18 +657,20 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       const bots = shown.bot.id === "hide" ? [HIDE] : [HIDE, shown.bot];
       const work = shown.work ? caseWork(jobs, now, shown.bot.id) : { cards: [], files: [] };
       const weeks = shown.week ? [caseWeek(shown.bot.id, now)] : [];
+      const filed = shown.files ? caseFiles(drawn, shown.bot.id, shown.parts.length > 0, now) : null;
       useShellStore.setState({
         connection: "live", agents: [],
         desk: { ...DESK, bots, lane: DESK.lane },
-        deskThreads: section(drawn, asked, shown.bot.id, caseParts(shown, drawn), shown.now ? caseOutside(now) : []), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files } }, deskLive: null,
-        rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) } },
+        deskThreads: section(drawn, asked, shown.bot.id, caseParts(shown, drawn), shown.now ? caseOutside(now) : []), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: [...work.files, ...(filed?.files ?? [])] } }, deskLive: null,
+        rest: { ui_state: { interface_language: "ko", ...(filed?.view ? { expanded_paths: filed.view.expanded } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) }, ...(filed?.view ? { desk_view: filed.view.desk } : {}) },
+        ...(filed?.view ? { listings: filed.view.listings, editor: filed.view.editor, documents: filed.view.documents } : {}),
         access: shown.connections ? caseAccess(shown.bot.id, now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
         pairing: NOTHING_UNDER_WAY,
         usage: { nodes: [{ bots: weeks, projects_failed: false, agents: [] }] },
         automations: { items: shown.automations ? caseAutomations(shown.bot, now) : [] },
       } as never);
       const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
-      const tab = state === "automations-tab" ? selectTab(front, "automations") : state === "overview-first" || state === "overview-zero" ? selectTab(front, "files") : front;
+      const tab = state === "automations-tab" ? selectTab(front, "automations") : state === "overview-first" || state === "overview-zero" || shown.files ? selectTab(front, "files") : front;
       useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openPage(front, "week") : tab } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");

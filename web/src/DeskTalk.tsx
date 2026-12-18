@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { Actions } from "./actions";
+import type { PressPlace } from "./deskRoom";
 import { threadFolders, threadFoldersKey } from "./answerPaths";
 import { useAnswerTurn } from "./answerTurn";
 import { agentProductName } from "./agentAdapters";
@@ -75,7 +76,8 @@ const NO_AGENTS: readonly DeskAgent[] = [];
  * the cards and the records of what it started, the folders a relative path its bot writes is read under, and the Views
  * it opened with how one opens. Nothing while `thread` is null, a bot never talked to or a new thread not sent.
  */
-export function useTalkPage(thread: number | null, older: readonly DeskThreadRow[] = NO_OLDER, actions: Actions) {
+/** `from` is where its presses are made (`tabFor`): the bot's conversation's in the room, so what it opens lands in 파일. */
+export function useTalkPage(thread: number | null, older: readonly DeskThreadRow[] = NO_OLDER, actions: Actions, from?: PressPlace) {
   const section = useShellStore((s) => s.deskThreads);
   const listed = useMemo(() => (thread === null ? null : threadRow(thread, section, older)), [thread, section, older]);
   const read = useDeskThreadPage(thread, listed?.rev ?? null, section?.sweep_rev ?? null);
@@ -108,8 +110,8 @@ export function useTalkPage(thread: number | null, older: readonly DeskThreadRow
   const openOutput = useCallback((output: DeskOutput) => {
     const one = outputs.find((made) => outputKey(made) === outputKey(output));
     if (!one) throw new Error(`View ${output.id} is not one the conversation listed`);
-    actions.deskOpen({ kind: "output", ...madeView(one) });
-  }, [actions, outputs]);
+    actions.deskOpen({ kind: "output", ...madeView(one) }, { from });
+  }, [actions, outputs, from]);
   const views = useMemo<TrayViews | null>(() => outputTrayViews(outputs, openOutput), [outputs, openOutput]);
   return { read: { ...read, page }, row, cards, sessions, records: page?.records ?? NO_RECORDS, gone, folders, projects, outputs, openOutput, views };
 }

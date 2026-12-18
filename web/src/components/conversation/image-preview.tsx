@@ -19,7 +19,7 @@ import { Hint } from "../ui/tooltip";
  * One picture a message shows: an address the page can draw it from, and the name it reads as. A picture still being read has
  * no address yet (`null`): its room stays empty until it arrives, as a mission step's kept picture read from the computer does.
  */
-export type PreviewImage = { src: string | null; name: string };
+export type PreviewImage = { src: string | null; name: string; /** It could not be read, so its room says so rather than waiting. */ failed?: true };
 
 /** The address an image the session saw or made is drawn from, or null for a cut image that keeps only its place. */
 export function threadImageSource(block: AcpContentBlock): string | null {
@@ -148,14 +148,14 @@ function Picture({ image }: { image: PreviewImage }) {
   const view = useZoomableImage(null);
   // While the picture is larger than its room a press drags it, so only the room around a picture that fits closes.
   const blank = view.pannable ? {} : { [BLANK]: "" };
-  if (image.src === null) return <div className="flex min-w-0 flex-1" data-image-preview-loading="true" {...{ [BLANK]: "" }} />;
-  if (view.failed) {
+  if (view.failed || image.failed) {
     return (
       <div className="flex min-w-0 flex-1 items-center justify-center" {...{ [BLANK]: "" }}>
         <span className={cn(PILL, "text-muted-foreground")} data-image-preview-failed="true">{t("desk.thread.imageFailed")}</span>
       </div>
     );
   }
+  if (image.src === null) return <div className="flex min-w-0 flex-1" data-image-preview-loading="true" {...{ [BLANK]: "" }} />;
   return (
     <div {...view.scroller} {...blank} data-image-preview-picture="true">
       <div {...view.sizer} {...blank}>

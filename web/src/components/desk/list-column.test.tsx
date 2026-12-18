@@ -14,7 +14,7 @@ import { ThreadListRail } from "./thread-list-rail";
 
 // A thread's list column folds to its icon rail and unfolds back (operator decision 2026-12-10, thread80 mockup ②, ③).
 
-const TOKENS = ["--size-list-min", "--size-sidebar-max", "--size-list-rail"];
+const TOKENS = ["--size-list-min", "--size-sidebar-max", "--size-list-rail", "--size-tree-ideal"];
 const roots: Root[] = [];
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -184,4 +184,27 @@ it("puts the box back where it began when the drag is cancelled", async () => {
   await fire("pointercancel", 380);
   expect([Number.parseFloat(box.style.width), changes]).toEqual([300, []]);
   vi.restoreAllMocks();
+});
+
+// mission-168 (operator, 2026-12-18): the bot room's 파일 tab's one tree starts at a file tree's ideal width, not the
+// list's floor, and a double-click returns it there; a width the operator dragged stays theirs.
+it("starts the 파일 tab's tree at a file tree's ideal width and returns it there on a double-click, keeping a dragged width", async () => {
+  const draw = async (lane: DeskLane, first?: "tree") => {
+    const changes: ListColumnChange[] = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => root.render(<TooltipProvider><DeskListColumn tool="explorer" first={first} lane={lane} rail={null} onChange={(change) => changes.push(change)}><p>tree</p></DeskListColumn></TooltipProvider>));
+    const column = host.querySelector<HTMLElement>("[data-desk-tool-column]")!;
+    const doubleClick = () => act(async () => host.querySelector<HTMLElement>("[data-desk-list-edge]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    return { column, changes, doubleClick };
+  };
+  const unset = { view_width: null, session_width: null, list_width: null };
+  expect((await draw(unset, "tree")).column.style.width).toBe("var(--size-tree-ideal)");
+  expect((await draw(unset)).column.style.width, "a thread's tree keeps the floor").toBe("var(--size-list-min)");
+  const dragged = await draw({ ...unset, list_width: 300 }, "tree");
+  expect(Number.parseFloat(dragged.column.style.width), "the dragged width").toBe(300);
+  await dragged.doubleClick();
+  expect(dragged.changes).toEqual([{ list_width: 240 }]);
 });

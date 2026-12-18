@@ -67,11 +67,12 @@ test("개요 stands what goes on now, the next automation and the talk from outs
     await setAgentState(daemon, live!, "working");
     await expect(panel(page)).toHaveAttribute("data-room-panel", "overview");
     await expect(page.locator("[data-desk-dim]")).toHaveCount(0);
-    // ⌘E brings 파일, the conversation's desk, in front, saying what opens there while nothing does; Escape steps back
-    // from nothing there, and 개요 is a tab away.
+    // ⌘E brings 파일, the conversation's desk, in front on its explorer, saying where a file opens while nothing is open;
+    // Escape steps back from nothing there, and 개요 is a tab away.
     await page.keyboard.press(chord("toggle_lane"));
     await expect(panel(page)).toHaveAttribute("data-room-panel", "files");
-    await expect(page.locator("aside [data-desk-files-empty]")).toBeVisible();
+    await expect(page.locator("aside [data-desk-files-explorer]")).toBeVisible();
+    await expect(page.locator("aside [data-desk-panel-empty='pick']")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(panel(page)).toHaveAttribute("data-room-panel", "files");
     await tab(page, "overview");
@@ -134,8 +135,10 @@ test("a session opened from the room stands in 파일 under a strip naming it wi
     await expect(strip).toHaveCount(0);
     await tab(page, "files");
     await expect(strip).toContainText("Agent one");
+    // Chosen by its tab, 파일 stays on its explorer once the session's ✕ takes it away.
     await strip.locator("[data-desk-panel-close]").click();
-    await expect(page.locator("[data-desk-files-empty]")).toBeVisible();
+    await expect(panel(page)).toHaveAttribute("data-room-panel", "files");
+    await expect(page.locator("[data-desk-files-explorer]")).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();
