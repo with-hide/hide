@@ -83,30 +83,85 @@ describe("the bot room's panel tabs over a thread's left", () => {
     });
   };
   const standing = () => ({ tab: useUiStore.getState().deskRoom.tab, left: document.body.querySelector("[data-desk-thread-left]") !== null });
-
-  it("brings the tab pressed in front and folds the thread's left, the keyboard handed back selecting nothing", async () => {
+  /** A key pressed on what holds the keyboard, as the browser sends it. */
+  const key = async (name: string) => {
+    const at = document.activeElement as HTMLElement;
+    await act(async () => { at.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
+  };
+  /** The room on thread 1 in 스레드, its left folded, once the thread's page stands. */
+  async function mount() {
     const actions = createActions(() => true);
     await act(async () => {
       useUiStore.getState().setScreen({ kind: "desk" });
       useShellStore.setState({ connection: "live", rest: { ...REST, desk_view: DESK_VIEW } as never, desk: DESK, deskThreads: THREADS, deskLive: null, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskMentions: { sessions: [], projects: [], threads: [] } });
-      useUiStore.getState().setDeskRoom((now) => showDesk(openThread(now, 1)));
+      useUiStore.getState().setDeskRoom((now) => openThread(now, 1));
       root.render(<TooltipProvider><DeskScreen actions={actions} /></TooltipProvider>);
     });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await vi.waitFor(() => expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-composer-input]")).not.toBeNull());
+    expect(standing()).toEqual({ tab: "threads", left: false });
+    return actions;
+  }
+  /** The thread's left opened with `held` holding the keyboard, as ⌘E or a chip that takes no keyboard opens it. */
+  const openLeft = async (held: HTMLElement) => {
+    await act(async () => held.focus());
+    await act(async () => useUiStore.getState().setDeskRoom(showDesk));
     expect(standing()).toEqual({ tab: "threads", left: true });
+  };
 
-    // 개요 pressed over the left: 개요 in front, the left folded with its thread.
-    await pressTab("overview");
-    expect(standing()).toEqual({ tab: "overview", left: false });
-    // 스레드 pressed: the thread stands again with its left (frame 20), the 스레드 tab having the keyboard.
-    await pressTab("threads");
-    expect(standing()).toEqual({ tab: "threads", left: true });
-    // 개요, 파일 and 자동화 pressed over that left each stay in front (S13).
+  // S13 on main: the left opened while the 스레드 tab held the keyboard, 개요 pressed folded it and handed the keyboard
+  // back to 스레드, which selected 스레드 again and brought the left back.
+  it("brings the tab pressed in front and folds the thread's left, the 스레드 tab holding the keyboard as the left opened", async () => {
+    await mount();
+    await openLeft(tabTrigger("threads"));
     for (const tab of ["overview", "files", "automations"]) {
       await pressTab(tab);
-      expect(standing(), tab).toMatchObject({ tab, left: false });
+      expect(standing(), tab).toEqual({ tab, left: false });
+      expect(document.activeElement, tab).toBe(tabTrigger(tab));
+      // 스레드 pressed: the thread stands again with its left (frame 20).
       await pressTab("threads");
       expect(standing()).toEqual({ tab: "threads", left: true });
+      await key("Escape");
+      await openLeft(tabTrigger("threads"));
     }
+  });
+
+  // The panel's tabs are picked by Enter or Space; the arrows move between them, picking none.
+  it("moves between the tabs with the arrows and opens one by Enter or Space over the left, the keyboard staying on it", async () => {
+    await mount();
+    await openLeft(tabTrigger("threads"));
+    // Radix moves the keyboard on its next task.
+    await key("ArrowLeft");
+    await vi.waitFor(() => expect(document.activeElement).toBe(tabTrigger("overview")));
+    expect(standing()).toEqual({ tab: "threads", left: true });
+    await key("Enter");
+    expect(standing()).toEqual({ tab: "overview", left: false });
+    expect(document.activeElement).toBe(tabTrigger("overview"));
+    for (const [tab, press] of [["files", " "], ["automations", "Enter"]] as const) {
+      await pressTab("threads");
+      await openLeft(tabTrigger("threads"));
+      await act(async () => tabTrigger(tab).focus());
+      expect(standing()).toEqual({ tab: "threads", left: true });
+      await key(press);
+      expect(standing(), tab).toEqual({ tab, left: false });
+      expect(document.activeElement, tab).toBe(tabTrigger(tab));
+    }
+  });
+
+  // The left's opener is what in the thread opened it: folded in place, the keyboard goes back there; a panel tab that
+  // held the keyboard as the left opened gets nothing back.
+  it("gives the keyboard back to what in the thread opened the left as it folds in place, and never to a panel tab", async () => {
+    const actions = await mount();
+    const box = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-composer-input]")!;
+    await openLeft(box);
+    await act(async () => tabTrigger("overview").focus());
+    await act(async () => actions.deskHideDesk());
+    expect(standing()).toEqual({ tab: "threads", left: false });
+    expect(document.activeElement).toBe(box);
+
+    await openLeft(tabTrigger("overview"));
+    await act(async () => box.focus());
+    await act(async () => actions.deskHideDesk());
+    expect(standing()).toEqual({ tab: "threads", left: false });
+    expect(document.activeElement).toBe(box);
   });
 });

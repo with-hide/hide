@@ -52,17 +52,24 @@ it("stands nothing for a file no thread of the room's bot opened", async () => {
 // `12분 전에 엶` after, in every language without a particle or a capital stranded mid-sentence.
 it("says a file was opened just now apart from minutes ago, in every interface language", async () => {
   const words = { en: ["#31 예고편 만들기 opened it just now", "#31 예고편 만들기 opened it 12 min. ago"], ko: ["#31 예고편 만들기가 방금 엶", "#31 예고편 만들기가 12분 전에 엶"], "zh-CN": ["#31 예고편 만들기 刚刚打开", "#31 예고편 만들기 12分钟前打开"], ja: ["#31 예고편 만들기がたった今開きました", "#31 예고편 만들기が12 分前に開きました"] };
-  for (const [language, [now, before]] of Object.entries(words)) {
-    await act(async () => { await clientI18n.changeLanguage(language); });
-    for (const [ago, said] of [[10_000, now], [12 * 60_000, before]] as const) {
-      useShellStore.setState({ deskThreads: { rows: [{ ...row, title: "예고편 만들기" }], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ opened_at_unix_ms: Date.now() - ago })] } } });
-      await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
-      const line = document.querySelector("[data-desk-file-opened-by='31'] span.truncate")!;
-      expect(line.textContent, `${language} ${ago}`).toBe(said);
-      for (const root of mounted) await act(async () => root.unmount());
-      mounted = [];
-      document.body.innerHTML = "";
+  const NOW = Date.UTC(2026, 11, 19, 3, 0, 0);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  try {
+    for (const [language, [now, before]] of Object.entries(words)) {
+      await act(async () => { await clientI18n.changeLanguage(language); });
+      for (const [ago, said] of [[59_999, now], [12 * 60_000, before]] as const) {
+        useShellStore.setState({ deskThreads: { rows: [{ ...row, title: "예고편 만들기" }], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ opened_at_unix_ms: NOW - ago })] } } });
+        await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
+        const line = document.querySelector("[data-desk-file-opened-by='31'] span.truncate")!;
+        expect(line.textContent, `${language} ${ago}`).toBe(said);
+        for (const root of mounted) await act(async () => root.unmount());
+        mounted = [];
+        document.body.innerHTML = "";
+      }
     }
+  } finally {
+    vi.useRealTimers();
+    await act(async () => { await clientI18n.changeLanguage("en"); });
   }
-  await act(async () => { await clientI18n.changeLanguage("en"); });
 });

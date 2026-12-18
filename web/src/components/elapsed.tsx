@@ -113,16 +113,21 @@ function isJustNow(atMs: number, nowMs: number): boolean {
   return nowMs - atMs < 60_000;
 }
 
-/** Whether `at` reads `방금` on the same clock, for a sentence whose words differ then (`방금 엶`, not `방금에 엶`). */
-export function useJustNow(at: number): boolean {
-  return useClockText((clock) => (isJustNow(at, clock) ? "now" : "ago")) === "now";
-}
-
 /** How long ago `at` was on the same clock (`formatAgo`), re-rendering only when its words change. */
 export function useAgo(at: number): string {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   return useSyncExternalStore(subscribe, () => formatAgo(language, t, at, timer === null ? Date.now() : now));
+}
+
+/**
+ * How long ago `at` was as `useAgo` says it, or `null` while that is `방금`, for a sentence whose words differ then
+ * (`방금 엶`, not `방금에 엶`); `null` too for no `at`.
+ */
+export function useAgoPast(at: number | null): string | null {
+  const { t, i18n } = useInterfaceTranslation();
+  const language = requireInterfaceLanguage(i18n.language);
+  return useClockText((clock) => (at === null || isJustNow(at, clock) ? null : formatAgo(language, t, at, clock)));
 }
 
 /** Now on the same clock, to the minute, so a time axis re-renders once a minute rather than every second. */
