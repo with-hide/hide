@@ -121,7 +121,7 @@ test("typing in the conversation keeps the keyboard, a syllable being composed, 
   }
 });
 
-test("a thread pressed on its line opens at the right with the conversation's box folded over its words, a message's 스레드 열기 starts one not sent yet, and a narrow window shows one side at a time (drawings 01, 03, 06, 07, 13) @platform", async ({ page }) => {
+test("a thread pressed on its line opens at the right with the conversation's box dimmed at its size, a message's 스레드 열기 starts one not sent yet, and a narrow window shows one side at a time (drawings 01, 03, 06, 07, 13) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startTalk(page, "bot-talk-sides");
@@ -133,23 +133,27 @@ test("a thread pressed on its line opens at the right with the conversation's bo
     await screenshot(page, "bot-talk-01");
     await page.keyboard.type("그리고 영상 길이는 8분 안쪽으로");
 
-    // A line pressed: its thread at the right with the keyboard, the conversation's box one line saying what was written.
+    // A line pressed: its thread at the right with the keyboard, the conversation's box whole beside it, dimmed, with its words.
     const line = room.locator(`[data-desk-line='${POSTS}']`);
     await line.locator("[data-desk-line-open]").click();
     const side = page.locator(`[data-hide-bot-thread='${POSTS}']`);
     await expect(side.locator("[data-desk-composer-input]")).toBeFocused();
     await expect(line.locator("[data-desk-line-open]")).toHaveAttribute("aria-current", "true");
-    await expect(room.locator("[data-desk-composer-folded-words]")).toHaveText("그리고 영상 길이는 8분 안쪽으로");
-    await expect(page.locator("[data-desk-composer-send]")).toHaveCount(1);
+    await expect(room.locator("[data-desk-composer-dimmed]")).toHaveCount(1);
+    await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로");
+    await expect(page.locator("[data-desk-composer-send]")).toHaveCount(2);
+    const heights = async () => Promise.all([room, side].map(async (at) => (await at.locator("[data-desk-composer]").boundingBox())?.height));
+    const dimmedHeights = await heights();
     await screenshot(page, "bot-talk-03");
     await page.keyboard.type("실제 사례로 가자");
 
-    // The folded box pressed: the words come back with the caret at their end, and the thread's box folds over its own.
-    await room.locator("[data-desk-composer-unfold]").click();
+    // The dimmed box pressed off its words: they take the caret at their end, and the thread's box dims, neither box resized.
+    await room.locator("[data-desk-composer-to]").click();
     await expect(centre).toBeFocused();
     await page.keyboard.type("!");
     await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로!");
-    await expect(side.locator("[data-desk-composer-folded-words]")).toHaveText("실제 사례로 가자");
+    await expect(side.locator("[data-desk-composer-dimmed] [data-desk-composer-input]")).toHaveText("실제 사례로 가자");
+    expect(await heights()).toEqual(dimmedHeights);
     await screenshot(page, "bot-talk-04");
 
     // 스레드 열기 on a message: an empty new thread at the right; words in it leave a dashed line under the message.
@@ -174,6 +178,66 @@ test("a thread pressed on its line opens at the right with the conversation's bo
     await screenshot(page, "bot-talk-13");
     await side.locator("[data-desk-thread-close]").click();
     await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로!");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
+// Operator report 2026-12-18: a post that starts with a long quote held its quote's head on one line, which widened the
+// post past the conversation, so the conversation scrolled sideways and a sideways swipe cut every line's start off. No
+// item of a conversation is wider than its column: a quoted post in the bot's conversation and in a thread leaves each
+// conversation with nothing to scroll sideways.
+test("a post that starts with a long quote stays inside the conversation's column, in the bot's conversation and in a thread @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const stack = await startTalk(page, "bot-talk-quote-width");
+  const { engine, daemon } = stack;
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    await expect(room.locator("[data-desk-line]")).toHaveCount(POSTS);
+    const head = "나 세금 때문에 지금 절세할 수 있는 거 올해 것 좀 찾아볼래? 내 사업자 지금 꽤나 소득이 높아서 낮출 수 있는 건 다 하려고 매입도 하나 하려고";
+    const quoted = (item: number, words: string) => `> [${head}](#item-${item})\n> ${head}\n\n${words}`;
+    await deskCall(stack, { send: { bot: "hide", source: "conversation", text: quoted(1, "이거 다시 봐 줘"), mentions: [], intent: "bot-talk-quote-centre" } });
+    await deskCall(stack, { send: { thread: 1, text: quoted(1, "이 답도 다시 봐 줘"), mentions: [], intent: "bot-talk-quote-thread" } });
+    await expect(room.locator("[data-desk-quote]")).toHaveCount(1);
+    await room.locator("[data-desk-line='1'] [data-desk-line-open]").click();
+    const side = page.locator("[data-hide-bot-thread='1']");
+    await expect(side.locator("[data-desk-quote]")).toHaveCount(1);
+    const sideways = (scroll: Locator) => scroll.evaluate((element) => element.scrollWidth - element.clientWidth);
+    await expect.poll(() => sideways(room.locator("[data-desk-chat-scroll]"))).toBe(0);
+    await expect.poll(() => sideways(side.locator("[data-desk-thread-scroll]"))).toBe(0);
+    await screenshot(page, "bot-talk-quote-width");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
+// Operator report 2026-12-18: the send button's hint, its two ways to send on one line, was a bare 16 px bubble whose
+// words spilled out over the conversation's edge and the right side, since `max-w-none` is a cap of 0 here. The bubble
+// holds its words whole, so each way stands on the bubble's own background.
+test("the send button's hint holds both ways to send inside its bubble @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const stack = await startTalk(page, "bot-talk-send-hint");
+  const { engine, daemon } = stack;
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    await room.locator("[data-desk-composer-input]").click();
+    await page.keyboard.type("세금 관련해서 알아볼래?");
+    await room.locator("[data-desk-composer-send]").hover();
+    const ways = page.locator("[data-desk-composer-ways]");
+    await expect(ways).toBeAttached();
+    const fits = () => ways.evaluate((words) => {
+      const bubble = words.closest("[data-slot=tooltip-content]")!.getBoundingClientRect();
+      const drawn = words.getBoundingClientRect();
+      return drawn.width > 0 && drawn.left >= bubble.left && drawn.right <= bubble.right;
+    });
+    await expect.poll(fits).toBe(true);
+    await screenshot(page, "bot-talk-send-hint");
   } finally {
     daemon.stop();
     engine.stop();

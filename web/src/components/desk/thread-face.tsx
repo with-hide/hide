@@ -11,18 +11,33 @@ import { useShellStore } from "../../store";
 import { lineAt, lineRetries, type LineAsk, type LineTone, type LineWords } from "../../talkLines";
 import { Button } from "../ui/button";
 import { FoundWords } from "./desk-chat";
-import { ThreadTime } from "./thread-clock";
+import { AgoWords, ThreadTime } from "./thread-clock";
 import { WorkingLine } from "./working-line";
 
 /** Under a message in the conversation (on the phone too, where a word beside the line reaches a finger's height), in a list at the right, or in the phone's list at a finger's size. */
 export type FacePlace = "line" | "phone-line" | "row" | "phone";
 
+const WEIGHT = { bold: "font-semibold text-foreground", plain: "font-medium text-foreground", back: "font-medium text-subtle-foreground" } as const;
+/**
+ * Under a message a thread's title is in the subtle grey, so its lines stand apart from the message's own words; it is
+ * white and bold only while the thread has something for the operator (operator 2026-12-18).
+ */
+const LINE_WEIGHT: Record<keyof typeof WEIGHT, string> = { bold: WEIGHT.bold, plain: "font-normal text-subtle-foreground", back: "font-normal text-subtle-foreground" };
+
 const LINE = {
   head: "h-(--size-icon-lg) items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", title: "text-body", small: "text-caption leading-normal",
   under: "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]", end: "gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", read: "text-subtle-foreground",
+  // Past the agent's logo too, where a line draws one beside its mark.
+  logoUnder: "pl-[calc(var(--size-agent-mark)+var(--size-agent-badge-compact)+(var(--spacing-xs)+var(--spacing-xxs))*2)]",
+  inline: true,
+  weights: LINE_WEIGHT,
 };
-/** `under` sets what is said where the title starts: past the mark and the gap after it. */
-const PLACE: Record<FacePlace, { head: string; title: string; small: string; under: string; end: string; read: string; press?: string }> = {
+/**
+ * `under` sets what is said where the title starts: past the mark and the gap after it, and past the logo (`logoUnder`)
+ * where one stands. `inline` is a line under a message, which says its replies and how long ago after its number, as the
+ * reply bar under a post said them (`답글 1 · 12분 전`, operator 2026-12-06 and 2026-12-18), its end holding only what is pressed.
+ */
+const PLACE: Record<FacePlace, { head: string; title: string; small: string; under: string; logoUnder?: string; end: string; read: string; press?: string; inline?: boolean; weights?: Record<keyof typeof WEIGHT, string> }> = {
   line: LINE,
   "phone-line": { ...LINE, press: "-my-md py-md" },
   row: { head: "items-start gap-sm", title: "text-body", small: "text-caption", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
@@ -31,16 +46,17 @@ const PLACE: Record<FacePlace, { head: string; title: string; small: string; und
 /** What a line says: as `talkLines.ts` words it, or the words of a thread not sent yet (`draft`). */
 export type FaceWords = Omit<LineWords, "tone"> & { tone: LineTone | "draft" };
 const TONE: Record<Exclude<FaceWords["tone"], "read">, string> = { ask: "text-warning", stop: "text-destructive", quiet: "text-muted-foreground", draft: "text-muted-foreground" };
-const WEIGHT = { bold: "font-semibold text-foreground", plain: "font-medium text-foreground", back: "font-medium text-subtle-foreground" } as const;
 
 /** What a press at a line's end does in place of opening the thread. */
 export type FaceAction = { name: "cancel" | "retry" | "clear"; label: string; onPress: () => void };
 
-export function ThreadFace({ name, place, mark, title, weight = "plain", number, beside, says = null, row, ask = null, found = null, failure = null, lead = null, action = null, end = null }: {
+export function ThreadFace({ name, place, mark, logo = null, title, weight = "plain", number, beside, says = null, row, ask = null, found = null, failure = null, lead = null, action = null, end = null }: {
   /** What its parts are named by: `data-<name>-title`, `-words`, `-failed` and `-action`. */
   name: "desk-line" | "desk-thread-row";
   place: FacePlace;
   mark: ReactNode;
+  /** The logo of the agent that runs it, beside its mark, where the place draws one. */
+  logo?: ReactNode;
   title: string;
   weight?: keyof typeof WEIGHT;
   /** The lasting conversation, hotkey and unsent drafts have no visible number. */
@@ -59,28 +75,44 @@ export function ThreadFace({ name, place, mark, title, weight = "plain", number,
   action?: FaceAction | null;
   end?: ReactNode;
 }) {
+  const { t } = useInterfaceTranslation();
   const look = PLACE[place];
   const at = row ? lineAt(row, says, ask) : ask?.since_unix_ms;
   const running = !!says?.turn || (row?.state === "working" && !ask);
   const part = (of: string, value: string) => ({ [`data-${name}-${of}`]: value });
+  const under = logo && look.logoUnder ? look.logoUnder : look.under;
+  // A turn counts its time; at rest a line says how long ago, so a reply from three days ago does not read as today's.
+  const time = at === undefined ? null : (
+    <span className={cn("shrink-0 whitespace-nowrap tabular-nums", look.small)} {...part("end", running ? "worked" : "ago")}>{look.inline && !running ? <AgoWords at={at} /> : <ThreadTime at={at} running={running} />}</span>
+  );
+  const replies = look.inline && row && row.replies > 0 ? (
+    <><span aria-hidden="true">·</span><span className="shrink-0 font-semibold text-subtle-foreground" {...part("replies", String(row.replies))}>{t("desk.list.replies", { count: row.replies })}</span></>
+  ) : null;
   return (
     <>
       <div className={cn("flex min-w-0", look.title, look.head)}>
         {mark}
-        <span className={cn("min-w-0 truncate", WEIGHT[weight])} {...part("title", "true")}>{title}</span>
+        {logo}
+        <span className={cn("min-w-0 truncate", (look.weights ?? WEIGHT)[weight])} {...part("title", "true")}>{title}</span>
         {number !== undefined && row?.source !== "hotkey" && row?.source !== "conversation" ? <span className={cn("shrink-0 tabular-nums text-muted-foreground", look.small)} {...part("number", "true")}>#{number}</span> : null}
         {beside}
+        {look.inline && (replies || time) ? (
+          <span className={cn("flex shrink-0 items-center gap-xs text-muted-foreground", look.small)}>
+            {replies}
+            {time ? <><span aria-hidden="true">·</span>{time}</> : null}
+          </span>
+        ) : null}
         <span className={cn("ml-auto flex shrink-0 items-center text-muted-foreground", look.end)}>
           {failure ? <span className={cn("truncate text-warning", look.small)} role="status" {...part("failed", "true")}>{failure}</span> : null}
           {lead}
           {action ? <Button variant="text-link" size="inline" className={cn("pointer-events-auto relative shrink-0 text-subtle-foreground", look.small, look.press)} onClick={action.onPress} {...part("action", action.name)}>{action.label}</Button> : null}
-          {at !== undefined ? <span className={cn("shrink-0 whitespace-nowrap tabular-nums", look.small)} {...part("end", running ? "worked" : "ago")}><ThreadTime at={at} running={running} /></span> : null}
+          {look.inline ? null : time}
           {end}
         </span>
       </div>
-      {found ? <span className={cn("truncate text-muted-foreground", look.small, look.under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
-        : says?.turn ? <span className={cn("flex min-w-0", look.under)} {...part("words", "turn")}><WorkingLine dense owl={false} className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
-          : says?.text ? <span className={cn("min-w-0 truncate", look.small, look.under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
+      {found ? <span className={cn("truncate text-muted-foreground", look.small, under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
+        : says?.turn ? <span className={cn("flex min-w-0", under)} {...part("words", "turn")}><WorkingLine dense owl={false} className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
+          : says?.text ? <span className={cn("min-w-0 truncate", look.small, under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
     </>
   );
 }

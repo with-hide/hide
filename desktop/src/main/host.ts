@@ -55,7 +55,7 @@ import { redact } from "../../../web/src/redact";
 import { ChildRunner, executableFile, type ChildResult } from "./spawn";
 import { fallbackScreen, fallbackScript, statusPageFile } from "./statusPage";
 import { MIN_SIZE, readWindowState, restoreBounds, windowStatePath, writeWindowState } from "./windowState";
-import { openRoute, probe, probeRequest } from "./localPath";
+import { openRoute, probe, probeRequest, type Probed } from "./localPath";
 import { ExternalFiles, agentOpen, clickedRoute, outsideFilesStore } from "./externalFiles";
 import { WAKE_TIMEOUT_MS, wakeRequest, type WakeCause } from "./hideAiWake";
 import { inBackground } from "./inBackground";
@@ -1024,26 +1024,36 @@ export class DesktopHost {
         this.log.event("probe_paths.refused", { reason: "sender" });
         return [];
       }
-      const paths = probeRequest(reported);
-      if (paths === null) {
-        this.log.event("probe_paths.refused", { reason: "paths" });
-        return [];
-      }
-      return probe(paths);
+      return this.probeLocalPaths(reported);
     });
     ipcMain.on(OPEN_PATH_CHANNEL, (event: IpcMainEvent, reported: unknown) => {
       if (!this.fromShell(event)) {
         this.log.event("open_path.refused", { reason: "sender" });
         return;
       }
-      const target = fromPage(reported);
-      if (target === null) {
-        this.log.event("open_path.refused", { reason: "path" });
-        return;
-      }
-      this.openWithSystem(target);
+      this.openLocalPath(reported);
     });
     this.listenExternalFiles();
+  }
+
+  /** Which of the paths a page named exist on this computer and what they are, for a page whose sender was checked: this window's, or the small ask window's. */
+  probeLocalPaths(reported: unknown): Promise<Probed[]> {
+    const paths = probeRequest(reported);
+    if (paths === null) {
+      this.log.event("probe_paths.refused", { reason: "paths" });
+      return Promise.resolve([]);
+    }
+    return probe(paths);
+  }
+
+  /** A path a page named handed to the system (`openWithSystem`), for a page whose sender was checked: this window's, or the small ask window's. */
+  openLocalPath(reported: unknown): void {
+    const target = fromPage(reported);
+    if (target === null) {
+      this.log.event("open_path.refused", { reason: "path" });
+      return;
+    }
+    this.openWithSystem(target);
   }
 
   /** Hands `target` (a physical path) to the system: its default application, or the file manager when opening would run it. */
@@ -1998,7 +2008,8 @@ export class DesktopHost {
     }
   }
 
-  private openExternal(url: string): void {
+  /** A web or mail address handed to the system's default app, anything else refused (`externalLink`): a page's own link, and a link pressed in the small ask window. */
+  openExternal(url: string): void {
     const link = externalLink(url);
     if ("refused" in link) {
       this.log.event("link.refused", link.refused === "unparsable" ? { reason: "unparsable" } : { protocol: link.protocol });

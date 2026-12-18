@@ -121,7 +121,7 @@ function TabRenameInput({ entry, actions, onCancel }: { entry: StripTab; actions
           }}
         />
       </TooltipTrigger>
-      <TooltipContent side="bottom" align="start" className="max-w-none whitespace-nowrap text-destructive" id="tab-rename-failure" role="status">{t("shell.renameFailed")}</TooltipContent>
+      <TooltipContent side="bottom" align="start" className="max-w-max whitespace-nowrap text-destructive" id="tab-rename-failure" role="status">{t("shell.renameFailed")}</TooltipContent>
     </Tooltip>
   );
 }
