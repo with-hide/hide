@@ -175,6 +175,23 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   expect((calls.sends[0] as { context: string }).context).toContain('"배포 몇 시?"');
 });
 
+// Operator, 2026-12-18: ⌘W in the small window closes it as an ordinary window's close does, Ctrl+W on Windows and Linux.
+it("folds the window on ⌘W on macOS and Ctrl+W elsewhere, from the box or the conversation, and never closes it", async () => {
+  for (const [platform, keys] of [["darwin", { metaKey: true }], ["win32", { ctrlKey: true }]] as const) {
+    bridge.fold.mockClear();
+    bridge.close.mockClear();
+    await render(platform);
+    await act(async () => push(ready("p1")));
+    await press("w", { code: "KeyW", ...keys });
+    await act(async () => box().blur());
+    await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true, cancelable: true, ...keys })));
+    // The other system's modifier is a key like any other.
+    await press("w", { code: "KeyW", ...(platform === "darwin" ? { ctrlKey: true } : { metaKey: true }) });
+    expect([platform, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([platform, 2, 0]);
+    await act(async () => root!.unmount());
+  }
+});
+
 /** A file of `bytes` as the system hands it to the box, read through its stream as a browser's is. */
 function systemFile(name: string, bytes: number[]): File {
   const file = new File([new Uint8Array(bytes)], name);

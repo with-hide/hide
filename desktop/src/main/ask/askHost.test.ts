@@ -1250,6 +1250,24 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Operator, 2026-12-18: ⌘W (Ctrl+W) in the small window should close it as an ordinary window closes; the menu's close
+  // went on to Hide's main window and closed a tab there.
+  it("folds the small window on the menu's close while it holds the keyboard, keeping the command from Hide's main window", async () => {
+    const { host, click, ask } = setup();
+    host.warm();
+    host.chordPressed();
+    await flush();
+    click(300, 300, "w-1");
+    // Another window holds the keyboard: the close is Hide's main window's, as before.
+    ask().focused = false;
+    const elsewhere = host.menuCommand("close_tab");
+    ask().focused = true;
+    const other = host.menuCommand("new_tab");
+    const closed = host.menuCommand("close_tab");
+    expect([elsewhere, other, closed, ask().visible, ask().destroyed, world.shortcuts.has("Escape")]).toEqual([false, false, true, false, false, false]);
+    host.cool();
+  });
+
   // Operator, 2026-12-18: the chord while the small window is out puts it away in one press, whatever stands in it.
   it("hides the small window on the chord while it is out, a pick up or not, and brings it back on the next", async () => {
     const { host, click, ask, updates } = setup();

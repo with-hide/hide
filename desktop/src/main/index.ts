@@ -159,13 +159,17 @@ if (!app.requestSingleInstanceLock()) {
   let current: readonly Command[] = systemRegistry(system);
   // Desk is off until the page reports otherwise (D-76): its command is then left out.
   let desk = false;
+  // A menu command goes to Hide's main window, but the small window holding the keyboard takes its own close (⌘W).
+  const menuSend = (id: Parameters<typeof host.sendCommand>[0]) => {
+    if (!ask?.menuCommand(id)) host.sendCommand(id);
+  };
   const showMenu = (registry: readonly Command[], force = false) => {
     current = registry;
     const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron), askOn(), arrow?.on]);
     if (key === shown && !force) return;
     shown = key;
     Menu.setApplicationMenu(
-      Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem(), askArrow: arrowItem() })),
+      Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: menuSend, developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem(), askArrow: arrowItem() })),
     );
     showTray(true);
   };

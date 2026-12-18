@@ -1282,6 +1282,18 @@ export class AskHost {
     if (this.askOut()) this.fold();
   }
 
+  /**
+   * An app-menu command while the small window holds the keyboard: its close (`close_tab`, `close_pane`: ⌘W, Ctrl+W, and
+   * with ⇧) folds it as the chord does, whatever stands in it, and goes no further, so it never closes a tab of Hide's main
+   * window (operator, 2026-12-18); whether it took the command.
+   */
+  menuCommand(id: string): boolean {
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed() || !ask.isFocused() || (id !== "close_tab" && id !== "close_pane")) return false;
+    this.fold();
+    return true;
+  }
+
   /** `작은 창에서 보기` on a card over the desk Hide: the small window unfolds beside it with the keyboard. */
   unfoldBesideHide(): void {
     if (!this.askOut()) this.toggle();
