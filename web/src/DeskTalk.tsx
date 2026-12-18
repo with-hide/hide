@@ -416,7 +416,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     onMention: room.mention,
     // A letter's other side opens at the left, as every session the conversation names.
     onHanded: (paneId) => room.pane(paneId),
-    onFile: (file, external) => actions.openFileLink(file, external),
+    // A file the bot's conversation names opens on its desk at the right, a thread there giving way (operator decision
+    // 2026-12-17); a thread's opens on that thread's desk at its left.
+    onFile: centre ? (file, external) => actions.deskConversationFile(file, external) : (file, external) => actions.openFileLink(file, external),
   };
   const queued = page?.queued ?? NO_QUEUED;
   const paused = page?.queued_paused ?? false;

@@ -29,6 +29,7 @@ import { commandLabel } from "./shortcutLabels";
 import { keyboardInputRevision, noteDrawnViews, useKeyboardOwner } from "./viewFocus";
 import { areasOf, displayIdentity, displayMenu, displayName, focusRequestArrived, isFixedDisplay, placeKey, shownDisplays, workspaceKey, showsSameDocument, VIEW_WORDS, type ViewMenuId, type ViewWorkspace } from "./viewLayout";
 import { findArea, locateDisplay } from "./areaLayout";
+import { GlanceBack } from "./components/desk/glance-panel";
 import { DeskExpandButton, DeskPairButton, DeskWideButton, PairOthers } from "./DeskPairControls";
 import { DESK_SCREEN, type DeskWorkspace } from "./deskDesk";
 import { drawnPair, pairFolds } from "./pairView";
@@ -60,7 +61,8 @@ export function ViewAreas({ actions }: { actions: Actions }) {
 }
 
 /** What Desk's own desk draws differently (PRD desk-own-desk D-01, D-16, B18, B40): its strip's `⤢` and `✕`, which hide the desk and leave its tabs. */
-export type DeskTreeEnds = { onClose: () => void; expanded: boolean; onExpand: () => void };
+/** The desk's own ends: its `✕` and `⤢`, and `back`, `‹ 개요` at its first area's strip start while the desk stands in 개요's place. */
+export type DeskTreeEnds = { onClose: () => void; expanded: boolean; onExpand: () => void; back?: (() => void) | null };
 
 /**
  * Desk's own desk (PRD desk-own-desk D-01, B1-B6, B12): the same View areas
@@ -192,6 +194,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
   const adapter: AreaAdapter<ViewDisplaySnapshot> = {
     words: VIEW_WORDS,
     inStrip,
+    barStart: desk?.back ? (area) => (areasOf(layout.root)[0]?.id === area.id ? <span className="flex shrink-0 items-center pl-xxs" data-desk-back="true"><GlanceBack onBack={desk.back!} /></span> : null) : undefined,
     barEnd: inStrip ? (area) => <PairOthers hidden={area.displays.filter((display) => display.id !== area.active && !inStrip(display))} label={(display) => tabLabel(display, t)} actions={actions} /> : undefined,
     keyboardArea: owner.kind === "view" && owner.workspace === checkoutId ? owner.areaId : null,
     label: (display) => tabLabel(display, t),

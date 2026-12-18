@@ -94,9 +94,15 @@ describe("the connections scene", () => {
     ]);
   });
 
-  it("puts the AI's answer on its own line under the question it read, never on top of it", async () => {
+  it("stands Pickle, Muse and Claude Duet outside Hide, each with its app icon, and puts Pickle's answer on its own line under the question it read", async () => {
     const scene = await draw("connections", 4_500);
-    const [question, answer] = [...scene.querySelectorAll<SVGTextElement>("[data-scene-ai-line]")];
+    const assistants = [...scene.querySelectorAll<SVGGElement>("[data-scene-assistant]")];
+    expect(assistants.map((one) => [one.dataset.sceneAssistant, one.textContent, one.querySelector("img") !== null])).toEqual([
+      ["muse", "Muse", true],
+      ["claude-duet", "Claude Duet", true],
+      ["pickle", "PickleWhich stocks first?Chips first", true],
+    ]);
+    const [question, answer] = [...scene.querySelectorAll<SVGTextElement>('[data-scene-assistant="pickle"] [data-scene-ai-line]')];
     expect([question!.dataset.sceneAiLine, answer!.dataset.sceneAiLine]).toEqual(["question", "answer"]);
     expect(Number(answer!.getAttribute("y"))).toBeGreaterThan(Number(question!.getAttribute("y")));
   });
@@ -186,6 +192,43 @@ describe("the Hide Bot scene", () => {
     expect(post.querySelector("[data-automation-face]")).not.toBeNull();
     expect(post.querySelector('[data-desk-line="10"] [data-desk-line-words]')?.textContent).toBe("Summed it up.");
     expect(scene.querySelector('[data-desk-line="9"] [data-desk-line-words]')?.textContent).toBe("Done. Take a look?");
+  });
+});
+
+describe("the local Hide scene", () => {
+  it("lights the whole square and the part each tool on this computer reaches, then has Pickle reach the 봇 part alone from outside", async () => {
+    const beats = [];
+    for (const at of [0, 700, 1_300, 1_900, 2_500, 3_300, SCENES["local-hide"].stillAt]) {
+      const scene = await draw("local-hide", at);
+      const landed = [...scene.querySelectorAll<HTMLElement>('[data-scene-tool-landed="true"]')].map((tool) => tool.dataset.sceneTool);
+      const lit = [...scene.querySelectorAll<HTMLElement>('[data-scene-part-lit="true"]')].map((part) => part.dataset.scenePart);
+      beats.push([scene.dataset.sceneBeat, landed.join(","), scene.querySelector<HTMLElement>("[data-scene-square]")!.dataset.sceneSquare, lit.join(","), scene.querySelector<HTMLElement>('[data-scene-assistant="pickle"]')!.dataset.sceneAssistantLit]);
+    }
+    expect(beats).toEqual([
+      ["still", "", "still", "", "false"],
+      ["inside", "Claude", "lit", "agents", "false"],
+      ["inside", "Claude,Codex", "lit", "agents", "false"],
+      ["inside", "Claude,Codex,Orca", "lit", "bots", "false"],
+      ["inside", "Claude,Codex,Orca,Herdr", "lit", "automations", "false"],
+      ["outside-sends", "Claude,Codex,Orca,Herdr", "still", "", "true"],
+      ["outside-in", "Claude,Codex,Orca,Herdr", "still", "", "true"],
+    ]);
+    expect((await draw("local-hide", 3_700)).querySelector<HTMLElement>('[data-scene-part-lit="true"]')?.dataset.scenePart).toBe("bots");
+  });
+
+  it("holds the four tools and Hide's four parts inside this computer, and the assistants outside it on a bot connection", async () => {
+    const scene = await draw("local-hide", SCENES["local-hide"].stillAt);
+    const inside = scene.querySelector('[data-scene-side="local"]')!;
+    expect([...inside.querySelectorAll<HTMLElement>("[data-scene-tool]")].map((tool) => [tool.dataset.sceneTool, tool.querySelector("img") !== null, tool.querySelector("[data-scene-result]")!.textContent])).toEqual([
+      ["Claude", true, "Agent started"], ["Codex", true, "Agents at work"], ["Orca", true, "Handed to a bot"], ["Herdr", true, "Automation added"],
+    ]);
+    expect([...inside.querySelectorAll<HTMLElement>("[data-scene-part]")].map((part) => part.dataset.scenePart)).toEqual(["agents", "missions", "automations", "bots"]);
+    expect([...inside.querySelectorAll<HTMLElement>("[data-scene-row]")].map((row) => row.dataset.sceneRow)).toEqual(["Fix the sign-in error", "Fix the API tests", "Show payment failures", "Morning market briefing", "Weekly report"]);
+    expect([...inside.querySelectorAll<HTMLElement>("[data-scene-bot]")].map((bot) => [bot.dataset.sceneBot, bot.dataset.sceneBotLit])).toEqual([["Hide", "false"], ["Investing", "true"], ["Marketing", "false"]]);
+    expect(inside.querySelector("[data-scene-assistant]")).toBeNull();
+    const outside = scene.querySelector('[data-scene-side="outside"]')!;
+    expect([...outside.querySelectorAll<HTMLElement>("[data-scene-assistant]")].map((one) => one.dataset.sceneAssistant)).toEqual(["pickle", "Muse", "Claude Duet"]);
+    expect([...scene.querySelectorAll("[data-scene-side-note]")].map((note) => note.textContent)).toEqual(["No connection · all of Hide", "Bot connection · With this bot only"]);
   });
 });
 

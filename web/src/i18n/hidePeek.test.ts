@@ -13,7 +13,7 @@ describe("the name Hide & Peek", () => {
     const catalog: Record<string, string> = { ...(language === "en" ? english : catalogs[language]), ...CHAPTER_WORDS[language] };
     it(`is the name itself in ${language} where a screen names the feature`, () => {
       for (const key of NAMED_BY_ITS_OWN_STRING) expect(catalog[key]).toBe(NAME);
-      for (const key of ["native.ask.hotkeyTaken", "native.ask.failedTitle", "practice.bots.open.text"] as const) expect(catalog[key]).toContain(NAME);
+      for (const key of ["native.ask.hotkeyTaken", "native.ask.failedTitle"] as const) expect(catalog[key]).toContain(NAME);
     });
 
     it(`leaves no line of ${language} on an old name`, () => {
@@ -26,10 +26,9 @@ describe("the name Hide & Peek", () => {
     });
   }
 
-  it("follows the particle of the name in Korean: 픽 takes 을 and 으로", () => {
+  it("follows the particle of the name in Korean: 픽 takes 을", () => {
     const ko: Record<string, string> = { ...catalogs.ko, ...CHAPTER_WORDS.ko };
     expect(ko["native.ask.failedTitle"]).toBe("Hide & Peek을 열지 못했어요");
-    expect(ko["practice.bots.open.text"]).toContain("Hide & Peek으로 물은 말");
     expect(ko["native.ask.hotkeyTaken"]).toContain("Hide & Peek을 꺼 두었어요");
   });
 });

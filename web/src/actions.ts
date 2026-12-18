@@ -107,7 +107,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, foldConversationDesk, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3286,6 +3286,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /** The room head's counts (contract B19): 개요 at the right, unfolded and at its top, in place of whatever stood there. */
     deskGlanceTop() {
+      ui().setDeskRoom(foldConversationDesk);
       this.deskGlanceBack();
       ui().setDeskRoom(toTop);
     },
@@ -3315,6 +3316,25 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (ui().deskNarrow) return ui().setDeskRoom((room) => showGlance(room, true));
       const { bot } = ui().deskRoom;
       if (useShellStore.getState().desk?.lane.bot_sides?.[bot]?.glance_folded) this.deskGlanceFold(false);
+    },
+
+    /**
+     * `‹ 개요` at the start of the conversation's desk standing in 개요's place (operator decision 2026-12-17): the desk
+     * folds, its tabs kept, and 개요 stands there again, unfolded, as `‹ 개요` over the bot settings brings it.
+     */
+    deskDeskBack() {
+      ui().setDeskRoom(hideDesk);
+      this.deskGlanceBack();
+    },
+
+    /**
+     * A file chip in the bot's conversation pressed (operator decision 2026-12-17): it opens on the conversation's desk,
+     * which stands at the right in 개요's place, a thread standing there giving way since the operator asked; a press on
+     * the modifier goes where `openFileLink` sends it, moving nothing in the room.
+     */
+    deskConversationFile(file: import("./answerPaths").FoundAnswerPath, external: boolean) {
+      if (!external) ui().setDeskRoom((room) => closeDeskSession(room));
+      this.openFileLink(file, external);
     },
 
     /** The desk's `✕`, Escape or a press on the dimmed outside (B18): the desk hides and its tabs stay. */

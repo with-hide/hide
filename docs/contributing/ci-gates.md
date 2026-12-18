@@ -75,6 +75,7 @@ The `herdr names` reasons, one per entry of `scripts/herdr-names-allowlist.json`
 - `prd-slug`: a PRD slug that names a decision in a comment.
 - `to-rewrite`: a comment, doc sentence, prompt or string that explains current behaviour by what Herdr did; rewrite it and remove the entry.
 - `guard`: the gate itself, its check, its documentation and the workflow line that runs it.
+- `outside-tool`: an AI tool outside Hide that runs `hide` on this computer, named with its own mark in a What's new picture (operator decision 2026-12-18).
 
 No test leaves a required gate: CI retries a failed test once and files a flaky one as an issue with a deadline, there is no quarantine tag or step, and a Rust test is never ignored for flakiness; [docs/TESTING.md](../../docs/TESTING.md#flaky-tests) owns the policy.
 
