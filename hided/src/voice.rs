@@ -192,7 +192,7 @@ impl Connection {
             Err(hide_voice::AudioError::Invalid) => {
                 vec![error_frame(Some(session), Reason::InvalidRequest)]
             }
-            Err(hide_voice::AudioError::EngineGone) => self.engine_gone(&session.to_owned()),
+            Err(hide_voice::AudioError::EngineGone) => self.engine_gone(session),
         })
     }
 

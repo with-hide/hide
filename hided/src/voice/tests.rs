@@ -46,8 +46,7 @@ fn assert_invalid(def: &str, instance: Value) {
 /// the gate is released, so the first one's result is on its way by then.
 struct Fake {
     count: usize,
-    gate:
-        Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>>,
+    gate: Gate,
 }
 
 impl Transcriber for Fake {
@@ -71,8 +70,9 @@ impl Transcriber for Fake {
     }
 }
 
-type Gate =
-    Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>>;
+/// Where the stand-in engine reached its gate, and what releases it.
+type GateEnds = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+type Gate = Arc<std::sync::Mutex<Option<GateEnds>>>;
 
 /// A dictation service whose model is in place when `ready`.
 fn dictation(ready: bool) -> (Arc<Dictation>, tempfile::TempDir) {
