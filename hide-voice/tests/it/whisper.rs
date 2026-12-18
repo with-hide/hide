@@ -1,0 +1,156 @@
+//! A real recording through real Whisper, phrase by phrase.
+//!
+//! Ignored by default: it downloads a pinned model once, and a test that
+//! needs the network must never fail CI at random (docs/testing/flaky.md).
+//! The verify checker runs it on the Mac mini, with the model cached in the
+//! folder `HIDE_TEST_VOICE_MODELS` names:
+//!
+//! ```sh
+//! HIDE_TEST_VOICE_MODELS=~/.cache/hide-voice-test \
+//!   bash scripts/verify-cargo.sh test-scoped -p hide-voice --test it -- --ignored --nocapture
+//! ```
+//!
+//! `HIDE_TEST_VOICE_SPEC=dictation` runs it with the model dictation ships
+//! with instead of the small one.
+
+use hide_voice::{
+    Event, IDLE_UNLOAD, ModelSpec, ModelState, ModelStore, RATE, Voice, cpu_supported,
+    whisper_loader,
+};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// Whisper small, quantized: small enough to cache, and the smallest that
+/// still writes Korean as Korean.
+const SMALL: ModelSpec = ModelSpec {
+    file: "ggml-small-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+    sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    size: 190_085_487,
+};
+
+/// "오늘 pull request 리뷰를 끝냈어요." and, after a 1.3 s pause,
+/// "다음은 Windows build를 확인할게요.", spoken by a Korean voice at
+/// 16 kHz: two phrases and the end of an utterance between them.
+const RECORDING: &[u8] = include_bytes!("../fixtures/korean-english.wav");
+
+fn models() -> PathBuf {
+    std::env::var_os("HIDE_TEST_VOICE_MODELS")
+        .map(PathBuf::from)
+        .expect("HIDE_TEST_VOICE_MODELS names the folder the test model is cached in")
+}
+
+/// The model, downloaded into the cache the first time.
+fn ready(spec: ModelSpec) -> std::sync::Arc<ModelStore> {
+    let (told, states) = mpsc::channel();
+    let told = std::sync::Mutex::new(told);
+    let store = ModelStore::new(models(), spec, move |state| {
+        let _ = told.lock().unwrap().send(state);
+    });
+    if store.download() != ModelState::Ready {
+        loop {
+            match states.recv_timeout(Duration::from_secs(30 * 60)) {
+                Ok(ModelState::Ready) => break,
+                Ok(ModelState::Failed(failure)) => panic!("the download failed: {failure:?}"),
+                Ok(_) => {}
+                Err(_) => panic!("the model took too long"),
+            }
+        }
+    }
+    store
+}
+
+/// The samples of a 16 kHz mono 16-bit WAV file, as its bytes.
+fn pcm(wav: &[u8]) -> &[u8] {
+    assert_eq!(&wav[..4], b"RIFF");
+    let mut at = 12;
+    while at + 8 <= wav.len() {
+        let size = u32::from_le_bytes(wav[at + 4..at + 8].try_into().unwrap()) as usize;
+        if &wav[at..at + 4] == b"fmt " {
+            let format = &wav[at + 8..];
+            assert_eq!(u16::from_le_bytes([format[2], format[3]]), 1, "mono");
+            let rate = u32::from_le_bytes(format[4..8].try_into().unwrap());
+            assert_eq!(rate as usize, RATE);
+        }
+        if &wav[at..at + 4] == b"data" {
+            return &wav[at + 8..at + 8 + size];
+        }
+        at += 8 + size + size % 2;
+    }
+    panic!("no data chunk");
+}
+
+/// What dictating the recording in `language` comes out as, sent in real
+/// time's 100 ms chunks but as fast as the engine takes them.
+fn dictate(voice: &Voice, language: Option<&'static str>) -> Vec<Event> {
+    let (tx, events) = mpsc::channel();
+    let mut session = voice
+        .start(language, Box::new(move |event| tx.send(event).is_ok()))
+        .expect("a session");
+    let started = Instant::now();
+    for chunk in pcm(RECORDING).chunks(RATE / 10 * 2) {
+        session.audio(chunk).unwrap();
+    }
+    session.stop();
+    let mut seen = Vec::new();
+    loop {
+        let event = events
+            .recv_timeout(Duration::from_secs(120))
+            .expect("an event");
+        println!("{:>6} ms {event:?}", started.elapsed().as_millis());
+        let last = matches!(event, Event::Final { .. } | Event::Failed(_));
+        seen.push(event);
+        if last {
+            return seen;
+        }
+    }
+}
+
+#[test]
+#[ignore = "downloads a pinned model once; run on the Mac mini (see the module's notes)"]
+fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
+    assert!(cpu_supported());
+    let spec = match std::env::var("HIDE_TEST_VOICE_SPEC").as_deref() {
+        Ok("dictation") => hide_voice::DICTATION,
+        _ => SMALL,
+    };
+    let store = ready(spec);
+    let voice = Voice::with(
+        std::sync::Arc::clone(&store),
+        whisper_loader(store),
+        IDLE_UNLOAD,
+        true,
+    );
+    // The interface language as a hint, and detection per phrase: both
+    // read the same words; the hint saves detection's second pass.
+    for language in [Some("ko"), None] {
+        println!("language {language:?}");
+        let events = dictate(&voice, language);
+        let [
+            Event::Phrase {
+                index: 0,
+                text: first,
+            },
+            Event::UtteranceEnd,
+            Event::Phrase {
+                index: 1,
+                text: second,
+            },
+            Event::Final {
+                text,
+                capped: false,
+            },
+        ] = events.as_slice()
+        else {
+            panic!("two phrases with the end of an utterance between: {events:#?}");
+        };
+        assert_eq!(text, &format!("{first} {second}"));
+        // Korean written as Korean, and each phrase's own words in it.
+        assert!(first.contains("리뷰") && first.contains("오늘"), "{first}");
+        assert!(
+            second.contains("빌드") && second.contains("확인"),
+            "{second}"
+        );
+    }
+}
