@@ -2156,7 +2156,7 @@ fn a_bot_thread_is_a_recent_place_until_it_or_its_bot_is_deleted() {
     call(&mut runtime, json!({"delete": {"thread": 3}})).unwrap();
     assert_eq!(
         places(&runtime),
-        json!([thread("b1", 2), thread("hide", 1), {"kind": "desk", "bot": "hide"}])
+        json!([thread("hide", 1), thread("b1", 2), {"kind": "desk", "bot": "hide"}])
     );
     delete(&mut runtime, "b1").unwrap();
     assert_eq!(
