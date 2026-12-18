@@ -114,8 +114,8 @@ it("turns talk on with the chord pressed twice, a single press staying dictation
   expect(box.bar()?.dataset.talkBar).toBe("converting");
   await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session, text: "들리니", capped: false } }));
   expect(posted).toEqual(["들리니"]);
-  // Taken, with nothing said yet of the conversation answering: it listens for the next turn.
-  expect(box.bar()?.dataset.talkBar).toBe("listening");
+  // Taken: 답하는 중 until the conversation says it answers, an answer lands or the person speaks.
+  expect(box.bar()?.dataset.talkBar).toBe("answering");
   // `대화 끝` ends it; the words the box held before stay, the spoken turn never was the box's.
   await act(async () => box.container.querySelector<HTMLElement>("[data-talk-end]")!.click());
   expect(box.bar()).toBeNull();

@@ -22,7 +22,7 @@ import type { DeskItem } from "../snapshot";
 import { useShellStore } from "../store";
 import { configureVoice, hideVoice, loseVoiceConnection, pressVoice, receiveVoiceFrame, releaseVoiceBox, useVoiceStore, type VoiceLink } from "./dictation";
 import { configureSpeech, VOICES_WAIT_MS, type SpeechHost } from "./speech";
-import { echoGrace, endTalk, HOLD_RETRY_MS, openTalkPort, startTalk, talkAnswered, talkPhase, useTalkAnswers, useTalkStore } from "./talk";
+import { echoGrace, endTalk, HOLD_RETRY_MS, openTalkPort, startTalk, talkAnswered, talkBusy, talkPhase, useTalkAnswers, useTalkStore } from "./talk";
 
 type Sent = { kind: string; session?: string };
 let sent: Sent[];
@@ -268,6 +268,38 @@ describe("talk mode", () => {
     expect(voice.cancelled).toBeGreaterThan(cancelled);
     // The connection's close cancels its session on the daemon itself; every other way out cancels it here.
     if (!kinds().includes("voice_cancel")) expect(_).toBe("the connection lost");
+  });
+
+  it("says 답하는 중 from the core taking the turn until its conversation says it answers, with no 듣는 중 between", async () => {
+    await talking();
+    phrase(0, "질문");
+    pause();
+    await final();
+    // Taken, its turn not in the snapshot yet: nothing else says the conversation answers.
+    busy = false;
+    expect(phase()).toBe("answering");
+    // The conversation says it answers: its say rules from now.
+    busy = true;
+    talkBusy("room");
+    expect(phase()).toBe("answering");
+    busy = false;
+    expect(phase()).toBe("listening");
+  });
+
+  it("ends 답하는 중 for a taken turn when an answer lands or the person speaks", async () => {
+    await talking();
+    phrase(0, "첫 질문");
+    pause();
+    await final();
+    busy = false;
+    phrase(0, "아 그리고");
+    expect(phase()).toBe("listening");
+    pause();
+    await final();
+    busy = false;
+    expect(phase()).toBe("answering");
+    talkAnswered("room", { id: 9, text: "답이에요." });
+    expect(phase()).toBe("reading");
   });
 
   it("keeps the answer shown, says the failure in the log only, and listens again when the voice fails mid-answer", async () => {

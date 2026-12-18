@@ -103,9 +103,8 @@ test("talks in the bot room: the waveform listens, the words go marked 🎤 at t
       // And it listens again, on a new engine session for the next turn.
       await expect(box.locator("[data-talk-bar='listening']")).toBeVisible({ timeout: 30_000 }); // wait-ok: the reading ends
       const round = await watched(page);
-      // 답하는 중 shows while the seat answers, which the stand-in may do faster than a frame, and 듣는 중 may stand between
-      // the turn's end and its answer's post reaching the page.
-      const order = voices.length > 0 ? /listening converting (answering )?(listening )?reading listening/ : /listening converting (answering )?listening/;
+      // 답하는 중 holds from the core taking the turn until the answer is read (or shown, with no voice): no 듣는 중 between.
+      const order = voices.length > 0 ? /listening converting answering reading listening/ : /listening converting answering listening/;
       expect(round.phases.filter((one) => one !== "off").join(" ")).toMatch(order);
       expect(round.spoken).toEqual(voices.length > 0 ? ["Done"] : []);
       expect(round.starts).toBe(2);

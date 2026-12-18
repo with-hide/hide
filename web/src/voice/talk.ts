@@ -56,6 +56,12 @@ export type TalkState = {
   converting: boolean;
   /** Turns waiting for the box to send them (`TalkSend`'s `later`). */
   held: number;
+  /**
+   * A turn the core took whose conversation has not yet said it answers: between the core's taking it and its turn
+   * reaching the snapshot nothing else says 답하는 중. It ends when the box first reports its conversation busy
+   * (`talkBusy`), an answer lands, or the person speaks.
+   */
+  awaiting: boolean;
   /** The answer being read, by its item id; null while nothing is read. */
   reading: number | null;
   /** Whether this page reads aloud: null until its voices are known, false with none (Linux without a voice). */
@@ -94,7 +100,7 @@ export function talkPhase(talk: TalkState, session: VoiceSession | null, busy: b
   if (talk.reading !== null) return "reading";
   if (talk.converting || (session?.phase === "finishing" && session.phrases.some(Boolean))) return "converting";
   if (session?.phrases.some(Boolean)) return "listening";
-  return busy || talk.held > 0 ? "answering" : "listening";
+  return busy || talk.held > 0 || talk.awaiting ? "answering" : "listening";
 }
 
 /** Waveform or chord twice in `box`: talk starts there, listening; whatever keeps it from starting ends it again. */
@@ -112,7 +118,7 @@ export function startTalk(box: string): void {
   lately = [];
   queue = [];
   phraseMs = null;
-  useTalkStore.setState({ talk: { box, since: Date.now(), converting: false, held: 0, reading: null, voice: null } });
+  useTalkStore.setState({ talk: { box, since: Date.now(), converting: false, held: 0, awaiting: false, reading: null, voice: null } });
   void voicesReady().then((voice) => {
     if (talkNow()?.box !== box) return;
     if (!voice) log("no voice to read with: answers only show");
@@ -163,6 +169,7 @@ function heard(text: string): boolean {
     log(`a phrase of ${[...text].length} characters was taken for the reading heard back and dropped`);
     return false;
   }
+  if (talk.awaiting) setTalk({ awaiting: false });
   if (talk.reading !== null) {
     log(`the person spoke over answer ${talk.reading}: reading stops`);
     stopReading();
@@ -213,7 +220,7 @@ function offerHeld(): void {
     }
     // Taken, or refused and said under the bar as a typed send's refusal is: the next held turn goes.
     held.shift();
-    setTalk({ held: held.length });
+    setTalk({ held: held.length, ...(answer === "taken" ? { awaiting: true } : {}) });
     if (held.length > 0) offerHeld();
   });
 }
@@ -222,6 +229,7 @@ function offerHeld(): void {
 export function talkAnswered(box: string, answer: { id: number; text: string }): void {
   const talk = talkNow();
   if (talk?.box !== box) return;
+  if (talk.awaiting) setTalk({ awaiting: false });
   // The person is speaking: the answer shows and is not read over them.
   const session = useVoiceStore.getState().session;
   if (!answer.text || talk.voice === false || session?.phrases.some(Boolean) || talk.converting) return;
@@ -266,6 +274,11 @@ hookTalk({
     over();
   },
 });
+
+/** The conversation box `box` talks to says it answers: a turn it took is its to show as 답하는 중 from now. */
+export function talkBusy(box: string): void {
+  if (talkNow()?.box === box && talkNow()?.awaiting) setTalk({ awaiting: false });
+}
 
 /** Box `box` sends talk's turns with `send` from now; the answer takes it back, and ends a talk there. */
 export function openTalkPort(box: string, send: TalkSend): () => void {

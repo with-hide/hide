@@ -47,7 +47,7 @@ import { recallStep, type RecallPlace, type Recalled } from "./recall";
 import { useVoiceBox } from "../../voice/useVoiceBox";
 import { clearVoiceLine, useVoiceStore } from "../../voice/dictation";
 import { ListeningDot, TalkBar, TalkButton, VoiceBar, VoiceButton, VoiceStop, VoiceWords, voiceLine, Waveform } from "./voice-parts";
-import { talkPhase, type TalkSend } from "../../voice/talk";
+import { talkBusy, talkPhase, type TalkSend } from "../../voice/talk";
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
 
@@ -302,6 +302,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const dictation = useVoiceBox(voice, fill, talkSend);
   const dictating = dictation?.session ?? null;
   const talking = dictation?.talk ?? null;
+  // The conversation says it answers: a turn the core took is shown by that from now (`talkBusy`).
+  const talks = talking !== null;
+  useEffect(() => {
+    if (busy && talks && voice) talkBusy(voice);
+  }, [busy, talks, voice]);
   const changed = (text: string, caret: number) => {
     caretAt.current = caret;
     if (voice) clearVoiceLine(voice);
