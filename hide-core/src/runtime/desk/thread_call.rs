@@ -2798,7 +2798,9 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         let first = json!({"send":{"text":"오늘 미션 어디까지 왔어","source":"conversation","intent":"a","spoken":true}});
-        let room = call(&mut runtime, first).unwrap()["thread"].as_u64().unwrap();
+        let room = call(&mut runtime, first).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
         let taken = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         call(
@@ -2840,8 +2842,17 @@ pub(super) mod tests {
             json!({"kind":"user","id":1,"text":"x","at_ms":0,"mentions":[]}),
         )
         .unwrap();
-        assert!(matches!(older, crate::model::DeskItem::User { spoken: false, .. }));
-        assert!(runtime.snapshot.desk.as_ref().is_some_and(|desk| desk.spoken_posts));
+        assert!(matches!(
+            older,
+            crate::model::DeskItem::User { spoken: false, .. }
+        ));
+        assert!(
+            runtime
+                .snapshot
+                .desk
+                .as_ref()
+                .is_some_and(|desk| desk.spoken_posts)
+        );
     }
 
     #[test]
