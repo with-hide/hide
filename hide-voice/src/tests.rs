@@ -549,3 +549,25 @@ fn the_first_session_says_the_model_is_loading_until_it_is_loaded_and_the_next_d
     assert_eq!(states, [ModelState::Loading, ModelState::Ready]);
     assert_eq!(rig.voice.models().state(), ModelState::Ready);
 }
+
+/// The engine's C++ build puts only the folders that hold a library on the
+/// library path every test binary of a run gets (`PATH` on Windows), never
+/// its whole CMake tree, which made `PATH` too long for `cmd.exe` to start
+/// `powershell.exe` in every other crate's tests
+/// (vendor/whisper-rs-sys/PATCHES.md).
+#[test]
+fn the_engine_s_build_puts_few_folders_on_the_library_path() {
+    let name = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    let value = std::env::var_os(name).unwrap_or_default();
+    let folders: Vec<_> = std::env::split_paths(&value)
+        .filter(|folder| folder.to_string_lossy().contains("whisper-rs-sys"))
+        .collect();
+    println!("{} whisper-rs-sys folders on {name}", folders.len());
+    assert!(folders.len() <= 8, "{folders:#?}");
+}
