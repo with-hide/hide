@@ -409,6 +409,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   useEffect(() => {
     if (isFolded) setInside(false);
   }, [isFolded]);
+  // A box folded away ends its listening: the words heard have nowhere to show.
+  useEffect(() => {
+    if (isFolded && listening) dictation?.cancel();
+  }, [isFolded, listening]);
   // 🎤: after 📎 in the bar, before send in the one-line box.
   const voiceButton = dictation ? <VoiceButton chord={dictation.chord} on={dictation.line !== null} downloading={dictation.model?.state === "downloading" ? (dictation.model.percent ?? 0) : null} onPress={dictation.press} /> : null;
   const stopButton = (

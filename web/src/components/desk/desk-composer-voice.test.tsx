@@ -133,3 +133,25 @@ it("says how to get the model under the box on a press before it is there, and s
   // The box stays usable while it downloads.
   expect(box.field.closest(".hidden")).toBeNull();
 });
+
+it("ends the listening when the box folds away, with nothing inserted", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const draw = (folded: boolean) => root.render(
+    <TooltipProvider>
+      <DeskComposer value="" label="box" placeholder="" voice="room" folded={folded ? { lead: null, words: "", written: false, label: "unfold", onUnfold: () => undefined } : null} onChange={() => undefined} onSend={() => undefined} />
+    </TooltipProvider>,
+  );
+  await act(async () => draw(false));
+  await act(async () => container.querySelector<HTMLElement>("[data-voice-button]")!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+  expect(useVoiceStore.getState().session?.phase).toBe("listening");
+  await act(async () => draw(true));
+  expect(sent).toEqual(["voice_start", "voice_cancel"]);
+  expect(useVoiceStore.getState().session).toBeNull();
+});
