@@ -124,8 +124,10 @@ So a phrase is compared with every sentence of the answer being read and of the 
 After the reading ends the comparison holds for a grace taken from this machine: about twice what its engine took to write this talk's last turn down (from the turn's stop to its final) plus a second, at least three seconds and at most ten (`echoGrace`), three until a turn was measured, so a Mac answers freely within seconds and a processor without a GPU still drops its late echo.
 A phrase half or more of whose units are in those sentences is the reading heard back and is dropped, said in the log by its length, never its words; anything else is the person, and stops the reading.
 A short phrase, fewer than six units counting every word or fewer than three once the common words are left out, says little by a share, so it is judged by what it is.
-While the voice reads it is the echo when it stands whole in what is read or more than half of its units are there, since the engine may spell one word another way (`세 개예요` for `3개예요`); the person's short interjection over the reading may then be dropped, and is logged.
-Once the reading has ended it is the echo only when it is the end of the answer just read, which the engine writes down after the voice stopped (`완료했어요.`, `Done`), so the talk never sends the bot its own closing words; a short reply quoting a choice from the middle (`B안`) or reusing the answer's words (`설치 됐어?`) is the person's.
+While the voice reads it is the echo when it stands whole in what is read or more than half of its units are there, since the engine may spell one word another way (`세 개예요` for `3개예요`); a phrase of common words alone (`what is it`, `no`) is the echo only when it stands whole.
+So a short interjection over the reading that reuses the answer's words (`설치 됐어?`, `첫 번째 걸로`) is dropped, and logged: a phrase mostly made of what is being read is taken for it.
+Once the reading has ended a short phrase is the echo only when it is the end of the answer just read, which the engine writes down after the voice stopped (`완료했어요.`, `Done`), so the talk never sends the bot its own closing words; a short reply quoting a choice from the middle (`B안`), or reusing the answer's words then, is the person's.
+The gap that stays: a short closing the engine spells differently from the text (`3개예요` read, `세 개예요` written) after the end is not its end letter for letter, and is taken for the person's.
 The unit tests hold this on transcripts modelled on Whisper's; a real room with speakers is not proven live.
 
 ### One session per machine

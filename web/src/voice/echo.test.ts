@@ -59,6 +59,9 @@ describe("talk mode's echo test", () => {
     expect(isEcho("wait is it the right one", ENGLISH, READS)).toBe(false);
     expect(isEcho("what about the other branch", ENGLISH, READS)).toBe(false);
     expect(isEcho("no that is not what I asked for", ENGLISH, READS)).toBe(false);
+    // Nothing but common words: the echo only when it stands whole in what is read, never by a share.
+    expect(isEcho("what is it", ["It is what it is."], READS)).toBe(false);
+    expect(isEcho("no", ["Yes, it is."], READS)).toBe(false);
   });
 
   it("drops the end of the answer the engine writes down after the voice stopped, a short answer whole included", () => {
