@@ -1047,7 +1047,14 @@ mod tests {
 
     #[test]
     fn a_test_s_voice_model_is_an_existing_file_named_by_an_absolute_path_under_a_fixture_home() {
-        let home = tempfile::tempdir().unwrap();
+        // A fixture HOME is made in the system's temporary folder: /tmp on
+        // Unix, the account's own on Windows (`hide_kit::layout::fixture_home`).
+        let home = if cfg!(windows) {
+            tempfile::tempdir()
+        } else {
+            tempfile::tempdir_in("/tmp")
+        }
+        .unwrap();
         std::fs::write(home.path().join(FIXTURE_HOME_MARKER), "").unwrap();
         let fixture = home.path().to_str().unwrap().to_owned();
         let model = home.path().join("tiny.bin");

@@ -142,6 +142,20 @@ async fn next(connection: &mut Connection) -> String {
         .expect("a frame")
 }
 
+/// The next frame that is not the model's state, whose states it keeps in
+/// `models`.
+async fn next_result(connection: &mut Connection, models: &mut Vec<String>) -> String {
+    loop {
+        let frame = next(connection).await;
+        let read: Value = serde_json::from_str(&frame).unwrap();
+        if read["type"] != "voice_model" {
+            return frame;
+        }
+        assert_frame(&frame, "voiceModel");
+        models.push(read["payload"]["state"].as_str().unwrap().to_owned());
+    }
+}
+
 fn start(session: &str) -> Value {
     let payload = json!({"session": session, "language": "ko"});
     assert_valid(&schema()["$defs"]["voiceStart"], &payload, "voiceStart");
@@ -215,6 +229,7 @@ fn the_contract_names_every_kind_and_frame_the_daemon_speaks() {
 async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
     let (dictation, _dir) = dictation(true);
     let mut window = dictation.connection();
+    let mut models = Vec::new();
     let ready = assert_frame(
         &window.event("voice_model_read", &json!({}))[0],
         "voiceModel",
@@ -223,12 +238,12 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
     assert!(window.event("voice_start", &start("s1")).is_empty());
     assert!(send(&mut window, "s1", &speech(1_000)).is_empty());
     assert!(send(&mut window, "s1", &hush(1_400)).is_empty());
-    let phrase = assert_frame(&next(&mut window).await, "voicePhrase");
+    let phrase = assert_frame(&next_result(&mut window, &mut models).await, "voicePhrase");
     assert_eq!(
         phrase["payload"],
         json!({"session": "s1", "index": 0, "text": "말 1 words"})
     );
-    let end = assert_frame(&next(&mut window).await, "voiceUtteranceEnd");
+    let end = assert_frame(&next_result(&mut window, &mut models).await, "voiceUtteranceEnd");
     assert_eq!(end["payload"], json!({"session": "s1"}));
     assert!(send(&mut window, "s1", &speech(600)).is_empty());
     assert_valid(
@@ -241,13 +256,19 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
             .event("voice_stop", &json!({"session": "s1"}))
             .is_empty()
     );
-    let phrase = assert_frame(&next(&mut window).await, "voicePhrase");
+    let phrase = assert_frame(&next_result(&mut window, &mut models).await, "voicePhrase");
     assert_eq!(phrase["payload"]["index"], 1);
-    let last = assert_frame(&next(&mut window).await, "voiceFinal");
+    let last = assert_frame(&next_result(&mut window, &mut models).await, "voiceFinal");
     assert_eq!(
         last["payload"],
         json!({"session": "s1", "text": "말 1 words 말 2 words", "capped": false})
     );
+    // A window that follows the model saw it load for the first session.
+    assert!(
+        models.iter().all(|state| state == "loading" || state == "ready"),
+        "{models:?}"
+    );
+    assert_eq!(*dictation.model.borrow(), ModelState::Ready);
     // Audio and a stop sent before the window read its final are dropped.
     assert!(send(&mut window, "s1", &speech(100)).is_empty());
     assert!(
