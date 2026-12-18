@@ -337,6 +337,7 @@ mod tests {
             recent_spend: None,
             records: (0..records as u64).rev().map(run).collect(),
             thread: None,
+            origin: None,
             notify: Default::default(),
             until: None,
             method: None,

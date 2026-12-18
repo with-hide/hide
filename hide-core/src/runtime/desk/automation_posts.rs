@@ -207,7 +207,11 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
     assert!(!runtime.desk.threads.line(1).unwrap().reporting);
     runtime.tick_desk_results(u64::MAX);
     assert!(
-        runtime.desk.threads.body(ROOM).is_none(),
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .is_none_or(|body| body.conversation.items.is_empty()),
         "a quiet run reaches nothing else"
     );
 

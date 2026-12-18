@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report found|nothing|unchecked|done [--note <text>]";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation add --draft --name <name> --brief <text> [--schedule <when>] --bot <id|name> [...]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report found|nothing|unchecked|done [--note <text>]";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -44,7 +44,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--method",
             "--method-step",
         ],
-        &["--worktree", "--run-now"],
+        &["--worktree", "--run-now", "--draft"],
     ),
     ("list", &[], &[]),
     ("show", &[], &[]),
@@ -119,11 +119,14 @@ pub enum Request {
     Add {
         name: String,
         task: String,
-        schedule: String,
+        /// None only for a draft (`--draft`), whose 언제 the operator fills.
+        schedule: Option<String>,
         /// What it runs: an agent in a folder, or a post to a bot.
         runs: Runs,
         run_now: bool,
         keeps: Keeps,
+        /// Put it on the reply under way as a draft card (`--draft`).
+        draft: bool,
     },
     Edit {
         id: String,
@@ -324,11 +327,15 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             if !positional.is_empty() {
                 return Err(USAGE.to_owned());
             }
-            let (Some(name), Some(task), Some(schedule)) =
+            let draft = on.contains("--draft");
+            let (Some(name), Some(task), schedule) =
                 (take("--name"), take("--brief"), take("--schedule"))
             else {
                 return Err("hide automation add needs --name, --brief and --schedule".to_owned());
             };
+            if schedule.is_none() && !draft {
+                return Err("hide automation add needs --name, --brief and --schedule".to_owned());
+            }
             let agent = agent(
                 take("--kind"),
                 take("--profile"),
@@ -346,9 +353,10 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                         project: folder,
                     })
                 }
-                None if !keeps.is_empty() => {
+                None if !keeps.is_empty() || draft => {
                     return Err(
-                        "--notify, --until, --until-done and --method go with --bot".to_owned(),
+                        "--notify, --until, --until-done, --method and --draft go with --bot"
+                            .to_owned(),
                     );
                 }
                 None => {
@@ -372,6 +380,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 runs,
                 run_now: on.contains("--run-now"),
                 keeps,
+                draft,
             }
         }
         "edit" => {
@@ -742,6 +751,19 @@ pub fn next_action(code: &str) -> &'static str {
             "Give --method one line of at most 200 characters, and at most 8 --method-step lines of the same length"
         }
         "automation_note_invalid" => "Give --note one line of at most 200 characters",
+        "automation_schedule_missing" => {
+            "Give --schedule; only a draft (--draft) leaves it for the operator to choose"
+        }
+        "automation_draft_no_turn" => {
+            "Only a bot puts a draft on the reply it is writing, from its thread while its turn goes; make the automation with --schedule instead"
+        }
+        "automation_draft_no_bot" => "A draft writes to a bot: give --bot <bot>",
+        "automation_drafts_full" => {
+            "One reply holds four drafts at most; put the next one on your next reply"
+        }
+        "automation_card_unknown" => {
+            "That card is not on a thread of this bot any more; make the automation again from the bot's conversation"
+        },
         "automation_report_no_run" => {
             "Only an automation's run reports, from the bot thread it woke while that run goes; nothing here is an automation's run"
         }
@@ -835,14 +857,20 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             runs,
             run_now,
             keeps,
+            draft,
         } => {
             let mut call = json!({
                 "call": "add",
                 "name": name,
                 "task": checked_task(task)?,
-                "schedule": schedule(when)?,
                 "run_now": run_now,
             });
+            if let Some(when) = when {
+                call["schedule"] = schedule(when)?;
+            }
+            if *draft {
+                call["draft"] = json!(true);
+            }
             match runs {
                 Runs::Agent {
                     agent,
@@ -1180,6 +1208,10 @@ pub fn answer(
                 "records": removed["records"],
             }}))
         }
+        // A draft is on the bot's reply, not in the book.
+        Call::Add(draft) if draft.draft => {
+            core.automation_by(Call::Add(draft), caller).map_err(refusal)
+        }
         change => {
             let changed = core.automation_by(change, caller).map_err(refusal)?;
             let Some(id) = changed["id"].as_str() else {
@@ -1424,7 +1456,7 @@ mod tests {
             Request::Add {
                 name: "이슈 정리".into(),
                 task: "새 이슈를 정리해\n라벨도 붙여".into(),
-                schedule: "daily 09:00".into(),
+                schedule: Some("daily 09:00".into()),
                 runs: Runs::Agent {
                     agent: Agent {
                         kind: "claude".into(),
@@ -1437,6 +1469,7 @@ mod tests {
                 },
                 run_now: false,
                 keeps: Keeps::default(),
+                draft: false,
             }
         );
         let base = [

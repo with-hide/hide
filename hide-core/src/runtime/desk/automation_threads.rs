@@ -29,29 +29,83 @@ pub(in crate::runtime) enum AutomationTurn {
 
 impl Runtime {
     /// The thread a new automation of `bot` made by the seat of `thread`
-    /// wakes, and where its own thread starts (round-3 decisions 2, 13):
-    /// the bot's conversation makes it a thread of its own that starts from
-    /// the reply under way, which will hold its card; a work thread of the
-    /// same bot makes it a follow-up that wakes that thread; another bot's
-    /// thread, or a hotkey conversation, a thread of its own with no start.
+    /// wakes, and the reply under way there, which will hold its card
+    /// (round-3 decisions 2, 13): the bot's conversation makes it a thread
+    /// of its own that starts from that reply; a work thread of the same
+    /// bot makes it a follow-up that wakes that thread; another bot's
+    /// thread, or a hotkey conversation, a thread of its own with no card.
     pub(in crate::runtime) fn desk_automation_target(
         &mut self,
         thread: u64,
         bot: &str,
-    ) -> (Option<u64>, Option<u64>) {
+    ) -> (Option<u64>, Option<crate::automations::Origin>) {
         let Some(line) = self.desk.threads.line(thread) else {
             return (None, None);
         };
-        if self.desk.bots.owner(line.bot.as_deref()) != bot {
+        if self.desk.bots.owner(line.bot.as_deref()) != bot || (line.lasting() && !line.is_conversation()) {
             return (None, None);
         }
-        if line.is_conversation() {
-            return (None, self.desk_work_anchor(thread).ok());
+        let follows = !line.is_conversation();
+        let origin = self
+            .desk_work_anchor(thread)
+            .ok()
+            .map(|item| crate::automations::Origin {
+                thread,
+                item,
+                draft: None,
+            });
+        (follows.then_some(thread), origin)
+    }
+
+    /// The thread an automation registered from draft card `card` wakes,
+    /// as one the bot made from that reply's thread would
+    /// (`desk_automation_target`): refused for a card of no thread of
+    /// `bot`'s.
+    pub(in crate::runtime) fn desk_automation_card(
+        &self,
+        card: crate::automations::Origin,
+        bot: &str,
+    ) -> Result<(Option<u64>, Option<crate::automations::Origin>), &'static str> {
+        let line = self
+            .desk
+            .threads
+            .line(card.thread)
+            .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
+            .ok_or("automation_card_unknown")?;
+        Ok(((!line.lasting()).then_some(card.thread), Some(card)))
+    }
+
+    /// Bot `bot`'s conversation's number, where an automation's thread
+    /// starts from its card.
+    pub(in crate::runtime) fn desk_conversation_number(&self, bot: &str) -> Option<u64> {
+        let named = (bot != crate::desk::bots::DEFAULT_BOT).then_some(bot);
+        super::conversation::number(named).ok()
+    }
+
+    /// Puts draft `card` on the reply under way in thread `thread`'s seat
+    /// (round-3 카드), at most `REPLY_DRAFTS` a reply: the reply's item and
+    /// the draft's place among its drafts.
+    pub(in crate::runtime) fn desk_automation_draft(
+        &mut self,
+        thread: u64,
+        card: crate::automations::DraftCard,
+    ) -> Result<(u64, u32), &'static str> {
+        let item = self
+            .desk_work_anchor(thread)
+            .map_err(|_| "automation_draft_no_turn")?;
+        let seat = self.desk.seats.of(thread).ok_or("automation_draft_no_turn")?;
+        let turn = self
+            .desk
+            .seats
+            .get_mut(seat)
+            .and_then(|seat| seat.turn.as_mut())
+            .ok_or("automation_draft_no_turn")?;
+        if turn.drafts.len() >= crate::automations::REPLY_DRAFTS {
+            return Err("automation_drafts_full");
         }
-        if line.lasting() {
-            return (None, None);
-        }
-        (Some(thread), None)
+        turn.drafts.push(card);
+        let index = u32::try_from(turn.drafts.len() - 1).unwrap_or(u32::MAX);
+        Ok((item, index))
     }
 
     /// Queues run `post` in its automation's thread, making the thread on

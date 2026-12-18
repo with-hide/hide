@@ -957,10 +957,14 @@ impl Runtime {
         };
         let day = run.due_unix_ms.unwrap_or(now);
         let state = &automation.bot_run;
+        let room = self.desk_conversation_number(&bot.id);
         let post = super::desk::AutomationPost {
             bot: bot.id.clone(),
             thread: state.thread,
-            origin: state.origin,
+            origin: state
+                .origin
+                .filter(|origin| Some(origin.thread) == room)
+                .map(|origin| origin.item),
             reporting: state.notify.speaks(
                 crate::automations::Outcome::Found,
                 automation.last_run(),
@@ -1113,7 +1117,6 @@ impl Runtime {
         let Some(thread) = automation.bot_run.thread.take() else {
             return;
         };
-        automation.bot_run.origin = None;
         if automation.on() {
             automation.stop_for_person(PauseReason::ThreadDeleted, now);
         }
@@ -3235,6 +3238,23 @@ impl Runtime {
         if self.automations.store.is_none() {
             return Err("automations_unavailable");
         }
+        // A card registered again answers what it made (engineering 11).
+        if let Some(made) = draft.card.and_then(|card| {
+            self.automations
+                .book
+                .automations
+                .iter()
+                .find(|automation| automation.bot_run.origin == Some(card))
+        }) {
+            return Ok(json!({
+                "id": made.id,
+                "name": made.name,
+                "next_run_at_unix_ms": made.next_due_unix_ms,
+            }));
+        }
+        if draft.draft {
+            return self.put_draft(draft, caller, now);
+        }
         let full = self.automations.book.automations.len() >= crate::automations::AUTOMATION_CAP;
         if full && self.automations.book.oldest_done().is_none() {
             return Err("automation_cap");
@@ -3242,7 +3262,11 @@ impl Runtime {
         let zone = self.zone();
         let name = crate::automations::checked_name(&draft.name)?;
         let task = crate::automations::checked_task(&draft.task)?;
-        let schedule = draft.schedule.checked(now, &zone)?;
+        let schedule = draft
+            .schedule
+            .clone()
+            .ok_or("automation_schedule_missing")?
+            .checked(now, &zone)?;
         if self.automations.book.find(&name).is_some() {
             return Err("automation_name_taken");
         }
@@ -3262,7 +3286,7 @@ impl Runtime {
             Some(bot) => self.new_bot_run(
                 (draft.notify, draft.until.as_ref(), draft.method.as_ref()),
                 &bot.id,
-                caller,
+                (caller, draft.card),
                 (now, &zone),
             )?,
             None if draft.notify != crate::automations::Notify::Found
@@ -3398,16 +3422,17 @@ impl Runtime {
             Option<&crate::automations::Method>,
         ),
         bot: &str,
-        caller: Option<&str>,
+        (caller, card): (Option<&str>, Option<crate::automations::Origin>),
         (now, zone): (u64, &TimeZone),
     ) -> Result<crate::automations::BotRunState, &'static str> {
         let until = until
             .map(|until| crate::automations::checked_until(until, now, zone))
             .transpose()?;
         let method = method.map(crate::automations::checked_method).transpose()?;
-        let (thread, origin) = match caller.and_then(|caller| self.desk_caller_thread(caller)) {
-            Some(thread) => self.desk_automation_target(thread, bot),
-            None => (None, None),
+        let (thread, origin) = match (card, caller.and_then(|caller| self.desk_caller_thread(caller))) {
+            (Some(card), _) => self.desk_automation_card(card, bot)?,
+            (None, Some(thread)) => self.desk_automation_target(thread, bot),
+            (None, None) => (None, None),
         };
         Ok(crate::automations::BotRunState {
             thread,
@@ -3417,6 +3442,48 @@ impl Runtime {
             method,
             ..Default::default()
         })
+    }
+
+    /// A draft card on the reply under way in the caller's thread (round-3
+    /// 카드, `hide automation add --draft`): every line checked as a make
+    /// checks it, 언제 left blank when the draft names none, and nothing in
+    /// the book until the operator registers it (`Draft::card`).
+    fn put_draft(
+        &mut self,
+        draft: Draft,
+        caller: Option<&str>,
+        now: u64,
+    ) -> Result<Value, &'static str> {
+        let thread = caller
+            .and_then(|caller| self.desk_caller_thread(caller))
+            .ok_or("automation_draft_no_turn")?;
+        if draft.agent.is_some() || draft.folder.is_some() || draft.worktree {
+            return Err("automation_runs_bot");
+        }
+        let zone = self.zone();
+        let bot = self.checked_bot(draft.bot.as_ref().ok_or("automation_draft_no_bot")?)?;
+        let card = crate::automations::DraftCard {
+            name: crate::automations::checked_name(&draft.name)?,
+            task: crate::automations::checked_task(&draft.task)?,
+            schedule: draft
+                .schedule
+                .map(|schedule| schedule.checked(now, &zone))
+                .transpose()?,
+            notify: draft.notify,
+            until: draft
+                .until
+                .as_ref()
+                .map(|until| crate::automations::checked_until(until, now, &zone))
+                .transpose()?,
+            method: draft
+                .method
+                .as_ref()
+                .map(crate::automations::checked_method)
+                .transpose()?,
+            bot,
+        };
+        let (item, index) = self.desk_automation_draft(thread, card)?;
+        Ok(json!({"draft": {"thread": thread, "item": item, "index": index}}))
     }
 
     /// A bot run reports how it ended (round-3 decision 4): the run going in
@@ -3573,7 +3640,6 @@ impl Runtime {
                 };
             if moved {
                 automation.bot_run.thread = None;
-                automation.bot_run.origin = None;
             }
             if !runs_bot {
                 automation.bot_run = crate::automations::BotRunState::default();

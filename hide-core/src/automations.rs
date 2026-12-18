@@ -448,6 +448,42 @@ pub struct RunPost {
     pub item: Option<u64>,
 }
 
+/// The bot's reply that holds an automation's card (round-3 decision 13):
+/// its thread and item, and which of the reply's drafts the operator
+/// registered (`DraftCard`), none for one the bot made at once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Origin {
+    pub thread: u64,
+    pub item: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<u32>,
+}
+
+/// A bot automation's draft its bot put on a reply (round-3 카드, `hide
+/// automation add --draft`): every line of the card, `schedule` none while
+/// 언제 is the blank the operator fills. The book holds nothing of it until
+/// the operator registers it, with one `add` naming it (`Draft::card`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftCard {
+    pub name: String,
+    pub task: String,
+    /// The bot the automation writes to and what its posts take.
+    pub bot: BotRun,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
+    #[serde(default, skip_serializing_if = "Notify::is_found")]
+    pub notify: Notify,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Until>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<Method>,
+}
+
+/// The drafts one reply carries at most.
+pub const REPLY_DRAFTS: usize = 4;
+
 /// Where what a bot automation's run found goes (round-3 decision 6): the
 /// three values the book keeps. What a task says about when ("남아 있으면
 /// 매일") is the task's words, not a fourth value.
@@ -744,10 +780,11 @@ pub struct BotRunState {
     /// The thread every run wakes (decision 2): its own, made by its first
     /// run, or the thread of the work a bot's follow-up continues.
     pub thread: Option<u64>,
-    /// The item of the bot's conversation its own thread starts from: the
-    /// reply that holds its registration card (decision 13). None for one
-    /// made from a window or a pane, whose thread starts in no message.
-    pub origin: Option<u64>,
+    /// The bot's reply that holds its card (decision 13): its own thread
+    /// starts from it when that reply is in the bot's conversation. None
+    /// for one made from a window or a pane with no card, whose thread
+    /// starts in no message.
+    pub origin: Option<Origin>,
     pub notify: Notify,
     pub until: Option<Until>,
     pub method: Option<Method>,
@@ -790,7 +827,7 @@ struct StoredAutomation {
     #[serde(default)]
     thread: Option<u64>,
     #[serde(default)]
-    origin: Option<u64>,
+    origin: Option<Origin>,
     #[serde(default)]
     notify: Notify,
     #[serde(default)]
@@ -868,7 +905,7 @@ struct WrittenAutomation<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     thread: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<u64>,
+    origin: Option<&'a Origin>,
     #[serde(skip_serializing_if = "Notify::is_found")]
     notify: Notify,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -905,7 +942,7 @@ impl Serialize for Automation {
             next_run_number: self.next_run_number,
             look_run: self.look_run,
             thread: self.bot_run.thread,
-            origin: self.bot_run.origin,
+            origin: self.bot_run.origin.as_ref(),
             notify: self.bot_run.notify,
             until: self.bot_run.until.as_ref(),
             method: self.bot_run.method.as_ref(),
@@ -1566,7 +1603,10 @@ pub fn answer_paragraph(text: &str) -> Option<String> {
 pub struct Draft {
     pub name: String,
     pub task: String,
-    pub schedule: Asked,
+    /// Its schedule; none only for a draft (`draft`), whose 언제 the
+    /// operator fills when they register it.
+    #[serde(default)]
+    pub schedule: Option<Asked>,
     /// The agent an agent automation runs; a bot automation's override of
     /// its bot's agent is `bot.agent`, and this is left out.
     #[serde(default)]
@@ -1596,6 +1636,15 @@ pub struct Draft {
     pub until: Option<Until>,
     #[serde(default)]
     pub method: Option<Method>,
+    /// Put it on the reply under way as a draft card instead of making it
+    /// (`hide automation add --draft`, round-3 카드): only a bot's seat does.
+    #[serde(default)]
+    pub draft: bool,
+    /// The draft card the operator registers with this call (`Origin`
+    /// with its draft): its thread is where the automation starts from, and
+    /// the same card registered again answers the automation it made.
+    #[serde(default)]
+    pub card: Option<Origin>,
 }
 
 /// The automation screen's examples (B4).
@@ -1979,6 +2028,10 @@ pub struct AutomationSnapshot {
     /// (round-3); none before its first run made it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<AutomationThread>,
+    /// The bot's reply that holds its card, and the draft there it was
+    /// registered from: where the card is drawn as this automation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     #[serde(skip_serializing_if = "Notify::is_found")]
     pub notify: Notify,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2279,6 +2332,7 @@ impl AutomationsSnapshot {
                         ask,
                     })
                 }),
+                origin: automation.bot_run.origin,
                 notify: automation.bot_run.notify,
                 until: automation.bot_run.until.clone(),
                 method: automation.bot_run.method.clone(),
@@ -3377,7 +3431,11 @@ mod tests {
         let mut set = plain.clone();
         set.bot_run = BotRunState {
             thread: Some(170),
-            origin: Some(41),
+            origin: Some(Origin {
+                thread: hide_kit::layout::DESK_CONVERSATION_BASE,
+                item: 41,
+                draft: Some(0),
+            }),
             notify: Notify::Collect,
             until: Some(Until::Date(Day::parse("2026-12-31").unwrap())),
             method: Some(Method {

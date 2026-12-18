@@ -1392,6 +1392,12 @@ pub enum DeskItem {
         /// external-connections D-27, B15); none in a reply kept before them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<DeskReplyFile>,
+        /// The automation drafts the agent put on the reply in its turn
+        /// (`hide automation add --draft`, round-3 카드): the card the
+        /// operator registers with one press, its blank filled; none in a
+        /// reply kept before them, and an older phone draws the words alone.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        automation_drafts: Vec<crate::automations::DraftCard>,
     },
     /// A letter Desk sent a session that already runs (B16): work it
     /// handed (`kind` `request`) or word it passed on. It changes no state
