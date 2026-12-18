@@ -63,9 +63,9 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     await expect(notes).toHaveCount(0);
     expect(JSON.parse(fs.readFileSync(kept, "utf8"))).toEqual({ v: 1, apps: [] });
 
-    // One overlay for each display and the small window, made ahead and not on the screen.
+    // One overlay for each display and the small window, made ahead and not on the screen, and the desk Hide on it.
     const displays = await app.evaluate(({ screen }) => screen.getAllDisplays().length);
-    await expect.poll(() => traces(app!)).toEqual({ windows: displays + 1, chord: true, item: true, arrow: true });
+    await expect.poll(() => traces(app!)).toEqual({ windows: displays + 2, chord: true, item: true, arrow: true });
 
     // The person's own chord takes effect at once: the new one is the app's, the old one let go, and the menu names it (mockup peek-key).
     const own = "Control+Alt+K";

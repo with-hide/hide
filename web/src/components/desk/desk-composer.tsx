@@ -173,7 +173,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -188,6 +188,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
+  /** What leads the row under the words, where the paperclip stands for a box that takes files (the small ask window's `앱 붙이기`). */
+  lead?: ReactNode;
   /**
    * The small window's one-line box (mission-156 round 2, Doop 리디자인 ②): one line of words with send at its end, the send
    * lime once there is something to send, and the waiting line or the notice inside the frame under the words. A box with
@@ -376,8 +378,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
                   <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
                 </Hint>
               ) : null}
-              {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first. */}
-              <span className="flex min-w-0 flex-auto items-center justify-end">{children}</span>
+              {lead}
+              {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first; after
+                  a lead it stands beside it, and send keeps the row's end. */}
+              <span className={cn("flex min-w-0 flex-auto items-center", lead ? "justify-start" : "justify-end")}>{children}</span>
               {preparing ? <PreparingWord /> : null}
               {context ? <ContextMeter usage={context} /> : null}
               {answering ? (

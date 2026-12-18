@@ -52,17 +52,15 @@ export function targetWords(update: AskPicked, t: TFunction<"translation">): { n
 }
 
 /**
- * Where the bot's last answer starts in a conversation, as the item that comes first: the answer itself, or a card it asked
- * with, which stands before it in the page and is drawn inside it. With no answer yet it is the operator's newest message,
- * the thread's first (`head`) when it is the only one. An item's id names it and never orders it (`next_id` in
+ * Where the conversation's last exchange starts, which the small window draws on from (Doop `Hide & Peek 최종 UI`, 02 ①):
+ * the operator's message the bot's last answer came to, else the thread's first message (`head`) when it was that one;
+ * with no answer yet, the operator's newest message. An item's id names it and never orders it (`next_id` in
  * `hide-core/src/desk.rs`), so every place is read from the page.
  */
-export function lastAnswerStart(items: readonly DeskItem[], head: number | null): number | null {
+export function lastExchangeStart(items: readonly DeskItem[], head: number | null): number | null {
   const answer = items.findLastIndex((item) => item.kind === "reply");
   if (answer < 0) return items.findLast((item) => item.kind === "user")?.id ?? head;
-  const reply = items[answer] as Extract<DeskItem, { kind: "reply" }>;
-  const held = new Set((reply.lines ?? []).flatMap((line) => (line.kind === "item" ? [line.id] : [])));
-  return (items.find((item, index) => index < answer && held.has(item.id)) ?? reply).id;
+  return items.slice(0, answer).findLast((item) => item.kind === "user")?.id ?? head ?? items[answer]!.id;
 }
 
 /**
@@ -135,13 +133,13 @@ export function askCall({ bot, text, bundle, stages, intent, open, pick = null }
 export type AskPick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
 
 /**
- * What the hotkey conversation does now, for the host while the operator folded the small window into its pill
+ * What the hotkey conversation does now, for the host, whose desk Hide shows it by its pose
  * (`AskActivity`): it works while a turn runs or waits for its seat, it asks with a card of its own (a step hard to undo,
  * the screen, its agent's question), the newest of them, and it holds an answer not read yet (the core's read axis,
  * `DeskThreadRow.unread`); a reply only read as a question, a session's or a mission's ask brings nothing back, since the
  * conversation itself waits on none of them.
  */
-export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked" | "unread"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): AskActivity {
+export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked" | "unread"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): Omit<AskActivity, "doing" | "thread"> {
   if (row === null) return { working: false, asking: null, unread: false };
   const working = live || row.state === "thinking" || row.state === "working" || (row.state === "waiting" && row.blocked === null);
   const own = asks.filter((one) => one.thread === row.number && (one.ask.kind === "approval" || one.ask.kind === "bot"));

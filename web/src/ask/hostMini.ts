@@ -47,11 +47,17 @@ export const MINI_TEXT_MAX = 20_000;
 export type MiniView =
   | { kind: "idle" }
   /** A screen request waits for the operator's answer; `threadId` names its thread, `asked` where the answer is taken. */
-  | { kind: "asking"; id: string; threadId: number | null; line: string; asked: MiniAsked; /** Set for a step that is hard to undo: the card shows it whole. */ confirm?: MiniConfirm }
+  | ({ kind: "asking"; id: string; threadId: number | null; line: string; asked: MiniAsked; /** Set for a step that is hard to undo: the card shows it whole. */ confirm?: MiniConfirm } & MiniAt)
   /** The step runs; 멈추기 stops it. */
-  | { kind: "using"; id: string; threadId: number | null; line: string; /** Set for a hard-to-undo step, pressed once in the background: no mouse moves and nothing stops it halfway. */ final?: MiniFinalKind }
+  | ({ kind: "using"; id: string; threadId: number | null; line: string; /** Set for a hard-to-undo step, pressed once in the background: no mouse moves and nothing stops it halfway. */ final?: MiniFinalKind } & MiniAt)
   /** The step ended; it goes after `MINI_DONE_MS`. */
-  | { kind: "done"; id: string; threadId: number | null; line: string; outcome: MiniOutcome; action: MiniActionKind | MiniFinalKind; label: string; why?: MiniWhy };
+  | ({ kind: "done"; id: string; threadId: number | null; line: string; outcome: MiniOutcome; action: MiniActionKind | MiniFinalKind; label: string; why?: MiniWhy } & MiniAt);
+
+/**
+ * Where the mini stands: `hide` when it pops out over the desk Hide (or the small window beside it) and folds back into
+ * it (Doop page `Hide & Peek 책상 위 Hide · 시나리오 (12-17)`); absent where the system's notices appear.
+ */
+export type MiniAt = { at?: "hide" };
 
 export type MiniOutcome = "done" | "unconfirmed" | "stopped" | "failed";
 
@@ -65,8 +71,10 @@ export type HideMiniBridge = {
   shown(id: string, kind: Exclude<MiniView["kind"], "idle">): void;
   /** 멈추기: the running step stops at once. */
   stop(): void;
-  /** The expand arrow: Hide's window comes forward on the conversation. */
+  /** The expand arrow, or `Hide에서 열기`: Hide's window comes forward on the conversation. */
   expand(): void;
+  /** `작은 창에서 보기`, on a mini that popped out over the desk Hide: the small window unfolds beside it. */
+  small(): void;
   /** Where the page's card stands in its window, and whether a press on it is still held; the rest of the window lets the mouse through to what lies under it. */
   card(box: CardBox): void;
 };
@@ -96,7 +104,7 @@ export function readMiniView(value: unknown): MiniView | null {
   if (!isRecord(value)) return null;
   if (value.kind === "idle") return { kind: "idle" };
   if (!isLine(value.id, SCREEN_ID_MAX) || value.id === "" || !isThread(value.threadId) || !isLine(value.line, SCREEN_LINE_MAX)) return null;
-  const base = { id: value.id, threadId: value.threadId, line: value.line };
+  const base = { id: value.id, threadId: value.threadId, line: value.line, ...(value.at === "hide" ? { at: "hide" as const } : {}) };
   if (value.kind === "asking") {
     const confirm = value.confirm === undefined ? undefined : readConfirm(value.confirm);
     if (confirm === null || (value.asked !== "pending" && value.asked !== "thread" && value.asked !== "mini")) return null;
