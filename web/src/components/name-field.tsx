@@ -126,7 +126,7 @@ export function NameField({
           </span>
         ) : field}
       </TooltipTrigger>
-      <TooltipContent side="bottom" align="start" className="max-w-none whitespace-nowrap text-destructive" id="name-field-failure" role="status">
+      <TooltipContent side="bottom" align="start" className="max-w-max whitespace-nowrap text-destructive" id="name-field-failure" role="status">
         {answer && failed ? failure(answer) : null}
       </TooltipContent>
     </Tooltip>

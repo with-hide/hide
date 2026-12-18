@@ -179,3 +179,32 @@ test("a thread pressed on its line opens at the right with the conversation's bo
     engine.stop();
   }
 });
+
+// Operator report 2026-12-18: the send button's hint, its two ways to send on one line, was a bare 16 px bubble whose
+// words spilled out over the conversation's edge and the right side, since `max-w-none` is a cap of 0 here. The bubble
+// holds its words whole, so each way stands on the bubble's own background.
+test("the send button's hint holds both ways to send inside its bubble @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const stack = await startTalk(page, "bot-talk-send-hint");
+  const { engine, daemon } = stack;
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    await room.locator("[data-desk-composer-input]").click();
+    await page.keyboard.type("세금 관련해서 알아볼래?");
+    await room.locator("[data-desk-composer-send]").hover();
+    const ways = page.locator("[data-desk-composer-ways]");
+    await expect(ways).toBeAttached();
+    const fits = () => ways.evaluate((words) => {
+      const bubble = words.closest("[data-slot=tooltip-content]")!.getBoundingClientRect();
+      const drawn = words.getBoundingClientRect();
+      return drawn.width > 0 && drawn.left >= bubble.left && drawn.right <= bubble.right;
+    });
+    await expect.poll(fits).toBe(true);
+    await screenshot(page, "bot-talk-send-hint");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
