@@ -3683,7 +3683,7 @@ export type DeskItem =
    * `@session(<pane> <name>)`; `end` why a `stopped` reply ended short and how long it worked, the turn's end line,
    * absent on one that finished, failed (its notice says it), was cut at a size cap, or was kept before it.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; /** Automation drafts the agent put on the reply (`hide automation add --draft`, round-3 카드); absent from a core before them. */ automation_drafts?: AutomationDraftCard[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The room's new topic began here (`새 주제로 시작`, mission-163): the divider, and the boundary nothing before it is carried past. */
   | { kind: "topic"; id: number; at_ms: number }
@@ -3929,10 +3929,31 @@ export type AutomationOutcomes = {
 };
 
 /** The question a bot automation's thread puts to the operator, whole: the bottom of the bot's conversation shows it, and its buttons answer the thread's one question (`item`, absent for a reply Hide AI read as one, which any reply answers); `call` is the automation's own call, whose two answers wake no agent. */
-export type AutomationAsk = { item?: number; question: string; choices?: string[]; at_ms: number; call?: boolean };
+export type AutomationQuestion = { item?: number; question: string; choices?: string[]; at_ms: number; call?: boolean };
+
+/** The bot's reply that holds an automation's card, and the draft there it was registered from (round-3 decision 13). */
+export type AutomationOrigin = { thread: number; item: number; draft?: number };
+
+/**
+ * A bot automation's draft on a reply (round-3 카드): every line of the card, `schedule` absent while 언제 is the blank the
+ * operator fills. Registering it is one `automation_call` `add` with these fields, the filled schedule, `run_now` for
+ * `등록하고 지금 한 번 해보기`, and `card: {thread, item, draft}`; the automation whose `origin` equals that card is it, registered.
+ */
+export type AutomationDraftCard = {
+  name: string;
+  task: string;
+  bot: AutomationBot;
+  schedule?: AutomationSchedule;
+  notify?: AutomationNotify;
+  until?: AutomationUntil;
+  method?: AutomationMethod;
+};
 
 /** The thread a bot automation wakes, its state now and the question it puts to the operator (round-3). */
-export type AutomationThread = { number: number; bot: string; state: DeskThreadState | null; ask?: AutomationAsk };
+export type AutomationThread = { number: number; bot: string; state: DeskThreadState | null; ask?: AutomationQuestion };
+
+/** A run's mark on its message in a bot automation's thread: the run, and how it ended as its agent reported it; no `outcome` once a reply follows is a run that ended without reporting, which counts as found. */
+export type AutomationRunMark = { number: number; outcome?: AutomationOutcome; note?: string };
 
 /**
  * A bot automation's bot and its own picks (PRD bot-automation B1, D-04, D-15): the agent, model and effort its posts take,
@@ -4029,6 +4050,8 @@ export type Automation = {
   records: AutomationRecord[];
   /** A bot automation's thread, absent before its first run made it (round-3). */
   thread?: AutomationThread;
+  /** The bot's reply that holds its card, and the draft there it was registered from. */
+  origin?: AutomationOrigin;
   notify?: AutomationNotify;
   until?: AutomationUntil;
   method?: AutomationMethod;

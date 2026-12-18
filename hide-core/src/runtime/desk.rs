@@ -463,6 +463,9 @@ struct Turn {
     read: parent::Read,
     /// The files it opened for the operator, which its reply carries.
     files: Vec<crate::model::DeskReplyFile>,
+    /// The automation drafts its agent put on its reply (`hide automation
+    /// add --draft`, round-3 카드), which its reply carries.
+    drafts: Vec<crate::automations::DraftCard>,
     /// ■ gave its message back to the box (`desk_stop`), so a second ■
     /// before the turn ends gives nothing more.
     given_back: bool,
@@ -2661,6 +2664,7 @@ impl Runtime {
             kind,
             read,
             files: Vec::new(),
+            drafts: Vec::new(),
             given_back: false,
             own: false,
         });
@@ -2768,6 +2772,7 @@ impl Runtime {
             kind: hide_desk::commands::Kind::Message,
             read: parent::Read::default(),
             files: Vec::new(),
+            drafts: Vec::new(),
             given_back: false,
             own: true,
         });
@@ -3781,8 +3786,9 @@ impl Runtime {
             || !closing.trim().is_empty()
             || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
             // The files it opened ride on a reply, words or none (PRD
-            // external-connections B15).
+            // external-connections B15), and so do its automation drafts.
             || !turn.files.is_empty()
+            || !turn.drafts.is_empty()
             // ■ before anything: its end line stands on a reply of its own.
             || turn.given_back && cut.is_some()
         {
@@ -3838,6 +3844,7 @@ impl Runtime {
                 missions,
                 automations,
                 files: turn.files,
+                automation_drafts: turn.drafts,
             });
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
@@ -5562,6 +5569,7 @@ impl Runtime {
             kind: hide_desk::commands::Kind::Message,
             read: parent::Read::default(),
             files: Vec::new(),
+            drafts: Vec::new(),
             given_back: false,
             own: false,
         });
@@ -11154,6 +11162,7 @@ mod tests {
                 id: "a1".into(),
                 name: "아침 이슈 정리".into(),
                 day: "12-10".into(),
+                run: None,
             };
         assert!(runtime.desk_thread_labels(vec![ThreadLabel {
             number: thread,

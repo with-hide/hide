@@ -1043,6 +1043,7 @@ mod tests {
                 id: "auto-1".into(),
                 name: "새 댓글 확인".into(),
                 day: "12-18".into(),
+                run: None,
             };
         });
         let hermes = thread(&mut runtime, "조회수", 40, from_connection("Hermes"));

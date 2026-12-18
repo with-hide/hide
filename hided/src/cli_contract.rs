@@ -438,6 +438,10 @@ pub(crate) const AUTOMATION_DRAFT_REFUSALS: &[&str] = &[
     "automation_until_past",
     "automation_until_invalid",
     "automation_method_invalid",
+    "automation_schedule_missing",
+    "automation_draft_no_turn",
+    "automation_draft_no_bot",
+    "automation_drafts_full",
 ];
 
 /// A bot automation's notify, end and check method (round-3), each only
@@ -3054,7 +3058,9 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             required("--name", Text),
             required("--brief", Body),
-            required("--schedule", Text),
+            // Left out only by a draft, whose 언제 the operator fills
+            // (`--draft`, round-3 카드).
+            optional("--schedule", Text),
             optional("--kind", Text),
             Opt {
                 name: "--bot",
@@ -3118,9 +3124,15 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
                 ..bot_keep("--method-step", &["--method"])
             },
+            Opt {
+                value: None,
+                values: 0,
+                conflicts: &["--run-now"],
+                ..bot_keep("--draft", &["--bot"])
+            },
         ],
         rest: None,
-        answers: &["automation"],
+        answers: &["automation", "automation_draft"],
         refusals: AUTOMATION_DRAFT_REFUSALS,
     },
     spec(&["automation", "list"], &[], &[], &["automation_list"]),
@@ -4802,6 +4814,9 @@ fn core_answers() -> Value {
     map.insert("automation".into(), shape(&["automation"]));
     map.insert("automation_list".into(), shape(&["items"]));
     map.insert("automation_removed".into(), shape(&["removed"]));
+    // A draft card put on the bot's reply under way (`--draft`, round-3
+    // 카드): that reply's thread and item, and its place among the drafts.
+    map.insert("automation_draft".into(), shape(&["draft"]));
     map.insert(
         "automation_preview".into(),
         json!({

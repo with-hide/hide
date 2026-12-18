@@ -137,6 +137,7 @@ fn automations_of(count: usize, asking: usize, paused: Option<u64>) -> OwnAsks {
             recent_spend: None,
             records: Vec::new(),
             thread: None,
+            origin: None,
             notify: Default::default(),
             until: None,
             method: None,
