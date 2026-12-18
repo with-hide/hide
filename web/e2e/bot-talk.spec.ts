@@ -217,6 +217,74 @@ test("a post that starts with a long quote stays inside the conversation's colum
   }
 });
 
+// Doop 16 and 18 (mission-168): my words stand at the right as a bubble no wider than 72% of the conversation, a message
+// past seven lines shows six with 더 보기 and ends unfolded with 접기, measured in the window's own font, its tools float
+// over the bubble with 스레드 열기 first, and the line of a thread started from it hangs from the bubble's right.
+test("my message is a bubble at the right that folds past seven lines, its tools over it and its thread's line hanging from its right @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const stack = await startTalk(page, "bot-talk-bubbles");
+  const { engine, daemon } = stack;
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    await expect(room.locator("[data-desk-line]")).toHaveCount(POSTS);
+    // Its first line alone is wider than the column, so the bubble meets its 72% cap and wraps there.
+    const head = "다음 영상 구성 정리해 줘. 아래가 지금까지 정한 거야. 처음 10초는 알림 온 폰 화면으로 시작하고, 본론은 6분 안쪽으로, 자동화 하나 만드는 걸 처음부터 끝까지 보여 준다.";
+    const plan = [head, ...Array.from({ length: 12 }, (_, at) => `${at + 1}. 구성 ${at + 1}번째 줄`)].join("\n");
+    await deskCall(stack, { send: { bot: "hide", source: "conversation", text: plan, mentions: [], intent: "bot-talk-bubbles" } });
+    const column = (await room.locator("[data-desk-chat]").first().boundingBox())!;
+    const long = room.locator("[data-desk-message-mine]").filter({ hasText: "12. 구성" });
+    const bubble = long.locator("[data-desk-user-words='mine']");
+    await expect(bubble).toBeVisible();
+    const box = (await bubble.boundingBox())!;
+    // The column's messages stand inside its 16 px insets; the bubble reaches 72% of that width and no further.
+    expect(box.width).toBeLessThanOrEqual((column.width - 32) * 0.72 + 1);
+    expect(box.width).toBeGreaterThan((column.width - 32) * 0.6);
+    expect(Math.abs(column.x + column.width - (box.x + box.width) - 16)).toBeLessThanOrEqual(2);
+    // Six lines show, the seventh is cut off under the fade; unfolded every line stands, and 접기 folds it again.
+    const fold = long.locator("[data-folded-words]");
+    await expect(fold).toHaveAttribute("data-folded-words", "folded");
+    await expect(long.getByText("1. 구성 1번째 줄")).toBeInViewport();
+    const lines = await bubble.evaluate((words) => {
+      const shown = words.querySelector("[data-folded-words] > div")!.getBoundingClientRect().height;
+      return shown / Number.parseFloat(getComputedStyle(words).lineHeight);
+    });
+    expect(Math.round(lines)).toBe(6);
+    await long.locator("[data-folded-words-toggle='more']").click();
+    await expect(fold).toHaveAttribute("data-folded-words", "open");
+    await expect(long.locator("[data-folded-words-toggle='less']")).toBeVisible();
+    await long.locator("[data-folded-words-toggle='less']").click();
+    await expect(fold).toHaveAttribute("data-folded-words", "folded");
+
+    // A post with its thread: the tools stand over its bubble, 스레드 열기 first, and the line hangs from its right.
+    const first = room.locator("[data-desk-message-mine]").filter({ has: page.locator("[data-desk-line='1']") });
+    await first.scrollIntoViewIfNeeded();
+    await first.locator("[data-desk-user-words='mine']").hover();
+    const tools = first.locator("[data-desk-post-tools='bubble']");
+    await expect(tools).toBeVisible();
+    await expect(tools.locator("[data-desk-post-tool]").first()).toHaveAttribute("data-desk-post-tool", "start");
+    const line = first.locator("[data-desk-line='1']");
+    await expect(line).toHaveAttribute("data-desk-line-side", "right");
+    // One read of the three, since the conversation moves as the bot answers.
+    const at = await first.evaluate((message) => {
+      const box = (selector: string) => message.querySelector(selector)!.getBoundingClientRect();
+      const words = box("[data-desk-user-words='mine']");
+      const over = box("[data-desk-post-tools='bubble']");
+      const hung = box("[data-desk-line='1']");
+      return { toolsAbove: words.top - over.bottom, toolsRight: over.right - words.right, lineRight: hung.right - words.right, lineBelow: hung.top - words.bottom };
+    });
+    expect(at.toolsAbove).toBeGreaterThanOrEqual(-1);
+    expect(Math.abs(at.toolsRight)).toBeLessThanOrEqual(2);
+    expect(Math.abs(at.lineRight)).toBeLessThanOrEqual(2);
+    expect(at.lineBelow).toBeGreaterThanOrEqual(-1);
+    await screenshot(page, "bot-talk-bubbles");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
 // Operator report 2026-12-18: the send button's hint, its two ways to send on one line, was a bare 16 px bubble whose
 // words spilled out over the conversation's edge and the right side, since `max-w-none` is a cap of 0 here. The bubble
 // holds its words whole, so each way stands on the bubble's own background.

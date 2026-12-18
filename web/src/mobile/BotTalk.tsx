@@ -10,7 +10,7 @@ import { contextShown } from "../components/desk/context-meter";
 import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
 import type { MentionedAutomation } from "../components/desk/glance-automations";
 import { outputTrayViews } from "../components/desk/output-shelf";
-import { AuthorFace, AuthorName, authorKey } from "../components/desk/post-author";
+import { AuthorFace, authorKey, authorMine, postName } from "../components/desk/post-author";
 import type { QuotedPost } from "../components/desk/post-menu";
 import { threadRunningWork } from "../components/desk/running-work";
 import { ROW_FACE, ThreadAsks } from "../components/desk/thread-asks";
@@ -324,8 +324,8 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
             const grouped = index > 0 && authorKey(openerOf(queued[index - 1]!)) === authorKey(author);
             return (
               <li key={one.id} data-phone-bot-queued-id={one.id}>
-                <ThreadMessage face={<AuthorFace author={author} />} name={<AuthorName author={author} />} at={null} grouped={grouped} ends={index === queued.length - 1} room={JOINED_ROOM} size="phone">
-                  <DeskUserMessage text={one.text} mentions={[]} queued={{}} />
+                <ThreadMessage face={<AuthorFace author={author} />} name={postName(author, authorMine(author))} at={null} grouped={grouped} ends={index === queued.length - 1} room={JOINED_ROOM} size="phone" mine={authorMine(author)}>
+                  <DeskUserMessage text={one.text} mentions={[]} mine={authorMine(author)} queued={{}} />
                 </ThreadMessage>
               </li>
             );

@@ -33,13 +33,15 @@ export function phoneBotTalk(blocked = false) {
   const asking = row(ASKING, "첫 장면 정하기", 3, { ...from(3), state: "asking", mark: "turn" });
   const working = row(129, "지난 영상 댓글 분석", 2, { ...from(3), state: "thinking", mark: "going", working_line: "댓글 86개를 주제별로 나누는 중", replies: 0 });
   const mission = row(131, "예고편 만들기", 4, { ...from(9), state: "working", mark: "waiting", missions: ["mission-trailer"] });
+  // A thread the operator opened from their own message: its line hangs from the bubble's right (Doop 18).
+  const mine = row(132, "궁금한 질문 묶기", 9, { ...from(6, "operator"), unread: true, mark: "done", replies: 2, line: { kind: "text", text: "자주 나온 질문 다섯 개로 묶었어요" } });
   const rows: PhoneThreadRow[] = [
     row(124, "채널 소개 글 다듬기", 3 * 24 * 60, { line: { kind: "text", text: "짧은 버전으로 바꿈" } }),
     row(125, "경쟁 채널 구독자 변화", 3 * 24 * 60 - 30, { line: { kind: "text", text: "세 곳 모두 조금씩 늘어남" } }),
     row(126, "12월 영상 일정 짜기", 3 * 24 * 60 - 60, { line: { kind: "text", text: "네 편, 매주 목요일 공개" } }),
     row(127, "썸네일 문구 후보", 25 * 60, { line: { kind: "text", text: "두 번째 문구로 정함" } }),
     row(128, "새 댓글 확인 · 12-14", 24 * 60 + 20, { line: { kind: "text", text: "새로 답할 댓글 없음" }, automation: "새 댓글 확인" }),
-    working, asking, mission,
+    working, asking, mission, mine,
     row(90, "댓글에 뭐라고 답할지", 12, { source: "hotkey", line: { kind: "text", text: "짧게 고맙다고 해요" } }),
     ...["이번 주 조회수 보내 줘", "다음 공개일 확인", "채널 소개 글 보내 줘", "지난달 영상 목록"].map((title, index) => row(112 - index, title, 60 + index * 2_000, { outside: "connection", connection: "Hermes" })),
   ].sort((a, b) => a.number - b.number);
@@ -54,6 +56,7 @@ export function phoneBotTalk(blocked = false) {
     reply(START_ITEM, 10, "아직 보는 중인데, “자고 일어나면 봇이 뭘 해 놓을 수 있나요?”라는 질문이 자주 보여요."),
     said(8, 8, "오 좋다. 예고편도 하나 만들어 줘."),
     reply(9, 8, "30초짜리로 만들게요."),
+    said(10, 5, ["구성은 이렇게 가자. 지난번에 같이 정한 것까지 빠짐없이 다 넣었어.", "1. 처음 10초는 알림 온 폰 화면.", "2. 본론은 6분 안쪽.", "3. 자동화는 매일 14:00 새 댓글 확인.", "4. 결과가 스레드로 쌓이는 장면.", "5. 중간에 Hermes에서 조회수 묻기.", "6. 마지막은 다음 영상 예고.", "7. 자막은 한 줄 14자 안쪽."].join("\n")),
   ];
   const talkRow = row(TALK, "마케팅", 8, { source: "conversation", blocked: blocked ? "signed_out" : null });
   const bot: PhoneBot = {

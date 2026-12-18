@@ -81,10 +81,16 @@ export function PostMenu({ post, menu, children }: { post: QuotedPost; menu: Des
  * like the rest since operator 2026-12-18), then `글 복사`, `인용해 답글` where the box takes a quote (a Hide Bot thread's; a session's
  * box takes none), and `⋯`, the same as a menu. The message carries `group/message` and `relative` (`ThreadMessage`).
  */
-export function PostTools({ actions = POST_ACTIONS, starts = false, onAction }: { actions?: readonly PostAction[]; starts?: boolean; onAction: (action: PostAction) => void }) {
+export function PostTools({ actions = POST_ACTIONS, starts = false, over = "message", onAction }: {
+  actions?: readonly PostAction[];
+  starts?: boolean;
+  /** `bubble`: over the operator's bubble at the right, standing clear above it with its right edge on the bubble's (Doop 18). */
+  over?: "message" | "bubble";
+  onAction: (action: PostAction) => void;
+}) {
   const { t } = useInterfaceTranslation();
   return (
-    <span className="pointer-events-none absolute -top-xs right-md z-10 flex h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs opacity-0 shadow-overlay ring-1 ring-border group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-has-[:focus-visible]/message:pointer-events-auto group-has-[:focus-visible]/message:opacity-100 group-has-[[data-state=open]]/message:pointer-events-auto group-has-[[data-state=open]]/message:opacity-100" data-desk-post-tools="true">
+    <span className={cn("pointer-events-none absolute z-10 flex", over === "bubble" ? "-top-[calc(var(--size-control)-var(--spacing-xxs))] right-lg" : "-top-xs right-md", "h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs opacity-0 shadow-overlay ring-1 ring-border group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-has-[:focus-visible]/message:pointer-events-auto group-has-[:focus-visible]/message:opacity-100 group-has-[[data-state=open]]/message:pointer-events-auto group-has-[[data-state=open]]/message:opacity-100")} data-desk-post-tools={over}>
       {starts ? (
         <Hint label={t("deskBots.post.start")}>
           <Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.start")} onClick={() => onAction("start")} data-desk-post-tool="start"><MessageSquarePlusIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>

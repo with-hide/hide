@@ -45,9 +45,9 @@ The new code opens in a fresh sentence.
 ## Who wrote a post
 
 The thread list, the thread body, waiting messages and the phone share the same author labels.
-The operator's own post reads `나`.
-When a local program uses `--from Muse` with send or reply, the operator's face and name stay and a muted ` · Muse에서` follows without a chip.
-A missing source reads as plain `나`, including on older screens that do not read the field.
+The operator's own post is a bubble at the right with no name; where a list names its writer, it reads `나`.
+When a local program uses `--from Muse` with send or reply, the bubble keeps a caption over it, `나` and a muted ` · Muse에서`, without a chip.
+A missing source reads as a plain post of the operator's, including on older screens that do not read the field.
 The program's messages count as the operator's in input history.
 Changing source starts a new group, including a change between a local program and a plain operator post.
 An automation has its own name, the `자동화` chip and the repeat face.
