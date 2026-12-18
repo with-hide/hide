@@ -7,7 +7,7 @@ A wait or a check inside this conversation (watch CI every ten minutes until it 
 ```
 hide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]
 hide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]
-hide automation add --draft --name <name> --brief <text> [--schedule <when>] --bot <id|name> [the same options]
+hide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when>] [the options add takes with --bot]
 hide automation list        hide automation show <id|name>        hide automation preview --schedule <when>
 hide automation run <id|name>        hide automation pause <id|name>        hide automation resume <id|name>
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]
@@ -45,10 +45,10 @@ hide automation report found|nothing|unchecked|done [--note <text>]
   Use it when the operator asks a bot by name ("have the triage bot sort the issues every morning"); `hide thread list` names the bots. It needs Hide Bot on in Settings › Bots (`automation_bot_off`).
   With `--bot`, `--kind`, `--profile`, `--model` and `--effort` name the agent its posts take in place of the bot's own, as Hide Bot names agents (`claude`, `codex`, `agy`, ...), the profile by its name on the machine that runs Hide; leave them out to follow the bot's settings. An edit with `--kind` replaces the whole pick, so give `--profile` again to keep one.
   `--repo` names the project the post goes to, as the room's `@` names one; leave it out for the bot's own project. `--worktree` is an agent automation's alone.
-  `--notify` is where a run's finding goes: `found` (the default) has the bot say it in its conversation when a run found something, `collect` keeps every run in its thread and only a question reaches the operator, and `call` calls the operator at each run, with `했어` and `30분 뒤에 다시`.
+  `--notify` is where a run's finding goes: `found` (the default) has the bot say it in its conversation when a run found something, `collect` keeps every run in its thread and only a question reaches the operator, and `call` calls the operator at each run, with done and again in 30 minutes as its answers.
   `--until <YYYY-MM-DD>` ends it after that day, and `--until-done <condition>` once a run reports `done`; without either it runs until it is paused.
   `--method <line>` and `--method-step <step>` say how a run checks, as the operator reads it on the automation's card.
-  `--draft`, from a bot's thread while its turn goes, makes nothing: it puts the automation as a draft card on the reply the bot is writing, `--schedule` left out when the time is the operator's to choose, and their press on the card registers it; the answer names the reply (`draft.thread`, `draft.item`) and the draft's place there (`draft.index`).
+  `hide automation draft`, from a bot's thread while its turn goes, makes nothing: it puts the automation as a draft card on the reply the bot is writing, `--schedule` left out when the time is the operator's to choose, and their press on the card registers it; the answer names the reply (`draft.thread`, `draft.item`) and the draft's place there (`draft.index`).
   A bot automation's run lasts while its thread works or waits for the operator, and a time that comes meanwhile is skipped and counted; its record carries the thread's number (`thread`) and what it reported (`outcome`, `note`); read what the bot did with `hide thread read <n>`.
   Three runs in a row that report `unchecked` stop it for the operator (`automation_unchecked`), and the operator deleting its thread stops it (`automation_thread_deleted`); resumed, its next run makes a new thread.
 - `--run-now` starts a run as soon as the automation is made, marked manual; do it when the operator wants to see one now.

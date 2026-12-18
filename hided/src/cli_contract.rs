@@ -3058,9 +3058,7 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             required("--name", Text),
             required("--brief", Body),
-            // Left out only by a draft, whose 언제 the operator fills
-            // (`--draft`, round-3 카드).
-            optional("--schedule", Text),
+            required("--schedule", Text),
             optional("--kind", Text),
             Opt {
                 name: "--bot",
@@ -3124,15 +3122,46 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
                 ..bot_keep("--method-step", &["--method"])
             },
+        ],
+        rest: None,
+        answers: &["automation"],
+        refusals: AUTOMATION_DRAFT_REFUSALS,
+    },
+    // A bot's draft card on the reply it writes, which the operator
+    // finishes with one press (round-3 카드): an add that may leave its
+    // schedule out, made only from a bot's thread while its turn goes.
+    Spec {
+        words: &["automation", "draft"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--name", Text),
+            required("--brief", Body),
+            required("--bot", Text),
+            optional("--schedule", Text),
+            optional("--kind", Text),
+            bot_keep("--profile", &["--kind"]),
+            bot_keep("--model", &["--kind"]),
+            bot_keep("--effort", &["--kind"]),
+            optional("--repo", Text),
+            bot_keep("--notify", &[]),
             Opt {
-                value: None,
-                values: 0,
-                conflicts: &["--run-now"],
-                ..bot_keep("--draft", &["--bot"])
+                conflicts: &["--until-done"],
+                ..bot_keep("--until", &[])
+            },
+            Opt {
+                conflicts: &["--until"],
+                ..bot_keep("--until-done", &[])
+            },
+            bot_keep("--method", &[]),
+            Opt {
+                repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
+                ..bot_keep("--method-step", &["--method"])
             },
         ],
         rest: None,
-        answers: &["automation", "automation_draft"],
+        answers: &["automation_draft"],
         refusals: AUTOMATION_DRAFT_REFUSALS,
     },
     spec(&["automation", "list"], &[], &[], &["automation_list"]),
@@ -4113,6 +4142,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "drag",
         "drag from one element or point of a page to another",
     ),
+    ("draft", "put a draft on a bot's reply for the operator to finish"),
     ("drop", "drop a plan"),
     ("edit", "change fields of a thing"),
     ("end", "end an agent"),
