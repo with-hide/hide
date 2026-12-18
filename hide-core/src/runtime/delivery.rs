@@ -706,6 +706,35 @@ impl Runtime {
     /// turn from them. Answers each agent pane's hook tokens, by the device's
     /// own pane id. Memory work only; the session's projection is built
     /// outside the lock.
+    /// A device coordinator's pass under the lock, in the order of this
+    /// machine's (`session_sync::coordinator`, `publish_session`): the
+    /// resumes the device's engine said join their parents' counts first
+    /// (`take_heal`) and the panes it names healing are noted, so the read
+    /// that names one of those agents not resumed finds it in its parent's
+    /// count when it ends its registration (`heal_not_woken`); then the
+    /// device's panes are observed ([`Self::observe_device_session`]), and
+    /// the restore after the device's switch says what it closed. Answers
+    /// each agent pane's hook tokens, by the device's own pane id.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn device_session_pass(
+        &mut self,
+        device: &str,
+        engine: &dyn crate::engine::Engine,
+        payload: &mut SessionSnapshotPayload,
+        overlay: Option<&LabelOverlay>,
+        healing: &[String],
+        not_carried: Option<&[crate::session_sync::NotCarried]>,
+        now_unix_ms: u64,
+    ) -> std::collections::BTreeMap<String, crate::agent_hooks::PaneHookTokens> {
+        self.take_heal(device, engine, now_unix_ms);
+        self.note_healing(device, healing, now_unix_ms);
+        let tokens = self.observe_device_session(device, payload, overlay);
+        if let Some(left) = not_carried {
+            self.settle_switch_open(device, left);
+        }
+        tokens
+    }
+
     pub(crate) fn observe_device_session(
         &mut self,
         device: &str,

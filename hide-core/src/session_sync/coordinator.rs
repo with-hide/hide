@@ -714,15 +714,15 @@ fn publish_session(
                 if !guard.remote_coordinator_is_current(target_id, &context.engine) {
                     return false;
                 }
-                let tokens =
-                    guard.observe_device_session(target_id, &mut payload, overlay.as_ref());
-                guard.take_heal(target_id, context.engine.as_ref(), crate::links::now_ms());
-                guard.note_healing(target_id, healing, crate::links::now_ms());
-                // The restore after the device's switch said what it closed.
-                if let Some(left) = &session.published_state().not_carried {
-                    guard.settle_switch_open(target_id, left);
-                }
-                tokens
+                guard.device_session_pass(
+                    target_id,
+                    context.engine.as_ref(),
+                    &mut payload,
+                    overlay.as_ref(),
+                    healing,
+                    session.published_state().not_carried.as_deref(),
+                    crate::links::now_ms(),
+                )
             }
             Err(_) => return false,
         };
