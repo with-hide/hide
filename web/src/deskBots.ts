@@ -13,7 +13,7 @@ import { DIGITS, type Digit } from "./shortcuts";
 import type { DeskBotEdit } from "./deskThreadCall";
 import { botWorking, type Notices } from "./notices";
 import type { SnapshotRest } from "./snapshot";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskThreadsOpened, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskBot, DeskOutsidePlace, DeskBotFilter, DeskBotLook, DeskThreadsOpened, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -98,6 +98,19 @@ export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskB
 export function threadCount(own: Pick<DeskBotThreads, "listed" | "opened"> | null): number | null {
   if (own?.opened) return own.opened.room + own.opened.automation + own.opened.outside;
   return own?.listed ?? null;
+}
+
+/** A place outside as a pick of `거르기` names it (`DeskThreadsOpened`); none for the room's own conversation, which is no place outside. */
+export function placeOpened({ place, id, name }: Pick<DeskOutsidePlace, "place" | "id" | "name">): DeskThreadsOpened | null {
+  if (place === "conversation") return null;
+  return { kind: "place", place, ...(id === undefined ? {} : { id }), ...(name === undefined ? {} : { name }) };
+}
+
+/** Whether `place`, as the core lists it, is the one pick `opened` names: a connection by its id, a program by its name. */
+export function samePlace(place: Pick<DeskOutsidePlace, "place" | "id" | "name">, opened: Extract<DeskThreadsOpened, { kind: "place" }>): boolean {
+  if (place.place !== opened.place) return false;
+  if (opened.place === "connection") return place.id === opened.id;
+  return opened.place !== "program" || place.name === opened.name;
 }
 
 /**

@@ -2,7 +2,7 @@ import { EllipsisIcon, KeyboardIcon, PlusIcon, TerminalIcon } from "lucide-react
 import { useMemo, useState } from "react";
 import { callAccess, type MadeBot } from "../../accessCall";
 import type { Actions } from "../../actions";
-import { botThreads, rowBot } from "../../deskBots";
+import { botThreads, openedIn, placeOpened, rowBot } from "../../deskBots";
 import { fromOutside } from "../../deskNow";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { sentenceText } from "../../externalTools";
@@ -28,11 +28,10 @@ import { GLANCE_ROW, GlanceGroup, GlanceMore } from "./glance-panel";
 /** One group: where its talk came from, the connection while it stands, and how many threads came, null until all were read. */
 type Place = Omit<DeskOutsidePlace, "threads"> & { threads: number | null; connection: AccessConnection | null };
 
-/** Whether a thread came from `place`: a connection is its id, a program its name. */
-function cameFrom(row: DeskThreadRow, { place, id, name }: Pick<DeskOutsidePlace, "place" | "id" | "name">): boolean {
-  if (row.source !== place) return false;
-  if (place === "connection") return row.opener.kind === "connection" && row.opener.id === id;
-  return place !== "program" || (row.opener.kind === "operator" && row.opener.from === name);
+/** Whether a thread came from `place`, by the 스레드 tab's one rule (`openedIn`): a connection is its id, a program its name. */
+function cameFrom(row: DeskThreadRow, place: Pick<DeskOutsidePlace, "place" | "id" | "name">): boolean {
+  const opened = placeOpened(place);
+  return opened !== null && openedIn(row, opened);
 }
 
 /** Where a thread came from, as the core would list it. */

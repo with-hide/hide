@@ -45,8 +45,11 @@ async function olderRows(bot: string, from: DeskThreadSpot | null, keep: (row: D
   return { ok: true, value: { rows: rows.filter(keep), hits: [], next: more && oldest ? { at_unix_ms: 0, thread: oldest.number } : null, rev: null, unreadable: [] } };
 }
 
+/** What a list had read when it last left the screen (`useActivityPages`'s `kept`), with the core's count of it, which it stands on again. */
+export type KeptThreads = KeptPages<DeskThreadRow> & { counted?: { want: string; total: number } | null };
+
 /** What a list asks for: its bot and place, its project filter, where its threads were opened, whether they go on, its words, and 읽을 것 alone. */
-export type ThreadsAsk = { bot: string; place?: ThreadsPlace; filter?: DeskBotFilter | null; opened?: DeskThreadsOpened | null; ongoing?: boolean | null; find?: string; unread?: boolean; on?: boolean; /** What the list had read when it last left the screen, which it stands on again. */ kept?: KeptPages<DeskThreadRow> };
+export type ThreadsAsk = { bot: string; place?: ThreadsPlace; filter?: DeskBotFilter | null; opened?: DeskThreadsOpened | null; ongoing?: boolean | null; find?: string; unread?: boolean; on?: boolean; /** What the list had read when it last left the screen, which it stands on again. */ kept?: KeptThreads };
 
 /**
  * The list `ask` names, read while `on`, and `total`, how many threads it takes before every page was read, its words
@@ -67,7 +70,7 @@ export function useThreadPages({ bot, place = "room", filter = null, opened = nu
   }, [section, want]);
   // The hotkey's conversations stand in the section's `sources`, never among its rows.
   const held = useMemo(() => [...(section?.rows ?? NO_ROWS), ...(section?.live_rows ?? NO_ROWS), ...(place === "all" ? (section?.sources ?? NO_ROWS) : NO_ROWS)].filter(keep), [section, keep, place]);
-  const [counted, setCounted] = useState<{ want: string; total: number } | null>(null);
+  const [counted, setCounted] = useState<{ want: string; total: number } | null>(() => kept?.counted ?? null);
   // The section holds the newest of the hotkey's conversations alone (`sources_more` counts the rest), so every one is the core's to list.
   const sourcesLeft = place === "all" && (section?.sources_more?.[bot] ?? 0) > 0;
   const asks = on && own !== null && (legacy ? own.more : words !== "" || unread || own.more || sourcesLeft);
@@ -86,7 +89,11 @@ export function useThreadPages({ bot, place = "room", filter = null, opened = nu
         return null;
       }
       const total = (answer.value as { total?: number }).total;
-      if (from === null && since === null && total !== undefined) setCounted({ want, total });
+      if (from === null && since === null && total !== undefined) {
+        // Kept beside the pages, a list that comes back on them says the count it had.
+        if (kept) kept.counted = { want, total };
+        setCounted({ want, total });
+      }
       return answer.value;
     },
     stop: legacy ? null : (search) => void callDeskThreads({ threads_stop: search }),

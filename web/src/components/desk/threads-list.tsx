@@ -6,14 +6,14 @@
 
 import { ListFilterIcon, SearchIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { laterFirst, type KeptPages, type ThreadPages } from "../../activityPages";
+import { laterFirst, type ThreadPages } from "../../activityPages";
 import type { Actions } from "../../actions";
-import { botOf, botThreads, rowProjectNames, threadCount } from "../../deskBots";
+import { botOf, botThreads, rowProjectNames, samePlace, threadCount } from "../../deskBots";
 import type { ThreadsListPlace } from "../../deskRoom";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { DeskBotFilter, DeskBotPart, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadsOpened } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { goingOn, useThreadPages } from "../../useThreadPages";
+import { goingOn, useThreadPages, type KeptThreads } from "../../useThreadPages";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
@@ -45,7 +45,7 @@ function useGoingOn(): ReadonlySet<number> {
 }
 
 /** What the list's two reads had read when it last left the screen (`useActivityPages`'s `kept`), held by the tab while a thread stands over it. */
-export type ThreadsListPages = { going: KeptPages<DeskThreadRow>; over: KeptPages<DeskThreadRow> };
+export type ThreadsListPages = { going: KeptThreads; over: KeptThreads };
 
 /**
  * Each group's rows from both reads, each thread once, where the core lists it now: a thread that went on or ended since
@@ -180,7 +180,9 @@ function ThreadsFilter({ bot, filter, opened, actions }: { bot: string; filter: 
   const picked = openedValue(opened);
   const project = projectValue(filter);
   const projectLabel = filter === null ? null : filter.kind === "no_project" ? t("deskBots.filter.none") : (parts.find((part) => part.project?.id === filter.id)?.project?.label ?? filter.id);
-  const openedLabel = opened === null ? null : opened.kind === PLACE ? placeName(opened, t) : t(OPENED_WORDS[opened.kind]);
+  // The place picked as the core lists it now, its name the one its newest thread wrote under, with its count.
+  const kept = opened?.kind === PLACE ? (places.find((place) => samePlace(place, opened)) ?? null) : null;
+  const openedLabel = opened === null ? null : opened.kind === PLACE ? placeName(kept ?? opened, t) : t(OPENED_WORDS[opened.kind]);
   const label = [openedLabel, projectLabel].filter(Boolean).join(" · ") || t("desk.threads.all");
   const count = (value: number | undefined): ReactNode => (value === undefined ? null : value);
   const pickOpened = (value: string) => {
@@ -204,7 +206,7 @@ function ThreadsFilter({ bot, filter, opened, actions }: { bot: string; filter: 
           <DropdownMenuRadioItem value="outside" indicator="check" trailing={count(counts?.outside)} data-desk-threads-opened="outside">
             <span className="min-w-0 truncate">{outsideNames.length > 0 ? t("desk.threads.opened.outsideFrom", { names: outsideNames.join(", ") }) : t("desk.threads.opened.outside")}</span>
           </DropdownMenuRadioItem>
-          {opened?.kind === PLACE ? <DropdownMenuRadioItem value={PLACE} indicator="check" data-desk-threads-opened={PLACE}>{placeName(opened, t)}</DropdownMenuRadioItem> : null}
+          {opened?.kind === PLACE ? <DropdownMenuRadioItem value={PLACE} indicator="check" trailing={kept?.threads ?? null} data-desk-threads-opened={PLACE}>{placeName(kept ?? opened, t)}</DropdownMenuRadioItem> : null}
         </DropdownMenuRadioGroup>
         {parts.length > 0 || filter !== null ? (
           <>

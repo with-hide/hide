@@ -234,14 +234,15 @@ it("picks where the threads were opened and one project from 거르기, each the
   expect(filters.at(-1), "one event clears both").toEqual(["picks", "b1", { filter: null, opened: null }]);
 });
 
-it("names one place outside 개요 picked in 거르기, and lists only what came from there", async () => {
+it("names one place outside 개요 picked in 거르기 as the core lists it now, with its count, and lists only what came from there", async () => {
   const hermes = row(5, 0.5, { source: "connection", opener: { kind: "connection", id: "c", name: "Hermes" } });
   const muse = row(6, 1, { source: "program", opener: { kind: "operator", from: "Muse" } });
-  await section([row(1, 1), hermes, muse], { opened: { kind: "place", place: "connection", id: "c", name: "Hermes" } });
+  // Kept under the name it had when picked; the connection is its id, and goes by its newest name.
+  await section([row(1, 1), hermes, muse], { opened: { kind: "place", place: "connection", id: "c", name: "Hermes old" } });
   await render();
   expect([listed(), document.body.querySelector("[data-desk-threads-filter]")?.textContent]).toEqual([[5], "Hermes"]);
   await openFilter();
-  expect(items("opened").at(-1)).toEqual(["Hermes", "checked"]);
+  expect(items("opened").at(-1)).toEqual(["Hermes3", "checked"]);
 });
 
 it("comes back to the words and the scroll it was left at, and says where it is left", async () => {
@@ -277,6 +278,28 @@ it("stands on the pages it had read when it comes back, past the first one, with
   await act(async () => root.render(<></>));
   await render(undefined, pages);
   expect([listed(), reads().length]).toEqual([shown, asked]);
+});
+
+// Review round 3, finding 1: a list read past its first page keeps the core's counts through ‹.
+it("keeps its groups' counts when it comes back on pages that go on past what was read", async () => {
+  const first = Array.from({ length: 50 }, (_, at) => row(300 - at, at + 2));
+  calls.answer = () => page(first, { next: spotOf(first.at(-1)!), total: 120 } as Partial<DeskThreadsPage>);
+  const pages: ThreadsListPages = { going: { current: null }, over: { current: null } };
+  // jsdom lays nothing out: the list stands far from its end, so it reads no further than its first page.
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 5_000 });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 500 });
+  try {
+    await section([row(400, 1)], { more: true });
+    await render(undefined, pages);
+    await settle();
+    expect(groups()).toEqual([["Done", "120"]]);
+    await act(async () => root.render(<></>));
+    await render(undefined, pages);
+    expect(groups()).toEqual([["Done", "120"]]);
+  } finally {
+    delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  }
 });
 
 // Review round 1, finding 2: the section holds only the newest of the hotkey's conversations.
