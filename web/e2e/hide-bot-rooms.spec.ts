@@ -24,6 +24,15 @@ import { chooseTheme, screenshot } from "./wire";
 
 const room = (page: Page) => page.locator("[data-desk-room]");
 
+/** Opens thread `number` at the room's right from ⌘K, found by `title`. */
+async function openThread(page: Page, title: string, number: number) {
+  await page.keyboard.press(chord("search"));
+  const palette = page.locator('[data-palette="Search"]');
+  await palette.locator("[data-palette-input]").fill(title);
+  await palette.locator(`[data-palette-row="thread:${number}"]`).click();
+  await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
+}
+
 test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows a dimmed example week and a start folder picked from its menu is saved at once (PRD Hide Bot 2 B4, B7, B21; mission-134) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -85,6 +94,44 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows
     await expect(page.locator('[data-cycle="places"] [data-cycle-kind="desk"]')).toHaveText([/Hide/, /Release/]);
     for (const key of recent.modifiers) await page.keyboard.up(key);
     await expect(page.locator("[data-desk-chat-head]")).toContainText("Release");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
+// Each thread at the room's right is a place of its own (operator 2026-12-18). areaCycle.test.ts holds the rule over a
+// made-up order; only here do the page's visits reach a real core (`place_visit`), which saves them and gives a thread
+// opened through its room that room's spot, and come back as the held chord's rows, each release opening its thread.
+test("the recent chord walks the threads the operator was in, each a row of its own, and brings each back at the room's right (operator 2026-12-18) @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const { engine, daemon } = await startRooms(page, "hide-bot-rooms-recent", true, true);
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
+    await openThread(page, "릴리스 노트", 2);
+    await openThread(page, "1.3.1 릴리스", 1);
+    const stored = () => (JSON.parse(fs.readFileSync(path.join(daemon.stateDir, "core-state.json"), "utf8")) as { recent_places?: unknown[] }).recent_places?.slice(0, 2);
+    await expect.poll(stored).toEqual([{ kind: "desk", bot: "hide", thread: 1 }, { kind: "desk", bot: "hide", thread: 2 }]);
+
+    const recent = held("recent_area_tab");
+    const walk = async () => { for (const key of recent.modifiers) await page.keyboard.down(key); await page.keyboard.press(recent.key); };
+    const release = async () => { for (const key of [...recent.modifiers].reverse()) await page.keyboard.up(key); };
+    const rows = page.locator('[data-cycle="places"] [data-cycle-kind="desk"]');
+    const highlighted = page.locator('[data-cycle="places"] [aria-selected=true]');
+    await walk();
+    await expect.poll(() => rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-cycle-row")))).toEqual(["desk:hide:1", "desk:hide:2"]);
+    await expect(rows.first()).toContainText("#1 ");
+    await expect(highlighted).toHaveAttribute("data-cycle-row", "desk:hide:2");
+    await screenshot(page, "hide-bot-rooms-recent-threads");
+    await release();
+    await expect(page.locator('[data-hide-bot-thread="2"]')).toBeVisible();
+    await walk();
+    await expect(highlighted).toHaveAttribute("data-cycle-row", "desk:hide:1");
+    await release();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();
@@ -182,40 +229,9 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await expect(left).toBeVisible();
 
     // Thread 2, opened from ⌘K, has nothing at its left; back on thread 1 the session stands there again.
-    const openThread = async (title: string, number: number) => {
-      await page.keyboard.press(chord("search"));
-      const palette = page.locator('[data-palette="Search"]');
-      await palette.locator("[data-palette-input]").fill(title);
-      await palette.locator(`[data-palette-row="thread:${number}"]`).click();
-      await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
-    };
-    await openThread("릴리스 노트", 2);
+    await openThread(page, "릴리스 노트", 2);
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
-    await openThread("1.3.1 릴리스", 1);
-    await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
-
-    // Each thread at the room's right is a place of its own (operator 2026-12-18): from thread 1 the recent chord lands
-    // on thread 2, as the core keeps the page's visits (`place_visit`), with no row for the room, which thread 1 took
-    // the spot of when it was opened through it; each release brings that thread back at the right.
-    // areaCycle.test.ts holds the rule; only here does a real core take it.
-    const recent = held("recent_area_tab");
-    const walk = async () => {
-      for (const key of recent.modifiers) await page.keyboard.down(key);
-      await page.keyboard.press(recent.key);
-    };
-    const release = async () => { for (const key of [...recent.modifiers].reverse()) await page.keyboard.up(key); };
-    const places = page.locator('[data-cycle="places"] [data-cycle-kind="desk"]');
-    await walk();
-    await expect.poll(() => places.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-cycle-row")))).toEqual(["desk:hide:1", "desk:hide:2"]);
-    await expect(places.first()).toContainText("#1 ");
-    await expect(page.locator('[data-cycle="places"] [aria-selected=true]')).toHaveAttribute("data-cycle-row", "desk:hide:2");
-    await screenshot(page, "hide-bot-rooms-recent-threads");
-    await release();
-    await expect(page.locator('[data-hide-bot-thread="2"]')).toBeVisible();
-    await walk();
-    await expect(page.locator('[data-cycle="places"] [aria-selected=true]')).toHaveAttribute("data-cycle-row", "desk:hide:1");
-    await release();
-    await expect(thread).toBeVisible();
+    await openThread(page, "1.3.1 릴리스", 1);
     await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
 
     // A window too narrow for both: the left takes the room, the thread shrinks to a strip whose ‹ folds the left and
