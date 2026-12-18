@@ -10978,7 +10978,6 @@
                 {
                     "conflicts": [
                         "--schedule",
-                        "--wait-pr",
                         "--wait-branch",
                         "--wait-mission",
                         "--wait-run"
@@ -11002,7 +11001,6 @@
                     "conflicts": [
                         "--schedule",
                         "--wait-pr",
-                        "--wait-branch",
                         "--wait-mission",
                         "--wait-run"
                     ],
@@ -11018,7 +11016,6 @@
                         "--schedule",
                         "--wait-pr",
                         "--wait-branch",
-                        "--wait-mission",
                         "--wait-run"
                     ],
                     "name": "--wait-mission",
@@ -11043,8 +11040,7 @@
                         "--schedule",
                         "--wait-pr",
                         "--wait-branch",
-                        "--wait-mission",
-                        "--wait-run"
+                        "--wait-mission"
                     ],
                     "name": "--wait-run",
                     "required": false,
@@ -11345,7 +11341,6 @@
                 {
                     "conflicts": [
                         "--schedule",
-                        "--wait-pr",
                         "--wait-branch",
                         "--wait-mission",
                         "--wait-run"
@@ -11369,7 +11364,6 @@
                     "conflicts": [
                         "--schedule",
                         "--wait-pr",
-                        "--wait-branch",
                         "--wait-mission",
                         "--wait-run"
                     ],
@@ -11385,7 +11379,6 @@
                         "--schedule",
                         "--wait-pr",
                         "--wait-branch",
-                        "--wait-mission",
                         "--wait-run"
                     ],
                     "name": "--wait-mission",
@@ -11410,8 +11403,7 @@
                         "--schedule",
                         "--wait-pr",
                         "--wait-branch",
-                        "--wait-mission",
-                        "--wait-run"
+                        "--wait-mission"
                     ],
                     "name": "--wait-run",
                     "required": false,
@@ -11765,7 +11757,6 @@
                 {
                     "conflicts": [
                         "--schedule",
-                        "--wait-pr",
                         "--wait-branch",
                         "--wait-mission",
                         "--wait-run"
@@ -11789,7 +11780,6 @@
                     "conflicts": [
                         "--schedule",
                         "--wait-pr",
-                        "--wait-branch",
                         "--wait-mission",
                         "--wait-run"
                     ],
@@ -11805,7 +11795,6 @@
                         "--schedule",
                         "--wait-pr",
                         "--wait-branch",
-                        "--wait-mission",
                         "--wait-run"
                     ],
                     "name": "--wait-mission",
@@ -11830,8 +11819,7 @@
                         "--schedule",
                         "--wait-pr",
                         "--wait-branch",
-                        "--wait-mission",
-                        "--wait-run"
+                        "--wait-mission"
                     ],
                     "name": "--wait-run",
                     "required": false,
@@ -15130,7 +15118,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:4d6a7e7dd864ab74dc413f947f60046cdb959b0c6c05c95a0b1e99778f3bbd2e",
+    "digest": "sha256:bce389c0e3b7fef2b57db492c7a2970dd03ebd62336b422ec6ed2e61a2c9f690",
     "envelopes": {
         "access": {
             "answer": "value",
