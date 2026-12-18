@@ -1,6 +1,6 @@
 # The speech engine's native build
 
-- Code: `hide-voice/Cargo.toml`, `hide-voice/build.rs`, `scripts/verify-cargo.sh`, `.github/workflows/voice-engine.yml`
+- Code: `hide-voice/Cargo.toml`, `hide-voice/build.rs`, `vendor/whisper-rs-sys/`, `scripts/verify-cargo.sh`, `.github/workflows/voice-engine.yml`
 - Index: [BUILD.md](../BUILD.md)
 
 ## What a build machine needs for dictation
@@ -13,6 +13,7 @@
 | A C and C++ compiler | compiles it | Xcode's command line tools | MSVC (Visual Studio Build Tools) | `build-essential` |
 | libclang | `bindgen` writes the Rust bindings from whisper.cpp's headers for the system being built | Xcode's, found by `xcode-select` | LLVM (`C:\Program Files\LLVM`, on GitHub's images) or `LIBCLANG_PATH` | `apt install libclang-dev` |
 
+The `whisper-rs-sys` the workspace builds is the copy in `vendor/whisper-rs-sys`, with the GPU backends Hide does not build left out of its whisper.cpp and one change to its build script, which `PATCHES.md` there gives with the reason: a library search path only for a folder that holds a library, since cargo-nextest puts every such path on each test binary's `PATH` on Windows.
 The bindings `whisper-rs-sys` ships for a build without libclang were written on Linux and name `int64_t` as a C `long`, which is 32 bits on Windows, so every build writes its own.
 GitHub's macOS, Windows and Linux images carry all three; the Mac mini runner needs CMake from Homebrew on its `PATH`.
 
