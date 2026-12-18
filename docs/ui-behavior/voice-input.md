@@ -24,6 +24,7 @@ A press, or the chord, starts listening in that box; the same press or chord aga
 While it listens, the box shows the words heard so far in place of what was written (which stays, hidden, with its caret): each finished phrase solid, then three dots breathing one after another for the phrase being spoken (`VoiceWords`).
 The bar under it is a lime dot breathing on the working dot's motion, a small waveform of the sound's loudness, the elapsed time, `취소 esc`, and the lime `다 말했어요 ↵` at its end (`VoiceBar`); the one-line box draws the dot, the words and the stop as `✓ ↵`.
 A phrase appears when the person pauses, about half a second to a second after it was said, since the engine transcribes phrase by phrase.
+The first session after Hide starts waits for the model to load, 5 to 13 seconds, while the sound is already taken: the box listens as usual and the line under it says `받아쓰기 준비 중 · 처음 한 번만 걸려요` until the model is ready.
 The frame holds the keyboard while it listens, so ↵, esc and the chord reach it; esc ends the listening before anything else it would do, a ■ beside the box or the small window's close.
 
 ## Ending
@@ -31,7 +32,7 @@ The frame holds the keyboard while it listens, so ↵, esc and the chord reach i
 After a stop, the last phrase turns into text, with a small spinner and `마지막 말 글자로 바꾸는 중` in the bar, in under a second.
 Then the words go in at the caret, the words written before kept, with a space where they meet other words, and the caret after them; the inserted words light once with the found message's fill, fading over `--motion-quote-found` (`FillWash`, the same motion as `FoundWash`).
 Nothing is sent: the box holds the words for the person to edit and send.
-esc ends it with nothing inserted and the box as it was.
+esc ends it with nothing inserted and the box as it was, while it listens and while the last phrase is still being turned into text.
 One recording is at most two minutes: the engine ends it there, the words heard go in, and the line under the box says `2분이 지나 여기까지 글자로 바꿨어요`.
 The microphone and the session end on every way out: a stop, a cancel, a refusal, the box going (unmounted or folded), the window hidden, the small window put away, and the connection lost (`releaseVoiceBox`, `loseVoiceConnection`, the `visibilitychange` listener in `web/src/voice/dictation.ts`).
 One session runs on a computer at a time, whichever window started it.
@@ -41,11 +42,12 @@ One session runs on a computer at a time, whichever window started it.
 Each line is one sentence in the place the box's notice takes, warnings in the warning colour, the rest muted, and a press of the box's words clears a line about an earlier press.
 
 - The first press with no model: `말로 쓰려면 받아쓰기 모델(약 547 MB)을 이 컴퓨터에 받아요.` with `받기`; the size is the model's own as the engine reports it.
-- While it downloads, a thin band under 🎤 fills with its progress and the line reads `받아쓰기 모델 받는 중 42%`; the box stays usable, and every box's 🎤 shows the band.
+- While it downloads, a thin band under 🎤 fills with its progress and the line reads `받아쓰기 모델 받는 중 42% · 취소`; the box stays usable, and every box's 🎤 shows the band. `취소` stops the download and keeps what arrived, and the line asks to get the model again; the next `받기` resumes.
 - A download that failed: `받아쓰기 모델을 받지 못했어요.` with `다시 받기`, or for a disk that could not hold it `받아쓰기 모델을 저장하지 못했어요. 디스크 공간을 비워 주세요.`
 - The microphone refused, worded for where it is allowed: macOS's System Settings › Privacy & Security › Microphone, Windows's Settings › Privacy & security › Microphone (microphone access and desktop apps' access), Linux's sound settings, or a browser's site settings.
 - No microphone: `마이크를 찾지 못했어요. 마이크를 연결한 뒤 다시 눌러 주세요.`
-- A processor the engine cannot run on (an x86-64 without AVX2, FMA and F16C): `이 컴퓨터의 프로세서에서는 말로 쓰기를 할 수 없어요.`
+- A microphone that sends no sound for 15 seconds, which the engine ends the session for: `마이크에서 소리가 들어오지 않아요. 마이크를 확인한 뒤 다시 눌러 주세요.`
+- A processor the engine cannot run on (an x86-64 without AVX2, FMA and F16C), said at the first press, before any model is offered: `이 컴퓨터의 프로세서에서는 말로 쓰기를 할 수 없어요.`
 - Another window already listening: `다른 창에서 말로 쓰는 중이에요. 그쪽을 끝낸 뒤 다시 눌러 주세요.`
 
 A failure the person cannot act on, a phrase the engine could not transcribe or a request the window got wrong, goes to the log only (`voice:` diagnostics) and leaves the box as it was.

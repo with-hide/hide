@@ -62,6 +62,7 @@ beforeEach(() => {
     events: {
       voiceModelRead: () => (sent.push("voice_model_read"), true),
       voiceModelDownload: () => (sent.push("voice_model_download"), true),
+      voiceModelDownloadCancel: () => void sent.push("voice_model_download_cancel"),
       voiceStart: (id) => ((session = id), sent.push("voice_start"), true),
       voiceStop: () => void sent.push("voice_stop"),
       voiceCancel: () => void sent.push("voice_cancel"),
@@ -128,10 +129,26 @@ it("says how to get the model under the box on a press before it is there, and s
   await act(async () => line.querySelector<HTMLElement>("[data-voice-download-press]")!.click());
   expect(sent).toEqual(["voice_model_download"]);
   await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "downloading", percent: 42, reason: null, size_bytes: 574_041_195 } }));
-  expect(box.container.querySelector("[data-voice-line='model']")!.textContent).toBe("Downloading the speech model 42%");
+  expect(box.container.querySelector("[data-voice-line='model']")!.textContent).toBe("Downloading the speech model 42%·Cancel");
   expect(box.container.querySelector("[data-voice-download]")!.getAttribute("aria-valuenow")).toBe("42");
-  // The box stays usable while it downloads.
+  // The box stays usable while it downloads, and `취소` beside the percent stops the download.
   expect(box.field.closest(".hidden")).toBeNull();
+  await act(async () => box.container.querySelector<HTMLElement>("[data-voice-download-cancel]")!.click());
+  expect(sent).toEqual(["voice_model_download", "voice_model_download_cancel"]);
+  // A cancelled download is missing again: the first press's line comes back.
+  await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "missing", percent: null, reason: null, size_bytes: 574_041_195 } }));
+  expect(box.container.querySelector("[data-voice-line='model'] [data-voice-download-press]")).not.toBeNull();
+});
+
+it("says the dictation is getting ready under the box while the model loads for the first session", async () => {
+  receiveVoiceFrame({ type: "voice_model", payload: { state: "loading", percent: null, reason: null, size_bytes: 574_041_195 } });
+  const box = await mountBox("", 0);
+  await act(async () => box.container.querySelector<HTMLElement>("[data-voice-button]")!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+  expect(box.container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
+  expect(box.container.querySelector("[data-voice-line='loading']")!.textContent).toBe("Getting dictation ready · only the first time");
+  await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 } }));
+  expect(box.container.querySelector("[data-voice-line]")).toBeNull();
 });
 
 it("ends the listening when the box folds away, with nothing inserted", async () => {

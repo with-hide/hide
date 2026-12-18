@@ -40,6 +40,7 @@ function link(sent: Sent[]): VoiceLink {
     events: {
       voiceModelRead: () => (sent.push({ kind: "voice_model_read" }), true),
       voiceModelDownload: () => (sent.push({ kind: "voice_model_download" }), true),
+      voiceModelDownloadCancel: () => void sent.push({ kind: "voice_model_download_cancel" }),
       voiceStart: (session) => (sent.push({ kind: "voice_start", session }), true),
       voiceStop: (session) => void sent.push({ kind: "voice_stop", session }),
       voiceCancel: (session) => void sent.push({ kind: "voice_cancel", session }),
@@ -173,5 +174,33 @@ describe("dictation in a message box", () => {
     expect(kinds(sent)).toEqual(["voice_start", "voice_cancel"]);
     // The microphone that opened after is ended at once.
     expect(mic.closed).toBe(1);
+  });
+});
+
+describe("the engine's later answers (whisper round 1)", () => {
+  it("starts listening while the model loads for the first session, which counts as present", async () => {
+    receiveVoiceFrame({ type: "voice_model", payload: { state: "loading", percent: null, reason: null, size_bytes: 574_041_195 } });
+    pressVoice("room");
+    await flush();
+    expect(useVoiceStore.getState().session?.phase).toBe("listening");
+    expect(useVoiceStore.getState().line).toBeNull();
+  });
+
+  it("says the microphone went silent when the engine heard no sound for a while", async () => {
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+    const id = useVoiceStore.getState().session!.id;
+    receiveVoiceFrame({ type: "voice_error", payload: { session: id, reason: "audio_stalled" } });
+    expect(useVoiceStore.getState().session).toBeNull();
+    expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "stalled" });
+    expect(mic.closed).toBe(1);
+  });
+
+  it("puts a processor the engine refuses on the line of the box whose press asked for the model", () => {
+    pressVoice("ask");
+    receiveVoiceFrame({ type: "voice_error", payload: { session: null, reason: "cpu_unsupported" } });
+    expect(useVoiceStore.getState().line).toEqual({ box: "ask", kind: "cpu_unsupported" });
+    expect(kinds(sent)).toEqual(["voice_model_read"]);
   });
 });

@@ -8,7 +8,7 @@ import { screenShortcuts } from "../shortcutLabels";
 import { chordEquals, chordFromEvent, displayChord, hostChord, resolvedRegistry, storedBindings, type Chord } from "../shortcuts";
 import { useShellStore } from "../store";
 import type { VoiceModel } from "../snapshot";
-import { cancelVoice, downloadVoiceModel, pressVoice, readVoiceModel, releaseVoiceBox, stopVoice, takeVoiceText, useVoiceStore, type VoiceLineKind, type VoiceSession } from "./dictation";
+import { cancelVoice, cancelVoiceModelDownload, downloadVoiceModel, pressVoice, readVoiceModel, releaseVoiceBox, stopVoice, takeVoiceText, useVoiceStore, type VoiceLineKind, type VoiceSession } from "./dictation";
 import { microphoneSupported } from "./microphone";
 
 export type VoiceBox = {
@@ -25,6 +25,7 @@ export type VoiceBox = {
   stop: () => void;
   cancel: () => void;
   download: () => void;
+  cancelDownload: () => void;
 };
 
 /**
@@ -78,5 +79,6 @@ export function useVoiceBox(key: string | null | undefined, fill: (text: string)
     stop: stopVoice,
     cancel: cancelVoice,
     download: downloadVoiceModel,
+    cancelDownload: cancelVoiceModelDownload,
   };
 }

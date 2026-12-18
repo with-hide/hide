@@ -137,17 +137,29 @@ function deniedKey(): MessageKey {
 const LINE_WORDS: Record<Exclude<VoiceLineKind, "model">, MessageKey> = {
   mic_denied: "voice.mic.deniedMac",
   mic_missing: "voice.mic.missing",
+  stalled: "voice.stalled",
   cpu_unsupported: "voice.cpu",
   busy: "voice.busy",
   capped: "voice.capped",
 };
 
 /** The line under the box: what it says and whether it warns (`notice`) or only tells (`hint`). */
-export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, onDownload: () => void, t: ReturnType<typeof useInterfaceTranslation>["t"], language: string): { words: ReactNode; warns: boolean } | null {
+export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, actions: { onDownload: () => void; onCancelDownload: () => void }, t: ReturnType<typeof useInterfaceTranslation>["t"], language: string): { words: ReactNode; warns: boolean } | null {
   if (kind !== "model") return { words: t(kind === "mic_denied" ? deniedKey() : LINE_WORDS[kind]), warns: kind !== "capped" };
   if (model === null) return null;
-  if (model.state === "downloading") return { words: t("voice.model.downloading", { percent: model.percent ?? 0 }), warns: false };
-  if (model.state === "ready") return null;
+  if (model.state === "downloading") {
+    return {
+      warns: false,
+      words: (
+        <span className="flex flex-wrap items-center gap-x-xs" data-voice-line-model="downloading">
+          <span>{t("voice.model.downloading", { percent: model.percent ?? 0 })}</span>
+          <span aria-hidden="true">·</span>
+          <Button variant="text" size="inline" className="text-foreground" onClick={actions.onCancelDownload} data-voice-download-cancel="true">{t("voice.cancel")}</Button>
+        </span>
+      ),
+    };
+  }
+  if (model.state === "ready" || model.state === "loading") return null;
   const failed = model.state === "failed";
   const size = formatBytes(requireInterfaceLanguage(language), model.size_bytes);
   return {
@@ -155,7 +167,7 @@ export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, onDownl
     words: (
       <span className="flex flex-wrap items-center gap-x-sm" data-voice-line-model={model.state}>
         <span>{failed ? t(model.reason === "disk" ? "voice.model.disk" : "voice.model.failed") : t("voice.model.get", { size })}</span>
-        <Button variant="text" size="inline" className="gap-xxs font-medium text-foreground" onClick={onDownload} data-voice-download-press="true">
+        <Button variant="text" size="inline" className="gap-xxs font-medium text-foreground" onClick={actions.onDownload} data-voice-download-press="true">
           {failed ? null : <DownloadIcon className="size-(--size-icon-sm)" />}
           {t(failed ? "voice.model.retry" : "voice.model.getButton")}
         </Button>

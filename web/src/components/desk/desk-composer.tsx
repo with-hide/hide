@@ -400,8 +400,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => caretMoved(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto", !inline && "py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => changed(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
   );
   const line = cn("text-caption", inline ? "leading-[calc(16/12)]" : "px-xs");
-  const spoken = dictation?.line ? voiceLine(dictation.line, dictation.model, dictation.download, t, i18n.language) : null;
-  const under = spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={dictation?.line ?? ""}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
+  // While the first session after a start waits for the model to load, the line says why no words come yet.
+  const loading = dictating !== null && dictation?.model?.state === "loading" ? { words: t("voice.loading"), warns: false } : null;
+  const spoken = loading ?? (dictation?.line ? voiceLine(dictation.line, dictation.model, { onDownload: dictation.download, onCancelDownload: dictation.cancelDownload }, t, i18n.language) : null);
+  const under = spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={loading ? "loading" : (dictation?.line ?? "")}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
   // The frame goes as the box folds, and its blur with it, so the box forgets the keyboard itself.

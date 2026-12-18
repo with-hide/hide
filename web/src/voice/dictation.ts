@@ -18,6 +18,7 @@ export type VoiceLink = {
   events: {
     voiceModelRead(): boolean;
     voiceModelDownload(): boolean;
+    voiceModelDownloadCancel(): void;
     voiceStart(session: string): boolean;
     voiceStop(session: string): void;
     voiceCancel(session: string): void;
@@ -27,11 +28,11 @@ export type VoiceLink = {
 
 /**
  * The one line under a box, each something the person can act on: `model` while the model is not ready (what it
- * says follows the model's state: get it, its progress, or why it failed with a retry), the microphone refused or
- * missing, a processor the engine cannot run on, another window already listening, and a recording the two-minute
- * cap ended.
+ * says follows the model's state: get it, its progress with a cancel, or why it failed with a retry), the microphone
+ * refused, missing or silent (`stalled`: no sound reached the engine for a while), a processor the engine cannot run
+ * on, another window already listening, and a recording the two-minute cap ended.
  */
-export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "cpu_unsupported" | "busy" | "capped";
+export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "stalled" | "cpu_unsupported" | "busy" | "capped";
 
 export type VoiceSession = {
   id: string;
@@ -108,16 +109,26 @@ export function pressVoice(box: string): void {
     link.events.voiceModelRead();
     return;
   }
-  if (model.state !== "ready") {
+  if (!modelPresent(model)) {
     set({ line: { box, kind: "model" } });
     return;
   }
   void start(box);
 }
 
+/** The model is on this computer: ready, or being loaded for the first session after the daemon started. */
+function modelPresent(model: VoiceModel): boolean {
+  return model.state === "ready" || model.state === "loading";
+}
+
 /** `받기` or `다시 받기` on the model's line. */
 export function downloadVoiceModel(): void {
   link?.events.voiceModelDownload();
+}
+
+/** `취소` beside the download's progress: it stops, keeps what arrived for the next one, and the line asks again. */
+export function cancelVoiceModelDownload(): void {
+  link?.events.voiceModelDownloadCancel();
 }
 
 /** `다 말했어요`, ↵, or 🎤 again: the last phrase is transcribed, and the text goes to the box. */
@@ -222,10 +233,10 @@ function heardModel(model: VoiceModel): void {
   waiting = null;
   if (box === null) {
     const line = state().line;
-    if (line?.kind === "model" && model.state === "ready") set({ line: null });
+    if (line?.kind === "model" && modelPresent(model)) set({ line: null });
     return;
   }
-  if (model.state === "ready") void start(box);
+  if (modelPresent(model)) void start(box);
   else set({ line: { box, kind: "model" } });
 }
 
@@ -236,8 +247,10 @@ function heardError(error: VoiceError): void {
     return;
   }
   log(`error ${error.reason}${error.session ? ` for ${error.session}` : ""}`);
-  const box = current?.box ?? null;
-  if (current) end();
+  // A session's error is its box's; one about the model (a read or a download refused) is the box that asked.
+  const box = error.session !== null ? (current?.box ?? null) : (waiting ?? state().line?.box ?? null);
+  if (error.session === null) waiting = null;
+  if (error.session !== null && current) end();
   if (box === null) return;
   switch (error.reason) {
     case "model_missing":
@@ -252,6 +265,9 @@ function heardError(error: VoiceError): void {
       return;
     case "busy":
       set({ line: { box, kind: "busy" } });
+      return;
+    case "audio_stalled":
+      set({ line: { box, kind: "stalled" } });
       return;
     // A phrase the engine could not transcribe, or a request this window got wrong: nothing for the person to do.
     default:
