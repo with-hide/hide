@@ -67,7 +67,7 @@ If the recovery file is also missing or unreadable, the read fails without reusi
 An unreadable body is always left in place.
 Numbers only grow and a removed number is never used again (D-17).
 Past 1,000 threads the oldest without work goes, leaving its starting message in place.
-The room and hotkey conversations survive every sweep (D-18).
+The room and hotkey conversations survive every sweep (D-18), and so does a thread a bot automation still wakes (ADR 0070).
 The live tail keeps up to 500 items plus up to 2,048 child-session ends, 2 MiB of text, 1,000 tool lines and 1 MiB of those lines.
 Past any bound, whole older items move in placement order to numbered JSON files in `<n>.parts/` (`hide-core/src/desk/thread_store/archive.rs`).
 Each part holds up to 100 items and targets 512 KiB of text and tool lines, always taking a whole item, with an 8 MiB hard limit on both write and read.

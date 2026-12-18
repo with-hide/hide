@@ -65,6 +65,11 @@ impl Runtime {
         if self.desk_posts() != DeskPosts::On {
             return Err("desk_off");
         }
+        // A run that found something returns to the bot's conversation,
+        // which a bot never talked to has not made yet.
+        let named = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
+        let named = (named != crate::desk::bots::DEFAULT_BOT).then_some(named);
+        self.desk_room_made(named, crate::links::now_ms())?;
         let Some(thread) = post.thread else {
             let thread = self.desk_automation_post(post)?;
             let item = self
@@ -190,6 +195,20 @@ impl Runtime {
                 line.reporting = false;
             }
             self.desk_changed();
+        }
+    }
+
+    /// A run's turn in thread `thread` ended: its reply is no line of 읽을
+    /// 것, since the main bot tells what a run found and a quiet run reaches
+    /// nothing (round-3 decision 21); a question the thread asks stays.
+    pub(in crate::runtime) fn desk_automation_read(&mut self, thread: u64) {
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return;
+        };
+        let through = line.last_reply_to_read.max(line.last_reply).unwrap_or(0);
+        if through > line.seen {
+            line.seen = through;
+            self.desk.threads.changed(thread);
         }
     }
 

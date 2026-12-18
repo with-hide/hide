@@ -1089,6 +1089,7 @@ impl Runtime {
             }
             AutomationTurn::Answered => {
                 self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
+                self.desk_automation_read(post.number);
                 let Some(automation) = self.automation_mut(&key.0) else {
                     return true;
                 };
