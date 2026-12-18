@@ -11162,6 +11162,7 @@ mod tests {
                 id: "a1".into(),
                 name: "아침 이슈 정리".into(),
                 day: "12-10".into(),
+                run: None,
             };
         assert!(runtime.desk_thread_labels(vec![ThreadLabel {
             number: thread,

@@ -2421,6 +2421,11 @@ pub enum DeskThreadOpener {
         id: String,
         name: String,
         day: String,
+        /// The run whose message this is in the automation's one thread, and
+        /// how it ended as its agent reported (round-3, ADR 0070); none on a
+        /// post from before one thread per automation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<crate::automations::RunMark>,
     },
     /// The connection `id` (`hide_core::access`), with its name as it was
     /// when it wrote, which a later disconnect leaves as it was (B11).

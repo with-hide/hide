@@ -3,9 +3,10 @@
 //! automation's run records the phone's pages draw, each run's dot the
 //! core's (`automations::run_unseen`). Which automations stand in 내 차례 or
 //! 읽을 것 is the notice list's (`PhoneNotices`), which names them by id.
-//! It carries no folder, no task text,
-//! no agent's answer, no pane and no branch; of the agent it carries only the
-//! kind a usage-limit skip names. Only the structs below reach the wire, so a
+//! It carries no folder, no agent's answer, no pane and no branch, and a
+//! task only for a bot automation, whose card draws it (round-3), cut to
+//! [`TASK_CHARS`]; of the agent it carries only the kind a usage-limit skip
+//! names. Only the structs below reach the wire, so a
 //! field the core adds to an automation stays on the Mac until it is named
 //! here.
 //!
@@ -29,6 +30,9 @@ pub const MAX_AUTOMATIONS: usize = 64;
 pub const MAX_RECORDS: usize = 20;
 /// The longest name kept, in characters.
 const NAME_CHARS: usize = 200;
+/// The most of a bot automation's task the phone's card draws, in
+/// characters; a longer one is cut and says so (`task_cut`).
+pub const TASK_CHARS: usize = 1_000;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct PhoneAutomations {
@@ -82,10 +86,19 @@ pub struct PhoneAutomation {
     /// A bot automation's thread and the question it puts to the operator,
     /// its notify, end, what its runs reported, and when it ended or calls
     /// again (round-3), each absent where unused so a phone from before
-    /// them passes them by (decision 18). Its check is task words, which
-    /// stay on the Mac.
+    /// them passes them by (decision 18).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<crate::automations::AutomationThread>,
+    /// A bot automation's task (its card's 할 일), cut to [`TASK_CHARS`],
+    /// and `task_cut` when it was; its check method (확인 and 자세히).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub task_cut: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<crate::automations::Method>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::automations::Origin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notify: Option<crate::automations::Notify>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -218,6 +231,13 @@ fn phone_automation(automation: &AutomationSnapshot) -> PhoneAutomation {
             .collect(),
         records_omitted: automation.records.len().saturating_sub(MAX_RECORDS),
         thread: automation.thread.clone(),
+        task: automation
+            .bot
+            .is_some()
+            .then(|| automation.task.chars().take(TASK_CHARS).collect()),
+        task_cut: automation.bot.is_some() && automation.task.chars().count() > TASK_CHARS,
+        method: automation.method.clone(),
+        origin: automation.origin,
         notify: (automation.notify != crate::automations::Notify::Found)
             .then_some(automation.notify),
         until: automation.until.clone(),

@@ -558,6 +558,20 @@ pub enum Outcome {
     Done,
 }
 
+/// A run's mark on its message in the automation's thread (round-3): the
+/// run, and how it ended as its agent reported it; none of `outcome` once
+/// a reply follows the message is a run that ended without reporting, which
+/// counts as found (decision 11). What the thread folds a quiet run by.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunMark {
+    pub number: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 /// A run's report: when, what, and its one line ("게시판 열림 · 미답변 3개").
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2055,7 +2069,7 @@ pub struct AutomationThread {
     pub bot: String,
     pub state: Option<crate::model::DeskThreadState>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ask: Option<AutomationAsk>,
+    pub ask: Option<AutomationQuestion>,
 }
 
 /// The question an automation's thread puts to the operator now, whole,
@@ -2064,7 +2078,7 @@ pub struct AutomationThread {
 /// the thread's one question (round-3 `놓치지 않기`). Hide places it as it
 /// stands; nothing rewrites it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct AutomationAsk {
+pub struct AutomationQuestion {
     /// The card's item, which an answer from its buttons names; none for a
     /// reply Hide AI read as a question, which any reply answers.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2191,7 +2205,7 @@ pub struct SectionReads<'a> {
     pub thread_state: &'a dyn Fn(u64) -> Option<crate::model::DeskThreadState>,
     /// A thread's bot and the question it puts to the operator now; none
     /// for a thread that is gone.
-    pub thread_ask: &'a dyn Fn(u64) -> Option<(String, Option<AutomationAsk>)>,
+    pub thread_ask: &'a dyn Fn(u64) -> Option<(String, Option<AutomationQuestion>)>,
 }
 
 impl AutomationsSnapshot {
@@ -3577,7 +3591,7 @@ mod tests {
         }
         let mut book = plain.clone();
         book.automations[0].bot_run.thread = Some(170);
-        let ask = AutomationAsk {
+        let ask = AutomationQuestion {
             item: Some(9),
             question: "인프런 로그인이 풀려서 오늘은 못 봤어요".into(),
             choices: vec!["다시 로그인했어".into()],

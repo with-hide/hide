@@ -394,6 +394,26 @@ fn a_report_is_taken_only_from_a_thread_its_run_woke() {
         .0
         .unwrap();
     assert_eq!(taken["outcome"], "done");
+    // The run's message in its thread carries how it ended, which the thread
+    // folds a quiet run by.
+    let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
+    let mark = runtime.desk.threads.body(thread).and_then(|body| {
+        body.conversation.items.iter().find_map(|placed| match placed {
+            crate::model::DeskItem::User {
+                author: crate::model::DeskThreadOpener::Automation { run, .. },
+                ..
+            } => run.clone(),
+            _ => None,
+        })
+    });
+    assert_eq!(
+        mark,
+        Some(crate::automations::RunMark {
+            number: 1,
+            outcome: Some(crate::automations::Outcome::Done),
+            note: None,
+        })
+    );
 }
 
 /// Round-3 decisions 2, 13: an automation made from a work thread's seat
@@ -473,6 +493,107 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
         })
         .expect("the reply under way");
     assert_eq!(origin.item, anchor, "the thread starts from the card's reply");
+}
+
+/// Round-3 카드: a bot puts a draft on the reply it writes, 언제 left
+/// blank, and nothing is made; one press registers it with the blank
+/// filled, its thread starting from that reply, and the same card pressed
+/// again answers the same automation.
+#[test]
+fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let draft = |extra: Value| -> crate::automations::Draft {
+        let mut base = json!({
+            "name": "인프런 질문 확인", "task": TASK, "bot": {"id": "hide"},
+            "method": {"line": "질문 게시판의 미답변을 봐요", "steps": ["로그인 화면이면 못 봄"]},
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    };
+    assert_eq!(
+        runtime
+            .automation_call_by(
+                crate::automations::Call::Add(draft(json!({"draft": true}))),
+                None
+            )
+            .0,
+        Err("automation_draft_no_turn".to_owned())
+    );
+    thread_call(
+        &mut runtime,
+        json!({"send": {"text": "인프런 질문 매일 알려줘", "source": "conversation"}}),
+    )
+    .unwrap();
+    let send = sent(&received);
+    let seat = runtime.desk.seats.of(ROOM).expect("the conversation's seat");
+    let grant = opened_in(&mut runtime, seat, send.adapter);
+    let caller = crate::workspace_control::desk_caller_id(grant);
+    let put = runtime
+        .automation_call_by(
+            crate::automations::Call::Add(draft(json!({"draft": true}))),
+            Some(&caller),
+        )
+        .0
+        .expect("the draft is put on the reply");
+    let card = &put["draft"];
+    assert_eq!((&card["thread"], &card["index"]), (&json!(ROOM), &json!(0)));
+    assert!(runtime.automation_book().is_empty(), "a draft makes nothing");
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ));
+    let item = card["item"].as_u64().unwrap();
+    let drafted = runtime
+        .desk
+        .threads
+        .body(ROOM)
+        .and_then(|body| {
+            body.conversation.items.iter().find_map(|placed| match placed {
+                crate::model::DeskItem::Reply {
+                    id,
+                    automation_drafts,
+                    ..
+                } if *id == item => automation_drafts.first().cloned(),
+                _ => None,
+            })
+        })
+        .expect("the reply carries the draft");
+    assert_eq!(drafted.schedule, None, "언제 is the blank");
+    assert_eq!(drafted.bot.id, "hide");
+
+    let register = |runtime: &mut Runtime| {
+        automations(
+            runtime,
+            json!({
+                "call": "add", "name": drafted.name, "task": drafted.task, "bot": {"id": "hide"},
+                "schedule": {"kind": "daily", "time": later()}, "method": drafted.method,
+                "run_now": true, "card": {"thread": ROOM, "item": item, "draft": 0},
+            }),
+        )
+        .expect("registered")["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let id = register(&mut runtime);
+    assert_eq!(register(&mut runtime), id, "the same card answers the same one");
+    assert_eq!(runtime.automation_book().len(), 1);
+    let shown = show(&mut runtime, &id);
+    assert_eq!(
+        shown["origin"],
+        json!({"thread": ROOM, "item": item, "draft": 0}),
+        "{shown}"
+    );
+    settle(&mut runtime, super::super::unix_milliseconds());
+    let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
+    let origin = runtime.desk.threads.line(thread).unwrap().origin.unwrap();
+    assert_eq!((origin.conversation, origin.item), (ROOM, item));
 }
 
 /// Round-3 불러 주기: a calling automation's run ends with Hide's own

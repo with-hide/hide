@@ -11,7 +11,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { Automation, AutomationDraftCard, AutomationRecord, AutomationRun, AutomationSchedule, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
@@ -328,11 +328,14 @@ export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "sta
 export type PhoneAutomationRecord = ({ kind: "run" } & PhoneAutomationRun) | Exclude<AutomationRecord, { kind: "run" }>;
 
 /**
- * One automation as the phone gets it (`hide-core` phone `PhoneAutomation`): no folder, task, check method or agent. `schedule` is the choice it
+ * One automation as the phone gets it (`hide-core` phone `PhoneAutomation`): no folder or agent, and a task only for a bot automation's card. `schedule` is the choice it
  * reads as, `records` the newest first with `records_omitted` older ones left on the desktop; a bot automation's thread, notify, end and
  * reports (round-3) are absent from a Mac before them.
  */
-export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run" | "thread" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> & {
+export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run" | "thread" | "origin" | "method" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> & {
+  /** A bot automation's task, the card's 할 일, cut to 1,000 characters (`task_cut` when it was); absent for an agent automation and from a Mac before cards. */
+  task?: string;
+  task_cut?: boolean;
   /** The bot a bot automation writes to, by its id (PRD bot-automation B20); none for an agent's, and from a Mac before bots wrote. */
   bot?: string;
   /** A once automation whose time ran (mission-104); a Mac older than it sends none, which reads as not done. */
@@ -827,7 +830,7 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
   | { kind: "user"; id: number; author?: DeskThreadOpener; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string; from?: string }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; end?: DeskReplyEnd }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; /** Automation drafts on the reply (round-3 카드); absent from a Mac before them. */ automation_drafts?: AutomationDraftCard[]; end?: DeskReplyEnd }
   | { kind: "letter"; id: number; thread?: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; thread?: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */

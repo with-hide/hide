@@ -990,6 +990,11 @@ impl Runtime {
                 } else {
                     String::new()
                 },
+                run: Some(crate::automations::RunMark {
+                    number: key.1,
+                    outcome: None,
+                    note: None,
+                }),
             },
         };
         match self.desk_automation_run(post) {
@@ -3530,8 +3535,20 @@ impl Runtime {
             .run_mut(number)
             .ok_or("automation_report_no_run")?;
         run.outcome = Some(outcome);
-        run.note = note;
+        run.note.clone_from(&note);
+        let item = run.thread.as_ref().and_then(|post| post.item);
         self.desk_automation_speaks(thread, speaks);
+        if let Some(item) = item {
+            self.desk_automation_mark(
+                thread,
+                item,
+                crate::automations::RunMark {
+                    number,
+                    outcome: Some(outcome),
+                    note,
+                },
+            );
+        }
         crate::diagnostic!(json!({
             "component": "automations", "kind": "automation.run_reported",
             "automation": id, "run": number, "thread": thread, "outcome": outcome,
