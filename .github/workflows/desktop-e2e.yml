@@ -297,7 +297,7 @@ jobs:
       - name: Put the isolated fixture programs on the Windows pane PATH
         if: runner.os == 'Windows'
         uses: ./.github/actions/windows-fixture-path
-      # The small Whisper model the voice specs transcribe with (desktop/e2e/voice-fixture.ts, `MODEL`), cached by
+      # The small Whisper model the dictation spec transcribes with (desktop/e2e/voice-input.spec.ts, `MODEL`), cached by
       # its SHA-256 and fetched with retries; a fetch that fails anyway leaves the file out and the spec says so and
       # skips, since a download may never fail CI at random (docs/testing/flaky.md).
       - uses: actions/cache@v6
