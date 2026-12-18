@@ -714,6 +714,8 @@ const BROWSER_TARGET: &[Arg] = &[
 ];
 
 const UP_DOWN: Input = OneOf(&["up", "down"]);
+/// Where a bot automation's finding goes (round-3 decision 6).
+const NOTIFY: Input = OneOf(&["found", "collect", "call"]);
 const UP_DOWN_OR_REF: Input = Either(&UP_DOWN, &Ref);
 const DIRECTIONS: Input = OneOf(&["up", "down", "left", "right"]);
 const DIRECTION_OR_REF: Input = Either(&DIRECTIONS, &Ref);
@@ -3058,9 +3060,7 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             required("--name", Text),
             required("--brief", Body),
-            // Left out only by a draft, whose 언제 the operator fills
-            // (`--draft`, round-3 카드).
-            optional("--schedule", Text),
+            required("--schedule", Text),
             optional("--kind", Text),
             Opt {
                 name: "--bot",
@@ -3110,29 +3110,71 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: None,
             },
             switch("--run-now"),
-            bot_keep("--notify", &["--bot"]),
             Opt {
-                conflicts: &["--until-done"],
+                value: Some(NOTIFY),
+                conflicts: &["--worktree"],
+                ..bot_keep("--notify", &["--bot"])
+            },
+            Opt {
+                conflicts: &["--until-done", "--worktree"],
                 ..bot_keep("--until", &["--bot"])
             },
             Opt {
-                conflicts: &["--until"],
+                conflicts: &["--until", "--worktree"],
                 ..bot_keep("--until-done", &["--bot"])
             },
-            bot_keep("--method", &["--bot"]),
+            Opt {
+                conflicts: &["--worktree"],
+                ..bot_keep("--method", &["--bot"])
+            },
+            Opt {
+                repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
+                conflicts: &["--worktree"],
+                ..bot_keep("--method-step", &["--method", "--bot"])
+            },
+        ],
+        rest: None,
+        answers: &["automation"],
+        refusals: AUTOMATION_DRAFT_REFUSALS,
+    },
+    // A bot's draft card on the reply it writes, which the operator
+    // finishes with one press (round-3 카드): an add that may leave its
+    // schedule out, made only from a bot's thread while its turn goes.
+    Spec {
+        words: &["automation", "draft"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--name", Text),
+            required("--brief", Body),
+            required("--bot", Text),
+            optional("--schedule", Text),
+            optional("--kind", Text),
+            bot_keep("--profile", &["--kind"]),
+            bot_keep("--model", &["--kind"]),
+            bot_keep("--effort", &["--kind"]),
+            optional("--repo", Text),
+            Opt {
+                value: Some(NOTIFY),
+                ..bot_keep("--notify", &[])
+            },
+            Opt {
+                conflicts: &["--until-done"],
+                ..bot_keep("--until", &[])
+            },
+            Opt {
+                conflicts: &["--until"],
+                ..bot_keep("--until-done", &[])
+            },
+            bot_keep("--method", &[]),
             Opt {
                 repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
                 ..bot_keep("--method-step", &["--method"])
             },
-            Opt {
-                value: None,
-                values: 0,
-                conflicts: &["--run-now"],
-                ..bot_keep("--draft", &["--bot"])
-            },
         ],
         rest: None,
-        answers: &["automation", "automation_draft"],
+        answers: &["automation_draft"],
         refusals: AUTOMATION_DRAFT_REFUSALS,
     },
     spec(&["automation", "list"], &[], &[], &["automation_list"]),
@@ -3234,7 +3276,10 @@ pub const COMMANDS: &[Spec] = &[
             clearing("--no-repo", &["--repo", "--bot"]),
             clearing("--worktree", &["--no-worktree", "--bot"]),
             clearing("--no-worktree", &["--worktree", "--bot"]),
-            bot_keep("--notify", &[]),
+            Opt {
+                value: Some(NOTIFY),
+                ..bot_keep("--notify", &[])
+            },
             cleared("--until", Text, &["--until-done", "--no-until"]),
             cleared("--until-done", Text, &["--until", "--no-until"]),
             clearing("--no-until", &["--until", "--until-done"]),
@@ -3256,7 +3301,7 @@ pub const COMMANDS: &[Spec] = &[
         words: &["automation", "report"],
         arguments: &[Arg {
             name: "outcome",
-            value: Key,
+            value: OneOf(&["found", "nothing", "unchecked", "done"]),
             required: true,
             value_with: None,
         }],
@@ -4113,6 +4158,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "drag",
         "drag from one element or point of a page to another",
     ),
+    ("draft", "put a draft on a bot's reply for the operator to finish"),
     ("drop", "drop a plan"),
     ("edit", "change fields of a thing"),
     ("end", "end an agent"),

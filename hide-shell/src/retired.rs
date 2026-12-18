@@ -265,6 +265,11 @@ const AUTOMATION_VALUED: &[&str] = &[
     "--effort",
     "--repo",
     "--bot",
+    "--notify",
+    "--until",
+    "--until-done",
+    "--method",
+    "--method-step",
 ];
 
 const STORE_SWITCH_VALUED: &[&str] = &["--kind", "--device"];

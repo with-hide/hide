@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation add --draft --name <name> --brief <text> [--schedule <when>] --bot <id|name> [...]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report found|nothing|unchecked|done [--note <text>]";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -44,7 +44,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--method",
             "--method-step",
         ],
-        &["--worktree", "--run-now", "--draft"],
+        &["--worktree", "--run-now"],
     ),
     ("list", &[], &[]),
     ("show", &[], &[]),
@@ -81,6 +81,26 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
     ("remove", &[], &[]),
     ("preview", &["--schedule"], &[]),
     ("report", &["--note"], &[]),
+    (
+        "draft",
+        &[
+            "--name",
+            "--brief",
+            "--schedule",
+            "--kind",
+            "--profile",
+            "--model",
+            "--effort",
+            "--repo",
+            "--bot",
+            "--notify",
+            "--until",
+            "--until-done",
+            "--method",
+            "--method-step",
+        ],
+        &[],
+    ),
 ];
 
 /// The options given more than once, each value kept in order.
@@ -119,13 +139,15 @@ pub enum Request {
     Add {
         name: String,
         task: String,
-        /// None only for a draft (`--draft`), whose 언제 the operator fills.
+        /// None only for a draft (`hide automation draft`), whose 언제 the
+        /// operator fills.
         schedule: Option<String>,
         /// What it runs: an agent in a folder, or a post to a bot.
         runs: Runs,
         run_now: bool,
         keeps: Keeps,
-        /// Put it on the reply under way as a draft card (`--draft`).
+        /// Put it on the reply under way as a draft card (`hide automation
+        /// draft`).
         draft: bool,
     },
     Edit {
@@ -305,13 +327,26 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
         };
         let method = match (take("--method"), on.contains("--no-method")) {
             (Some(_), true) => return Err("give --method or --no-method, not both".to_owned()),
+            (Some(_), false) if repeated.len() > hide_core::automations::METHOD_STEPS_CAP => {
+                return Err(format!(
+                    "--method-step is given at most {} times",
+                    hide_core::automations::METHOD_STEPS_CAP
+                ));
+            }
             (Some(line), false) => Some(Some((line, std::mem::take(&mut repeated)))),
             (None, true) if repeated.is_empty() => Some(None),
             (None, false) if repeated.is_empty() => None,
             (None, _) => return Err("--method-step goes with --method".to_owned()),
         };
+        let notify = take("--notify");
+        if notify
+            .as_deref()
+            .is_some_and(|notify| !matches!(notify, "found" | "collect" | "call"))
+        {
+            return Err("--notify takes found, collect or call".to_owned());
+        }
         Keeps {
-            notify: take("--notify"),
+            notify,
             until,
             method,
         }
@@ -323,15 +358,17 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
         )),
     };
     let request = match verb.as_str() {
-        "add" => {
+        // A draft is an add the operator finishes: a bot's, which may leave
+        // its schedule out (round-3 카드).
+        "add" | "draft" => {
             if !positional.is_empty() {
                 return Err(USAGE.to_owned());
             }
-            let draft = on.contains("--draft");
+            let draft = verb == "draft";
             let (Some(name), Some(task), schedule) =
                 (take("--name"), take("--brief"), take("--schedule"))
             else {
-                return Err("hide automation add needs --name, --brief and --schedule".to_owned());
+                return Err(format!("hide automation {verb} needs --name and --brief"));
             };
             if schedule.is_none() && !draft {
                 return Err("hide automation add needs --name, --brief and --schedule".to_owned());
@@ -353,10 +390,12 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                         project: folder,
                     })
                 }
-                None if !keeps.is_empty() || draft => {
+                None if draft => {
+                    return Err("hide automation draft needs --bot, the bot whose reply holds it".to_owned());
+                }
+                None if !keeps.is_empty() => {
                     return Err(
-                        "--notify, --until, --until-done, --method and --draft go with --bot"
-                            .to_owned(),
+                        "--notify, --until, --until-done and --method go with --bot".to_owned(),
                     );
                 }
                 None => {
@@ -752,7 +791,7 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "automation_note_invalid" => "Give --note one line of at most 200 characters",
         "automation_schedule_missing" => {
-            "Give --schedule; only a draft (--draft) leaves it for the operator to choose"
+            "Give --schedule; only a draft (hide automation draft) leaves it for the operator to choose"
         }
         "automation_draft_no_turn" => {
             "Only a bot puts a draft on the reply it is writing, from its thread while its turn goes; make the automation with --schedule instead"

@@ -211,7 +211,18 @@ export type DeskThreadOpener =
       kind: "automation";
       id: string;
       name: string;
+      /**
+       * The day its run wrote (`MM-DD`); empty on the first post of an automation's one thread, which is titled by the automation's name (ADR 0070).
+       */
       day: string;
+      /**
+       * The run whose message this is in the automation's one thread, and how it ended as its agent reported (`hide automation report`); no `outcome` once a reply follows is a run that ended without reporting, which counts as found. Absent on a post from before one thread per automation.
+       */
+      run?: {
+        number: number;
+        outcome?: "found" | "nothing" | "unchecked" | "done";
+        note?: string;
+      };
     }
   | {
       kind: "connection";

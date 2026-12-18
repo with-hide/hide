@@ -495,6 +495,69 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
     assert_eq!(origin.item, anchor, "the thread starts from the card's reply");
 }
 
+/// Round-3, scenarios 정한 것 28 and 41: a thread a live automation wakes
+/// rests between its runs, so the 스레드 tab's 끝남 leaves it out, with its
+/// count, while `자동화가` lists it; once the automation ends it is over.
+#[test]
+fn a_resting_automation_thread_is_not_over_until_its_automation_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    answer(&mut runtime, &received, None, due + 2_000);
+    runtime.snapshot_delta_payload(0);
+    let list = |runtime: &mut Runtime, read: Value| {
+        let page = thread_call(runtime, json!({"threads": read})).unwrap();
+        let numbers: Vec<u64> = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect();
+        (numbers, page["total"].clone())
+    };
+    let over = json!({"bot": "hide", "place": "all", "ongoing": false});
+    assert_eq!(list(&mut runtime, over.clone()), (vec![], json!(0)));
+    assert_eq!(
+        list(
+            &mut runtime,
+            json!({"bot": "hide", "place": "all", "ongoing": false, "opened": {"kind": "automation"}})
+        ),
+        (vec![1], json!(1))
+    );
+    automations(
+        &mut runtime,
+        json!({"call": "edit", "id": id, "until": {"done": "the issues are sorted"}}),
+    )
+    .unwrap();
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, due);
+    let send = sent(&received);
+    let grant = opened(&mut runtime, send.adapter);
+    runtime
+        .automation_call_by(
+            crate::automations::Call::Report {
+                outcome: crate::automations::Outcome::Done,
+                note: None,
+            },
+            Some(&crate::workspace_control::desk_caller_id(grant)),
+        )
+        .0
+        .unwrap();
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    runtime.snapshot_delta_payload(0);
+    runtime.desk.threads.test_saved();
+    runtime.tick_automations(due + 10_000);
+    runtime.tick_desk_results(u64::MAX);
+    runtime.snapshot_delta_payload(0);
+    assert_eq!(show(&mut runtime, &id)["done"], true);
+    assert_eq!(list(&mut runtime, over), (vec![1], json!(1)));
+}
+
 /// Round-3 카드: a bot puts a draft on the reply it writes, 언제 left
 /// blank, and nothing is made; one press registers it with the blank
 /// filled, its thread starting from that reply, and the same card pressed

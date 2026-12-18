@@ -1183,14 +1183,16 @@ impl Runtime {
         self.automations_changed(true);
     }
 
-    /// The threads a bot automation still wakes: kept from the sweep of old
-    /// threads (round-3 decision 15) and left out of the main bot's thread
-    /// changes (decision 16).
+    /// The threads a live bot automation still wakes, on or off but not
+    /// ended: kept from the sweep of old threads (round-3 decision 15), left
+    /// out of the main bot's thread changes (decision 16) and out of the
+    /// 스레드 tab's 끝남, since they rest between runs.
     pub(super) fn automation_threads(&self) -> HashSet<u64> {
         self.automations
             .book
             .automations
             .iter()
+            .filter(|automation| !automation.done())
             .filter_map(|automation| automation.bot_run.thread)
             .collect()
     }
