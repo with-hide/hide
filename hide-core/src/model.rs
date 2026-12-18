@@ -13402,6 +13402,8 @@ mod wire_enum_tests {
             PauseReason::MachineChanged,
             PauseReason::FolderInRepository,
             PauseReason::BotDeleted,
+            PauseReason::ThreadDeleted,
+            PauseReason::Unchecked,
         ];
         for variant in pauses {
             match variant {
@@ -13412,11 +13414,37 @@ mod wire_enum_tests {
                 | PauseReason::FolderDetached
                 | PauseReason::MachineChanged
                 | PauseReason::FolderInRepository
-                | PauseReason::BotDeleted => {}
+                | PauseReason::BotDeleted
+                | PauseReason::ThreadDeleted
+                | PauseReason::Unchecked => {}
             }
         }
         assert_wire(&contract, "automation_pause_reason", &pauses);
         checked.insert("automation_pause_reason");
+
+        use crate::automations::{Notify, Outcome};
+        let notifies = [Notify::Found, Notify::Collect, Notify::Call];
+        for variant in notifies {
+            match variant {
+                Notify::Found | Notify::Collect | Notify::Call => {}
+            }
+        }
+        assert_wire(&contract, "automation_notify", &notifies);
+        checked.insert("automation_notify");
+
+        let outcomes = [
+            Outcome::Found,
+            Outcome::Nothing,
+            Outcome::Unchecked,
+            Outcome::Done,
+        ];
+        for variant in outcomes {
+            match variant {
+                Outcome::Found | Outcome::Nothing | Outcome::Unchecked | Outcome::Done => {}
+            }
+        }
+        assert_wire(&contract, "automation_outcome", &outcomes);
+        checked.insert("automation_outcome");
 
         let missed = [MissedReason::CoreOff, MissedReason::Asleep];
         for variant in missed {

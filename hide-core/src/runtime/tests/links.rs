@@ -2183,6 +2183,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
             records: Vec::new(),
             next_run_number: 0,
             look_run: None,
+            bot_run: Default::default(),
         };
         let run = automation.new_run(crate::automations::Trigger::Scheduled, Some(1), 1);
         automation.run_mut(run).unwrap().agent_id = Some("agent-4".into());

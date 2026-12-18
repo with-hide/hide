@@ -1136,11 +1136,23 @@ impl Core {
         call: crate::automations::Call,
         screen: Option<crate::LookScreen>,
     ) -> Result<serde_json::Value, String> {
+        self.automation_with(call, screen, None)
+    }
+
+    /// The call of a `hide automation` command and its pane capability's id
+    /// `caller`: a bot's seat (`hide:desk:<grant>`) makes a bot automation
+    /// from its thread and reports its thread's run (round-3).
+    pub fn automation_with(
+        &self,
+        call: crate::automations::Call,
+        screen: Option<crate::LookScreen>,
+        caller: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "automation.call") {
             return Err("automations_unavailable".into());
         }
-        let (answer, changed) =
-            lock_recover(&self.runtime).on_screen(screen, |runtime| runtime.automation_call(call));
+        let (answer, changed) = lock_recover(&self.runtime)
+            .on_screen(screen, |runtime| runtime.automation_call_by(call, caller));
         if changed {
             notify_change(self);
         }

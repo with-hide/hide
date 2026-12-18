@@ -434,7 +434,26 @@ pub(crate) const AUTOMATION_DRAFT_REFUSALS: &[&str] = &[
     "automation_bot_off",
     "automation_project_unknown",
     "automation_runs_bot",
+    "automation_runs_agent",
+    "automation_until_past",
+    "automation_until_invalid",
+    "automation_method_invalid",
 ];
+
+/// A bot automation's notify, end and check method (round-3), each only
+/// beside `--bot` on `automation add`, and on any `automation edit`, where
+/// the core refuses them for an agent automation.
+const fn bot_keep(name: &'static str, requires: &'static [&'static str]) -> Opt {
+    Opt {
+        name,
+        value: Some(Text),
+        values: 1,
+        required: false,
+        requires,
+        conflicts: &[],
+        repeats: None,
+    }
+}
 
 /// A command on one automation and nothing else.
 const fn automation_by_id(
@@ -3085,6 +3104,20 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: None,
             },
             switch("--run-now"),
+            bot_keep("--notify", &["--bot"]),
+            Opt {
+                conflicts: &["--until-done"],
+                ..bot_keep("--until", &["--bot"])
+            },
+            Opt {
+                conflicts: &["--until"],
+                ..bot_keep("--until-done", &["--bot"])
+            },
+            bot_keep("--method", &["--bot"]),
+            Opt {
+                repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
+                ..bot_keep("--method-step", &["--method"])
+            },
         ],
         rest: None,
         answers: &["automation"],
@@ -3127,6 +3160,12 @@ pub const COMMANDS: &[Spec] = &[
             "--no-worktree",
             "--bot",
             "--no-bot",
+            "--notify",
+            "--until",
+            "--until-done",
+            "--no-until",
+            "--method",
+            "--no-method",
         ],
         options: &[
             optional("--name", Text),
@@ -3183,12 +3222,43 @@ pub const COMMANDS: &[Spec] = &[
             clearing("--no-repo", &["--repo", "--bot"]),
             clearing("--worktree", &["--no-worktree", "--bot"]),
             clearing("--no-worktree", &["--worktree", "--bot"]),
+            bot_keep("--notify", &[]),
+            cleared("--until", Text, &["--until-done", "--no-until"]),
+            cleared("--until-done", Text, &["--until", "--no-until"]),
+            clearing("--no-until", &["--until", "--until-done"]),
+            cleared("--method", Text, &["--no-method"]),
+            Opt {
+                repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
+                ..bot_keep("--method-step", &["--method"])
+            },
+            clearing("--no-method", &["--method", "--method-step"]),
         ],
         rest: None,
         answers: &["automation"],
         refusals: AUTOMATION_DRAFT_REFUSALS,
     },
     automation_by_id(&["automation", "remove"], &["automation_removed"]),
+    // A bot run tells how it ended (round-3 decision 4): only an agent in
+    // a bot's thread, whose run it is, makes it.
+    Spec {
+        words: &["automation", "report"],
+        arguments: &[Arg {
+            name: "outcome",
+            value: Key,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[optional("--note", Text)],
+        rest: None,
+        answers: &["automation"],
+        refusals: &[
+            "automation_report_no_run",
+            "automation_report_not_until_done",
+            "automation_note_invalid",
+        ],
+    },
     Spec {
         words: &["automation", "preview"],
         arguments: &[],
@@ -4092,6 +4162,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("rename", "change a thing's name"),
     ("reopen", "open a closed mission again"),
     ("reply", "answer a letter, or write on in a Hide Bot thread"),
+    ("report", "tell how one run of an automation ended"),
     ("request", "ask to be let in"),
     ("resume", "start again what pause stopped"),
     ("retry", "try a failed connection again now"),

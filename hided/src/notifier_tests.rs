@@ -136,6 +136,13 @@ fn automations_of(count: usize, asking: usize, paused: Option<u64>) -> OwnAsks {
             unseen: 0,
             recent_spend: None,
             records: Vec::new(),
+            thread: None,
+            notify: Default::default(),
+            until: None,
+            method: None,
+            outcomes: Default::default(),
+            ended_at_unix_ms: None,
+            again_at_unix_ms: None,
         })
         .collect();
     let section = AutomationsSnapshot {

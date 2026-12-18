@@ -520,6 +520,11 @@ pub(crate) struct ThreadAsk {
     /// while that instance runs (review S7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen_host: Option<String>,
+    /// The automation whose call this is (불러 주기, round-3): its two
+    /// answers are Hide's own, which wake no agent. An older Hide reads past
+    /// it and sends an answer to the thread's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -545,6 +550,7 @@ impl ThreadAsk {
                 session: session.clone(),
                 screen: screen.clone(),
                 screen_host: None,
+                call: None,
             }),
             _ => None,
         }

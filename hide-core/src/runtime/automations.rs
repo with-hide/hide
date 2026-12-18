@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use super::desk::DeskPosts;
+use super::desk::automation_threads::AutomationTurn;
 use super::workspace_view::WorkspaceKey;
 use crate::automations::{
     AgentChoice, Ask, Automation, Call, Changes, Conversation, Draft, Entry, Folder,
@@ -63,6 +64,12 @@ const BUSY_GAP_MS: u64 = 1_000;
 /// before it is given up as a transient failure: the line is never held
 /// that long by starts alone, nor a machine's kit that long unread.
 const WAIT_LIMIT_MS: u64 = 15 * 60 * 1000;
+/// How long a bot run's message waits for a seat at its bot's cap before
+/// the time is skipped and the message taken back (round-3 decisions 8,
+/// 17); the screen names no number for it.
+const SEAT_WAIT_MS: u64 = 5 * 60 * 1000;
+/// `30분 뒤에 다시` on an automation's call.
+const CALL_AGAIN_MS: u64 = 30 * 60 * 1000;
 /// The refusals of a start that started nothing and that a later ask of
 /// the same intent may pass: the start line held, a Codex start on a
 /// machine whose kit has not read its Codex yet (the unused pane is closed
@@ -342,6 +349,9 @@ pub(crate) struct Composed {
     panes: Vec<Option<String>>,
     shown: Vec<RunKey>,
     threads: u64,
+    /// The question each automation's thread puts to the operator, by when
+    /// it was asked: a new one in a thread already asking moves no state.
+    asks: Vec<Option<u64>>,
 }
 
 impl Runtime {
@@ -585,6 +595,7 @@ impl Runtime {
                 changed |= noted;
                 continue;
             }
+            changed |= self.bot_times(index, now);
             let due = self.automations.book.automations[index].take_due(now, &zone, notice);
             if let Some(due) = due {
                 self.fire(index, due, now);
@@ -753,13 +764,15 @@ impl Runtime {
         }
     }
 
-    /// A bot automation's time (PRD bot-automation D-13, D-17, D-30): a new
-    /// post every time, whether its last post still works or its agent is
-    /// at its usage limit; only while Hide Bot is off is a repeating
-    /// automation's time skipped, which nothing in Needs You says, and the
-    /// next one posts by itself once it is on (a once automation's one time
-    /// is kept instead, `hold_once_bot`). While Hide Bot's worker starts the
-    /// run is made and waits for it (`drive_bot_run`).
+    /// A bot automation's time (round-3, PRD bot-automation D-17, D-30):
+    /// it wakes the automation's thread, made by its first run. While its
+    /// run before still works there or waits for the operator, the time is
+    /// skipped and counted (`건너뜀 · 앞 회차 진행 중`); only while Hide Bot
+    /// is off is a repeating automation's time skipped for that, which
+    /// nothing in Needs You says, and the next one runs by itself once it is
+    /// on (a once automation's one time is kept instead, `hold_once_bot`).
+    /// While Hide Bot's worker starts the run is made and waits for it
+    /// (`drive_bot_run`).
     fn fire_bot(&mut self, index: usize, due: crate::automations::Due, now: u64) {
         let posts = self.desk_posts();
         let automation = &mut self.automations.book.automations[index];
@@ -771,6 +784,10 @@ impl Runtime {
             automation.skip(now, SkipReason::BotOff);
             return;
         }
+        if automation.active_run().is_some() {
+            automation.skip(now, SkipReason::PreviousRunning);
+            return;
+        }
         let trigger = if missed {
             Trigger::Missed
         } else {
@@ -779,7 +796,7 @@ impl Runtime {
         let number = automation.new_run(trigger, Some(due.due_unix_ms), now);
         let id = automation.id.clone();
         if posts == DeskPosts::On {
-            self.post_bot_run(&(id, number), now);
+            self.wake_bot_run(&(id, number), now);
         }
     }
 
@@ -812,9 +829,37 @@ impl Runtime {
         Some(!noted)
     }
 
-    /// The key bot run `key`'s post is placed under: a scheduled or missed
-    /// run's its due time, a manual run's its number, so the same time posts
-    /// one thread across a restart (`desk_automation_post`).
+    /// A bot automation's own times besides its schedule (round-3): a call
+    /// asked again later runs then, once, and one that runs until a day with
+    /// no time left on or before it ends by itself. Whether it changed.
+    fn bot_times(&mut self, index: usize, now: u64) -> bool {
+        let automation = &mut self.automations.book.automations[index];
+        if automation.bot().is_none() || !automation.on() {
+            return false;
+        }
+        if let Some(at) = automation.bot_run.again_at_unix_ms.filter(|at| *at <= now) {
+            automation.bot_run.again_at_unix_ms = None;
+            let due = crate::automations::Due {
+                due_unix_ms: at,
+                missed: None,
+            };
+            self.fire(index, due, now);
+            return true;
+        }
+        if automation.bot_run.ended_at_unix_ms.is_none()
+            && !automation.schedule.is_once()
+            && automation.last_run()
+            && automation.active_run().is_none()
+        {
+            automation.end(now);
+            return true;
+        }
+        false
+    }
+
+    /// The key bot run `key`'s message is queued under: a scheduled or
+    /// missed run's its due time, a manual run's its number, so the same
+    /// time wakes its thread once across a restart.
     fn bot_post_intent(&self, key: &RunKey) -> Option<String> {
         let run = self.run_of(key)?;
         Some(match (run.trigger, run.due_unix_ms) {
@@ -825,25 +870,36 @@ impl Runtime {
         })
     }
 
-    /// Follows bot run `key` until its post is on disk (PRD bot-automation
-    /// D-28): a run with no post yet (one a stop cut between the run and its
-    /// post) posts under its own key, which finds the thread a post before
-    /// the stop made; while Hide Bot's worker starts it waits, for at most
-    /// `START_DEADLINE_MS`, after which the run fails (a worker that never
-    /// started, `desk_not_started`, which the diagnostic log has).
+    /// Whether a bot run waits to queue its message in thread `thread`,
+    /// whose body is then read in and kept (`desk_load_owed_bodies`).
+    pub(super) fn automation_wakes(&self, thread: u64) -> bool {
+        self.automations.book.automations.iter().any(|automation| {
+            automation.bot_run.thread == Some(thread)
+                && automation
+                    .active_run()
+                    .is_some_and(|run| run.state == RunState::Starting)
+        })
+    }
+
+    /// Follows bot run `key` until its message is queued in its thread: a
+    /// run whose message a stop cut off queues it under its own key, which
+    /// finds the message queued before the stop. While Hide Bot's worker
+    /// starts it waits, for at most `START_DEADLINE_MS`, after which the run
+    /// fails (a worker that never started, `desk_not_started`, which the
+    /// diagnostic log has). A run from before one thread per automation,
+    /// which posted a thread of its own, ends once that is on disk.
     fn drive_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
-        let Some(intent) = self.bot_post_intent(key) else {
-            return false;
-        };
-        if let Some((number, bot)) = self.desk_posted(&intent) {
-            let mut changed = false;
-            if let Some(run) = self.run_mut(key)
-                && run.thread.is_none()
-            {
-                run.thread = Some(crate::automations::RunPost { number, bot });
-                changed = true;
+        if let Some(number) = self
+            .run_of(key)
+            .and_then(|run| run.thread.as_ref())
+            .filter(|post| post.item.is_none())
+            .map(|post| post.number)
+        {
+            if !self.desk_post_on_disk(number) {
+                return false;
             }
-            return self.settle_bot_run(key, now) || changed;
+            self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
+            return true;
         }
         if self.desk_posts() == DeskPosts::Waking {
             let started = self.run_of(key).map_or(now, |run| run.started_at_unix_ms);
@@ -863,70 +919,57 @@ impl Runtime {
             );
             return true;
         }
-        self.post_bot_run(key, now);
-        true
+        self.wake_bot_run(key, now)
     }
 
-    /// Ends bot run `key` once its post's thread file and the index listing
-    /// it are on disk, so a stop never leaves a finished run with no post.
-    fn settle_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
-        let Some(number) = self
-            .run_of(key)
-            .and_then(|run| run.thread.as_ref())
-            .map(|post| post.number)
-        else {
-            return false;
-        };
-        if !self.desk_post_on_disk(number) {
-            return false;
-        }
-        self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
-        true
-    }
-
-    /// Places bot run `key`'s post in its bot's room; the run keeps the
-    /// thread and its bot and ends once they are on disk (PRD bot-automation
-    /// D-28, `settle_bot_run`). A post a person must make possible (a bot or
-    /// project gone, an agent the bot cannot run) stops the automation for
-    /// them (D-14), any other refusal ends the run failed with its code.
-    fn post_bot_run(&mut self, key: &RunKey, now: u64) {
+    /// Queues bot run `key` in its automation's thread, making the thread
+    /// on its first run (round-3 decisions 2, 3, 13): a new conversation of
+    /// the automation's agent, handed the automation's lines
+    /// (`automations::bot_prompt`). The run goes on once its message is
+    /// queued (`follow_bot_run`). A run a person must make possible (a bot,
+    /// a project or the thread gone, an agent the bot cannot run) stops the
+    /// automation for them (D-14, decision 7), any other refusal ends the
+    /// run failed with its code. Whether it moved.
+    fn wake_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
         let zone = self.zone();
         let language = self.interface_language();
         let Some(automation) = self.automations.book.find(&key.0) else {
-            return;
+            return false;
         };
         let Some(bot) = automation.bot().cloned() else {
-            return;
+            return false;
         };
         let Some(run) = automation.runs().find(|run| run.number == key.1) else {
-            return;
+            return false;
         };
         let Some(intent) = self.bot_post_intent(key) else {
-            return;
+            return false;
         };
-        let previous = automation
-            .runs()
-            .rev()
-            .filter(|run| run.number < key.1)
-            .find_map(|run| run.thread.as_ref().map(|post| post.number));
         let project = match bot.project.as_deref() {
             Some(project) => match self.automation_project(project) {
                 Some(mention) => Some(mention),
-                None => return self.pause_for_person(key, PauseReason::FolderMissing, now),
+                None => {
+                    self.pause_for_person(key, PauseReason::FolderMissing, now);
+                    return true;
+                }
             },
             None => None,
         };
         let day = run.due_unix_ms.unwrap_or(now);
-        let bot_id = bot.id.clone();
-        let key_intent = intent.clone();
+        let state = &automation.bot_run;
         let post = super::desk::AutomationPost {
-            bot: bot.id,
+            bot: bot.id.clone(),
+            thread: state.thread,
+            origin: state.origin,
+            reporting: state.notify.speaks(
+                crate::automations::Outcome::Found,
+                automation.last_run(),
+            ),
             to_agent: crate::automations::bot_prompt(
-                &automation.task,
-                &automation.name,
+                automation,
                 key.1,
-                previous,
                 project.as_ref(),
+                &zone,
                 language,
             ),
             task: automation.task.clone(),
@@ -939,27 +982,202 @@ impl Runtime {
                 day: crate::automations::local_day(day, &zone),
             },
         };
-        match self.desk_automation_post(post) {
-            Ok(number) => {
-                let bot = self.desk_posted(&key_intent).map_or(bot_id, |(_, bot)| bot);
-                if let Some(run) = self.run_mut(key) {
-                    run.thread = Some(crate::automations::RunPost { number, bot });
+        match self.desk_automation_run(post) {
+            Ok(None) => false,
+            Ok(Some((number, item))) => {
+                let Some(automation) = self.automation_mut(&key.0) else {
+                    return false;
+                };
+                automation.bot_run.thread = Some(number);
+                if let Some(run) = automation.run_mut(key.1) {
+                    run.thread = Some(crate::automations::RunPost {
+                        number,
+                        bot: bot.id,
+                        item: Some(item),
+                    });
+                    run.state = RunState::Running;
                 }
-                self.settle_bot_run(key, now);
+                true
             }
-            Err("desk_bot_unknown") => self.pause_for_person(key, PauseReason::BotDeleted, now),
+            Err("desk_bot_unknown") => {
+                self.pause_for_person(key, PauseReason::BotDeleted, now);
+                true
+            }
             Err("desk_agent_missing") => {
                 self.pause_for_person(key, PauseReason::AgentMissing, now);
+                true
             }
-            Err("desk_off") if self.desk_posts() == DeskPosts::Waking => {}
+            Err("desk_thread_gone") => {
+                self.thread_gone(key, now);
+                true
+            }
+            Err("desk_off") if self.desk_posts() == DeskPosts::Waking => false,
             Err(code) => {
                 crate::diagnostic!(json!({
                     "component": "automations", "kind": "automation.post_refused",
                     "automation": key.0, "run": key.1, "code": code,
                 }));
                 self.finish_run(key, RunState::Failed, Some(code), Close::Now, now);
+                true
             }
         }
+    }
+
+    /// Follows bot run `key` in its thread until its turn ends (round-3):
+    /// answered, it ends by what it reported (`Automation::conclude`), a
+    /// call standing then for a calling automation; a question to the
+    /// operator keeps it going, so its next time is skipped; a stopped
+    /// thread ends it failed, a refused sign-in stopping the automation for
+    /// a person as at its post (B15); a message that waited for a seat
+    /// longer than `SEAT_WAIT_MS` is taken back and the time skipped
+    /// (decisions 8, 17). Whether it moved.
+    fn follow_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
+        let Some((post, started)) = self
+            .run_of(key)
+            .and_then(|run| Some((run.thread.clone()?, run.started_at_unix_ms)))
+        else {
+            return false;
+        };
+        let Some(item) = post.item else {
+            return false;
+        };
+        let Some(turn) = self.desk_automation_turn(post.number, item) else {
+            self.thread_gone(key, now);
+            return true;
+        };
+        match turn {
+            AutomationTurn::Working | AutomationTurn::Asking => false,
+            AutomationTurn::Waiting { since_ms } => {
+                if now.saturating_sub(since_ms.max(started)) < SEAT_WAIT_MS {
+                    return false;
+                }
+                self.desk_automation_withdraw(post.number, item);
+                if let Some(automation) = self.automation_mut(&key.0) {
+                    automation.seats_full(key.1, now);
+                }
+                crate::diagnostic!(json!({
+                    "component": "automations", "kind": "automation.seats_full",
+                    "automation": key.0, "run": key.1, "thread": post.number,
+                }));
+                true
+            }
+            AutomationTurn::Stopped(stopped) => {
+                if stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
+                    && self
+                        .automations
+                        .book
+                        .find(&key.0)
+                        .is_some_and(Automation::on)
+                {
+                    self.pause_for_person(key, PauseReason::LoginExpired, now);
+                } else {
+                    self.finish_run(
+                        key,
+                        RunState::Failed,
+                        Some("automation_thread_stopped"),
+                        Close::Now,
+                        now,
+                    );
+                }
+                true
+            }
+            AutomationTurn::Answered => {
+                self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
+                let Some(automation) = self.automation_mut(&key.0) else {
+                    return true;
+                };
+                automation.conclude(key.1, now);
+                if automation.bot_run.notify == crate::automations::Notify::Call {
+                    let call = (automation.id.clone(), automation.name.clone());
+                    self.desk_automation_call(post.number, call);
+                }
+                true
+            }
+        }
+    }
+
+    /// The thread run `key` wakes is gone (round-3 decision 7): the run
+    /// ends stopped, and the automation stops quietly with the line that
+    /// says why, its thread let go so turning it on again makes a new one.
+    fn thread_gone(&mut self, key: &RunKey, now: u64) {
+        let Some(automation) = self.automation_mut(&key.0) else {
+            return;
+        };
+        let Some(thread) = automation.bot_run.thread.take() else {
+            return;
+        };
+        automation.bot_run.origin = None;
+        if automation.on() {
+            automation.stop_for_person(PauseReason::ThreadDeleted, now);
+        }
+        if automation.active_run().is_some_and(|run| run.number == key.1) {
+            self.finish_run(
+                key,
+                RunState::Stopped,
+                Some(PauseReason::ThreadDeleted.code()),
+                Close::Now,
+                now,
+            );
+        }
+        crate::diagnostic!(json!({
+            "component": "automations", "kind": "automation.thread_deleted",
+            "automation": key.0, "thread": thread,
+        }));
+    }
+
+    /// The operator deleted thread `thread` (round-3 decision 7): each
+    /// automation that wakes it stops, quietly, with the line that says why;
+    /// turned on again, its next run makes a new thread.
+    pub(super) fn automations_thread_deleted(&mut self, thread: u64) {
+        let now = super::unix_milliseconds();
+        let keys: Vec<RunKey> = self
+            .automations
+            .book
+            .automations
+            .iter()
+            .filter(|automation| automation.bot_run.thread == Some(thread))
+            .map(|automation| {
+                let run = automation.active_run().map_or(0, |run| run.number);
+                (automation.id.clone(), run)
+            })
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        for key in &keys {
+            self.thread_gone(key, now);
+        }
+        self.automations_changed(true);
+    }
+
+    /// The operator answered automation `id`'s call (불러 주기): `again`
+    /// calls once more `CALL_AGAIN_MS` from now, in the same thread; done
+    /// leaves it as its schedule has it.
+    pub(super) fn automation_call_answered(&mut self, id: &str, again: bool) {
+        let now = super::unix_milliseconds();
+        let Some(automation) = self.automation_mut(id) else {
+            return;
+        };
+        if again {
+            automation.bot_run.again_at_unix_ms = Some(now.saturating_add(CALL_AGAIN_MS));
+        }
+        crate::diagnostic!(json!({
+            "component": "automations", "kind": "automation.call_answered",
+            "automation": id, "again": again,
+        }));
+        self.automations_changed(true);
+    }
+
+    /// The threads a bot automation still wakes: kept from the sweep of old
+    /// threads (round-3 decision 15) and left out of the main bot's thread
+    /// changes (decision 16).
+    pub(super) fn automation_threads(&self) -> HashSet<u64> {
+        self.automations
+            .book
+            .automations
+            .iter()
+            .filter_map(|automation| automation.bot_run.thread)
+            .collect()
     }
 
     /// A registered project of this machine, by its id, as the `@project`
@@ -1275,6 +1493,7 @@ impl Runtime {
         for (key, state, closing, opened, bot) in work {
             changed |= match state {
                 RunState::Starting if bot => self.drive_bot_run(&key, now),
+                RunState::Running if bot => self.follow_bot_run(&key, now),
                 RunState::Starting => self.drive_start(&key, now),
                 RunState::Running => self.follow_run(&key, now),
                 _ => false,
@@ -2506,9 +2725,22 @@ impl Runtime {
     /// The CLI's and the windows' calls (B10): an answer, and whether the
     /// book changed so the screen is sent again.
     pub(crate) fn automation_call(&mut self, call: Call) -> (Result<Value, String>, bool) {
+        self.automation_call_by(call, None)
+    }
+
+    /// A call from `caller`, the pane capability's id of the command that
+    /// made it: a bot's seat (`hide:desk:<grant>`) makes a bot automation
+    /// whose thread starts from its turn or continues its thread, and
+    /// reports the run going in its thread (round-3 decisions 2, 4, 13).
+    pub(crate) fn automation_call_by(
+        &mut self,
+        call: Call,
+        caller: Option<&str>,
+    ) -> (Result<Value, String>, bool) {
         let now = super::unix_milliseconds();
         let answer = match call {
-            Call::Add(draft) => self.add_automation(draft, now),
+            Call::Add(draft) => self.add_automation(draft, caller, now),
+            Call::Report { outcome, note } => self.report_run(caller, outcome, note, now),
             Call::Edit { id, changes } => self.edit_automation(&id, changes, now),
             Call::Pause { id } => self.pause_automation(&id),
             Call::Resume { id } => self.resume_automation(&id, now),
@@ -2987,7 +3219,12 @@ impl Runtime {
         }
     }
 
-    fn add_automation(&mut self, draft: Draft, now: u64) -> Result<Value, &'static str> {
+    fn add_automation(
+        &mut self,
+        draft: Draft,
+        caller: Option<&str>,
+        now: u64,
+    ) -> Result<Value, &'static str> {
         if self.automations.store.is_none() {
             return Err("automations_unavailable");
         }
@@ -3014,6 +3251,21 @@ impl Runtime {
             .as_ref()
             .map(|bot| self.checked_bot(bot))
             .transpose()?;
+        let bot_run = match &bot {
+            Some(bot) => self.new_bot_run(
+                (draft.notify, draft.until.as_ref(), draft.method.as_ref()),
+                &bot.id,
+                caller,
+                (now, &zone),
+            )?,
+            None if draft.notify != crate::automations::Notify::Found
+                || draft.until.is_some()
+                || draft.method.is_some() =>
+            {
+                return Err("automation_runs_agent");
+            }
+            None => crate::automations::BotRunState::default(),
+        };
         let agent = match &bot {
             Some(_) => None,
             None => Some(crate::automations::checked_agent(
@@ -3048,11 +3300,11 @@ impl Runtime {
                 "automation": dropped, "cap": crate::automations::AUTOMATION_CAP,
             }));
         }
-        let automation = Automation {
+        let mut automation = Automation {
             id: id.clone(),
             name,
             task,
-            next_due_unix_ms: schedule.next_after(now, &zone),
+            next_due_unix_ms: None,
             schedule,
             runner,
             machine: self.node.as_str().to_owned(),
@@ -3061,7 +3313,9 @@ impl Runtime {
             records: Vec::new(),
             next_run_number: 0,
             look_run: None,
+            bot_run,
         };
+        automation.next_due_unix_ms = automation.next_due_from(now, &zone);
         let mut answer = json!({
             "id": id,
             "name": automation.name,
@@ -3122,6 +3376,96 @@ impl Runtime {
         Ok(answer)
     }
 
+    /// What a new bot automation keeps (round-3): its notify, end and
+    /// check as asked, and the thread it wakes, by who asked. A bot's seat
+    /// in its conversation makes it a thread of its own that starts from
+    /// the reply holding its card (decision 13); one in a work thread of the
+    /// same bot makes it a follow-up of that work, waking that thread
+    /// (decision 2); a window or a pane makes it a thread of its own that
+    /// starts in no message.
+    fn new_bot_run(
+        &mut self,
+        (notify, until, method): (
+            crate::automations::Notify,
+            Option<&crate::automations::Until>,
+            Option<&crate::automations::Method>,
+        ),
+        bot: &str,
+        caller: Option<&str>,
+        (now, zone): (u64, &TimeZone),
+    ) -> Result<crate::automations::BotRunState, &'static str> {
+        let until = until
+            .map(|until| crate::automations::checked_until(until, now, zone))
+            .transpose()?;
+        let method = method.map(crate::automations::checked_method).transpose()?;
+        let (thread, origin) = match caller.and_then(|caller| self.desk_caller_thread(caller)) {
+            Some(thread) => self.desk_automation_target(thread, bot),
+            None => (None, None),
+        };
+        Ok(crate::automations::BotRunState {
+            thread,
+            origin,
+            notify,
+            until,
+            method,
+            ..Default::default()
+        })
+    }
+
+    /// A bot run reports how it ended (round-3 decision 4): the run going in
+    /// the thread of `caller`'s seat. What it reported decides whether the
+    /// thread's last reply returns to the main bot (`Notify::speaks`); the
+    /// run itself ends with its thread's turn (`follow_bot_run`).
+    fn report_run(
+        &mut self,
+        caller: Option<&str>,
+        outcome: crate::automations::Outcome,
+        note: Option<String>,
+        now: u64,
+    ) -> Result<Value, &'static str> {
+        let thread = caller
+            .and_then(|caller| self.desk_caller_thread(caller))
+            .ok_or("automation_report_no_run")?;
+        let note = crate::automations::checked_note(note.as_deref())?;
+        let (id, number) = self
+            .automations
+            .book
+            .automations
+            .iter()
+            .find_map(|automation| {
+                let run = automation.active_run()?;
+                (automation.bot_run.thread == Some(thread)
+                    && run.thread.as_ref().is_some_and(|post| post.number == thread))
+                .then(|| (automation.id.clone(), run.number))
+            })
+            .ok_or("automation_report_no_run")?;
+        let automation = self.automation_mut(&id).ok_or("automation_report_no_run")?;
+        if outcome == crate::automations::Outcome::Done
+            && !matches!(
+                automation.bot_run.until,
+                Some(crate::automations::Until::Done(_))
+            )
+        {
+            return Err("automation_report_not_until_done");
+        }
+        let speaks = automation
+            .bot_run
+            .notify
+            .speaks(outcome, automation.last_run());
+        let run = automation
+            .run_mut(number)
+            .ok_or("automation_report_no_run")?;
+        run.outcome = Some(outcome);
+        run.note = note;
+        self.desk_automation_speaks(thread, speaks);
+        crate::diagnostic!(json!({
+            "component": "automations", "kind": "automation.run_reported",
+            "automation": id, "run": number, "thread": thread, "outcome": outcome,
+            "at_unix_ms": now,
+        }));
+        Ok(json!({"id": id, "run": number, "outcome": outcome}))
+    }
+
     fn edit_automation(
         &mut self,
         id: &str,
@@ -3166,6 +3510,29 @@ impl Runtime {
             .transpose()?;
         let own_name = name.clone().unwrap_or_else(|| current.name.clone());
         let runner = self.edited_runner(&current, &own_name, &changes, agent.clone())?;
+        let runs_bot = match &runner {
+            Some(runner) => matches!(runner, crate::automations::Runner::Bot(_)),
+            None => current.bot().is_some(),
+        };
+        if !runs_bot
+            && (changes.notify.is_some_and(|notify| notify != crate::automations::Notify::Found)
+                || matches!(changes.until, Some(Some(_)))
+                || matches!(changes.method, Some(Some(_))))
+        {
+            return Err("automation_runs_agent");
+        }
+        let until = match &changes.until {
+            Some(Some(until)) => Some(Some(crate::automations::checked_until(
+                until, now, &zone,
+            )?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        let method = match &changes.method {
+            Some(Some(method)) => Some(Some(crate::automations::checked_method(method)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
         // Leaving its own folder takes that folder's registration with it.
         if let Some(own) = current.own_folder()
             && runner.as_ref().is_some_and(|runner| match runner {
@@ -3189,17 +3556,46 @@ impl Runtime {
         // (mission-104 O-3).
         // A time it is given here is this machine's to keep, as a resume
         // makes it (mission-104 review m2).
+        // Another bot's room holds none of its threads: its next run makes
+        // one there (round-3 decision 2).
+        if let Some(runner) = runner {
+            let moved = automation.bot().map(|bot| bot.id.clone())
+                != match &runner {
+                    crate::automations::Runner::Bot(bot) => Some(bot.id.clone()),
+                    crate::automations::Runner::Agent { .. } => None,
+                };
+            if moved {
+                automation.bot_run.thread = None;
+                automation.bot_run.origin = None;
+            }
+            if !runs_bot {
+                automation.bot_run = crate::automations::BotRunState::default();
+            }
+            automation.runner = runner;
+        }
+        if let Some(notify) = changes.notify {
+            automation.bot_run.notify = notify;
+        }
+        if let Some(method) = method {
+            automation.bot_run.method = method;
+        }
+        // A new end, or a new schedule, makes one that ended by itself wait
+        // again.
+        let timed = schedule.is_some() || until.is_some();
+        if let Some(until) = until {
+            automation.bot_run.until = until;
+        }
         if let Some(schedule) = schedule {
             automation.schedule = schedule;
+        }
+        if timed {
+            automation.bot_run.ended_at_unix_ms = None;
             if automation.on() {
-                automation.next_due_unix_ms = automation.schedule.next_after(now, &zone);
+                automation.next_due_unix_ms = automation.next_due_from(now, &zone);
                 if automation.next_due_unix_ms.is_some() {
                     automation.machine = self.node.as_str().to_owned();
                 }
             }
-        }
-        if let Some(runner) = runner {
-            automation.runner = runner;
         }
         let answer = json!({
             "id": automation.id,
@@ -3395,7 +3791,7 @@ impl Runtime {
             // A once automation whose one time passed while it was paused
             // runs now, once, rather than end unrun (mission-104 O-3).
             let passed = automation.schedule.is_once().then_some(now);
-            automation.next_due_unix_ms = automation.schedule.next_after(now, &zone).or(passed);
+            automation.next_due_unix_ms = automation.next_due_from(now, &zone).or(passed);
         }
         Ok(json!({
             "id": automation.id,
@@ -3429,7 +3825,7 @@ impl Runtime {
             let key = (id.clone(), number);
             // While Hide Bot's worker starts the run waits for it (`drive_bot_run`).
             if posts == DeskPosts::On {
-                self.post_bot_run(&key, now);
+                self.wake_bot_run(&key, now);
             }
             let mut answer = json!({"id": id, "run": number});
             if let Some(pause) = self
@@ -3668,11 +4064,24 @@ impl Runtime {
         shown.sort();
         // A bot automation's run marks read their threads' states (PRD
         // bot-automation B13), so the section follows them too.
+        let asks = self
+            .automations
+            .book
+            .automations
+            .iter()
+            .filter_map(|automation| automation.bot_run.thread)
+            .map(|thread| {
+                self.desk_automation_ask(thread)
+                    .and_then(|(_, ask)| ask)
+                    .map(|ask| ask.at_ms)
+            })
+            .collect();
         let inputs = Composed {
             edit: self.automations.edit,
             panes,
             shown,
             threads: self.desk_thread_states_rev(),
+            asks,
         };
         if self.automations.composed.as_ref() == Some(&inputs) {
             return;
@@ -3709,6 +4118,7 @@ impl Runtime {
         let bot_agent = |bot: &crate::automations::BotRun| self.automation_bot_agent(bot);
         let project_folder = |id: &str| self.automation_project(id).map(|project| project.id);
         let thread_state = |number: u64| self.desk_thread_state_of(number);
+        let thread_ask = |number: u64| self.desk_automation_ask(number);
         crate::automations::AutomationsSnapshot::of(
             &self.automations.book,
             &zone,
@@ -3722,6 +4132,7 @@ impl Runtime {
                 bot_agent: &bot_agent,
                 project_folder: &project_folder,
                 thread_state: &thread_state,
+                thread_ask: &thread_ask,
             },
         )
     }

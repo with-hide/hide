@@ -206,13 +206,20 @@ pub enum PauseReason {
     /// The bot it writes to was deleted (PRD bot-automation D-14): it waits
     /// for another bot or an agent to be chosen.
     BotDeleted,
+    /// The operator deleted the thread it wakes (round-3 decision 7): quiet,
+    /// since they did it, and turning it on again makes a new thread
+    /// (decision 22).
+    ThreadDeleted,
+    /// Its runs could not check what they look at three times in a row
+    /// ([`UNCHECKED_STOP`], round-3 `놓치지 않기`).
+    Unchecked,
 }
 
 impl PauseReason {
     /// Whether the automation stopped itself for a person to fix: its own
     /// Needs You line (D-12).
     pub fn asks(self) -> bool {
-        self != Self::Operator
+        !matches!(self, Self::Operator | Self::ThreadDeleted)
     }
 
     /// The code a run that stopped for it ends with, and the one the CLI
@@ -227,6 +234,8 @@ impl PauseReason {
             Self::MachineChanged => MACHINE_CHANGED,
             Self::FolderInRepository => "automation_folder_in_repository",
             Self::BotDeleted => "automation_bot_deleted",
+            Self::ThreadDeleted => "automation_thread_deleted",
+            Self::Unchecked => "automation_unchecked",
         }
     }
 }
@@ -418,15 +427,148 @@ pub struct Run {
     /// writes to since. The run ends once the post is on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<RunPost>,
+    /// What a bot run's agent reported (round-3 decision 4), and its line;
+    /// none while it works and for a run that never reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
-/// The thread a bot run's post opened, and the bot whose room holds it.
+/// The thread a bot run woke, and the bot whose room holds it. A run from
+/// before one thread per automation (round-3) opened its own thread; one
+/// since wakes the automation's thread with a message of its own, `item`,
+/// whose reply ends the run.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunPost {
     pub number: u64,
     pub bot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
+
+/// Where what a bot automation's run found goes (round-3 decision 6): the
+/// three values the book keeps. What a task says about when ("남아 있으면
+/// 매일") is the task's words, not a fourth value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Notify {
+    /// 볼 게 있을 때만: the main bot says a run that found something, at
+    /// the bottom of its conversation; a quiet run says nothing.
+    #[default]
+    Found,
+    /// 모아만 두기: every run stays in its thread; only a question the
+    /// thread puts to the operator reaches them.
+    Collect,
+    /// 불러 주기: each run calls the operator in 내 차례, the desktop
+    /// notice and the phone, with `했어` and `30분 뒤에 다시`.
+    Call,
+}
+
+impl Notify {
+    fn is_found(&self) -> bool {
+        *self == Self::Found
+    }
+
+    /// Whether the main bot says a run that ended with `outcome` (round-3
+    /// `볼 게 있을 때만 메인 봇이 말한다`), the one answer for when it
+    /// speaks: a run that found something or ended the automation, and the
+    /// last run before the day it runs until, while it notifies
+    /// `Found`. A collecting one says nothing, and a call is its own notice.
+    pub fn speaks(self, outcome: Outcome, last: bool) -> bool {
+        self == Self::Found && (matches!(outcome, Outcome::Found | Outcome::Done) || last)
+    }
+}
+
+/// When a bot automation ends by itself (round-3 `언제까지`); none runs it
+/// until the operator turns it off.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Until {
+    /// Through this day on the machine's wall clock: the last time on or
+    /// before it is its last run.
+    Date(Day),
+    /// Until a run reports `done`: the condition, as the bot wrote it for
+    /// the card's 끝 line and for every run's agent.
+    Done(String),
+}
+
+/// How a bot automation's runs check what they look at, as the operator
+/// reads it (the card's 확인 line, and its steps under 자세히), including
+/// what counts as not able to check. Its first run settles it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Method {
+    pub line: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+}
+
+/// How one run of a bot automation ended, as its agent reported it with
+/// `hide automation report` (round-3 decision 4); a run that reported
+/// nothing counts as `Found` (decision 11).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// 볼 것 있음.
+    Found,
+    /// 없음: the run folds into its thread and reaches nothing else.
+    Nothing,
+    /// 못 봄: it could not check (a sign-in page, an address that did not
+    /// open); three in a row stop the automation.
+    Unchecked,
+    /// 다 됨: the condition of [`Until::Done`] holds, so the automation ends.
+    Done,
+}
+
+/// A run's report: when, what, and its one line ("게시판 열림 · 미답변 3개").
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub at_unix_ms: u64,
+    pub outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// What a bot automation's runs reported so far, kept on the automation
+/// since a quiet run keeps no record (round-3 decision 12): the last
+/// report (the card's 마지막 확인), the quiet runs since one last found
+/// something, when that was, and the runs in a row that could not check.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Outcomes {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<Report>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub quiet: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unchecked: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+impl Outcomes {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Runs in a row that could not check before the automation stops for a
+/// person (round-3 `놓치지 않기`).
+pub const UNCHECKED_STOP: u32 = 3;
+/// The longest line a report, a check or a check's step keeps, in
+/// characters.
+pub const NOTE_CAP: usize = 200;
+/// Steps a check keeps.
+pub const METHOD_STEPS_CAP: usize = 8;
+/// The longest `done` condition, in characters.
+pub const UNTIL_CAP: usize = 200;
 
 /// A View the run's agent opened, as the run's 결과 keeps it: what the View
 /// was (kind, name, address), so it opens again after its tab closed. It
@@ -479,6 +621,10 @@ pub enum SkipReason {
     /// wrote no post (PRD bot-automation D-17); it runs again by itself once
     /// Hide Bot is on.
     BotOff,
+    /// Its bot's threads held every seat its cap allows for longer than a
+    /// run waits for one (round-3 decisions 8, 17): the run's message was
+    /// taken back from the seat line.
+    SeatsFull,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -581,6 +727,36 @@ pub struct Automation {
     /// whatever its result. Kept in the book, so it outlasts the run's
     /// terminal and a restart.
     pub look_run: Option<u64>,
+    /// A bot automation's own: what stage 3 of the bot's automations keeps
+    /// (round-3), each written only for an automation that uses it, so a
+    /// book with none of them reads in every earlier build (decision 18).
+    pub bot_run: BotRunState,
+}
+
+/// What a bot automation keeps across its runs (round-3): the thread they
+/// wake, where its thread starts in the bot's conversation, where a run's
+/// finding goes, when it ends by itself, how it checks, what its runs
+/// reported, and when it ended or calls again. Empty for an agent
+/// automation and for a bot automation from before stage 3 until its next
+/// run.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BotRunState {
+    /// The thread every run wakes (decision 2): its own, made by its first
+    /// run, or the thread of the work a bot's follow-up continues.
+    pub thread: Option<u64>,
+    /// The item of the bot's conversation its own thread starts from: the
+    /// reply that holds its registration card (decision 13). None for one
+    /// made from a window or a pane, whose thread starts in no message.
+    pub origin: Option<u64>,
+    pub notify: Notify,
+    pub until: Option<Until>,
+    pub method: Option<Method>,
+    pub outcomes: Outcomes,
+    /// It ended by itself: its date passed or a run reported `done`.
+    pub ended_at_unix_ms: Option<u64>,
+    /// A call asked again later (`30분 뒤에 다시`): one run then, whatever
+    /// its schedule.
+    pub again_at_unix_ms: Option<u64>,
 }
 
 /// An automation as the book's file holds it: `agent` and `folder` for an
@@ -611,6 +787,22 @@ struct StoredAutomation {
     next_run_number: u64,
     #[serde(default)]
     look_run: Option<u64>,
+    #[serde(default)]
+    thread: Option<u64>,
+    #[serde(default)]
+    origin: Option<u64>,
+    #[serde(default)]
+    notify: Notify,
+    #[serde(default)]
+    until: Option<Until>,
+    #[serde(default)]
+    method: Option<Method>,
+    #[serde(default)]
+    outcomes: Outcomes,
+    #[serde(default)]
+    ended_at_unix_ms: Option<u64>,
+    #[serde(default)]
+    again_at_unix_ms: Option<u64>,
 }
 
 impl TryFrom<StoredAutomation> for Automation {
@@ -635,6 +827,16 @@ impl TryFrom<StoredAutomation> for Automation {
             records: stored.records,
             next_run_number: stored.next_run_number,
             look_run: stored.look_run,
+            bot_run: BotRunState {
+                thread: stored.thread,
+                origin: stored.origin,
+                notify: stored.notify,
+                until: stored.until,
+                method: stored.method,
+                outcomes: stored.outcomes,
+                ended_at_unix_ms: stored.ended_at_unix_ms,
+                again_at_unix_ms: stored.again_at_unix_ms,
+            },
         })
     }
 }
@@ -663,6 +865,22 @@ struct WrittenAutomation<'a> {
     next_run_number: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     look_run: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<u64>,
+    #[serde(skip_serializing_if = "Notify::is_found")]
+    notify: Notify,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<&'a Until>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method: Option<&'a Method>,
+    #[serde(skip_serializing_if = "Outcomes::is_empty")]
+    outcomes: &'a Outcomes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended_at_unix_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    again_at_unix_ms: Option<u64>,
 }
 
 impl Serialize for Automation {
@@ -686,6 +904,14 @@ impl Serialize for Automation {
             records: &self.records,
             next_run_number: self.next_run_number,
             look_run: self.look_run,
+            thread: self.bot_run.thread,
+            origin: self.bot_run.origin,
+            notify: self.bot_run.notify,
+            until: self.bot_run.until.as_ref(),
+            method: self.bot_run.method.as_ref(),
+            outcomes: &self.bot_run.outcomes,
+            ended_at_unix_ms: self.bot_run.ended_at_unix_ms,
+            again_at_unix_ms: self.bot_run.again_at_unix_ms,
         }
         .serialize(serializer)
     }
@@ -766,10 +992,16 @@ impl Automation {
     /// A once automation whose one time came and whose run for it ended
     /// (mission-104 O-3): it never runs again on schedule. A manual run of
     /// it going leaves it done; a new time from an edit makes it wait again.
+    /// A bot automation that ended by itself (round-3 `언제까지`), like a
+    /// done once automation, is done too: neither runs on schedule again.
     pub fn done(&self) -> bool {
+        if self.bot_run.ended_at_unix_ms.is_some() {
+            return self.on();
+        }
         self.schedule.is_once()
             && self.on()
             && self.next_due_unix_ms.is_none()
+            && self.bot_run.again_at_unix_ms.is_none()
             && !self
                 .active_run()
                 .is_some_and(|run| run.trigger != Trigger::Manual)
@@ -777,9 +1009,14 @@ impl Automation {
 
     /// Whether it still has a time to come or a run to finish: what keeps
     /// the daemon from its idle exit (D-19). A done once automation with no
-    /// run going has neither.
+    /// run going has neither, nor has one that ended by itself.
     pub fn waits(&self) -> bool {
-        (self.on() && (self.next_due_unix_ms.is_some() || !self.schedule.is_once()))
+        let ended = self.bot_run.ended_at_unix_ms.is_some();
+        (self.on()
+            && !ended
+            && (self.next_due_unix_ms.is_some()
+                || self.bot_run.again_at_unix_ms.is_some()
+                || !self.schedule.is_once()))
             || self.active_run().is_some()
     }
 
@@ -787,13 +1024,101 @@ impl Automation {
     /// schedule's next one from `now`; a once automation's one time in
     /// `zone` while it waits, even one now past, which then runs as missed,
     /// and none once its time was taken, so a done one never runs again.
+    /// None past the day it runs until, and none once it ended.
     pub fn next_time(&self, now: u64, zone: &TimeZone) -> Option<u64> {
+        if self.bot_run.ended_at_unix_ms.is_some() {
+            return None;
+        }
         if self.schedule.is_once() {
             return self
                 .next_due_unix_ms
                 .and_then(|_| self.schedule.once_at(zone));
         }
-        self.schedule.next_after(now, zone)
+        self.within_until(self.schedule.next_after(now, zone), zone)
+    }
+
+    /// Its next time from `now` by its schedule, within the day it runs
+    /// until: what a make, an edit and a turn on again set.
+    pub fn next_due_from(&self, now: u64, zone: &TimeZone) -> Option<u64> {
+        if self.bot_run.ended_at_unix_ms.is_some() {
+            return None;
+        }
+        self.within_until(self.schedule.next_after(now, zone), zone)
+    }
+
+    /// `due`, unless it falls after the day the automation runs until.
+    fn within_until(&self, due: Option<u64>, zone: &TimeZone) -> Option<u64> {
+        let Some(Until::Date(day)) = &self.bot_run.until else {
+            return due;
+        };
+        due.filter(|due| local_date(*due, zone).is_some_and(|date| date <= day.date()))
+    }
+
+    /// Whether the run that goes now is its last: it runs until a day, and
+    /// no time is left on or before it.
+    pub fn last_run(&self) -> bool {
+        matches!(self.bot_run.until, Some(Until::Date(_)))
+            && self.next_due_unix_ms.is_none()
+            && self.bot_run.again_at_unix_ms.is_none()
+    }
+
+    /// Ends it by itself (round-3 `언제까지`): no time is left, and it is
+    /// done until a person edits its end or its schedule.
+    pub fn end(&mut self, at_unix_ms: u64) {
+        self.bot_run.ended_at_unix_ms = Some(at_unix_ms);
+        self.next_due_unix_ms = None;
+        self.bot_run.again_at_unix_ms = None;
+    }
+
+    /// What finished bot run `number` leaves the automation, by what its
+    /// agent reported (round-3 decisions 4, 11, 12), the one place a
+    /// report is read: a run that reported nothing counts as found; a quiet
+    /// one keeps no record and is counted, with when one last found
+    /// something; three in a row that could not check stop it for a person;
+    /// `done`, and the last run before the day it runs until, end it.
+    pub fn conclude(&mut self, number: u64, now: u64) {
+        let Some(run) = self.run_mut(number) else {
+            return;
+        };
+        let outcome = run.outcome.unwrap_or(Outcome::Found);
+        let note = run.note.clone();
+        let last = self.last_run();
+        let tally = &mut self.bot_run.outcomes;
+        tally.last = Some(Report {
+            at_unix_ms: now,
+            outcome,
+            note,
+        });
+        match outcome {
+            Outcome::Found => {
+                tally.quiet = 0;
+                tally.found_at_unix_ms = Some(now);
+                tally.unchecked = 0;
+            }
+            Outcome::Nothing => {
+                tally.quiet = tally.quiet.saturating_add(1);
+                tally.unchecked = 0;
+                let look = self.look_run;
+                self.records.retain(|entry| {
+                    !matches!(entry, Entry::Run(run) if run.number == number)
+                        || entry.held()
+                        || look == Some(number)
+                });
+            }
+            Outcome::Unchecked => {
+                tally.unchecked = tally.unchecked.saturating_add(1);
+                if tally.unchecked >= UNCHECKED_STOP && self.on() {
+                    self.stop_for_person(PauseReason::Unchecked, now);
+                }
+            }
+            Outcome::Done => {
+                tally.unchecked = 0;
+                self.end(now);
+            }
+        }
+        if last && self.bot_run.ended_at_unix_ms.is_none() {
+            self.end(now);
+        }
     }
 
     /// When it was done: the end of its newest run, or when it was made.
@@ -840,7 +1165,7 @@ impl Automation {
         self.next_due_unix_ms = if once {
             None
         } else {
-            self.schedule.next_after(now, zone)
+            self.within_until(self.schedule.next_after(now, zone), zone)
         };
         let on_time = count == 1 && now.saturating_sub(first) <= LATE_MS;
         let missed = (!on_time).then_some(Entry::Missed {
@@ -919,6 +1244,8 @@ impl Automation {
             spend: None,
             results: Vec::new(),
             thread: None,
+            outcome: None,
+            note: None,
         }));
         number
     }
@@ -983,6 +1310,18 @@ impl Automation {
             .find(|entry| matches!(entry, Entry::Run(run) if run.number == number))
         {
             *entry = Entry::skipped(at_unix_ms, SkipReason::UsageLimit { agent });
+        }
+    }
+
+    /// Bot run `number`, whose message waited for a seat at its bot's cap
+    /// too long and was taken back, becomes a skipped time (round-3
+    /// decisions 8, 17), joining the line of times skipped so before it.
+    pub fn seats_full(&mut self, number: u64, at_unix_ms: u64) {
+        let before = self.records.len();
+        self.records
+            .retain(|entry| !matches!(entry, Entry::Run(run) if run.number == number));
+        if self.records.len() != before {
+            self.skip(at_unix_ms, SkipReason::SeatsFull);
         }
     }
 
@@ -1060,6 +1399,12 @@ pub fn local_minute(unix_ms: u64, zone: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
+/// The day `unix_ms` falls on in `zone`.
+fn local_date(unix_ms: u64, zone: &TimeZone) -> Option<jiff::civil::Date> {
+    let at = jiff::Timestamp::from_millisecond(i64::try_from(unix_ms).ok()?).ok()?;
+    Some(at.to_zoned(zone.clone()).date())
+}
+
 /// `12-04`: the day `unix_ms` falls on in `zone`, as an automation's post
 /// names it in its title (PRD bot-automation D-16).
 pub fn local_day(unix_ms: u64, zone: &TimeZone) -> String {
@@ -1070,49 +1415,140 @@ pub fn local_day(unix_ms: u64, zone: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
-/// What a bot automation's post hands the bot's agent in place of its
-/// visible words (PRD bot-automation D-19, B10): the task, then Hide's one
-/// line naming the automation, the run, the last run's thread and the
-/// project it chose, as a chip reads, and the rule that nobody watches, so
-/// what the operator decides goes to a question card. In `language`, the
-/// operator's, since it joins the operator's task.
+/// The reports a run's handover names: the newest first, at most this
+/// many (round-3 decision 3), so a handover does not grow with its runs.
+const HANDOVER_REPORTS: usize = 3;
+
+/// What a bot automation's run hands its thread's new conversation in place
+/// of its visible words (round-3 decision 3, PRD bot-automation D-19): the
+/// task, then Hide's lines naming the automation, the run and the project
+/// it chose, how it checks, when it ends, what its last runs reported, and
+/// the rules every agent of every run gets alike: nobody watches, so what
+/// the operator decides goes to a question card, and the run ends by
+/// reporting how it went with `hide automation report`. The thread's own
+/// conversation before reaches the new session as its handover; these lines
+/// are what Hide keeps of the runs. In `language`, the operator's, since
+/// they join the operator's task.
 pub fn bot_prompt(
-    task: &str,
-    name: &str,
+    automation: &Automation,
     run: u64,
-    previous: Option<u64>,
     project: Option<&crate::model::DeskMention>,
+    zone: &TimeZone,
     language: InterfaceLanguage,
 ) -> String {
+    let words = handover_words(language);
+    let name = &automation.name;
     let project = project
         .map(|chip| format!(" · @project({} {})", chip.id, chip.name))
         .unwrap_or_default();
-    let (head, last, rule) = match language {
-        InterfaceLanguage::English => (
-            format!("[Automation \"{name}\" · run {run}"),
-            previous.map(|thread| format!(" · last run's thread #{thread}")),
-            "An automation wrote this post at its time and nobody is watching: do not wait for a person, and ask what the operator has to decide with a question card (`hide thread ask`).",
-        ),
-        InterfaceLanguage::Korean => (
-            format!("[자동화 \"{name}\" · {run}번째 회차"),
-            previous.map(|thread| format!(" · 지난 회차 스레드 #{thread}")),
-            "정해 둔 시간에 자동화가 쓴 글이고 지켜보는 사람이 없어요. 사람을 기다리지 말고, 운영자가 정해야 할 것은 확인 카드(`hide thread ask`)로 물어보세요.",
-        ),
-        InterfaceLanguage::Japanese => (
-            format!("[自動化「{name}」· {run}回目"),
-            previous.map(|thread| format!(" · 前回のスレッド #{thread}")),
-            "決めた時刻に自動化が書いた投稿で、見ている人はいません。人を待たず、オペレーターが決めることは確認カード(`hide thread ask`)で聞いてください。",
-        ),
-        InterfaceLanguage::SimplifiedChinese => (
-            format!("[自动化“{name}”· 第 {run} 次运行"),
-            previous.map(|thread| format!(" · 上次运行的话题 #{thread}")),
-            "这是自动化在设定时间写的帖子,没有人在看:不要等人,需要操作者决定的事用确认卡片(`hide thread ask`)来问。",
-        ),
-    };
-    format!(
-        "{task}\n\n{head}{}{project}]\n{rule}",
-        last.unwrap_or_default()
-    )
+    let mut lines = vec![(words.head)(name, run) + &project + "]"];
+    let state = &automation.bot_run;
+    if let Some(method) = &state.method {
+        lines.push(format!("{}: {}", words.method, method.line));
+        lines.extend(method.steps.iter().map(|step| format!("- {step}")));
+    }
+    match &state.until {
+        Some(Until::Done(condition)) => lines.push(format!("{}: {condition}", words.until_done)),
+        Some(Until::Date(day)) if automation.last_run() => {
+            lines.push(format!("{}: {}", words.last_run, day_text(*day)));
+        }
+        Some(Until::Date(day)) => lines.push(format!("{}: {}", words.until_date, day_text(*day))),
+        None => {}
+    }
+    let reports: Vec<String> = automation
+        .runs()
+        .rev()
+        .filter(|earlier| earlier.number < run)
+        .filter_map(|earlier| {
+            let outcome = earlier.outcome?;
+            let at = local_minute(earlier.ended_at_unix_ms?, zone);
+            let note = earlier.note.as_deref().unwrap_or_default();
+            Some(format!("- {at} · {} {note}", outcome_word(outcome)).trim_end().to_owned())
+        })
+        .take(HANDOVER_REPORTS)
+        .collect();
+    if !reports.is_empty() {
+        lines.push(format!("{}:", words.reports));
+        lines.extend(reports);
+    }
+    if state.outcomes.quiet > 0 {
+        lines.push((words.quiet)(state.outcomes.quiet));
+    }
+    lines.push(words.rule.to_owned());
+    format!("{}\n\n{}", automation.task, lines.join("\n"))
+}
+
+/// `2026-12-31`.
+fn day_text(day: Day) -> String {
+    let date = day.date();
+    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
+}
+
+/// The outcome as the command names it, which the handover quotes back.
+fn outcome_word(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Found => "found",
+        Outcome::Nothing => "nothing",
+        Outcome::Unchecked => "unchecked",
+        Outcome::Done => "done",
+    }
+}
+
+/// Hide's words of a run's handover, in one language.
+struct HandoverWords {
+    head: fn(&str, u64) -> String,
+    method: &'static str,
+    until_done: &'static str,
+    until_date: &'static str,
+    last_run: &'static str,
+    reports: &'static str,
+    quiet: fn(u32) -> String,
+    rule: &'static str,
+}
+
+fn handover_words(language: InterfaceLanguage) -> HandoverWords {
+    match language {
+        InterfaceLanguage::English => HandoverWords {
+            head: |name, run| format!("[Automation \"{name}\" · run {run}"),
+            method: "How it checks",
+            until_done: "It ends when",
+            until_date: "It runs through",
+            last_run: "This is its last run; say that it ends today",
+            reports: "Last runs",
+            quiet: |count| format!("Quiet runs since one last found something: {count}"),
+            rule: "An automation woke this thread at its time and nobody is watching: do not wait for a person, and ask what the operator has to decide with a question card (`hide thread ask`). End the run with `hide automation report found|nothing|unchecked|done --note \"<one line>\"`: found when there is something the operator should see, nothing when there is not, unchecked when you could not check (a sign-in page, an address that did not open), done only when its end condition holds. A run that reports nothing counts as found.",
+        },
+        InterfaceLanguage::Korean => HandoverWords {
+            head: |name, run| format!("[자동화 \"{name}\" · {run}번째 회차"),
+            method: "확인 방법",
+            until_done: "끝나는 때",
+            until_date: "이날까지",
+            last_run: "이번이 마지막 회차예요. 오늘로 끝난다고 말해 주세요",
+            reports: "지난 회차",
+            quiet: |count| format!("마지막으로 찾은 뒤 조용히 끝난 회차: {count}번"),
+            rule: "정해 둔 시간에 자동화가 이 스레드를 깨웠고 지켜보는 사람이 없어요. 사람을 기다리지 말고, 운영자가 정해야 할 것은 확인 카드(`hide thread ask`)로 물어보세요. 회차는 `hide automation report found|nothing|unchecked|done --note \"<한 줄>\"`로 끝내세요: 운영자가 볼 것이 있으면 found, 없으면 nothing, 확인하지 못했으면(로그인 화면, 열리지 않는 주소) unchecked, 끝나는 때가 되었을 때만 done. 알리지 않은 회차는 found로 쳐요.",
+        },
+        InterfaceLanguage::Japanese => HandoverWords {
+            head: |name, run| format!("[自動化「{name}」· {run}回目"),
+            method: "確認のしかた",
+            until_done: "終わるとき",
+            until_date: "この日まで",
+            last_run: "今回が最後の回です。今日で終わると伝えてください",
+            reports: "前の回",
+            quiet: |count| format!("最後に見つけてから静かに終わった回: {count}回"),
+            rule: "決めた時刻に自動化がこのスレッドを起こしました。見ている人はいません。人を待たず、オペレーターが決めることは確認カード(`hide thread ask`)で聞いてください。回は `hide automation report found|nothing|unchecked|done --note \"<一行>\"` で終えてください: オペレーターが見るものがあれば found、なければ nothing、確認できなければ(ログイン画面、開かないアドレス) unchecked、終わる条件を満たしたときだけ done。報告しなかった回は found として扱います。",
+        },
+        InterfaceLanguage::SimplifiedChinese => HandoverWords {
+            head: |name, run| format!("[自动化“{name}”· 第 {run} 次运行"),
+            method: "检查方式",
+            until_done: "结束条件",
+            until_date: "运行到这一天",
+            last_run: "这是最后一次运行,请说明今天结束",
+            reports: "前几次运行",
+            quiet: |count| format!("上次发现以来安静结束的次数:{count}"),
+            rule: "自动化在设定时间唤醒了这个话题,没有人在看:不要等人,需要操作者决定的事用确认卡片(`hide thread ask`)来问。用 `hide automation report found|nothing|unchecked|done --note \"<一行>\"` 结束本次运行:有操作者该看的内容用 found,没有用 nothing,无法检查(登录页面、打不开的地址)用 unchecked,只有满足结束条件时用 done。没有报告的运行按 found 处理。",
+        },
+    }
 }
 
 /// The first paragraph of an answer, cut to the cap (D-10).
@@ -1152,6 +1588,14 @@ pub struct Draft {
     /// takes no folder or worktree.
     #[serde(default)]
     pub bot: Option<BotRun>,
+    /// A bot automation's notify, end and check (round-3); an agent
+    /// automation takes none of them.
+    #[serde(default)]
+    pub notify: Notify,
+    #[serde(default)]
+    pub until: Option<Until>,
+    #[serde(default)]
+    pub method: Option<Method>,
 }
 
 /// The automation screen's examples (B4).
@@ -1185,6 +1629,13 @@ pub struct Changes {
     /// again, which `agent` then names.
     #[serde(default, with = "double_option")]
     pub bot: Option<Option<BotRun>>,
+    #[serde(default)]
+    pub notify: Option<Notify>,
+    /// `Some(None)` runs it until it is turned off (계속).
+    #[serde(default, with = "double_option")]
+    pub until: Option<Option<Until>>,
+    #[serde(default, with = "double_option")]
+    pub method: Option<Option<Method>>,
 }
 
 mod double_option {
@@ -1250,6 +1701,14 @@ pub enum Call {
         id: String,
         run: u64,
         key: String,
+    },
+    /// A bot automation's run tells how it ended (round-3 decision 4): the
+    /// run going in the thread of the caller's seat. Only an agent in a
+    /// bot's thread makes it.
+    Report {
+        outcome: Outcome,
+        #[serde(default)]
+        note: Option<String>,
     },
     /// The operator looked at the automation's runs (B11).
     Seen {
@@ -1515,6 +1974,56 @@ pub struct AutomationSnapshot {
     pub recent_spend: Option<RecentSpend>,
     /// Newest first.
     pub records: Vec<RecordSnapshot>,
+    /// A bot automation's thread, its state now and the question it puts
+    /// to the operator, which the bot's conversation shows at its bottom
+    /// (round-3); none before its first run made it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<AutomationThread>,
+    #[serde(skip_serializing_if = "Notify::is_found")]
+    pub notify: Notify,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<Until>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<Method>,
+    #[serde(skip_serializing_if = "Outcomes::is_empty")]
+    pub outcomes: Outcomes,
+    /// It ended by itself (its date passed, or a run reported `done`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at_unix_ms: Option<u64>,
+    /// A call asked again later runs then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub again_at_unix_ms: Option<u64>,
+}
+
+/// The thread a bot automation wakes, as the snapshot names it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AutomationThread {
+    pub number: u64,
+    pub bot: String,
+    pub state: Option<crate::model::DeskThreadState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AutomationAsk>,
+}
+
+/// The question an automation's thread puts to the operator now, whole,
+/// as its card holds it: the bottom of the bot's conversation shows it
+/// where 내 차례 shows its line, and an answer from either place answers
+/// the thread's one question (round-3 `놓치지 않기`). Hide places it as it
+/// stands; nothing rewrites it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AutomationAsk {
+    /// The card's item, which an answer from its buttons names; none for a
+    /// reply Hide AI read as a question, which any reply answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    pub question: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    pub at_ms: u64,
+    /// The automation's own call (불러 주기): its two answers are Hide's,
+    /// which wake no agent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub call: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -1593,6 +2102,10 @@ pub struct RunSnapshot {
     /// bot-automation B13).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<RunThread>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A bot automation's run's thread as its mark reads it: its state now,
@@ -1623,6 +2136,9 @@ pub struct SectionReads<'a> {
     /// A registered project's folder by the id the book keeps.
     pub project_folder: &'a dyn Fn(&str) -> Option<String>,
     pub thread_state: &'a dyn Fn(u64) -> Option<crate::model::DeskThreadState>,
+    /// A thread's bot and the question it puts to the operator now; none
+    /// for a thread that is gone.
+    pub thread_ask: &'a dyn Fn(u64) -> Option<(String, Option<AutomationAsk>)>,
 }
 
 impl AutomationsSnapshot {
@@ -1644,6 +2160,7 @@ impl AutomationsSnapshot {
             bot_agent,
             project_folder,
             thread_state,
+            thread_ask,
         } = reads;
         let items: Vec<AutomationSnapshot> = book
             .automations
@@ -1726,6 +2243,8 @@ impl AutomationsSnapshot {
                                 bot: post.bot.clone(),
                                 state: thread_state(post.number),
                             }),
+                            outcome: run.outcome,
+                            note: run.note.clone(),
                         })),
                         Entry::Skipped {
                             at_unix_ms,
@@ -1751,6 +2270,21 @@ impl AutomationsSnapshot {
                         },
                     })
                     .collect(),
+                thread: automation.bot_run.thread.and_then(|number| {
+                    let (bot, ask) = thread_ask(number)?;
+                    Some(AutomationThread {
+                        number,
+                        bot,
+                        state: thread_state(number),
+                        ask,
+                    })
+                }),
+                notify: automation.bot_run.notify,
+                until: automation.bot_run.until.clone(),
+                method: automation.bot_run.method.clone(),
+                outcomes: automation.bot_run.outcomes.clone(),
+                ended_at_unix_ms: automation.bot_run.ended_at_unix_ms,
+                again_at_unix_ms: automation.bot_run.again_at_unix_ms,
             })
             .collect();
         Self {
@@ -1810,6 +2344,57 @@ pub fn checked_task(task: &str) -> Result<String, &'static str> {
         return Err("automation_task_too_long");
     }
     Ok(task.to_owned())
+}
+
+/// One line of words: trimmed, at most `cap` characters, no control
+/// character; `code` refuses any other, and an empty one.
+fn checked_line(text: &str, cap: usize, code: &'static str) -> Result<String, &'static str> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > cap || text.chars().any(char::is_control) {
+        return Err(code);
+    }
+    Ok(text.to_owned())
+}
+
+/// A run's report line (`hide automation report --note`).
+pub fn checked_note(note: Option<&str>) -> Result<Option<String>, &'static str> {
+    note.map(|note| checked_line(note, NOTE_CAP, "automation_note_invalid"))
+        .transpose()
+}
+
+/// A check method as the bot wrote it: its line and at most
+/// [`METHOD_STEPS_CAP`] steps, each one line.
+pub fn checked_method(method: &Method) -> Result<Method, &'static str> {
+    const INVALID: &str = "automation_method_invalid";
+    if method.steps.len() > METHOD_STEPS_CAP {
+        return Err(INVALID);
+    }
+    Ok(Method {
+        line: checked_line(&method.line, NOTE_CAP, INVALID)?,
+        steps: method
+            .steps
+            .iter()
+            .map(|step| checked_line(step, NOTE_CAP, INVALID))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+/// An end as asked: a day not before today in `zone`, or a condition of
+/// one line.
+pub fn checked_until(until: &Until, now: u64, zone: &TimeZone) -> Result<Until, &'static str> {
+    match until {
+        Until::Date(day) => {
+            if local_date(now, zone).is_some_and(|today| day.date() < today) {
+                return Err("automation_until_past");
+            }
+            Ok(Until::Date(*day))
+        }
+        Until::Done(condition) => Ok(Until::Done(checked_line(
+            condition,
+            UNTIL_CAP,
+            "automation_until_invalid",
+        )?)),
+    }
 }
 
 pub fn checked_agent(agent: &AgentChoice) -> Result<AgentChoice, &'static str> {
@@ -1951,6 +2536,7 @@ mod tests {
             records: Vec::new(),
             next_run_number: 0,
             look_run: None,
+            bot_run: BotRunState::default(),
         }
     }
 

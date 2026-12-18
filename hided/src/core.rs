@@ -233,6 +233,8 @@ enum Command {
         /// The screen a window's or a view's call was sent from; none for a
         /// tool's or a phone's (`hide_core::Core::automation_from`).
         screen: Option<hide_core::LookScreen>,
+        /// A pane command's capability id (`hide_core::Core::automation_with`).
+        caller: Option<String>,
         reply: Sender<Result<serde_json::Value, String>>,
     },
     AutomationsOn {
@@ -1308,11 +1310,30 @@ impl CoreHandle {
         call: hide_core::automations::Call,
         screen: Option<hide_core::LookScreen>,
     ) -> Result<serde_json::Value, String> {
+        self.automation_with(call, screen, None)
+    }
+
+    /// A `hide automation` command's call from the pane capability `caller`.
+    pub fn automation_by(
+        &self,
+        call: hide_core::automations::Call,
+        caller: &str,
+    ) -> Result<serde_json::Value, String> {
+        self.automation_with(call, None, Some(caller.to_owned()))
+    }
+
+    fn automation_with(
+        &self,
+        call: hide_core::automations::Call,
+        screen: Option<hide_core::LookScreen>,
+        caller: Option<String>,
+    ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::Automation {
                 call,
                 screen,
+                caller,
                 reply,
             })
             .map_err(|_| "automations_unavailable".to_owned())?;
@@ -2660,9 +2681,10 @@ fn owner_loop(
             Command::Automation {
                 call,
                 screen,
+                caller,
                 reply,
             } => {
-                let _ = reply.send(core.automation_from(call, screen));
+                let _ = reply.send(core.automation_with(call, screen, caller.as_deref()));
             }
             Command::AutomationsOn { reply } => {
                 let _ = reply.send(core.automations_on());

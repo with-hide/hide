@@ -2312,6 +2312,7 @@ impl Runtime {
                         || (line.reporting && line.last_reply.is_some())
                         || has_work(line, fact(number))
                 })
+                || self.automation_wakes(number)
         };
         let kept: Vec<u64> = self
             .desk
@@ -3229,9 +3230,14 @@ impl Runtime {
     pub(super) fn desk_threads_sweep(&mut self) {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
+        // A thread an automation still wakes sleeps most of the time, so it
+        // would go first: it stays while its automation does (round-3
+        // decision 15).
+        let woken = self.automation_threads();
         self.desk.threads.sweep(|line| {
             (line.reporting && line.last_reply.is_some())
                 || has_work(line, facts.get(&line.number).unwrap_or(&none))
+                || woken.contains(&line.number)
         });
     }
 

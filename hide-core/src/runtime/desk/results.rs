@@ -278,6 +278,11 @@ impl Runtime {
             .filter(|r| r.text.is_some())
             .map(|r| r.thread)
             .collect();
+        // A thread an automation wakes moves on every run: what it found
+        // reaches the main bot as a result and what it asks reaches the
+        // operator, so its changes are left out like a connection's (round-3
+        // decision 16).
+        let woken = self.automation_threads();
         let mut seen = Vec::new();
         let mut updates = String::new();
         let mut count = 0;
@@ -287,7 +292,9 @@ impl Runtime {
                 && !matches!(
                     line.opener,
                     crate::model::DeskThreadOpener::Connection { .. }
+                        | crate::model::DeskThreadOpener::Automation { .. }
                 )
+                && !woken.contains(&line.number)
         }) {
             let state =
                 desk_thread_state(line, facts.get(&line.number).unwrap_or(&Default::default()));

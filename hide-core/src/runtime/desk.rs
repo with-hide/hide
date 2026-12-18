@@ -19,6 +19,7 @@
 //! end closes a waiting card as a refusal.
 
 mod ask;
+pub(super) mod automation_threads;
 mod bot_files;
 pub(super) mod bots;
 mod conducting;
@@ -105,9 +106,19 @@ pub(in crate::runtime) enum DeskPosts {
     On,
 }
 
-/// An automation's post (`Runtime::desk_automation_post`).
+/// A bot automation's run in its bot's room (`Runtime::desk_automation_run`):
+/// a message in the automation's thread, or the post that makes the thread
+/// on its first run (round-3).
 pub(in crate::runtime) struct AutomationPost {
     pub bot: String,
+    /// The thread the run wakes; none makes the automation's thread.
+    pub thread: Option<u64>,
+    /// Where a thread it makes starts in the bot's conversation (decision
+    /// 13); none starts it in no message.
+    pub origin: Option<u64>,
+    /// Whether the run's last reply returns to the main bot unless its
+    /// report says otherwise (`Notify::speaks`).
+    pub reporting: bool,
     pub task: String,
     /// The intent that makes the same time's post one thread.
     pub intent: String,
@@ -1605,17 +1616,17 @@ impl Runtime {
         Ok(thread)
     }
 
-    /// An automation's post in bot `bot`'s room (PRD bot-automation D-01,
-    /// B8, B10): the operator's own post path, on the agent, model and
-    /// effort the automation picked or else the bot's own settings, never
-    /// the room's box; the visible post is the task as written, and the
-    /// project and Hide's lines for the bot reach its agent alone
-    /// (`to_agent`). A post of the same `intent`, after a restart too,
-    /// answers the thread it made. Refused with nothing made: `desk_off`
-    /// while Hide Bot is off, `desk_bot_unknown` for a bot that is gone,
-    /// `desk_agent_missing` for an agent the bot cannot run, else the
-    /// post's own refusal.
-    pub(in crate::runtime) fn desk_automation_post(
+    /// The post that makes an automation's thread in bot `bot`'s room on
+    /// its first run (PRD bot-automation D-01, B8, B10; round-3): the
+    /// operator's own post path, on the agent, model and effort the
+    /// automation picked or else the bot's own settings, never the room's
+    /// box; the visible post is the task as written, and the project and
+    /// Hide's lines for the bot reach its agent alone (`to_agent`). A post
+    /// of the same `intent`, after a restart too, answers the thread it
+    /// made. Refused with nothing made: `desk_off` while Hide Bot is off,
+    /// `desk_bot_unknown` for a bot that is gone, `desk_agent_missing` for
+    /// an agent the bot cannot run, else the post's own refusal.
+    pub(super) fn desk_automation_post(
         &mut self,
         post: AutomationPost,
     ) -> Result<u64, &'static str> {
@@ -1641,7 +1652,15 @@ impl Runtime {
         }
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
-            initial: Some(Box::default()),
+            // The thread starts from the reply holding the automation's
+            // card, else in no message: no run is posted up front in the
+            // bot's conversation (round-3 decision 13).
+            initial: post.origin.map(|start| {
+                Box::new(crate::desk::Initial {
+                    start: Some(start),
+                    carried: None,
+                })
+            }),
             text: &post.task,
             mentions: post.project.into_iter().collect(),
             files: Vec::new(),
@@ -1652,6 +1671,10 @@ impl Runtime {
             source: None,
             surface: None,
         })?;
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.reporting = post.reporting;
+        }
+        self.desk.threads.changed(thread);
         // As a window's post does: the room shows it and its seat line moves.
         self.desk_changed();
         Ok(thread)
@@ -2048,6 +2071,12 @@ impl Runtime {
         // It waits in its thread's line; `desk_dispatch`, the one place a
         // turn starts, sends it as soon as nothing stands before it.
         let id = body.conversation.next_id();
+        // An automation's call answered with one of its own two answers is
+        // Hide's to act on: the answer stands in the conversation and no
+        // agent wakes (round-3 불러 주기).
+        let call = answers
+            .then(|| self.desk_call_answer(thread, text))
+            .flatten();
         let to_agent = if answers {
             self.desk_answer_ask(
                 thread,
@@ -2060,6 +2089,23 @@ impl Runtime {
         } else {
             None
         };
+        if let Some((automation, again)) = call {
+            let Some(body) = self.desk.threads.body_mut(thread) else {
+                return Err("thread_not_found");
+            };
+            body.conversation.push(DeskItem::User {
+                id,
+                text: text.to_owned(),
+                at_ms: crate::links::now_ms(),
+                mentions,
+                attachments: files,
+                author,
+                intent,
+            });
+            self.desk.threads.changed(thread);
+            self.automation_call_answered(&automation, again);
+            return Ok(id);
+        }
         // Where it was asked reaches the agent after what it reads of the
         // words, an answer's question included (mission-156).
         let to_agent = match context {
