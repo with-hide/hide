@@ -400,7 +400,8 @@ fn a_run_whose_message_the_operator_takes_out_ends_stopped() {
         "desk_queued_remove",
         json!({"thread": thread, "id": item})
     ));
-    runtime.tick_automations(due + 2_000);
+    runtime.snapshot_delta_payload(0);
+    runtime.tick_automations(due + 10_000);
     let shown = show(&mut runtime, &waiting);
     assert_eq!(shown["records"][0]["state"], "stopped", "{shown}");
     assert!(shown["paused"].is_null(), "{shown}");
@@ -1538,7 +1539,7 @@ fn a_usage_limit_skips_nothing_and_a_sign_in_refused_stops_it() {
     // The run reads its thread's refusal when the clock follows it, the
     // one place that does, after the lists took the thread's new state.
     runtime.snapshot_delta_payload(0);
-    runtime.tick_automations(due + 2_000);
+    runtime.tick_automations(due + 10_000);
     assert_eq!(show(&mut runtime, &id)["paused"]["reason"], "login_expired");
     let run = &records(&mut runtime, &id)[0];
     assert_eq!(
