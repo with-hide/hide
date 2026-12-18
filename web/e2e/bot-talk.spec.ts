@@ -227,19 +227,23 @@ test("my message is a bubble at the right that folds past seven lines, its tools
     await page.locator('[data-sidebar-bot="hide"]').click();
     const room = page.locator('[data-desk-find-scope="room"]');
     await expect(room.locator("[data-desk-line]")).toHaveCount(POSTS);
-    const plan = Array.from({ length: 12 }, (_, at) => `${at + 1}. 구성 ${at + 1}번째 줄`).join("\n");
+    // Its first line alone is wider than the column, so the bubble meets its 72% cap and wraps there.
+    const head = "다음 영상 구성 정리해 줘. 아래가 지금까지 정한 거야. 처음 10초는 알림 온 폰 화면으로 시작하고, 본론은 6분 안쪽으로, 자동화 하나 만드는 걸 처음부터 끝까지 보여 준다.";
+    const plan = [head, ...Array.from({ length: 12 }, (_, at) => `${at + 1}. 구성 ${at + 1}번째 줄`)].join("\n");
     await deskCall(stack, { send: { bot: "hide", source: "conversation", text: plan, mentions: [], intent: "bot-talk-bubbles" } });
     const column = (await room.locator("[data-desk-chat]").first().boundingBox())!;
     const long = room.locator("[data-desk-message-mine]").filter({ hasText: "12. 구성" });
     const bubble = long.locator("[data-desk-user-words='mine']");
     await expect(bubble).toBeVisible();
     const box = (await bubble.boundingBox())!;
-    expect(box.width).toBeLessThanOrEqual(column.width * 0.72 + 1);
+    // The column's messages stand inside its 16 px insets; the bubble reaches 72% of that width and no further.
+    expect(box.width).toBeLessThanOrEqual((column.width - 32) * 0.72 + 1);
+    expect(box.width).toBeGreaterThan((column.width - 32) * 0.6);
     expect(Math.abs(column.x + column.width - (box.x + box.width) - 16)).toBeLessThanOrEqual(2);
     // Six lines show, the seventh is cut off under the fade; unfolded every line stands, and 접기 folds it again.
     const fold = long.locator("[data-folded-words]");
     await expect(fold).toHaveAttribute("data-folded-words", "folded");
-    await expect(long.getByText("6. 구성 6번째 줄")).toBeInViewport();
+    await expect(long.getByText("1. 구성 1번째 줄")).toBeInViewport();
     const lines = await bubble.evaluate((words) => {
       const shown = words.querySelector("[data-folded-words] > div")!.getBoundingClientRect().height;
       return shown / Number.parseFloat(getComputedStyle(words).lineHeight);

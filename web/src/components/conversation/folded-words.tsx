@@ -17,7 +17,7 @@ export const FOLDED_LINES = 6;
  * The words in `children`, folded past `FOLD_PAST` lines. `found`: a find lit something in it, which unfolds it so the hit
  * shows. A press on `접기` brings the folded form back.
  */
-export function FoldedWords({ found = false, className, children }: { found?: boolean; className?: string; children: ReactNode }) {
+export function FoldedWords({ found = false, children }: { found?: boolean; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -41,7 +41,7 @@ export function FoldedWords({ found = false, className, children }: { found?: bo
   }, []);
   const folded = line !== null && !whole && !found;
   return (
-    <div className={cn("flex min-w-0 flex-col items-start", className)} data-folded-words={line === null ? undefined : folded ? "folded" : "open"}>
+    <div className="flex min-w-0 flex-col items-start" data-folded-words={line === null ? undefined : folded ? "folded" : "open"}>
       <div ref={outer} className={cn("min-w-0 self-stretch", folded && "overflow-hidden mask-b-from-80%")} style={folded ? { maxHeight: line * FOLDED_LINES } : undefined}>
         <div ref={inner} className="min-w-0">{children}</div>
       </div>

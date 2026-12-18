@@ -43,6 +43,41 @@ it("draws the bot's interim words on the rail and only the closing text in the r
   expect(progress?.getAttribute("data-rail-link")).toBe("up down");
 });
 
+// Conductor 2026-12-18 (mission-168): a long post of the operator's or of an outside writer folds to six lines, and the
+// bot's long answer, a report or a table, always stands whole.
+it("folds a long post of mine and of an automation, and never the bot's long answer", async () => {
+  const long = Array.from({ length: 12 }, (_, at) => `${at + 1}번째 줄`).join("\n");
+  const items: DeskItem[] = [
+    { kind: "user", id: 1, text: long, at_ms: 1, mentions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: long, at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "user", id: 3, text: long, at_ms: 3, mentions: [], author: { kind: "automation", id: "a1", name: "새 댓글 확인", day: "12-18" } },
+  ];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // Every block lays out 12 lines of 20 px, as a browser would draw these words.
+  const line = 20;
+  const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({ lineHeight: `${line}px`, fontSize: `${line}px` } as CSSStyleDeclaration);
+  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(12 * line);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    style.mockRestore();
+    height.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  const folds = (selector: string) => [...container.querySelectorAll(selector)].map((one) => one.querySelector<HTMLElement>("[data-folded-words]")?.dataset.foldedWords ?? "whole");
+  expect(folds("[data-desk-item='user']")).toEqual(["folded", "folded"]);
+  expect(folds("[data-conversation-text]")).toEqual(["whole"]);
+});
+
 it("draws in the small ask window the rows the room draws, steps included", async () => {
   const call = (id: string, title: string, status: "completed" | "in_progress" = "completed") => ({ kind: "tool" as const, at: 0, call: { sessionUpdate: "tool_call" as const, toolCallId: id, title, status } });
   const items: DeskItem[] = [

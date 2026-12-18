@@ -131,7 +131,7 @@ function WindowHead({ face, name, at, live }: { face: ReactNode; name: ReactNode
  */
 export const MessageSide = createContext<"left" | "right">("left");
 
-const MINE = "flex min-w-0 flex-col items-end px-lg *:max-w-full";
+const MINE = "flex min-w-0 flex-col items-end px-lg";
 
 /** How wide the operator's words and files may grow in `MINE`; the lines under them take what they need. */
 export const MINE_WIDTH = "max-w-[72%]";

@@ -1138,8 +1138,8 @@ function HeldMessage({ hold, post, children }: { hold: MessageHold | undefined; 
 
 /**
  * A thread's conversation (D-17, D-39, D-75, B7-B16; Doop page `가독성 (Slack처럼) 12-03`, ThreadMsg): the first post
- * whole with `답글 N` under it, then every message at the left with its writer's face, name and time, a writer's
- * messages minutes apart grouped. Each answer is drawn as a session's conversation is, by the same rule and parts
+ * whole with `답글 N` under it, then every message at the left with its writer's face, name and time but the operator's
+ * own, a bubble at the right (`ThreadMessage` `mine`), a writer's messages minutes apart grouped. Each answer is drawn as a session's conversation is, by the same rule and parts
  * (`deskRows`): its words always shown, the calls between them folded into one gray line that opens in place, the
  * first saying how long it thought, a letter it sent as its band and a session it started as its line where they came;
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
@@ -1363,12 +1363,14 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   // The operator's own post is a bubble at the right (`ThreadMessage` `mine`); the small window draws its own.
   const mineHere = (author: PostAuthor) => !inWindow && authorMine(author);
   const mineRow = (row: DeskRow) => row.kind === "item" && row.item.kind === "user" && mineHere(row.item.author);
-  const quoteTools = (post: QuotedPost, menu: DeskPostMenu, mine = false) => <PostTools starts={menu.starts} over={mine ? "bubble" : "message"} onAction={(action) => menu.onPost(post, action)} />;
+  // Over a bubble the tools stand clear above it; the first post stands at the scroll's top, with no room above it, so its
+  // tools keep the message's own place over its top right.
+  const quoteTools = (post: QuotedPost, menu: DeskPostMenu, mine: boolean) => <PostTools starts={menu.starts} over={mine ? "bubble" : "message"} onAction={(action) => menu.onPost(post, action)} />;
   const toolsOf = (row: DeskRow): ReactNode => {
     if (!posts) return null;
     if (row.kind === "item" && row.item.kind === "user") return quoteTools({ item: row.item.id, who: toldBy(row.item.author), at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions }, posts, mineRow(row));
     const reply = row.kind === "segment" ? replyPosts.get(row.segment.source.key) : undefined;
-    return reply ? quoteTools(reply.post, reply.actions) : null;
+    return reply ? quoteTools(reply.post, reply.actions, false) : null;
   };
   /** The message a row belongs to, as a hold opens it: mine, or the answer the row came in; none for a line between messages. */
   const heldPost = (row: DeskRow): QuotedPost | null => {
@@ -1466,7 +1468,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
             <HeldMessage hold={hold} post={head}>
-            <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, mineHere(first.author)) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+            <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} mine={mineHere(first.author)} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
               {lines?.under(first.item) ?? null}
             </ThreadMessage>

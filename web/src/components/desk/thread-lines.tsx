@@ -223,7 +223,7 @@ export function ThreadLines({ rows, draft, open, openDraft, arrived, jobs, failu
   const more = folded > 0 || unfolded;
   const right = useContext(MessageSide) === "right";
   return (
-    <div className={cn("mt-sm flex min-w-0 flex-col", right && "self-end")} data-desk-lines={rows.length}>
+    <div className={cn("mt-sm flex min-w-0 flex-col", right && "max-w-full self-end")} data-desk-lines={rows.length}>
       {shown.map((row, index) => (
         <ThreadLine key={row.number} row={row} first={index === 0} last={index === shown.length - 1 && !draft} selected={open === row.number} arrived={arrived} jobs={jobs} failure={failure?.thread === row.number ? failure.text : null} actions={actions} />
       ))}
