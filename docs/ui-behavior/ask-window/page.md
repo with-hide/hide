@@ -34,7 +34,10 @@ The page tells the host whether the conversation works (a turn under way, or wai
 | Presses ⌘Enter (Ctrl+Enter) | The same send with `open`: once it is taken, every window of this machine that opens bot rooms comes forward on the conversation (`window_call` `desk_thread`), beside the small window, which stays as it is |
 | Presses `–` | The window folds into the desk Hide (`fold`); the words stay and the conversation goes on, which Hide's pose says |
 | Presses Esc while picking with something picked | The pick goes and picking goes on (the host's own Escape over the pick); the words and the conversation stay |
-| Presses Esc with nothing picked, or `×` | The window folds into the desk Hide (`close`); the words stay for the next press and the conversation goes on in the bot's room |
+| Presses Esc with the caret in the box while the bot answers | The answer stops, as the room's ■ or its Esc stops it (`deskStop`); the window stays, and the next Esc hides it (operator decision, 2026-12-18). While the bot asks, Esc hides the window, as in the room it stops nothing |
+| Presses Esc with the keyboard elsewhere in the window (the conversation pressed) while the bot answers | The window folds into the desk Hide (`fold`) and the work goes on; a menu over the window takes its own Esc first |
+| Presses ■ (in send's place while the bot answers, the room's own) | The answer stops (`deskStop`); the window stays |
+| Presses Esc with nothing picked and the bot not answering, or `×` | The window folds into the desk Hide (`close`); the words stay for the next press and the conversation goes on in the bot's room |
 | Presses `앱 붙이기` | Picking comes on, the window where it stands; pressed while picking (`고르는 중`) it goes off |
 | Presses `↗` | What ⌘Enter does, the same send or the same open |
 | Picks another agent, model or effort in the bar | The hotkey conversation's own choice changes and stays; the next message sent goes to it at its own turn, after the messages sent before it, and a message pressed while its pick is read keeps what the bar showed when it was pressed; the agent shown, picked again, changes nothing |
