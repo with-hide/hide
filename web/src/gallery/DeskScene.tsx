@@ -551,6 +551,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
     { name: "그림 없이 보냄", box: { talking: true }, talk: { items: [{ ...mine, attachments: [] }, answer], named: new Map([[1, "메신저 · 고른 영역"]]) } },
     { name: "8 칩 지움", box: { talking: true, draft: "같은 날 오후 6시에 알림도 걸어줘" }, talk: { items: [answer] } },
     // Operator, 2026-12-18: a model and an effort chosen, the bar's names were cut beside `앱 붙이기`'s words.
+    { name: "파일 붙임", box: { talking: true, draft: "이 메모도 같이 봐 줘", tray: sceneTray([{ id: "f1", name: "회의 메모.txt", size: 2_048, preview: null, state: "ready", read: 2_048 }]) }, selection: { agent: CLAUDE_BOT.id, model: "sonnet", effort: "high", profile: null }, talk: { items: [mine, answer] } },
     { name: "모델과 노력 고름", box: { talking: true }, selection: { agent: CLAUDE_BOT.id, model: "sonnet", effort: "high", profile: null }, talk: { items: [mine, answer] } },
     { name: "로그인이 풀려 기다림", box: { talking: true, held: { words: "Claude Code 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요", onOpen: noop } }, talk: { items: [mine] } },
   ];

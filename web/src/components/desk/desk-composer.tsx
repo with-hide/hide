@@ -188,7 +188,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
-  /** What leads the row under the words, where the paperclip stands for a box that takes files (the small ask window's `앱 붙이기`). */
+  /** What leads the row under the words, before the paperclip of a box that takes files (the small ask window's `앱 붙이기`). */
   lead?: ReactNode;
   /**
    * The small window's one-line box (mission-156 round 2, Doop 리디자인 ②): one line of words with send at its end, the send
@@ -373,12 +373,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
               plain
             )}
             {inline ? null : <div className="flex min-w-0 items-center gap-xs">
+              {lead}
               {tray ? (
                 <Hint label={t("desk.composer.attach")}>
-                  <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
+                  <Button variant="ghost" size="icon-sm" className={cn(!lead && "-ml-xs", "text-muted-foreground")} aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
                 </Hint>
               ) : null}
-              {lead}
               {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first; after
                   a lead it stands beside it, and send keeps the row's end. */}
               <span className={cn("flex min-w-0 flex-auto items-center", lead ? "justify-start" : "justify-end")}>{children}</span>
