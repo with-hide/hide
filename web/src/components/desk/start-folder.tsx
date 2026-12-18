@@ -11,7 +11,8 @@ import { GlanceSlot } from "./glance-panel";
 export type StartFolderChoice = { id: string; label: string; path: string };
 
 /**
- * What 개요's projects part says while the bot has no start folder (mission-134 decisions 8, 9; drawing ②, ⑤): one line
+ * What the 파일 tab says while the bot has no start folder and nothing is open there (mission-134 decisions 8, 9; drawing
+ * ②, ⑤; mission-168, design.md 파일 tab with no project): one line
  * on what a start folder does, then `시작 폴더 정하기`, whose menu lists Hide's projects, each with its folder, and
  * `프로젝트 추가…` under a rule; a pick is the bot's start folder at once, as the bot settings save it. With no project
  * in Hide the button is `프로젝트 추가`, which opens Add a project for this bot. Nothing makes the bot take one. A save

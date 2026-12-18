@@ -10,7 +10,7 @@ import { agoText, sentenceText } from "../../externalTools";
 import { cn } from "../../lib/utils";
 import { ConnectDialog, SentenceDialog, type ConnectBot } from "../../settings/ConnectDialog";
 import type { OutsideListing } from "../../deskRoom";
-import type { AccessConnection, AccessInvite, DeskBotThreads, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadsSection } from "../../snapshot";
+import type { AccessConnection, AccessInvite, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadsSection } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useThreadPages } from "../../useThreadPages";
 import { ConnectionFace } from "../bot-mark";

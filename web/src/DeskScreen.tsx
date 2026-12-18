@@ -24,6 +24,7 @@ import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, rowBot, rowBotFace } from "./deskBots";
 import { botNowParts, nowSections } from "./deskNow";
 import { threadRow } from "./deskThreads";
+import { callDeskThreads } from "./deskThreadCall";
 import { standingSessions, StartHead, ThreadFilesButton, ThreadFolderPick, ThreadHead, ThreadPanelToggle, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ListHead } from "./components/desk/list-head";
 import { FilesButton } from "./components/desk/desk-session";
@@ -64,6 +65,7 @@ import { AutomationForm } from "./AutomationForm";
 import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type AutomationPresses, type AutomationRowAction } from "./components/desk/glance-automations";
 import { AutomationDetail } from "./AutomationScreen";
 import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
+import { StartFolder } from "./components/desk/start-folder";
 import { automationRuns, botWeekRead, workedWeek } from "./botWeek";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
@@ -71,7 +73,7 @@ import { commandLabel } from "./shortcutLabels";
 import { projectPlace } from "./projects";
 import { AnswerFolders } from "./components/desk/file-path-chip";
 import { leaveDesk } from "./keyboard";
-import { BotSettingsPanel } from "./BotWindows";
+import { BotSettingsPanel, useRefusalWords } from "./BotWindows";
 import { deskChosenAgent } from "./deskBox";
 import { GoneThreads } from "./components/desk/desk-chat";
 import { botConnections } from "./externalTools";
@@ -460,7 +462,7 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
   ) : null;
   const tab = side === "glance" ? <DeskGlance key={place.bot} actions={actions} bot={place.bot} />
     : side === "thread" || side === "start" || side === "threads" ? <ThreadsTab place={place} look={sideLook} actions={actions} room={room} onThread={onThread} />
-    : side === "files" ? <FilesTab>{desk}</FilesTab>
+    : side === "files" ? <FilesTab bot={place.bot} actions={actions}>{desk}</FilesTab>
     : side === "automations" ? <DeskAutomations key={place.bot} bot={place.bot} automation={place.automation} actions={actions} />
     : null;
   return (
@@ -1008,16 +1010,46 @@ function ThreadsTabList({ bot, outside, actions }: { bot: string; outside: DeskR
 
 /**
  * The 파일 tab (mission-168, frames 3, 21): the bot conversation's own desk (`DeskDeskView`), what the conversation, 개요
- * and ⌘K open; with nothing open, one quiet line (`FilesTabEmpty`). The `files` node puts the explorer tree in its place.
+ * and ⌘K open; with nothing open, its empty place (`FilesTabEmpty`). The `files` node puts the explorer tree in its place.
  */
-function FilesTab({ children }: { children: ReactNode }) {
-  return <div className="flex min-h-0 min-w-0 flex-1" data-desk-tab-panel="right">{children ?? <FilesTabEmpty />}</div>;
+function FilesTab({ bot, actions, children }: { bot: string; actions: Actions; children: ReactNode }) {
+  return <div className="flex min-h-0 min-w-0 flex-1" data-desk-tab-panel="right">{children ?? <FilesTabEmpty bot={bot} actions={actions} />}</div>;
 }
 
-/** The 파일 tab with nothing open yet. */
-function FilesTabEmpty() {
+/**
+ * The 파일 tab with nothing open: one quiet line, and, for a bot with no start folder, `시작 폴더 정하기` (design.md, 파일
+ * tab: no project), which saves the bot's start folder as its settings do (mission-134 decisions 8, 9).
+ */
+function FilesTabEmpty({ bot, actions }: { bot: string; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-files-empty="true">{t("desk.roomPanel.filesEmpty")}</p>;
+  const refusal = useRefusalWords();
+  const own = useShellStore((s) => (s.desk?.bots === undefined ? null : botOf(s.desk, bot)));
+  const rest = useShellStore((s) => s.rest);
+  // A start folder save the core refused, said under the button until the next pick (M5).
+  const [startError, setStartError] = useState<string | null>(null);
+  const device = localDeviceId(rest);
+  // The start folder a pick or an added project becomes, saved as the bot settings save it (decisions 8, 9).
+  const saveStart = (project: string) => {
+    setStartError(null);
+    void callDeskThreads({ bot_edit: { id: bot, project } }).then((answer) => {
+      if (answer.ok) return;
+      useShellStore.getState().noteDiagnostic(`desk bot start folder: ${answer.code}`);
+      setStartError(t("desk.glance.startFolder.failed", { reason: refusal(answer.code) }));
+    });
+  };
+  return (
+    <div className="m-auto flex max-w-(--size-editor-measure) flex-col gap-md px-lg" data-desk-files-empty="true">
+      <p className="text-caption text-muted-foreground">{t("desk.roomPanel.filesEmpty")}</p>
+      {own && own.project === null ? (
+        <StartFolder
+          projects={catalogWorkspaces(rest).filter((workspace) => workspace.device_id === device).map((workspace) => ({ id: workspace.id, label: workspace.label, path: workspace.path }))}
+          error={startError}
+          onPick={saveStart}
+          onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 /**

@@ -142,7 +142,7 @@ describe("what Desk opens on its own desk", () => {
   // Doop 12-04 ⑨, 3: on a thread's replies tab the chord (⇧⌘E, `toggle_lane_explorer`) is that tab's 파일, which knows
   // the thread's projects; it asks the tab and moves nothing itself.
   it("hands the Explorer chord on a thread's replies tab to that tab's 파일, moving no room and sending nothing", () => {
-    const replies = { ...DESK_ROOM_CLOSED, tab: "threads", thread: 7, shown: true };
+    const replies = { ...DESK_ROOM_CLOSED, tab: "threads" as const, thread: 7, shown: true };
     useUiStore.setState({ deskRoom: replies });
     const before = useUiStore.getState().deskFilesRequest;
     actions.deskToggleExplorer();

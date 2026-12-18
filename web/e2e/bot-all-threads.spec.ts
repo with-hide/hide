@@ -26,7 +26,7 @@ function files(now: number): ThreadFiles {
 const rows = (page: Page) => page.locator("[data-desk-all-threads] [data-desk-thread-row]");
 const numbers = (page: Page) => rows(page).evaluateAll((all) => all.map((one) => Number((one as HTMLElement).dataset.deskThreadRow)));
 
-test("개요 unfolds what goes on now, and 모든 스레드 reads every thread by when it last moved, finds one by words deep in it and keeps one project's @platform", async ({ page }) => {
+test("개요 lists what goes on now, and the 스레드 tab reads every thread by when it last moved, finds one by words deep in it and keeps one project's @platform", async ({ page }) => {
   test.setTimeout(150_000); // wait-ok: an engine and a daemon started twice, the second on 120 written threads, then eight reads of them and a search over every file
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startRooms(page, "bot-all-threads", false, false, files(Date.now()));
@@ -35,12 +35,12 @@ test("개요 unfolds what goes on now, and 모든 스레드 reads every thread b
     const reads = page.locator('[data-desk-now-group="done"]');
     await expect(reads.locator("[data-desk-thread-row]")).toHaveAttribute("data-desk-thread-row", "1");
     await expect(reads.locator("[data-desk-thread-row-title]")).toHaveText("가장 먼저 연 일");
-    const line = page.locator('[data-desk-glance-line="threads"]');
-    await expect(line).toHaveText(`All threads${THREADS}`);
+    const tab = page.locator('[data-room-panel-tab="threads"]');
+    await expect(tab).toHaveText(`Threads${THREADS}`);
     await screenshot(page, "bot-overview-now");
 
     // Thread 1 is the oldest by number, so no row of it is among the fifty the window is sent; it moved last, so it leads.
-    await line.click();
+    await tab.click();
     await expect(rows(page)).toHaveCount(50);
     const expected = [1, ...Array.from({ length: THREADS - 1 }, (_, at) => THREADS - at)];
     expect(await numbers(page)).toEqual(expected.slice(0, 50));
@@ -69,7 +69,6 @@ test("개요 unfolds what goes on now, and 모든 스레드 reads every thread b
     await expect(page.locator('[data-hide-bot-thread="40"]').getByText("지난 썸네일은 글자가 작았어요.")).toBeInViewport();
 
     await page.locator("[data-desk-thread-close]").click();
-    await line.click();
     await field.fill("#40");
     await expect.poll(() => numbers(page)).toEqual([40]);
     await field.fill("가장 먼저");

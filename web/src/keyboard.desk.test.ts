@@ -218,7 +218,6 @@ describe("⌘E in Desk's room", () => {
   const room = () => useUiStore.getState().deskRoom;
   const layout = { root: { area: { id: "a2", active: "d1", displays: [{ id: "d1" }] } }, active_area: "a2", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };
   const withTabs = (count: number) => useShellStore.setState({ rest: { desk_view: { device_id: "mac", path: "hide:desk", layout: { ...layout, display_count: count }, opened: 0 } } as unknown as SnapshotRest });
-  const desk = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" };
 
   // mission-168: the room's own desk is the panel's 파일 tab, which ⌘E brings in front and, pressed there, gives back to 개요.
   it("puts 파일 away with the session there, then brings it back as it was with the keyboard in the desk's area", () => {

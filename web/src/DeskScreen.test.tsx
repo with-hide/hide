@@ -504,16 +504,6 @@ describe("Hide Bot's room", () => {
     threadRowOf(thread([], { row: { projects: [{ id: "w-repo", label: "repo", gone: false }, { id: "w-api", label: "api", gone: true }] } }), 1),
     threadRowOf(thread([], { row: { number: 2, bot: "b-rev", title: "review it", text: "review it" } }), 1),
   ];
-  // And each bot's 개요 parts, composed from every thread of it: Hide's thread 1 in api and repo, 리뷰's in none.
-  const recent = (number: number, title: string) => ({ number, title, replies: 0, last_at_unix_ms: Date.now() });
-  const ROOM_BOTS = [
-    { bot: "hide", unread: false, turn: false, counts: { asking: 0, reads: 0, active: 0 }, more: false, parts: [
-      { project: { id: "w-api", label: "api", gone: true }, start: false, threads: 1, recent: [recent(1, ROOM_ROWS[0]!.title)] },
-      { project: { id: "w-repo", label: "repo", gone: false }, start: false, threads: 1, recent: [recent(1, ROOM_ROWS[0]!.title)] },
-    ] },
-    { bot: "b-rev", unread: false, turn: false, counts: { asking: 0, reads: 0, active: 0 }, more: false, parts: [{ project: null, start: false, threads: 1, recent: [recent(2, "review it")] }] },
-  ];
-
   // mission-135 bot-side-automation (operator 2026-12-07; mission-168 B73): an automation pressed in the 자동화 tab stands
   // its detail, the automation screen's own, in that tab under `‹ 자동화 › <name>`, the room staying in front; its `편집`
   // opens the form in a dialog over the bot; deleted, the cards stand again.
@@ -3527,7 +3517,7 @@ describe("Hide Bot's room", () => {
     expect([room().tab, right()]).toEqual(["overview", null]);
     await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: "hide:desk", layout: { ...layout, root: { area: { id: "a1", active: null, displays: [] } }, display_count: 0 }, opened: 2, in_front_since: 1 } } as unknown as SnapshotRest }));
     await pressTab("files");
-    expect(document.body.querySelector("aside [data-desk-files-empty]")?.textContent).toBe("What you open from the conversation opens here");
+    expect(document.body.querySelector("aside [data-desk-files-empty] p")?.textContent).toBe("What you open from the conversation opens here");
   });
 
   // Operator decision 2026-12-18 (mockup views-unify ①, ②; mission-168): a project's tree and a session opened from 개요
@@ -3560,7 +3550,7 @@ describe("Hide Bot's room", () => {
     expect(right()?.querySelector("[data-desk-left-session='w1:p2'] [data-desk-session-terminal-panel='w1:p2']")).not.toBeNull();
     expect(right()?.querySelector("[data-desk-tool-column='explorer']")).not.toBeNull();
     expect(covered()).toEqual([null, null]);
-    expect(right()?.querySelector("[data-desk-left-strip] [data-desk-wide]")).toBeNull();
+    expect(right()?.querySelector("[data-desk-left-strip] [data-desk-expand]")).toBeNull();
     // `✕` closes it all, and 파일 stands with nothing open.
     await press("[data-desk-left-strip] [data-desk-panel-close]");
     expect([room().tab, room().left, room().kept]).toEqual(["files", null, []]);

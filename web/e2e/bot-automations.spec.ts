@@ -62,17 +62,19 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await expect(card(page, "bot").locator("[data-automation-bot]")).toContainText(BOT);
     await screenshot(page, "bot-automation-cards-light");
 
-    // The bot's 개요 lists it under 자동화 1, with `+` for another (B5, B6); no post went into its room.
+    // The bot's 자동화 tab lists it as a card under 자동화 1, with `+` for another (B5, B6; mission-168 frame 8); no post
+    // went into its room.
     await page.locator('[data-sidebar-bot="b1"]').click();
+    await page.locator('[data-room-panel-tab="automations"]').click();
     await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(1);
-    await expect(page.locator('[data-desk-glance-part="automations"] h3')).toContainText("자동화 1");
+    await expect(page.locator("[data-desk-automations-tab] h2")).toContainText("자동화 1");
     await expect(page.locator("[data-desk-thread-automation]")).toHaveCount(0);
     await screenshot(page, "bot-automation-glance-light");
-    // The row's `⋯` holds the automation screen's own actions (mission-134 decision 3): stopped for a person, it offers
-    // 다시 켜기 where a running one offers 멈춤; where its 편집 and the row's press land is bot-automation-side.spec.ts.
-    await page.locator("[data-desk-glance-automation]").hover();
+    // Stopped for a person, its switch is off and turns it on again; its `⋯` holds 편집 and 삭제; where its 편집 and the
+    // card's press land is bot-automation-side.spec.ts.
+    await expect(page.locator("[data-desk-glance-automation-switch]")).toHaveAttribute("data-desk-glance-automation-switch", "off");
     await page.locator("[data-desk-glance-automation-more]").click();
-    await expect(page.getByRole("menuitem")).toHaveText(["편집", "지금 실행", "다시 켜기", "삭제"]);
+    await expect(page.getByRole("menuitem")).toHaveText(["편집", "삭제"]);
     await page.keyboard.press("Escape");
     // mission-132 three-asks 3: `＋ 새 자동화` opens the same form in a dialog over the bot, 실행할 것 this bot, fixed;
     // 만들기 closes it and the bot stays in front with the new row; Esc makes nothing.
@@ -90,7 +92,7 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await expect(dialog).toHaveCount(0);
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
     await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(2);
-    await expect(page.locator('[data-desk-glance-part="automations"] h3')).toContainText("자동화 2");
+    await expect(page.locator("[data-desk-automations-tab] h2")).toContainText("자동화 2");
     await expect(page.locator("[data-desk-glance-automation-new]")).toBeFocused();
     await page.locator("[data-desk-glance-automation-new]").click();
     await expect(dialog).toBeVisible();

@@ -62,14 +62,13 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
     }
     const desk = row?.desk === undefined ? undefined : thread ?? row.desk;
     // Older cores reject unknown fields and need another report when the conversation first gets a row; the tab is
-    // named only where the side does not already say it (개요 with no thread, 스레드 with one), so an older core takes
-    // every side it kept before.
+    // named only where the side does not already say it (개요, or 스레드 with its thread), so an older core takes every
+    // side it kept before.
     const key = JSON.stringify([bot, thread, desk, tab, desk === undefined && thread === null ? row?.conversation?.number : null]);
     if (key === sent) return;
     sent = key;
     named.set(bot, thread);
-    const said = tab === (thread === null ? "overview" : "threads");
-    send({ bot, thread, desk, ...(said ? {} : { tab }) });
+    send({ bot, thread, desk, ...(tab === "overview" || (tab === "threads" && thread !== null) ? {} : { tab }) });
   };
   const unsubscribeShell = useShellStore.subscribe((state, previous) => {
     if (state.deskThreads && state.deskThreads !== previous.deskThreads && state.desk?.settings?.enabled !== false) {
