@@ -3525,6 +3525,7 @@ mod tests {
             "outcomes",
             "ended_at_unix_ms",
             "again_at_unix_ms",
+            "woke",
         ] {
             assert!(written.get(key).is_none(), "{key} written unset");
         }
@@ -3554,8 +3555,17 @@ mod tests {
             },
             ended_at_unix_ms: None,
             again_at_unix_ms: Some(now + HOUR),
+            woke: Some(Woke {
+                at_unix_ms: now,
+                outcome: crate::waits::WaitOutcome::CiPassed,
+                head: Some("b2".into()),
+            }),
         };
         let written = serde_json::to_value(&set).unwrap();
+        assert_eq!(
+            written["woke"],
+            serde_json::json!({"at_unix_ms": now, "outcome": "ci_passed", "head": "b2"})
+        );
         assert_eq!(written["notify"], "collect");
         assert_eq!(written["until"], serde_json::json!({"date": "2026-12-31"}));
         assert_eq!(written["outcomes"]["quiet"], 2);

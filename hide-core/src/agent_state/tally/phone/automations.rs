@@ -364,6 +364,7 @@ mod tests {
             outcomes: Default::default(),
             ended_at_unix_ms: None,
             again_at_unix_ms: None,
+            woke: None,
         }
     }
 
