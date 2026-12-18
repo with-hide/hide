@@ -1210,7 +1210,7 @@ function DeskDeskView({ view, actions, scope, treeHead, column, tool = "list", r
   const opened = useMemo(() => openedFiles(view, scope ? { device: scope.device, root: scope.checkout.path } : null), [view, scope]);
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-workspace-screen={session ? undefined : DESK_SCREEN} data-desk-desk={view?.layout.display_count ?? 0} data-desk-left={session ? "session" : children ? "all_views" : "views"}>
-      {scope ? <DeskListColumn tool="explorer" lane={lane} rail={null} onChange={onColumn}>{treeHead}<ExplorerTree actions={actions} scope={scope} opened={opened} /></DeskListColumn> : column ? <DeskListColumn tool={tool} lane={lane} rail={tool === "list" ? rail : null} onChange={onColumn}>{column}</DeskListColumn> : null}
+      {scope ? <DeskListColumn tool="explorer" lane={lane} rail={null} onChange={onColumn}>{treeHead}<ExplorerTree actions={actions} scope={scope} opened={opened} /></DeskListColumn> : column ? <DeskListColumn tool={tool} first={tool === "explorer" ? "tree" : "floor"} lane={lane} rail={tool === "list" ? rail : null} onChange={onColumn}>{column}</DeskListColumn> : null}
       {children && !session ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div> : session ? (
         // One place for Escape and ⌘F, as the right side is (`ESCAPE_PLACE`): the ■ standing in the session, its find.
         <div className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" tabIndex={-1} {...{ [ESCAPE_PLACE]: "true" }} data-desk-find-scope="left" data-desk-left-session={session.pane}>{children}</div>
