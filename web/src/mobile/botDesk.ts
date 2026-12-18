@@ -166,7 +166,7 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
   const desk = items.flatMap((item): DeskItem[] => {
     switch (item.kind) {
       case "user":
-        return [{ kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.author !== undefined || item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) }];
+        return [{ kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.spoken ? { spoken: true } : {}), ...(item.author !== undefined || item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) }];
       case "reply":
         return [{ kind: "reply", id: item.id, agent: item.agent, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, state: item.state, thought_ms: null, lines: replyLines(item.progress ?? [], shown), ...(item.progress_cut ? { lines_cut: 1 } : {}), ...(item.end ? { end: item.end } : {}), mentions: item.sessions, missions: item.missions, ...(item.automations ? { automations: item.automations } : {}) }];
       case "letter":

@@ -325,7 +325,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
             return (
               <li key={one.id} data-phone-bot-queued-id={one.id}>
                 <ThreadMessage face={<AuthorFace author={author} />} name={postName(author, authorMine(author))} at={null} grouped={grouped} ends={index === queued.length - 1} room={JOINED_ROOM} size="phone" mine={authorMine(author)}>
-                  <DeskUserMessage text={one.text} mentions={[]} mine={authorMine(author)} queued={{}} />
+                  <DeskUserMessage text={one.text} mentions={[]} mine={authorMine(author)} spoken={one.spoken === true} queued={{}} />
                 </ThreadMessage>
               </li>
             );

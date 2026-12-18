@@ -3210,6 +3210,7 @@ impl Runtime {
                 intent: None,
                 hotkey: None,
                 turn: None,
+                spoken: false,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;

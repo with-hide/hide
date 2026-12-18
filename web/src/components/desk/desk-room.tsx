@@ -30,7 +30,7 @@ const EDGE_STEP = 32;
  * frame 1), and the panel's unfold stands at its end while the panel is folded. Leaving is the bot's tile in the sidebar
  * and the recent-tab chord (operator decision 2026-11-27).
  */
-export function DeskChatHead({ bot = null, now = [], settings = null, onTopic = null, onNow, onUnfold = null }: {
+export function DeskChatHead({ bot = null, now = [], settings = null, onTopic = null, onNow, onUnfold = null, talking = false }: {
   /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
   bot?: DeskBot | null;
   /** The groups that hold a thread of the bot, as the core counted them (`nowParts`). */
@@ -42,6 +42,8 @@ export function DeskChatHead({ bot = null, now = [], settings = null, onTopic = 
   onNow?: () => void;
   /** The panel is folded away: this unfolds it. */
   onUnfold?: (() => void) | null;
+  /** The room's box is in talk mode: `· 대화 중` after the bot's name (docs/ui-behavior/voice-input.md, Talk mode). */
+  talking?: boolean;
 }) {
   const { t } = useInterfaceTranslation();
   return (
@@ -49,6 +51,7 @@ export function DeskChatHead({ bot = null, now = [], settings = null, onTopic = 
       <span className="flex min-w-0 flex-1 items-center gap-sm" data-desk-head-bot={bot?.id}>
         {bot ? <BotFace bot={bot} size="row" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
         <span className="min-w-0 max-w-(--size-desk-head-name) shrink-0 truncate text-title font-semibold text-foreground">{bot?.name ?? t("desk.name")}</span>
+        {talking ? <span className="shrink-0 text-caption text-muted-foreground" data-desk-head-talking="true">{`· ${t("voice.talk.inTalk")}`}</span> : null}
       </span>
       <NowButton parts={now} onOpen={onNow} />
       {onTopic ? <RoomMenu onTopic={onTopic} /> : null}

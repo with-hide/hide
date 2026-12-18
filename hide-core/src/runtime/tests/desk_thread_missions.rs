@@ -84,6 +84,7 @@ fn an_answer_to_a_threads_mission_stands_in_its_conversation_where_it_was_given(
         attachments: Vec::new(),
         author: Default::default(),
         intent: None,
+        spoken: false,
     });
     let unread = runtime.test_thread_unread(thread);
 

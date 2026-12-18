@@ -147,7 +147,7 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
  * that conversation (round 2, A2; a region over no window names none), or none of them when the chip was taken off or nothing was read; `open` brings
  * Hide's windows forward on the conversation once it is taken (⌘Enter).
  */
-export function askCall({ bot, thread = null, text, bundle, stages, intent, open, pick = null }: { bot: string; /** The conversation it continues; none starts a new one. */ thread?: number | null; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean; /** The agent the small window's bar chose, which the message runs on; none leaves it on the conversation's own. */ pick?: AskPick | null }): Extract<DeskThreadCall, { send: unknown }> {
+export function askCall({ bot, thread = null, text, bundle, stages, intent, open, pick = null, spoken = false }: { bot: string; /** The conversation it continues; none starts a new one. */ thread?: number | null; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean; /** The agent the small window's bar chose, which the message runs on; none leaves it on the conversation's own. */ pick?: AskPick | null; /** Talk mode's turn, to a core that keeps the mark (`desk.spoken_posts`). */ spoken?: boolean }): Extract<DeskThreadCall, { send: unknown }> {
   return {
     send: {
       bot,
@@ -161,6 +161,7 @@ export function askCall({ bot, thread = null, text, bundle, stages, intent, open
       ...(bundle && bundle.window.id !== "" ? { picked: { app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title } } : {}),
       ...(pick ? { pick } : {}),
       ...(open ? { open: true } : {}),
+      ...(spoken ? { spoken: true } : {}),
     },
   };
 }
