@@ -11044,6 +11044,9 @@
                     "value": null
                 },
                 {
+                    "conflicts": [
+                        "--worktree"
+                    ],
                     "name": "--notify",
                     "required": false,
                     "requires": [
@@ -11055,7 +11058,8 @@
                 },
                 {
                     "conflicts": [
-                        "--until-done"
+                        "--until-done",
+                        "--worktree"
                     ],
                     "name": "--until",
                     "required": false,
@@ -11068,7 +11072,8 @@
                 },
                 {
                     "conflicts": [
-                        "--until"
+                        "--until",
+                        "--worktree"
                     ],
                     "name": "--until-done",
                     "required": false,
@@ -11080,6 +11085,9 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--worktree"
+                    ],
                     "name": "--method",
                     "required": false,
                     "requires": [
@@ -11090,11 +11098,15 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--worktree"
+                    ],
                     "name": "--method-step",
                     "repeats_at_most": 8,
                     "required": false,
                     "requires": [
-                        "--method"
+                        "--method",
+                        "--bot"
                     ],
                     "value": {
                         "type": "text"
@@ -14736,7 +14748,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:e5cff199bbd2858955685e24728498adb4105d1daec6640f820194493d03ec1d",
+    "digest": "sha256:b0d9b7acc1725e6f5f2696b699810cc9bb190739945e0ca0a0f984f21c3b4558",
     "envelopes": {
         "access": {
             "answer": "value",
