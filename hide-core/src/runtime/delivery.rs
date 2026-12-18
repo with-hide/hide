@@ -1,7 +1,7 @@
 //! Memory-only admission and observations. Disk, process and helper work is
 //! owned by delivery workers, never by the owner-thread caller.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::delivery::correspondence::Correspondence;
@@ -362,6 +362,48 @@ pub(crate) struct AdoptFacts {
     pub(crate) already_registered: bool,
 }
 
+/// The panes of the live registrations on each machine, read again only
+/// when the ledger is another one than the one they were read from: what a
+/// pane read's shells alone are narrowed to.
+#[derive(Default)]
+pub(crate) struct RegisteredPanes {
+    read_from: Option<std::sync::Weak<Ledger>>,
+    panes: std::collections::HashMap<String, HashSet<String>>,
+}
+
+impl RegisteredPanes {
+    /// Reads the panes of `ledger`'s live registrations, unless they were
+    /// read from it already: one pass over the registrations a ledger.
+    pub(crate) fn read(&mut self, ledger: &Arc<Ledger>) {
+        if self
+            .read_from
+            .as_ref()
+            .is_some_and(|read| std::ptr::eq(read.as_ptr(), Arc::as_ptr(ledger)))
+        {
+            return;
+        }
+        self.panes.clear();
+        for record in ledger
+            .agents
+            .iter()
+            .filter(|record| !record.ended && !record.actor.code_owned())
+        {
+            self.panes
+                .entry(record.actor.device_id.clone())
+                .or_default()
+                .insert(record.pane.clone());
+        }
+        self.read_from = Some(Arc::downgrade(ledger));
+    }
+
+    /// Whether a live registration on `device` names its pane `pane`.
+    pub(crate) fn names(&self, device: &str, pane: &str) -> bool {
+        self.panes
+            .get(device)
+            .is_some_and(|panes| panes.contains(pane))
+    }
+}
+
 impl Runtime {
     /// `labels` is the device's label overlay, whose session reads say what
     /// an agent waits for; without one, an agent whose read reports turns is
@@ -444,8 +486,8 @@ impl Runtime {
             if previous.is_none()
                 && let Some(old) = self.delivery_observations.get(&pane_id)
             {
-                self.child_ends
-                    .remember_agent(self.delivery_ledger.as_deref().ok(), old);
+                self.seen_agents
+                    .remember(self.delivery_ledger.as_deref().ok(), old);
             }
             let terminal_id = terminals.get(pane).copied().flatten().map(str::to_owned);
             let observed_since_unix_ms = previous
@@ -592,15 +634,31 @@ impl Runtime {
                 .insert(pane_id.clone(), observation);
             self.sync_composer_mark(&pane_id, now);
         }
+        let mut departed = Vec::new();
         self.delivery_observations.retain(|pane, observation| {
             let keep = observation.actor.device_id != device || present.contains(pane);
             if !keep {
-                self.child_ends
-                    .remember_agent(self.delivery_ledger.as_deref().ok(), observation);
+                self.seen_agents
+                    .remember(self.delivery_ledger.as_deref().ok(), observation);
+                departed.push(observation.actor.clone());
             }
             keep
         });
-        self.child_ends.read_departures(device, payload);
+        // An agent that left a pane that stays may have ended mid-turn there,
+        // which only a later read says (`PaneGone::AgentExited`): its exit is
+        // read now, while the rows still show its turn.
+        if !departed.is_empty()
+            && let Ok(ledger) = self.delivery_ledger.as_ref().map(Arc::clone)
+        {
+            for actor in &departed {
+                if let Some(id) = crate::coordination::registered_id(&ledger, actor) {
+                    self.child_departed(&ledger, &id);
+                }
+            }
+        }
+        if self.seen_agents.read_departures(device, payload) {
+            self.child_ends.panes_read += 1;
+        }
         let observed = &self.delivery_observations;
         self.delivery_input_traced
             .retain(|pane, _| observed.contains_key(pane));
@@ -648,6 +706,35 @@ impl Runtime {
     /// turn from them. Answers each agent pane's hook tokens, by the device's
     /// own pane id. Memory work only; the session's projection is built
     /// outside the lock.
+    /// A device coordinator's pass under the lock, in the order of this
+    /// machine's (`session_sync::coordinator`, `publish_session`): the
+    /// resumes the device's engine said join their parents' counts first
+    /// (`take_heal`) and the panes it names healing are noted, so the read
+    /// that names one of those agents not resumed finds it in its parent's
+    /// count when it ends its registration (`heal_not_woken`); then the
+    /// device's panes are observed ([`Self::observe_device_session`]), and
+    /// the restore after the device's switch says what it closed. Answers
+    /// each agent pane's hook tokens, by the device's own pane id.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn device_session_pass(
+        &mut self,
+        device: &str,
+        engine: &dyn crate::engine::Engine,
+        payload: &mut SessionSnapshotPayload,
+        overlay: Option<&LabelOverlay>,
+        healing: &[String],
+        not_carried: Option<&[crate::session_sync::NotCarried]>,
+        now_unix_ms: u64,
+    ) -> std::collections::BTreeMap<String, crate::agent_hooks::PaneHookTokens> {
+        self.take_heal(device, engine, now_unix_ms);
+        self.note_healing(device, healing, now_unix_ms);
+        let tokens = self.observe_device_session(device, payload, overlay);
+        if let Some(left) = not_carried {
+            self.settle_switch_open(device, left);
+        }
+        tokens
+    }
+
     pub(crate) fn observe_device_session(
         &mut self,
         device: &str,
@@ -888,14 +975,41 @@ impl Runtime {
                 host_scope: None,
                 floor,
                 panes: None,
+                shells: HashMap::new(),
             },
         );
     }
 
+    /// Whether `device`'s pane `pane` (its own id) is held for an agent the
+    /// core brings back there: a sleep record, or a Reopen on its way. Both
+    /// are kept under the core's pane id, `remote:<device>:pane:<id>` on a
+    /// device, as the observations are.
+    fn pane_held_for_agent(&self, device: &str, pane: &str) -> bool {
+        let key = crate::address::pane_for_caller(
+            crate::address::Reader::On(self.node.as_str()),
+            device,
+            pane,
+        );
+        self.snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .contains_key(&key)
+            || matches!(
+                self.pane_reopens.get(&key),
+                Some(crate::model::PaneReopenSnapshot::Pending)
+            )
+    }
+
     /// Records the host's published panes and, when they changed, which live
-    /// registrations on it lost their pane. A publish whose panes did not
-    /// move costs one borrowed set and no copy; the pass over the
-    /// registrations runs only when they moved.
+    /// registrations on it lost their pane or the agent in it: a registered
+    /// pane the engine reads as its shell alone runs no agent, whose
+    /// registration ends (`coordination::PaneGone::AgentExited`), save one
+    /// held for an agent that comes back there ([`Self::pane_held_for_agent`]).
+    /// A publish whose panes and registered shells did not move costs two
+    /// borrowed sets and no copy; the pass over the registrations runs only
+    /// when they moved, so a terminal no registration names, whose commands
+    /// come and go, moves nothing.
     fn observe_registration_panes(
         &mut self,
         device: &str,
@@ -918,12 +1032,29 @@ impl Runtime {
                     .filter_map(|agent| agent.pane_id.as_deref()),
             )
             .collect();
+        if let Ok(ledger) = self.delivery_ledger.as_ref() {
+            self.registered_panes.read(ledger);
+        }
+        let shells: HashMap<&str, &crate::session_sync::NoAgent> = payload
+            .panes
+            .iter()
+            .filter(|pane| {
+                self.registered_panes.names(device, &pane.pane_id)
+                    && !self.pane_held_for_agent(device, &pane.pane_id)
+            })
+            .filter_map(|pane| Some((pane.pane_id.as_str(), pane.no_agent.as_ref()?)))
+            .collect();
         let read = self.delivery_panes.get(device);
+        let same = |known: &HashSet<String>, now: &HashSet<&str>| {
+            known.len() == now.len() && now.iter().all(|pane| known.contains(*pane))
+        };
         if read.is_some_and(|read| {
             read.host_scope.as_deref() == host_scope
-                && read.panes.as_ref().is_some_and(|known| {
-                    known.len() == panes.len() && panes.iter().all(|pane| known.contains(*pane))
-                })
+                && read.panes.as_ref().is_some_and(|known| same(known, &panes))
+                && read.shells.len() == shells.len()
+                && shells
+                    .iter()
+                    .all(|(pane, why)| read.shells.get(*pane) == Some(*why))
         }) {
             return;
         }
@@ -940,24 +1071,49 @@ impl Runtime {
                     host_scope: None,
                     floor: None,
                     panes: None,
+                    shells: HashMap::new(),
                 });
         read.host_scope = host_scope.map(str::to_owned);
+        read.shells = shells
+            .into_iter()
+            .map(|(pane, why)| (pane.to_owned(), why.clone()))
+            .collect();
         let previous = read
             .panes
             .replace(panes.into_iter().map(str::to_owned).collect());
         self.child_ends.panes_read += 1;
-        let gone =
-            crate::coordination::gone_registrations(&ledger, device, read, previous.as_ref());
+        let seen = &self.seen_agents;
+        let gone = crate::coordination::gone_registrations(
+            &ledger,
+            device,
+            read,
+            previous.as_ref(),
+            |record| seen.saw_leave(record),
+        );
         // The rows are still the ones before this read, so a pane that left
         // mid-turn says so, one Reopen closed carries included: its program
-        // ended while it worked (`runtime::child_ends`).
+        // ended while it worked (`runtime::child_ends`). So does an agent
+        // whose program ended in a pane that stays.
         for (id, reason) in &gone {
-            if *reason == crate::coordination::PaneGone::Left {
+            if matches!(
+                reason,
+                crate::coordination::PaneGone::Left | crate::coordination::PaneGone::AgentExited
+            ) {
                 self.child_exited(&ledger, id);
             }
         }
+        // A restore that did not resume an agent ends its registration
+        // whoever carries it, and owes no wake letter for it.
+        let unresumed: Vec<String> = gone
+            .iter()
+            .filter(|(_, reason)| *reason == crate::coordination::PaneGone::NotResumed)
+            .map(|(id, _)| id.clone())
+            .collect();
         self.registrations_gone
-            .extend(gone.into_iter().filter(|(id, _)| !held.contains(id)));
+            .extend(gone.into_iter().filter(|(id, reason)| {
+                *reason == crate::coordination::PaneGone::NotResumed || !held.contains(id)
+            }));
+        self.heal_not_woken(&unresumed);
     }
 
     /// The registrations Hide carries over to a pane of their own agent's,
@@ -1251,45 +1407,6 @@ impl Runtime {
             caller_record,
             already_registered,
         })
-    }
-
-    /// Puts the registrations of the agents a restore did not resume on the
-    /// ones the delivery store has still to end (`left`, from the engine's
-    /// session read, which names each until an agent shows in its pane). The
-    /// pane is there, a shell, so no read lists it gone: the engine says so.
-    /// A pane a sleep record holds keeps its registration, which a wake
-    /// continues. Said again by every read that names the agent, which costs
-    /// a pass over `left` and nothing once the registration has ended.
-    pub(crate) fn end_unresumed(
-        &mut self,
-        device: &str,
-        host_scope: Option<&str>,
-        payload: &SessionSnapshotPayload,
-        left: &[crate::session_sync::NotResumed],
-    ) {
-        if left.is_empty() || !self.delivery_pane_owner_registered(device) {
-            return;
-        }
-        let Ok(ledger) = self.delivery_ledger.as_ref() else {
-            return;
-        };
-        let shown: HashSet<&str> = payload
-            .agents
-            .iter()
-            .filter_map(|agent| agent.pane_id.as_deref())
-            .collect();
-        let asleep = &self.snapshot.ui_state.agent_sleep.records;
-        let left: Vec<_> = left
-            .iter()
-            .filter(|left| !asleep.contains_key(&left.pane_id))
-            .cloned()
-            .collect();
-        let ended = crate::coordination::not_resumed_registrations(
-            ledger, device, host_scope, &left, &shown,
-        );
-        let ids: Vec<String> = ended.iter().map(|(id, _)| id.clone()).collect();
-        self.registrations_gone.extend(ended);
-        self.heal_not_woken(&ids);
     }
 
     /// The registration the live execution in `pane` holds, which a sleep
@@ -7063,15 +7180,11 @@ pub(crate) mod tests {
                 guard.delivery_registrations_gone().is_empty(),
                 "both panes are there, so no read lists one gone"
             );
-            guard.end_unresumed(
+            guard.observe_delivery_laid(
                 crate::node::TEST_NODE,
+                &restored_as_shell(not_resumed("child", "child-native")),
                 Some("scope"),
-                &shown,
-                &[
-                    not_resumed("child", "child-native"),
-                    // The lead's pane runs an agent now, whatever the restore left.
-                    not_resumed("lead", "lead-native"),
-                ],
+                None,
             );
             assert_eq!(
                 guard
@@ -7104,50 +7217,379 @@ pub(crate) mod tests {
         assert!(persisted.watches.is_empty());
         // Said again by the next read, which still names it: nothing is left to end.
         let mut guard = runtime.lock().unwrap();
-        guard.end_unresumed(
+        guard.observe_delivery_laid(
             crate::node::TEST_NODE,
+            &restored_as_shell(not_resumed("child", "child-native")),
             Some("scope"),
-            &lead_with_the_child_a_shell(),
-            &[not_resumed("child", "child-native")],
+            None,
         );
         assert!(guard.delivery_registrations_gone().is_empty());
     }
 
-    /// A registration that belongs to another conversation than the one the
-    /// restore did not resume is not that agent's, and one on another engine
-    /// or device is not this read's to end.
+    /// The lead's pane with its agent, and the child's pane a shell its
+    /// engine restored and did not resume an agent in (`left`).
+    fn restored_as_shell(left: crate::session_sync::NotResumed) -> SessionSnapshotPayload {
+        let mut payload = lead_with_the_child_a_shell();
+        for pane in &mut payload.panes {
+            if pane.pane_id == left.pane_id {
+                pane.no_agent = Some(crate::session_sync::NoAgent::NotResumed(left.clone()));
+            }
+        }
+        payload
+    }
+
+    /// A registration on another engine or device is not this read's to
+    /// end; one of another conversation than the one the restore did not
+    /// resume is not that agent's, and ends as any whose pane is a shell
+    /// alone (`agent_exited`); one whose conversation the save did not name
+    /// is the pane's.
     #[test]
     fn a_registration_of_another_conversation_or_engine_is_not_ended_by_a_restore() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _, _, _) = fixture(root.path());
         let mut guard = runtime.lock().unwrap();
         registered_pair(&mut guard);
-        let shown = lead_with_the_child_a_shell();
-        let left = |session: &str| [not_resumed("child", session)];
-        // The pane's registration was made for another conversation.
-        guard.end_unresumed(
-            crate::node::TEST_NODE,
-            Some("scope"),
-            &shown,
-            &left("another"),
-        );
-        assert!(guard.delivery_registrations_gone().is_empty());
+        let left = |session: &str| restored_as_shell(not_resumed("child", session));
         // Another engine of this machine, and another machine, judge their own.
-        guard.end_unresumed(
+        guard.observe_delivery_laid(
             crate::node::TEST_NODE,
-            Some("another-herdr"),
-            &shown,
             &left("child-native"),
+            Some("another-herdr"),
+            None,
         );
-        guard.end_unresumed("device", None, &shown, &left("child-native"));
-        assert!(guard.delivery_registrations_gone().is_empty());
+        guard.observe_delivery_laid("device", &left("child-native"), None, None);
+        assert!(gone_reasons(&guard).is_empty());
+        // The pane's registration was made for another conversation.
+        guard.observe_delivery_laid(
+            crate::node::TEST_NODE,
+            &left("another"),
+            Some("scope"),
+            None,
+        );
+        assert_eq!(
+            gone_reasons(&guard),
+            [("agent-2".to_owned(), "agent_exited")]
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, _) = fixture(root.path());
+        let mut guard = runtime.lock().unwrap();
+        registered_pair(&mut guard);
         // A conversation the save did not name matches the pane's registration.
-        let unnamed = [crate::session_sync::NotResumed {
+        let unnamed = crate::session_sync::NotResumed {
             session: None,
             ..not_resumed("child", "")
+        };
+        guard.observe_delivery_laid(
+            crate::node::TEST_NODE,
+            &restored_as_shell(unnamed),
+            Some("scope"),
+            None,
+        );
+        assert_eq!(
+            gone_reasons(&guard),
+            [("agent-2".to_owned(), "agent_not_resumed")]
+        );
+    }
+
+    /// The lead's pane with its agent, and the child's pane with no agent in
+    /// it, as its engine reads it: `runs_no_agent` its shell alone (the
+    /// child's program ended there), otherwise its shell holding the
+    /// terminal while the child's process may still run under it (a job
+    /// the shell stopped).
+    fn lead_with_the_child_gone_from_its_pane(runs_no_agent: bool) -> SessionSnapshotPayload {
+        let mut payload = lead_with_the_child_a_shell();
+        for pane in &mut payload.panes {
+            pane.no_agent = (runs_no_agent && pane.pane_id == "child")
+                .then_some(crate::session_sync::NoAgent::Exited);
+        }
+        payload
+    }
+
+    fn gone_reasons(runtime: &Runtime) -> Vec<(String, &'static str)> {
+        runtime
+            .delivery_registrations_gone()
+            .into_iter()
+            .map(|(id, reason)| (id, reason.reason()))
+            .collect()
+    }
+
+    /// The operator's report of 2026-12-18: an agent whose program ended in
+    /// its pane, cleanly, with a failure or after its resume, left its pane
+    /// a shell and its registration running for days, so the Hide Bot thread
+    /// that started it stood among 작업 중. The engine reads such a pane as
+    /// its shell alone, and once the core saw the agent leave it, the store
+    /// ends the registration and the watches on it as a closed pane's; one
+    /// an earlier run left there ends on the first read (the next test).
+    #[test]
+    fn an_agent_whose_program_ended_in_its_pane_ends_its_registration() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = fixture(root.path());
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        registered_pair(&mut runtime.lock().unwrap());
+        {
+            let mut guard = runtime.lock().unwrap();
+            guard.observe_delivery_laid(
+                crate::node::TEST_NODE,
+                &lead_with_the_child_gone_from_its_pane(true),
+                Some("scope"),
+                None,
+            );
+            assert_eq!(
+                gone_reasons(&guard),
+                [("agent-2".to_owned(), "agent_exited")]
+            );
+        }
+        client
+            .submit(
+                crate::delivery::worker::Effect::HumanClaim,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        drop(worker);
+        let persisted = crate::delivery::store::load(&path).unwrap();
+        let ended: Vec<_> = persisted
+            .agents
+            .iter()
+            .map(|record| (record.id.clone(), record.ended))
+            .collect();
+        assert_eq!(
+            ended,
+            [("agent-1".to_owned(), false), ("agent-2".to_owned(), true)]
+        );
+        assert!(persisted.watches.is_empty());
+    }
+
+    /// The operator's three registrations of 2026-12-18 (review of #4135):
+    /// made by an earlier run, their agents never seen by this one, their
+    /// panes shells already. The machine's first read ends them, with
+    /// nothing else to do.
+    #[test]
+    fn a_registration_an_earlier_run_left_in_a_shell_ends_on_the_first_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, _) = fixture(root.path());
+        let mut guard = runtime.lock().unwrap();
+        registered_pair(&mut guard);
+        // A new run: no agent observed yet, and its first snapshot asked for.
+        guard.delivery_observations.clear();
+        guard.delivery_panes.clear();
+        guard.begin_delivery_pane_read(crate::node::TEST_NODE);
+        guard.observe_delivery_laid(
+            crate::node::TEST_NODE,
+            &lead_with_the_child_gone_from_its_pane(true),
+            Some("scope"),
+            None,
+        );
+        assert_eq!(
+            gone_reasons(&guard),
+            [("agent-2".to_owned(), "agent_exited")]
+        );
+    }
+
+    /// A pane whose shell holds the terminal while the agent may still run
+    /// under it (Ctrl+Z), a pane another program holds (a long command the
+    /// agent runs, Claude Code's `!` mode), and a pane a sleep record holds
+    /// asleep all keep their registration.
+    #[test]
+    fn an_agent_that_may_still_run_or_sleeps_in_its_pane_keeps_its_registration() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, _) = fixture(root.path());
+        let mut guard = runtime.lock().unwrap();
+        registered_pair(&mut guard);
+        let stopped = lead_with_the_child_gone_from_its_pane(false);
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &stopped, Some("scope"), None);
+        assert!(gone_reasons(&guard).is_empty(), "a stopped job may run");
+        let mut busy = lead_with_the_child_gone_from_its_pane(false);
+        for pane in &mut busy.panes {
+            pane.foreground_process = (pane.pane_id == "child").then(|| "cargo".to_owned());
+        }
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &busy, Some("scope"), None);
+        assert!(gone_reasons(&guard).is_empty(), "another program holds it");
+        guard.snapshot.ui_state.agent_sleep.records.insert(
+            "child".into(),
+            serde_json::from_value(json!({
+                "phase": "sleeping", "kind": "codex", "session_id": "child-native",
+                "identity_label": "child", "last_activity": "0", "workspace_label": "Fixture",
+                "since_unix_ms": 1_000, "cwd": "/checkouts/fixture",
+            }))
+            .unwrap(),
+        );
+        let asleep = lead_with_the_child_gone_from_its_pane(true);
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &asleep, Some("scope"), None);
+        assert!(gone_reasons(&guard).is_empty(), "its wake resumes it there");
+        // Once it wakes no longer, the same read ends it.
+        guard.snapshot.ui_state.agent_sleep.records.clear();
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &asleep, Some("scope"), None);
+        assert_eq!(
+            gone_reasons(&guard),
+            [("agent-2".to_owned(), "agent_exited")]
+        );
+    }
+
+    /// Review of #4135 (S1, S2, O4): a connected device's pane whose agent
+    /// sleeps there or has a Reopen on its way, and a registration the store
+    /// still has to move, keep their registration while the pane is its
+    /// shell alone; the sleep record and the Reopen are kept under the core's
+    /// id for the device's pane, not the device's own. Once none holds it,
+    /// the same read ends it.
+    #[test]
+    fn a_device_pane_held_for_its_agent_keeps_its_registration() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, _) = fixture(root.path());
+        let mut guard = runtime.lock().unwrap();
+        let mut ledger = registered_pair(&mut guard);
+        let child = &mut ledger.agents[1];
+        child.actor.device_id = "device".into();
+        child.machine = "device".into();
+        child.actor.pane_id = "remote:device:pane:child".into();
+        child.host_scope = "device".into();
+        let actor = child.actor.clone();
+        ledger.watches[0].target = actor.clone();
+        guard.delivery_ledger = Ok(Arc::new(ledger));
+        guard.snapshot.ui_state.device_registrations = vec![crate::model::DeviceRegistration {
+            id: "device".into(),
+            label: "Device".into(),
+            origin: crate::model::LinkOrigin::Dialed {
+                ssh_alias: "device".into(),
+                naming: crate::model::DeviceNaming::Named,
+            },
+            host_consent: None,
         }];
-        guard.end_unresumed(crate::node::TEST_NODE, Some("scope"), &shown, &unnamed);
-        assert_eq!(guard.delivery_registrations_gone().len(), 1);
+        let read: SessionSnapshotPayload = serde_json::from_value(json!({
+            "panes": [{"pane_id": "child"}], "agents": [],
+        }))
+        .unwrap();
+        let mut shell = read.clone();
+        shell.panes[0].no_agent = Some(crate::session_sync::NoAgent::Exited);
+        let running: SessionSnapshotPayload = serde_json::from_value(json!({
+            "panes": [{"pane_id": "child"}],
+            "agents": [{"id": "child", "pane_id": "child", "agent": "codex", "agent_status": "working",
+                "state_change_seq": 1,
+                "lineage_session": crate::engine::tokens::session_digest("child-native")}],
+        }))
+        .unwrap();
+        let key = "remote:device:pane:child";
+        // The core sees the device's agent in its pane, then leave it.
+        guard.observe_delivery_laid("device", &running, None, None);
+        guard.observe_delivery_laid("device", &read, None, None);
+        guard.snapshot.ui_state.agent_sleep.records.insert(
+            key.into(),
+            serde_json::from_value(json!({
+                "phase": "sleeping", "kind": "codex", "session_id": "child-native",
+                "identity_label": "child", "last_activity": "0", "workspace_label": "Fixture",
+                "since_unix_ms": 1_000, "cwd": "/checkouts/fixture",
+            }))
+            .unwrap(),
+        );
+        guard.observe_delivery_laid("device", &shell, None, None);
+        assert!(gone_reasons(&guard).is_empty(), "asleep on the device");
+        guard.snapshot.ui_state.agent_sleep.records.clear();
+        guard
+            .pane_reopens
+            .insert(key.into(), crate::model::PaneReopenSnapshot::Pending);
+        guard.observe_delivery_laid("device", &shell, None, None);
+        assert!(gone_reasons(&guard).is_empty(), "its Reopen is on its way");
+        guard.pane_reopens.clear();
+        guard.registration_rebinds.insert(
+            "agent-2".into(),
+            crate::coordination::Rebind {
+                from: actor.clone(),
+                to: actor,
+                pane: "child".into(),
+                terminal_id: None,
+            },
+        );
+        guard.observe_delivery_laid("device", &shell, None, None);
+        assert!(gone_reasons(&guard).is_empty(), "the store still moves it");
+        guard.registration_rebinds.clear();
+        guard.observe_delivery_laid("device", &read, None, None);
+        guard.observe_delivery_laid("device", &shell, None, None);
+        assert_eq!(
+            gone_reasons(&guard),
+            [("agent-2".to_owned(), "agent_exited")]
+        );
+    }
+
+    /// A device's pane its restore did not resume an agent in ends the
+    /// registration once, with the restore's reason, by the same judgement
+    /// as this machine's: the device's read names it in the pane, and no
+    /// second rule ends the same registration again with another reason.
+    #[test]
+    fn a_device_pane_a_restore_did_not_resume_ends_its_registration_by_the_one_rule() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, _) = fixture(root.path());
+        let mut guard = runtime.lock().unwrap();
+        let mut ledger = registered_pair(&mut guard);
+        let child = &mut ledger.agents[1];
+        child.actor.device_id = "device".into();
+        child.machine = "device".into();
+        child.actor.pane_id = "remote:device:pane:child".into();
+        child.host_scope = "device".into();
+        ledger.watches[0].target = ledger.agents[1].actor.clone();
+        guard.delivery_ledger = Ok(Arc::new(ledger));
+        guard.snapshot.ui_state.device_registrations = vec![crate::model::DeviceRegistration {
+            id: "device".into(),
+            label: "Device".into(),
+            origin: crate::model::LinkOrigin::Dialed {
+                ssh_alias: "device".into(),
+                naming: crate::model::DeviceNaming::Named,
+            },
+            host_consent: None,
+        }];
+        // A new run of the device's engine: its first snapshot asked for.
+        guard.begin_delivery_pane_read("device");
+        let mut read: SessionSnapshotPayload = serde_json::from_value(json!({
+            "panes": [{"pane_id": "child"}], "agents": [],
+        }))
+        .unwrap();
+        read.panes[0].no_agent = Some(crate::session_sync::NoAgent::NotResumed(not_resumed(
+            "child",
+            "child-native",
+        )));
+        guard.observe_delivery_laid("device", &read, None, None);
+        assert_eq!(
+            gone_reasons(&guard),
+            [("agent-2".to_owned(), "agent_not_resumed")]
+        );
+    }
+
+    /// Review of #4135 (M2): a read projected before a spawn's agent started,
+    /// its pane a fresh shell, and laid after the spawn registered the agent
+    /// ends nothing: the core never saw that agent leave the pane, and the
+    /// registration is newer than the snapshot.
+    #[test]
+    fn a_fresh_shell_read_laid_after_its_registration_ends_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, _) = fixture(root.path());
+        let mut guard = runtime.lock().unwrap();
+        let mut ledger = registered_pair(&mut guard);
+        guard.begin_delivery_pane_read(crate::node::TEST_NODE);
+        // Registered after the snapshot was asked for, in a pane no read named
+        // its agent in: the spawn read the engine's own list.
+        // The snapshot's floor is the ledger's next id as it was asked for.
+        let newer = format!("agent-{}", ledger.next_id);
+        ledger.agents[1].id.clone_from(&newer);
+        ledger.agents[1].pane = "fresh".into();
+        ledger.agents[1].actor.pane_id = "fresh".into();
+        ledger.agents[1].actor.session = crate::engine::tokens::session_digest("fresh-native");
+        ledger.watches.clear();
+        ledger.next_id += 1;
+        guard.delivery_ledger = Ok(Arc::new(ledger));
+        let mut read = lead_with_the_child_gone_from_its_pane(false);
+        read.panes
+            .push(serde_json::from_value(json!({"pane_id": "fresh"})).unwrap());
+        read.panes.last_mut().unwrap().no_agent = Some(crate::session_sync::NoAgent::Exited);
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &read, Some("scope"), None);
+        assert!(
+            gone_reasons(&guard).iter().all(|(id, _)| *id != newer),
+            "{:?}",
+            gone_reasons(&guard)
+        );
     }
 
     /// The same close ends the answer wait of a request the closed pane's agent

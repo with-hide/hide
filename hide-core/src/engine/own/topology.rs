@@ -36,8 +36,8 @@ use crate::live::PaneResizeDirection;
 use crate::model::{PaneLayoutDirection, PaneLayoutNodeSnapshot};
 use crate::recent_closed::{ClosedLayout, ClosedLayoutNode, ClosedSplitDirection};
 use crate::session_sync::{
-    NotCarried, NotResumed, ProjectedAgent, ProjectedPane, ProjectedTab, ProjectedWorkspace,
-    ProjectedWorktree, ProjectionState,
+    NoAgent, NotCarried, NotResumed, ProjectedAgent, ProjectedPane, ProjectedTab,
+    ProjectedWorkspace, ProjectedWorktree, ProjectionState,
 };
 use crate::sidebar::{
     SessionAgentSessionPayload, SessionLayoutPayload, SessionLayoutRect, SessionTabFocus,
@@ -122,7 +122,7 @@ pub(super) enum Restored {
     /// An agent whose resume did not bring it back: none could be typed, or
     /// the one typed ended without the agent running. The pane is a shell,
     /// and the core ends the agent's registration
-    /// (`ProjectionState::not_resumed`). The agent is no longer the pane's,
+    /// (`ProjectedPane::no_agent`). The agent is no longer the pane's,
     /// so it is saved as nothing.
     NotResumed(NotResumed),
 }
@@ -1124,7 +1124,6 @@ impl Topology {
             layouts: Vec::new(),
             agents: Vec::new(),
             healing: Vec::new(),
-            not_resumed: Vec::new(),
             not_carried: self.not_carried.clone(),
             settles_at: self.next_start_change(now),
         };
@@ -1171,7 +1170,7 @@ impl Topology {
                             .foreground
                             .as_ref()
                             .map(|program| program.name.clone()),
-                        shell_foreground: pane.live.facts.shell_foreground,
+                        no_agent: no_agent(pane, listed.is_some()),
                         agent_status: listed
                             .map_or(Status::Unknown, |agent| agent.live.status)
                             .screen(),
@@ -1193,16 +1192,8 @@ impl Topology {
                             catalog,
                             now,
                         ));
-                    } else {
-                        match &pane.restored {
-                            Some(Restored::Resume(_)) => {
-                                state.healing.push(pane_id.clone());
-                            }
-                            Some(Restored::NotResumed(left)) => {
-                                state.not_resumed.push(left.clone());
-                            }
-                            _ => {}
-                        }
+                    } else if let Some(Restored::Resume(_)) = &pane.restored {
+                        state.healing.push(pane_id.clone());
                     }
                 }
                 state.layouts.push(tab.layout(&workspace.id)?);
@@ -1697,6 +1688,22 @@ impl Tab {
     }
 }
 
+/// Why `pane` runs nothing of an agent, when it does: a restore that did not
+/// resume its agent names that; otherwise its shell alone holds the
+/// terminal, with no agent listed (`listed`), no resume still to type and no
+/// agent that left it still possibly running (`agents::Left`).
+fn no_agent(pane: &Pane, listed: bool) -> Option<NoAgent> {
+    if listed {
+        return None;
+    }
+    match &pane.restored {
+        Some(Restored::NotResumed(left)) => Some(NoAgent::NotResumed(left.clone())),
+        Some(Restored::Resume(_)) => None,
+        None => (pane.live.facts.shell_foreground && pane.live.left.is_none())
+            .then_some(NoAgent::Exited),
+    }
+}
+
 /// What the engine says of the agent a pane runs: its parent and lineage
 /// are read from the pane's tokens the spawner wrote.
 fn projected_agent(
@@ -1859,9 +1866,33 @@ impl Topology {
         self.not_carried = Some(panes);
     }
 
+    /// Lays what a look at the process of the agent that left `pane`
+    /// ([`agents::Left`]) answered, and what comes of it; a pane gone since
+    /// is looked at no more.
+    pub(super) fn left_answered(
+        &mut self,
+        pane: &str,
+        pid: u32,
+        answer: agents::LeftAnswer,
+    ) -> agents::LeftLook {
+        self.pane_mut(pane).map_or(agents::LeftLook::Kept, |held| {
+            held.live.left_answered(pid, answer)
+        })
+    }
+
+    /// A look at the process of the agent that left `pane` could not start:
+    /// the shell's next prompt looks again.
+    pub(super) fn left_unasked(&mut self, pane: &str, pid: u32) {
+        if let Ok(held) = self.pane_mut(pane)
+            && let Some(left) = held.live.left.as_mut().filter(|left| left.pid == pid)
+        {
+            left.asking = false;
+        }
+    }
+
     /// Says that no resume will be typed into `pane` and why: the agent is
     /// not the pane's any more and is saved as nothing, and the session
-    /// names it until an agent shows in the pane (`ProjectionState::not_resumed`).
+    /// names it until an agent shows in the pane (`ProjectedPane::no_agent`).
     /// Answers whether the pane is there to say it.
     pub(super) fn not_resumed(&mut self, pane: &str, left: NotResumed) -> bool {
         self.restore_leaves(pane, Restored::NotResumed(left))

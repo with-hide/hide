@@ -127,6 +127,7 @@ mod project_open;
 mod project_settings;
 mod project_tasks;
 mod projects;
+mod seen_agents;
 pub(crate) mod spawn_folder;
 pub(crate) use projects::CheckoutKind;
 mod ps;
@@ -1340,6 +1341,10 @@ pub struct Runtime {
     /// store to end; an entry leaves once the published ledger shows it
     /// ended.
     registrations_gone: std::collections::BTreeMap<String, crate::coordination::PaneGone>,
+    /// The panes of the live registrations, as the ledger last read holds
+    /// them: what a pane read's shells alone are narrowed to, so a shell no
+    /// registration names moves nothing (`observe_registration_panes`).
+    registered_panes: delivery::RegisteredPanes,
     /// Registrations a sleeping session's wake continues, for the delivery
     /// store to point at the woken pane; an entry leaves once the published
     /// ledger shows the registration moved.
@@ -2125,6 +2130,10 @@ pub struct Runtime {
     /// What the last pass told parents of their children's ends
     /// (`child_ends.rs`); session-only, re-read from rows and the ledger.
     child_ends: child_ends::ChildEnds,
+    /// What this core saw of each registration's own agent in its pane
+    /// (`seen_agents.rs`): delivery records it, the end of a registration and
+    /// a parent's hearing of its child's end read it.
+    seen_agents: seen_agents::SeenAgents,
     /// Hide's own notices as one cell per subject, and what each agent saw
     /// of them (`status_cells.rs`).
     status_cells: status_cells::StatusCells,
@@ -2642,6 +2651,7 @@ impl Runtime {
             delivery_connected: HashSet::new(),
             delivery_panes: HashMap::new(),
             registrations_gone: std::collections::BTreeMap::new(),
+            registered_panes: delivery::RegisteredPanes::default(),
             registration_rebinds: std::collections::BTreeMap::new(),
             registration_successions: std::collections::BTreeMap::new(),
             archive_deletes_sent: HashSet::new(),
@@ -2936,6 +2946,7 @@ impl Runtime {
             heal_letters: Default::default(),
             blocked_children: Default::default(),
             child_ends: Default::default(),
+            seen_agents: Default::default(),
             status_cells: Default::default(),
             pane_reopens: HashMap::new(),
             update_badges: HashMap::new(),

@@ -26,7 +26,8 @@ use std::time::Instant;
 use hide_agent_adapter::definition::{Asks, Catalog, Definition, Screen, Source};
 use hide_agent_hooks::hook_request::ExecProcess;
 use hide_node_link::holders::{
-    ForegroundProgram, PaneFacts, ProgramState, RuleSet, ScreenRead, ScreenRules, ScreenState,
+    ForegroundProgram, HolderError, PaneFacts, ProgramState, RuleSet, ScreenRead, ScreenRules,
+    ScreenState,
 };
 
 use super::shell_line::stripped_title;
@@ -358,6 +359,12 @@ pub(super) struct Live {
     pub(super) resumed: bool,
     /// Its program is in the pane's foreground.
     pub(super) shown: bool,
+    /// Its program's process, as the pane's foreground first named it while
+    /// the agent showed: what is looked for once the shell takes the
+    /// terminal back ([`Left`]). `None` until a foreground named it (an
+    /// agent known by its hook while the system could not say what held the
+    /// terminal).
+    pub(super) pid: Option<u32>,
     /// The terminal edits lines, as its holder last read it: the program has
     /// not turned that off to read keys, so what is typed waits in the
     /// terminal's line and the Enter that submits it reaches the program as
@@ -455,8 +462,8 @@ impl PaneAgent {
     /// left the foreground before the start settled (`ended`, the pane's
     /// facts just ended the agent, which ends a start at once whatever the
     /// clock says). One that ran past its settle and then ended is an
-    /// ordinary agent ending in its pane, whose own hooks end its
-    /// registration. The start's deadline and settle ([`Self::starting`],
+    /// ordinary agent ending in its pane, which leaves the pane its shell's
+    /// alone ([`Left`]), and the core ends its registration as any such. The start's deadline and settle ([`Self::starting`],
     /// [`Live::started`]) decide this, as they decide every start.
     pub(super) fn resume_missed(&self, now: Instant, ended: bool) -> bool {
         self.live.resumed && self.live.started.is_some() && (ended || !self.listed(now))
@@ -485,6 +492,15 @@ impl PaneAgent {
         self.live.start_claim = None;
         self.live.start_previous_name = None;
         changed
+    }
+
+    /// Records `program` as the agent's process, the first the pane's
+    /// foreground named while it showed: a program the agent runs in the
+    /// foreground later (an editor, a wrapper's child) is not the agent.
+    fn shown_as(&mut self, program: Option<&ForegroundProgram>) {
+        if self.live.pid.is_none() {
+            self.live.pid = program.map(|program| program.pid);
+        }
     }
 
     /// Whether the agent runs or is starting: an agent the save names that
@@ -653,9 +669,149 @@ pub(super) struct PaneLive {
     /// (`super::attempt`): kept apart from the pane's agent, so recognizing
     /// that agent never ends it.
     pub(super) attempt: Option<super::attempt::Attempt>,
+    /// The agent that gave the terminal back to the shell while its process
+    /// may still run, until a look at that process says it ended.
+    pub(super) left: Option<Left>,
+}
+
+/// An agent that showed in a pane and gave its terminal back to the pane's
+/// shell: its program ended, or the shell stopped it (Ctrl+Z) or runs it in
+/// the background, which the terminal's foreground alone cannot tell
+/// apart. Until a look at its process ([`Applied::ask_left`]) says it ended,
+/// the pane may still run the agent, so the core ends no registration of it
+/// (`ProjectedPane::no_agent`). An agent that shows in the pane again
+/// (`fg`) takes its place; it goes with the pane, and is never saved.
+#[derive(Clone, Debug)]
+pub(super) struct Left {
+    pub(super) pid: u32,
+    /// The shell's prompt marks when it was last looked for: each new
+    /// prompt looks again, so a stopped job ended later (`kill %1`) is seen
+    /// at the prompt after.
+    prompts: u64,
+    /// A look is under way; another waits for the next prompt.
+    pub(super) asking: bool,
+    /// The looks this prompt made that the node could not answer.
+    unanswered: u32,
+    /// The node refused the look for good ([`LeftAnswer::Refused`]): no
+    /// prompt asks it again, and the pane holds the agent until one shows
+    /// there or the pane goes.
+    refused: bool,
+}
+
+/// What the node answered a look at the process of an agent that left.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LeftAnswer {
+    /// Whether the process still runs under the pane's shell.
+    Runs(bool),
+    /// The node did not answer now (not reached, busy at either end of the
+    /// link, not connected, the pane's program still starting, or any
+    /// refusal not known to last): asked again a little later, at most
+    /// [`LEFT_TRIES`] times a prompt.
+    Unanswered,
+    /// The node refused the look for good: one that does not know it (an
+    /// older node answers `invalid_request` or `unsupported`, a holder too
+    /// old `unsupported_holder`), a pane it no longer has or whose program
+    /// ended. Asking again would answer the same.
+    Refused,
+}
+
+impl LeftAnswer {
+    /// The answer a node's reply to the look is.
+    pub(super) fn of(
+        reply: &Result<Option<hide_node_link::holders::HolderProcess>, HolderError>,
+    ) -> Self {
+        match reply {
+            Ok(process) => Self::Runs(process.is_some()),
+            Err(HolderError::NoPane { .. }) => Self::Refused,
+            Err(HolderError::Refused { code, .. })
+                if [
+                    hide_node_link::ErrorCode::InvalidRequest.as_str(),
+                    hide_node_link::ErrorCode::Unsupported.as_str(),
+                    hide_node_link::holders::UNSUPPORTED_HOLDER,
+                    hide_node_link::holders::PANE_NOT_RUNNING,
+                ]
+                .contains(&code.as_str()) =>
+            {
+                Self::Refused
+            }
+            Err(HolderError::Refused { .. } | HolderError::Unreachable { .. }) => Self::Unanswered,
+        }
+    }
+}
+
+/// What a look at the process of an agent that left came to
+/// ([`PaneLive::left_answered`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LeftLook {
+    /// It ended: the pane runs no agent now.
+    Gone,
+    /// It still runs, or the node could not say [`LEFT_TRIES`] times: the
+    /// pane holds it until the shell's next prompt looks again.
+    Kept,
+    /// The node could not say: look again after this wait
+    /// ([`left_retry_wait`] of this prompt's unanswered looks).
+    Retry(std::time::Duration),
+    /// Look again now: the shell drew a new prompt while the look was under
+    /// way.
+    Again,
+}
+
+/// The most looks one prompt makes at the process of an agent that left
+/// while the node does not answer, each bounded by the node's ask wait
+/// (15 s) and the next after [`left_retry_wait`]: 21 s of waits, and at most
+/// about 80 s with a node that never answers, so a node that answers again
+/// soon after a failed look still ends the pane's agent with no key typed
+/// there.
+pub(super) const LEFT_TRIES: u32 = 4;
+
+/// How long the look after `unanswered` unanswered ones waits: 1, 4, then
+/// 16 seconds.
+fn left_retry_wait(unanswered: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(4u64.saturating_pow(unanswered.saturating_sub(1)))
 }
 
 impl PaneLive {
+    /// What a look at the process of the agent that left (`pid`) answered:
+    /// it runs no more, so the pane runs nothing of it; it still runs under
+    /// the pane's shell, looked at again at once when the shell drew a
+    /// prompt while the look was under way; the node did not answer, looked
+    /// at again up to [`LEFT_TRIES`] times; the node refused for good, kept
+    /// with no look again. An answer about another process than the one
+    /// that left now changes nothing.
+    pub(super) fn left_answered(&mut self, pid: u32, answer: LeftAnswer) -> LeftLook {
+        let prompts = self.facts.prompts;
+        let shell = self.facts.shell_foreground;
+        let Some(left) = self.left.as_mut().filter(|left| left.pid == pid) else {
+            return LeftLook::Kept;
+        };
+        let look = match answer {
+            LeftAnswer::Runs(false) => {
+                self.left = None;
+                return LeftLook::Gone;
+            }
+            LeftAnswer::Refused => {
+                left.refused = true;
+                LeftLook::Kept
+            }
+            LeftAnswer::Unanswered => {
+                left.unanswered += 1;
+                if left.unanswered < LEFT_TRIES {
+                    LeftLook::Retry(left_retry_wait(left.unanswered))
+                } else {
+                    LeftLook::Kept
+                }
+            }
+            LeftAnswer::Runs(true) if shell && prompts != left.prompts => {
+                left.prompts = prompts;
+                left.unanswered = 0;
+                LeftLook::Again
+            }
+            LeftAnswer::Runs(true) => LeftLook::Kept,
+        };
+        left.asking = matches!(look, LeftLook::Again | LeftLook::Retry(_));
+        look
+    }
+
     /// The agent whose rules the holder should have, when that is not the
     /// one it was given; recorded as given.
     pub(super) fn rules_due(&mut self, agent: Option<&PaneAgent>) -> Option<Option<String>> {
@@ -688,6 +844,10 @@ pub(super) struct Applied {
     /// A hook report named another session from inside the pane's agent
     /// ([`runs_inside`]), which the agent keeps its own session past.
     pub(super) ran_inside: bool,
+    /// The process of the agent that gave the terminal back to the shell
+    /// ([`Left`]), to be looked for now: these facts ended the agent, or
+    /// the shell drew a new prompt while it may still run.
+    pub(super) ask_left: Option<u32>,
     /// A hook report named a session from a runtime that is neither the
     /// pane's agent nor its base; the agent of the pane, as its definition
     /// names it. The report names no session of the pane's agent.
@@ -775,6 +935,7 @@ pub(super) fn apply(
         // name (`node …/cli.js`).
         (Some(current), _, Some(definition)) if definition.id == current.kind => {
             applied.changed |= current.show();
+            current.shown_as(program);
         }
         // While a start with a profile is undecided, the program a
         // definition does not name may be its executor (`hide agent exec`)
@@ -783,11 +944,14 @@ pub(super) fn apply(
         (Some(_), Some(_), None) if attempting => {}
         (Some(current), Some(_), None) => {
             applied.changed |= current.show();
+            current.shown_as(program);
         }
         // Another agent's program: the operator typed it, or the start that
         // was typed ran something else.
         (_, _, Some(definition)) => {
-            *agent = Some(PaneAgent::shown(&definition.id));
+            let mut shown = PaneAgent::shown(&definition.id);
+            shown.shown_as(program);
+            *agent = Some(shown);
             applied.changed = true;
         }
         // Nothing is in the foreground but the shell: an agent that showed
@@ -795,11 +959,39 @@ pub(super) fn apply(
         (Some(current), None, None) => {
             if current.live.shown || !current.starting(now) {
                 applied.resume_missed = current.resume_missed(now, true).then(|| current.clone());
+                // Ended or stopped: only a look at its process tells.
+                if let Some(pid) = current.live.pid.filter(|_| current.live.shown) {
+                    live.left = Some(Left {
+                        pid,
+                        prompts: facts.prompts,
+                        asking: true,
+                        unanswered: 0,
+                        refused: false,
+                    });
+                    applied.ask_left = Some(pid);
+                }
                 *agent = None;
                 applied.changed = true;
             }
         }
         (None, _, None) => {}
+    }
+    if agent.as_ref().is_some_and(|current| current.live.shown) {
+        // An agent shows in the pane again: the one that left came back
+        // (`fg`), or another took the pane.
+        if live.left.take().is_some() {
+            applied.changed = true;
+        }
+    } else if let Some(left) = live.left.as_mut()
+        && !left.asking
+        && !left.refused
+        && facts.shell_foreground
+        && facts.prompts != left.prompts
+    {
+        left.prompts = facts.prompts;
+        left.asking = true;
+        left.unanswered = 0;
+        applied.ask_left = Some(left.pid);
     }
     if let Some(current) = agent.as_mut()
         && current.live.foreground_unread != facts.foreground_unread

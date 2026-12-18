@@ -88,11 +88,15 @@ function row(number: number, now: number, text: string, extra: Partial<DeskThrea
 const READ_THREAD = 4;
 const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리해줘", { unread: true, mark: "done", replies: 1, preview: { kind: "text", text: "3장을 12장으로 줄였어요" } });
 const WORK_ROWS = (now: number) => [
+  // The bot answering in its room: its conversation is the bot's own work, named by the bot alone (operator 2026-12-18).
+  row(ROOM_CONVERSATION, now, "Hide", { state: "thinking", mark: "going", sessions: 0, source: "conversation", bot: "hide", last_at_unix_ms: now - MINUTE }),
   row(41, now, "로그인 화면 다크 모드 깨지는 거 고쳐 줘", { state: "thinking", mark: "going", sessions: 0 }),
   row(42, now, "1.4.3 릴리스 노트 PR 올려 줘", { state: "working", mark: "waiting", sessions: 1, running: 1, replies: 1 }),
   // A thread that handed a mission off stands for it, wearing its chip (mission-147).
   row(44, now, "Hide mission 다중 레포 지원 PRD", { state: "working", mark: "waiting", sessions: 1, running: 3, replies: 2, row_missions: [WORK_MISSION] }),
 ];
+/** The default bot's lasting conversation, numbered past every thread as the core numbers it. */
+const ROOM_CONVERSATION = 4503599627370496;
 /** The mission thread 44 handed off, which its row in 작업 중 stands for (mission-147). */
 const WORK_MISSION = "mission-145";
 const workMission = (now: number): Mission => ({ ...missionFixture("running", now).mission, id: WORK_MISSION, title: "mission 여러 repo · 작업마다 repo 지정", device_id: "local" });

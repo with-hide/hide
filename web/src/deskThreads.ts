@@ -24,6 +24,11 @@ export function threadStateWord(state: DeskThreadState, wait: number | null, t: 
   return t(THREAD_STATE[state].word, { place: wait });
 }
 
+/** A thread's row as a list names it, `#n` and its title; a bot's lasting conversation has no number for people, so its row is the bot's name alone. */
+export function threadRowName(row: Pick<DeskThreadRow, "number" | "title" | "source">): string {
+  return row.source === "conversation" ? row.title : `#${row.number} ${row.title}`;
+}
+
 /** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' lasting and source conversations, or a page it loaded. */
 export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows" | "sources" | "bots"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
   if (!section) return older.find((row) => row.number === number) ?? null;

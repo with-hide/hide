@@ -332,6 +332,18 @@ describe("who and how much a card is about", () => {
     expect(changedFact((await cardFor(plain("하나", "둘"), "전송")).facts, (await cardFor(plain("하나", "둘", "셋"), "전송")).facts)).toBeNull();
   });
 
+  // Operator, 2026-12-17: ChatGPT's card listed its sidebar's headings as where the words went.
+  it("names no list's title or sidebar heading beside the words, and holds the step to them all the same", async () => {
+    const chat = (recent: string) => ((place = 0), page(
+      { role: "navigation", bounds: at(), children: [node("heading", "Pinned"), node("list", "", [node("listitem", "", [text("메모")])])] },
+      node("group", "", [node("heading", "Recents"), node("list", "", [node("listitem", "", [text(recent)])])]),
+      { role: "group", bounds: WINDOW.bounds, children: [box("메시지", "안녕하세요"), button("전송")] },
+    ));
+    const asked = await cardFor(chat("요리"), "전송");
+    expect(asked).toMatchObject({ near: "", whole: true, texts: [{ text: "안녕하세요" }] });
+    expect(changedFact(asked.facts, (await cardFor(chat("여행"), "전송")).facts)).toBeNull();
+  });
+
   it("says how much a payment is, beside the button or on it, and says so when it could not read it", async () => {
     const order = (...more: AdNode[]) => page(node("heading", "주문서"), node("group", "", [text("합계"), text("59,000원")]), node("group", "", [text("결제 수단"), button("결제하기")]), ...more);
     expect(await cardFor(order(), "결제하기")).toMatchObject({ about: expect.stringContaining("59,000원"), whole: true, missing: false });

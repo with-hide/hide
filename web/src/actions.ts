@@ -107,7 +107,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, putConversationAway, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, enterBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, putConversationAway, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3098,6 +3098,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * A bot's room on its conversation, from any screen (the recent place cycle's row of the room, operator 2026-12-18):
+     * as its tile opens it, but a thread it was left with at its right closes, the cursor going to the conversation's box.
+     */
+    openDeskConversation(bot: string) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      ui().setDeskRoom((room) => {
+        const there = comeToBot(room, bot);
+        return there.thread === null ? there : closeDeskSession(there, true);
+      });
+      if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
+    },
+
+    /**
      * Settings › Agents' 에이전트 추가 › Hide 봇에게 맡기기 (mission-164): `text` goes to the operator's Hide bot as a new
      * thread's first message, the path ⌘↵ in its box takes (`start: "new"`), and once the core took it Settings closes and
      * that thread opens. `intent` is the press's retry key. The refusal's code, or null once taken.
@@ -3120,9 +3133,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((room) => showStart(room, start, ui().deskNarrow));
     },
 
-    /** A folded box pressed, or words put in one from elsewhere (contract B21): it unfolds and takes the cursor. */
-    deskUnfold(side: TalkSide) {
-      ui().setDeskRoom((room) => unfoldBox(room, side));
+    /** A dimmed box pressed, or words put in one from elsewhere (contract B21): it takes the cursor. */
+    deskEnterBox(side: TalkSide) {
+      ui().setDeskRoom((room) => enterBox(room, side));
     },
 
     /**

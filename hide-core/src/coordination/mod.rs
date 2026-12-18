@@ -3535,8 +3535,12 @@ pub(crate) enum PaneGone {
     Absent,
     /// The pane is there, a shell: its engine restored it after a restart
     /// and did not resume the agent that ran in it, and no resume will be
-    /// typed (`ProjectionState::not_resumed`).
+    /// typed (`session_sync::NoAgent::NotResumed`).
     NotResumed,
+    /// The pane is there and its engine reads it as its shell alone: the
+    /// agent's program ended in it, cleanly or with a failure, and left the
+    /// shell (`session_sync::NoAgent::Exited`).
+    AgentExited,
 }
 
 impl PaneGone {
@@ -3545,6 +3549,7 @@ impl PaneGone {
             Self::Left => "pane_left",
             Self::Absent => "pane_absent",
             Self::NotResumed => "agent_not_resumed",
+            Self::AgentExited => "agent_exited",
         }
     }
 }
@@ -3563,20 +3568,50 @@ pub(crate) struct PaneRead {
     pub(crate) floor: Option<u64>,
     /// `None` until the snapshot's first publish.
     pub(crate) panes: Option<std::collections::HashSet<String>>,
+    /// The panes of [`Self::panes`] the engine reads as running nothing of
+    /// an agent, each with why (`ProjectedPane::no_agent`), but one held for
+    /// an agent that comes back there (a sleep record, a Reopen on its way).
+    pub(crate) shells: std::collections::HashMap<String, crate::session_sync::NoAgent>,
 }
 
-/// The live registrations on `device` whose panes the new read lacks, given
-/// the panes of the read before it. A registration made after the snapshot
-/// was asked for, whose pane no read has listed yet, is left alone: its pane
-/// may be one the read has not heard about.
+/// The live registrations on `device` that no agent runs for any more, each
+/// with why: the one judgement of a registration's end by the panes a read
+/// lists. Given the panes of the read before it, a registration whose pane
+/// the new read lacks has lost it ([`PaneGone::Left`], or
+/// [`PaneGone::Absent`] for one made before the snapshot was asked for; one
+/// made after, whose pane no read has listed yet, is left alone: its pane
+/// may be one the read has not heard about).
+///
+/// A registration whose pane the read lists as running nothing of an agent
+/// ([`PaneRead::shells`]) is ended with the pane's reason. A restore that
+/// did not resume the pane's agent ends the registration of that
+/// conversation, or of any when either names none ([`PaneGone::NotResumed`]).
+/// A shell alone ends it ([`PaneGone::AgentExited`]) once that is known to
+/// follow its agent: the registration was made before the snapshot was
+/// asked for, or the core saw its agent leave the pane (`seen_leave`). A
+/// read projected before a spawn's agent started and laid after the spawn
+/// registered it lists that pane as a fresh shell, and ends nothing; so a
+/// registration made after the snapshot whose agent no read ever listed
+/// does not end in a shell, only when its pane goes.
 pub(crate) fn gone_registrations(
     ledger: &Ledger,
     device: &str,
     read: &PaneRead,
     previous: Option<&std::collections::HashSet<String>>,
+    seen_leave: impl Fn(&AgentRecord) -> bool,
 ) -> Vec<(String, PaneGone)> {
     let Some(panes) = &read.panes else {
         return Vec::new();
+    };
+    let before_read = |record: &AgentRecord| {
+        record
+            .id
+            .strip_prefix("agent-")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|sequence| read.floor.is_some_and(|floor| sequence < floor))
+    };
+    let exited = |record: &AgentRecord| {
+        (before_read(record) || seen_leave(record)).then_some(PaneGone::AgentExited)
     };
     ledger
         .agents
@@ -3589,61 +3624,37 @@ pub(crate) fn gone_registrations(
                     .host_scope
                     .as_ref()
                     .is_none_or(|scope| *scope == record.host_scope)
-                && !panes.contains(&record.pane)
         })
         .filter_map(|record| {
+            if panes.contains(&record.pane) {
+                let reason = match read.shells.get(&record.pane)? {
+                    crate::session_sync::NoAgent::NotResumed(left)
+                        if not_resumed_conversation(left, record) =>
+                    {
+                        Some(PaneGone::NotResumed)
+                    }
+                    _ => exited(record),
+                };
+                return reason.map(|reason| (record.id.clone(), reason));
+            }
             if previous.is_some_and(|previous| previous.contains(&record.pane)) {
                 return Some((record.id.clone(), PaneGone::Left));
             }
-            let sequence = record
-                .id
-                .strip_prefix("agent-")
-                .and_then(|value| value.parse::<u64>().ok())?;
-            read.floor
-                .is_some_and(|floor| sequence < floor)
-                .then(|| (record.id.clone(), PaneGone::Absent))
+            before_read(record).then(|| (record.id.clone(), PaneGone::Absent))
         })
         .collect()
 }
 
-/// The live registrations on `device` whose agent a restore did not resume
-/// (`left`, the panes' engine says are shells now), none of which runs: the
-/// registration on each such pane, unless an agent shows in that pane now
-/// (`shown`, the panes of the same read that list one) or the registration
-/// belongs to another conversation than the one that was not resumed, which
-/// both name. A registration on another engine of the same machine is not
-/// judged by this one's read (`host_scope`, as [`gone_registrations`]).
-pub(crate) fn not_resumed_registrations(
-    ledger: &Ledger,
-    device: &str,
-    host_scope: Option<&str>,
-    left: &[crate::session_sync::NotResumed],
-    shown: &std::collections::HashSet<&str>,
-) -> Vec<(String, PaneGone)> {
-    ledger
-        .agents
-        .iter()
-        .filter(|record| {
-            !record.ended
-                && !record.actor.code_owned()
-                && record.actor.device_id == device
-                && host_scope.is_none_or(|scope| scope == record.host_scope)
-                && !shown.contains(record.pane.as_str())
-        })
-        .filter(|record| {
-            left.iter().any(|left| {
-                left.pane_id == record.pane
-                    && match (&left.session, &record.actor.session) {
-                        (Some(session), Some(registered)) => {
-                            crate::engine::tokens::session_digest(session).as_ref()
-                                == Some(registered)
-                        }
-                        _ => true,
-                    }
-            })
-        })
-        .map(|record| (record.id.clone(), PaneGone::NotResumed))
-        .collect()
+/// Whether `record` is the registration of the conversation a restore did
+/// not resume (`left`): the same one, or either names none. Another
+/// conversation's registration in that pane is judged as any in a shell.
+fn not_resumed_conversation(left: &crate::session_sync::NotResumed, record: &AgentRecord) -> bool {
+    match (&left.session, &record.actor.session) {
+        (Some(session), Some(registered)) => {
+            crate::engine::tokens::session_digest(session).as_ref() == Some(registered)
+        }
+        _ => true,
+    }
 }
 
 /// Ends each registration the core found gone that is still live, with the
@@ -6847,8 +6858,9 @@ mod tests {
                     host_scope: Some(scope.clone()),
                     floor: Some(ledger.next_id),
                     panes: Some([caller.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);
@@ -6882,8 +6894,9 @@ mod tests {
                     host_scope: Some(scope),
                     floor: Some(ledger.next_id),
                     panes: Some([child_actor.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);

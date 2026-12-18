@@ -324,9 +324,10 @@ pub struct SessionPanePayload {
     pub failed_terminal_id: Option<String>,
     #[serde(default)]
     pub foreground_process: Option<String>,
-    /// The engine read the shell alone in the foreground of this pane.
+    /// Why the engine reads the pane as running nothing of an agent
+    /// (`ProjectedPane::no_agent`).
     #[serde(skip)]
-    pub(crate) shell_foreground: bool,
+    pub(crate) no_agent: Option<crate::session_sync::NoAgent>,
     pub pane_id: String,
     #[serde(default)]
     pub tokens: BTreeMap<String, Value>,

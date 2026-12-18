@@ -61,8 +61,10 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "automation":
       return detail.unseen > 0 ? `${t("automationScreen.title")} · ${t("automationScreen.rowHint", { count: detail.unseen })}` : t("automationScreen.title");
     case "desk":
-      // Under the bot's name, what it is, so the row keeps its two lines as every other row does.
-      return detail.unread ? t("desk.list.unread") : t("desk.name");
+      // Under the bot's name, what it is, so the row keeps its two lines as every other row does; under a thread's
+      // title, its bot, as its row in ⌘K names it.
+      if (detail.unread) return t("desk.list.unread");
+      return detail.thread ? t("shell.recentThread", { bot: detail.bot?.name ?? t("desk.name") }) : t("desk.name");
     case "view":
       return t(SURFACE_LABEL[detail.surface]);
     case "text":
@@ -124,7 +126,7 @@ export function CycleOverlay() {
   );
 }
 
-/** What a row's `data-cycle-row` names: the surface, the pane, the mission, the automation or the bot room it brings forward, else its key. */
+/** What a row's `data-cycle-row` names: the surface, the pane, the mission, the automation, the bot room or its thread it brings forward, else its key. */
 function cycleRowId(item: CycleItem): string {
   switch (item.target.kind) {
     case "surface":
@@ -136,7 +138,7 @@ function cycleRowId(item: CycleItem): string {
     case "automation":
       return item.target.automationId;
     case "desk":
-      return `desk:${item.target.bot}`;
+      return item.target.thread === null ? `desk:${item.target.bot}` : `desk:${item.target.bot}:${item.target.thread}`;
     case "thread": {
       const { item: one } = item.target;
       return one.kind === "session" ? one.pane : one.displayId;

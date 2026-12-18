@@ -2137,16 +2137,18 @@ impl Runtime {
             // does, in one alone (operator decision 2026-12-10, thread #85):
             // its 내 차례 line (`asks`) and its line to read come before its
             // work, an asking thread's state being none of the working ones.
-            if !line.is_conversation() && reads_as_finished(&row, ask.as_ref()) {
+            // A bot's lasting conversation is the bot's own work and stands
+            // there as a thread does, under the bot's name (operator
+            // 2026-12-18): talked to in its room, the bot is at work, and a
+            // reply that came while no window showed it is a line to read.
+            if reads_as_finished(&row, ask.as_ref()) {
                 if calls {
                     reads.push((read_since(&row), row.number));
                 }
-            } else if !line.is_conversation()
-                && matches!(
-                    row.state,
-                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
-                )
-            {
+            } else if matches!(
+                row.state,
+                DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+            ) {
                 active.push(row.number);
             }
             match ask {

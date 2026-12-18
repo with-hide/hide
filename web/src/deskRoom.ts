@@ -67,14 +67,14 @@ export type DeskRoomWindow = {
    */
   start: ThreadStart | null;
   /**
-   * Which of the room's two boxes is unfolded (contract B21): the conversation's in the centre or the right side's. It is
-   * the box the cursor was last in, so reading and selecting words leaves it; with no box at the right the centre's stands
-   * open whatever it says (`openBox`). `boxes` keeps each bot's, so a bot comes back to the box it was left in.
+   * Which of the room's two boxes the cursor is in, the other dimmed (contract B21): the conversation's in the centre or the
+   * right side's. It is the box the cursor was last in, so reading and selecting words leaves it; with no box at the right
+   * the centre's stands undimmed whatever it says (`activeBox`). `boxes` keeps each bot's, so a bot comes back to the box it was left in.
    */
   box: TalkSide;
   boxes: Readonly<Record<string, TalkSide>>;
   /**
-   * The box a press gave the keyboard to and that has not taken it yet (`takeKeyboard`): a thread's line anywhere, a folded
+   * The box a press gave the keyboard to and that has not taken it yet (`takeKeyboard`): a thread's line anywhere, a dimmed
    * box, `✕`, a bot opened; any other open or leaving the room lets it go.
    */
   keyboard: TalkSide | null;
@@ -184,10 +184,10 @@ export function sideTalks(room: Pick<DeskRoomWindow, "thread" | "start" | "setti
 }
 
 /**
- * The folded box pressed, reached with Tab or given a dropped file (contract B21): it unfolds where its words were left and
- * takes the cursor, the other folding. A box that takes the cursor by itself says so with `keyboard` false.
+ * The dimmed box pressed, reached with Tab or given a dropped file (contract B21): it takes the cursor where its words were
+ * left, the other dimming. A box that takes the cursor by itself says so with `keyboard` false.
  */
-export function unfoldBox(room: DeskRoomWindow, side: TalkSide, keyboard = true): DeskRoomWindow {
+export function enterBox(room: DeskRoomWindow, side: TalkSide, keyboard = true): DeskRoomWindow {
   if (side === "side" && !sideTalks(room)) return room;
   if (room.box === side && !keyboard) return room;
   return inBox(room, side, keyboard);
@@ -376,11 +376,12 @@ export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
 }
 
 /**
- * The box that is unfolded (contract B21): the one the cursor was last in, so one send button stands on screen. With no box
- * at the right it is the centre's, and in a narrow room, where the right side stands over the conversation, the right's; a
- * box that cannot send (`blocked`, its agent signed out, off or not installed) keeps its own form and the other unfolds.
+ * The box the cursor is in (contract B21): the one it was last in, the other drawn at its size and dimmed, so the eye finds one
+ * box to write in and nothing moves as the cursor crosses. With no box at the right it is the centre's, and in a narrow room,
+ * where the right side stands over the conversation, the right's; a box that cannot send (`blocked`, its agent signed out,
+ * off or not installed) keeps its own form, undimmed, and the other is the one the cursor is in.
  */
-export function openBox(room: DeskRoomWindow, narrow: boolean, blocked: { centre: boolean; side: boolean }): TalkSide {
+export function activeBox(room: DeskRoomWindow, narrow: boolean, blocked: { centre: boolean; side: boolean }): TalkSide {
   if (!sideTalks(room)) return "centre";
   if (narrow) return "side";
   if (blocked.side !== blocked.centre) return blocked.side ? "centre" : "side";

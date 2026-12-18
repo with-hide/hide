@@ -3250,7 +3250,9 @@ pub(super) mod tests {
         let section = runtime.snapshot.desk_threads.as_ref().unwrap();
         assert_eq!(section.rows.len(), 1);
         assert!(section.sources.is_empty());
-        assert_eq!(section.active, [busy.thread]);
+        // The room answering is its bot's own work and stands in 작업 중
+        // beside the thread at work (operator 2026-12-18).
+        assert_eq!(section.active, [busy.thread, room]);
         let row = section.bots[0].conversation.as_ref().unwrap();
         assert_eq!(row.title, "Hide");
         assert_eq!(row.number, room);

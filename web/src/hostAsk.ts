@@ -6,6 +6,8 @@
 // preload exposes. This file is the contract both sides compile against:
 // the page owns the input, the chip and the answer; the host owns the read.
 
+import type { ProbedPath } from "./host";
+
 /** A rectangle as `[x, y, width, height]` in the bundle's `unit`. */
 export type AskRect = [number, number, number, number];
 
@@ -279,10 +281,19 @@ export type AskUpdate = {
   preview: AskImage | null;
   /** The most the card may take on the display it stands on, in CSS pixels. */
   maxHeight: number;
+  /**
+   * Where the desk Hide stands from the card, which a tail on the card's edge points at: `down` under the card or `up`
+   * over it, `x` its middle from the card's left; null while no desk Hide stands beside it.
+   */
+  tail: AskTail | null;
+  /** The card's height the operator chose by its edges, which it stands at, its conversation scrolling inside; null while it follows what it holds. */
+  height: number | null;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
   failure: "permission" | "read" | null;
 };
+
+export type AskTail = { side: "down" | "up"; x: number };
 
 /** An update whose pick stands: what the box's chip draws. */
 export type AskPicked = AskUpdate & { target: AskTarget };
@@ -291,16 +302,25 @@ export type AskPicked = AskUpdate & { target: AskTarget };
 export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
 
 /**
- * Whether the hotkey conversation works now, the question it waits on the operator for (`DeskThreadAsk.id`, a card of
- * its own: a step hard to undo, the screen, its agent's question) or null, and whether an answer waits unread: while the
- * operator folded the small window, its pill says them, and a new question brings the window back.
+ * Whether the hotkey conversation works now and what it does in a few words (`doing`, the working line's), the question
+ * it waits on the operator for (`DeskThreadAsk.id`, a card of its own: a step hard to undo, the screen, its agent's
+ * question) or null, and whether an answer waits unread: the desk Hide shows them by its pose and the bubble over it.
  */
-export type AskActivity = { working: boolean; asking: string | null; unread: boolean };
+/**
+ * What the hotkey conversation does now (`hotkeyActivity`), and `thread`, the desk thread the small window shows, which
+ * the screen mini steps aside for: a question of that thread stands in the small window alone (`miniWindow.ts`).
+ */
+export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null };
+
+/** The most of `doing` the host takes, a bubble's one line. */
+export const ASK_DOING_MAX = 120;
 
 /** The activity the host may trust, or null. */
 export function readAskActivity(value: unknown): AskActivity | null {
   if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
-  return { working: value.working, asking: value.asking, unread: value.unread };
+  if (!(value.doing === null || (typeof value.doing === "string" && value.doing.length <= ASK_DOING_MAX))) return null;
+  if (!(value.thread === null || (typeof value.thread === "number" && Number.isInteger(value.thread) && value.thread > 0))) return null;
+  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
@@ -311,9 +331,14 @@ export type HideAskBridge = {
   drawn(session: string): void;
   /** The question went out: close the overlay and keep the small window for the answer. */
   endPicking(): void;
-  /** Close the small window and the overlay, leaving no pill (`×`, Esc); the page keeps its draft for the next press. */
+  /**
+   * `앱 붙이기`: picking comes on as the chord turns it on, with the window where it stands and its words kept, or, while
+   * it is on, goes off as Esc turns it off.
+   */
+  pick(): void;
+  /** Fold the small window into the desk Hide with the overlay (`×`, Esc); the page keeps its draft for the next press. */
   close(): void;
-  /** Fold the small window into its pill (`–`), which stays until the operator presses its `×`; the overlay goes. */
+  /** Fold the small window into the desk Hide (`–`); the overlay goes. */
   fold(): void;
   /**
    * Hide's own window, brought forward (made again when the operator closed it, as the Dock's or the tray's Open Hide
@@ -329,8 +354,17 @@ export type HideAskBridge = {
   setHeight(height: number): void;
   /** A press on the card's handle began or ended: the host moves the window with the pointer meanwhile, and keeps where it was let go. */
   move(phase: "start" | "end"): void;
+  /**
+   * A press on one of the card's outer edges or its corner began or ended: the host sizes the window with the pointer
+   * meanwhile, within `ASK_WINDOW`'s widths and the work area's height, and keeps the size it was let go at.
+   */
+  resize(phase: "start" | "end", edge: AskEdge): void;
   /** Whether the conversation works, asks or holds an answer not read yet, told on each change. */
   activity(activity: AskActivity): void;
+  /** Which of these paths of this computer exist and what they are, as the main window's host answers (`HostBridge.probePaths`): what the conversation's file chips are found by. */
+  probePaths(paths: string[]): Promise<ProbedPath[]>;
+  /** A path of this computer the conversation names, handed to the system as the main window's ⌘-click hands it (`HostBridge.openPath`): the small window has no Views to open it in. */
+  openPath(path: string): void;
 };
 
 /**
@@ -341,7 +375,27 @@ export type HideAskBridge = {
 export const CARD_SHADOW = { top: 12, side: 20, bottom: 28 } as const;
 
 /** The small window's card: its width, its edge included, and the heights it takes, in CSS pixels (Doop 리디자인 ②). */
-export const ASK_WINDOW = { width: 382, minHeight: 60, initialHeight: 128, maxHeight: 640 } as const;
+export const ASK_WINDOW = {
+  width: 382,
+  minHeight: 60,
+  initialHeight: 128,
+  maxHeight: 640,
+  /** The widths the operator may size the card to by its edges (operator, 2026-12-18). */
+  minWidth: 360,
+  maxWidth: 720,
+  /** The least a card the operator sized stands, its box and keys whole under its head; at most the work area's height. */
+  minChosenHeight: 200,
+} as const;
+
+/** The card's edge or corner a resize holds: its left edge, its top or bottom edge, or the corner between them. */
+export type AskEdge = "left" | "top" | "bottom" | "top-left" | "bottom-left";
+
+const EDGES: readonly string[] = ["left", "top", "bottom", "top-left", "bottom-left"];
+
+/** An edge the host may trust, or null. */
+export function readAskEdge(value: unknown): AskEdge | null {
+  return typeof value === "string" && EDGES.includes(value) ? (value as AskEdge) : null;
+}
 
 declare global {
   interface Window {
@@ -367,8 +421,10 @@ export function readCardBox(value: unknown): CardBox | null {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, bundle, failure } = value;
+  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, tail, bundle, failure } = value;
   if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick)) return null;
+  if (!(tail === null || (isRecord(tail) && (tail.side === "down" || tail.side === "up") && typeof tail.x === "number" && Number.isFinite(tail.x)))) return null;
+  if (!(value.height === null || (typeof value.height === "number" && value.height > 0))) return null;
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
   if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
   if (state === "choosing") return target === null && bundle === null && failure === null ? (value as AskUpdate) : null;
