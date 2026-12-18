@@ -524,7 +524,23 @@ fn a_resting_automation_thread_is_not_over_until_its_automation_ends() {
         (numbers, page["total"].clone())
     };
     let going = json!({"bot": "hide", "place": "all", "ongoing": true});
-    assert_eq!(list(&mut runtime, going), (vec![], json!(0)), "it rests");
+    let section = runtime.snapshot.desk_threads.clone().unwrap();
+    let line = runtime.desk.threads.line(1).unwrap().clone();
+    assert_eq!(
+        list(&mut runtime, going),
+        (vec![], json!(0)),
+        "it rests: asking {:?} reads {:?} active {:?}; seen {} last {:?} to_read {:?} state {:?} queued {} stopped {:?} line_since {:?}",
+        section.asking,
+        section.reads,
+        section.active,
+        line.seen,
+        line.last_reply,
+        line.last_reply_to_read,
+        runtime.desk_thread_state_of(1),
+        line.queued,
+        line.stopped,
+        line.line_since_ms,
+    );
     let over = json!({"bot": "hide", "place": "all", "ongoing": false});
     assert_eq!(list(&mut runtime, over.clone()), (vec![], json!(0)));
     assert_eq!(
