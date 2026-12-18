@@ -2686,36 +2686,84 @@ async fn dispatch_action(
 /// What a phone's `automation` press asks, once it names a listed
 /// automation: the one `automation_run`, `automation_pause` or
 /// `automation_resume` event the desktop's buttons send (PRD automations
-/// B34), or `automation_look_seen` with the `run` a once automation's line
-/// names, when the phone opens that line (mission-104 review m6). A run
+/// B34), `automation_look_seen` with the `run` a once automation's line
+/// names, when the phone opens that line (mission-104 review m6), an
+/// `automation_edit` of its notify or its end, or, naming no automation, an
+/// `automation_add` registering a bot's draft card (round-3 S3, S18). A run
 /// while one goes is refused here as the desktop's button is off (B19); the
 /// core refuses it too.
 fn automation_event(message: &Value, listed: &PhoneAutomations) -> Result<Vec<u8>, &'static str> {
     let action = match message.get("action").and_then(Value::as_str) {
-        Some(action @ ("run" | "pause" | "resume" | "look_seen")) => action,
+        Some(action @ ("run" | "pause" | "resume" | "look_seen" | "add" | "edit")) => action,
         _ => return Err("invalid_request"),
     };
-    let id = message.get("id").and_then(Value::as_str);
-    let Some(automation) = id.and_then(|id| listed.find(id)) else {
-        return Err("gone");
+    let payload = if action == "add" {
+        draft_registered(message)?
+    } else {
+        let id = message.get("id").and_then(Value::as_str);
+        let Some(automation) = id.and_then(|id| listed.find(id)) else {
+            return Err("gone");
+        };
+        if action == "run" && automation.running {
+            return Err("running");
+        }
+        let mut payload = json!({"id": automation.id});
+        if action == "look_seen" {
+            let run = message
+                .get("run")
+                .and_then(Value::as_u64)
+                .ok_or("invalid_request")?;
+            payload["run"] = json!(run);
+        }
+        // The phone's sheet changes a bot automation's notify and its end
+        // alone (round-3 S3); `until: null` runs it until it is turned off.
+        if action == "edit" {
+            let mut changed = false;
+            for key in ["notify", "until"] {
+                if let Some(value) = message.get(key) {
+                    payload[key] = value.clone();
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Err("invalid_request");
+            }
+        }
+        payload
     };
-    if action == "run" && automation.running {
-        return Err("running");
-    }
-    let mut payload = json!({"id": automation.id});
-    if action == "look_seen" {
-        let run = message
-            .get("run")
-            .and_then(Value::as_u64)
-            .ok_or("invalid_request")?;
-        payload["run"] = json!(run);
-    }
     Ok(json!({
         "schema_version": hide_core::SCHEMA_VERSION, "kind": format!("automation_{action}"),
         "payload": payload,
     })
     .to_string()
     .into_bytes())
+}
+
+/// A phone's press on a bot's draft card (round-3 S18): the card it names
+/// and what the operator picked there, its schedule, and its notify, end
+/// and `run_now` when picked; the Mac takes the rest from the card itself.
+fn draft_registered(message: &Value) -> Result<Value, &'static str> {
+    let card = message.get("card").ok_or("invalid_request")?;
+    let number = |key: &str| card.get(key).and_then(Value::as_u64);
+    let (Some(thread), Some(item), Some(draft)) = (number("thread"), number("item"), number("draft"))
+    else {
+        return Err("invalid_request");
+    };
+    let schedule = message
+        .get("schedule")
+        .filter(|schedule| schedule.is_object())
+        .ok_or("invalid_request")?;
+    let mut payload = json!({
+        "card": {"thread": thread, "item": item, "draft": draft},
+        "schedule": schedule,
+        "run_now": message.get("run_now").and_then(Value::as_bool).unwrap_or(false),
+    });
+    for key in ["notify", "until"] {
+        if let Some(value) = message.get(key) {
+            payload[key] = value.clone();
+        }
+    }
+    Ok(payload)
 }
 
 /// A phone's [지금 실행], [멈춤] or [다시 켜기]: claimed by its request id
@@ -5501,6 +5549,42 @@ mod tests {
         assert!(
             automation_event(&press("pause", "auto-1", "r"), &listed_automations(true)).is_ok()
         );
+        // The sheet's notify and end are an edit of those alone.
+        let mut sheet = press("edit", "auto-1", "r");
+        assert_eq!(automation_event(&sheet, &listed), Err("invalid_request"));
+        sheet["notify"] = json!("collect");
+        sheet["until"] = Value::Null;
+        sheet["task"] = json!("not the phone's to change");
+        let event: Value =
+            serde_json::from_slice(&automation_event(&sheet, &listed).unwrap()).unwrap();
+        assert_eq!(
+            (&event["kind"], &event["payload"]),
+            (
+                &json!("automation_edit"),
+                &json!({"id": "auto-1", "notify": "collect", "until": null})
+            )
+        );
+        // A draft card registers with what the operator picked on it.
+        let card = json!({
+            "type": "automation", "request_id": "c", "action": "add",
+            "card": {"thread": 4503599627370496u64, "item": 41, "draft": 0},
+            "schedule": {"kind": "daily", "time": "09:00"}, "run_now": true, "name": "ignored",
+        });
+        let event: Value =
+            serde_json::from_slice(&automation_event(&card, &listed).unwrap()).unwrap();
+        assert_eq!(
+            (&event["kind"], &event["payload"]),
+            (
+                &json!("automation_add"),
+                &json!({
+                    "card": {"thread": 4503599627370496u64, "item": 41, "draft": 0},
+                    "schedule": {"kind": "daily", "time": "09:00"}, "run_now": true,
+                })
+            )
+        );
+        let mut torn = card.clone();
+        torn["card"] = json!({"thread": 1});
+        assert_eq!(automation_event(&torn, &listed), Err("invalid_request"));
 
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());

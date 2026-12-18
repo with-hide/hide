@@ -652,7 +652,26 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
             .unwrap()
             .to_owned()
     };
-    let id = register(&mut runtime);
+    // The phone sends only what the operator picked; the rest is the card's.
+    let picked = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "schedule": {"kind": "daily", "time": later()},
+            "card": {"thread": ROOM, "item": item, "draft": 0},
+        }),
+    )
+    .expect("registered from the phone");
+    let id = picked["id"].as_str().unwrap().to_owned();
+    let made = show(&mut runtime, &id);
+    assert_eq!(
+        (&made["name"], &made["task"], &made["method"]["line"]),
+        (
+            &json!("인프런 질문 확인"),
+            &json!(TASK),
+            &json!("질문 게시판의 미답변을 봐요")
+        ),
+        "{made}"
+    );
     assert_eq!(register(&mut runtime), id, "the same card answers the same one");
     assert_eq!(runtime.automation_book().len(), 1);
     let shown = show(&mut runtime, &id);

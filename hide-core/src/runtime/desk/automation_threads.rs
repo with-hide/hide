@@ -75,6 +75,25 @@ impl Runtime {
         Ok(((!line.lasting()).then_some(card.thread), Some(card)))
     }
 
+    /// Draft `index` on reply `item` of thread `thread`, as the bot put it
+    /// there; none once the reply or the body that holds it is gone.
+    pub(in crate::runtime) fn desk_automation_draft_card(
+        &self,
+        thread: u64,
+        item: u64,
+        index: u32,
+    ) -> Option<crate::automations::DraftCard> {
+        let body = self.desk.threads.body(thread)?;
+        body.conversation.items.iter().find_map(|placed| match placed {
+            DeskItem::Reply {
+                id,
+                automation_drafts,
+                ..
+            } if *id == item => automation_drafts.get(usize::try_from(index).ok()?).cloned(),
+            _ => None,
+        })
+    }
+
     /// Bot `bot`'s conversation's number, where an automation's thread
     /// starts from its card.
     pub(in crate::runtime) fn desk_conversation_number(&self, bot: &str) -> Option<u64> {
