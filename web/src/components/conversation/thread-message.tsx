@@ -3,7 +3,7 @@
 // and time over the message, and a writer's messages minutes apart grouped under one head. What fills a message (words,
 // gray lines, cards, letter bands) is the conversation's own parts; the caller picks the face and the name.
 
-import { useState, type ReactNode } from "react";
+import { createContext, useState, type ReactNode } from "react";
 import { groupsWith } from "../../deskThreads";
 import { cn } from "../../lib/utils";
 import { useInterfaceTranslation } from "../../i18n/translator";
@@ -120,7 +120,21 @@ function WindowHead({ face, name, at, live }: { face: ReactNode; name: ReactNode
 }
 
 /**
- * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
+ * The operator's own message in a bot's conversation, its thread and on the phone (Doop 16, `MineBubble`): no face, name or
+ * time, its words a bubble at the right (`DeskUserMessage`), held to 72% of the conversation's width so it never reaches
+ * the left edge where the bot's messages stand, and the lines of the threads started from it hanging under it at the right.
+ */
+/**
+ * The side of the message the lines of the threads started from it hang on (`ThreadLines`): the left of the words, and the
+ * right under the operator's bubble (Doop 18, `BranchLine side=right`), which `ThreadMessage` `mine` provides.
+ */
+export const MessageSide = createContext<"left" | "right">("left");
+
+const MINE = "flex min-w-0 flex-col items-end px-lg *:max-w-[72%]";
+
+/**
+ * A message: `face` in the face column, then `name` and `at` over `children`; `mine`, the operator's own, a bubble at the
+ * right with neither (`MINE`). `grouped`, it joins the message before it:
  * no face or head, `room` above it inside the message (the joined room, a turn's part gap, none along a run's rail), so
  * the message lights unbroken, and its time in the face column on hover only when `timed`. `lit`, the pointer is
  * somewhere in its message (`useMessageHover`), which `onHover` tells. `ends`, the next row does not join it, so the message keeps its room below:
@@ -128,7 +142,7 @@ function WindowHead({ face, name, at, live }: { face: ReactNode; name: ReactNode
  * 2026-12-04, "스레드에서도 간격이 살짝 더"). `tools` stand over its top right on hover; a hovered message lights, at half a
  * row's hover (`--message-hover`), since it lights many lines at once.
  */
-export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, size, live = false, children, ...data }: {
+export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, size, live = false, mine = false, children, ...data }: {
   face: ReactNode;
   /** The writer's name, or the chip that goes to it (another session's). */
   name: ReactNode;
@@ -147,6 +161,11 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   size?: "phone" | "window";
   /** It is the answer being written (the small ask window's head says `방금`). */
   live?: boolean;
+  /**
+   * The operator's own message, outside the small ask window, which draws its own at the right: a bubble with no face or time,
+   * and no name unless `name` says where it came from (`나 · Muse에서`), a caption over it.
+   */
+  mine?: boolean;
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
   if (size === "window") {
@@ -154,6 +173,15 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
       <div className={cn("flex min-w-0 flex-col gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", face === null && "items-end")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
         {face === null || grouped ? null : <WindowHead face={face} name={name} at={at} live={live} />}
         {children}
+      </div>
+    );
+  }
+  if (mine) {
+    return (
+      <div className={cn("group/message relative", MINE, grouped ? room : "pt-sm", ends && "pb-sm")} onPointerEnter={onHover ? () => onHover(true) : undefined} onPointerLeave={onHover ? () => onHover(false) : undefined} data-desk-message-grouped={grouped ? "true" : undefined} data-desk-message-mine="true" {...data}>
+        {grouped || name === null ? null : <span className="max-w-full truncate pb-xxs text-caption text-muted-foreground" data-desk-message-head="true">{name}</span>}
+        <MessageSide.Provider value="right">{children}</MessageSide.Provider>
+        {tools}
       </div>
     );
   }

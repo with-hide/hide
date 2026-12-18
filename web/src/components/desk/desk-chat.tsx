@@ -2,7 +2,7 @@ import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIc
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
-import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
+import { AuthorFace, AuthorName, authorKey, authorMine, postName, type PostAuthor } from "./post-author";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, ThreadTurnLine, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, mentionWords, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
 import { sentAttachment, type SentAttachment } from "../../deskComposer";
@@ -54,6 +54,7 @@ import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, 
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
 import { useOverflowing } from "./useOverflowing";
+import { FoldedWords } from "../conversation/folded-words";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
 import { scrollAnchor, scrollToItem } from "../../conversationScroll";
@@ -295,6 +296,9 @@ export function SentFileList({ files: sent, device, reads, small, size, more, me
 }
 
 /** The operator's message in the small ask window (Doop 리디자인 ②, AskMine): a quiet bubble whose corner points at who said it. */
+/** The operator's bubble in a bot's conversation (Doop 16, `MineBubble`): the card's fill, the round corners, the words' own size. */
+const MINE_BUBBLE = "rounded-xl bg-card px-[calc(var(--spacing-md)+var(--spacing-xxs))] py-[calc(var(--spacing-sm)+var(--size-hairline))]";
+
 const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog rounded-br-xs bg-secondary px-[calc(var(--spacing-md)-var(--size-hairline))] py-[calc(var(--spacing-sm)-var(--size-hairline))] text-body leading-[calc(19/13)]";
 
 /**
@@ -328,15 +332,18 @@ function PickedWith({ attachments, name }: { attachments: readonly DeskAttachmen
 }
 
 /**
- * The operator's own words in a thread (Doop page `가독성 (Slack처럼) 12-03`, ThreadMsg): at the left in the message's
- * column as every message is, the words whole and then their files; the message's frame draws `나` and the time. A
- * message offers no `복사` of its own (operator decision 2026-11-27): its post tools and right-click copy it.
+ * A post's words in a bot's conversation and its threads, then their files: the operator's own (`mine`) in a bubble at the
+ * right (Doop 16, `MineBubble`), an automation's or an outside writer's at the left under its face (`ThreadMessage`); past
+ * seven lines either folds to six (`FoldedWords`). A message offers no `복사` of its own (operator decision 2026-11-27):
+ * its post tools and right-click copy it.
  */
-export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention, menu, onFind, found = null, picked = null }: {
+export function DeskUserMessage({ text, mentions, attachments = [], mine = false, queued, onMention, menu, onFind, found = null, picked = null }: {
   text: string;
   /** The chips its words hold, each spelt as the box wrote it (`@thread(7 old)`, `markedMention`), the first post's too. */
   mentions: readonly DeskMention[];
   attachments?: readonly DeskAttachment[];
+  /** The operator's own: its words a bubble, it and its files at the right. */
+  mine?: boolean;
   /** A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
   queued?: { onCancel?: () => void };
   onMention?: (mention: DeskMention) => void;
@@ -352,12 +359,19 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   const { t } = useInterfaceTranslation();
   const inWindow = useContext(ChatSize) === "window";
   const { quote, words } = splitQuote(text);
-  const body = text ? (
-    <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-foreground", inWindow ? WINDOW_BUBBLE : "text-subhead leading-relaxed")} data-desk-user-words="true">
+  const said = (
+    <>
       {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote) : undefined} /> : null}
       {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} found={found} /> : null}
+    </>
+  );
+  const body = !text ? null : inWindow ? (
+    <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-foreground", WINDOW_BUBBLE)} data-desk-user-words="true">{said}</div>
+  ) : (
+    <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", mine && MINE_BUBBLE)} data-desk-user-words={mine ? "mine" : "true"}>
+      <FoldedWords found={found !== null}>{said}</FoldedWords>
     </div>
-  ) : null;
+  );
   if (inWindow) {
     // What was picked stands over the words that went with it (Doop 리디자인 ②).
     return (
@@ -368,8 +382,8 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
     );
   }
   return (
-    <div className="flex min-w-0 flex-col gap-xs" data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
-      <div className={cn(MESSAGE_COLUMN, "gap-xs", queued && "opacity-(--opacity-secondary)")}>
+    <div className={cn("flex min-w-0 flex-col gap-xs", mine && "items-end")} data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
+      <div className={cn(MESSAGE_COLUMN, "gap-xs", mine && "items-end", queued && "opacity-(--opacity-secondary)")}>
         {body && menu ? <PostMenu post={menu.post} menu={menu.actions}>{body}</PostMenu> : body}
         <SentFiles attachments={attachments} menu={menu} />
       </div>
@@ -1044,9 +1058,12 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
       return <RailProgress link={link} size={size}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
       const menu = context.post(source.key);
+      const found = context.found?.row === row.key ? context.found.term : null;
+      // An answer past seven lines folds as a post does, but never one being written under the eye reading it.
+      const reply = <DeskReply size={inWindow ? "body" : "chat"} text={row.line.text} live={source.live} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} found={found} />;
       const words = (
         <div className={cn("min-w-0", inWindow ? "pl-xxs text-body" : "text-subhead leading-relaxed", inWindow && source.live && "ask-writing")} data-conversation-text="true" data-desk-turn-words={row.key}>
-          <DeskReply size={inWindow ? "body" : "chat"} text={row.line.text} live={source.live} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} found={context.found?.row === row.key ? context.found.term : null} />
+          {inWindow ? reply : <FoldedWords open={source.live} found={found !== null}>{reply}</FoldedWords>}
         </div>
       );
       return menu ? <PostMenu post={menu.post} menu={menu.actions}>{words}</PostMenu> : words;
@@ -1346,10 +1363,13 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const posted = (by: { key: string }) => by.key !== "bot";
   const faceOf = (by: { key: string; agent: string | null; author?: PostAuthor }) => (posted(by) ? <AuthorFace author={by.author} bot={writer.face} agent={writer.agent} /> : <BotFace bot={writer.face} size={inWindow ? "bar" : "message"} agent={inWindow ? null : by.agent} />);
   const nameOf = (by: { key: string; author?: PostAuthor }) => (posted(by) ? <AuthorName author={by.author} /> : writer.name);
-  const quoteTools = (post: QuotedPost, menu: DeskPostMenu) => <PostTools starts={menu.starts} onAction={(action) => menu.onPost(post, action)} />;
+  // The operator's own post is a bubble at the right (`ThreadMessage` `mine`); the small window draws its own.
+  const mineHere = (author: PostAuthor) => !inWindow && authorMine(author);
+  const mineRow = (row: DeskRow) => row.kind === "item" && row.item.kind === "user" && mineHere(row.item.author);
+  const quoteTools = (post: QuotedPost, menu: DeskPostMenu, mine = false) => <PostTools starts={menu.starts} over={mine ? "bubble" : "message"} onAction={(action) => menu.onPost(post, action)} />;
   const toolsOf = (row: DeskRow): ReactNode => {
     if (!posts) return null;
-    if (row.kind === "item" && row.item.kind === "user") return quoteTools({ item: row.item.id, who: toldBy(row.item.author), at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions }, posts);
+    if (row.kind === "item" && row.item.kind === "user") return quoteTools({ item: row.item.id, who: toldBy(row.item.author), at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions }, posts, mineRow(row));
     const reply = row.kind === "segment" ? replyPosts.get(row.segment.source.key) : undefined;
     return reply ? quoteTools(reply.post, reply.actions) : null;
   };
@@ -1374,7 +1394,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     switch (item.kind) {
       case "user": {
         const menu = posts ? { post: { item: item.id, who: toldBy(item.author), at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
-        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
+        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
       }
       case "model":
         // A line between messages that changes no state: the model changed (B8, B9).
@@ -1449,8 +1469,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
             <HeldMessage hold={hold} post={head}>
-            <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends size={messageSize} tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
-              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
+            <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, mineHere(first.author)) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} mine={mineHere(first.author)} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
               {lines?.under(first.item) ?? null}
             </ThreadMessage>
             </HeldMessage>
@@ -1493,7 +1513,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           // carry their own gaps.
           <li key={drawnKey(row, handed)} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
+            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
         return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;
