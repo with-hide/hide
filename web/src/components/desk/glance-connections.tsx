@@ -108,7 +108,10 @@ export function OutsideSources({ bot, rows, connections, invites, own, connectab
   const title = t("desk.glance.outside");
   return (
     <GlanceGroup name={title} label={title} end={total > 0 ? <GlanceMore label={t("desk.glance.outsideAll", { count: total })} onOpen={() => onOpen("all")} data-desk-outside-all={total} /> : null} data-desk-glance-part="outside">
-      {groups.map((place) => <SourceRow key={`${place.place}:${place.id ?? place.name ?? ""}`} place={place} newest={rows.find((row) => cameFrom(row, place)) ?? null} own={own} actions={actions} onOpen={onOpen} />)}
+      {groups.map((place) => {
+        const from = rows.filter((row) => cameFrom(row, place));
+        return <SourceRow key={`${place.place}:${place.id ?? place.name ?? ""}`} place={place} newest={from[0] ?? null} fresh={from.some((row) => row.unread)} own={own} actions={actions} onOpen={onOpen} />;
+      })}
       {waiting.map((invite) => <InviteRow key={invite.id} invite={invite} botName={bot.face.name} actions={actions} onShow={setShown} />)}
       {own && connectable ? (
         <Button variant="text" size="inline" className="gap-sm self-start py-xs text-body font-normal text-subtle-foreground" aria-label={t("externalTools.overview.addLabel")} onClick={() => setMaking(true)} data-desk-outside-connect="true">
@@ -123,22 +126,22 @@ export function OutsideSources({ bot, rows, connections, invites, own, connectab
 }
 
 /**
- * One place in 개요: its face, its name, what it is (`단축키로 물은 것`, `연결됨`) and how many threads came from it, when
- * it last talked, and its newest talk under it (`last_words`, else the newest row the window holds of it). A press lists
+ * One place in 개요: its face, its name, what it is (`단축키로 물은 것`, `연결됨`), how many threads came from it and `새 답`
+ * while one of them has an answer not read, when it last talked, and its newest talk under it (`last_words`, else the newest row the window holds of it). A press lists
  * its talk in the 스레드 tab; a live connection's `⋯` and right-click hold `끊기`, which ends it at once.
  */
-function SourceRow({ place, newest, own, actions, onOpen }: { place: Place; newest: DeskThreadRow | null; own: boolean; actions: Actions; onOpen: (listing: OutsideListing) => void }) {
+function SourceRow({ place, newest, fresh, own, actions, onOpen }: { place: Place; newest: DeskThreadRow | null; /** One of its threads has an answer not read yet: `새 답`. */ fresh: boolean; own: boolean; actions: Actions; onOpen: (listing: OutsideListing) => void }) {
   const { t } = useInterfaceTranslation();
   const [menu, setMenu] = useState(false);
   const name = placeName(place, t);
   const kind = place.place === "hotkey" ? t("desk.glance.outsideHotkey") : place.place === "connection" ? t(place.connection ? "desk.glance.outsideLive" : "desk.glance.outsideCut") : place.place === "program" ? t("desk.glance.outsideProgram") : null;
-  const said = [kind, place.threads || null].filter((one) => one !== null).join(" · ");
+  const said = [kind, place.threads || null, fresh ? t("ask.overview.newReply") : null].filter((one) => one !== null).join(" · ");
   const words = place.last_words ?? newest?.title ?? null;
   const cut = place.connection && own ? place.connection.id : null;
   const label = t("externalTools.overview.menu", { name });
   const items: MenuEntry<"disconnect">[] = [{ id: "disconnect", label: t("externalTools.disconnect"), unavailable: null, destructive: true }];
   const row = (
-    <div className={cn("group/place relative flex min-w-0 items-start rounded-xs py-xs hover:bg-accent", GLANCE_ROW)} data-desk-outside-place={place.place} data-desk-outside-connection={place.connection?.id}>
+    <div className={cn("group/place relative flex min-w-0 items-start rounded-xs py-xs hover:bg-accent", GLANCE_ROW)} data-desk-outside-place={place.place} data-desk-outside-connection={place.place === "connection" ? place.id : undefined}>
       <RowOverlayButton hover={false} aria-label={[name, said, words].filter(Boolean).join(", ")} onClick={() => onOpen({ place: place.place, ...(place.id === undefined ? {} : { id: place.id }), ...(place.name === undefined ? {} : { name: place.name }) })} data-desk-outside-open="true" />
       <span className="pointer-events-none relative flex h-(--size-sidebar-line) shrink-0 items-center">
         {place.place === "connection" ? <ConnectionFace name={name} size="row" /> : (

@@ -110,7 +110,7 @@ describe("what Desk opens on its own desk", () => {
   // Operator decision 2026-12-04: each thread has its own desk; an open in a thread names it, so the core brings that
   // thread's desk in front and puts the open on it, and the keyboard follows the View that shows it on that desk.
   it("opens on the desk of the thread the room shows, naming the thread, and follows the View there", () => {
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 12 } });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, tab: "threads", thread: 12, shown: true } });
     actions.deskOpen(mission);
     actions.deskOpen(file("/repo/out/mockup.html"));
     expect(opens()).toEqual([
@@ -142,7 +142,7 @@ describe("what Desk opens on its own desk", () => {
   // Doop 12-04 ⑨, 3: on a thread's replies tab the chord (⇧⌘E, `toggle_lane_explorer`) is that tab's 파일, which knows
   // the thread's projects; it asks the tab and moves nothing itself.
   it("hands the Explorer chord on a thread's replies tab to that tab's 파일, moving no room and sending nothing", () => {
-    const replies = { ...DESK_ROOM_CLOSED, thread: 7 };
+    const replies = { ...DESK_ROOM_CLOSED, tab: "threads", thread: 7, shown: true };
     useUiStore.setState({ deskRoom: replies });
     const before = useUiStore.getState().deskFilesRequest;
     actions.deskToggleExplorer();
@@ -171,16 +171,18 @@ describe("what Desk opens on its own desk", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [], opener: "content" });
     useUiStore.getState().setScreen({ kind: "workspace" });
-    expect(useUiStore.getState().deskRoom).toEqual(DESK_ROOM_CLOSED);
+    // Leaving the room folds its left; the panel stays on 파일, where the session stood (mission-168).
+    const left = { ...DESK_ROOM_CLOSED, tab: "files" as const, shown: true };
+    expect(useUiStore.getState().deskRoom).toEqual(left);
     useShellStore.setState({ focusedPaneId: "p-session", agents: [{ pane_id: "p-session", thread_capability: "ready", thread_identity: "session-one" }] as never });
     actions.deskTerminal();
     expect(useUiStore.getState().screen).toEqual({ kind: "workspace" });
-    expect(useUiStore.getState().deskRoom).toEqual(DESK_ROOM_CLOSED);
+    expect(useUiStore.getState().deskRoom).toEqual(left);
     expect(useUiStore.getState().paneConversation).toEqual({ paneId: "p-session", session: "session-one" });
     actions.deskTerminal();
     expect(useUiStore.getState().paneConversation).toBeNull();
     actions.openDesk();
-    expect(useUiStore.getState().deskRoom).toEqual(DESK_ROOM_CLOSED);
+    expect(useUiStore.getState().deskRoom).toEqual(left);
   });
 
   it("goes to a sidebar row's own tab from Hide Bot's room, asking the core nothing and opening nothing beside it (PRD Hide Bot 2 B22)", () => {

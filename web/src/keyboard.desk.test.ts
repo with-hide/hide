@@ -86,7 +86,7 @@ beforeEach(() => {
   vi.stubGlobal("HTMLTextAreaElement", class extends Place {});
   vi.stubGlobal("document", { ...events, visibilityState: "visible" });
   useShellStore.setState({ rest: null, desk: { settings: { enabled: true }, lane: {} } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
-  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" } } });
+  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, tab: "files", shown: true, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" } } });
   remove = installKeyboard(actions);
 });
 
@@ -220,23 +220,24 @@ describe("⌘E in Desk's room", () => {
   const withTabs = (count: number) => useShellStore.setState({ rest: { desk_view: { device_id: "mac", path: "hide:desk", layout: { ...layout, display_count: count }, opened: 0 } } as unknown as SnapshotRest });
   const desk = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" };
 
-  it("folds the left with the session there, then shows the desk's tabs with the keyboard in its area in front", () => {
+  // mission-168: the room's own desk is the panel's 파일 tab, which ⌘E brings in front and, pressed there, gives back to 개요.
+  it("puts 파일 away with the session there, then brings it back as it was with the keyboard in the desk's area", () => {
+    const left = room().left;
     withTabs(1);
     emit("keydown", "KeyE", { metaKey: true });
-    expect(room().left).toBeNull();
+    expect([room().tab, room().left]).toEqual(["overview", null]);
     emit("keydown", "KeyE", { metaKey: true });
-    expect(room().left).toEqual(desk);
+    expect([room().tab, room().left]).toEqual(["files", left]);
     expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "mac", path: "hide:desk" }), areaId: "a2" });
   });
 
-  it("opens Desk's desk with nothing at the left too, and nothing while the desk holds no tab", () => {
+  it("brings 파일 in front with nothing open in it too, the keyboard going to the desk only once it holds a tab", () => {
     useUiStore.setState({ deskRoom: DESK_ROOM_CLOSED, viewFocusRequest: null });
     withTabs(0);
     emit("keydown", "KeyE", { metaKey: true });
-    expect([room().left, useUiStore.getState().viewFocusRequest]).toEqual([null, null]);
-    withTabs(2);
+    expect([room().tab, room().left, useUiStore.getState().viewFocusRequest]).toEqual(["files", null, null]);
     emit("keydown", "KeyE", { metaKey: true });
-    expect(room().left).toEqual(desk);
+    expect(room().tab).toBe("overview");
   });
 
   it("folds the left when the room is left and entered again", () => {
@@ -318,7 +319,7 @@ describe("the recent chord in a Hide Bot thread", () => {
       deskThreads: { rows: [{ number: 7, title: "Release notes", unread: false, bot: "hide" }], live_rows: [] } as unknown as DeskThreadsSection,
       deskJobs: { jobs: [], workers: [], named: [], moved: [], records: [{ pane_id: "gone", title: "old fixer" }], glance: { sessions: [], files: [] } } as unknown as DeskJobsSection,
     });
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 7 } });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, tab: "threads", thread: 7, shown: true } });
     sentEvents.length = 0;
   });
 

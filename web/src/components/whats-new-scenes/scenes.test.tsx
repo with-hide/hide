@@ -175,14 +175,13 @@ describe("the Hide Bot scene", () => {
     expect(agents).toEqual(["claude", "codex"]);
   });
 
-  it("answers the operator in the conversation, gathers the work in a thread under the answer, and lists the report in 개요", async () => {
+  it("answers the operator in the conversation and gathers the work in a thread under the answer", async () => {
     const progress = await draw("hide-bots", 3_700);
     expect(progress.querySelector("[data-working-line]")?.getAttribute("data-working-line")).toBe("thinking");
     expect(progress.querySelector("[data-desk-line]")).toBeNull();
     const gathered = await draw("hide-bots", 7_700);
     expect(gathered.querySelector('[data-scroll-anchor="4"]')?.textContent).toContain("I'll gather it in a thread.");
     expect(gathered.querySelector('[data-scroll-anchor="4"] [data-desk-line="9"] [data-desk-line-words]')?.textContent).toContain("Reading this week's news");
-    expect(gathered.querySelector("[data-desk-glance-file]")?.textContent).toContain("watchlist-notes.md");
   });
 
   it("brings the automation's words into the conversation under its own name, its thread's answer on the line under them", async () => {

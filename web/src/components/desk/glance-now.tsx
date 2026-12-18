@@ -74,7 +74,7 @@ export function NowList({ sections, rest = null, conversation, jobs, presses }: 
   const more = sections.some((section) => section.atLeast);
   const words = `${count}${more ? "+" : ""}`;
   return (
-    <GlanceGroup name={<CountedName phrase={(options) => t("desk.glance.now", options)} count={count} />} label={sections.map((section) => groupWords(section, t)).join(", ")} data-desk-now-count={words}>
+    <GlanceGroup name={<CountedName phrase={(options) => t("desk.glance.now", options)} count={count} shown={words} />} label={sections.map((section) => groupWords(section, t)).join(", ")} data-desk-now-count={words}>
       {sections.map((section) => (
         <div key={section.group} className="contents" data-desk-now-group={section.group}>
           {section.lines.map((line) => <ThreadRow key={line.thread} thread={line.thread} row={line.row} ask={line.ask} jobs={jobs} numbered={line.thread !== conversation} presses={presses} />)}

@@ -8,7 +8,7 @@ import { installShownTalk } from "./windowThread";
 
 afterEach(() => useUiStore.setState({ screen: null, remoteScreen: null, deskRoom: DESK_ROOM_CLOSED } as never));
 
-const room = (next: Partial<DeskRoomWindow>) => useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 5, ...next } });
+const room = (next: Partial<DeskRoomWindow>) => useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, tab: "threads", thread: 5, shown: true, ...next } });
 
 // The core reads the conversations a window names, so the window names one only while it draws its messages.
 it("names the thread and the conversation the window draws, and again to a new connection", () => {

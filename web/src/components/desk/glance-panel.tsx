@@ -120,12 +120,12 @@ const COUNT_AT = "\uE000";
  * `미션 2` with its count dim: the phrase is said once with a mark in the count's place, so each language keeps its own
  * order and words, and the count is drawn there.
  */
-export function CountedName({ phrase, count }: { phrase: (options: { count: number; replace: { count: string } }) => string; count: number }) {
+export function CountedName({ phrase, count, shown = String(count) }: { phrase: (options: { count: number; replace: { count: string } }) => string; count: number; /** The count as drawn, `25+` while there can be more. */ shown?: string }) {
   const [before, after = ""] = phrase({ count, replace: { count: COUNT_AT } }).split(COUNT_AT);
   return (
     <>
       {before}
-      <span className="font-normal tabular-nums text-muted-foreground" data-desk-glance-count={count}>{count}</span>
+      <span className="font-normal tabular-nums text-muted-foreground" data-desk-glance-count={count}>{shown}</span>
       {after}
     </>
   );

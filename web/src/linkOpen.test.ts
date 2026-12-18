@@ -103,7 +103,7 @@ describe("a link pressed in a conversation or a chip opens as a terminal's does"
     useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED });
     actions.openLink("https://example.com/b", false);
     // Operator decision 2026-12-04: each thread has its own desk, so a link pressed in thread 12 opens on 12's.
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 12 } });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, tab: "threads", thread: 12, shown: true } });
     actions.openLink("https://example.com/t", false);
     expect(sent.map((event) => [event.kind, (event.payload as { url: string; workspace: unknown }).url, (event.payload as { workspace: unknown }).workspace])).toEqual([
       ["browser_open", "https://example.com/a", front],
@@ -166,7 +166,7 @@ describe("a link pressed in a conversation or a chip opens as a terminal's does"
     const { openPath, external } = host();
     const grant = { id: "0123456789abcdef0123456789abcdef", name: "shot.png", kind: "image" };
     external.open.mockResolvedValue(grant);
-    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, thread: 12 } });
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, tab: "threads", thread: 12, shown: true } });
     actions.openFileLink({ kind: "outside", path: "/tmp/shot.png", folder: false }, false);
     await vi.waitFor(() => expect(kinds()).toEqual(["desk_view_open"]));
     expect(sent[0]?.payload).toEqual(expect.objectContaining({ kind: "outside", grant: grant.id, name: "shot.png", file_kind: "image", thread: 12, request_id: expect.any(String) }));
