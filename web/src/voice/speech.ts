@@ -8,6 +8,8 @@
 export const SPEECH_MAX_CHARS = 3000;
 /** How long a page waits for its voices to load before it reads none (Chromium lists them after `voiceschanged`). */
 export const VOICES_WAIT_MS = 1500;
+/** How long a reading may take to start its first sentence before it counts as failed: a speech engine that never answers must not hold talk in 읽는 중. */
+export const READ_START_MS = 5000;
 /** Inline code or a path read whole up to this many characters; a longer one says its last part. */
 const SHORT_CODE = 24;
 
@@ -180,26 +182,42 @@ export function readAloud(parts: readonly string[], language: string, onSentence
   const prefix = language.split("-")[0]!;
   const voice = speech.getVoices().find((one) => one.lang.replace("_", "-").toLowerCase().startsWith(prefix)) ?? null;
   let left = parts.length;
+  const fail = (why: string) => {
+    if (number !== reading) return;
+    reading += 1;
+    window.clearTimeout(starting);
+    speech.cancel();
+    onEnd("failed", why);
+  };
+  const starting = window.setTimeout(() => fail("no start"), READ_START_MS);
   for (const part of parts) {
     const said = utterance(part);
     said.lang = language;
     if (voice) said.voice = voice;
     said.onstart = () => {
-      if (number === reading) onSentence(part);
+      if (number !== reading) return;
+      window.clearTimeout(starting);
+      onSentence(part);
     };
     said.onend = () => {
       left -= 1;
       if (number === reading && left === 0) {
         reading += 1;
+        window.clearTimeout(starting);
         onEnd("done");
       }
     };
     said.onerror = (event) => {
       if (number !== reading) return;
-      reading += 1;
-      speech.cancel();
       // `interrupted` and `canceled` are a stop this page asked for.
-      onEnd(event.error === "interrupted" || event.error === "canceled" ? "stopped" : "failed", event.error);
+      if (event.error === "interrupted" || event.error === "canceled") {
+        reading += 1;
+        window.clearTimeout(starting);
+        speech.cancel();
+        onEnd("stopped", event.error);
+        return;
+      }
+      fail(event.error);
     };
     speech.speak(said);
   }

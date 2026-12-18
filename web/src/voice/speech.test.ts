@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { configureSpeech, readAloud, speechLanguage, speechParts, stopReading, voicesReady, SPEECH_MAX_CHARS, type SpeechHost } from "./speech";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { configureSpeech, readAloud, READ_START_MS, speechLanguage, speechParts, stopReading, voicesReady, SPEECH_MAX_CHARS, type SpeechHost } from "./speech";
 
 const WORDS = { code: "코드 생략", table: "표 생략", rest: "나머지는 화면에서 봐 주세요" };
 
@@ -122,5 +122,25 @@ describe("reading aloud", () => {
     const { host } = standIn([]);
     configureSpeech({ host });
     expect(await voicesReady()).toBe(false);
+  });
+});
+
+describe("a speech engine that never answers", () => {
+  afterEach(() => {
+    configureSpeech({ host: null });
+  });
+
+  it("ends a reading that has not started within its wait as failed, so talk does not stay in 읽는 중", () => {
+    vi.useFakeTimers();
+    try {
+      const { host } = standIn([{ lang: "en-US", name: "Samantha" } as SpeechSynthesisVoice]);
+      configureSpeech({ host, utterance });
+      const ends: string[] = [];
+      readAloud(["One."], "en-US", () => undefined, (end, why) => ends.push(`${end}:${why}`));
+      vi.advanceTimersByTime(READ_START_MS);
+      expect(ends).toEqual(["failed:no start"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

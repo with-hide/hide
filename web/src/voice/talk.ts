@@ -78,6 +78,9 @@ export function startTalk(box: string): void {
     if (talkNow()?.box !== box) return;
     if (!voice) log("no voice to read with: answers only show");
     setTalk({ voice });
+    // An answer that landed before the voices were known waits for them.
+    if (!voice) queue = [];
+    else if (talkNow()?.reading === null) readNext();
   });
   pressVoice(box, "talk");
 }
@@ -143,7 +146,8 @@ export function talkAnswered(box: string, answer: { id: number; text: string | n
   const session = useVoiceStore.getState().session;
   if (answer.text === null || talk.voice === false || session?.phrases.some(Boolean) || talk.converting) return;
   queue.push({ id: answer.id, text: answer.text });
-  if (talk.reading === null) readNext();
+  // Read once the page knows it has a voice (`startTalk`).
+  if (talk.reading === null && talk.voice === true) readNext();
 }
 
 function readNext(): void {

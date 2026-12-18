@@ -109,7 +109,7 @@ Every answer that lands while talk is on is read in order, unless the person is 
 What is read is the answer's plain words, sentence by sentence (`speechParts`): a fenced code block says `코드 생략` and a table `표 생략` once, inline code is said whole up to 24 characters, a path says its file and a link its words or its host, Hide's chips their name, and markdown's marks nothing; past 3,000 characters the rest is `나머지는 화면에서 봐 주세요`.
 The voice is the system's own through the page's `speechSynthesis`, one of the answer's language by the letters most of it is in (Hangul, kana, Han, else English), else the system's default.
 A system with no voice listed, Linux without a speech service or without a voice installed, reads nothing: talk listens, sends, shows the answer and listens again, and the line under the bar says `이 컴퓨터에 읽어 줄 목소리가 없어서 답은 화면에만 보여요.` ([INSTALL.md, What each system supports](../install/systems.md#what-each-system-supports)).
-A voice that fails mid-reading goes to the log (`voice: talk reading … failed`) and talk listens again.
+A voice that fails, or does not start the answer within five seconds (`READ_START_MS`, a speech service that never answers), goes to the log (`voice: talk reading … failed`) and talk listens again; an answer that lands before the page has learned whether it has a voice (up to 1.5 seconds after talk starts) waits for that answer.
 
 ### Hearing its own reading
 
