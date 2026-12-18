@@ -14,7 +14,7 @@ import { ThreadListRail } from "./thread-list-rail";
 
 // A thread's list column folds to its icon rail and unfolds back (operator decision 2026-12-10, thread80 mockup ②, ③).
 
-const TOKENS = ["--size-list-min", "--size-sidebar-max", "--size-list-rail", "--size-tree-ideal", "--size-workspace-area-min", "--size-resize-handle"];
+const TOKENS = ["--size-list-min", "--size-sidebar-max", "--size-list-rail", "--size-tree-ideal"];
 const roots: Root[] = [];
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -187,13 +187,11 @@ it("puts the box back where it began when the drag is cancelled", async () => {
 });
 
 // mission-168 (operator, 2026-12-18): the bot room's 파일 tab's one tree starts at a file tree's ideal width, not the
-// list's floor, given way down to the floor where the desk beside it would keep no room for ⌘↵'s second View area (a
-// 1440 px window); a double-click returns it there, and a width the operator dragged stays theirs.
-it("starts the 파일 tab's tree at a file tree's ideal width where the desk keeps room for a second area, else at the floor", async () => {
-  const draw = async (lane: DeskLane, whole: number, first?: "tree") => {
+// list's floor, and a double-click returns it there; a width the operator dragged stays theirs.
+it("starts the 파일 tab's tree at a file tree's ideal width and returns it there on a double-click, keeping a dragged width", async () => {
+  const draw = async (lane: DeskLane, first?: "tree") => {
     const changes: ListColumnChange[] = [];
     const host = document.createElement("div");
-    host.getBoundingClientRect = () => ({ width: whole, height: 600, top: 0, left: 0, right: whole, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
     document.body.append(host);
     const root = createRoot(host);
     roots.push(root);
@@ -203,19 +201,10 @@ it("starts the 파일 tab's tree at a file tree's ideal width where the desk kee
     return { column, changes, doubleClick };
   };
   const unset = { view_width: null, session_width: null, list_width: null };
-  const wide = await draw({ ...unset, list_width: 300 }, 1000, "tree");
-  expect(Number.parseFloat(wide.column.style.width), "the dragged width").toBe(300);
-  await wide.doubleClick();
-  // Two View areas (224 each) and their divider fit beside the ideal width: 1000 − 240 ≥ 450.
-  expect(wide.changes).toEqual([{ list_width: 240 }]);
-  const narrow = await draw({ ...unset, list_width: 300 }, 600, "tree");
-  await narrow.doubleClick();
-  // 600 leaves no room for a second area beside 240, nor beside anything over the floor: the floor.
-  expect(narrow.changes).toEqual([{ list_width: 165 }]);
-  const between = await draw({ ...unset, list_width: 300 }, 650, "tree");
-  await between.doubleClick();
-  expect(between.changes, "the room left after a second area").toEqual([{ list_width: 650 - 450 }]);
-  // Unset, the width is drawn from the tokens the same way; a thread's tree keeps the floor.
-  expect((await draw(unset, 1000, "tree")).column.style.width).toContain("var(--size-tree-ideal)");
-  expect((await draw(unset, 1000)).column.style.width, "a thread's tree keeps the floor").toBe("var(--size-list-min)");
+  expect((await draw(unset, "tree")).column.style.width).toBe("var(--size-tree-ideal)");
+  expect((await draw(unset)).column.style.width, "a thread's tree keeps the floor").toBe("var(--size-list-min)");
+  const dragged = await draw({ ...unset, list_width: 300 }, "tree");
+  expect(Number.parseFloat(dragged.column.style.width), "the dragged width").toBe(300);
+  await dragged.doubleClick();
+  expect(dragged.changes).toEqual([{ list_width: 240 }]);
 });
