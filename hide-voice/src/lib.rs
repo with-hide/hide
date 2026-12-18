@@ -22,8 +22,7 @@ use std::time::{Duration, Instant};
 
 pub use engine::{
     AUDIO_STALL, EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper,
-    cpu_supported,
-    language,
+    cpu_supported, language,
 };
 pub use model::{DICTATION, DownloadFailure, ModelSpec, ModelState, ModelStore};
 pub use vad::{MAX_PHRASE_MS, PHRASE_PAUSE_MS, RATE, UTTERANCE_PAUSE_MS};
