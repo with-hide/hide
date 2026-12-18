@@ -253,15 +253,19 @@ impl Runtime {
         // in the conversation (a turn that ended with no words leaves no
         // reply), no longer waiting. The body is kept while a run goes
         // (`automation_wakes`); until it is read in, the run waits.
-        let (queued, placed) = self.desk.threads.body(thread).map_or((true, false), |body| {
-            (
-                body.queued.iter().any(|message| message.id == item),
-                body.conversation
-                    .items
-                    .iter()
-                    .any(|placed| placed.id() == item),
-            )
-        });
+        let (queued, placed) = self
+            .desk
+            .threads
+            .body(thread)
+            .map_or((true, false), |body| {
+                (
+                    body.queued.iter().any(|message| message.id == item),
+                    body.conversation
+                        .items
+                        .iter()
+                        .any(|placed| placed.id() == item),
+                )
+            });
         let answered = (placed && !queued) || line.last_reply.is_some_and(|reply| reply > item);
         // A line its process or its sign-in holds goes nowhere until the
         // operator acts, whatever the lists read last.

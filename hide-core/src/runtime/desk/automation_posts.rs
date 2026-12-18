@@ -334,9 +334,8 @@ fn two_at_one_seat(
     assert!(runtime.tick_automations(due));
     settle(runtime, due);
     let working = sent(received);
-    let thread_of = |runtime: &mut Runtime, id: &str| {
-        show(runtime, id)["thread"]["number"].as_u64().unwrap()
-    };
+    let thread_of =
+        |runtime: &mut Runtime, id: &str| show(runtime, id)["thread"]["number"].as_u64().unwrap();
     let (seated, waiting) = if working.thread == thread_of(runtime, &first) {
         (first, second)
     } else {
@@ -467,7 +466,11 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
     // Turned on again, its count starts again: one more run that could not
     // check does not stop it.
     automations(&mut runtime, json!({"call": "resume", "id": id})).unwrap();
-    assert!(show(&mut runtime, &id)["outcomes"].get("unchecked").is_none());
+    assert!(
+        show(&mut runtime, &id)["outcomes"]
+            .get("unchecked")
+            .is_none()
+    );
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, due);
     answer(

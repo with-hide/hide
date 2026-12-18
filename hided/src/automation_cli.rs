@@ -1577,10 +1577,7 @@ mod tests {
         // says how to write one.
         let mut dated = base.to_vec();
         dated.extend(["--until", "2026-13-40"]);
-        assert_eq!(
-            call_json(&request(&dated)),
-            Err("automation_until_invalid")
-        );
+        assert_eq!(call_json(&request(&dated)), Err("automation_until_invalid"));
         assert!(next_action("automation_until_invalid").contains("YYYY-MM-DD"));
         // Which kinds Hide Bot talks with is the core's to say, since a
         // definition file adds one while Hide runs (mission-164): any kind
