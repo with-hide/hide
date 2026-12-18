@@ -31,7 +31,10 @@ impl Transcriber for Fake {
         _language: Option<&'static str>,
         abort: &Arc<AtomicBool>,
     ) -> Result<String, EngineFailed> {
-        assert!(!self.panics.load(Ordering::SeqCst), "the stand-in engine fails");
+        assert!(
+            !self.panics.load(Ordering::SeqCst),
+            "the stand-in engine fails"
+        );
         if let Some(gate) = self.gate.lock().unwrap().as_ref() {
             let _ = gate.entered.send(());
             // whisper.cpp asks its abort callback between steps; so does
@@ -449,7 +452,11 @@ fn a_start_while_the_idle_engine_frees_its_model_waits_and_one_model_lives_at_a_
         assert!(matches!(next(&events), Event::Final { .. }));
     });
     assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
-    assert_eq!(rig.most.load(Ordering::SeqCst), 1, "never two models at once");
+    assert_eq!(
+        rig.most.load(Ordering::SeqCst),
+        1,
+        "never two models at once"
+    );
 }
 
 #[test]

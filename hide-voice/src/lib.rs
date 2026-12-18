@@ -257,7 +257,11 @@ struct ClearOnExit {
 impl Drop for ClearOnExit {
     fn drop(&mut self) {
         let mut slot = lock(&self.shared);
-        if slot.engine.as_ref().is_some_and(|engine| engine.id == self.id) {
+        if slot
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.id == self.id)
+        {
             slot.engine = None;
             slot.live = None;
         }
@@ -301,10 +305,8 @@ impl Session {
         let Some(segmenter) = self.segmenter.as_mut() else {
             return Ok(Heard::Capped);
         };
-        self.heard_at.store(
-            self.started.elapsed().as_millis() as u64,
-            Ordering::Release,
-        );
+        self.heard_at
+            .store(self.started.elapsed().as_millis() as u64, Ordering::Release);
         let room = MAX_SAMPLES - self.heard;
         let samples: Vec<i16> = pcm
             .as_chunks::<2>()

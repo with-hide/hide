@@ -1935,7 +1935,6 @@ dependencies = [
  "libc",
  "sha2 0.10.9",
  "tempfile",
- "ureq",
  "whisper-rs",
  "workspace-hack",
 ]

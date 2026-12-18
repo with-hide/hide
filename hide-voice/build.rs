@@ -8,8 +8,15 @@ fn main() {
     let mut wanted = vec![("GGML_NATIVE", "OFF")];
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
         wanted.extend(
-            ["GGML_SSE42", "GGML_AVX", "GGML_AVX2", "GGML_BMI2", "GGML_FMA", "GGML_F16C"]
-                .map(|name| (name, "ON")),
+            [
+                "GGML_SSE42",
+                "GGML_AVX",
+                "GGML_AVX2",
+                "GGML_BMI2",
+                "GGML_FMA",
+                "GGML_F16C",
+            ]
+            .map(|name| (name, "ON")),
         );
     }
     for (name, value) in wanted {

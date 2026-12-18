@@ -43,5 +43,8 @@ pub fn speech(ms: usize) -> Vec<i16> {
 
 /// `samples` as a window sends them: little-endian 16-bit.
 pub fn pcm(samples: &[i16]) -> Vec<u8> {
-    samples.iter().flat_map(|sample| sample.to_le_bytes()).collect()
+    samples
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect()
 }

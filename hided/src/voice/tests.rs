@@ -46,7 +46,8 @@ fn assert_invalid(def: &str, instance: Value) {
 /// the gate is released, so the first one's result is on its way by then.
 struct Fake {
     count: usize,
-    gate: Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>>,
+    gate:
+        Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>>,
 }
 
 impl Transcriber for Fake {
@@ -56,7 +57,11 @@ impl Transcriber for Fake {
         _language: Option<&'static str>,
         _abort: &Arc<AtomicBool>,
     ) -> Result<String, hide_voice::EngineFailed> {
-        let gated = if self.count == 1 { self.gate.lock().unwrap().take() } else { None };
+        let gated = if self.count == 1 {
+            self.gate.lock().unwrap().take()
+        } else {
+            None
+        };
         if let Some((entered, release)) = gated {
             let _ = entered.send(());
             let _ = release.recv();
@@ -66,7 +71,8 @@ impl Transcriber for Fake {
     }
 }
 
-type Gate = Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>>;
+type Gate =
+    Arc<std::sync::Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>>;
 
 /// A dictation service whose model is in place when `ready`.
 fn dictation(ready: bool) -> (Arc<Dictation>, tempfile::TempDir) {
@@ -393,7 +399,11 @@ async fn a_cancelled_session_sends_nothing_more_even_what_was_on_its_way() {
     // The first phrase's text waits to be sent and the engine reads the
     // second when the window cancels.
     tokio::task::block_in_place(|| entered.recv_timeout(Duration::from_secs(10))).unwrap();
-    assert!(window.event("voice_cancel", &json!({"session": "s"})).is_empty());
+    assert!(
+        window
+            .event("voice_cancel", &json!({"session": "s"}))
+            .is_empty()
+    );
     drop(release);
     assert!(
         tokio::time::timeout(Duration::from_millis(300), window.next())
@@ -416,7 +426,10 @@ fn a_view_of_another_machine_answers_its_voice_frames_here_and_passes_the_rest_o
     let mut view = dictation.connection();
     let read = json!({"schema_version": 2, "kind": "voice_model_read", "payload": {}});
     let answered = text_here(&mut view, &read.to_string()).expect("answered here");
-    assert_eq!(assert_frame(&answered[0], "voiceModel")["payload"]["state"], "ready");
+    assert_eq!(
+        assert_frame(&answered[0], "voiceModel")["payload"]["state"],
+        "ready"
+    );
     // Another kind, even one whose text names a voice kind, goes on.
     let key = json!({"schema_version": 2, "kind": "key", "payload": {"text": "\"voice_start"}});
     assert!(text_here(&mut view, &key.to_string()).is_none());

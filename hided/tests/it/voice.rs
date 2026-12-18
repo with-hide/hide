@@ -91,7 +91,10 @@ async fn a_window_s_voice_events_and_audio_reach_dictation_and_attachments_still
     );
     // An audio frame goes to dictation, which holds no such session.
     window
-        .send(binary(json!({"type": "voice_audio", "session": "s"}), &[0, 0]))
+        .send(binary(
+            json!({"type": "voice_audio", "session": "s"}),
+            &[0, 0],
+        ))
         .await
         .unwrap();
     let unknown = frame_of(&mut window, "voice_error").await;

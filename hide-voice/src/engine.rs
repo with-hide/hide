@@ -165,7 +165,11 @@ pub(crate) fn run(body: Body) {
     let mut model: Option<Box<dyn Transcriber>> = None;
     let mut current: Option<(Run, Vec<String>)> = None;
     loop {
-        let wait = if current.is_some() { TICK.min(stall) } else { idle };
+        let wait = if current.is_some() {
+            TICK.min(stall)
+        } else {
+            idle
+        };
         let job = match jobs.recv_timeout(wait) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) if current.is_some() => {
