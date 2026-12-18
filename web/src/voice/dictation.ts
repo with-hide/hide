@@ -338,7 +338,8 @@ async function start(box: string): Promise<void> {
       (why) => {
         if (state().session?.id !== id) return;
         log(`microphone ended: ${why}`);
-        link?.events.voiceCancel(id);
+        // Before the start went out the engine holds nothing to cancel.
+        if (started) link?.events.voiceCancel(id);
         end();
         set({ line: { box, kind: "mic_missing" } });
       },
@@ -348,7 +349,9 @@ async function start(box: string): Promise<void> {
     end();
     const refusal = error instanceof MicrophoneError ? error.refusal : "other";
     log(`microphone: ${error instanceof Error ? error.message : String(error)}`);
-    if (refusal !== "other") set({ line: { box, kind: refusal === "denied" ? "mic_denied" : "mic_missing" } });
+    // A microphone that would not open for another reason (its audio module did not load) still leaves a line, so the
+    // press does not look like nothing: the device line, whose check is what the person can do.
+    set({ line: { box, kind: refusal === "denied" ? "mic_denied" : "mic_missing" } });
     return;
   }
   const current = state().session;

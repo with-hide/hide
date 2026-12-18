@@ -47,7 +47,7 @@ One session runs on a computer at a time, whichever window started it.
 Each line is one sentence in the place the box's notice takes, warnings in the warning colour, the rest muted, and a press of the box's words clears a line about an earlier press.
 The box's own warning, a send refused, stands over a line that only tells (the model's offer and download); a dictation warning stands over the box's quiet hint.
 
-- The first press with no model: `말로 쓰려면 받아쓰기 모델(약 550 MB)을 이 컴퓨터에 받아요.` with `받기`; the size is the model's own as the engine reports it.
+- The first press with no model: `말로 쓰려면 받아쓰기 모델(약 550 MB)을 이 컴퓨터에 받아요.` with `받기`; the size is the one the engine reports for the model, rounded to ten megabytes as an about-size.
 - While it downloads, a thin band under 🎤 fills with its progress and the line reads `받아쓰기 모델 받는 중 42% · 취소`; the box stays usable, and every box's 🎤 shows the band. `취소` stops the download and keeps what arrived, and the line asks to get the model again; the next `받기` resumes.
 - A download that failed: `받아쓰기 모델을 받지 못했어요.` with `다시 받기`, or for a disk that could not hold it `받아쓰기 모델을 저장하지 못했어요. 디스크 공간을 비워 주세요.`
 - The microphone refused, worded for where it is allowed: macOS's System Settings › Privacy & Security › Microphone, Windows's Settings › Privacy & security › Microphone (microphone access and desktop apps' access), Linux's sound settings, or a browser's site settings.

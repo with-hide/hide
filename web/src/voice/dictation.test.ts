@@ -6,6 +6,8 @@ const mic = vi.hoisted(() => ({
   open: null as null | ((frame: Int16Array, level: number) => void),
   ended: null as null | ((why: string) => void),
   refuse: null as null | string,
+  /** The device goes away while the microphone is still opening. */
+  endEarly: false,
   finished: 0,
   closed: 0,
 }));
@@ -18,6 +20,7 @@ vi.mock("./microphone", async (actual) => {
       if (mic.refuse) throw new real.MicrophoneError(real.refusalOf(new DOMException("no", mic.refuse)), mic.refuse);
       mic.open = onFrame;
       mic.ended = onEnded;
+      if (mic.endEarly) onEnded("the device went away");
       return {
         finish: async () => {
           mic.finished += 1;
@@ -62,7 +65,7 @@ let sent: Sent[];
 
 beforeEach(() => {
   sent = [];
-  Object.assign(mic, { open: null, ended: null, refuse: null, finished: 0, closed: 0 });
+  Object.assign(mic, { open: null, ended: null, refuse: null, endEarly: false, finished: 0, closed: 0 });
   configureVoice(link(sent));
 });
 
@@ -317,4 +320,18 @@ it("stops a dictation when its window is hidden and fills what was heard, unsent
   expect(kinds(sent)).toEqual(["voice_start", "audio", "voice_stop"]);
   receiveVoiceFrame({ type: "voice_final", payload: { session: id, text: "들은 말", capped: false } });
   expect(useVoiceStore.getState().filled).toMatchObject({ box: "ask", text: "들은 말" });
+});
+
+it("says the device line for a microphone that would not open for another reason, and cancels nothing it never started", async () => {
+  receiveVoiceFrame(ready);
+  mic.refuse = "AbortError";
+  pressVoice("room");
+  await flush();
+  expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_missing" });
+  mic.refuse = null;
+  mic.endEarly = true;
+  pressVoice("room");
+  await flush();
+  expect(kinds(sent)).toEqual([]);
+  expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_missing" });
 });
