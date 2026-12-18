@@ -10962,12 +10962,122 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
                     "name": "--schedule",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-pr",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--ci",
+                    "required": false,
+                    "requires": [
+                        "--wait-pr"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-branch",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--node",
+                    "required": false,
+                    "requires": [
+                        "--wait-mission"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-run",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--every",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--repeat",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--kind",
@@ -11173,7 +11283,16 @@
                 "automation_schedule_missing",
                 "automation_draft_no_turn",
                 "automation_draft_no_bot",
-                "automation_drafts_full"
+                "automation_drafts_full",
+                "automation_wait_bot_only",
+                "automation_wait_once",
+                "wait_target_invalid",
+                "wait_run_invalid",
+                "wait_project_unknown",
+                "wait_run_folder_unknown",
+                "wait_mission_unknown",
+                "wait_unsupported",
+                "wait_full"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -11210,12 +11329,122 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
                     "name": "--schedule",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-pr",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--ci",
+                    "required": false,
+                    "requires": [
+                        "--wait-pr"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-branch",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--node",
+                    "required": false,
+                    "requires": [
+                        "--wait-mission"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-run",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--every",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--repeat",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--kind",
@@ -11355,7 +11584,16 @@
                 "automation_schedule_missing",
                 "automation_draft_no_turn",
                 "automation_draft_no_bot",
-                "automation_drafts_full"
+                "automation_drafts_full",
+                "automation_wait_bot_only",
+                "automation_wait_once",
+                "wait_target_invalid",
+                "wait_run_invalid",
+                "wait_project_unknown",
+                "wait_run_folder_unknown",
+                "wait_mission_unknown",
+                "wait_unsupported",
+                "wait_full"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -11487,7 +11725,11 @@
                 "--until-done",
                 "--no-until",
                 "--method",
-                "--no-method"
+                "--no-method",
+                "--wait-pr",
+                "--wait-branch",
+                "--wait-mission",
+                "--wait-run"
             ],
             "options": [
                 {
@@ -11507,12 +11749,122 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
                     "name": "--schedule",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-pr",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--ci",
+                    "required": false,
+                    "requires": [
+                        "--wait-pr"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-branch",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--node",
+                    "required": false,
+                    "requires": [
+                        "--wait-mission"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-run",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--every",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--repeat",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--kind",
@@ -11772,7 +12124,16 @@
                 "automation_schedule_missing",
                 "automation_draft_no_turn",
                 "automation_draft_no_bot",
-                "automation_drafts_full"
+                "automation_drafts_full",
+                "automation_wait_bot_only",
+                "automation_wait_once",
+                "wait_target_invalid",
+                "wait_run_invalid",
+                "wait_project_unknown",
+                "wait_run_folder_unknown",
+                "wait_mission_unknown",
+                "wait_unsupported",
+                "wait_full"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -14769,7 +15130,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:bd49c061ada53bca7e06d0942d7f465a4fe816982740180f37c878fe7da9e141",
+    "digest": "sha256:4d6a7e7dd864ab74dc413f947f60046cdb959b0c6c05c95a0b1e99778f3bbd2e",
     "envelopes": {
         "access": {
             "answer": "value",
