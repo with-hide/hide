@@ -19,6 +19,7 @@ vi.mock("./microphone", async (actual) => {
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { DeskItem } from "../snapshot";
+import { useShellStore } from "../store";
 import { configureVoice, hideVoice, loseVoiceConnection, pressVoice, receiveVoiceFrame, releaseVoiceBox, useVoiceStore, type VoiceLink } from "./dictation";
 import { configureSpeech, VOICES_WAIT_MS, type SpeechHost } from "./speech";
 import { echoGrace, endTalk, HOLD_RETRY_MS, openTalkPort, startTalk, talkAnswered, talkPhase, useTalkAnswers, useTalkStore } from "./talk";
@@ -267,6 +268,33 @@ describe("talk mode", () => {
     expect(voice.cancelled).toBeGreaterThan(cancelled);
     // The connection's close cancels its session on the daemon itself; every other way out cancels it here.
     if (!kinds().includes("voice_cancel")) expect(_).toBe("the connection lost");
+  });
+
+  it("keeps the answer shown, says the failure in the log only, and listens again when the voice fails mid-answer", async () => {
+    const notes: string[] = [];
+    const before = useShellStore.getState().noteDiagnostic;
+    useShellStore.setState({ noteDiagnostic: (message: string) => void notes.push(message) });
+    try {
+      await talking();
+      phrase(0, "질문");
+      pause();
+      await final();
+      busy = false;
+      talkAnswered("room", { id: 9, text: "첫 문장이에요. 둘째 문장이에요." });
+      expect(phase()).toBe("reading");
+      // A runner or a system without an audio device: the voice starts and fails (Chromium's `synthesis-failed`).
+      readOn(false);
+      voice.queue.shift()!.onerror?.({ error: "synthesis-failed" } as SpeechSynthesisErrorEvent);
+      expect(phase()).toBe("listening");
+      expect(useTalkStore.getState().talk?.reading).toBeNull();
+      expect(notes).toContain("voice: talk reading answer 9 failed: synthesis-failed");
+      // Nothing for the person to act on reaches the box's line.
+      expect(useVoiceStore.getState().line).toBeNull();
+      // It goes on listening: the next turn's session is open.
+      expect(session()?.phase).toBe("listening");
+    } finally {
+      useShellStore.setState({ noteDiagnostic: before });
+    }
   });
 
   it("drops a talk still waiting for the model when the window or the tile is hidden, so none starts later", () => {

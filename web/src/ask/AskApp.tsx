@@ -491,6 +491,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Which thread's conversation it shows drawn, so the screen mini never asks again what this window asks already; none
   // while the list of past conversations stands in its place or the conversation's page is not drawn yet (review S2).
   const [thread, setThread] = useState<number | null>(null);
+  // Whether the conversation drawn answers, from the last written word until its post is on the page (`AskConversation`).
+  const [conversationBusy, setConversationBusy] = useState(false);
   // Whether a conversation is chosen here, drawn or not, which the size chosen by the window's edges stands for.
   const talking = talk.thread !== null;
   useEffect(() => {
@@ -501,7 +503,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     <FileDropZone tray={tray} className="contents" data-ask-drop="true">
       <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
         <AskHead platform={platform} title={row?.title || t("ask.keys.new")} listing={listing} canOpen={!sending && (draft.trim() !== "" || tray.files.length > 0 || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onHistory={() => setListing((open) => !open)} onNew={newTalk} onOpen={() => send(true)} onFold={() => away("fold")} />
-        {listing ? <AskHistory rows={rows} shown={talk.thread} more={section?.sources_more?.[DEFAULT_BOT] ?? 0} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} onDrawn={setThread} /></LinkOpenContext.Provider> : null}
+        {listing ? <AskHistory rows={rows} shown={talk.thread} more={section?.sources_more?.[DEFAULT_BOT] ?? 0} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} onDrawn={setThread} onBusy={setConversationBusy} /></LinkOpenContext.Provider> : null}
         {!listing && talk.thread === null && talk.previous ? <AskPrevious row={threadRow(talk.previous.thread, section)} just={talk.previous.just} onContinue={continueTalk} /> : null}
         <AskBox
           update={target}
@@ -529,7 +531,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
           }}
           onSettings={() => bridge?.openSettings()}
           talkSend={talkSend}
-          busy={shownWorks || sending}
+          busy={shownWorks || conversationBusy || sending}
           tray={tray}
         />
       </AskCard>
@@ -868,7 +870,7 @@ const NOT_BEGUN: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], m
  * first drew it, on through everything after it, its answer being written included and a message that waits for the
  * turn before it. A press keeps it.
  */
-function AskConversation({ row, named, dispatch, press, onOpenHide, onFile, onDrawn }: { row: DeskThreadRow; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void; onFile: (file: FoundAnswerPath) => void; /** Its thread once its page is drawn, null when it goes. */ onDrawn: (thread: number | null) => void }) {
+function AskConversation({ row, named, dispatch, press, onOpenHide, onFile, onDrawn, onBusy }: { row: DeskThreadRow; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void; onFile: (file: FoundAnswerPath) => void; /** Its thread once its page is drawn, null when it goes. */ onDrawn: (thread: number | null) => void; /** Whether it answers: its turn works, or its answer waits for the page to hold its post (talk's 답하는 중). */ onBusy: (busy: boolean) => void }) {
   const { t } = useInterfaceTranslation();
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
   const read = useDeskThreadPage(row.number, row.rev, sweep);
@@ -906,6 +908,11 @@ function AskConversation({ row, named, dispatch, press, onOpenHide, onFile, onDr
   const working = useMemo(() => threadTurnLine(liveTurn, row, asks, read.page?.queued[0]?.at_ms ?? null), [liveTurn, row, asks, read.page]);
   // The answer stays on its line from its last written word to the stored reply the page reads after the turn's end.
   const answer = useAnswerTurn(row.number, liveTurn, row.rev, read.page?.row.rev ?? null);
+  const answers = answer !== null || working !== null;
+  useEffect(() => {
+    onBusy(answers);
+    return () => onBusy(false);
+  }, [answers, onBusy]);
   const liveAnswer = useMemo<DeskLiveAnswer | null>(() => (answer ? { text: answer.text, lines: answer.lines, cut: answer.lines_cut, compactions: answer.compactions, mentions: answer.mentions, missions: answer.missions, automations: answer.automations } : working ? NOT_BEGUN : null), [answer, working]);
   const face = rowBotFace(row, desk);
   const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: read.page?.agent ?? row.agent }), [face, read.page?.agent, row.agent, t]);

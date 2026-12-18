@@ -87,11 +87,14 @@ test("talks in the bot room: the waveform listens, the words go marked 🎤 at t
       await expect(spoken).toContainText(/settings/i, { timeout: 90_000 }); // wait-ok: the model loaded, the phrase was transcribed, the pause ended the turn and the core took it
       await expect(room.locator('[data-desk-item="reply"][data-desk-reply="done"]').last()).toContainText("Done", { timeout: 60_000 }); // wait-ok: the seat's process starts and answers one turn
 
-      // The answer is read with the system voice, or, on a runner with none, only shown.
+      // The answer is read with the system voice; a runner whose voice cannot speak (no audio device) proves the failure
+      // path instead, and one with no voice the no-voice path, each said in its log.
       const voices = await page.evaluate(() => speechSynthesis.getVoices().map((one) => `${one.name} (${one.lang})`));
       if (voices.length > 0) {
-        await expect.poll(async () => (await watched(page)).speech.some((one) => one === "start:Done" || one.startsWith("error:")), { timeout: 30_000 }).toBe(true); // wait-ok: the system voice starts the answer
-        await expect.poll(async () => (await watched(page)).speech, { timeout: 30_000 }).toContain("end:Done"); // wait-ok: the system voice reads the answer through
+        await expect.poll(async () => (await watched(page)).speech.some((one) => one === "start:Done" || one.startsWith("error:")), { timeout: 30_000 }).toBe(true); // wait-ok: the system voice starts the answer or fails
+        const failed = (await watched(page)).speech.find((one) => one.startsWith("error:"));
+        if (failed) console.log(`voice-talk: this runner lists ${voices.length} voices but its voice failed (${failed}); it proves the failure path: the answer shows, the failure goes to the log, it listens again`);
+        else await expect.poll(async () => (await watched(page)).speech, { timeout: 30_000 }).toContain("end:Done"); // wait-ok: the system voice reads the answer through
       } else {
         console.log("voice-talk: this runner lists no system voice; it proves the no-voice path: the answer shows, nothing is read");
         await expect(box.locator("[data-talk-no-voice]")).toBeVisible({ timeout: 10_000 }); // wait-ok: the page waits up to 1.5 s for voices
@@ -100,8 +103,9 @@ test("talks in the bot room: the waveform listens, the words go marked 🎤 at t
       // And it listens again, on a new engine session for the next turn.
       await expect(box.locator("[data-talk-bar='listening']")).toBeVisible({ timeout: 30_000 }); // wait-ok: the reading ends
       const round = await watched(page);
-      // 답하는 중 shows while the seat answers, which the stand-in may do faster than a frame.
-      const order = voices.length > 0 ? /listening converting (answering )?reading listening/ : /listening converting (answering )?listening/;
+      // 답하는 중 shows while the seat answers, which the stand-in may do faster than a frame, and 듣는 중 may stand between
+      // the turn's end and its answer's post reaching the page.
+      const order = voices.length > 0 ? /listening converting (answering )?(listening )?reading listening/ : /listening converting (answering )?listening/;
       expect(round.phases.filter((one) => one !== "off").join(" ")).toMatch(order);
       expect(round.spoken).toEqual(voices.length > 0 ? ["Done"] : []);
       expect(round.starts).toBe(2);

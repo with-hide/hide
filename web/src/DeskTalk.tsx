@@ -593,7 +593,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               escapeStops={!asks}
               talkSend={talks ? talkSend : undefined}
               // The core's say on whether the conversation answers: its turn runs, opens or waits, or a send is on its way.
-              busy={turnLine !== null || preparing || send.sending}
+              // The answer stays its turn's from its last written word until the page holds its post (`useAnswerTurn`).
+              busy={turnLine !== null || answer !== null || preparing || send.sending}
             >
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
