@@ -35,7 +35,7 @@ import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, typ
 import { PostTools, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, type RailLink, type RailSize } from "../conversation/rail";
+import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
@@ -242,7 +242,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
     case "run": {
       const trail = <RunTrail run={row.run} open={opens && row.open} onToggle={opens ? () => onToggle(row.run.key, row.aliases) : undefined} size={size} onCopy={(text) => void words.copy(text, "command")} other={(line) => <WorkLine line={line} actions={actions} />} />;
       // A finished turn's one run stands off the rail as its one line; any other is a step, or hangs under the words before it.
-      return row.bare ? trail : <RailItem mark={row.under ? "none" : row.now ? "now" : "step"} link={link} size={size} data-rail-run={row.under ? "under" : "step"}>{trail}</RailItem>;
+      return <RailRun row={row} link={link} size={size}>{trail}</RailRun>;
     }
     case "trail":
       // A finished turn's steps in one line; the phone opens it too, its runs inside staying shut (no command is sent there).

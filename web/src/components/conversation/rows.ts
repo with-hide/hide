@@ -429,6 +429,25 @@ export function lastWordsAsAnswer<Row extends ConversationRow>(rows: readonly Ro
   return rows.map((row, index) => (index === at && row.kind === "progress" ? { ...row, kind: "text", live: false } : row)) as Row[];
 }
 
+/** A run's line or a step's title: the steps a working turn marks as its newest. */
+type StepLine = Extract<ConversationRow, { kind: "run" | "progress" }>;
+
+/**
+ * The running turn's newest step as its rail draws it, `steps` counting the turn's steps with it: the turn's one step
+ * stands alone off the rail (`bare`; a rail starts at two steps), and from two on the newest is `now` on the rail.
+ */
+export function newestStep(row: StepLine, steps: number): StepLine {
+  return steps === 1 ? { ...row, bare: true } : { ...row, now: true };
+}
+
+/**
+ * Whether a finished turn's steps are one run and nothing else (`others` counting the turn's steps its rows do not
+ * hold, Desk's items): that run's line stands as the turn's one line (`bare`) instead of folding into a `trail`.
+ */
+export function loneRun(steps: readonly ConversationRow[], others = 0): boolean {
+  return others === 0 && steps.length === 1 && steps[0]!.kind === "run";
+}
+
 /** Marks a run right after words as hung under them (`under`), their step's calls on the rail (frame dqk_SRhC8M ②). */
 export function hangRuns<Row extends ConversationRow>(rows: readonly Row[]): Row[] {
   return rows.map((row, index) => (row.kind === "run" && rows[index - 1]?.kind === "progress" ? { ...row, under: true } : row));
@@ -447,7 +466,7 @@ export function shapeSteps(rows: readonly ConversationRow[], { working, open, ke
     const last = steps.at(-1);
     if (!last || (last.kind !== "run" && last.kind !== "progress")) return shaped;
     // One step draws no rail, no dot and no line: its line alone, the working line under it (operator 2026-12-18).
-    return shaped.map((row) => (row === last ? (steps.length === 1 ? { ...row, bare: true } : { ...row, now: true }) : row));
+    return shaped.map((row) => (row === last ? newestStep(last, steps.length) : row));
   }
   return foldSteps(lastWordsAsAnswer(shaped), open, key);
 }
@@ -456,7 +475,7 @@ export function shapeSteps(rows: readonly ConversationRow[], { working, open, ke
 function foldSteps(shaped: readonly ConversationRow[], open: ReadonlySet<string>, key: string): ConversationRow[] {
   const steps = shaped.filter(isStep);
   if (steps.length === 0) return [...shaped];
-  if (steps.length === 1 && steps[0]!.kind === "run") return shaped.map((row) => (row.kind === "run" ? { ...row, bare: true } : row));
+  if (loneRun(steps)) return shaped.map((row) => (row.kind === "run" ? { ...row, bare: true } : row));
   const first = shaped.indexOf(steps[0]!);
   const trailKey = `${key}~trail`;
   const unfolded = open.has(trailKey);

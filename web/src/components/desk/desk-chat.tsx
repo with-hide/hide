@@ -44,7 +44,7 @@ import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, standsApart, type RailLink, type RailSize } from "../conversation/rail";
+import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
 import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
@@ -1058,7 +1058,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
       // How long it thought and the lines a cap left out stand on the turn's one line once it rests, and on its first run
       // only where that run is the turn's one line (`bare`).
       const trail = <RunTrail run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} size={size} thoughtMs={first && row.bare ? source.thoughtMs : null} cut={first ? source.cut : 0} onCopy={(text) => void actions.onCopy(text, "command")} />;
-      return row.bare ? trail : <RailItem mark={row.under ? "none" : row.now ? "now" : "step"} link={link} size={size} data-rail-run={row.under ? "under" : "step"}>{trail}</RailItem>;
+      return <RailRun row={row} link={link} size={size}>{trail}</RailRun>;
     }
     case "part": {
       const item = context.items.get(row.line);
@@ -1074,19 +1074,16 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} lead={false} />
         </RailItem>
       );
-    case "foot": {
-      if (!context.working) return null;
-      const working = (
-        // On the phone the line takes `--spacing-xs` above it, so it stands as far under the name as the desktop's under the
-        // words before it (8 px, operator 2026-12-11).
+    case "foot":
+      // Under the steps, off their rail, at the reply's own left edge (operator 2026-12-18). On the phone the line takes
+      // `--spacing-xs` above it, so it stands as far under the name as the desktop's under the words before it (8 px,
+      // operator 2026-12-11).
+      return context.working ? (
         <div className={cn("flex min-w-0 flex-col", size === "phone" && "pt-xs")} data-desk-item="working">
           <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
-      );
-      // Under the steps, off their rail, at the reply's own left edge (operator 2026-12-18), as A's working line stood.
-      return working;
-    }
+      ) : null;
     default:
       // Desk's turns hold no operator's words, views or questions of their own (`deskRows`).
       return null;

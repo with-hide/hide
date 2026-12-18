@@ -8,7 +8,7 @@ import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSes
 import type { DeskAutomationMention, DeskReplyEnd } from "../../snapshot";
 import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
 import { markdownSyntax } from "../../markdownSyntax";
-import { conversationRows, conversationTurns, cutShort, isStep, lastWordsAsAnswer, trailSummary, type AgentLine, type ConversationRow, type TrailSummary } from "../conversation/rows";
+import { conversationRows, conversationTurns, cutShort, isStep, lastWordsAsAnswer, loneRun, newestStep, trailSummary, type AgentLine, type ConversationRow, type TrailSummary } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
 export type DeskTurnSource = {
@@ -82,7 +82,7 @@ function foldReply(rows: DeskRow[], start: number, source: DeskTurnSource, open:
   const items = own.filter((row): row is Extract<DeskRow, { kind: "item" }> => row.kind === "item" && row.turn === source.key && stepItem(row.item));
   const steps = own.flatMap((row) => (row.kind === "segment" ? row.segment.rows.filter(isStep) : []));
   if (steps.length + items.length === 0) return;
-  if (items.length === 0 && steps.length === 1 && steps[0]!.kind === "run") {
+  if (loneRun(steps, items.length)) {
     for (const row of own) if (row.kind === "segment") row.segment.rows = row.segment.rows.map((one) => (one.kind === "run" ? { ...one, bare: true } : one));
     return;
   }
@@ -111,13 +111,11 @@ function settleLive(rows: readonly DeskRow[], start: number, source: DeskTurnSou
   const items = rows.slice(start).filter((row) => row.kind === "item" && row.turn === source.key && stepItem(row.item)).length;
   const steps = segments.flatMap((segment) => segment.rows.filter(isStep));
   const last = steps.at(-1);
-  const one = steps.length + items === 1;
   for (const segment of segments) {
     segment.rows = segment.rows.map((row) => {
       if (row.kind !== "run" && row.kind !== "progress") return row;
-      const rest: ConversationRow = { ...row, bare: false, now: false };
-      if (row !== last) return rest;
-      return one ? { ...rest, bare: true } : { ...rest, now: true };
+      const rest = { ...row, bare: false, now: false };
+      return row === last ? newestStep(rest, steps.length + items) : rest;
     });
   }
 }
