@@ -68,9 +68,8 @@ import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
 import { NowList } from "./components/desk/glance-now";
 import { AutomationForm } from "./AutomationForm";
-import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type AutomationPresses, type AutomationRowAction, type NewAutomationForm } from "./components/desk/glance-automations";
-import type { AutoChange } from "./components/desk/auto-card";
-import { callAutomations } from "./automationCall";
+import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type NewAutomationForm } from "./components/desk/glance-automations";
+import { useAutomationPresses } from "./useAutomationPresses";
 import { AutomationDetail } from "./AutomationScreen";
 import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
 import { StartFolder } from "./components/desk/start-folder";
@@ -956,22 +955,6 @@ function useRoomThreadPresses(actions: Actions, bot: string) {
 function useDeskJobs(): Readonly<Record<string, DeskJob>> {
   const section = useShellStore((s) => s.deskJobs);
   return useMemo(() => Object.fromEntries((section?.jobs ?? NO_JOBS).map((job) => [job.id, job])), [section]);
-}
-
-/**
- * What an automation card's presses do inside the room: the automation screen's actions, its 알림 and 끝 changed through its
- * edit call (a refusal is the core's to log; the card draws what the section then says), and words put into the bot's box.
- */
-function useAutomationPresses(actions: Actions, bot: string): AutomationPresses {
-  return useMemo(() => ({
-    onAction: (id: string, action: AutomationRowAction) => (action === "edit" ? actions.editAutomation(id, "bot") : actions.automation(action, id)),
-    onChange: (id: string, change: AutoChange) => {
-      void callAutomations({ call: "edit", id, ...change }).then((answer) => {
-        if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation card change: ${answer.code}`);
-      });
-    },
-    onCompose: (text: string) => actions.deskCompose(bot, text),
-  }), [actions, bot]);
 }
 
 /**

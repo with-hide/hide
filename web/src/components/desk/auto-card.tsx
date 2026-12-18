@@ -1,14 +1,16 @@
 import { ChevronDownIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
-import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, rowLine, rowWhen, whenLine, type AutoFacts, type AutoKind, type AutoMark, type Words } from "../../autoCard";
+import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
+import { onceText, scheduleText } from "../../automationWords";
 import { useWordsIn } from "../../automationMarks";
 import { cn } from "../../lib/utils";
-import type { AutomationMethod, AutomationNotify, AutomationUntil } from "../../snapshot";
+import type { AutomationDraftCard, AutomationMethod, AutomationNotify, AutomationSchedule, AutomationUntil } from "../../snapshot";
 import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Switch } from "../ui/switch";
 
 // The automation card (round-3 카드, Doop part AutoCard; scenarios S1-S3, 정한 것 1, 3, 12): one part that stands under the bot's
@@ -272,5 +274,139 @@ export function AutoRow({ automation, zone, open, size = "desk", onToggle }: { a
       <span className="min-w-0 flex-1" />
       <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{rowWhen(automation, words)}</span>
     </RowButton>
+  );
+}
+
+/** What registering a draft sends: its lines as they stand now, and whether its first run goes at once. */
+export type DraftRegistration = { card: AutomationDraftCard; schedule: AutomationSchedule; notify: AutomationNotify; until: AutomationUntil | null; runNow: boolean };
+
+/**
+ * A draft the bot put on its reply (S2, S4, 정한 것 1, 2): the card's lines from the start with `초안` at its head, 언제 alone on the
+ * warning fill while it is the blank, offering picks and `직접` (said in words); `[등록]` and `[등록하고 지금 한 번 해보기]` stay
+ * dimmed until it is filled. A register the core refused keeps the card and logs why.
+ */
+export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose }: { card: AutomationDraftCard; zone: string | undefined; size?: AutoCardSize; onRegister: (registration: DraftRegistration) => Promise<boolean>; onCompose: (text: string) => void }) {
+  const words = useWordsIn(zone);
+  const { t, language } = words;
+  const [picked, setPicked] = useState<AutomationSchedule | null>(null);
+  const [notify, setNotify] = useState<AutomationNotify>(card.notify ?? "found");
+  const [until, setUntil] = useState<AutomationUntil | null>(card.until ?? null);
+  const [sending, setSending] = useState(false);
+  const schedule = card.schedule ?? picked;
+  const kind: AutoKind = schedule?.kind === "once" ? "clock" : "repeat";
+  const register = (runNow: boolean) => {
+    if (!schedule || sending) return;
+    setSending(true);
+    void onRegister({ card, schedule, notify, until, runNow }).then(() => setSending(false));
+  };
+  const when = card.schedule ? (
+    <span data-auto-card-when="true">{card.schedule.kind === "once" ? t("autoCard.when.once", { when: onceText(card.schedule, language, t) }) : scheduleText(card.schedule, language, t)}</span>
+  ) : (
+    <ToggleGroup
+      type="single"
+      variant="pill"
+      className="flex-wrap gap-xs"
+      value={picked === null ? "" : String(WHEN_PICKS.findIndex((pick) => scheduleText(pick, language, t) === scheduleText(picked, language, t)))}
+      onValueChange={(value) => (value === OWN ? onCompose(t("autoCard.prompt.when", { name: card.name })) : setPicked(value === "" ? null : WHEN_PICKS[Number(value)]!))}
+      aria-label={t("autoCard.field.when")}
+      data-auto-when-picks="true"
+    >
+      {WHEN_PICKS.map((pick, index) => <ToggleGroupItem key={index} variant="pill" size="sm" value={String(index)} data-auto-when-pick={index}>{scheduleText(pick, language, t)}</ToggleGroupItem>)}
+      <ToggleGroupItem variant="pill" size="sm" value={OWN} data-auto-when-pick="own">{t("autoCard.whenOwn")}</ToggleGroupItem>
+    </ToggleGroup>
+  );
+  return (
+    <section className={cardFrame(size)} aria-label={card.name} data-auto-draft={card.name}>
+      <span className="flex min-w-0 items-center gap-sm">
+        <AutoKindIcon kind={kind} className="text-subtle-foreground" />
+        <span className="min-w-0 truncate text-title font-semibold text-foreground">{card.name}</span>
+        <span className="min-w-0 flex-1" />
+        <span className="shrink-0 text-caption text-muted-foreground">{t("autoCard.draft")}</span>
+      </span>
+      <AutoLines
+        size={size}
+        dimmed={false}
+        when={when}
+        whenGap={!card.schedule && picked === null}
+        task={card.task}
+        method={card.method ?? null}
+        notify={notify}
+        end={endText({ until: until ?? undefined, schedule: schedule ?? { kind: "daily", time: "" }, notify }, t)}
+        until={until}
+        words={words}
+        onTask={() => onCompose(t("autoCard.prompt.task", { name: card.name, task: card.task }))}
+        onNotify={setNotify}
+        onUntil={setUntil}
+        onUntilDone={() => onCompose(t("autoCard.prompt.done", { name: card.name }))}
+      />
+      <span className={cn("mt-md flex min-w-0 items-center gap-sm", size === "phone" && "flex-wrap")} data-auto-draft-ready={schedule ? "yes" : "no"}>
+        <Button size="sm" disabled={!schedule || sending} onClick={() => register(false)} data-auto-draft-register="true">{t("autoCard.register")}</Button>
+        <Button variant="secondary" size="sm" disabled={!schedule || sending} onClick={() => register(true)} data-auto-draft-register-try="true">{t("autoCard.registerTry")}</Button>
+      </span>
+    </section>
+  );
+}
+
+/** The draft's `직접`: a time the picks do not hold is said in words. */
+const OWN = "own";
+
+/**
+ * The cards under a bot's reply (decision 13, 정한 것 19): each draft, or the automation registered from it in its place, then
+ * the automations made outright from it. Under them stand the reply's thread lines, the automation's thread among them.
+ */
+export function ReplyAutomationCards<A extends AutoFacts>({ cards, zone, size = "desk", presses, onRegister }: { cards: readonly ReplyCard<A>[]; zone: string | undefined; size?: AutoCardSize; presses: AutoCardPresses; onRegister: (draft: number, registration: DraftRegistration) => Promise<boolean> }) {
+  if (cards.length === 0) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-sm pt-xs" data-auto-reply-cards={cards.length}>
+      {cards.map((one) => (one.automation ? (
+        <AutoCard key={one.automation.id} automation={one.automation} zone={zone} size={size} presses={presses} />
+      ) : (
+        <AutoDraftCard key={`draft-${one.draft}`} card={one.card!} zone={zone} size={size} onRegister={(registration) => onRegister(one.draft!, registration)} onCompose={presses.onCompose} />
+      )))}
+    </div>
+  );
+}
+
+/** What a bottom question's presses reach: one of its choices sent as the thread's answer, the stopped automation on again, its thread. */
+export type BottomAskPresses = {
+  onAnswer: (ask: Extract<BottomAsk, { kind: "ask" | "call" }>, choice: string) => Promise<boolean>;
+  onResume: (id: string) => void;
+  onThread: (thread: number) => void;
+};
+
+/**
+ * A question Hide places at the bottom of a bot's conversation (Doop part BottomAsk; S7, S12, S13; 정한 것 9, 35-37): the same
+ * question its automation's thread asks, word for word, on the ask surface, its head saying where it comes from; a choice
+ * answers the thread's one question wherever else it stands, the first on the ask's amber; a stop offers `다시 켜기` and
+ * `스레드로`. Once answered the core takes it away; the thread keeps the answer.
+ */
+export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: BottomAsk; zone: string | undefined; size?: AutoCardSize; presses: BottomAskPresses }) {
+  const words = useWordsIn(zone);
+  const { t } = words;
+  const [sending, setSending] = useState(false);
+  const answer = (choice: string) => {
+    if (ask.kind === "stop" || sending) return;
+    setSending(true);
+    void presses.onAnswer(ask, choice).then(() => setSending(false));
+  };
+  const choices = ask.kind === "stop" ? null : ask.choices;
+  return (
+    <section className={cn("flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 break-keep", size === "phone" ? "p-md" : "px-lg py-md")} aria-label={bottomAskHead(ask, words)} data-auto-bottom-ask={ask.kind} data-auto-bottom-ask-of={ask.automation.id}>
+      <span className="flex min-w-0 items-center gap-xs text-caption font-medium text-warning">
+        <AutoKindIcon kind={ask.kind === "call" ? "clock" : "repeat"} />
+        <span className="min-w-0 truncate">{bottomAskHead(ask, words)}</span>
+      </span>
+      <p className="min-w-0 whitespace-pre-wrap text-subhead text-foreground" data-auto-bottom-ask-question="true">{ask.question}</p>
+      <span className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">
+        {choices === null ? (
+          <>
+            <Button variant="ask" size="sm" onClick={() => presses.onResume(ask.automation.id)} data-auto-bottom-ask-resume="true">{t("autoCard.stop.resume")}</Button>
+            {ask.thread !== null ? <Button variant="secondary" size="sm" onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
+          </>
+        ) : choices.length > 0 ? choices.map((choice, index) => (
+          <Button key={choice} variant={index === 0 ? "ask" : "secondary"} size="sm" disabled={sending} onClick={() => answer(choice)} data-auto-bottom-ask-choice={index}>{choice}</Button>
+        )) : ask.thread !== null ? <Button variant="secondary" size="sm" onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
+      </span>
+    </section>
   );
 }

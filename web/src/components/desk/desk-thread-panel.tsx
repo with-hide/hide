@@ -405,7 +405,10 @@ export function ThreadMoreMenu({ row, folders, chord, picking, onPicking, onFile
     ? folders.map((folder) => ({ id: `files:${folder.id}`, label: `${t("desk.room.files")} · ${folder.label}`, unavailable: null }))
     : [{ id: "files", label: folders.length === 1 ? `${t("desk.room.files")} · ${folders[0]!.label}` : t("desk.room.files"), unavailable: folders.length === 0 ? t("desk.panel.filesNone") : null, shortcut: chord ?? undefined }];
   const menu = row ? threadRowMenu(row, t).filter((entry): entry is MenuEntry<Exclude<ThreadRowAction, "open">> => entry.id !== "open") : [];
-  const items: MenuEntry<ThreadMoreId>[] = [...files, ...menu.map((entry, index) => (index === 0 ? { ...entry, separated: true } : entry))];
+  // `↻ 반복하기` heads the menu over `파일` (round-3 정한 것 4).
+  const repeat = menu.filter((entry) => entry.id === "repeat");
+  const rest = menu.filter((entry) => entry.id !== "repeat");
+  const items: MenuEntry<ThreadMoreId>[] = [...repeat, ...files.map((entry, index) => (index === 0 && repeat.length > 0 ? { ...entry, separated: true } : entry)), ...rest.map((entry, index) => (index === 0 ? { ...entry, separated: true } : entry))];
   const label = t("desk.panel.menu");
   return (
     <EntryDropdown

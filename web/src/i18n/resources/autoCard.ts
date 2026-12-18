@@ -75,6 +75,7 @@ export const autoCardEnglish = {
   "autoCard.example.until": "Tell me once it is published",
   "autoCard.example.untilHint": "Until it is done · once",
   "autoCard.repeat": "Repeat",
+  "autoCard.repeatMenu": "Repeat · make what this thread did an automation",
   "autoCard.repeatHint": "Make what this thread did an automation",
   "autoCard.repeatAsk": "Repeat what #{{thread}} did as an automation",
   "autoCard.bottom.ask": "{{name}} {{thread}} asks · {{time}}",
@@ -85,6 +86,8 @@ export const autoCardEnglish = {
   "autoCard.stop.resume": "Turn on again",
   "autoCard.stop.thread": "Go to thread",
   "autoCard.threadResting": "Resting · next {{when}}",
+  "autoCard.whenOwn": "Other",
+  "autoCard.prompt.when": "Run {{name}} ",
   "autoCard.threadNext": "Next {{when}}",
 };
 
@@ -161,6 +164,7 @@ const ko = {
   "autoCard.example.until": "공개되면 알려줘",
   "autoCard.example.untilHint": "될 때까지 · 한 번",
   "autoCard.repeat": "반복하기",
+  "autoCard.repeatMenu": "반복하기 · 이 스레드가 한 일을 자동화로",
   "autoCard.repeatHint": "이 스레드가 한 일을 자동화로",
   "autoCard.repeatAsk": "#{{thread}}에서 한 일을 자동화로 반복해 줘",
   "autoCard.bottom.ask": "{{name}} {{thread}} 물어요 · {{time}}",
@@ -171,6 +175,8 @@ const ko = {
   "autoCard.stop.resume": "다시 켜기",
   "autoCard.stop.thread": "스레드로",
   "autoCard.threadResting": "쉬는 중 · 다음 {{when}}",
+  "autoCard.whenOwn": "직접",
+  "autoCard.prompt.when": "{{name}} · 이때 해 줘: ",
   "autoCard.threadNext": "다음 {{when}}",
 } satisfies Catalog<typeof autoCardEnglish>;
 
@@ -247,6 +253,7 @@ const zh = {
   "autoCard.example.until": "发布了就告诉我",
   "autoCard.example.untilHint": "直到完成 · 一次",
   "autoCard.repeat": "重复",
+  "autoCard.repeatMenu": "重复 · 把这个话题做的事变成自动化",
   "autoCard.repeatHint": "把这个话题做的事变成自动化",
   "autoCard.repeatAsk": "把 #{{thread}} 做的事做成自动化重复",
   "autoCard.bottom.ask": "{{name}} {{thread}} 在问 · {{time}}",
@@ -257,6 +264,8 @@ const zh = {
   "autoCard.stop.resume": "重新开启",
   "autoCard.stop.thread": "去话题",
   "autoCard.threadResting": "休息中 · 下次 {{when}}",
+  "autoCard.whenOwn": "自定",
+  "autoCard.prompt.when": "{{name}} 在这时运行：",
   "autoCard.threadNext": "下次 {{when}}",
 } satisfies Catalog<typeof autoCardEnglish>;
 
@@ -333,6 +342,7 @@ const ja = {
   "autoCard.example.until": "公開されたら教えて",
   "autoCard.example.untilHint": "終わるまで · 一回",
   "autoCard.repeat": "繰り返す",
+  "autoCard.repeatMenu": "繰り返す · このスレッドがしたことを自動化に",
   "autoCard.repeatHint": "このスレッドがしたことを自動化に",
   "autoCard.repeatAsk": "#{{thread}} でしたことを自動化で繰り返して",
   "autoCard.bottom.ask": "{{name}} {{thread}} が聞いています · {{time}}",
@@ -343,6 +353,8 @@ const ja = {
   "autoCard.stop.resume": "もう一度オン",
   "autoCard.stop.thread": "スレッドへ",
   "autoCard.threadResting": "休憩中 · 次は {{when}}",
+  "autoCard.whenOwn": "自分で",
+  "autoCard.prompt.when": "{{name}} をこの時に: ",
   "autoCard.threadNext": "次は {{when}}",
 } satisfies Catalog<typeof autoCardEnglish>;
 

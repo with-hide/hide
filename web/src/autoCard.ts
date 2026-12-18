@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { onceText, onceTaken, pauseReasonText, scheduleText, whenText } from "./automationWords";
 import type { InterfaceLanguage } from "./i18n/locale";
 import { withParticle } from "./i18n/particle";
-import type { Automation, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
+import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
 
 // A bot automation as its room draws it (round-3, mission-169 scenarios S1-S18): the card that stands in the conversation,
 // the 자동화 tab's row that is that card folded, the tab's four groups, and the question Hide places at the bottom of the
@@ -12,7 +12,7 @@ import type { Automation, AutomationNotify, AutomationOutcome, AutomationPauseRe
 type Translate = TFunction<"translation">;
 
 /** What a card, a row and the room's lines read an automation from: the phone's projection carries these too. */
-export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "reads_as" | "next_run_at_unix_ms" | "paused" | "running" | "done" | "thread" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> &
+export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "reads_as" | "next_run_at_unix_ms" | "paused" | "running" | "done" | "thread" | "origin" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> &
   Partial<Pick<Automation, "task" | "method">> & { records?: readonly { kind: string }[] };
 
 /** Its mark (정한 것 16, 29): ↻ for one that repeats or waits, ◷ for a once time and a bot's follow-up. */
@@ -214,3 +214,23 @@ export function bottomAskHead(ask: BottomAsk, words: Words): string {
   if (ask.kind === "stop") return t("autoCard.bottom.stop", { name: withParticle(ask.automation.name, "subject", language), time });
   return t("autoCard.bottom.ask", { name: ask.automation.name, thread: withParticle(`#${ask.thread}`, "subject", language), time });
 }
+
+/**
+ * The cards a bot's reply holds (decision 13, 정한 것 1, 19): each draft the bot put on it, drawn as the automation registered
+ * from it once one is (its `origin` names this reply and that draft), then the automations made outright from this reply.
+ */
+export type ReplyCard<A extends AutoFacts> = { draft: number; card: AutomationDraftCard; automation: A | null } | { draft: null; card: null; automation: A };
+
+export function replyCards<A extends AutoFacts>(drafts: readonly AutomationDraftCard[] | undefined, automations: readonly A[], thread: number, item: number): ReplyCard<A>[] {
+  const here = automations.filter((automation) => automation.origin?.thread === thread && automation.origin.item === item);
+  const cards: ReplyCard<A>[] = (drafts ?? []).map((card, draft) => ({ draft, card, automation: here.find((automation) => automation.origin?.draft === draft) ?? null }));
+  for (const automation of here) if (automation.origin?.draft === undefined) cards.push({ draft: null, card: null, automation });
+  return cards;
+}
+
+/** The 언제 picks a draft offers while its schedule is the blank (S2, 정한 것 2); other times are said in words (`직접`). */
+export const WHEN_PICKS = [
+  { kind: "daily", time: "09:00" },
+  { kind: "daily", time: "18:00" },
+  { kind: "weekdays", time: "09:00" },
+] as const satisfies readonly Automation["schedule"][];
