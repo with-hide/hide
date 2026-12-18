@@ -122,21 +122,18 @@ export function placeOrigin(rest: SnapshotRest | null, owner: KeyboardOwner = ke
     case "automations":
       return ui.automations.selected !== null && ui.automations.form === null ? { kind: "automation", automation_id: ui.automations.selected } : null;
     case "desk":
-      return deskPlace(ui.deskRoom, ui.deskNarrow);
+      return deskPlace(ui.deskRoom);
     default:
       return null;
   }
 }
 
 /**
- * Where in a bot's room the operator is (operator 2026-12-18): the thread at its right while its box is the one the
- * cursor was last in, or while the thread stands over the conversation of a narrow room; else the room itself, its
- * conversation.
+ * Where in a bot's room the operator is (operator 2026-12-18): the thread open at its right, as ⌘K's recent visits read
+ * it, else the room itself.
  */
-export function deskPlace(room: DeskRoomWindow, narrow: boolean): RecentPlace {
-  const thread = room.thread;
-  if (thread !== null && rightSide(room, false) === "thread" && (narrow || room.box === "side")) return { kind: "desk", bot: room.bot, thread };
-  return { kind: "desk", bot: room.bot };
+export function deskPlace(room: Pick<DeskRoomWindow, "bot" | "thread">): RecentPlace {
+  return room.thread === null ? { kind: "desk", bot: room.bot } : { kind: "desk", bot: room.bot, thread: room.thread };
 }
 
 /**

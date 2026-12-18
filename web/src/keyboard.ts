@@ -255,7 +255,7 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "desk":
       expectPlace(chosen.key);
-      // A thread comes to its room's right with its reply box taking the keyboard; the room, with its conversation's.
+      // A thread comes to its room's right with its reply box taking the keyboard; the room, with nothing at its right.
       if (target.thread === null) actions.openDeskConversation(target.bot);
       else actions.openDeskThread(target.thread, target.bot);
       return true;

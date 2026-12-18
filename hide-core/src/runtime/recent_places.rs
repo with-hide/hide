@@ -47,6 +47,24 @@ impl Runtime {
         if recent.first() == Some(&place) {
             return false;
         }
+        // A bot's room left for one of its threads gives the thread its spot
+        // (operator 2026-12-18): opening a thread goes through its room, and
+        // the recent chord from the thread goes back to where the operator was
+        // before the room, as it did when the room was one place.
+        if let (
+            RecentPlace::Desk {
+                bot,
+                thread: Some(_),
+            },
+            Some(RecentPlace::Desk {
+                bot: room,
+                thread: None,
+            }),
+        ) = (&place, recent.first())
+            && bot == room
+        {
+            recent.remove(0);
+        }
         recent.retain(|held| *held != place);
         recent.insert(0, place);
         recent.truncate(RECENT_PLACE_LIMIT);

@@ -188,7 +188,7 @@ export function App() {
     const unsubscribeScreen = useUiStore.subscribe((state, previous) => {
       const moved = state.screen !== previous.screen
         // Each bot's room and each thread at its right is a place of its own; a move to another one while Desk is in front is a visit.
-        || (state.screen?.kind === "desk" && placeKey(deskPlace(state.deskRoom, state.deskNarrow)) !== placeKey(deskPlace(previous.deskRoom, previous.deskNarrow)))
+        || (state.screen?.kind === "desk" && placeKey(deskPlace(state.deskRoom)) !== placeKey(deskPlace(previous.deskRoom)))
         || state.missions.selected !== previous.missions.selected
         || state.automations.selected !== previous.automations.selected
         || state.automations.form !== previous.automations.form

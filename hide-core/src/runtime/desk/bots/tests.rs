@@ -2116,8 +2116,9 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
 
 /// A thread at a room's right is a place of the recent order of its own,
 /// beside its bot's room (operator 2026-12-18): only a thread of that bot
-/// that is still there is recorded, and a deleted thread, or its bot deleted,
-/// takes its place with it.
+/// that is still there is recorded, a room left for one of its threads gives
+/// the thread its spot, and a deleted thread, or its bot deleted, takes its
+/// place with it.
 #[test]
 fn a_bot_thread_is_a_recent_place_until_it_or_its_bot_is_deleted() {
     let root = tempfile::tempdir().unwrap();
@@ -2142,12 +2143,14 @@ fn a_bot_thread_is_a_recent_place_until_it_or_its_bot_is_deleted() {
         "another bot's thread"
     );
     assert!(visit(&mut runtime, json!({"kind": "desk", "bot": "hide"})));
-    assert!(visit(&mut runtime, thread("hide", 1)));
     assert!(visit(&mut runtime, thread("b1", 2)));
+    assert!(visit(&mut runtime, thread("hide", 1)));
+    assert!(visit(&mut runtime, json!({"kind": "desk", "bot": "b1"})));
     assert!(visit(&mut runtime, thread("b1", 3)));
     assert_eq!(
         places(&runtime),
-        json!([thread("b1", 3), thread("b1", 2), thread("hide", 1), {"kind": "desk", "bot": "hide"}])
+        json!([thread("b1", 3), thread("hide", 1), thread("b1", 2), {"kind": "desk", "bot": "hide"}]),
+        "b1's room, left for its thread 3, gave it its spot; Hide's, left for another bot's thread, kept its own"
     );
 
     call(&mut runtime, json!({"delete": {"thread": 3}})).unwrap();
