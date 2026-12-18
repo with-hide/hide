@@ -79,9 +79,6 @@ pub(in crate::runtime) struct ChildEnds {
     /// [`SEEN_LIMIT`]: past it the oldest goes, logged.
     seen: BTreeMap<(String, u64), TurnEnd>,
     checkpoints: BTreeMap<String, TurnCheckpoint>,
-    /// A registration that this core saw in this pane before its observation
-    /// changed or disappeared. Pruned with the ledger and bound by its cap.
-    observed: HashMap<String, SeenAgent>,
     /// A registration whose agent left its pane mid-turn, with that exit as
     /// the rows stood before it left: the end its parent hears once the
     /// engine finds the pane its shell alone, by when the row is long gone.
@@ -94,92 +91,6 @@ pub(in crate::runtime) struct ChildEnds {
     /// `POSTED_LIMIT`): posted again, alone, once a cell is taken back, so a
     /// full set that does not move reads nothing again.
     refused: Vec<(Actor, ChildEnd)>,
-}
-
-struct SeenAgent {
-    actor: Actor,
-    raw_pane: String,
-    left: bool,
-}
-
-impl ChildEnds {
-    pub(super) fn remember_agent(
-        &mut self,
-        ledger: Option<&Ledger>,
-        observation: &super::delivery::Observation,
-    ) {
-        let actor = &observation.actor;
-        if observation.observed_at_unix_ms != 0
-            && actor.session.is_some()
-            && let Some(id) =
-                ledger.and_then(|ledger| crate::coordination::registered_id(ledger, actor))
-        {
-            self.observed.insert(
-                id,
-                SeenAgent {
-                    actor: actor.clone(),
-                    raw_pane: observation.raw_pane_id.clone(),
-                    left: false,
-                },
-            );
-        }
-    }
-
-    /// Whether this core saw `record`'s own agent in its pane and then saw
-    /// it leave (`remember_agent`): what a pane read as its shell alone is
-    /// known to follow, so its registration may end there.
-    pub(super) fn saw_leave(&self, record: &crate::coordination::AgentRecord) -> bool {
-        self.observed.get(&record.id).is_some_and(|seen| {
-            seen.raw_pane == record.pane && seen.actor.same_identity(&record.actor)
-        })
-    }
-
-    pub(super) fn read_departures(
-        &mut self,
-        device: &str,
-        payload: &crate::sidebar::SessionSnapshotPayload,
-    ) {
-        let mut seen = self
-            .observed
-            .values_mut()
-            .filter(|seen| seen.actor.device_id == device)
-            .peekable();
-        if seen.peek().is_none() {
-            return;
-        }
-        // Inspect the raw agents, including agents without a delivery
-        // observation. An unnamed or stale agent could still be the one seen.
-        let agents: HashMap<_, _> = payload
-            .agents
-            .iter()
-            .filter_map(|agent| Some((agent.pane_id.as_deref().or(agent.id.as_deref())?, agent)))
-            .collect();
-        // The engine's one reading of a pane its agent left: its shell alone,
-        // the agent's process gone (`ProjectedPane::runs_no_agent`), never a
-        // job the shell stopped, which still runs there.
-        let shells: BTreeSet<_> = payload
-            .panes
-            .iter()
-            .filter(|pane| pane.runs_no_agent)
-            .map(|pane| pane.pane_id.as_str())
-            .collect();
-        for seen in seen {
-            let left = match agents.get(seen.raw_pane.as_str()) {
-                Some(agent) => {
-                    !agent.telemetry_stale
-                        && agent
-                            .lineage_session
-                            .as_ref()
-                            .is_some_and(|session| Some(session) != seen.actor.session.as_ref())
-                }
-                None => shells.contains(seen.raw_pane.as_str()),
-            };
-            if seen.left != left {
-                seen.left = left;
-                self.panes_read += 1;
-            }
-        }
-    }
 }
 
 /// The ends the core keeps for the store to record ([`ChildEnds::seen`]):
@@ -264,9 +175,9 @@ impl Runtime {
             .iter()
             .map(|record| (record.id.as_str(), record))
             .collect();
-        self.child_ends.observed.retain(|id, seen| {
-            live.get(id.as_str())
-                .is_some_and(|record| record.actor.same_identity(&seen.actor))
+        self.seen_agents.retain_live(|id, actor| {
+            live.get(id)
+                .is_some_and(|record| record.actor.same_identity(actor))
         });
         self.child_ends
             .departed
@@ -574,11 +485,11 @@ impl Runtime {
         let Some(panes) = &read.panes else {
             return true;
         };
-        let seen = self.child_ends.observed.get(&record.id);
+        let left = self.seen_agents.left(&record.id);
         if !panes.contains(&record.pane) {
-            return seen.is_none() && !self.registrations_gone.contains_key(&record.id);
+            return left.is_none() && !self.registrations_gone.contains_key(&record.id);
         }
-        !seen.is_some_and(|seen| seen.left)
+        left != Some(true)
     }
 
     pub(crate) fn delivery_turn_checkpoints(&self) -> BTreeMap<String, TurnCheckpoint> {

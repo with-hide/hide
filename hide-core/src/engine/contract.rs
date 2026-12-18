@@ -2077,7 +2077,7 @@ fn a_restart_after_every_holder_is_gone_resumes_claude_and_codex_in_their_own_co
         })
     });
     assert!(
-        next.session(WAIT).unwrap().not_resumed.is_empty(),
+        next.session(WAIT).unwrap().not_resumed().is_empty(),
         "both were resumed"
     );
     for pane in [&claude, &codex] {

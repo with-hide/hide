@@ -29,8 +29,8 @@
 //! of a dozen panes still waiting their turn, leaves each to the next restore;
 //! a resume that could not be typed is tried once more after the others
 //! ([`RESUME_ATTEMPTS`]). An agent that is not resumed for good, in a pane
-//! that was restarted or adopted at its prompt, is named by the session
-//! (`ProjectionState::not_resumed`), and the core ends its registration, so
+//! that was restarted or adopted at its prompt, is named by its pane's
+//! projection (`NoAgent::NotResumed`), and the core ends its registration, so
 //! its row reads ended rather than running with nothing behind it. That is
 //! the agent whose resume could not be typed and the one whose typed resume
 //! ended without the agent running: its start's deadline passed with no
