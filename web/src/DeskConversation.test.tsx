@@ -227,6 +227,9 @@ describe("a bot's lasting conversation", () => {
     await open();
     expect(find("[data-scroll-anchor='2'] [data-desk-lines]")?.dataset.deskLines).toBe("4");
     expect(find("[data-scroll-anchor='4'] [data-desk-line='8']")).not.toBeNull();
+    // A line says its replies and how long ago after its number, as the reply bar did (operator 2026-12-18).
+    expect(find("[data-desk-line='8'] [data-desk-line-replies]")?.textContent).toBe("답글 1");
+    expect(find("[data-desk-line='8'] [data-desk-line-end]")?.dataset.deskLineEnd).toBe("ago");
     expect(lines()).toEqual(["7", "8"]);
     expect(find("[data-desk-lines-more]")?.textContent).toBe("지난 스레드 3개 더 보기");
     await press("[data-desk-lines-more]");
