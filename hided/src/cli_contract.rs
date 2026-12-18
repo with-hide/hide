@@ -714,6 +714,8 @@ const BROWSER_TARGET: &[Arg] = &[
 ];
 
 const UP_DOWN: Input = OneOf(&["up", "down"]);
+/// Where a bot automation's finding goes (round-3 decision 6).
+const NOTIFY: Input = OneOf(&["found", "collect", "call"]);
 const UP_DOWN_OR_REF: Input = Either(&UP_DOWN, &Ref);
 const DIRECTIONS: Input = OneOf(&["up", "down", "left", "right"]);
 const DIRECTION_OR_REF: Input = Either(&DIRECTIONS, &Ref);
@@ -3109,6 +3111,7 @@ pub const COMMANDS: &[Spec] = &[
             },
             switch("--run-now"),
             Opt {
+                value: Some(NOTIFY),
                 conflicts: &["--worktree"],
                 ..bot_keep("--notify", &["--bot"])
             },
@@ -3152,7 +3155,10 @@ pub const COMMANDS: &[Spec] = &[
             bot_keep("--model", &["--kind"]),
             bot_keep("--effort", &["--kind"]),
             optional("--repo", Text),
-            bot_keep("--notify", &[]),
+            Opt {
+                value: Some(NOTIFY),
+                ..bot_keep("--notify", &[])
+            },
             Opt {
                 conflicts: &["--until-done"],
                 ..bot_keep("--until", &[])
@@ -3270,7 +3276,10 @@ pub const COMMANDS: &[Spec] = &[
             clearing("--no-repo", &["--repo", "--bot"]),
             clearing("--worktree", &["--no-worktree", "--bot"]),
             clearing("--no-worktree", &["--worktree", "--bot"]),
-            bot_keep("--notify", &[]),
+            Opt {
+                value: Some(NOTIFY),
+                ..bot_keep("--notify", &[])
+            },
             cleared("--until", Text, &["--until-done", "--no-until"]),
             cleared("--until-done", Text, &["--until", "--no-until"]),
             clearing("--no-until", &["--until", "--until-done"]),
@@ -3292,7 +3301,7 @@ pub const COMMANDS: &[Spec] = &[
         words: &["automation", "report"],
         arguments: &[Arg {
             name: "outcome",
-            value: Key,
+            value: OneOf(&["found", "nothing", "unchecked", "done"]),
             required: true,
             value_with: None,
         }],

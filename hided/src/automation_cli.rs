@@ -338,8 +338,15 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             (None, false) if repeated.is_empty() => None,
             (None, _) => return Err("--method-step goes with --method".to_owned()),
         };
+        let notify = take("--notify");
+        if notify
+            .as_deref()
+            .is_some_and(|notify| !matches!(notify, "found" | "collect" | "call"))
+        {
+            return Err("--notify takes found, collect or call".to_owned());
+        }
         Keeps {
-            notify: take("--notify"),
+            notify,
             until,
             method,
         }
