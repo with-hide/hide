@@ -7,7 +7,7 @@
 //! passed with no session, so a person who dictates every few minutes waits
 //! for the load once while memory is not held for a feature no one uses.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_uint, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -253,6 +253,13 @@ pub(crate) fn run(body: Body) {
                     .collect();
                 let model = model.as_mut().expect("a begun run has a model");
                 let read = model.transcribe(&samples, run.language, &run.cancelled);
+                crate::note(crate::Note::Phrase {
+                    session,
+                    millis: (samples.len() * 1000 / crate::vad::RATE) as u32,
+                    words: read
+                        .as_ref()
+                        .map_or(0, |text| text.split_whitespace().count()),
+                });
                 // The phrase's audio is dropped here, once transcribed.
                 drop(samples);
                 let ended = match read {
@@ -417,14 +424,69 @@ pub struct Whisper {
     threads: i32,
 }
 
+/// The most backend lines a load keeps, and the most characters of each.
+const BACKEND_LINES: usize = 8;
+const BACKEND_LINE_CHARS: usize = 160;
+
+/// whisper.cpp's and ggml's log lines while a model loads, kept only when they
+/// name the device, the backend in use or the GPU chosen; `None` outside a
+/// load, when every line is dropped as whisper-rs's own quiet hook would.
+static LOAD_LINES: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+/// Sets the engine's log hook once: quiet, but for a load's backend lines.
+// The cast below changes nothing where bindgen types the level unsigned, and is
+// what makes the hook fit on Windows, where it is signed.
+#[cfg_attr(not(windows), allow(clippy::useless_transmute))]
+pub(crate) fn quiet_logs() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let heard: unsafe extern "C" fn(c_uint, *const c_char, *mut c_void) = heard;
+    // SAFETY: `heard` neither panics nor unwinds, and takes no user data. The
+    // level is a C enum, unsigned to bindgen on macOS and Linux and signed on
+    // Windows: the same 32 bits either way, passed the same way, and unread.
+    ONCE.call_once(|| unsafe {
+        whisper_rs::set_log_callback(Some(std::mem::transmute(heard)), std::ptr::null_mut())
+    });
+}
+
+/// whisper.cpp's log callback (`ggml_log_callback`).
+unsafe extern "C" fn heard(_level: c_uint, text: *const c_char, _: *mut c_void) {
+    if text.is_null() {
+        return;
+    }
+    // SAFETY: whisper.cpp passes a NUL-terminated line, alive for this call.
+    let line = unsafe { CStr::from_ptr(text) }.to_string_lossy();
+    let Ok(mut kept) = LOAD_LINES.lock() else {
+        return;
+    };
+    let Some(lines) = kept.as_mut() else {
+        return;
+    };
+    // The device's name, the backend in use and the choice of GPU, not each of the device's features.
+    let lower = line.to_ascii_lowercase();
+    let names = ["gpu name", "backend", "gpu_device", "no gpu", "using cpu"];
+    if lines.len() < BACKEND_LINES && names.iter().any(|name| lower.contains(name)) {
+        lines.push(line.trim().chars().take(BACKEND_LINE_CHARS).collect());
+    }
+}
+
 impl Whisper {
     /// Loads the model at `path`: Metal on macOS, the processor elsewhere.
+    /// The backend and device it started on are noted for the log.
     pub fn load(path: &Path) -> Result<Self, EngineFailed> {
+        if let Ok(mut kept) = LOAD_LINES.lock() {
+            *kept = Some(Vec::new());
+        }
         let context = whisper_rs::WhisperContext::new_with_params(
             path,
             whisper_rs::WhisperContextParameters::default(),
-        )
-        .map_err(|_| EngineFailed)?;
+        );
+        let lines = LOAD_LINES
+            .lock()
+            .ok()
+            .and_then(|mut kept| kept.take())
+            .unwrap_or_default();
+        crate::note(crate::Note::Backend { lines });
+        let context = context.map_err(|_| EngineFailed)?;
         let state = context.create_state().map_err(|_| EngineFailed)?;
         let threads =
             std::thread::available_parallelism().map_or(4, |count| count.get().min(8)) as i32;
