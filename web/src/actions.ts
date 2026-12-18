@@ -105,7 +105,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
-import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
+import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
 import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
@@ -3148,6 +3148,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** A dimmed box pressed, or words put in one from elsewhere (contract B21): it takes the cursor. */
     deskEnterBox(side: TalkSide) {
       ui().setDeskRoom((room) => enterBox(room, side));
+    },
+
+    /**
+     * Words put into bot `bot`'s conversation box from elsewhere in its room, not sent (round-3: an automation card's
+     * `고치기` and `될 때까지…`, an empty 자동화 tab's example): after what the box held, on a line of their own, and the box
+     * takes the cursor at their end.
+     */
+    deskCompose(bot: string, text: string) {
+      const now = ui().deskBoxes[botBox(bot)] ?? EMPTY_BOX;
+      ui().setDeskBox(botBox(bot), { draft: givenBack(now.draft, { text, mentions: [] }, "after"), caret: null });
+      this.openDeskBot(bot);
+      this.deskEnterBox("centre");
     },
 
     /**

@@ -1,0 +1,216 @@
+import type { TFunction } from "i18next";
+import { onceText, onceTaken, pauseReasonText, scheduleText, whenText } from "./automationWords";
+import type { InterfaceLanguage } from "./i18n/locale";
+import { withParticle } from "./i18n/particle";
+import type { Automation, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
+
+// A bot automation as its room draws it (round-3, mission-169 scenarios S1-S18): the card that stands in the conversation,
+// the 자동화 tab's row that is that card folded, the tab's four groups, and the question Hide places at the bottom of the
+// bot's conversation. Every value is the core's `automations` section; this module only decides which group, mark and
+// words those values read as, once, for the desktop and the phone alike.
+
+type Translate = TFunction<"translation">;
+
+/** What a card, a row and the room's lines read an automation from: the phone's projection carries these too. */
+export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "reads_as" | "next_run_at_unix_ms" | "paused" | "running" | "done" | "thread" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> &
+  Partial<Pick<Automation, "task" | "method">> & { records?: readonly { kind: string }[] };
+
+/** Its mark (정한 것 16, 29): ↻ for one that repeats or waits, ◷ for a once time and a bot's follow-up. */
+export type AutoKind = "repeat" | "clock";
+
+/** The tab's groups in the order they stand (정한 것 11, 33): 할 말 있음, 지켜보는 중, 예정, 끝남 (folded). */
+export type AutoGroup = "say" | "watch" | "planned" | "ended";
+export const AUTO_GROUPS: readonly AutoGroup[] = ["say", "watch", "planned", "ended"];
+
+/** A row's dot: the operator's turn (orange), a found last run (green), at rest, off or stopped quietly (dimmed), ended. */
+export type AutoMark = "ask" | "read" | "rest" | "off" | "end";
+
+/** A card's state: registered and on, off (its switch off or stopped), or ended by itself. */
+export type AutoState = "made" | "off" | "ended";
+
+export function autoKind(automation: Pick<Automation, "schedule">): AutoKind {
+  return automation.schedule.kind === "once" ? "clock" : "repeat";
+}
+
+/** It ended by itself (its day passed, a run reported done) or, once, its one time ran and is over. */
+export function autoEnded(automation: Pick<AutoFacts, "ended_at_unix_ms" | "schedule" | "paused" | "next_run_at_unix_ms" | "running">): boolean {
+  return automation.ended_at_unix_ms != null || (onceTaken(automation) && !automation.running);
+}
+
+/** A stop the operator made, or the thread they deleted (round-3 decision 22), rings nothing; every other stop is their turn. */
+export function quietPause(reason: AutomationPauseReason): boolean {
+  return reason === "operator" || reason === "thread_deleted";
+}
+
+export function autoState(automation: AutoFacts): AutoState {
+  if (autoEnded(automation)) return "ended";
+  return automation.paused ? "off" : "made";
+}
+
+/** Where its finding goes; absent reads `found` (round-3 decision 6). */
+export function autoNotify(automation: Pick<AutoFacts, "notify">): AutomationNotify {
+  return automation.notify ?? "found";
+}
+
+/**
+ * Its dot (정한 것 33): the operator's turn while its thread asks or it stopped for a person; green while its last run found
+ * something the main bot says, which counts in no unread number; dimmed while it is off or stopped quietly.
+ */
+export function autoMark(automation: AutoFacts): AutoMark {
+  if (autoEnded(automation)) return "end";
+  if (automation.thread?.ask) return "ask";
+  if (automation.paused) return quietPause(automation.paused.reason) ? "off" : "ask";
+  if (automation.outcomes?.last?.outcome === "found" && autoNotify(automation) !== "collect") return "read";
+  return "rest";
+}
+
+/** Whether a run of it ever went: a thread, a report, or (an older one) the runs its book keeps. */
+function hasRun(automation: AutoFacts): boolean {
+  return automation.thread != null || automation.outcomes?.last != null || ranBefore(automation);
+}
+
+/** Runs its book keeps from before reports (S20): one made before one thread per automation. */
+function ranBefore(automation: AutoFacts): boolean {
+  return automation.records?.some((record) => record.kind === "run") ?? false;
+}
+
+/**
+ * Its group (정한 것 11, 33): 할 말 있음 while its mark asks or says, 끝남 once ended, 예정 for a once time and one that has
+ * not run yet, 지켜보는 중 for the rest; one off or stopped quietly stays in its own group, dimmed.
+ */
+export function autoGroup(automation: AutoFacts): AutoGroup {
+  const mark = autoMark(automation);
+  if (mark === "end") return "ended";
+  if (mark === "ask" || mark === "read") return "say";
+  return autoKind(automation) === "clock" || !hasRun(automation) ? "planned" : "watch";
+}
+
+/** The automations in their groups, each group in the core's order. */
+export function autoGroups<A extends AutoFacts>(automations: readonly A[]): Record<AutoGroup, A[]> {
+  const groups: Record<AutoGroup, A[]> = { say: [], watch: [], planned: [], ended: [] };
+  for (const automation of automations) groups[autoGroup(automation)].push(automation);
+  return groups;
+}
+
+export type Words = { t: Translate; language: InterfaceLanguage; zone: string | undefined; now: number };
+
+/** `MM-DD` of a `YYYY-MM-DD` day. */
+const monthDay = (day: string): string => day.slice(5);
+
+/** The card's 언제 line, and the folded card's one line: how often and its next time, a once time, or stopped. */
+export function whenLine(automation: AutoFacts, words: Words): string {
+  const { t, language, zone, now } = words;
+  const schedule = automation.schedule;
+  if (schedule.kind === "once") {
+    const at = automation.next_run_at_unix_ms != null ? whenText(automation.next_run_at_unix_ms, now, zone, language, t) : onceText(schedule, language, t);
+    return t("autoCard.when.once", { when: at });
+  }
+  const often = scheduleText(automation.reads_as, language, t);
+  if (autoEnded(automation)) return often;
+  if (automation.running) return t("autoCard.when.running", { schedule: often });
+  if (automation.paused || automation.next_run_at_unix_ms == null) return t("autoCard.when.paused", { schedule: often });
+  return t("autoCard.when.next", { schedule: often, next: whenText(automation.next_run_at_unix_ms, now, zone, language, t) });
+}
+
+/** The 알림 line (round-3 decision 6): the three values only. */
+export function notifyText(notify: AutomationNotify, t: Translate): string {
+  return t(NOTIFY_WORDS[notify]);
+}
+
+export const NOTIFY_VALUES: readonly AutomationNotify[] = ["found", "collect", "call"];
+const NOTIFY_WORDS = { found: "autoCard.notify.found", collect: "autoCard.notify.collect", call: "autoCard.notify.call" } as const;
+export const NOTIFY_NAMES = { found: "autoCard.notify.found", collect: "autoCard.notify.collect", call: "autoCard.notify.callName" } as const;
+export const NOTIFY_HINTS = { found: "autoCard.notifyHint.found", collect: "autoCard.notifyHint.collect", call: "autoCard.notifyHint.call" } as const;
+
+/** The 끝 line: on until turned off, through a day, until a run reports it done, or a once time's one run. */
+export function endText(automation: Pick<AutoFacts, "until" | "schedule" | "notify">, t: Translate): string {
+  const until = automation.until;
+  if (until && "date" in until) return t("autoCard.end.date", { date: monthDay(until.date) });
+  if (until && "done" in until) return t("autoCard.end.done", { condition: until.done });
+  if (automation.schedule.kind === "once") return t(autoNotify(automation) === "call" ? "autoCard.end.onceCall" : "autoCard.end.once");
+  return t("autoCard.end.keep");
+}
+
+/** What a run reported, in a word, for a report that left no line of its own. */
+function outcomeText(outcome: AutomationOutcome, t: Translate): string {
+  return t(`autoCard.outcome.${outcome}`);
+}
+
+/**
+ * The `마지막 확인` line (round-3 카드): the call standing now, the time a call asked again comes back, the last report's line and
+ * time, or that no run went yet: before its first time, or, for one made before reports, since the update (S20).
+ */
+export function lastText(automation: AutoFacts, words: Words): string {
+  const { t, language, zone, now } = words;
+  if (automation.thread?.ask?.call) return t("autoCard.last.calling");
+  if (automation.again_at_unix_ms != null) return t("autoCard.last.again", { when: whenText(automation.again_at_unix_ms, now, zone, language, t) });
+  const last = automation.outcomes?.last;
+  if (last) return t("autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) });
+  if (ranBefore(automation)) return t("autoCard.last.update");
+  if (automation.next_run_at_unix_ms != null && !automation.paused) return t("autoCard.last.first", { when: whenText(automation.next_run_at_unix_ms, now, zone, language, t) });
+  return t("autoCard.last.none");
+}
+
+/** A row's second line (정한 것 34) and whether it asks for the eye: only values the core keeps. */
+export function rowLine(automation: AutoFacts, words: Words): { text: string; turn: boolean } {
+  const { t, language, zone, now } = words;
+  const ask = automation.thread?.ask;
+  if (ask) return { text: ask.question, turn: true };
+  if (automation.paused) {
+    if (automation.paused.reason === "operator") return { text: t("autoCard.line.off"), turn: false };
+    return { text: pauseReasonText(automation.paused.reason, t), turn: !quietPause(automation.paused.reason) };
+  }
+  const outcomes = automation.outcomes;
+  const last = outcomes?.last;
+  if (last && last.outcome === "found") return { text: t("autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) }), turn: false };
+  if ((outcomes?.unchecked ?? 0) > 0) return { text: t("autoCard.line.unchecked", { count: outcomes!.unchecked }), turn: false };
+  if ((outcomes?.quiet ?? 0) > 0) {
+    const found = outcomes!.found_at_unix_ms;
+    return { text: found != null ? t("autoCard.line.quiet", { count: outcomes!.quiet, when: whenText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
+  }
+  if (last?.note) return { text: last.note, turn: false };
+  if (autoNotify(automation) === "call") return { text: t("autoCard.notify.callName"), turn: false };
+  if (autoNotify(automation) === "collect") return { text: t("autoCard.notify.collect"), turn: false };
+  return { text: "", turn: false };
+}
+
+/** A row's right end: how often it repeats, or a once time's date and time. */
+export function rowWhen(automation: AutoFacts, words: Words): string {
+  const { t, language, zone, now } = words;
+  if (automation.schedule.kind !== "once") return scheduleText(automation.reads_as, language, t);
+  return automation.next_run_at_unix_ms != null ? whenText(automation.next_run_at_unix_ms, now, zone, language, t) : onceText(automation.schedule, language, t);
+}
+
+/**
+ * A question Hide places at the bottom of a bot's conversation, word for word (round-3 놓치지 않기, 정한 것 9, 35, 37): a run's
+ * thread asking, the automation's own call, or an automation stopped for a person, with no words of an AI's.
+ */
+export type BottomAsk =
+  | { kind: "ask"; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
+  | { kind: "call"; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
+  | { kind: "stop"; automation: AutoFacts; thread: number | null; question: string; at: number };
+
+/** The questions at the bottom of bot `bot`'s conversation, the oldest first. */
+export function bottomAsks(automations: readonly AutoFacts[], bot: string, t: Translate): BottomAsk[] {
+  const asks: BottomAsk[] = [];
+  for (const automation of automations) {
+    const thread = automation.thread;
+    if (thread && thread.bot === bot && thread.ask) {
+      const ask = thread.ask;
+      asks.push({ kind: ask.call ? "call" : "ask", automation, thread: thread.number, item: ask.item ?? null, question: ask.question, choices: ask.choices ?? [], at: ask.at_ms });
+    } else if (automation.paused && !quietPause(automation.paused.reason) && automation.paused.reason === "unchecked" && (thread?.bot ?? bot) === bot) {
+      const note = automation.outcomes?.last?.note;
+      asks.push({ kind: "stop", automation, thread: thread?.number ?? null, question: note ? t("autoCard.stop.because", { note }) : t("autoCard.stop.plain"), at: automation.paused.at_unix_ms });
+    }
+  }
+  return asks.sort((a, b) => a.at - b.at);
+}
+
+/** A bottom question's head: `↻ <name> #n이 물어요 · 09:01`, `◷ 불러 주기 · 09:00`, `↻ <name>이 멈췄어요 · 09:01`. */
+export function bottomAskHead(ask: BottomAsk, words: Words): string {
+  const { t, language, zone, now } = words;
+  const time = whenText(ask.at, now, zone, language, t);
+  if (ask.kind === "call") return t("autoCard.bottom.call", { time });
+  if (ask.kind === "stop") return t("autoCard.bottom.stop", { name: withParticle(ask.automation.name, "subject", language), time });
+  return t("autoCard.bottom.ask", { name: ask.automation.name, thread: withParticle(`#${ask.thread}`, "subject", language), time });
+}
