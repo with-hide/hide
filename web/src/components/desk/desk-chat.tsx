@@ -383,7 +383,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], mine = false
   }
   return (
     <div className={cn("flex min-w-0 flex-col gap-xs", mine && cn("items-end", MINE_WIDTH))} data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
-      <div className={cn(MESSAGE_COLUMN, "gap-xs", mine && "items-end", queued && "opacity-(--opacity-secondary)")}>
+      <div className={cn(MESSAGE_COLUMN, "gap-xs", mine && "max-w-full items-end", queued && "opacity-(--opacity-secondary)")}>
         {body && menu ? <PostMenu post={menu.post} menu={menu.actions}>{body}</PostMenu> : body}
         <SentFiles attachments={attachments} menu={menu} />
       </div>
