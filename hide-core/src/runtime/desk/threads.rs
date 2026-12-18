@@ -806,7 +806,8 @@ impl Threads {
     }
 
     /// Bot `bot`'s source conversation from `source`, if it has one: the
-    /// one thread every message from there joins (mission-156, E2).
+    /// thread a message from there that names none joins (mission-156, E2),
+    /// of Hide & Peek's many the one that moved last.
     pub(super) fn by_source(
         &self,
         bot: &str,
@@ -814,7 +815,8 @@ impl Threads {
     ) -> Option<u64> {
         self.lines
             .values()
-            .find(|line| line.source == Some(source) && recorded_bot(line) == bot)
+            .filter(|line| line.source == Some(source) && recorded_bot(line) == bot)
+            .max_by_key(|line| (line.last_at_ms, line.number))
             .map(|line| line.number)
     }
 
@@ -1002,9 +1004,9 @@ impl Threads {
         let gone: Vec<u64> = self
             .lines
             .values()
-            // A source conversation is one per bot and source, so it never
-            // makes the index grow and never goes (mission-156, E2).
-            .filter(|line| !line.lasting() && !works(line))
+            // The bot's lasting conversation is one per bot and never goes;
+            // its Hide & Peek conversations, many, leave as any thread.
+            .filter(|line| !line.is_conversation() && !works(line))
             .take(over)
             .map(|line| line.number)
             .collect();
@@ -2169,8 +2171,32 @@ impl Runtime {
             }
             at += 1;
         }
+        // A bot's Hide & Peek conversations, the one that moved last first;
+        // past [`DESK_HOTKEY_ROWS`] a bot's older ones at rest leave the
+        // section, still threads its room reads by number.
         sources.sort_by(|a: &DeskThreadRow, b: &DeskThreadRow| {
-            (&a.bot, a.source).cmp(&(&b.bot, b.source))
+            (&a.bot, a.source, std::cmp::Reverse(a.last_at_unix_ms)).cmp(&(
+                &b.bot,
+                b.source,
+                std::cmp::Reverse(b.last_at_unix_ms),
+            ))
+        });
+        let mut kept: HashMap<String, usize> = HashMap::new();
+        sources.retain(|row| {
+            if row.source != Some(crate::model::DeskThreadSource::Hotkey) {
+                return true;
+            }
+            let held = kept.entry(row.bot.clone()).or_default();
+            *held += 1;
+            *held <= crate::model::DESK_HOTKEY_ROWS
+                || row.unread
+                || matches!(
+                    row.state,
+                    DeskThreadState::Asking
+                        | DeskThreadState::Thinking
+                        | DeskThreadState::Waiting
+                        | DeskThreadState::Working
+                )
         });
         // Past the cap, rows that only read unread or ask leave first,
         // oldest first; a row with work never leaves.
@@ -3853,11 +3879,11 @@ mod tests {
         threads
     }
 
-    /// Mission-156, E2: a bot's source conversation is one thread that every
-    /// message from its place joins, so the cap never takes it, however
-    /// old; the next oldest without work leaves in its place.
+    /// Hide & Peek's history (2026-12-17): a bot keeps many Hide & Peek
+    /// conversations, so past the cap the oldest without work leaves as any
+    /// thread does.
     #[test]
-    fn past_the_thread_cap_a_source_conversation_stays() {
+    fn past_the_thread_cap_a_hide_and_peek_conversation_leaves_as_any_thread() {
         let mut threads = full_threads(Some(2));
         assert_eq!(
             threads.by_source("hide", crate::model::DeskThreadSource::Hotkey),
@@ -3868,11 +3894,8 @@ mod tests {
             None
         );
         assert!(threads.sweep(|line| line.bot.is_some()));
-        assert!(threads.line(2).is_some(), "the hotkey conversation stays");
-        assert!(
-            threads.line(4).is_none(),
-            "the next oldest without work left"
-        );
+        assert!(threads.line(2).is_none(), "the oldest without work left");
+        assert!(threads.line(4).is_some());
     }
 
     #[test]

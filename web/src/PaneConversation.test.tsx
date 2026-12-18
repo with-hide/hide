@@ -93,6 +93,9 @@ it("shows the card of a session a letter names on a dwell in a tab's conversatio
   mounted.push(root);
   await act(async () => root.render(<TooltipProvider><PaneConversation paneId="w1:p2" actions={createActions(() => true)} /></TooltipProvider>));
   await laidOut();
+  // The finished turn's steps stand folded in one line over its answer (frame dqk_SRhC8M ③); opened, the letter is one.
+  await act(async () => container.querySelector<HTMLElement>('[data-conversation-turn-trail="folded"] button')!.click());
+  await laidOut();
 
   const name = container.querySelector<HTMLElement>('[data-desk-session-chip="notes-helper"]');
   expect(name).not.toBeNull();

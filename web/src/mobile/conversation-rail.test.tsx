@@ -64,9 +64,16 @@ const heads = (host: HTMLElement) => Array.from(host.querySelectorAll<HTMLElemen
 
 it("draws one conversation on the phone with the desktop's messages, faces and activity rail", async () => {
   const [desk, mobile] = [await desktop(), await phone()];
-  // My words, then the agent's one message: a thought, its run, words between calls, a new session, a letter out, the
-  // answer in, that session's end and the next run on one rail; its closing words stand off the rail.
-  const expected = ["step down", "step up down", "step up down", "new up down", "letter up down", "letter up down", "done up down", "step up"];
+  // Finished, the turn's steps stand folded in one line; opened, on the phone as on the desktop (frame dqk_SRhC8M ③).
+  for (const host of [desk, mobile]) {
+    const trail = host.querySelector<HTMLElement>('[data-conversation-turn-trail="folded"] button');
+    expect(trail).not.toBeNull();
+    await act(async () => trail!.click());
+    await laidOut();
+  }
+  // My words, then the agent's one message: its run, words between calls, a new session, a letter out, the answer in and
+  // that session's end on one rail (frame dqk_SRhC8M); its closing words, after its last run, stand off it.
+  const expected = ["step down", "step up down", "new up down", "letter up down", "letter up down", "done up"];
   expect(rail(desk)).toEqual(expected);
   expect(rail(mobile)).toEqual(expected);
   expect(heads(mobile)).toEqual(heads(desk));
@@ -82,5 +89,5 @@ it("draws one conversation on the phone with the desktop's messages, faces and a
   expect(new Set(Array.from(mobile.querySelectorAll<HTMLElement>("[data-rail-mark]"), (step) => step.dataset.railSize))).toEqual(new Set(["phone"]));
   expect(new Set(Array.from(desk.querySelectorAll<HTMLElement>("[data-rail-mark]"), (step) => step.dataset.railSize))).toEqual(new Set(["desktop"]));
   // A run does not open on the phone: what ran stays on the computer.
-  expect(mobile.querySelectorAll('[data-conversation-run="still"]').length).toBe(desk.querySelectorAll("[data-conversation-run]").length);
+  expect(mobile.querySelectorAll('[data-conversation-trail] [data-conversation-run="still"]').length).toBe(desk.querySelectorAll("[data-conversation-trail] [data-conversation-run]").length);
 });

@@ -1,13 +1,14 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, PILL_CLOSE_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
-import type { PickWindow } from "./pick";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, topmost: new Set<string>(), shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+/** The pick overlay's windows, by their preload: the desk Hide cannot be focused either. */
+const isOverlay = (options: Record<string, unknown>): boolean => String((options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("pick-preload.js");
 type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -45,9 +46,10 @@ vi.mock("electron", () => {
     setVisibleOnAllWorkspaces() {}
     ignoring: unknown[] = [];
     page: Record<string, (...args: unknown[]) => void> = {};
+    getMediaSourceId() { return `window:${isOverlay(this.options) ? 71 : 72}:0`; }
     getNativeWindowHandle() {
       const handle = Buffer.alloc(8);
-      handle.writeBigUInt64LE(this.options.focusable === false ? 71n : 72n);
+      handle.writeBigUInt64LE(isOverlay(this.options) ? 71n : 72n);
       return handle;
     }
     setIgnoreMouseEvents(...args: unknown[]) { this.ignoring = args; }
@@ -56,7 +58,7 @@ vi.mock("electron", () => {
     focused = false;
     setOpacity(opacity: number) { this.opacity = opacity; }
     // Windows' SW_SHOWNOACTIVATE shows a minimized window again without activating it.
-    showInactive() { this.visible = true; this.minimized = false; world.steps.push(this.options.focusable === false ? "overlay" : "window"); }
+    showInactive() { this.visible = true; this.minimized = false; world.steps.push(isOverlay(this.options) ? "overlay" : "window"); }
     show() { this.visible = true; }
     focus() { this.focused = true; world.steps.push("focus"); }
     isFocused() { return this.focused; }
@@ -65,7 +67,7 @@ vi.mock("electron", () => {
     minimize() { this.minimized = true; this.focused = false; }
     restore() { this.minimized = false; }
     isMinimized() { return this.minimized; }
-    moveTop() { if (this.options.focusable === false) world.steps.push("overlay"); }
+    moveTop() { if (isOverlay(this.options)) world.steps.push("overlay"); }
     isVisible() { return this.visible; }
     isDestroyed() { return this.destroyed; }
     destroy() { this.destroyed = true; }
@@ -86,8 +88,8 @@ vi.mock("electron", () => {
     desktopCapturer: { getSources: (options: { types: string[] }) => (world.steps.push(`capture:${options.types[0]}`), (options.types[0] === "window" ? world.windowSources : world.screenSources) || Promise.resolve([])) },
   };
 });
-const { AskHost, frontWindow } = await import("./askHost");
-const { pillState } = await import("./pill");
+const { AskHost } = await import("./askHost");
+const { deskPose, dockedBody, dockOf, DESK_HIDE, DONE_BUBBLE_MS, DOZE_MS } = await import("./deskHide");
 const { AskPlaces } = await import("./places");
 /** Each test's own folder for the kept places, removed once the file's tests end. */
 const folders: string[] = [];
@@ -117,7 +119,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
+function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
   world.windows.length = 0;
   world.ipc.clear();
   const logged: [string, unknown][] = [];
@@ -139,8 +141,8 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     log: { event: (event: string, fields: unknown) => void logged.push([event, fields]) },
     reader,
     // Windows alone reads its windows' visible frames.
-    frames: stops.noFrames ? null : { read: () => frames.promise.then((map) => ({ frames: map, topmost: world.topmost })), cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
-    stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
+    frames: stops.noFrames ? null : { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
+    stack: { windows: () => (stops.stackNow ? Promise.resolve(stops.stackNow()) : (stops.list ?? Promise.resolve([CHAT, BROWSER]))), cancel: vi.fn(), stop: () => Promise.resolve() },
     appIcon: stops.appIcon ?? null,
     notes: stops.known ? { known: stops.known } : null,
     places: new AskPlaces(stops.places ?? placesFile(), { event: () => undefined }),
@@ -152,11 +154,15 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     distDir: "/app/dist",
     chord: () => "⇧⌘Space",
     showInactive: !stops.focus,
+    keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace("/app/dist/", "")),
+    menu: () => void world.steps.push("menu"),
+    trayAnchor: () => null,
+    said: (pose: string, doing: string | null) => void world.said.push([pose, doing]),
   });
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
-  const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
+  const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { session: string; state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
   const overlay = () => world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pick-preload.js") && !window.destroyed).at(-1)!;
-  const drawn = () => overlay().sent.filter(([channel]) => channel === PICK_STATE_CHANNEL).map(([, state]) => state as { choosing: boolean; windows: unknown[]; target: { kind: string; windowId: string } | null; pointer: unknown });
+  const drawn = () => overlay().sent.filter(([channel]) => channel === PICK_STATE_CHANNEL).map(([, state]) => state as { windows: unknown[]; target: { kind: string; windowId: string } | null; pointer: unknown });
   // A click names the window the overlay outlined there, as the page sends it.
   const click = (x: number, y: number, window: string | null = null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y, window);
   const drag = (x: number, y: number, x2: number, y2: number) => {
@@ -166,14 +172,17 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
   const askEvent = () => ({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } });
   const endPicking = () => world.ipc.get(ASK_END_PICKING_CHANNEL)!(askEvent());
   const closePick = () => world.ipc.get(ASK_CLOSE_CHANNEL)!(askEvent());
+  const attach = () => world.ipc.get(ASK_PICK_CHANNEL)!(askEvent());
   const fold = () => world.ipc.get(ASK_FOLD_CHANNEL)!(askEvent());
   const openSettings = () => world.ipc.get(ASK_OPEN_SETTINGS_CHANNEL)!(askEvent());
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
   const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
   const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
-  const activity = (working: boolean, asking: string | null = null, unread = false) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, asking, unread });
+  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread });
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
-  return { move, activity, openHide, fold, host, reads, order, frames, updates, drawn, click, drag, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
+  // The overlay tells the window under the pointer, as the page sends it.
+  const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
+  return { move, activity, openHide, fold, attach, host, reads, order, frames, updates, drawn, click, drag, outline, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
 }
 
 const machine = process.platform;
@@ -192,7 +201,7 @@ beforeEach(() => {
   world.notified = [];
   world.opened = [];
   world.openedHide = 0;
-  world.topmost = new Set();
+  world.keptBehind = [];
   world.shortcuts.clear();
   world.cursor = { x: 0, y: 0 };
   world.windows.length = 0;
@@ -216,8 +225,8 @@ const picture = (words: string) => {
 };
 
 describe("a press", () => {
-  // Operator decision 2026-12-17: the press opens the card with the keyboard in its box at once, about the app in front.
-  it("opens the small window with the keyboard in its box at the press, about the app in front once the window list says which, and shows it once its page drew the press", async () => {
+  // Operator decisions 2026-12-17: the press opens the card with the keyboard in its box at once, and picks nothing.
+  it("opens the small window with the keyboard in its box at the press, picks nothing once the window list is in, and shows it once its page drew the press", async () => {
     const { host, ask, updates, drawn, order, pageDrew } = setup({ focus: true, noFrames: true });
     world.cursor = { x: 300, y: 250 };
     const pressing = host.press();
@@ -225,10 +234,10 @@ describe("a press", () => {
     expect(updates()[0]).toMatchObject({ state: "choosing", folded: false, picking: true, target: null, pick: 0 });
     await pressing;
     await flush();
-    // The window the list says had the keyboard is the app in front, read as a click on it would be.
-    expect(updates().at(-1)).toMatchObject({ state: "reading", pick: 0, target: { kind: "window", app: "Browser" } });
-    expect(drawn().at(-1)).toMatchObject({ choosing: false, pointer: { x: 300, y: 250 } });
-    expect(order).toEqual(["w-2"]);
+    // The list names the app in front, and nothing is picked or read for it: a click or a drag picks.
+    expect(updates().at(-1)).toMatchObject({ state: "choosing", pick: 0, target: null });
+    expect(drawn().at(-1)).toMatchObject({ shown: true, target: null, pointer: { x: 300, y: 250 } });
+    expect(order).toEqual([]);
     pageDrew("an earlier press");
     expect(ask().opacity).toBe(0);
     pageDrew((updates()[0] as unknown as { session: string }).session);
@@ -251,28 +260,6 @@ describe("a press", () => {
     }
   });
 
-  // Review round 1, O2: the window the list says had the keyboard is the app in front, whatever stands always on top.
-  it("takes the window the list says had the keyboard as the app in front, else the first not always on top", () => {
-    const pip = { ...CHAT, id: "w-9", app_name: "Video" } as PickWindow;
-    const own = { ...BROWSER, is_focused: true } as PickWindow;
-    const others = [pip, CHAT as PickWindow, own];
-    expect(frontWindow(others, new Set(["w-9"]))?.app_name).toBe("Browser");
-    expect(frontWindow([pip, CHAT as PickWindow], new Set(["w-9"]))?.app_name).toBe("Chat");
-    expect(frontWindow([pip], new Set(["w-9"]))?.app_name).toBe("Video");
-  });
-
-  // Review round 1, O2: Windows lists the windows that stand always on top first; the app in front is the first of the rest.
-  it("picks the app in front at the press past a window of another app that stands always on top", async () => {
-    world.topmost = new Set(["w-1"]);
-    // No window of the list had the keyboard when it was read (the small window had taken it).
-    const { host, frames, updates } = setup({ list: Promise.resolve([CHAT, { ...BROWSER, is_focused: false }]) });
-    await host.press();
-    frames.resolve(new Map());
-    await flush();
-    expect(updates().at(-1)).toMatchObject({ pick: 0, target: { kind: "window", app: "Browser" } });
-    host.cool();
-  });
-
   it("asks macOS for the icon of the app picked alone, once a press, and gives it to the pick it belongs to", async () => {
     const asked: number[] = [];
     const given = deferred<never>();
@@ -280,16 +267,43 @@ describe("a press", () => {
     const { host, click, updates } = setup({ list: Promise.resolve(listed), noFrames: true, appIcon: (pid) => (asked.push(pid), pid === 41 ? given.promise : Promise.reject(new Error("gone"))) });
     await host.press();
     await flush();
-    // The app in front at the press is picked: its icon is asked for at once.
-    expect(asked).toEqual([42]);
+    // Nothing is picked at the press: no icon is asked for until a click.
+    expect(asked).toEqual([]);
     const icon = () => (updates().at(-1) as unknown as { icon: string | null }).icon;
     click(300, 300, "w-1");
     click(1000, 300, "w-2");
     click(300, 300, "w-1");
-    expect([asked, icon()]).toEqual([[42, 41], null]);
+    expect([asked, icon()]).toEqual([[41, 42], null]);
     given.resolve(picture("icon") as never);
     await flush();
     expect(icon()).toBe("data:image/png;base64,icon");
+    host.cool();
+  });
+
+  // Operator 2026-12-17 (Doop "Hide & Peek 마우스 옆 이름표" A): the label at the pointer shows what a press attaches.
+  it("gives the label the picture of the window under the pointer and its app's icon, each once it is in, and asks once a window", async () => {
+    const asked: number[] = [];
+    const given = deferred<never>();
+    const taking = deferred<unknown[]>();
+    world.windowSources = taking.promise;
+    const listed = [{ ...CHAT, pid: 41 }, { ...BROWSER, pid: 42 }];
+    const { host, drawn, outline } = setup({ list: Promise.resolve(listed), noFrames: true, appIcon: (pid) => (asked.push(pid), pid === 41 ? given.promise : new Promise<never>(() => undefined)) });
+    await host.press();
+    await flush();
+    const looks = () => (drawn().at(-1) as unknown as { looks: Record<string, { picture: string | null; icon: string | null }> }).looks;
+    outline("w-1");
+    expect([asked, looks()]).toEqual([[41], { "w-1": { picture: null, icon: null } }]);
+    given.resolve(picture("icon") as never);
+    await flush();
+    expect(looks()["w-1"]).toEqual({ picture: null, icon: "data:image/png;base64,icon" });
+    taking.resolve([{ id: "window:1:0", thumbnail: picture("chat") }]);
+    await flush();
+    expect(looks()["w-1"]).toEqual({ picture: `data:image/jpeg;base64,${Buffer.from("chat").toString("base64")}`, icon: "data:image/png;base64,icon" });
+    // Off every window, back over the same one, then another: each window is asked for once.
+    outline(null);
+    outline("w-1");
+    outline("w-2");
+    expect([asked, Object.keys(looks())]).toEqual([[41, 42], ["w-1", "w-2"]]);
     host.cool();
   });
 
@@ -321,7 +335,7 @@ describe("a press", () => {
       const { host, closePick } = setup();
       host.warm();
       await flush();
-      const made = world.windows.find((window) => window.options.focusable === false)!;
+      const made = world.windows.find((window) => isOverlay(window.options))!;
       const parked = { ...CHAT, pid: process.pid, id: "w-71" };
       expect(host.passesMouse(parked)).toBe(true);
       expect(host.passesMouse({ ...parked, id: "w-72" })).toBe(false);
@@ -344,7 +358,7 @@ describe("a press", () => {
       const { host } = setup();
       host.warm();
       await flush();
-      const overlay = world.windows.find((window) => window.options.focusable === false)!;
+      const overlay = world.windows.find((window) => isOverlay(window.options))!;
       overlay.bounds = { x: 0, y: -28, width: 1728, height: 1145 };
       overlay.heard.resize!();
       expect(overlay.bounds).toEqual({ x: 0, y: 0, width: 1728, height: 1117 });
@@ -461,7 +475,7 @@ describe("a press", () => {
       expect([before, ask().focused, drawn().at(-1)!.target?.windowId ?? null]).toEqual([before, false, { nothing: null, region: "w-2", behind: "w-3" }[before]]);
       if (before === "region") expect(ask().bounds).toEqual(place);
       // The card stays open where the press opened it.
-      expect([before, last.folded, drawn().at(-1)!.choosing]).toEqual([before, false, false]);
+      expect([before, last.folded]).toEqual([before, false]);
       host.cool();
     }
   });
@@ -482,7 +496,7 @@ describe("a press", () => {
   });
 
   it("makes the overlay again when its page went, waiting or in a pick, and gives the keyboard back", async () => {
-    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    const live = () => world.windows.filter((window) => isOverlay(window.options) && !window.destroyed);
     const { host, ask } = setup({ focus: true });
     host.warm();
     await flush();
@@ -523,7 +537,7 @@ describe("a press", () => {
     await host.press();
     click(300, 300, "w-1");
     const at = ask().bounds;
-    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: world.windows.filter((window) => window.options.focusable === false && !window.destroyed).at(-1)!.webContents }, "drag", 1000, 400);
+    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: world.windows.filter((window) => isOverlay(window.options) && !window.destroyed).at(-1)!.webContents }, "drag", 1000, 400);
     expect([updates().at(-1)!.folded, ask().ignoring]).toEqual([true, [true, { forward: true }]]);
     // The drag is the pick from its start: the window's read that ends meanwhile is of a pick left behind.
     expect(updates().at(-1)).toMatchObject({ pick: 2, state: "choosing", target: null });
@@ -575,7 +589,7 @@ describe("a press", () => {
     await flush();
     click(300, 300, "w-1");
     const told = () => updates().filter((update) => update.state !== "choosing").map((update) => { const { pick, state, icon, preview } = update as unknown as { pick: number; state: string; icon: string | null; preview: { data: string } | null }; return [pick, state, icon, preview && Buffer.from(preview.data, "base64").toString()]; });
-    // Pick 0 is the app in front at the press; the click is pick 1.
+    // Pick 0 is the press, which picks nothing; the click is pick 1.
     expect(told().filter(([pick]) => pick !== 0)).toEqual([[1, "reading", "data:image/png;base64,icon", "window"]]);
     // With no picture of the displays, a region has its app's icon alone.
     drag(120, 120, 300, 200);
@@ -610,8 +624,8 @@ describe("a press", () => {
     await flush();
     const last = updates().at(-1) as unknown as { state: string; target: { app: string }; bundle: { window: { id: string }; image: { source: string } } };
     expect([last.state, last.target.app, last.bundle.window.id, last.bundle.image.source]).toEqual(["ready", "", "", "screen"]);
-    // Only the app in front at the press was read; nothing for the region.
-    expect(order).toEqual(["w-2"]);
+    // No window was read: the press picks nothing, and the region names none.
+    expect(order).toEqual([]);
     host.cool();
   });
 
@@ -630,7 +644,7 @@ describe("a press", () => {
     world.displays = 2;
     world.overlayFailsAt = 2;
     const { host, logged, ask } = setup();
-    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    const live = () => world.windows.filter((window) => isOverlay(window.options) && !window.destroyed);
     // The app's start and the switch go on; the press makes it again and says so if it cannot.
     host.warm();
     expect(live()).toHaveLength(0);
@@ -675,7 +689,7 @@ describe("a press", () => {
     const { host, endPicking, closePick } = setup();
     host.warm();
     await host.press();
-    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    const live = () => world.windows.filter((window) => isOverlay(window.options) && !window.destroyed);
     const made = live();
     endPicking();
     closePick();
@@ -701,7 +715,7 @@ describe("a press", () => {
     vi.advanceTimersByTime(50);
     expect(ask().ignoring).toEqual([false]);
     // The overlay names the drag at its threshold; the pointer then goes over the card, where the release lands.
-    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: world.windows.filter((window) => window.options.focusable === false).at(-1)!.webContents }, "drag", x + 40, y + 30);
+    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: world.windows.filter((window) => isOverlay(window.options)).at(-1)!.webContents }, "drag", x + 40, y + 30);
     vi.advanceTimersByTime(200);
     expect([ask().ignoring, updates().at(-1)!.folded]).toEqual([[true, { forward: true }], true]);
     drag(100, 100, x + 40, y + 30);
@@ -809,7 +823,7 @@ describe("a press", () => {
   it("puts the same overlay away at each pick's end once its page drew nothing, and shows it again at the next press", async () => {
     const { host, closePick, endPicking } = setup();
     host.warm();
-    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    const live = () => world.windows.filter((window) => isOverlay(window.options) && !window.destroyed);
     const overlay = live()[0]!;
     const cleared = () => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay.webContents }, "cleared", 0, 0);
     await host.press();
@@ -833,7 +847,7 @@ describe("a press", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { host, closePick, logged } = setup();
     host.warm();
-    const overlay = world.windows.find((window) => window.options.focusable === false)!;
+    const overlay = world.windows.find((window) => isOverlay(window.options))!;
     const pressing = host.press();
     await vi.advanceTimersByTimeAsync(50);
     await pressing;
@@ -897,6 +911,35 @@ describe("a press", () => {
   });
 });
 
+// Operator, 2026-12-17: switched from KakaoTalk to Aside with ⌘Tab while picking, the label and the ring still named
+// KakaoTalk; a region dragged then would have had the screen of the press.
+describe("picking that follows the screen", () => {
+  it("reads the window list again while picking, and draws and takes again only what changed", async () => {
+    let stack: AdWindow[] = [CHAT, BROWSER];
+    const { host, drawn, logged } = setup({ stackNow: () => stack, noFrames: true });
+    await host.press();
+    await flush();
+    const ids = () => drawn().filter(Boolean).at(-1)!.windows.map((one) => (one as { id: string }).id);
+    const taken = () => world.steps.filter((step) => step === "capture:screen" || step === "capture:window").length;
+    expect(ids()).toEqual(["w-1", "w-2"]);
+    const before = taken();
+    // ⌘Tab: the browser comes in front, and a window moved.
+    stack = [{ ...BROWSER, bounds: { ...BROWSER.bounds, x: 700 } }, CHAT];
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(ids()).toEqual(["w-2", "w-1"]);
+    expect(taken()).toBe(before + 2);
+    expect(logged.filter(([event]) => event === "ask.restacked")).toHaveLength(1);
+    // The screen as it stays: nothing is taken again.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(taken()).toBe(before + 2);
+    // Picking ended: nothing reads the list again.
+    host.cool();
+    stack = [CHAT];
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(logged.filter(([event]) => event === "ask.restacked")).toHaveLength(1);
+  });
+});
+
 describe("a quit", () => {
   it("is clean when every child stops, and when one refuses still waits for the others before it says so", async () => {
     const clean = setup();
@@ -915,34 +958,7 @@ describe("a quit", () => {
   });
 });
 
-describe("the small window's place", () => {
-  it("follows the pointer by its handle, opens where it was let go at the next press too, and beside the pick again once the displays change", async () => {
-    const file = placesFile();
-    const { host, click, move, endPicking, ask } = setup({ places: file });
-    const card = () => cardOf(ask().bounds);
-    await host.press();
-    click(300, 300, "w-1");
-    // Beside the pointer, where the face stood.
-    expect(card()).toMatchObject({ x: 316, y: 318 });
-    world.cursor = { x: 400, y: 330 };
-    move("start");
-    world.cursor = { x: 900, y: 10 };
-    move("end");
-    // Its top stops at the work area's, under the menu bar.
-    expect(card()).toMatchObject({ x: 816, y: 25 });
-    endPicking();
-    await host.press();
-    click(100, 900, "w-2");
-    expect(card()).toMatchObject({ x: 816, y: 25 });
-    // Kept across launches, with the displays it was put on.
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({ card: { x: 816, y: 25 }, pill: null });
-    world.displaysChanged.get("display-added")!(null, null, []);
-    await host.press();
-    click(300, 300, "w-1");
-    expect(card()).toMatchObject({ x: 316, y: 318 });
-    host.cool();
-  });
-
+describe("the small window's place with no desk Hide", () => {
   it("keeps the card whole on the screen however far it is dragged, and moves nothing for a press that did not move", async () => {
     const { host, click, move, ask, logged } = setup();
     const card = () => cardOf(ask().bounds);
@@ -963,80 +979,324 @@ describe("the small window's place", () => {
   });
 });
 
-describe("folding the small window into its pill, and closing it", () => {
-  const pill = () => world.windows.find((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pill-preload.js"));
-  const said = () => pill()!.sent.filter(([channel]) => channel === PILL_STATE_CHANNEL).map(([, state]) => state as { state: string; words: string } | null).at(-1);
-  const pillEvent = () => ({ sender: pill()!.webContents, senderFrame: { parent: null } });
+describe("the desk Hide, which the small window unfolds beside and folds into", () => {
+  const desk = () => world.windows.find((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("desk-hide-preload.js"));
+  const said = () => desk()!.sent.filter(([channel, state]) => channel === DESK_HIDE_STATE_CHANNEL && !(state && "look" in (state as object))).map(([, state]) => state as { pose: string; bubble: { text: string; action: string | null } | null } | null).at(-1);
+  const deskEvent = () => ({ sender: desk()!.webContents, senderFrame: { parent: null } });
+  const pressDesk = (to?: { x: number; y: number }) => {
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "start");
+    if (to) world.cursor = to;
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "end");
+  };
+  /** The owl's body inside its window. */
+  const body = () => {
+    const b = desk()!.bounds;
+    return { x: b.x + b.width - DESK_HIDE.pad - DESK_HIDE.body, y: b.y + b.height - DESK_HIDE.pad - DESK_HIDE.body, width: DESK_HIDE.body, height: DESK_HIDE.body };
+  };
 
-  // Operator decision 2026-12-17 (Hide & Peek): two forms only, the open window and the pill, which stays until its ×.
-  it("folds into a pill that stays until its ×, saying what the conversation does, whatever happens to the work", async () => {
-    const { host, click, activity, fold, ask } = setup();
-    await host.press();
-    click(300, 300, "w-1");
-    activity(true);
+  // Doop page `Hide & Peek 책상 위 Hide · 시나리오 (12-17)`: one thing floats, Hide, whose pose says what goes on.
+  it("sits at the bottom right while Hide & Peek is on, above every window, saying by its pose and one line what goes on", async () => {
     vi.useFakeTimers();
-    fold();
-    expect([ask().visible, pill()!.visible, said()]).toEqual([false, true, { dark: false, platform: "darwin", state: "working", words: "native.pill.working", close: "native.pill.close" }]);
-    // Above every window: at `floating` Windows left it under Hide's own window, where no press reached it.
-    expect([pill()!.onTop, pill()!.level]).toEqual([true, "screen-saver"]);
-    // Throttled when hidden, as a page is: an unthrottled one would not hear that its window hid, and would keep the
-    // conversation's agent open ahead.
-    expect((ask().options.webPreferences as { backgroundThrottling?: boolean }).backgroundThrottling).toBeUndefined();
-    // An agent's background press at a place goes through the pill as through the small window.
-    expect([ask(), pill()!].map((window) => host.isSmall(window as never))).toEqual([true, true]);
-    // At the bottom right of the screen the window was on, 12 DIPs in.
-    expect(cardOf(pill()!.bounds)).toEqual({ x: 1728 - 264 - 12, y: 25 + 1092 - 36 - 12, width: 264, height: 36 });
-    // The work ended with an answer not read yet: the pill says so, and stays.
+    const { host, activity } = setup();
+    host.warm();
+    expect([desk()!.visible, desk()!.onTop, desk()!.level]).toEqual([true, true, "screen-saver"]);
+    expect(body()).toEqual({ x: 1728 - 56 - 24, y: 25 + 1092 - 56 - 24, width: 56, height: 56 });
+    expect(said()).toMatchObject({ pose: "rest", bubble: null });
+    activity(true, null, false, "ChatGPT에 입력하는 중");
+    expect(said()).toMatchObject({ pose: "working", bubble: { text: "ChatGPT에 입력하는 중", action: null } });
+    activity(true, "desk:4:9");
+    expect(said()).toMatchObject({ pose: "asking", bubble: { text: "native.deskHide.asking", action: "native.deskHide.see" } });
+    // A screen question and the screen in use are the mini's cards over Hide, which keeps no line of its own meanwhile.
+    host.screenShown("using");
+    expect(said()).toMatchObject({ pose: "using", bubble: null });
+    host.screenShown("idle");
+    // An answer not read: Hide says so for a while, then only its check does, until it is read.
     activity(false, null, true);
-    expect(said()).toMatchObject({ state: "answered", words: "native.pill.answered" });
-    vi.advanceTimersByTime(60_000);
-    expect(pill()!.visible).toBe(true);
-    // Read in Hide's own window: nothing to say, the face and × alone.
+    expect(said()).toMatchObject({ pose: "done", bubble: { text: "native.deskHide.done" } });
+    vi.advanceTimersByTime(DONE_BUBBLE_MS);
+    expect(said()).toMatchObject({ pose: "done", bubble: null });
     activity(false, null, false);
-    expect(said()).toMatchObject({ state: "idle", words: "" });
-    // Its ×: the pill goes and the window stays closed, also when the conversation moves again.
-    world.ipc.get(PILL_CLOSE_CHANNEL)!(pillEvent());
-    expect([pill()!.visible, ask().visible, said()]).toEqual([false, false, null]);
-    activity(true);
-    activity(false, "desk:4:9");
-    expect([pill()!.visible, ask().visible]).toEqual([false, false]);
+    expect(said()).toMatchObject({ pose: "rest" });
+    // An agent's background press at a place goes through Hide as through the small window.
+    expect(host.isSmall(desk() as never)).toBe(true);
+    host.turnOff();
+    expect(desk()!.destroyed).toBe(true);
     vi.useRealTimers();
+  });
+
+  // Operator, 2026-12-18: once pressed, macOS grew the desk Hide's panel upward by a title bar.
+  it("keeps the desk Hide's window at its own size when macOS grows it by a title bar, its foot where it was", () => {
+    const { host } = setup();
+    host.warm();
+    if (process.platform !== "darwin") return void host.cool();
+    const before = { ...desk()!.bounds };
+    desk()!.bounds = { ...before, y: before.y - 28, height: before.height + 28 };
+    desk()!.heard.resize!();
+    expect(desk()!.bounds).toEqual(before);
     host.cool();
   });
 
-  it("says a question first, then work, then an unread answer, and folds into a pill when nothing goes on", () => {
+  it("poses for the most pressing of what goes on", () => {
+    const quiet = { working: false, doing: null, asking: null, unread: false };
     expect([
-      pillState({ working: true, asking: "desk:4:9", unread: true }),
-      pillState({ working: true, asking: null, unread: true }),
-      pillState({ working: false, asking: null, unread: true }),
-      pillState({ working: false, asking: null, unread: false }),
-    ]).toEqual(["asking", "working", "answered", "idle"]);
+      deskPose({ ...quiet, working: true, asking: "desk:4:9" }, true, "using"),
+      deskPose({ ...quiet, working: true, asking: "desk:4:9" }, false, "using"),
+      deskPose({ ...quiet, working: true }, false, "asking"),
+      deskPose({ ...quiet, working: true, unread: true }, false, "idle"),
+      deskPose({ ...quiet, unread: true }, false, "done"),
+      deskPose(quiet, false, "idle"),
+    ]).toEqual(["picking", "using", "asking", "working", "done", "rest"]);
   });
 
-  it("folds into a pill when nothing works, and closes with × or Esc leaving none", async () => {
-    const quiet = setup();
-    await quiet.host.press();
-    quiet.click(300, 300, "w-1");
-    quiet.fold();
-    expect([pill()!.visible, said()]).toEqual([true, expect.objectContaining({ state: "idle", words: "" })]);
-    quiet.host.cool();
+  it("unfolds the small window over Hide on a press, its tail toward it, and folds it into Hide on another press, on – and on Esc", async () => {
+    const { host, updates, ask, fold, pageDrew } = setup({ focus: true });
+    host.warm();
+    // No conversation stood in it yet: Hide's press opens it as the chord does.
+    pressDesk();
+    await flush();
+    pageDrew(updates().at(-1)!.session);
+    const card = cardOf(ask().bounds);
+    expect([ask().visible, card.x + card.width, card.y + card.height]).toEqual([true, body().x + 56, body().y - 14]);
+    expect([said()!.pose, (updates().at(-1) as { tail?: unknown }).tail]).toEqual(["picking", { side: "down", x: body().x + 28 - card.x }]);
+    pressDesk();
+    expect([ask().visible, desk()!.visible, said()!.pose]).toEqual([false, true, "rest"]);
+    pressDesk();
+    expect([ask().visible, ask().focused, updates().at(-1)]).toEqual([true, true, expect.objectContaining({ picking: false, state: "choosing" })]);
+    fold();
+    expect(ask().visible).toBe(false);
+    pressDesk();
+    await host.press();
+    world.shortcuts.get("Escape")!();
+    expect([ask().visible, desk()!.visible]).toEqual([false, true]);
+    host.cool();
+  });
 
-    // × on the window (the page's close) and Esc over a pick close it: no pill, while the conversation works too.
-    for (const how of ["page", "escape"] as const) {
-      world.windows.length = 0;
-      world.ipc.clear();
-      const closed = setup();
-      await closed.host.press();
-      closed.click(300, 300, "w-1");
-      closed.activity(true);
-      if (how === "page") closed.closePick();
-      else world.shortcuts.get("Escape")!();
-      expect([closed.ask().visible, pill()]).toEqual([false, undefined]);
-      // Nothing brings a closed window back, a question included.
-      closed.activity(true, "desk:4:9");
-      expect(closed.ask().visible).toBe(false);
-      closed.host.cool();
+  it("moves Hide with the small window held by its head, and the small window with Hide dragged, keeping where Hide stands", async () => {
+    const places = placesFile();
+    const { host, move, ask } = setup({ places });
+    host.warm();
+    pressDesk();
+    await flush();
+    const from = { card: cardOf(ask().bounds), body: body() };
+    world.cursor = { x: 900, y: 600 };
+    move("start");
+    world.cursor = { x: 700, y: 500 };
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(20);
+    vi.useRealTimers();
+    move("end");
+    const card = cardOf(ask().bounds);
+    expect([card.x - from.card.x, card.y - from.card.y]).toEqual([-200, -100]);
+    expect([body().x - from.body.x, body().y - from.body.y]).toEqual([-200, -100]);
+    expect(new AskPlaces(places, { event: () => undefined }).of([{ bounds: { x: 0, y: 0, width: 1728, height: 1117 }, scaleFactor: 2 }])).toEqual({ x: body().x, y: body().y });
+    // Hide dragged on its own: the small window stays beside it.
+    world.cursor = { x: 1000, y: 800 };
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "start");
+    world.cursor = { x: 900, y: 800 };
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(20);
+    vi.useRealTimers();
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "end");
+    const after = cardOf(ask().bounds);
+    expect([after.x + after.width, after.y + after.height, ask().visible]).toEqual([body().x + 56, body().y - 14, true]);
+    host.cool();
+  });
+
+  it("gives the screen mini Hide to pop out over, or the small window beside it while it is out, and unfolds the small window from its card", async () => {
+    const { host, ask } = setup({ focus: true });
+    host.warm();
+    expect(host.miniAnchor()).toEqual(body());
+    pressDesk();
+    await flush();
+    expect(host.miniAnchor()).toEqual(cardOf(ask().bounds));
+    pressDesk();
+    host.unfoldBesideHide();
+    expect(ask().visible).toBe(true);
+    host.turnOff();
+    expect(host.miniAnchor()).toBeNull();
+  });
+
+  // Doop ⑦: put against a screen edge, Hide half hides there and peeks out when it has something to say.
+  it("docks half hidden at the edge it is let go against, and peeks out while it has something to say or the small window is out", async () => {
+    const places = placesFile();
+    const { host, activity } = setup({ places });
+    host.warm();
+    world.cursor = { x: 1650, y: 1000 };
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "start");
+    world.cursor = { x: 1720, y: 1000 };
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(20);
+    vi.useRealTimers();
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "end");
+    // Half of its body past the work area's right edge.
+    expect(body().x).toBe(1728 - 28);
+    activity(true, null, false, "쓰는 중");
+    expect(body().x).toBe(1728 - 56 - 4);
+    activity(false);
+    expect(body().x).toBe(1728 - 28);
+    expect(JSON.parse(fs.readFileSync(places, "utf8")).hide).toMatchObject({ dock: "right" });
+    host.cool();
+    expect(dockOf({ x: 10, y: 500, width: 56, height: 56 }, { x: 0, y: 25, width: 1728, height: 1092 })).toBe("left");
+    expect(dockOf({ x: 600, y: 500, width: 56, height: 56 }, { x: 0, y: 25, width: 1728, height: 1092 })).toBeNull();
+    expect(dockedBody({ x: 10, y: 500, width: 56, height: 56 }, { x: 0, y: 25, width: 1728, height: 1092 }, "left", false).x).toBe(-28);
+  });
+
+  it("dozes after a long rest, wakes when something goes on or the pointer comes near, and tells the tray each pose", async () => {
+    vi.useFakeTimers();
+    world.said.length = 0;
+    const { host, activity } = setup();
+    host.warm();
+    world.cursor = { x: 100, y: 100 };
+    vi.advanceTimersByTime(DOZE_MS);
+    expect(said()!.pose).toBe("dozing");
+    world.cursor = { x: body().x + 20, y: body().y - 40 };
+    vi.advanceTimersByTime(600);
+    expect(said()!.pose).toBe("rest");
+    vi.advanceTimersByTime(DOZE_MS);
+    activity(true, null, false, "읽는 중");
+    expect(said()).toMatchObject({ pose: "working" });
+    expect(world.said.map(([pose]) => pose)).toEqual(["rest", "dozing", "rest", "dozing", "working"]);
+    expect(world.said.at(-1)).toEqual(["working", "읽는 중"]);
+    host.cool();
+    vi.useRealTimers();
+  });
+
+  it("shows the tray's menu on a right press, and opens the small window under the tray while Hide is off the desk", async () => {
+    const places = placesFile();
+    const { host, ask } = setup({ places, focus: true });
+    host.warm();
+    world.steps = [];
+    world.ipc.get(DESK_HIDE_MENU_CHANNEL)!(deskEvent());
+    expect(world.steps).toContain("menu");
+    host.setDeskShown(false);
+    expect([desk()!.visible, host.deskShown]).toEqual([false, false]);
+    // No tray bounds where the system says none: the work area's top right corner on macOS.
+    host.openSmall();
+    await flush();
+    const card = cardOf(ask().bounds);
+    expect([card.x + card.width, card.y]).toEqual([1728, 25 + 14]);
+    expect(host.miniAnchor()).toEqual(card);
+    host.setDeskShown(true);
+    expect([desk()!.visible, new AskPlaces(places, { event: () => undefined }).deskShown()]).toEqual([true, true]);
+    host.cool();
+  });
+
+  // Operator, 2026-12-18: the small window came up and went with Hide's main window.
+  it("folds the small window into the desk Hide when another window of Hide's takes the keyboard, the desk Hide staying", async () => {
+    const { host, updates, ask, pageDrew } = setup({ focus: true });
+    host.warm();
+    host.otherWindowFocused();
+    pressDesk();
+    await flush();
+    pageDrew(updates().at(-1)!.session);
+    expect(ask().visible).toBe(true);
+    host.otherWindowFocused();
+    expect([ask().visible, desk()!.visible, said()!.pose]).toEqual([false, true, "rest"]);
+    host.cool();
+  });
+
+  // Operator, 2026-12-18: checked again, the desk Hide stood as an empty window, its page told nothing after the null.
+  it("draws Hide again when it is put back on the screen", () => {
+    const { host } = setup();
+    host.warm();
+    host.setDeskShown(false);
+    host.setDeskShown(true);
+    const states = desk()!.sent.filter(([channel]) => channel === DESK_HIDE_STATE_CHANNEL).map(([, state]) => state as { pose: string } | null);
+    expect(states.at(-1)?.pose).toBe("rest");
+    host.cool();
+  });
+
+  // Operator, 2026-12-17: picked -> Esc -> nothing picked, still picking -> Esc -> hidden.
+  it("drops the pick alone on Escape, picking on, and hides the window on the next", async () => {
+    const { host, click, ask, updates, drag } = setup();
+    host.warm();
+    await host.press();
+    for (const pick of [() => click(300, 300, "w-1"), () => drag(400, 300, 600, 500)]) {
+      pick();
+      await flush();
+      const before = updates().at(-1)!.pick;
+      world.shortcuts.get("Escape")!();
+      expect([ask().visible, world.shortcuts.has("Escape"), updates().at(-1)]).toEqual([true, true, expect.objectContaining({ picking: true, state: "choosing", target: null, folded: false })]);
+      expect(updates().at(-1)!.pick).toBeGreaterThan(before);
     }
+    world.shortcuts.get("Escape")!();
+    expect([ask().visible, world.shortcuts.has("Escape")]).toEqual([false, false]);
+    host.cool();
+  });
+
+  // Operator, 2026-12-18: the small window sized by its edges, the size kept; its height then stands whatever it holds.
+  it("sizes the small window by its outer edges within its bounds beside Hide, keeps the size, and holds its height", async () => {
+    const places = placesFile();
+    const { host, ask, updates } = setup({ places, focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    const resize = (phase: string, edge: string) => world.ipc.get(ASK_RESIZE_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, phase, edge);
+    const from = cardOf(ask().bounds);
+    world.cursor = { x: from.x, y: from.y };
+    resize("start", "top-left");
+    world.cursor = { x: from.x - 200, y: from.y - 150 };
+    resize("end", "top-left");
+    let card = cardOf(ask().bounds);
+    expect([card.width, card.height]).toEqual([from.width + 200, from.height + 150]);
+    // It stays beside Hide: its right edge on Hide's, its foot over Hide.
+    expect([card.x + card.width, card.y + card.height]).toEqual([body().x + 56, body().y - 14]);
+    expect(updates().at(-1)).toMatchObject({ height: from.height + 150 });
+    // What it holds asks for another height: the chosen one stands.
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 160);
+    expect(cardOf(ask().bounds).height).toBe(from.height + 150);
+    // Past its widest, its width stops at 720.
+    world.cursor = { x: card.x, y: card.y };
+    resize("start", "left");
+    world.cursor = { x: card.x - 2000, y: card.y };
+    resize("end", "left");
+    card = cardOf(ask().bounds);
+    expect(card.width).toBe(720);
+    expect(new AskPlaces(places, { event: () => undefined }).sizeOf([{ bounds: { x: 0, y: 0, width: 1728, height: 1117 }, scaleFactor: 2 }])).toEqual({ width: 720, height: from.height + 150 });
+    host.cool();
+  });
+
+  it("opens Hide's question from its bubble", async () => {
+    const { host, activity, ask, pageDrew, updates } = setup({ focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    pageDrew(updates().at(-1)!.session);
+    pressDesk();
+    activity(false, "desk:4:9");
+    world.ipc.get(DESK_HIDE_BUBBLE_CHANNEL)!(deskEvent());
+    expect(ask().visible).toBe(true);
+    host.cool();
+  });
+
+  // Doop `Hide & Peek 최종 UI` (12-17): `고르는 중` ends picking alone, and the chord or 앱 붙이기 turns it on again in the
+  // window where it stands; one Escape closes the window (operator, 2026-12-17).
+  it("ends picking alone on 고르는 중, keeping the window and a read under way, picks again where the window stands, and closes on one Escape", async () => {
+    const { host, click, attach, reads, frames, updates, ask, pageDrew } = setup();
+    await host.press();
+    pageDrew(updates().at(-1)!.session);
+    click(300, 300, "w-1");
+    await flush();
+    attach();
+    expect([ask().visible, world.shortcuts.has("Escape"), updates().at(-1)]).toEqual([true, false, expect.objectContaining({ picking: false, state: "reading" })]);
+    // The read of what was picked still ends in the chip.
+    reads.get("w-1")!.resolve(tree("hello"));
+    frames.resolve(new Map());
+    await flush();
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ picking: false, state: "ready", target: { app: "Chat" } });
+    // 앱 붙이기 picks again with the window where it stands, unhidden, and pressed again ends that picking.
+    const at = { ...ask().bounds };
+    attach();
+    await flush();
+    expect([ask().bounds, ask().opacity, ask().visible, updates().at(-1)]).toEqual([at, 1, true, expect.objectContaining({ picking: true, state: "choosing", folded: false })]);
+    attach();
+    expect([ask().visible, updates().at(-1)!.picking]).toEqual([true, false]);
+    attach();
+    await flush();
+    world.shortcuts.get("Escape")!();
+    expect([ask().visible, world.shortcuts.has("Escape"), updates().at(-1)!.picking]).toEqual([false, false, false]);
+    host.cool();
   });
 
   // Review round 1, S2: ↗ with the pick still up ends it, and the window it opens keeps the keyboard when the small one goes.
@@ -1061,88 +1321,25 @@ describe("folding the small window into its pill, and closing it", () => {
     endPicking();
     openHide();
     expect(world.openedHide).toBe(1);
-    expect([ask().visible, ask().minimized, ask().onTop, ask().level, pill()]).toEqual([true, false, true, "screen-saver", undefined]);
+    expect([ask().visible, ask().minimized, ask().onTop, ask().level]).toEqual([true, false, true, "screen-saver"]);
     host.cool();
   });
 
-  it("brings the window back without the keyboard for a question, and with it for a press on the pill, which moves without bringing it back when dragged", async () => {
-    const { host, click, activity, fold, endPicking, ask } = setup({ focus: true });
-    await host.press();
-    click(300, 300, "w-1");
-    endPicking();
-    activity(true);
-    fold();
-    expect(ask().visible).toBe(false);
-    activity(true, "desk:4:9");
-    expect([ask().visible, ask().focused, ask().opacity, pill()!.visible]).toEqual([true, false, 1, false]);
-    expect([ask().onTop, ask().level]).toEqual([true, "screen-saver"]);
-    // Folded again, the same question does not bring it back twice: the pill says it waits.
-    fold();
-    activity(true, "desk:4:9");
-    expect([ask().visible, said()]).toEqual([false, expect.objectContaining({ state: "asking", words: "native.pill.asking" })]);
-    world.cursor = { x: 1600, y: 1080 };
-    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "start");
-    world.cursor = { x: 800, y: 500 };
-    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "end");
-    expect([ask().visible, pill()!.visible, cardOf(pill()!.bounds)]).toEqual([false, true, expect.objectContaining({ x: 1452 - 800, y: 1069 - 580 })]);
-    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "start");
-    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "end");
-    expect([ask().visible, ask().focused, pill()!.visible]).toEqual([true, true, false]);
-    host.cool();
-  });
-
-  it("brings the window back on Windows without the keyboard for a question, restoring it from minimized", async () => {
-    await onPlatform("win32", async () => {
-      const { host, click, activity, fold, ask } = setup({ focus: true });
-      await host.press();
-      click(300, 300, "w-1");
-      activity(true);
-      fold();
-      expect(ask().minimized).toBe(true);
-      world.steps = [];
-      activity(true, "desk:4:9");
-      expect([ask().visible, ask().minimized, ask().focused, world.steps.includes("focus")]).toEqual([true, false, false, false]);
-      host.cool();
-    });
-  });
-
-  // macOS (measured 2026-12-17): a press on the pill makes Hide active; the pill going would hand the keyboard to Hide's
-  // main window, which would come forward. It goes back to the app the operator was in instead.
-  it("gives the keyboard back to the app the operator was in when the pill a press activated Hide with goes, and leaves Hide's main window where it stands", async () => {
+  // macOS (measured 2026-12-17): a press on a panel made Hide active, and the panel going handed the keyboard to Hide's
+  // main window, which came forward. No window a press lands on brings Hide in front, so folding and closing hide no app.
+  it("keeps Hide behind for every window a press lands on, and folds and closes without hiding Hide", async () => {
     const { host, click, activity, fold } = setup();
-    const main = new (await import("electron")).BrowserWindow({ webPreferences: { preload: "/app/dist/preload.js" } }) as unknown as FakeWindow & { focusable: boolean };
+    host.warm();
     await host.press();
     click(300, 300, "w-1");
     activity(true);
-    // The click on the overlay brought Hide in front: folding gives the keyboard back.
     world.steps = [];
     fold();
-    // The pill shows (`window`) at once; Hide hides once the pick's overlay is put away, and comes back without being in front.
-    expect(world.steps).toEqual(["focusable:false", "window"]);
-    for (const overlay of world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pick-preload.js"))) world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay.webContents }, "cleared", 0, 0);
     await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(world.steps.slice(2)).toEqual(["app-hide", "focusable:true", "unhideWithoutActivation"]);
-    // The press on the pill's × brought Hide in front itself, as the page sends it: the close alone, no press on the pill.
-    world.steps = [];
-    world.ipc.get(PILL_CLOSE_CHANNEL)!(pillEvent());
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(world.steps.slice(0, 2)).toEqual(["focusable:false", "app-hide"]);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(world.steps.slice(2)).toEqual(["focusable:true", "unhideWithoutActivation"]);
-    expect([main.focusable, pill()!.visible]).toEqual([true, false]);
+    expect([...new Set(world.keptBehind)].sort()).toEqual(["ask-preload.js", "desk-hide-preload.js", "pick-preload.js"]);
+    expect(world.steps.filter((step) => step === "app-hide" || step.startsWith("focusable") || step === "unhideWithoutActivation")).toEqual([]);
+    expect(desk()!.visible).toBe(true);
     host.cool();
-  });
-
-  it("takes the pill away when the switch goes off", async () => {
-    const { host, click, activity, fold } = setup();
-    await host.press();
-    click(300, 300, "w-1");
-    activity(true);
-    fold();
-    expect(pill()!.visible).toBe(true);
-    host.turnOff();
-    expect(pill()!.destroyed).toBe(true);
   });
 });
 
@@ -1180,20 +1377,15 @@ describe("the small window held, hidden or brought back", () => {
     vi.useRealTimers();
   });
 
-  it("brings back open a window whose press was cancelled before it picked, and takes the pill away when its page goes", async () => {
-    const { host, activity, fold, updates, ask } = setup();
+  it("brings back open a window whose press was cancelled before it picked, with its conversation and no pick", async () => {
+    const { host, activity, fold, updates, ask } = setup({ focus: true });
+    host.warm();
     await host.press();
     activity(true);
     fold();
     expect(updates().at(-1)).toMatchObject({ folded: false, picking: false });
-    activity(true, "desk:4:9");
-    expect(updates().at(-1)).toMatchObject({ folded: false, picking: false, state: "choosing", target: null });
-    fold();
-    activity(true, null);
-    const pill = world.windows.find((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pill-preload.js"))!;
-    expect(pill.visible).toBe(true);
-    ask().page["render-process-gone"]!({}, { reason: "crashed" });
-    expect(pill.visible).toBe(false);
+    host.unfoldBesideHide();
+    expect([ask().visible, updates().at(-1)]).toEqual([true, expect.objectContaining({ folded: false, picking: false, state: "choosing", target: null })]);
     host.cool();
   });
 
@@ -1229,14 +1421,15 @@ describe("the small window held, hidden or brought back", () => {
     host.cool();
   });
 
-  it("comes back for a question with its conversation and no pick, a pick under way cancelled with the window", async () => {
+  it("comes back beside the desk Hide with its conversation and no pick, a pick under way cancelled with the window", async () => {
     const { host, click, activity, fold, updates } = setup();
+    host.warm();
     await host.press();
     click(300, 300, "w-1");
     expect(updates().at(-1)).toMatchObject({ state: "reading" });
     activity(true);
     fold();
-    activity(true, "desk:4:9");
+    host.unfoldBesideHide();
     expect(updates().at(-1)).toMatchObject({ state: "choosing", target: null, folded: false, picking: false, bundle: null });
     host.cool();
   });

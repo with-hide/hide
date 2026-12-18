@@ -44,12 +44,13 @@ import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, MESSAGE_COLUMN, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
+import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, standsApart, type RailLink, type RailSize } from "../conversation/rail";
 import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
-import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
+import { RunList, RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
@@ -298,30 +299,31 @@ export function SentFileList({ files: sent, device, reads, small, size, more, me
 const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog rounded-br-xs bg-secondary px-[calc(var(--spacing-md)-var(--size-hairline))] py-[calc(var(--spacing-sm)-var(--size-hairline))] text-body leading-[calc(19/13)]";
 
 /**
- * What was picked, as the press took its picture (operator 2026-12-15), at one size in the small ask
- * window's box and over its bubble: its own shape up to a height, past which its foot is cut, and its foot fades out.
+ * What was picked, small, as the pointer's label showed it (Doop `Hide & Peek 최종 UI`, 01 and 02): the press's picture of
+ * it, cut to a small landscape from its top left, with the app's icon on its corner once the system gave one; in the
+ * small ask window's chip and in the bubble of the message it went with.
  */
-export function PickedPicture({ src }: { src: string }) {
+export function PickedThumb({ src, icon = null }: { src: string; icon?: string | null }) {
   return (
-    <span className="relative block max-h-[calc(var(--size-control)*4)] w-[calc(var(--size-control)*6)] max-w-full overflow-hidden rounded-md bg-card mask-b-from-70%" data-ask-picture="true">
-      <img src={src} alt="" className="block min-h-(--size-control) w-full object-cover object-left-top" />
-      <span aria-hidden="true" className="absolute inset-0 rounded-md inset-ring inset-ring-border" />
+    <span className="relative flex shrink-0" data-ask-picture="true">
+      <img src={src} alt="" className="block h-(--size-icon-lg) w-(--size-control) rounded-xs bg-card object-cover object-left-top inset-ring inset-ring-border" />
+      {icon ? <img src={icon} alt="" className="absolute -right-xxs -bottom-xxs size-(--size-hide-badge)" data-ask-target-icon="true" /> : null}
     </span>
   );
 }
 
 /**
- * What went with a message of the small ask window: its picture, and under it the chip's words, which name the file
- * (`bundleFiles`); `name`, those words alone for a pick that had no picture.
+ * What went with a message of the small ask window, on one line at the top of its bubble: its picture, small, and the
+ * chip's words, which name the file (`bundleFiles`); `name`, those words alone for a pick that had no picture.
  */
 function PickedWith({ attachments, name }: { attachments: readonly DeskAttachment[]; name: string | null }) {
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes >= 0 ? file.bytes : null), name: file.name })), [attachments]);
   const files = useSentPictures(sent, null);
-  const said = (words: string) => <span className="max-w-full truncate text-micro text-muted-foreground">{words}</span>;
-  if (files.length === 0) return name === null ? null : <div className="flex min-w-0 max-w-full" data-ask-picked={name}>{said(name)}</div>;
+  const said = (words: string) => <span className="min-w-0 truncate text-micro text-muted-foreground">{words}</span>;
+  if (files.length === 0) return name === null ? null : <div className="flex min-w-0 max-w-full items-center" data-ask-picked={name}>{said(name)}</div>;
   return files.map((file, index) => (
-    <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full flex-col items-end gap-xxs" data-ask-picked={file.name}>
-      {file.preview ? <PickedPicture src={file.preview} /> : null}
+    <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full items-center gap-xs" data-ask-picked={file.name}>
+      {file.preview ? <PickedThumb src={file.preview} /> : null}
       {said(file.name.replace(/\.[^.]+$/, ""))}
     </div>
   ));
@@ -353,15 +355,15 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   const inWindow = useContext(ChatSize) === "window";
   const { quote, words } = splitQuote(text);
   const body = text ? (
-    <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-foreground", inWindow ? WINDOW_BUBBLE : "text-subhead leading-relaxed")} data-desk-user-words="true">
+    <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-foreground", !inWindow && "text-subhead leading-relaxed")} data-desk-user-words="true">
       {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote) : undefined} /> : null}
       {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} found={found} /> : null}
     </div>
   ) : null;
   if (inWindow) {
-    // What was picked stands over the words that went with it (Doop 리디자인 ②).
+    // What was picked heads the bubble of the words that went with it (Doop `Hide & Peek 최종 UI`, 02).
     return (
-      <div className="flex min-w-0 max-w-full flex-col items-end gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]" data-desk-item="user">
+      <div className={cn("flex min-w-0 flex-col gap-xxs", WINDOW_BUBBLE)} data-desk-item="user">
         <PickedWith attachments={attachments} name={picked} />
         {body}
       </div>
@@ -1002,7 +1004,7 @@ function itemOnRail(item: DeskItem): boolean {
 const NO_COUNTS: RunCounts = { commands: 0, failed: 0, read: 0, searched: 0, fetched: 0, edited: 0, added: 0, removed: 0, other: 0, thoughts: 0 };
 
 /** The room above a row of a turn, as a session's conversation keeps it. */
-const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", member: "pt-xs", foot: "pt-md" };
+const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", foot: "pt-md" };
 
 /**
  * The answer being written (`desk_live`): its words, what it did so far besides them, and the sessions and missions
@@ -1041,7 +1043,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
   const { actions } = context;
   switch (row.kind) {
     case "progress":
-      return <RailProgress link={link} size={size}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
+      return <RailProgress link={link} size={size} now={row.now} bare={row.bare}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
       const menu = context.post(source.key);
       const words = (
@@ -1053,14 +1055,11 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     }
     case "run": {
       const first = row.key === segment.firstRun;
-      return <RailRun run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} link={link} size={size} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} />;
+      // How long it thought and the lines a cap left out stand on the turn's one line once it rests, and on its first run
+      // only where that run is the turn's one line (`bare`).
+      const trail = <RunTrail run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} size={size} thoughtMs={first && row.bare ? source.thoughtMs : null} cut={first ? source.cut : 0} onCopy={(text) => void actions.onCopy(text, "command")} />;
+      return row.bare ? trail : <RailItem mark={row.under ? "none" : row.now ? "now" : "step"} link={link} size={size} data-rail-run={row.under ? "under" : "step"}>{trail}</RailItem>;
     }
-    case "work":
-      return (
-        <RailItem mark="none" link={link} size={size} data-desk-thread-work="true">
-          {row.line.kind === "tool" ? <ToolLineView line={row.line} /> : row.line.kind === "thought" ? <ThoughtLineView text={row.line.text} /> : null}
-        </RailItem>
-      );
     case "part": {
       const item = context.items.get(row.line);
       return item?.kind === "job" ? <DeskStartLine job={jobOf(context.jobs, item.job_id)} actions={actions} link={link} /> : null;
@@ -1075,15 +1074,19 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} lead={false} />
         </RailItem>
       );
-    case "foot":
-      return context.working ? (
+    case "foot": {
+      if (!context.working) return null;
+      const working = (
         // On the phone the line takes `--spacing-xs` above it, so it stands as far under the name as the desktop's under the
         // words before it (8 px, operator 2026-12-11).
         <div className={cn("flex min-w-0 flex-col", size === "phone" && "pt-xs")} data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} owl={false} />
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
-      ) : null;
+      );
+      // Under the steps, off their rail, at the reply's own left edge (operator 2026-12-18), as A's working line stood.
+      return working;
+    }
     default:
       // Desk's turns hold no operator's words, views or questions of their own (`deskRows`).
       return null;
@@ -1473,7 +1476,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             const link = linked[at]!;
             return (
               // A step that joins the one before keeps its room inside the rail, so the rail runs on unbroken.
-              <div key={one.key} className={cn("flex min-w-0 flex-col", !link.above && GAP[one.gap])} data-thread-row={one.key}>
+              // The segment's last row grows to its message row's bottom, so a step there meets the next row's on the rail.
+              <div key={one.key} className={cn("flex min-w-0 flex-col", at === row.segment.rows.length - 1 && "grow", !link.above && GAP[one.gap])} data-thread-row={one.key}>
                 <TurnRow row={one} segment={row.segment} context={context} link={link} />
               </div>
             );
@@ -1482,18 +1486,20 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           : row.kind === "turn_end" && row.source.end ? (
             <div className="px-lg py-sm">
               <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} open={row.steps.length > 0 && open.has(row.key)} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
-                {row.steps.map((line) => (line.kind === "tool" ? <ToolLineView key={line.at} line={line} /> : line.kind === "thought" ? <ThoughtLineView key={line.id} text={line.text} /> : null))}
+                <RunList lines={row.steps} size={railSize} onCopy={(text) => void context.actions.onCopy(text, "command")} />
               </TurnEndLine>
             </div>
           )
-          : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+          : row.kind === "cut" ? <RunTrail run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+          // Its own key, `<reply>~trail`, which the reply's first row's key (its id) does not move.
+          : row.kind === "trail" ? <TrailLine summary={row.summary} open={row.open} onToggle={() => onToggle(`${row.source.key}~trail`)} size={railSize} />
           : <DeskReply text={row.source.text} />;
         const line = (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
           // carry their own gaps.
           <li key={drawnKey(row, handed)} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
+            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
         return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;

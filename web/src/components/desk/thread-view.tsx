@@ -35,7 +35,7 @@ import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, typ
 import { PostTools, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
+import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, type RailLink, type RailSize } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
@@ -44,7 +44,8 @@ import { HideNotices } from "../conversation/hide-notice";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
-import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveToolLine, ThreadImage } from "../conversation/tool-lines";
+import { RunList, RunTrail, TrailLine } from "../conversation/run-list";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
 /** The agent's own todo list (ACP `plan`): each entry in its state, the current one in the working mark. */
@@ -131,19 +132,15 @@ function SpawnLine({ session, actions, link, size }: { session: DeskSessionRef; 
   return <NewSessionLine name={<SessionChip session={session} look="marked" card={size === "desktop"} onPress={size === "desktop" ? open : undefined} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} size={size} />;
 }
 
-/** A line of an opened run (B25): a thought, a call, the agent's todo list, or the session's own plan. */
+/** A plan row of an opened run, opened (B25): the agent's todo list, or the session's own plan. */
 function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActions }) {
   switch (line.kind) {
-    case "thought":
-      return <ThoughtLineView text={line.text} />;
-    case "tool":
-      return <ToolLineView line={line} />;
     case "plan":
       return <AcpPlan entries={line.entries} />;
     case "hide":
       return <HidePartLine part={line.part} command={line.command} actions={actions} />;
     default:
-      // A run holds only calls, thoughts and plans (`conversationTurns`).
+      // A call and a thought open in the run's own list (`RunList`).
       return null;
   }
 }
@@ -155,7 +152,7 @@ function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActi
  * `wash` the press that brought it there: each press lights the whole message once with the found fill, as a quoted
  * post lights, the sentence lit or not.
  */
-function AgentWords({ line, words, lit, wash = null, live, rail, size }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; wash?: number | null; live: boolean; rail?: RailLink; size?: RailSize }) {
+function AgentWords({ line, words, lit, wash = null, live, rail, now = false, bare = false, size }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; wash?: number | null; live: boolean; rail?: RailLink; /** The running turn's newest step. */ now?: boolean; /** The turn's one step, off the rail. */ bare?: boolean; size?: RailSize }) {
   // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]), and the sessions and
   // projects it names in Desk's spelling their own chips (operator 2026-12-04).
   const files = useFilePathChips(line.text, words.place, live, words.file);
@@ -164,7 +161,7 @@ function AgentWords({ line, words, lit, wash = null, live, rail, size }: { line:
   const markers = { "data-desk-thread-line": "agent", "data-desk-thread-message": line.id, "data-desk-thread-lit": lit ? "true" : undefined };
   const washed = wash === null ? null : <FoundWash press={wash} />;
   if (rail) {
-    return <RailProgress link={rail} size={size} {...markers}><div className="relative isolate -mx-xs min-w-0 rounded-md px-xs">{washed}<MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></div></RailProgress>;
+    return <RailProgress link={rail} size={size} now={now} bare={bare} {...markers}><div className="relative isolate -mx-xs min-w-0 rounded-md px-xs">{washed}<MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></div></RailProgress>;
   }
   return (
     <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" {...markers}>
@@ -241,15 +238,15 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={row.live} />;
     case "progress":
-      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={false} rail={link} size={size} />;
-    case "run":
-      return <RailRun run={row.run} open={opens && row.open} onToggle={opens ? () => onToggle(row.run.key, row.aliases) : undefined} link={link} size={size} />;
-    case "work":
-      return (
-        <RailItem mark="none" link={link} size={size} data-desk-thread-work="true">
-          <WorkLine line={row.line} actions={actions} />
-        </RailItem>
-      );
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={false} rail={link} now={row.now} bare={row.bare} size={size} />;
+    case "run": {
+      const trail = <RunTrail run={row.run} open={opens && row.open} onToggle={opens ? () => onToggle(row.run.key, row.aliases) : undefined} size={size} onCopy={(text) => void words.copy(text, "command")} other={(line) => <WorkLine line={line} actions={actions} />} />;
+      // A finished turn's one run stands off the rail as its one line; any other is a step, or hangs under the words before it.
+      return row.bare ? trail : <RailItem mark={row.under ? "none" : row.now ? "now" : "step"} link={link} size={size} data-rail-run={row.under ? "under" : "step"}>{trail}</RailItem>;
+    }
+    case "trail":
+      // A finished turn's steps in one line; the phone opens it too, its runs inside staying shut (no command is sent there).
+      return <TrailLine summary={row.summary} open={row.open} onToggle={() => onToggle(row.key)} size={size} />;
     case "part":
       return <HidePartLine part={row.line.part} command={row.line.command} actions={actions} link={link} size={size} />;
     case "views":
@@ -271,7 +268,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
     case "turn_end":
       return (
         <TurnEndLine reason={row.line.reason} workedMs={row.workedMs} open={opens && row.open} onToggle={opens && row.steps.length ? () => onToggle(row.key) : undefined}>
-          {row.steps.map((line) => <WorkLine key={line.kind === "tool" ? line.at : line.id} line={line} actions={actions} />)}
+          <RunList lines={row.steps} size={size} onCopy={(text) => void words.copy(text, "command")} other={(line) => <WorkLine line={line} actions={actions} />} />
         </TurnEndLine>
       );
     case "foot":
@@ -295,11 +292,10 @@ function drawsNothing(row: ConversationRow): boolean {
 
 /**
  * What the phone draws nothing for (mission-131 phone-rail, kept as the phone drew it before it drew this conversation): the
- * Views a turn opened, which its 볼 것 and the tray list; a plan or a mission part, which the computer does not send it; and an
- * opened run's call, since a run does not open there.
+ * Views a turn opened, which its 볼 것 and the tray list; and a plan or a mission part, which the computer does not send it.
  */
 function phoneSkips(row: ConversationRow): boolean {
-  return row.kind === "views" || row.kind === "work" || (row.kind === "part" && row.line.part.kind !== "spawn");
+  return row.kind === "views" || (row.kind === "part" && row.line.part.kind !== "spawn");
 }
 
 
@@ -796,10 +792,11 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const shownId = found?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
   const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom, pages, found?.at ?? null, size === "phone");
-  // A fold of a run, a letter or a background end the conversation no longer holds (its page let go) is forgotten with it.
+  // A fold of a turn's one line, a run, a letter or a background end the conversation no longer holds (its page let go)
+  // is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
-    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
+    const held = new Set(turns.flatMap((turn) => [`${turn.key}~trail`, ...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
   const goTo = ({ id }: AskLine | RunningItem<C>) => {

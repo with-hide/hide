@@ -2,7 +2,8 @@
 // the rule after it, `중단됨 · 1초 일함 ›` for the operator's stop and `차례 끊김 · 사용 한도 · 4분 일함 ›` for a refusal,
 // the reason in the warning colour. Its words are a session's end's (`useEndParts`), so a stop reads `중단됨` wherever
 // it is drawn. A session beside Desk, a pane's conversation mode, a Hide Bot thread and the phone draw it through this
-// part; pressed, it unfolds the turn's steps under it (`children`), and with nothing to unfold it is no button.
+// part; pressed, it unfolds the turn's steps under it (`children`, a run's list, `RunList`), and with nothing to
+// unfold it is no button.
 
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -45,7 +46,7 @@ export function TurnEndLine({ reason, workedMs, open = false, onToggle, children
         )}
       </RuleLine>
       {open && children ? (
-        <div className="flex min-w-0 flex-col gap-xs border-l border-border pl-md" aria-label={t("conversation.end.steps")} data-conversation-turn-steps="true">
+        <div className="flex min-w-0 flex-col" aria-label={t("conversation.end.steps")} data-conversation-turn-steps="true">
           {children}
         </div>
       ) : null}

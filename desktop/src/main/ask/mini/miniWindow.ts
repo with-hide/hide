@@ -11,12 +11,13 @@
 
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from "electron";
-import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
+import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_SMALL_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
 import type { HostMiniView } from "../physical/takeover";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import { readCardBox } from "../../../../../web/src/hostAsk";
 import { CardPointer } from "../cardPointer";
-import { miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
+import { miniAbove, miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
+import type { KeepBehind } from "../../keepBehind";
 import { loadFailureFields, type LogFields } from "../../log";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -26,9 +27,15 @@ export type MiniDeps = {
   language: () => string;
   distDir: string;
   log: Log;
+  /** On macOS a press on the mini (멈추기, 허락) never brings Hide in front (`keepBehind.ts`). */
+  keepBehind: KeepBehind;
   settle: (id: string, allow: boolean) => void;
   stop: () => void;
   expand: () => void;
+  /** What the mini pops out over instead of the system's corner: the desk Hide, or the small window beside it; null with neither. */
+  anchor: () => Rectangle | null;
+  /** `작은 창에서 보기`: the small window unfolds beside the desk Hide. */
+  small: () => void;
   /** The window or its page went while a request showed: the running step stops (review S8). */
   gone: () => void;
   /** A point in agent-desktop's unit, where Electron draws it. */
@@ -59,6 +66,9 @@ export class MiniWindow {
     });
     ipcMain.on(MINI_EXPAND_CHANNEL, (event) => {
       if (this.fromMini(event)) this.deps.expand();
+    });
+    ipcMain.on(MINI_SMALL_CHANNEL, (event) => {
+      if (this.fromMini(event)) this.deps.small();
     });
     ipcMain.on(MINI_CARD_CHANNEL, (event, value: unknown) => {
       const card = readCardBox(value);
@@ -136,7 +146,15 @@ export class MiniWindow {
     }
     if (this.window && (this.window.isDestroyed() || this.url !== url)) this.drop();
     if (this.placed?.id !== view.id) this.placed = { id: view.id, workArea: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, flipped: false };
-    const bounds = view.kind === "asking" && view.confirm ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
+    // While the desk Hide sits on the screen, the mini pops out over it (or the small window beside it), so all of
+    // Hide & Peek stands in one place.
+    const anchor = this.placed.flipped ? null : this.deps.anchor();
+    const tall = view.kind === "asking" && view.confirm !== undefined;
+    const bounds = anchor ? miniAbove(anchor, screen.getDisplayMatching(anchor).workArea, tall) : tall ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
+    if (anchor) {
+      view = { ...view, at: "hide" };
+      this.view = view;
+    }
     if (!this.window) {
       this.window = this.make(url, bounds);
       this.pointer = new CardPointer(this.window, () => screen.getCursorScreenPoint());
@@ -173,6 +191,7 @@ export class MiniWindow {
       ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
       webPreferences: { preload: path.join(this.deps.distDir, "mini-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, backgroundThrottling: false },
     });
+    this.deps.keepBehind(window);
     // A pick's capture never shows it.
     window.setContentProtection(true);
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });

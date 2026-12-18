@@ -235,7 +235,7 @@ export type FinalCard = {
   missing: boolean;
   /** The words of the row, the dialog or the part around the control a delete or a payment is about. */
   about: string;
-  /** What stands in the window that its title does not say, such as a recipient's name; cut when it is long. */
+  /** Whom a send or a submit goes to, as the window names them beside a recipients' label and its title does not; cut when it is long. */
   near: string;
   /** The entry of a list that a delete takes away, as its words alone. */
   item: string | null;
@@ -269,11 +269,24 @@ const own = (node: AdNode): string[] => [node.name, node.description, ownText(no
  * dialogs, everything beside a label that names recipients (a list of chips
  * too), and the lines at the head of the page or the window, where an app
  * puts a name with no heading. The history and what is written are none of
- * these.
+ * these. `rooms`, the headings that name the room or the person, `recipients` and the head lines are what a send's
+ * card says beside its words.
  */
-function standing(tree: AdNode): string[] {
+function standingParts(tree: AdNode): { headings: string[]; rooms: string[]; recipients: string[]; lines: string[] } {
   const root = nodesWhere(tree, (node) => PAGE_ROLES.has(node.role) && wordsOf(node).length > 0)[0] ?? tree;
-  const headings = (node: AdNode): string[] => (ROWS_ROLES.has(node.role) || ASKING_ROLES.has(node.role) || isEditable(node) || hiddenByState(node.states) ? [] : [...(nodeRole(node) === "heading" ? [entryWords(node)] : []), ...(node.children ?? []).flatMap(headings)]);
+  // Each heading, and whether it names the room: one that titles a list beside it with no box there (a sidebar's `Recents`) or
+  // stands in a part that finds or leads elsewhere names nothing the words go to.
+  const headings = (node: AdNode, aside = false): { words: string; room: boolean }[] => {
+    if (ROWS_ROLES.has(node.role) || ASKING_ROLES.has(node.role) || isEditable(node) || hiddenByState(node.states)) return [];
+    const children = node.children ?? [];
+    // A list's title stands beside the list in a part with no box; the room's name stands beside its history and its box.
+    const titles = children.some((child) => ROWS_ROLES.has(child.role)) && nodesWhere(node, isEditable).length === 0;
+    const within = aside || ASIDE_ROLES.has(node.role) || node.role === "complementary";
+    return [
+      ...(nodeRole(node) === "heading" ? [{ words: entryWords(node), room: !aside }] : []),
+      ...children.flatMap((child) => headings(child, within || (titles && nodeRole(child) === "heading"))),
+    ];
+  };
   const recipients = (node: AdNode): string[] => {
     if (ASKING_ROLES.has(node.role) && node !== root && asksAbout(node) !== null) return [];
     const children = (node.children ?? []).filter((child) => !hiddenByState(child.states));
@@ -293,7 +306,15 @@ function standing(tree: AdNode): string[] {
       return true;
     });
   head(root);
-  return [...headings(tree), ...recipients(root), ...lines].map((one) => one.replace(/\s+/g, " ").trim());
+  const flat = (all: string[]) => all.map((one) => one.replace(/\s+/g, " ").trim());
+  const found = headings(tree);
+  return { headings: flat(found.map(({ words }) => words)), rooms: flat(found.filter(({ room }) => room).map(({ words }) => words)), recipients: flat(recipients(root)), lines: flat(lines) };
+}
+
+/** Everything that tells the room a window shows beside its title (`standingParts`), which a step is held to. */
+function standing(tree: AdNode): string[] {
+  const { headings, recipients, lines } = standingParts(tree);
+  return [...headings, ...recipients, ...lines];
 }
 /** Parts at the head of a page that name no one: what finds something, or leads elsewhere. */
 const ASIDE_ROLES: ReadonlySet<string> = new Set(["search", "navigation", "toolbar", "menu", "tablist"]);
@@ -351,7 +372,11 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
   const label = final.label.slice(0, LABEL_MAX);
   const missing = final.kind === "send" || final.kind === "submit" ? texts.length === 0 : final.kind === "pay" ? !saysAmount(about.slice(0, ABOUT_MAX)) && !saysAmount(label) : final.kind === "delete" && (about === "" || (asking !== undefined && held === asking && onlyReasks(about, [])));
   const title = window.title.replace(/\s+/g, " ");
-  const near = byWords ? [...new Set(standing(tree))].filter((one) => !title.includes(one) && !about.includes(one)).join(" · ") : "";
+  // Beside the words stands only what names whom they go to: a sidebar's headings (`Pinned · Projects · Recents`) name no
+  // one, and stay in the facts the step is held to (operator, 2026-12-17).
+  const told = standingParts(tree);
+  const titles = new Set(told.headings.filter((one) => !told.rooms.includes(one)));
+  const near = byWords ? [...new Set([...told.rooms, ...told.recipients, ...told.lines])].filter((one) => !titles.has(one) && !title.includes(one) && !about.includes(one)).join(" · ") : "";
   const page = line.find((node) => PAGE_ROLES.has(node.role)) ?? tree;
   return {
     kind: final.kind,
