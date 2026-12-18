@@ -41,7 +41,7 @@ const panel = (page: Page) => page.locator("[data-room-panel]");
 /** A tab of the room's panel pressed. */
 const tab = (page: Page, name: string) => page.locator(`[data-room-panel-tab="${name}"]`).click();
 
-test("개요 stands what goes on now, the next automation and the talk from outside with the week at its foot, and the file the bot's session opened stands in 파일 with nothing dimmed @platform", async ({ page }) => {
+test("개요 stands what goes on now, the next automation and the talk from outside with the week at its foot, a file the bot's session opens moves nothing, and ⌘E brings 파일 in front @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon, agent } = await startRooms(page, "desk-glance-list", true);
@@ -59,23 +59,23 @@ test("개요 stands what goes on now, the next automation and the talk from outs
     await expect(glance.locator("[data-desk-glance-part='files'], [data-desk-glance-part='projects'], [data-desk-glance-part='sessions']")).toHaveCount(0);
     await screenshot(page, "desk-glance-list");
 
-    // The bot's session opens a file: 파일 comes in front of 개요 with it, nothing dimmed.
+    // The bot's thread session opens a file: it is that session's, and the room moves nothing, nothing dimmed; where a
+    // thread's files stand is the 스레드 and 파일 nodes' (mission-168).
     fs.writeFileSync(path.join(engine.root, "fixture", "notes.md"), "# notes\n");
     const opened = await agent!(["file", "open", "notes.md"]);
     expect(opened.status, opened.out).toBe(0);
     await setAgentState(daemon, live!, "working");
-    await expect(panel(page)).toHaveAttribute("data-room-panel", "files");
-    await expect(page.locator('aside [data-desk-tab-panel="right"] [role="tab"][aria-selected="true"]')).toContainText("notes.md");
+    await expect(panel(page)).toHaveAttribute("data-room-panel", "overview");
     await expect(page.locator("[data-desk-dim]")).toHaveCount(0);
-    // 개요 is a tab away and ⌘E brings 파일 back with the tab kept; Escape steps back from nothing there.
-    await tab(page, "overview");
-    await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
-    await expect(glance).toBeVisible();
+    // ⌘E brings 파일, the conversation's desk, in front, saying what opens there while nothing does; Escape steps back
+    // from nothing there, and 개요 is a tab away.
     await page.keyboard.press(chord("toggle_lane"));
-    await expect(page.locator('[data-desk-tab-panel="right"] [role="tab"][aria-selected="true"]')).toContainText("notes.md");
-    await page.locator('[data-desk-tab-panel="right"] [role="tab"][aria-selected="true"]').click();
+    await expect(panel(page)).toHaveAttribute("data-room-panel", "files");
+    await expect(page.locator("aside [data-desk-files-empty]")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(panel(page)).toHaveAttribute("data-room-panel", "files");
+    await tab(page, "overview");
+    await expect(glance).toBeVisible();
 
     // A bot's room has no edge tab for its folded desk (operator 2026-12-03): the reply chips and 파일 open what it holds.
     await expect(page.locator("[data-desk-opener]")).toHaveCount(0);
