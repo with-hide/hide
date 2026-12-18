@@ -263,6 +263,8 @@ impl Runtime {
         if through > line.seen {
             line.seen = through;
             self.desk.threads.changed(thread);
+            // The lists the thread stood on as one to read are made again.
+            self.desk_changed();
         }
     }
 
