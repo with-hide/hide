@@ -63,7 +63,7 @@ async function held(page: Page, box: Locator, scroll: Locator) {
       return shown ? `${shown.dataset.scrollAnchor}@${Math.round(shown.getBoundingClientRect().top - top)}` : null;
     }),
     // The panel's tab in front at the room's right (mission-168), or none while it is folded.
-    right: await page.locator("[data-room-panel]").first().getAttribute("data-room-panel", { timeout: 1_000 }).catch(() => null),
+    right: await page.evaluate(() => document.querySelector("[data-room-panel]")?.getAttribute("data-room-panel") ?? null),
   };
 }
 
