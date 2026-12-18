@@ -94,7 +94,7 @@ Opened at the room's right, a Hide & Peek conversation heads with `Hide & Peek �
 In the sidebar it is one row of the 태스크 list as any thread is, standing in 읽을 것 once a finished answer waits, until it is read.
 Plain Enter leaves the bot's kept side alone.
 A hotkey send with `open: true` (Hide에서 열기) moves the bot's kept side (`desk.lane.bot_sides`) to its conversation, as a window naming its room does ([room.md](../hide-bot/room.md#the-room)).
-On the phone the conversation is `Hide & Peek` under 외부 대화 in the bot's threads ([phone-app.md](../phone-app.md)); the computer sends the row with its `source` and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
+On the phone a bot's Hide & Peek conversations are one line, `Hide & Peek` under 외부 대화 in the bot's threads ([phone-app.md](../phone-app.md)), which opens the one that moved last: the computer sends that one row with its `source` (`phone_sources`, review O8, so the others never push the room's own threads out of the frame) and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
 
 Why: a hotkey used many times a day would bury the threads the operator started in the room; its conversations still have one place to be found on every screen.
 
