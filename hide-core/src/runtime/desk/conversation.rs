@@ -1098,7 +1098,9 @@ mod tests {
                 .compose(&runtime.snapshot)
                 .items
                 .iter()
-                .filter(|item| matches!(item.place, NoticePlace::Bot { thread, .. } if thread == room))
+                .filter(
+                    |item| matches!(item.place, NoticePlace::Bot { thread, .. } if thread == room),
+                )
                 .map(|item| item.kind)
                 .collect()
         };
