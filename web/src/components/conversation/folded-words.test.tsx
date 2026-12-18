@@ -13,7 +13,7 @@ async function mount(lines: number, props: { open?: boolean; found?: boolean } =
   document.body.append(container);
   const root = createRoot(container);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({ lineHeight: `${LINE}px`, fontSize: "16px" } as CSSStyleDeclaration);
+  const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({ lineHeight: `${LINE}px`, fontSize: `${LINE}px` } as CSSStyleDeclaration);
   const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(lines * LINE);
   onTestFinished(async () => {
     await act(async () => root.unmount());
