@@ -29,7 +29,8 @@ function lastPart(words: string): string {
  */
 function pathWord(word: string): string {
   const [, core = word, tail = ""] = /^(.*?)([.,;:!?)]*)$/u.exec(word) ?? [];
-  if (!/[\\/]/u.test(core) || /^[\d\\/.:-]+$/u.test(core) || /^[A-Z0-9]+(?:[\\/][A-Z0-9]+)+$/u.test(core)) return word;
+  // A date or a fraction may carry a particle after it (`2026/12/19에`): digits and separators, then no separator.
+  if (!/[\\/]/u.test(core) || /^\d[\d\\/.:-]*[^\\/]*$/u.test(core) || /^[A-Z0-9]+(?:[\\/][A-Z0-9]+)+$/u.test(core)) return word;
   const separators = core.match(/[\\/]/gu)?.length ?? 0;
   const anchored = /^(?:~|\.{1,2}|[A-Za-z]:)?[\\/]/u.test(core) || /^[A-Za-z]:\\/u.test(core);
   const file = /\.[A-Za-z0-9]{1,8}$/u.test(core);

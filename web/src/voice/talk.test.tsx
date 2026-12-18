@@ -20,7 +20,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { DeskItem } from "../snapshot";
 import { configureVoice, hideVoice, loseVoiceConnection, pressVoice, receiveVoiceFrame, releaseVoiceBox, useVoiceStore, type VoiceLink } from "./dictation";
-import { configureSpeech, type SpeechHost } from "./speech";
+import { configureSpeech, VOICES_WAIT_MS, type SpeechHost } from "./speech";
 import { echoGrace, endTalk, HOLD_RETRY_MS, openTalkPort, startTalk, talkAnswered, talkPhase, useTalkAnswers, useTalkStore } from "./talk";
 
 type Sent = { kind: string; session?: string };
@@ -70,7 +70,8 @@ function readOn(through = true): string | undefined {
 }
 
 const ready = { type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 } };
-const flush = () => new Promise((done) => setTimeout(done, 0));
+/** Lets the page's pending work run, on fake timers too. */
+const flush = () => (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(1) : new Promise((done) => setTimeout(done, 0)));
 const kinds = () => sent.map((one) => one.kind);
 const session = () => useVoiceStore.getState().session;
 const phase = () => {
@@ -111,6 +112,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   endTalk();
   closePort();
   configureVoice(null);
@@ -213,9 +215,11 @@ describe("talk mode", () => {
 
   it("without a voice (Linux without one) listens, sends, shows the answer and listens again", async () => {
     voice.voices = [];
+    vi.useFakeTimers();
     await talking();
     // The page waits up to `VOICES_WAIT_MS` for voices; none come.
-    await vi.waitFor(() => expect(useTalkStore.getState().talk?.voice).toBe(false), { timeout: 3000 });
+    await vi.advanceTimersByTimeAsync(VOICES_WAIT_MS);
+    expect(useTalkStore.getState().talk?.voice).toBe(false);
     phrase(0, "들려?");
     pause();
     await final();
@@ -275,6 +279,7 @@ describe("talk mode", () => {
   });
 
   it("holds a turn the box cannot take yet and sends it once it can", async () => {
+    vi.useFakeTimers();
     await talking();
     answer = "later";
     phrase(0, "드래그하는 동안 말했어");
@@ -284,7 +289,7 @@ describe("talk mode", () => {
     expect(posted).toEqual([]);
     expect(phase()).toBe("answering");
     answer = "taken";
-    await new Promise((done) => setTimeout(done, HOLD_RETRY_MS + 50));
+    await vi.advanceTimersByTimeAsync(HOLD_RETRY_MS);
     expect(posted).toEqual(["드래그하는 동안 말했어"]);
   });
 
@@ -326,6 +331,17 @@ describe("the grace after a reading", () => {
     vi.setSystemTime(Date.now() + 3500);
     phrase(0, "CI 결과 기다리는 중이야?");
     expect(session()!.phrases).toEqual(["CI 결과 기다리는 중이야?"]);
+  });
+
+  it("sends nothing when the answer's short end is written down after the voice stopped", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await turnRead(300, "완료했어요.");
+    vi.setSystemTime(Date.now() + 1000);
+    phrase(0, "완료했어요");
+    expect(session()!.phrases).toEqual([]);
+    pause();
+    expect(kinds().filter((one) => one === "voice_stop")).toHaveLength(1);
+    expect(posted).toEqual(["질문"]);
   });
 
   it("drops the first sentence's late echo inside a slow machine's grace", async () => {

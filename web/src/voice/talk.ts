@@ -201,7 +201,12 @@ function offerHeld(): void {
   const send = ports.get(talk.box);
   if (!send) return endTalk();
   void send(text).then((answer) => {
-    if (talkNow()?.box !== talk.box || held[0] !== text) return;
+    if (talkNow()?.box !== talk.box) return;
+    // The cap dropped this turn while it was on its way: offer what waits now.
+    if (held[0] !== text) {
+      if (held.length > 0) offerHeld();
+      return;
+    }
     if (answer === "later") {
       holdTimer = window.setTimeout(offerHeld, HOLD_RETRY_MS);
       return;

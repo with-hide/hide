@@ -11,23 +11,26 @@
 /** The share of a phrase's units found in the sentences being read at which it counts as their echo. */
 export const ECHO_SHARE = 0.5;
 /**
- * A phrase of fewer units than this is judged whole: while the voice reads, it is the echo only when its letters stand,
- * in order, in what is read, since a short question can share half its units with the answer (`설치 됐어?` after
- * `설치까지 됐어요`, `첫 번째 걸로` after `첫 번째 방법과 두 번째 방법 중`); once the reading has ended it is the person's,
- * who most often answers by quoting the choice (`B안`).
+ * A phrase of fewer units than this, counting every word, or of fewer than `CONTENT_UNITS` once the common words are
+ * left out, is short: a share of so few units says little, so it is judged by what it is. While the voice reads it is
+ * the echo when it stands whole in what is read, or when more than half of its units are there (the engine may spell
+ * one word of it another way, `세 개예요` for `3개예요`). Once the reading has ended it is the echo only when it is the
+ * end of the answer just read, which the engine writes down after the voice stopped (`완료했어요.`, `Done`); a short reply
+ * quoting a choice from the middle (`B안`) or reusing the answer's words is the person's.
  */
 export const SHORT_UNITS = 6;
+export const CONTENT_UNITS = 3;
 
-/** English words every sentence shares, left out of the comparison so they never make a person's question the echo. */
+/** English words every sentence shares, left out of the share so they never make a person's question the echo. */
 const COMMON = new Set("a an the is are was were be been am it its this that these those to of in on at by for from with as and or but if so not no yes do does did i you he she we they me us my your our what which who how when where why there here can will would should could about then than one ones".split(" "));
 
 const WORD = /[\p{Script=Latin}\p{N}]+/gu;
 const DENSE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
-/** What a text is compared by: its Latin words and numbers but the common ones, and the pairs of its Hangul and CJK letters. */
-function units(text: string): string[] {
+/** What a text is compared by: its Latin words and numbers, and the pairs of its Hangul and CJK letters; `content` leaves the common words out. */
+function units(text: string, content: boolean): string[] {
   const plain = text.normalize("NFKC").toLowerCase();
-  const words = (plain.match(WORD) ?? []).filter((word) => !COMMON.has(word));
+  const words = (plain.match(WORD) ?? []).filter((word) => !content || !COMMON.has(word));
   const dense = plain.match(DENSE) ?? [];
   const pairs = dense.length === 1 ? dense : dense.slice(1).map((char, index) => dense[index]! + char);
   return [...words, ...pairs];
@@ -38,16 +41,26 @@ function letters(text: string): string {
   return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+/** The share of `heard` found in `source`. */
+function share(heard: readonly string[], source: ReadonlySet<string>): number {
+  return heard.length === 0 ? 0 : heard.filter((unit) => source.has(unit)).length / heard.length;
+}
+
 /**
- * Whether `phrase` is the reading heard back: most of its units are in `reading`, the sentences of the answers read
- * lately; a short one only while the voice still reads (`reads`) and only standing whole in them.
+ * Whether `phrase` is the reading heard back. `reading` is the sentences of the answers read lately, the one just read
+ * last; `reads` says the voice still reads (see `SHORT_UNITS` for a short phrase); a longer one is the echo when half or
+ * more of its units, the common words left out, are in what was read.
  */
 export function isEcho(phrase: string, reading: readonly string[], reads: boolean): boolean {
+  const said = letters(phrase);
   // A phrase with no letters (a cough the engine wrote as `...`) is nothing the person said.
-  if (letters(phrase) === "") return true;
-  const heard = units(phrase);
-  if (heard.length < SHORT_UNITS) return reads && reading.map(letters).join("").includes(letters(phrase));
-  const source = new Set(units(reading.join(" ")));
-  const found = heard.filter((unit) => source.has(unit)).length;
-  return found / heard.length >= ECHO_SHARE;
+  if (said === "") return true;
+  const read = reading.map(letters).join("");
+  const all = units(phrase, false);
+  const content = units(phrase, true);
+  if (all.length < SHORT_UNITS || content.length < CONTENT_UNITS) {
+    if (!reads) return read.endsWith(said);
+    return read.includes(said) || share(content, new Set(units(reading.join(" "), true))) > ECHO_SHARE;
+  }
+  return share(content, new Set(units(reading.join(" "), true))) >= ECHO_SHARE;
 }

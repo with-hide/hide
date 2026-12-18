@@ -37,6 +37,7 @@ describe("what an answer reads as", () => {
     const said = speechParts([
       "web/src/voice/talk.ts 를 고쳤어요.",
       "날짜는 2026/12/19 이고 비율은 1/2/3 이에요.",
+      "2026/12/19에 끝나요.",
       "TCP/IP/UDP 와 and/or 는 그대로예요.",
       "C:\\Users\\me\\hide\\a.txt 에 있어요.",
       "@project(/Users/me/hide hide) 프로젝트예요.",
@@ -46,6 +47,7 @@ describe("what an answer reads as", () => {
     expect(said).toEqual([
       "talk.ts 를 고쳤어요.",
       "날짜는 2026/12/19 이고 비율은 1/2/3 이에요.",
+      "2026/12/19에 끝나요.",
       "TCP/IP/UDP 와 and/or 는 그대로예요.",
       "a.txt 에 있어요.",
       "hide 프로젝트예요.",
