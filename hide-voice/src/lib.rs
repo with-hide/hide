@@ -28,6 +28,37 @@ pub use model::{DICTATION, DownloadFailure, ModelSpec, ModelState, ModelStore};
 pub use vad::{MAX_PHRASE_MS, PHRASE_PAUSE_MS, RATE, UTTERANCE_PAUSE_MS};
 
 use engine::{Engine, Job, Run, Shared, Slot, lock};
+
+/**
+ * What the engine notes for the daemon's log, never what was said: the backend and device whisper.cpp started on, as
+ * its own load lines name them ("using Metal backend", "found device: …"), and each phrase the pauses cut, by its
+ * length and the number of words it read as. A phrase of no words, or no phrase at all, is how a window that hears
+ * only noise or a tone shows in the log.
+ */
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// whisper.cpp's lines about its backend and device while the model loaded, at most a few, each cut short.
+    Backend { lines: Vec<String> },
+    /// One phrase of session `session`: its audio's length and the words it read as.
+    Phrase {
+        session: u64,
+        millis: u32,
+        words: usize,
+    },
+}
+
+static REPORT: std::sync::OnceLock<Box<dyn Fn(Note) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Where the engine's notes go: the daemon's log. Set once per process; a second call changes nothing.
+pub fn report_to(report: impl Fn(Note) + Send + Sync + 'static) {
+    let _ = REPORT.set(Box::new(report));
+}
+
+pub(crate) fn note(note: Note) {
+    if let Some(report) = REPORT.get() {
+        report(note);
+    }
+}
 use vad::{Heard as Segment, Segmenter};
 
 /// The most audio one session takes: two minutes. At the cap the session
@@ -275,8 +306,9 @@ impl Drop for ClearOnExit {
 
 /// Loads Whisper from the model `models` keeps, checking its bytes first.
 pub fn whisper_loader(models: Arc<ModelStore>) -> Loader {
-    // whisper.cpp writes its progress to the process's stderr otherwise.
-    whisper_rs::install_logging_hooks();
+    // whisper.cpp writes its progress to the process's stderr otherwise; the
+    // engine's own hook keeps it quiet but for the backend lines of a load.
+    engine::quiet_logs();
     Box::new(move || {
         let path = models.checked_path().map_err(|_| EngineFailed)?;
         Ok(Box::new(Whisper::load(&path)?) as Box<dyn Transcriber>)
