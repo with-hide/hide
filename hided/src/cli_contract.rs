@@ -3108,19 +3108,26 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: None,
             },
             switch("--run-now"),
-            bot_keep("--notify", &["--bot"]),
             Opt {
-                conflicts: &["--until-done"],
+                conflicts: &["--worktree"],
+                ..bot_keep("--notify", &["--bot"])
+            },
+            Opt {
+                conflicts: &["--until-done", "--worktree"],
                 ..bot_keep("--until", &["--bot"])
             },
             Opt {
-                conflicts: &["--until"],
+                conflicts: &["--until", "--worktree"],
                 ..bot_keep("--until-done", &["--bot"])
             },
-            bot_keep("--method", &["--bot"]),
+            Opt {
+                conflicts: &["--worktree"],
+                ..bot_keep("--method", &["--bot"])
+            },
             Opt {
                 repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
-                ..bot_keep("--method-step", &["--method"])
+                conflicts: &["--worktree"],
+                ..bot_keep("--method-step", &["--method", "--bot"])
             },
         ],
         rest: None,

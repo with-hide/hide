@@ -327,6 +327,12 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
         };
         let method = match (take("--method"), on.contains("--no-method")) {
             (Some(_), true) => return Err("give --method or --no-method, not both".to_owned()),
+            (Some(_), false) if repeated.len() > hide_core::automations::METHOD_STEPS_CAP => {
+                return Err(format!(
+                    "--method-step is given at most {} times",
+                    hide_core::automations::METHOD_STEPS_CAP
+                ));
+            }
             (Some(line), false) => Some(Some((line, std::mem::take(&mut repeated)))),
             (None, true) if repeated.is_empty() => Some(None),
             (None, false) if repeated.is_empty() => None,
