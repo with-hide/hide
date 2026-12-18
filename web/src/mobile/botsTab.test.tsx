@@ -690,7 +690,7 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
   }
 });
 
-it("shows a question's explanation on the rail even when there is no closing reply", async () => {
+it("shows a question's explanation as the reply's words when there is no closing reply", async () => {
   const { q, all, serve, click, answer, unmount } = await connect();
   try {
     await serve(BOTS);
@@ -703,8 +703,10 @@ it("shows a question's explanation on the rail even when there is no closing rep
     ];
     await answer({ ok: true, value: { ...page(), items } });
     // The desktop's Markdown draws the reply's words on the phone too, once its lazily loaded language has parsed them.
-    await act(() => vi.waitFor(() => expect(q("[data-rail-progress]")?.textContent).toBe("The signing key expires tomorrow.")));
-    const explanation = q("[data-rail-progress]")!;
+    // With no closing words, its last words are its answer, never folded into its one line (frame dqk_SRhC8M ③).
+    const words = () => all("[data-conversation-text]").find((one) => one.textContent?.includes("signing key"));
+    await act(() => vi.waitFor(() => expect(words()?.textContent).toBe("The signing key expires tomorrow.")));
+    const explanation = words()!;
     const question = q("[data-desk-ask-card=waiting]")!;
     expect(explanation.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(all("[data-desk-reply-command-done]")).toHaveLength(1);
@@ -714,7 +716,7 @@ it("shows a question's explanation on the rail even when there is no closing rep
 });
 
 it("ends a stopped reply in the end the computer wrote, with how long it worked, and none on a reply kept before it", async () => {
-  const { all, q, serve, click, answer, unmount } = await connect();
+  const { all, serve, click, answer, unmount } = await connect();
   try {
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
@@ -727,8 +729,9 @@ it("ends a stopped reply in the end the computer wrote, with how long it worked,
     const ends = all("[data-conversation-turn-end]");
     expect(ends.map((end) => end.textContent)).toEqual(["Interrupted · worked 25s", "Exited · worked 3s"]);
     expect(ends.every((end) => end.querySelector("button") === null)).toBe(true);
-    const progress = q("[data-rail-progress]")!;
-    expect(progress.textContent).toContain("Checking the existing key.");
+    // A stopped reply's last words stand as its words, never folded into its one line (frame dqk_SRhC8M ③).
+    const progress = all("[data-conversation-text]").find((one) => one.textContent?.includes("Checking the existing key."))!;
+    expect(progress).toBeDefined();
     expect(progress.compareDocumentPosition(ends[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   } finally {
     await unmount();

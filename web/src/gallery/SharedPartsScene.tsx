@@ -28,6 +28,13 @@ import type { Mission, PrState, SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { missionFixture } from "./MissionScene";
 import { planFixture } from "./PlanScene";
+import { threadLines, type AcpSessionUpdate } from "../desk";
+import { runCounts } from "../components/conversation/rows";
+import { RunList, RunTrail } from "../components/conversation/run-list";
+import { LiveToolLine } from "../components/conversation/tool-lines";
+import { WorkingLine } from "../components/desk/working-line";
+import { DeskChat } from "../components/desk/desk-chat";
+import type { DeskItem, DeskTurnLine } from "../desk";
 
 const AT = new Date(2026, 9, 22, 15, 30).getTime();
 const MISSION_STATES = ["running", "decision", "stall", "delay", "done", "cancelled"] as const;
@@ -66,6 +73,39 @@ function State({ name, children }: { name: string; children: ReactNode }) {
     </div>
   );
 }
+
+const noop = () => undefined;
+const workCall = (id: string, command: string, status: "completed" | "failed" | "in_progress" = "completed", printed?: string): AcpSessionUpdate[] => [
+  { sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", status: "pending", rawInput: { command } },
+  { sessionUpdate: "tool_call_update", toolCallId: id, status, ...(printed ? { content: [{ type: "content", content: { type: "text", text: printed } }] } : {}) },
+];
+const WORK_LINES = threadLines([
+  { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "계정마다 탭 수를 세 보면 된다" } },
+  { sessionUpdate: "tool_call", toolCallId: "r", title: "Read desk-attachments/aside-앱-전체.png", kind: "read", status: "completed", locations: [{ path: "desk-attachments/aside-앱-전체.png" }] },
+  ...workCall("c1", "which aside; aside repl --help"),
+  ...workCall("c2", 'for a in u0 u1 u2; do\n  echo "== $a"\n  aside tabs --account $a | wc -l\ndone', "completed", "== u0\n73\n== u1\n0\n== u2\n0"),
+  { sessionUpdate: "tool_call", toolCallId: "e", title: "Write notes.md", kind: "edit", status: "completed", locations: [{ path: "notes.md" }], content: [{ type: "diff", path: "notes.md", oldText: "탭 수\n모름", newText: "탭 수\n73개" }] },
+]);
+const WORK_RUN = { key: "work", lines: WORK_LINES, counts: runCounts(WORK_LINES), mark: "command" as const };
+const WORK_FAILED = threadLines(workCall("f", "git branch --show-current", "failed", "fatal: not a git repository (or any of the parent directories): .git"));
+const WORK_RUNNING = threadLines(workCall("live", 'for a in u0 u1 u2; do echo "== $a"; aside tabs --account $a | wc -l; done', "in_progress")).find((line) => line.kind === "tool") ?? null;
+
+// One bot reply as the room draws it (Doop frame dqk_SRhC8M): its calls, an ask it got answered, and words that title
+// the calls after them; finished with its answer, and the same turn still at work on its last command.
+const trailCall = (id: string, command: string, status: "completed" | "in_progress" = "completed"): DeskTurnLine => ({ kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", status, rawInput: { command } } });
+const trailSaid = (text: string): DeskTurnLine => ({ kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
+const TRAIL_LINES = (last: "completed" | "in_progress"): DeskTurnLine[] => [
+  trailCall("a1", "which aside"), trailCall("a2", "aside tabs --account u0"), trailCall("a3", "aside repl --help"),
+  { kind: "item", at: 0, id: 71 },
+  trailCall("b1", "aside repl --account u0 'goto(\"inflearn.com/instructor\")'"), trailCall("b2", "aside repl --account u0 'snapshot(page)'"),
+  trailSaid("인프런 강사 페이지에서 하네스 강의의 수강생 관리 페이지를 찾습니다."),
+  trailCall("c1", "aside repl --account u0 'click(\"수강생 관리\")'"), trailCall("c2", "aside repl --account u0 'snapshot(page)'"),
+  trailSaid("Page state doesn't persist between calls. 한 번에 이어서 실행할게요."),
+  trailCall("d1", "aside repl --account u0 --title \"하네스 수강생\" 'await page.table()'", last),
+];
+const TRAIL_ASKED: DeskItem = { kind: "answered", id: 71, agent_id: null, pane_id: "w1:p2", name: "호봇", sent: "화면 잠깐 써도 될까요? Aside의 'table'을 직접 스크롤해서 읽을게요", at_ms: 0 };
+const TRAIL_REPLY: DeskItem = { kind: "reply", id: 72, agent: "claude", text: "하네스 강의 수강생 **52명**을 정리했어요. 이름·수강 시작일·진도율로 표를 만들어 하네스-수강생.xlsx에 저장했습니다.", at_ms: 0, state: "done", thought_ms: 41_000, mentions: [], missions: [], lines: TRAIL_LINES("completed") };
+const TRAIL_ACTIONS = { onOpen: noop, onAnswer: noop, onCancel: noop, onRequeue: noop, onRetry: noop, onMission: noop, onApproval: noop, onAsk: async () => true, onNoticeAction: noop, onCopy: async () => true, onMention: noop, onHanded: noop };
 
 export function SharedPartsScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
@@ -168,6 +208,27 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
           <State name="Project with ⌂ (D-85)"><MentionChip kind="project" name="creator" lead={<HouseIcon aria-hidden="true" className="size-(--size-icon-sm)" />} /></State>
           <State name="In a sentence"><p className="min-w-0"><MentionChip kind="session" name="record-now" onPress={open} label="record-now 스레드 열기" /> 갤러리 숫자 줄인 거 다크에서도 확인해줘</p></State>
           <State name="Long, narrow"><div className="w-(--size-tab-title-min) min-w-0"><MentionChip kind="project" name="herdr-ide-desk-shared-parts" /></div></State>
+        </Part>
+        <Part name="Work trail · WorkingLine, LiveToolLine, RunTrail, RunList (Doop frame fXcC-a1HGH, candidate A)">
+          <State name="Working: the ring, the word and the time at the right, the command inset under it">
+            <div className="flex min-w-0 flex-col gap-xs"><WorkingLine phase="other" since={Date.now() - 42_000} />{WORK_RUNNING ? <LiveToolLine line={WORK_RUNNING} /> : null}</div>
+          </State>
+          <State name="Finished: one quiet line over the answer"><RunTrail run={WORK_RUN} open={false} onToggle={noop} thoughtMs={18_000} /></State>
+          <State name="Opened: one bordered list"><RunTrail run={WORK_RUN} open onToggle={noop} thoughtMs={18_000} /></State>
+          <State name="A pressed command, open under itself"><RunList lines={WORK_RUN.lines} thoughtMs={18_000} onCopy={noop} initial={3} /></State>
+          <State name="A pressed change"><RunList lines={WORK_RUN.lines} onCopy={noop} initial={4} /></State>
+          <State name="A failed call opened"><RunList lines={WORK_FAILED} onCopy={noop} initial={0} /></State>
+          <State name="Phone size: rows a finger's height"><RunList lines={WORK_RUN.lines} thoughtMs={18_000} size="phone" initial={3} /></State>
+        </Part>
+        <Part name="Work trail on one rail · a bot's reply (Doop frame dqk_SRhC8M, ② working and ③ finished)">
+          <State name="② Working, one step: no rail, its line alone, the working line under it">
+            <DeskChat items={[]} jobs={{}} agents={[]} live={{ text: "", lines: [trailCall("o1", "which aside"), trailCall("o2", "aside tabs --account u0 | wc -l", "in_progress")], cut: 0, mentions: [], missions: [] }} working={{ phase: "other", since: Date.now() - 4_000 }} {...TRAIL_ACTIONS} />
+          </State>
+          <State name="② Working: words title the calls after them, the newest step blue, the working line under the rail">
+            <DeskChat items={[TRAIL_ASKED]} jobs={{}} agents={[]} live={{ text: "", lines: TRAIL_LINES("in_progress"), cut: 0, mentions: [], missions: [] }} working={{ phase: "other", since: Date.now() - 12_000 }} {...TRAIL_ACTIONS} />
+          </State>
+          <State name="③ Finished: one grey line over the answer"><div data-trail-state="folded"><DeskChat items={[TRAIL_ASKED, TRAIL_REPLY]} jobs={{}} agents={[]} {...TRAIL_ACTIONS} /></div></State>
+          <State name="③ Finished, opened: the rail as it stood, all grey"><div data-trail-state="open"><DeskChat items={[TRAIL_ASKED, TRAIL_REPLY]} jobs={{}} agents={[]} {...TRAIL_ACTIONS} /></div></State>
         </Part>
       </div>
     </TooltipProvider>

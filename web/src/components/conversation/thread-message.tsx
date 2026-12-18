@@ -103,7 +103,6 @@ const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--sp
 const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
 
 /**
-/**
  * The side of the message the lines of the threads started from it hang on (`ThreadLines`): the left of the words, and the
  * right under the operator's bubble (Doop 18, `BranchLine side=right`), which `ThreadMessage` `mine` provides.
  */

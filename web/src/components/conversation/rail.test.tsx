@@ -2,10 +2,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { NewSessionLine } from "./new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, RAIL_ALONE, type RailLink } from "./rail";
-import { conversationTurns, type Letter, type ToolRun } from "./rows";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RAIL_ALONE, type RailLink } from "./rail";
+import type { Letter } from "./rows";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
 
@@ -60,68 +59,33 @@ describe("onRail", () => {
   });
 });
 
-/** The one run a turn of these calls folds into. */
-function runOf(updates: AcpSessionUpdate[]): ToolRun {
-  const item = conversationTurns(threadLines(updates))[0]!.items.find((one) => one.kind === "run");
-  if (item?.kind !== "run") throw new Error("no run");
-  return item.run;
-}
-
-const command = (id: string): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, title: "ls", kind: "execute", status: "completed", rawInput: { command: "ls" } });
-const thought: AcpSessionUpdate = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "plan" } };
-
-const steps = (host: HTMLElement) => Array.from(host.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink, step.textContent]);
-
-describe("RailRun", () => {
-  it("draws a thought as a dot of its own above the run's counts, the counts alone opening the calls", async () => {
-    const toggle = vi.fn();
-    const host = await render(<RailRun run={runOf([thought, command("c1"), command("c2")])} open={false} onToggle={toggle} link={{ above: true, below: false }} thoughtMs={7_000} />);
-    expect(steps(host)).toEqual([
-      ["step", "up down", expect.stringMatching(/^Thought 7\s?s/)],
-      ["step", "up", "Ran 2 commands"],
-    ]);
-    // Only the counts are a button, and it says whether its calls stand open.
-    const buttons = host.querySelectorAll<HTMLButtonElement>("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]!.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => buttons[0]!.click());
-    expect(toggle).toHaveBeenCalledTimes(1);
-    // The rail's dot is the run's mark: no kind icon leads the counts.
-    expect(host.querySelector("[data-tool-mark]")).toBeNull();
-  });
-
-  it("draws a run of thoughts alone, or of calls alone, as one step", async () => {
-    const thoughts = await render(<RailRun run={runOf([thought])} open={false} onToggle={vi.fn()} link={RAIL_ALONE} />);
-    expect(steps(thoughts)).toEqual([["step", "alone", "Thought"]]);
-    expect(thoughts.querySelector("button")?.getAttribute("data-conversation-run")).toBe("folded");
-    const calls = await render(<RailRun run={runOf([command("c1")])} open onToggle={vi.fn()} link={RAIL_ALONE} />);
-    expect(steps(calls)).toEqual([["step", "alone", "Ran 1 command"]]);
-    expect(calls.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
-  });
-});
-
 const letter: Letter = { key: "l1", direction: "received", peer: { name: "release-check", mark: "going", agent_kind: "claude", pane_id: "w1:p2" }, kind: "report", first: "1.3.1을 다시 빌드해 서명했어요.", text: "1.3.1을 다시 빌드해 서명했어요.\ncodesign 통과", command: null };
 
 describe("RailItem", () => {
   // Every step between the answers sits one step under them, drawn once here (operator 2026-12-09, "좀만 더 흐리게"),
   // and a hover or the focus inside lifts the whole step to full; the agent's own progress words are not dimmed.
-  it("dims every step once and lifts it on hover or focus, leaving the agent's own progress words at full", async () => {
+  // Frame dqk_SRhC8M (operator 2026-12-18): words are a step's title, dimmed with the steps in the subtle grey, but the
+  // running turn's newest step, at full in the text colour on the working blue dot.
+  it("dims every step once and lifts it on hover or focus, the running turn's newest step's words at full", async () => {
     const host = await render(
       <>
         <RailItem mark="step" link={RAIL_ALONE} data-case="step">a step</RailItem>
         <RailItem mark="letter" link={RAIL_ALONE} apart data-case="letter">a letter</RailItem>
-        <RailProgress link={RAIL_ALONE}>the agent's words</RailProgress>
+        <RailProgress link={RAIL_ALONE} data-case="title">the agent's words</RailProgress>
+        <RailProgress link={RAIL_ALONE} now>the agent's newest words</RailProgress>
       </>,
     );
-    for (const name of ["step", "letter"]) {
+    for (const name of ["step", "letter", "title"]) {
       const classes = host.querySelector<HTMLElement>(`[data-case="${name}"]`)!.className.split(" ");
       expect(classes).toContain("opacity-(--opacity-rail-step)");
       expect(classes).toContain("hover:opacity-100");
       expect(classes).toContain("focus-within:opacity-100");
     }
-    const progress = host.querySelector<HTMLElement>("[data-rail-progress]")!.className.split(" ");
-    expect(progress).toContain("opacity-100");
-    expect(progress).not.toContain("opacity-(--opacity-rail-step)");
+    expect(host.querySelector('[data-case="title"] [data-rail-gutter] + div > div')?.className).toContain("text-subtle-foreground");
+    const now = host.querySelector<HTMLElement>('[data-rail-progress="now"]')!;
+    expect(now.className.split(" ")).toContain("opacity-100");
+    expect(now.querySelector("[data-rail-now]")).not.toBeNull();
+    expect(now.querySelector("[data-rail-gutter] + div > div")?.className).toContain("text-foreground");
   });
 });
 
@@ -227,7 +191,7 @@ describe("RailEnd", () => {
     expect(ends[3]?.textContent).toBe("release-checkTurn cut off");
     expect(ends[4]?.textContent).toBe("release-checkExited");
     // The one red mark is the ended program's; a cut turn's dot is the rail's grey step.
-    const marks = ends.map((end) => end.querySelector("[data-rail-gutter] span span")?.className ?? "");
+    const marks = ends.map((end) => end.querySelector("[data-rail-mark-box] > span")?.className ?? "");
     expect(marks.map((mark) => mark.includes("bg-destructive"))).toEqual([false, false, false, false, true]);
     expect(marks[1]).toContain("bg-muted-foreground");
   });
