@@ -10,8 +10,8 @@ import type { DeskAgentId, DeskItem, DeskThreadAsk, DeskThreadRow } from "../sna
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
-/** What a key in the box does beside Enter, which the box sends itself: ⌘Enter (Ctrl+Enter off macOS) sends and opens Hide, Esc closes the window. */
-export type AskKey = "open" | "close";
+/** What a key in the box does beside Enter, which the box sends itself: ⌘Enter (Ctrl+Enter off macOS) sends and opens Hide, ⌘N (Ctrl+N) starts a new conversation, Esc closes the window. */
+export type AskKey = "open" | "new" | "close";
 
 /** The key's meaning in the small window, or null for one the box keeps; a key that ends an input method's composition is never one. */
 export function askKey(event: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean; keyCode: number }, platform: string): AskKey | null {
@@ -19,7 +19,39 @@ export function askKey(event: { key: string; metaKey: boolean; ctrlKey: boolean;
   if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return "close";
   const mod = platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (event.key === "Enter" && mod && !event.altKey && !event.shiftKey) return "open";
+  if (event.key.toLowerCase() === "n" && mod && !event.altKey && !event.shiftKey) return "new";
   return null;
+}
+
+/** How long after it last moved a press still continues a Hide & Peek conversation (Doop `Hide & Peek 작은 창 · 이어지는 흐름`, ① and ②). */
+export const ASK_CONTINUE_MS = 30 * 60_000;
+
+/**
+ * The Hide & Peek conversation the small window shows: one of its bot's, or a new one (`thread` null) not sent to yet,
+ * with the one before it offered to go back to (`이어가기`): one older than a press continues (`just` false), or the one
+ * the window showed when `+` started a new one (`just`).
+ */
+export type AskTalk = { thread: number | null; previous: { thread: number; just: boolean } | null };
+
+/**
+ * The conversation a press opens (operator decision 2026-12-17): the bot's Hide & Peek conversation that moved last when
+ * it moved within [`ASK_CONTINUE_MS`], else a new one, with that one to go back to.
+ */
+export function pressTalk(rows: readonly Pick<DeskThreadRow, "number" | "last_at_unix_ms">[], now: number): AskTalk {
+  const last = rows.reduce<(typeof rows)[number] | null>((newest, row) => (newest === null || row.last_at_unix_ms > newest.last_at_unix_ms ? row : newest), null);
+  if (last === null) return { thread: null, previous: null };
+  return now - last.last_at_unix_ms < ASK_CONTINUE_MS ? { thread: last.number, previous: null } : { thread: null, previous: { thread: last.number, just: false } };
+}
+
+/** What a Hide & Peek conversation was about, its first message's picture's name (`<앱> · 고른 영역`), when it had one. */
+export function talkAbout(row: Pick<DeskThreadRow, "attachments">): string | null {
+  const name = row.attachments[0]?.name;
+  return name ? pickedWords(name) : null;
+}
+
+/** A pick's picture name as the chip's words it was made from (`fileName`): its name without the picture's extension. */
+export function pickedWords(name: string): string {
+  return name.endsWith(PICTURE_EXTENSION) ? name.slice(0, -PICTURE_EXTENSION.length) : name;
 }
 
 /** The modifier ⌘Enter is written with on this system: ⌘ on macOS, Ctrl on Windows and Linux. */
@@ -107,15 +139,16 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
 }
 
 /**
- * The one send to bot `bot`'s hotkey conversation (E2): the words as written, the bundle's picture among `stages` and
+ * The one send to one of bot `bot`'s Hide & Peek conversations, `thread`, or to a new one (E2): the words as written, the bundle's picture among `stages` and
  * its lines as what the agent alone reads, with the window it was asked over, which `hide app` acts on by default for
  * that conversation (round 2, A2; a region over no window names none), or none of them when the chip was taken off or nothing was read; `open` brings
  * Hide's windows forward on the conversation once it is taken (⌘Enter).
  */
-export function askCall({ bot, text, bundle, stages, intent, open, pick = null }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean; /** The agent the small window's bar chose, which the message runs on; none leaves it on the conversation's own. */ pick?: AskPick | null }): Extract<DeskThreadCall, { send: unknown }> {
+export function askCall({ bot, thread = null, text, bundle, stages, intent, open, pick = null }: { bot: string; /** The conversation it continues; none starts a new one. */ thread?: number | null; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean; /** The agent the small window's bar chose, which the message runs on; none leaves it on the conversation's own. */ pick?: AskPick | null }): Extract<DeskThreadCall, { send: unknown }> {
   return {
     send: {
       bot,
+      ...(thread === null ? { new_conversation: true } : { thread }),
       text,
       mentions: [],
       source: "hotkey",
@@ -139,7 +172,7 @@ export type AskPick = { agent: DeskAgentId | null; model: string | null; effort:
  * `DeskThreadRow.unread`); a reply only read as a question, a session's or a mission's ask brings nothing back, since the
  * conversation itself waits on none of them.
  */
-export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked" | "unread"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): Omit<AskActivity, "doing" | "thread"> {
+export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked" | "unread"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): Omit<AskActivity, "doing" | "thread" | "about"> {
   if (row === null) return { working: false, asking: null, unread: false };
   const working = live || row.state === "thinking" || row.state === "working" || (row.state === "waiting" && row.blocked === null);
   const own = asks.filter((one) => one.thread === row.number && (one.ask.kind === "approval" || one.ask.kind === "bot"));

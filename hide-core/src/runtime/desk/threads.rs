@@ -806,7 +806,8 @@ impl Threads {
     }
 
     /// Bot `bot`'s source conversation from `source`, if it has one: the
-    /// one thread every message from there joins (mission-156, E2).
+    /// thread a message from there that names none joins (mission-156, E2),
+    /// of Hide & Peek's many the one that moved last.
     pub(super) fn by_source(
         &self,
         bot: &str,
@@ -814,7 +815,8 @@ impl Threads {
     ) -> Option<u64> {
         self.lines
             .values()
-            .find(|line| line.source == Some(source) && recorded_bot(line) == bot)
+            .filter(|line| line.source == Some(source) && recorded_bot(line) == bot)
+            .max_by_key(|line| (line.last_at_ms, line.number))
             .map(|line| line.number)
     }
 
@@ -1002,9 +1004,9 @@ impl Threads {
         let gone: Vec<u64> = self
             .lines
             .values()
-            // A source conversation is one per bot and source, so it never
-            // makes the index grow and never goes (mission-156, E2).
-            .filter(|line| !line.lasting() && !works(line))
+            // The bot's lasting conversation is one per bot and never goes;
+            // its Hide & Peek conversations, many, leave as any thread.
+            .filter(|line| !line.is_conversation() && !works(line))
             .take(over)
             .map(|line| line.number)
             .collect();
@@ -2171,8 +2173,37 @@ impl Runtime {
             }
             at += 1;
         }
+        // A bot's Hide & Peek conversations, the one that moved last first;
+        // past [`DESK_HOTKEY_ROWS`] a bot's older ones at rest leave the
+        // section, still threads its room reads by number.
         sources.sort_by(|a: &DeskThreadRow, b: &DeskThreadRow| {
-            (&a.bot, a.source).cmp(&(&b.bot, b.source))
+            (&a.bot, a.source, std::cmp::Reverse(a.last_at_unix_ms)).cmp(&(
+                &b.bot,
+                b.source,
+                std::cmp::Reverse(b.last_at_unix_ms),
+            ))
+        });
+        let mut kept: HashMap<String, usize> = HashMap::new();
+        let mut sources_more: BTreeMap<String, u32> = BTreeMap::new();
+        sources.retain(|row| {
+            if row.source != Some(crate::model::DeskThreadSource::Hotkey) {
+                return true;
+            }
+            let held = kept.entry(row.bot.clone()).or_default();
+            *held += 1;
+            let stays = *held <= crate::model::DESK_HOTKEY_ROWS
+                || row.unread
+                || matches!(
+                    row.state,
+                    DeskThreadState::Asking
+                        | DeskThreadState::Thinking
+                        | DeskThreadState::Waiting
+                        | DeskThreadState::Working
+                );
+            if !stays {
+                *sources_more.entry(row.bot.clone()).or_default() += 1;
+            }
+            stays
         });
         // Past the cap, rows that only read unread or ask leave first,
         // oldest first; a row with work never leaves.
@@ -2225,6 +2256,7 @@ impl Runtime {
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
             sources,
+            sources_more,
             sweep_rev: threads.sweep_rev(),
             counts,
             asking,
@@ -3707,6 +3739,55 @@ mod tests {
         assert_eq!(desk_thread_state(&thread, &asks), DeskThreadState::Asking);
     }
 
+    /// The [`crate::model::DESK_HOTKEY_ROWS`] cap on a bot's Hide & Peek
+    /// conversations in `sources`: newest first, past it the oldest at rest
+    /// leave the list, one that asks stays however old, and each that left
+    /// is still a thread of the room.
+    #[test]
+    fn past_the_hide_and_peek_list_cap_the_oldest_at_rest_leave_it_and_one_that_asks_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = super::super::tests::runtime(root.path());
+        let total = crate::model::DESK_HOTKEY_ROWS as u64 + 2;
+        for number in 1..=total {
+            let mut thread = ThreadLine {
+                bot: Some("hide".into()),
+                source: Some(crate::model::DeskThreadSource::Hotkey),
+                last_at_ms: number * 1000,
+                ..line(number)
+            };
+            if number == 1 {
+                thread.replies = 1;
+                thread.last_reply = Some(2);
+                thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                    reply: 2,
+                    line: "Which build?".into(),
+                    question: true,
+                });
+            }
+            runtime.desk.threads.lines.insert(number, thread);
+        }
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_ref().unwrap();
+        let listed = section
+            .sources
+            .iter()
+            .filter(|row| row.source == Some(crate::model::DeskThreadSource::Hotkey))
+            .map(|row| row.number)
+            .collect::<Vec<_>>();
+        let mut expected = (3..=total).rev().collect::<Vec<_>>();
+        expected.push(1);
+        assert_eq!(listed, expected);
+        // The list says what it left out.
+        assert_eq!(
+            section.sources_more,
+            std::collections::BTreeMap::from([("hide".to_owned(), 1)])
+        );
+        assert!(
+            runtime.desk.threads.line(2).is_some(),
+            "still a thread of the room"
+        );
+    }
+
     /// Review round 1: a thread whose only fact is the question it holds
     /// has no facts of the runtime, and still reads asking.
     #[test]
@@ -3855,11 +3936,11 @@ mod tests {
         threads
     }
 
-    /// Mission-156, E2: a bot's source conversation is one thread that every
-    /// message from its place joins, so the cap never takes it, however
-    /// old; the next oldest without work leaves in its place.
+    /// Hide & Peek's history (2026-12-17): a bot keeps many Hide & Peek
+    /// conversations, so past the cap the oldest without work leaves as any
+    /// thread does.
     #[test]
-    fn past_the_thread_cap_a_source_conversation_stays() {
+    fn past_the_thread_cap_a_hide_and_peek_conversation_leaves_as_any_thread() {
         let mut threads = full_threads(Some(2));
         assert_eq!(
             threads.by_source("hide", crate::model::DeskThreadSource::Hotkey),
@@ -3870,11 +3951,8 @@ mod tests {
             None
         );
         assert!(threads.sweep(|line| line.bot.is_some()));
-        assert!(threads.line(2).is_some(), "the hotkey conversation stays");
-        assert!(
-            threads.line(4).is_none(),
-            "the next oldest without work left"
-        );
+        assert!(threads.line(2).is_none(), "the oldest without work left");
+        assert!(threads.line(4).is_some());
     }
 
     #[test]

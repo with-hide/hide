@@ -126,7 +126,7 @@ export class DeskHide {
   private pointer: CardPointer | null = null;
   private held: Held | null = null;
   private shown = false;
-  private activity: AskActivity = { working: false, doing: null, asking: null, unread: false, thread: null };
+  private activity: AskActivity = { working: false, doing: null, asking: null, unread: false, thread: null, about: null };
   private picking = false;
   private screenShown: DeskScreen = "idle";
   /** A card of the mini stands over Hide: the bubble gives it the room. */

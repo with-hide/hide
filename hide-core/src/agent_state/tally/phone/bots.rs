@@ -357,9 +357,7 @@ impl PhoneBots {
             .bots
             .iter()
             .map(|bot| PhoneBot {
-                sources: threads
-                    .sources
-                    .iter()
+                sources: phone_sources(&threads.sources)
                     .filter(|row| row.bot == bot.id)
                     .map(|row| row.number)
                     .collect(),
@@ -398,13 +396,11 @@ impl PhoneBots {
         rows.sort_by_key(|row| row.number);
         rows.dedup_by_key(|row| row.number);
         // A bot's source conversations, which its room's list leaves out and
-        // its top line opens (mission-156, frame ⑨): one a bot and place,
-        // they take the budget before the list's rows, since no list page
-        // reads them back; one past it still opens by its number, which its
-        // bot carries (`PhoneBot::sources`, review S12).
-        let mut sources: Vec<PhoneThreadRow> = threads
-            .sources
-            .iter()
+        // its top line opens (mission-156, frame ⑨): one a bot and place
+        // (`phone_sources`), they take the budget before the list's rows,
+        // since no list page reads them back; one past it still opens by its
+        // number, which its bot carries (`PhoneBot::sources`, review S12).
+        let mut sources: Vec<PhoneThreadRow> = phone_sources(&threads.sources)
             .filter(|row| listed(&row.bot))
             .map(PhoneThreadRow::of)
             .collect();
@@ -656,6 +652,22 @@ fn cut(text: &str) -> String {
         .chars()
         .take(LINE_CHARS)
         .collect()
+}
+
+/// A bot's source conversations as the phone takes them: one a bot and
+/// place, the one that moved last (`desk_threads.sources` holds a bot's many
+/// Hide & Peek conversations newest first), which its room's top line opens;
+/// the rest would push the room's own threads out of the frame (review O8).
+fn phone_sources(sources: &[DeskThreadRow]) -> impl Iterator<Item = &DeskThreadRow> {
+    let mut seen: Vec<(&str, Option<crate::model::DeskThreadSource>)> = Vec::new();
+    sources.iter().filter(move |row| {
+        let place = (row.bot.as_str(), row.source);
+        let first = !seen.contains(&place);
+        if first {
+            seen.push(place);
+        }
+        first
+    })
 }
 
 #[cfg(test)]
@@ -1169,6 +1181,27 @@ mod tests {
         );
         assert_eq!(bots.bot("hide").unwrap().sources, [1]);
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// Review O8: a bot's many Hide & Peek conversations reach the phone as
+    /// the one that moved last, which its 외부 대화 line opens, so they never
+    /// push the room's own threads out of the frame.
+    #[test]
+    fn the_phone_takes_a_bots_newest_hide_and_peek_conversation_alone() {
+        let hotkey = |number: u64| {
+            let mut one = row(number, "hide");
+            one.source = Some(crate::model::DeskThreadSource::Hotkey);
+            one
+        };
+        let threads = DeskThreadsSection {
+            rows: vec![row(1, "hide")],
+            sources: vec![hotkey(9), hotkey(7), hotkey(5)],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, [1, 9]);
+        assert_eq!(bots.bot("hide").unwrap().sources, [9]);
     }
 
     /// Review S12: source rows that alone pass the budget leave, newest

@@ -17,6 +17,7 @@ import { StatusMark } from "../status-mark";
 import { RowOverlayButton } from "../ui/row-button";
 import { GLANCE_ROW, GlanceSlot } from "./glance-panel";
 import { ThreadFace, useFaceAction, useThreadFacts, type FaceAction, type ThreadFacts } from "./thread-face";
+import { talkAbout } from "../../ask/ask";
 import { ThreadMark } from "./thread-mark";
 import { AgentMark } from "../../AgentMark";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
@@ -46,6 +47,8 @@ export function ThreadRowView({ number, title, mark, logo = null, words, row, as
 }) {
   const phone = size === "phone";
   const small = phone ? "text-body" : "text-caption";
+  // A Hide & Peek conversation names what it was about, its first picture's name, where projects stand.
+  const about = row?.source === "hotkey" ? talkAbout(row) : null;
   return (
     <div className={cn("relative rounded-xs py-xs hover:bg-accent", phone ? "min-h-(--size-touch-target) px-lg" : GLANCE_ROW)} data-desk-thread-row={number} data-desk-thread-row-tone={words.tone}>
       <RowOverlayButton hover={false} aria-label={[title, found?.text ?? words.text].filter(Boolean).join(", ")} onClick={onOpen} data-desk-thread-row-open="true" />
@@ -53,7 +56,7 @@ export function ThreadRowView({ number, title, mark, logo = null, words, row, as
         <ThreadFace
           name="desk-thread-row" place={phone ? "phone" : "row"} mark={<GlanceSlot className="h-lh">{mark}</GlanceSlot>} logo={phone ? null : logo} title={title}
           number={numbered ? number : undefined} row={row} ask={ask} says={words} found={found} failure={failure} action={action}
-          lead={projects.length > 0 ? <span className={cn("min-w-0 truncate", small)} data-desk-thread-row-projects={projects.length}>{projects.map((project, index) => <span key={project.id} className={cn(project.gone && "opacity-(--opacity-dimmed)")}>{index > 0 ? ", " : null}{project.label}</span>)}</span> : null}
+          lead={about ? <span className={cn("min-w-0 truncate rounded-sm bg-secondary px-xs", small)} data-desk-thread-row-about="true">{about}</span> : projects.length > 0 ? <span className={cn("min-w-0 truncate", small)} data-desk-thread-row-projects={projects.length}>{projects.map((project, index) => <span key={project.id} className={cn(project.gone && "opacity-(--opacity-dimmed)")}>{index > 0 ? ", " : null}{project.label}</span>)}</span> : null}
         />
       </div>
     </div>
