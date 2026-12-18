@@ -243,7 +243,10 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
         phrase["payload"],
         json!({"session": "s1", "index": 0, "text": "말 1 words"})
     );
-    let end = assert_frame(&next_result(&mut window, &mut models).await, "voiceUtteranceEnd");
+    let end = assert_frame(
+        &next_result(&mut window, &mut models).await,
+        "voiceUtteranceEnd",
+    );
     assert_eq!(end["payload"], json!({"session": "s1"}));
     assert!(send(&mut window, "s1", &speech(600)).is_empty());
     assert_valid(
@@ -265,7 +268,9 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
     );
     // A window that follows the model saw it load for the first session.
     assert!(
-        models.iter().all(|state| state == "loading" || state == "ready"),
+        models
+            .iter()
+            .all(|state| state == "loading" || state == "ready"),
         "{models:?}"
     );
     assert_eq!(*dictation.model.borrow(), ModelState::Ready);
