@@ -1,7 +1,7 @@
 // One conversation with a bot and its box, the same in the room's centre (the bot's lasting conversation, contract B1) and
 // at its right (a thread, or a new one not sent yet, B6): its messages drawn by `DeskChat` from the page read with
 // `desk_thread_call`, the answer being written live through `desk_live.threads`, what waits for its turn, and the box
-// under it, folded to one line while the cursor is in the room's other box (B21). The room (`DeskScreen.tsx`) says which
+// under it, dimmed at its size while the cursor is in the room's other box (B21). The room (`DeskScreen.tsx`) says which
 // conversation stands where; the core decides every state.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
@@ -16,7 +16,7 @@ import { useComposerMenus } from "./components/desk/composer-menus";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { DeskChat, DeskUserMessage, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
-import { DeskComposer, type FoldedBox } from "./components/desk/desk-composer";
+import { DeskComposer } from "./components/desk/desk-composer";
 import { SwitchAgentBar } from "./components/desk/switch-bar";
 import { FileDropZone } from "./components/desk/file-drop";
 import type { MentionInputHandle } from "./components/desk/mention-input";
@@ -34,9 +34,8 @@ import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type Des
 import { deskBoxSends } from "./deskBox";
 import { EMPTY_BOX, foldQuestion, questionFoldsFull, type DeskDraft } from "./deskBoxes";
 import type { HIDE_FACE } from "./deskBots";
-import { pickCommand, pickMention, useComposerTray, useTrayNames, type ComposerTray } from "./deskComposer";
-import { namedText } from "./deskQuote";
-import { findsIn, takeKeyboard, takeSeek, unfoldBox, type TalkSide } from "./deskRoom";
+import { pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
+import { findsIn, takeKeyboard, takeSeek, enterBox, type TalkSide } from "./deskRoom";
 import { madeView, outputKey, threadRow } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { outsideReaches } from "./externalTools";
@@ -160,7 +159,7 @@ function useReadShownCards(scroller: RefObject<HTMLDivElement | null>, jobs: rea
   }, [scroller, jobs, onRead]);
 }
 
-type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onSendApart" | "onRecall" | "folded"> & {
+type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onSendApart" | "onRecall"> & {
   /** The box whose words these are (`deskBoxes.ts`). */
   boxKey: string;
   /** What the box tells the core while words are written in it (`useDeskTyping`). */
@@ -178,8 +177,6 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
    * sent, as the phone's box does, and its agent menu stands out (operator 2026-12-07, mission-135).
    */
   pickFirst?: boolean;
-  /** The box is folded: whose it is and where its words would go (contract B21). */
-  folded: Pick<FoldedBox, "lead" | "words" | "label" | "onUnfold"> | null;
   /** A press asked for the keyboard in this box: it takes it where its words were left, and says so. */
   takes: boolean;
   onTaken: () => void;
@@ -193,7 +190,7 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
  * with everything that changes per key (the caret, the `/` and `@` menus, the seat preload), so a key draws the box
  * alone and not the messages around it.
  */
-function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef, pickFirst = false, notice, hint, tray, folded, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
+function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef, pickFirst = false, notice, hint, tray, dimmed = null, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
   const { t } = useInterfaceTranslation();
   const held = useUiStore((s) => s.deskBoxes[boxKey] ?? EMPTY_BOX);
   const draft = held.draft;
@@ -207,14 +204,14 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
   // the keyboard then and takes it straight back, so the box asks again as each layer over the room closes.
   const layers = useUiStore((s) => (takes ? s.escapeLayers : null));
   useLayoutEffect(() => {
-    if (!takes || folded) return;
+    if (!takes) return;
     inputRef.current?.focus(at.current);
     if (inputRef.current?.focused()) onTaken();
-  }, [takes, folded === null, layers]);
+  }, [takes, layers]);
   const mentions = useShellStore((s) => s.deskMentions);
   const commandSection = useShellStore((s) => s.deskCommands);
   // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.
-  const typed = useDeskTyping(typing, draft.text, actions.deskTyping, !folded);
+  const typed = useDeskTyping(typing, draft.text, actions.deskTyping, dimmed === null);
   // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
@@ -233,20 +230,16 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
     onCommand: (where, command) => writeDraft(pickCommand(draft, where, command)),
     onMention: (where, mention) => writeDraft(pickMention(draft, where, mention)),
   });
-  const files = useTrayNames(boxKey);
-  const count = (files === "" ? 0 : files.split("\n").length) + held.kept.length;
-  const words = namedText(draft.text, draft.mentions).replace(/\s+/gu, " ").trim();
-  const line = folded ? { ...folded, words: words || (count > 0 ? t("desk.list.files", { count }) : folded.words), written: words !== "" || count > 0 } : null;
   return (
     <DeskComposer
       {...composer}
-      folded={line}
+      dimmed={dimmed}
       value={draft.text}
       draft={draft}
       inputRef={inputRef}
       tray={tray}
-      notice={line ? null : notice}
-      hint={line ? null : hint ?? (pickFirst ? t("desk.composer.pickAgent") : null)}
+      notice={notice}
+      hint={hint ?? (pickFirst ? t("desk.composer.pickAgent") : null)}
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
       menuEmpty={menus.menuEmpty}
@@ -270,11 +263,11 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
   );
 }
 
-/** How a conversation's box stands: the only one on screen, one of two unfolded or folded, or covered with its side and not drawn. */
-export type BoxLook = "only" | "open" | "folded" | "covered";
+/** How a conversation's box stands: the only one on screen, one of two with the cursor in it or dimmed, or covered with its side and not drawn. */
+export type BoxLook = "only" | "open" | "dimmed" | "covered";
 
-/** The words a box is named by: where its words go, the line of it once folded, and what it reads while empty beside another box. */
-export type BoxWords = { label: string; to: string; lead: ReactNode; folded: string };
+/** The words a box is named by: its name, and where its words go, on a line over them beside another box. */
+export type BoxWords = { label: string; to: string };
 
 /**
  * A conversation and its box. `head` stands over it; `top` leads its messages (a thread's quote of the message it started
@@ -350,9 +343,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const key = targetBox(target);
   const set = useUiStore.getState().setDeskBox;
   const tray = useComposerTray(key);
-  const unfold = useCallback(() => useUiStore.getState().setDeskRoom((now) => unfoldBox(now, side)), [side]);
-  // Files dropped on the column of a folded box go to that box, which unfolds and takes the cursor (contract, Q-27).
-  const dropTray = useMemo<ComposerTray>(() => ({ ...tray, add: (files) => { tray.add(files); if (look === "folded") unfold(); } }), [tray, look, unfold]);
+  // The cursor goes to this box, where its words were left, unless it already `taken` the keyboard itself (contract B21).
+  const enter = useCallback((taken = false) => useUiStore.getState().setDeskRoom((now) => enterBox(now, side, !taken)), [side]);
+  // Files dropped on the column of a dimmed box go to that box, which takes the cursor (contract, Q-27).
+  const dropTray = useMemo<ComposerTray>(() => ({ ...tray, add: (files) => { tray.add(files); if (look === "dimmed") enter(); } }), [tray, look, enter]);
   const send = useTalkSend({ target, tray, agent: agent?.label ?? null, onSent: (way) => { if (!way.apart) stick.current = true; onSent?.(); } });
   const blocked = row?.blocked ?? null;
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
@@ -366,15 +360,15 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const sendExample = (words: DeskDraft) => {
     if (deskBoxSends(sends)) return send.send(words);
     set(key, { draft: words });
-    unfold();
+    enter();
   };
   const quote = useUiStore((s) => s.deskBoxes[key]?.quote ?? null);
   // A quote picked gives the box the keyboard; one it held when it came back does not.
   const quoted = useRef(quote);
   useEffect(() => {
-    if (quote && quoted.current !== quote) unfold();
+    if (quote && quoted.current !== quote) enter();
     quoted.current = quote;
-  }, [quote, unfold]);
+  }, [quote, enter]);
   const takes = useUiStore((s) => s.deskRoom.keyboard !== null) && (look === "only" || look === "open");
   const onTaken = () => useUiStore.getState().setDeskRoom((now) => (now.keyboard === null ? now : takeKeyboard(now, now.keyboard)));
 
@@ -494,7 +488,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const first = page && (!centre || !page.more) && !page.head.is_start && page.head.author?.kind !== "bot" && (page.head.text !== "" || page.head.attachments.length > 0)
     ? { item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: replies ? (row?.replies ?? 0) : 0, author: page.head.author ?? row?.opener }
     : null;
-  const paired = look === "open" || look === "folded";
+  const paired = look === "open" || look === "dimmed";
   const placeholder = stuck ? t("desk.talk.blockedWrite") : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
     : !paired || stuck ? words.to
       : answering || turnLine ? t("desk.talk.whileWorking")
@@ -543,7 +537,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
         ) : null}
-        {quote && look !== "folded" ? <QuoteBand quote={quote} onRemove={() => set(key, { quote: null })} /> : null}
+        {quote ? <QuoteBand quote={quote} onRemove={() => set(key, { quote: null })} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
           {mission.ask}
@@ -560,8 +554,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               pickFirst={target.kind !== "thread" && !row && sends === null}
               label={words.label}
               placeholder={placeholder}
-              to={look === "open" && !stuck ? words.to : null}
-              folded={look === "folded" && !stuck ? { lead: words.lead, words: words.folded, label: words.to, onUnfold: unfold } : null}
+              to={paired && !stuck ? words.to : null}
+              dimmed={look === "dimmed" && !stuck ? enter : null}
               takes={takes}
               onTaken={onTaken}
               tray={tray}
@@ -583,7 +577,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
                   <BlockedFix blocked={blocked} agent={runsOn} agents={desk?.agents ?? NO_AGENTS} profile={page?.switch?.agent ? (page.switch.profile ?? null) : (page?.profile ?? null)} actions={actions} />
-                  {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={runsOn} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
+                  {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={runsOn} onPick={(id) => { send.goOn(id, queued.length > 0); enter(); }} /> : null}
                 </span>
               ) : !row ? bar : agent && desk && thread !== null ? (
                 <SwitchAgentBar

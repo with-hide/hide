@@ -144,8 +144,7 @@ test("a question from the small window joins the hotkey conversation, answers th
 
     // ⌘Enter on an empty box sends nothing and brings Hide's window to the conversation drawn there, though it shows
     // a thread the operator just started now.
-    // The hotkey conversation stands at the right, so the bot's own box is folded under it until pressed.
-    await page.locator("[data-desk-chat-column] [data-desk-composer-unfold]").click();
+    // The hotkey conversation stands at the right, so the bot's own box is dimmed beside it until it takes the cursor.
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").fill("An ordinary post");
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
     const ordinary = page.locator("[data-desk-line]");

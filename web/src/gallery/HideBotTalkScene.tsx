@@ -9,7 +9,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { botBox, startBox, threadBox, type DeskBox, EMPTY_BOX } from "../deskBoxes";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openBot, openPage, openStart, openThread, unfoldBox, DESK_ROOM_CLOSED, type DeskRoomWindow } from "../deskRoom";
+import { openBot, openPage, openStart, openThread, enterBox, DESK_ROOM_CLOSED, type DeskRoomWindow } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { NOTHING_UNDER_WAY } from "../pairing";
@@ -23,7 +23,7 @@ export const HIDE_BOT_TALK_SCENES = [
   { state: "talk", label: "The lasting conversation: each message, the threads started from it as lines under it (a question, work, a finished reply to read, a mission at work), its box and 개요" },
   { state: "opened", label: "The bot opened two threads while the operator writes: their lines slide in and light once, the words and the cursor stay" },
   { state: "thread", label: "A thread open at the right with its question: its line stands on the selection, the conversation's box is folded over the words written there" },
-  { state: "both", label: "The conversation's box unfolded beside a thread at work, whose folded box keeps its own words and stops its turn" },
+  { state: "both", label: "The conversation's box with the cursor beside a thread at work, whose box stands whole and dimmed, keeps its own words and stops its turn" },
   { state: "waits", label: "A message waiting behind a thread's turn, and the session the thread started" },
   { state: "idle", label: "The conversation with no thread open; a message under the pointer offers 스레드 열기" },
   { state: "start", label: "새 스레드 from a message, not sent yet: the quote, its box, and the dashed line under the message" },
@@ -162,7 +162,7 @@ function drawn(state: SceneState, now: number): Drawn {
   switch (state) {
     case "opened":
       return {
-        talk: [...yesterday, ...opening], rows: [thumbnails], asks: [], live: {}, missions: [], sides: {}, room: unfoldBox(ROOM, "centre"), boxes: { [botBox(BOT)]: written("사람들이 제일 궁금해하는 게") },
+        talk: [...yesterday, ...opening], rows: [thumbnails], asks: [], live: {}, missions: [], sides: {}, room: enterBox(ROOM, "centre"), boxes: { [botBox(BOT)]: written("사람들이 제일 궁금해하는 게") },
         later: { rows: [asking(now), working("댓글 불러오는 중")], asks: [askOf(now)], live: { 129: live(now - 3_000) } },
       };
     case "talk":
@@ -176,7 +176,7 @@ function drawn(state: SceneState, now: number): Drawn {
     case "both":
       return {
         talk: told, rows: [thumbnails, chosen(at("10:09")), working("처음 쓰는 사람 질문 고르는 중"), trailerRow], asks: [], live: { 129: live(now - 8_000) }, missions: [trailer(now, 3, "소리 맞추는 중")], sides: { 129: comments },
-        room: unfoldBox(openThread(ROOM, 129), "centre"), boxes: { [botBox(BOT)]: written("그리고 영상 길이는 8분 안쪽으로 하자"), [threadBox(129)]: written("댓글 원문도 표로 같이") },
+        room: enterBox(openThread(ROOM, 129), "centre"), boxes: { [botBox(BOT)]: written("그리고 영상 길이는 8분 안쪽으로 하자"), [threadBox(129)]: written("댓글 원문도 표로 같이") },
       };
     case "waits": {
       const table = job(now);
