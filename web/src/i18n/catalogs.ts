@@ -27,6 +27,7 @@ import { deskBotsCatalogs, deskBotsEnglish } from "./resources/deskBots";
 import { archiveCatalogs, archiveEnglish } from "./resources/archive";
 import { boardCatalogs, boardEnglish } from "./resources/board";
 import { cleanupCatalogs, cleanupEnglish } from "./resources/cleanup";
+import { voiceCatalogs, voiceEnglish } from "./resources/voice";
 import { commonCatalogs, commonEnglish } from "./resources/common";
 import { agentPresentationCatalogs, agentPresentationEnglish } from "./resources/agentPresentation";
 import { devicesCatalogs, devicesEnglish } from "./resources/devices";
@@ -128,6 +129,7 @@ export const english = {
   ...settingsEnglish,
   ...usageEnglish,
   ...cleanupEnglish,
+  ...voiceEnglish,
   ...devicesEnglish,
   ...kitReasonsEnglish,
   ...issueReasonsEnglish,
@@ -219,6 +221,7 @@ export const catalogs = {
     ...settingsCatalogs.ko,
     ...usageCatalogs.ko,
     ...cleanupCatalogs.ko,
+    ...voiceCatalogs.ko,
     ...devicesCatalogs.ko,
     ...kitReasonsCatalogs.ko,
     ...issueReasonsCatalogs.ko,
@@ -305,6 +308,7 @@ export const catalogs = {
     ...settingsCatalogs["zh-CN"],
     ...usageCatalogs["zh-CN"],
     ...cleanupCatalogs["zh-CN"],
+    ...voiceCatalogs["zh-CN"],
     ...devicesCatalogs["zh-CN"],
     ...kitReasonsCatalogs["zh-CN"],
     ...issueReasonsCatalogs["zh-CN"],
@@ -391,6 +395,7 @@ export const catalogs = {
     ...settingsCatalogs.ja,
     ...usageCatalogs.ja,
     ...cleanupCatalogs.ja,
+    ...voiceCatalogs.ja,
     ...devicesCatalogs.ja,
     ...kitReasonsCatalogs.ja,
     ...issueReasonsCatalogs.ja,

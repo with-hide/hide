@@ -456,6 +456,8 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       textRef={textRef}
       label={t("ask.label")}
       placeholder={t(talking ? "ask.placeholderNone" : "ask.placeholder")}
+      // Its one box dictates as the room's does (docs/ui-behavior/voice-input.md).
+      voice="ask"
       target={update ? <TargetChip update={update} onRemove={onRemove} /> : null}
       focused
       waiting={waiting}

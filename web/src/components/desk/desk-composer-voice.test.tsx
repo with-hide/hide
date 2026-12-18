@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { useUiStore } from "../../ui";
+import { TooltipProvider } from "../ui/tooltip";
+import { DeskComposer } from "./desk-composer";
+
+// docs/ui-behavior/voice-input.md: 🎤 and its chord listen in the box, the words show phrase by phrase, and the end puts
+// them at the caret without sending; esc leaves the box as it was. The microphone is a fake the test feeds.
+const mic = vi.hoisted(() => ({ frame: null as null | ((frame: Int16Array, level: number) => void) }));
+vi.mock("../../voice/microphone", async (actual) => ({
+  ...(await actual<typeof import("../../voice/microphone")>()),
+  microphoneSupported: () => true,
+  openMicrophone: async (onFrame: (frame: Int16Array, level: number) => void) => {
+    mic.frame = onFrame;
+    return { finish: async () => undefined, close: () => undefined };
+  },
+}));
+
+import { configureVoice, receiveVoiceFrame, useVoiceStore } from "../../voice/dictation";
+
+const sent: string[] = [];
+let session = "";
+
+async function mountBox(initial: string, caret: number, onSend = vi.fn()) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  function Box() {
+    const [value, setValue] = useState(initial);
+    return <DeskComposer value={value} label="box" placeholder="" voice="room" onChange={(next) => setValue(next)} onSend={onSend} />;
+  }
+  await act(async () => root.render(<TooltipProvider><Box /></TooltipProvider>));
+  const field = container.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    field.focus();
+    field.setSelectionRange(caret, caret);
+    field.dispatchEvent(new Event("select", { bubbles: true }));
+  });
+  const key = (target: HTMLElement, init: KeyboardEventInit) => act(async () => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    await new Promise((done) => setTimeout(done, 0));
+  });
+  const frame = () => container.querySelector<HTMLElement>("[data-desk-composer-frame]")!;
+  return { container, field, key, frame, onSend };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  // jsdom lays nothing out: the words just filled are measured as no rects.
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  useUiStore.setState({ screen: { kind: "desk" }, escapeLayers: [], escapeStops: [], overlay: "none", pendingClose: null });
+  sent.length = 0;
+  configureVoice({
+    events: {
+      voiceModelRead: () => (sent.push("voice_model_read"), true),
+      voiceModelDownload: () => (sent.push("voice_model_download"), true),
+      voiceStart: (id) => ((session = id), sent.push("voice_start"), true),
+      voiceStop: () => void sent.push("voice_stop"),
+      voiceCancel: () => void sent.push("voice_cancel"),
+    },
+    sendAudio: () => void sent.push("audio"),
+  });
+  receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 } });
+  onTestFinished(() => {
+    configureVoice(null);
+    vi.unstubAllGlobals();
+  });
+});
+
+it("draws 🎤 in a box given a voice key, with its name and chord on hover, and none in a box without", async () => {
+  const { container } = await mountBox("", 0);
+  const button = container.querySelector<HTMLElement>("[data-voice-button]")!;
+  expect(button.getAttribute("aria-label")).toBe("Dictate");
+  const plain = document.createElement("div");
+  document.body.append(plain);
+  const root = createRoot(plain);
+  await act(async () => root.render(<TooltipProvider><DeskComposer value="" label="other" placeholder="" onChange={() => undefined} onSend={() => undefined} /></TooltipProvider>));
+  expect(plain.querySelector("[data-voice-button]")).toBeNull();
+  await act(async () => root.unmount());
+  plain.remove();
+});
+
+it("listens on ⇧⌘S, shows each phrase, and on ↵ puts the words at the caret, spaced from the words around them, never sending", async () => {
+  const box = await mountBox("어제 머지된PR", 6, vi.fn());
+  await box.key(box.field, { code: "KeyS", key: "S", metaKey: true, shiftKey: true });
+  expect(sent).toEqual(["voice_start"]);
+  expect(box.field.closest(".hidden")).not.toBeNull();
+  mic.frame!(Int16Array.of(1), 0.3);
+  await act(async () => receiveVoiceFrame({ type: "voice_phrase", payload: { session, index: 0, text: "윈도우에서 확인 안 된" } }));
+  expect(box.container.querySelector("[data-voice-words]")!.textContent).toBe("윈도우에서 확인 안 된");
+  expect(box.container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
+  await box.key(box.frame(), { key: "Enter" });
+  expect(sent).toEqual(["voice_start", "audio", "voice_stop"]);
+  expect(box.container.querySelector("[data-voice-bar='finishing']")!.textContent).toContain("Turning the last words into text");
+  await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session, text: "윈도우에서 확인 안 된", capped: false } }));
+  expect(box.field.value).toBe("어제 머지된 윈도우에서 확인 안 된 PR");
+  expect(box.field.closest(".hidden")).toBeNull();
+  expect(document.activeElement).toBe(box.field);
+  expect(box.field.selectionStart).toBe("어제 머지된 윈도우에서 확인 안 된".length);
+  expect(box.onSend).not.toHaveBeenCalled();
+});
+
+it("cancels on esc and leaves the box as it was", async () => {
+  const box = await mountBox("그대로", 3);
+  await act(async () => box.container.querySelector<HTMLElement>("[data-voice-button]")!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+  expect(useVoiceStore.getState().session?.phase).toBe("listening");
+  await box.key(box.frame(), { key: "Escape" });
+  expect(sent).toEqual(["voice_start", "voice_cancel"]);
+  expect(useVoiceStore.getState().session).toBeNull();
+  expect(box.field.value).toBe("그대로");
+});
+
+it("says how to get the model under the box on a press before it is there, and shows its download under 🎤", async () => {
+  receiveVoiceFrame({ type: "voice_model", payload: { state: "missing", percent: null, reason: null, size_bytes: 574_041_195 } });
+  const box = await mountBox("", 0);
+  await act(async () => box.container.querySelector<HTMLElement>("[data-voice-button]")!.click());
+  const line = box.container.querySelector<HTMLElement>("[data-voice-line='model']")!;
+  expect(line.textContent).toBe("To dictate, download the speech model (about 547 MB) to this computer.Download");
+  await act(async () => line.querySelector<HTMLElement>("[data-voice-download-press]")!.click());
+  expect(sent).toEqual(["voice_model_download"]);
+  await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "downloading", percent: 42, reason: null, size_bytes: 574_041_195 } }));
+  expect(box.container.querySelector("[data-voice-line='model']")!.textContent).toBe("Downloading the speech model 42%");
+  expect(box.container.querySelector("[data-voice-download]")!.getAttribute("aria-valuenow")).toBe("42");
+  // The box stays usable while it downloads.
+  expect(box.field.closest(".hidden")).toBeNull();
+});

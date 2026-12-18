@@ -1,6 +1,6 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
 import { useUnableAgents } from "../../addedAgents";
-import { useContext, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
@@ -42,9 +42,12 @@ import type { DeskContextUsage } from "../../snapshot";
 import { DESK_MENU_DROPDOWN, DESK_MENU_GAP, DESK_MENU_PANEL } from "./desk-menu";
 import { ContextMeter } from "./context-meter";
 import { useFileDropOver } from "./file-drop";
-import { caretOnEdgeLine } from "./caret-line";
+import { caretOnEdgeLine, wordRects } from "./caret-line";
 import { MentionInput, type MentionInputHandle } from "./mention-input";
 import { recallStep, type RecallPlace, type Recalled } from "./recall";
+import { useVoiceBox } from "../../voice/useVoiceBox";
+import { clearVoiceLine, useVoiceStore } from "../../voice/dictation";
+import { ListeningDot, VoiceBar, VoiceButton, VoiceStop, VoiceWords, voiceLine, Waveform } from "./voice-parts";
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
 
@@ -174,7 +177,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, folded = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, folded = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -213,6 +216,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   notice?: ReactNode;
   /** A quiet line under the box that says what it waits for, never a refusal: no agent to post on yet. */
   hint?: string | null;
+  /**
+   * The box's key for dictation (docs/ui-behavior/voice-input.md): 🎤 and its chord listen, show the words phrase by
+   * phrase in the box, and insert them at the caret once the person ends it, never sending them. Without it, no 🎤.
+   */
+  voice?: string | null;
   menu?: ReactNode;
   menuOpen?: boolean;
   /** The open menu's list and highlighted row, which the box points at while the keyboard stays in it (`DeskMenuList`). */
@@ -244,12 +252,87 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   onMenuOpenChange?: (open: boolean) => void;
   children?: ReactNode;
 }) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const picker = useRef<HTMLInputElement>(null);
   const files = tray?.files ?? [];
   const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
   const recalled = useRef<RecallPlace | null>(null);
+  // Where the caret stands in the words, which dictation inserts at: every change and move the box reports.
+  const caretAt = useRef(value.length);
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+  const frame = useRef<HTMLDivElement>(null);
+  const mention = useRef<MentionInputHandle | null>(null);
+  const [wash, setWash] = useState<{ start: number; end: number; id: number } | null>(null);
+  // A finished dictation's words go in at the caret, a space kept on each side where words meet; the box takes the
+  // keyboard back after them, and they light once (`FillWash`).
+  const fill = (words: string) => {
+    const { value: now, onChange: change } = latest.current;
+    const at = Math.min(caretAt.current, now.length);
+    const before = now.slice(0, at);
+    const after = now.slice(at);
+    const lead = before !== "" && !/\s$/u.test(before) ? " " : "";
+    const trail = after !== "" && !/^\s/u.test(after) ? " " : "";
+    const start = at + lead.length;
+    const end = start + words.length;
+    caretAt.current = end;
+    change(before + lead + words + trail + after, end);
+    setWash({ start, end, id: Date.now() });
+  };
+  const dictation = useVoiceBox(voice, fill);
+  const dictating = dictation?.session ?? null;
+  const changed = (text: string, caret: number) => {
+    caretAt.current = caret;
+    if (voice) clearVoiceLine(voice);
+    onChange(text, caret);
+  };
+  const caretMoved = (caret: number) => {
+    caretAt.current = caret;
+    onCaret?.(caret);
+  };
+  // The keyboard goes to the frame while the words are hidden under the listening view, and back to the words, at the
+  // caret, once it ends.
+  const listening = dictating !== null;
+  const heard = useRef({ listening, wash: wash?.id });
+  useEffect(() => {
+    const before = heard.current;
+    heard.current = { listening, wash: wash?.id };
+    if (listening) {
+      if (!before.listening) frame.current?.focus();
+      return;
+    }
+    // Only as a listening ends or its words land, never as the box first draws.
+    if (!before.listening && before.wash === wash?.id) return;
+    // Unless the keyboard went elsewhere meanwhile: a stop pressed and gone leaves it nowhere, which counts as here.
+    const holder = document.activeElement;
+    if (!frame.current || (holder !== null && holder !== document.body && !frame.current.contains(holder))) return;
+    const field = frame.current.querySelector<HTMLElement>("[data-desk-composer-input]");
+    if (field instanceof HTMLTextAreaElement) {
+      field.focus();
+      field.setSelectionRange(caretAt.current, caretAt.current);
+    } else mention.current?.focus(caretAt.current);
+  }, [listening, wash?.id]);
+  // esc ends the listening before anything else it would do (a ■ beside the box, the small window's close).
+  useEscapeLayer(listening, () => dictation?.cancel(), false, true);
+  const voiceKeys = (event: KeyboardEvent<HTMLElement>) => {
+    if (!dictation || event.defaultPrevented || composingKey(event)) return;
+    if (dictation.isChord(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      dictation.press();
+      return;
+    }
+    if (!dictating) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      dictation.stop();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      dictation.cancel();
+    }
+  };
   // ↑ and ↓ call back what the operator sent, from the first or last line the box draws; the menu over the box keeps its arrows.
   const recall = (event: KeyboardEvent<HTMLElement>) => {
     if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || composingKey(event) || menuOpen) return;
@@ -260,7 +343,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     event.preventDefault();
     recalled.current = step.place;
     if (onRecall) onRecall(step.show);
-    else onChange(step.show.text, step.show.text.length);
+    else changed(step.show.text, step.show.text.length);
   };
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     onKeyDown?.(event);
@@ -314,10 +397,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   );
   // The plain box, in its own row or beside send in the one-line form (`inline`).
   const plain = (
-    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto", !inline && "py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => caretMoved(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto", !inline && "py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => changed(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
   );
   const line = cn("text-caption", inline ? "leading-[calc(16/12)]" : "px-xs");
-  const under = notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
+  const spoken = dictation?.line ? voiceLine(dictation.line, dictation.model, dictation.download, t, i18n.language) : null;
+  const under = spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={dictation?.line ?? ""}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
   // The frame goes as the box folds, and its blur with it, so the box forgets the keyboard itself.
@@ -325,6 +409,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   useEffect(() => {
     if (isFolded) setInside(false);
   }, [isFolded]);
+  // 🎤: after 📎 in the bar, before send in the one-line box.
+  const voiceButton = dictation ? <VoiceButton chord={dictation.chord} on={dictation.line !== null} downloading={dictation.model?.state === "downloading" ? (dictation.model.percent ?? 0) : null} onPress={dictation.press} /> : null;
   const stopButton = (
     <Hint label={stopHint ?? t("desk.composer.stopHint")}>
       <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
@@ -336,10 +422,14 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
         <PopoverAnchor asChild>
           <div
+            ref={frame}
+            // While it listens the frame holds the keyboard for ↵, esc and the chord, its words hidden under what is heard.
+            tabIndex={listening ? -1 : undefined}
+            onKeyDown={voiceKeys}
             // A quiet border at rest, one grey step brighter while the keyboard is in the box (no ring, no accent), and the
             // ring's color only while files are dragged over it.
             // The small window's one box keeps its quiet edge: the keyboard is always in it.
-            className={cn("relative flex min-w-0 flex-col bg-background", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn("gap-xs rounded-xl border px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
+            className={cn("relative isolate flex min-w-0 flex-col bg-background outline-none", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn("gap-xs rounded-xl border px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
             data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
             onPasteCapture={paste}
             onFocus={() => setInside(true)}
@@ -356,23 +446,44 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             {to ? <p className="truncate text-micro font-medium text-subtle-foreground" data-desk-composer-to="true">{to}</p> : null}
             {inline ? (
               <>
-                <div className="flex min-w-0 items-end gap-sm">
+                {dictating ? (
+                  <div className="flex min-w-0 items-center gap-sm" data-voice-row="true">
+                    <ListeningDot />
+                    <VoiceWords session={dictating} className={cn(INLINE_TEXT, "pb-0")} />
+                    {dictating.phase === "finishing" ? <LoaderCircleIcon aria-label={t("voice.finishing")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : <VoiceStop compact onStop={dictation!.stop} />}
+                  </div>
+                ) : null}
+                <div className={cn("flex min-w-0 items-end gap-sm", dictating && "hidden")}>
                   {plain}
+                  {voiceButton}
                   {sendButton}
                 </div>
                 {under}
               </>
-            ) : draft ? (
-              <MentionInput ref={inputRef} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
             ) : (
-              plain
+              <>
+                {dictating ? <VoiceWords session={dictating} className={cn(text, "overflow-y-auto py-xxs text-body")} /> : null}
+                <div className={dictating ? "hidden" : "contents"}>
+                  {draft ? (
+                    <MentionInput ref={(handle) => { mention.current = handle; assignRef(inputRef, handle); }} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={changed} onCaret={caretMoved} onKeyDown={keyDown} />
+                  ) : (
+                    plain
+                  )}
+                </div>
+              </>
             )}
-            {inline ? null : <div className="flex min-w-0 items-center gap-xs">
+            {wash ? <FillWash key={wash.id} frame={frame} start={wash.start} end={wash.end} onEnd={() => setWash(null)} /> : null}
+            {inline ? null : dictating ? (
+              <div className="flex min-h-(--size-control-sm) min-w-0 items-center gap-xs">
+                <VoiceBar session={dictating} wave={<HeardWave />} onStop={dictation!.stop} />
+              </div>
+            ) : <div className="flex min-w-0 items-center gap-xs">
               {tray ? (
                 <Hint label={t("desk.composer.attach")}>
                   <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
                 </Hint>
               ) : null}
+              {voiceButton ? <span className={cn("flex shrink-0", !tray && "-ml-xs")}>{voiceButton}</span> : null}
               {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first. */}
               <span className="flex min-w-0 flex-auto items-center justify-end">{children}</span>
               {preparing ? <PreparingWord /> : null}
@@ -410,6 +521,37 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
       ) : null}
     </div>
   );
+}
+
+/** The waveform of what the microphone hears now, drawn from the window's dictation (`Waveform`). */
+function HeardWave() {
+  const levels = useVoiceStore((s) => s.levels);
+  return <Waveform levels={levels} />;
+}
+
+/**
+ * The words dictation just put in the box, lit once with the found message's fill (`FoundWash`, the accent at
+ * `--opacity-subtle-fill` fading over `--motion-quote-found`) behind them, wherever they wrap; the frame holds it as
+ * `relative isolate`, so it lies over the frame's surface and under the words.
+ */
+function FillWash({ frame, start, end, onEnd }: { frame: RefObject<HTMLDivElement | null>; start: number; end: number; onEnd: () => void }) {
+  const [rects, setRects] = useState<DOMRect[]>([]);
+  useLayoutEffect(() => {
+    const box = frame.current;
+    const field = box?.querySelector<HTMLElement>("[data-desk-composer-input]");
+    if (!box || !field) return;
+    const origin = box.getBoundingClientRect();
+    setRects(wordRects(field, start, end).map((rect) => new DOMRect(rect.left - origin.left, rect.top - origin.top, rect.width, rect.height)));
+  }, [frame, start, end]);
+  return rects.map((rect, index) => (
+    <span key={index} aria-hidden="true" className="pointer-events-none absolute -z-10 animate-quote-found rounded-xs" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onAnimationEnd={index === 0 ? onEnd : undefined} data-voice-filled="true" />
+  ));
+}
+
+/** Points a ref a caller handed in at `value`, whichever kind of ref it is. */
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
+  if (typeof ref === "function") ref(value);
+  else if (ref) (ref as { current: T | null }).current = value;
 }
 
 /** A box folded to one line: whose it is (`lead`), what it says, and whether those are words written there and not sent. */
