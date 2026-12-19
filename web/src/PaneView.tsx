@@ -208,6 +208,9 @@ export const PaneView = memo(function PaneView({
   // mode (`veil === false`) leave surfaces unveiled with no emphasis.
   const canvasFocused = owner.kind === "pane" || owner.kind === "view";
   const veiled = canvas && veil && canvasFocused && !input;
+  // The keyboard pane among others on screen marks its head (a lighter head and a soft primary line), so it is found
+  // without reading brightness alone; one pane on screen, zoomed or alone, needs no mark.
+  const marked = canvas && veil && canvasFocused && input && paneCount > 1 && !zoomed;
   // ⌘F's bar stands in one pane: the session's tab it was opened in, else the pane that holds the keyboard.
   const finds = useUiStore((s) => (beside ? s.findBeside === paneId : focused && s.findBeside === null));
   // The grip, ◧ and the zoom show on the pane that holds the keyboard, and on any other while it is pointed at.
@@ -436,6 +439,7 @@ export const PaneView = memo(function PaneView({
     >
       <PaneHeadBar
         focused={input}
+        marked={marked}
         surface={canvas ? "pane" : "card"}
         onPointerDown={(event) => {
           if (!beside && paneMoveStartTarget(event.currentTarget, event.target)) move?.press(paneId, title, event);
