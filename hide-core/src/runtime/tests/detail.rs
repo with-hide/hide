@@ -437,10 +437,11 @@ fn a_stored_bots_folded_migrates_once_into_sidebar_sections_and_is_dropped_from_
     let state_path = dir.path().join("state.json");
     let desk_path = hide_kit::layout::desk_store(dir.path());
     std::fs::create_dir_all(desk_path.parent().unwrap()).unwrap();
-    let legacy_desk = serde_json::json!({
-        "schema_version": 1,
-        "lane": { "bots_folded": true }
-    });
+    let mut legacy_desk: serde_json::Value = serde_json::from_slice(&crate::desk::encode_for_test(
+        &crate::desk::Stored::default(),
+    ))
+    .unwrap();
+    legacy_desk["lane"]["bots_folded"] = serde_json::json!(true);
     std::fs::write(&desk_path, serde_json::to_vec(&legacy_desk).unwrap()).unwrap();
     let mut runtime = super::appearance::runtime_at(&state_path);
     let restored = crate::desk::restore(dir.path());
