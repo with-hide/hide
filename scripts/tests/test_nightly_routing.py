@@ -68,10 +68,11 @@ def suites(lane):
 
 
 WEB_LINUX = ("web-e2e.yml", "ubuntu-latest", "", 9, False)
-WEB_MACOS = ("web-e2e.yml", "macos-15", "@platform", 1, False)
 # The Windows `@platform` suite is sharded by this system's own durations, in
-# `verify` and in the nightly's own call alike: on one shard it outgrew its
-# step's 20-minute cap (docs/TESTING.md, "Balancing the e2e shards").
+# `verify` and in the nightly's own call alike, and the macOS one by its own in
+# the nightly: on one shard each outgrew its step's 20-minute cap
+# (docs/TESTING.md, "Balancing the e2e shards").
+WEB_MACOS = ("web-e2e.yml", "macos-15", "@platform", 2, False)
 WEB_WINDOWS = ("web-e2e.yml", "windows-latest", "@platform", 3, False)
 DESKTOP_MACOS = ("desktop-e2e.yml", "macos-15", "", 2, False)
 DESKTOP_LINUX = ("desktop-e2e.yml", "ubuntu-latest", "@platform", 1, True)

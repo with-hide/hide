@@ -25,12 +25,13 @@ WORKFLOWS = ROOT / '.github' / 'workflows'
 ACTION = './.github/actions/relay-tools'
 ON_MAIN = "${{ github.ref == 'refs/heads/main' }}"
 
-# The jobs that save: the Linux shell build of a sharded lane, and a
-# single-shard lane (the nightly's macOS) for itself. Every other
-# job restores, with `save: false`.
+# The jobs that save: the Linux shell build of a sharded lane, and a lane's
+# first shard for its own system (the macOS and Windows tools, whose systems
+# build no shell; on Linux it finds `build-web`'s entry). Every other job
+# restores, with `save: false`.
 SAVERS = {
     ('web-e2e.yml', 'build-web'): ON_MAIN,
-    ('web-e2e.yml', 'e2e'): "${{ github.ref == 'refs/heads/main' && inputs.shards == 1 }}",
+    ('web-e2e.yml', 'e2e'): "${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}",
 }
 
 # A job that builds the relay and still compiles the tool itself, with the reason.
