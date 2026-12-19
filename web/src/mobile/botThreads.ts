@@ -71,7 +71,7 @@ type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: nu
 const waiting = new Map<string, Waiting>();
 
 /** A send no answer settled: a press again on the same words and files in its box goes under the same id and intent. */
-type Unanswered = SentParts<BotDraft | undefined> & { text: string; agent: DeskAgentId | null; requestId: string; intent: string | null };
+type Unanswered = SentParts<BotDraft | undefined> & { text: string; agent: DeskAgentId | null; requestId: string; intent: string | null; spoken?: boolean };
 
 /**
  * How many boxes keep an unanswered send. None is forgotten while unanswered, since the core may have taken it: at the cap a
@@ -192,8 +192,8 @@ export function refreshRoomRows(bot: string, rev: number): void {
 }
 
 /** The message a send makes, with the stages of the box's files; `fits` says whether it is one phone message hided reads. */
-function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[], agent: DeskAgentId | null = null): BotThreadCall {
-  const rest = { ...(intent ? { intent } : {}), ...(agent ? { continue_with: agent } : {}), ...(stages.length > 0 ? { stages: [...stages] } : {}) };
+function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[], agent: DeskAgentId | null = null, spoken = false): BotThreadCall {
+  const rest = { ...(intent ? { intent } : {}), ...(agent ? { continue_with: agent } : {}), ...(stages.length > 0 ? { stages: [...stages] } : {}), ...(spoken ? { spoken: true as const } : {}) };
   switch (box.kind) {
     case "talk":
       return { send: { bot: box.bot, source: "conversation", text, ...rest } };
@@ -223,8 +223,9 @@ export function botSendFits(box: BotBox, text: string, files = 0): boolean {
  *
  * A new thread whose last press got no answer and was edited since is asked about first (`receipt`): the core may have taken that
  * press, and the edited words would make a second thread. `only` are the files of the press that waited for that answer.
+ * `spoken`: talk mode's turn (`talkBot`), marked 🎤 to a computer whose hello says it keeps the mark.
  */
-export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: DeskAgentId | null = null, only: readonly string[] | null = null): boolean {
+export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: DeskAgentId | null = null, only: readonly string[] | null = null, spoken = false): boolean {
   const state = usePhone.getState();
   const key = boxKey(box);
   const attached = box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(key, only);
@@ -239,17 +240,44 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is the same send's.
-  const again = last?.text === text && last.agent === agent && sameParts(last, draft, attached.ids) ? last : null;
+  const again = last?.text === text && last.agent === agent && (last.spoken ?? false) === spoken && sameParts(last, draft, attached.ids) ? last : null;
   if (last && !again && box.kind === "start") return askReceipt(box, key, kept, last, { text, draft, agent, files: attached.ids });
   const id = again?.requestId ?? requestId();
   // What the core could take twice carries a key of its own: a message with no thread yet, and one that changes the agent.
   const keyed = box.kind === "talk" || box.kind === "start" || box.kind === "post" || agent !== null;
   const intent = keyed ? (again?.intent ?? requestId()) : null;
-  const press = again ?? { text, agent, draft, files: attached.ids, requestId: id, intent };
+  const press = again ?? { text, agent, draft, files: attached.ids, requestId: id, intent, ...(spoken ? { spoken } : {}) };
   unanswered.set(kept, press);
-  const sent = call(id, sendCall(box, text, intent, attached.stages, agent), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
+  // Talk mode's mark goes only to a computer that keeps it: an older one refuses a send field it does not know.
+  const sent = call(id, sendCall(box, text, intent, attached.stages, agent, spoken && state.spokenPosts), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
+}
+
+/**
+ * Talk mode's send from `box` (docs/ui-behavior/voice-input.md, On the phone): one turn's words alone, none of the box's
+ * files, quote or words (`only` none, no draft), marked spoken, answered once hided answers it: `taken`, `refused` (said under
+ * the box as a typed send's refusal is), or `later` while another send of this phone is still on its way.
+ */
+export function talkBot(box: BotBox) {
+  return (text: string): Promise<"taken" | "refused" | "later"> => {
+    if (usePhone.getState().botSending) return Promise.resolve("later");
+    if (!sendBot(box, text, undefined, null, [], true)) return Promise.resolve("refused");
+    const id = usePhone.getState().botSending?.requestId;
+    const key = boxKey(box);
+    return new Promise((resolve) => {
+      const settle = () => {
+        const now = usePhone.getState();
+        if (now.botSending?.requestId === id) return false;
+        resolve(now.botRefusal?.box === key ? "refused" : "taken");
+        return true;
+      };
+      if (settle()) return;
+      const stop = usePhone.subscribe(() => {
+        if (settle()) stop();
+      });
+    });
+  };
 }
 
 /**
