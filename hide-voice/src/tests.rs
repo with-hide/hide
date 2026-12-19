@@ -11,7 +11,9 @@ use std::sync::mpsc::Receiver;
 struct Fake {
     count: usize,
     gate: Arc<Mutex<Option<Gate>>>,
+    drop_gate: Arc<Mutex<Option<Gate>>>,
     alive: Arc<AtomicUsize>,
+    unloaded: mpsc::Sender<()>,
     /// Set, a phrase panics the engine.
     panics: Arc<AtomicBool>,
 }
@@ -19,6 +21,57 @@ struct Fake {
 struct Gate {
     entered: mpsc::Sender<()>,
     release: mpsc::Receiver<()>,
+}
+
+/// Deterministic test clock: `advance` moves `now` and wakes the parked engine
+/// thread under its slot lock without sleeping.
+struct ManualClock {
+    origin: Instant,
+    elapsed_ns: AtomicU64,
+    wakers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl ManualClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            origin: Instant::now(),
+            elapsed_ns: AtomicU64::new(0),
+            wakers: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn advance(&self, by: Duration) {
+        let delta = u64::try_from(by.as_nanos()).expect("test duration fits in u64 ns");
+        self.elapsed_ns.fetch_add(delta, Ordering::SeqCst);
+        let wakers = self.wakers.lock().unwrap();
+        for wake in wakers.iter() {
+            wake();
+        }
+    }
+}
+
+impl engine::Clock for ManualClock {
+    fn now(&self) -> Instant {
+        self.origin + Duration::from_nanos(self.elapsed_ns.load(Ordering::SeqCst))
+    }
+
+    fn wait_until<'a>(
+        &self,
+        condvar: &Condvar,
+        guard: std::sync::MutexGuard<'a, engine::Slot>,
+        deadline: Instant,
+    ) -> std::sync::MutexGuard<'a, engine::Slot> {
+        if self.now() >= deadline {
+            return guard;
+        }
+        condvar
+            .wait(guard)
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn on_advance(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        self.wakers.lock().unwrap().push(wake);
+    }
 }
 
 impl Transcriber for Fake {
@@ -56,7 +109,12 @@ impl Transcriber for Fake {
 
 impl Drop for Fake {
     fn drop(&mut self) {
+        if let Some(gate) = self.drop_gate.lock().unwrap().take() {
+            let _ = gate.entered.send(());
+            let _ = gate.release.recv();
+        }
         self.alive.fetch_sub(1, Ordering::SeqCst);
+        let _ = self.unloaded.send(());
     }
 }
 
@@ -66,6 +124,9 @@ struct Rig {
     loads: Arc<AtomicUsize>,
     alive: Arc<AtomicUsize>,
     gate: Arc<Mutex<Option<Gate>>>,
+    load_gate: Arc<Mutex<Option<Gate>>>,
+    drop_gate: Arc<Mutex<Option<Gate>>>,
+    unloaded: Receiver<()>,
     panics: Arc<AtomicBool>,
     /// The most models alive at once.
     most: Arc<AtomicUsize>,
@@ -73,7 +134,40 @@ struct Rig {
     states: Receiver<ModelState>,
 }
 
-fn rig_with(cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
+impl Rig {
+    fn wait_cycles(&self) -> u64 {
+        engine::lock(&self.voice.shared).wait_cycles
+    }
+
+    /// Waits until the engine has completed at least one more wait-loop check
+    /// since `before` and is parked with no queued work.
+    fn wait_parked_after(&self, before: u64) {
+        let slot = engine::lock(&self.voice.shared);
+        let (slot, _) = self
+            .voice
+            .shared
+            .freed
+            .wait_timeout_while(slot, Duration::from_secs(10), |slot| {
+                !slot.parked || slot.wait_cycles <= before || !slot.jobs.is_empty()
+            })
+            .unwrap_or_else(|poison| poison.into_inner());
+        assert!(
+            slot.parked && slot.wait_cycles > before && slot.jobs.is_empty(),
+            "engine did not settle idle (parked={}, cycles={}, before={}, queued={})",
+            slot.parked,
+            slot.wait_cycles,
+            before,
+            slot.jobs.len()
+        );
+    }
+}
+
+fn rig_with_clock(
+    cpu: bool,
+    model_on_disk: bool,
+    load_fails: bool,
+    clock: Arc<dyn engine::Clock>,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let spec = ModelSpec {
         file: "model.bin",
@@ -92,17 +186,26 @@ fn rig_with(cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
     let loads = Arc::new(AtomicUsize::new(0));
     let alive = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(Mutex::new(None));
+    let load_gate = Arc::new(Mutex::new(None));
+    let drop_gate = Arc::new(Mutex::new(None));
+    let (unloaded_tx, unloaded) = mpsc::channel();
     let panics = Arc::new(AtomicBool::new(false));
     let most = Arc::new(AtomicUsize::new(0));
     let loader: Loader = {
-        let (loads, alive, gate, panics, most) = (
+        let (loads, alive, gate, load_gate, drop_gate, panics, most) = (
             Arc::clone(&loads),
             Arc::clone(&alive),
             Arc::clone(&gate),
+            Arc::clone(&load_gate),
+            Arc::clone(&drop_gate),
             Arc::clone(&panics),
             Arc::clone(&most),
         );
         Box::new(move || {
+            if let Some(gate) = load_gate.lock().unwrap().take() {
+                let _ = gate.entered.send(());
+                let _ = gate.release.recv();
+            }
             loads.fetch_add(1, Ordering::SeqCst);
             if load_fails {
                 return Err(EngineFailed);
@@ -112,25 +215,40 @@ fn rig_with(cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
             Ok(Box::new(Fake {
                 count: 0,
                 gate: Arc::clone(&gate),
+                drop_gate: Arc::clone(&drop_gate),
                 alive: Arc::clone(&alive),
+                unloaded: unloaded_tx.clone(),
                 panics: Arc::clone(&panics),
             }) as Box<dyn Transcriber>)
         })
     };
     Rig {
-        voice: Voice::with(models, loader, cpu),
+        voice: Voice::with_clock(models, loader, cpu, clock),
         _dir: dir,
         loads,
         alive,
         gate,
+        load_gate,
+        drop_gate,
+        unloaded,
         panics,
         most,
         states,
     }
 }
 
+fn rig_with(cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
+    rig_with_clock(cpu, model_on_disk, load_fails, Arc::new(engine::SystemClock))
+}
+
 fn rig() -> Rig {
     rig_with(true, true, false)
+}
+
+fn rig_clock() -> (Rig, Arc<ManualClock>) {
+    let clock = ManualClock::new();
+    let rig = rig_with_clock(true, true, false, Arc::clone(&clock) as Arc<dyn engine::Clock>);
+    (rig, clock)
 }
 
 /// A gate set in `place`, with the ends the test holds: what says the
@@ -419,7 +537,7 @@ fn model_load_and_phrase_notes_report_latency() {
     report_to(move |note| {
         let _ = notes_tx.send(note);
     });
-    let rig = rig();
+    let (rig, clock) = rig_clock();
     let (entered, release) = gate_in(&rig.gate);
     let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
@@ -439,11 +557,24 @@ fn model_load_and_phrase_notes_report_latency() {
     assert!(matches!(next(&events), Event::Phrase { .. }));
     session.stop().unwrap();
     assert!(matches!(next(&events), Event::Final { .. }));
+    rig.wait_parked_after(0);
+    let before_unload = rig.wait_cycles();
+    clock.advance(IDLE_UNLOAD);
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("model unloaded after idle");
+    // Wait until the engine parked again so Note::ModelUnloaded has been emitted.
+    rig.wait_parked_after(before_unload);
     let mut saw_load = false;
     let mut saw_phrase = false;
+    let mut saw_unload = false;
     while let Ok(note) = notes.try_recv() {
         match note {
             Note::ModelLoaded { .. } => saw_load = true,
+            Note::ModelUnloaded { idle_ms } => {
+                assert_eq!(idle_ms, IDLE_UNLOAD.as_millis() as u64);
+                saw_unload = true;
+            }
             Note::Phrase {
                 millis: 1_600,
                 words,
@@ -464,6 +595,7 @@ fn model_load_and_phrase_notes_report_latency() {
     }
     assert!(saw_load, "expected Note::ModelLoaded");
     assert!(saw_phrase, "expected Note::Phrase for the 1600 ms phrase");
+    assert!(saw_unload, "expected Note::ModelUnloaded");
 }
 
 #[test]
@@ -548,6 +680,292 @@ fn the_first_session_says_the_model_is_loading_until_it_is_loaded_and_the_next_d
     let states: Vec<ModelState> = rig.states.try_iter().collect();
     assert_eq!(states, [ModelState::Loading, ModelState::Ready]);
     assert_eq!(rig.voice.models().state(), ModelState::Ready);
+}
+
+#[test]
+fn model_unloads_after_idle_timeout_and_restarts_clock_on_session() {
+    let (rig, clock) = rig_clock();
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert!(matches!(next(&events), Event::Final { .. }));
+    rig.wait_parked_after(0);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    // One millisecond before the idle timeout: still loaded.
+    let before = rig.wait_cycles();
+    clock.advance(IDLE_UNLOAD - Duration::from_millis(1));
+    rig.wait_parked_after(before);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    // A new session joins the loaded model and restarts the idle clock on end.
+    let before = rig.wait_cycles();
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert!(matches!(next(&events), Event::Final { .. }));
+    rig.wait_parked_after(before);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    // Almost a full IDLE_UNLOAD after session 2: still loaded.
+    let before = rig.wait_cycles();
+    clock.advance(IDLE_UNLOAD - Duration::from_millis(1));
+    rig.wait_parked_after(before);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    // Crossing IDLE_UNLOAD drops the model.
+    clock.advance(Duration::from_millis(1));
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("model unloaded");
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
+
+    // Next session reloads cleanly with at most one model alive at a time.
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert!(matches!(next(&events), Event::Final { .. }));
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.most.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn warm_up_loads_once_converges_repeated_calls_restarts_idle_clock_and_skips_when_unavailable() {
+    let missing = rig_with(true, false, false);
+    missing.voice.warm();
+    let old = rig_with(false, true, false);
+    old.voice.warm();
+    assert_eq!(
+        missing.loads.load(Ordering::SeqCst) + old.loads.load(Ordering::SeqCst),
+        0
+    );
+
+    let (rig, clock) = rig_clock();
+    let (load_entered, load_release) = gate_in(&rig.load_gate);
+    rig.voice.warm();
+    load_entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("warm-up started loading");
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Loading
+    );
+    // Repeated focus warm-ups during load coalesce and never start a second load.
+    for _ in 0..9 {
+        rig.voice.warm();
+    }
+    drop(load_release);
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Ready
+    );
+    rig.wait_parked_after(0);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.most.load(Ordering::SeqCst), 1);
+
+    // A warm-up near the deadline restarts the idle clock without reloading.
+    let before = rig.wait_cycles();
+    clock.advance(IDLE_UNLOAD - Duration::from_secs(10));
+    rig.wait_parked_after(before);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    let before = rig.wait_cycles();
+    rig.voice.warm();
+    rig.wait_parked_after(before);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+
+    let before = rig.wait_cycles();
+    clock.advance(IDLE_UNLOAD - Duration::from_secs(10));
+    rig.wait_parked_after(before);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    // Ten seconds later the restarted clock expires and unloads the model.
+    clock.advance(Duration::from_secs(10));
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("model unloaded after restarted idle clock");
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
+
+    // Warming up after unload reloads once; a press right after waits for no load.
+    rig.voice.warm();
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Loading
+    );
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Ready
+    );
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert!(matches!(next(&events), Event::Final { .. }));
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn session_joins_in_flight_warm_up_without_second_load_and_loses_no_audio() {
+    let (rig, _clock) = rig_clock();
+    let (load_entered, load_release) = gate_in(&rig.load_gate);
+    rig.voice.warm();
+    load_entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("warm-up entered loader");
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Loading
+    );
+
+    // A session starts and takes audio while the warm-up load is still running.
+    let (sink, events) = events_sink();
+    let mut session = rig
+        .voice
+        .start(None, sink)
+        .expect("start succeeds during loading");
+    send(&mut session, &speech(600));
+    send(&mut session, &hush(600));
+    send(&mut session, &speech(600));
+
+    drop(load_release);
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Ready
+    );
+    assert_eq!(next(&events), phrase(0, "phrase 1 800", (0, 800)));
+    session.stop().unwrap();
+    assert_eq!(next(&events), phrase(1, "phrase 2 900", (900, 1_800)));
+    assert_eq!(
+        next(&events),
+        Event::Final {
+            text: "phrase 1 800 phrase 2 900".to_owned(),
+            capped: false
+        }
+    );
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.most.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn session_starting_during_unload_waits_for_drop_reloads_and_loses_no_audio() {
+    let (rig, clock) = rig_clock();
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert!(matches!(next(&events), Event::Final { .. }));
+    rig.wait_parked_after(0);
+
+    let (drop_entered, drop_release) = gate_in(&rig.drop_gate);
+    clock.advance(IDLE_UNLOAD);
+    drop_entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("engine paused mid-unload");
+
+    // Starting and recording during unload never blocks and loses no audio.
+    let (sink, events) = events_sink();
+    let mut session = rig
+        .voice
+        .start(None, sink)
+        .expect("start succeeds during unload");
+    send(&mut session, &speech(600));
+    send(&mut session, &hush(600));
+    assert_eq!(
+        rig.loads.load(Ordering::SeqCst),
+        1,
+        "reload waits until unload finishes"
+    );
+
+    drop(drop_release);
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("unload completed");
+    assert_eq!(next(&events), phrase(0, "phrase 1 800", (0, 800)));
+    session.stop().unwrap();
+    assert_eq!(
+        next(&events),
+        Event::Final {
+            text: "phrase 1 800".to_owned(),
+            capped: false
+        }
+    );
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.most.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn active_session_is_never_unloaded_while_running() {
+    let (mut rig, clock) = rig_clock();
+    rig.voice = rig
+        .voice
+        .unloading_after(Duration::from_secs(10))
+        .stalling_after(Duration::from_secs(60));
+    let (sink, events) = events_sink();
+    let mut session = rig.voice.start(None, sink).unwrap();
+    send(&mut session, &speech(600));
+    send(&mut session, &hush(600));
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+
+    // Advancing past the idle window while active keeps the model loaded.
+    clock.advance(Duration::from_secs(15));
+    send(&mut session, &speech(600));
+    send(&mut session, &hush(600));
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Final { .. }));
+    rig.wait_parked_after(0);
+
+    // Once ended, the idle window applies and unloads the model.
+    clock.advance(Duration::from_secs(10));
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("model unloaded once idle after session");
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn session_cancelled_during_unload_frees_machine_without_reloading() {
+    let (rig, clock) = rig_clock();
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert!(matches!(next(&events), Event::Final { .. }));
+    rig.wait_parked_after(0);
+
+    let (drop_entered, drop_release) = gate_in(&rig.drop_gate);
+    clock.advance(IDLE_UNLOAD);
+    drop_entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("engine paused mid-unload");
+
+    let (sink, _events) = events_sink();
+    let session = rig.voice.start(None, sink).unwrap();
+    session.cancel();
+
+    let before = rig.wait_cycles();
+    drop(drop_release);
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("unload completed");
+    assert!(rig.voice.wait_free(Duration::from_secs(10)));
+    rig.wait_parked_after(before);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
 }
 
 /// The engine's C++ build puts only the folders that hold a library on the

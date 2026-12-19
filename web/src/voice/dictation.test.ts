@@ -38,7 +38,7 @@ vi.mock("./microphone", async (actual) => {
 
 import { useShellStore } from "../store";
 import type { LiveSpeechBridge, LiveSpeechEvent } from "../host";
-import { cancelVoice, configureLiveSpeech, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, prewarmLiveSpeech, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, resetLiveWords, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
+import { cancelVoice, configureLiveSpeech, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, prewarmLiveSpeech, prewarmVoice, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, resetLiveWords, setOwnVoice, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
 
 type Sent = { kind: string; session?: string } | { audio: string };
 
@@ -46,6 +46,7 @@ function link(sent: Sent[]): VoiceLink {
   return {
     events: {
       voiceModelRead: () => (sent.push({ kind: "voice_model_read" }), true),
+      voiceModelWarm: () => (sent.push({ kind: "voice_model_warm" }), true),
       voiceModelDownload: () => (sent.push({ kind: "voice_model_download" }), true),
       voiceModelDownloadCancel: () => void sent.push({ kind: "voice_model_download_cancel" }),
       voiceStart: (session) => (sent.push({ kind: "voice_start", session }), true),
@@ -592,5 +593,48 @@ describe("on-device live words alongside Whisper (macOS)", () => {
     expect(live.calls.filter((c) => (c as { op?: string }).op === "audio")).toHaveLength(10);
     expect(useVoiceStore.getState().levels.at(-1)).toBeCloseTo(0.2, 5);
     cancelVoice();
+  });
+
+  it("warms the engine on focus only when the model is ready, defers while unread, and skips missing/loading/active/phone states", async () => {
+    // Missing, downloading, failed, or loading: never sends voice_model_warm.
+    for (const payload of [
+      { state: "missing", percent: null, reason: null, size_bytes: 574_041_195 },
+      { state: "downloading", percent: 25, reason: null, size_bytes: 574_041_195 },
+      { state: "failed", percent: null, reason: "network", size_bytes: 574_041_195 },
+      { state: "loading", percent: null, reason: null, size_bytes: 574_041_195 },
+    ]) {
+      receiveVoiceFrame({ type: "voice_model", payload });
+      prewarmVoice();
+    }
+    expect(kinds(sent)).toEqual([]);
+
+    // Unread model (null, e.g. auto-focused on mount before voice_model arrives): warms once ready arrives.
+    loseVoiceConnection();
+    prewarmVoice();
+    expect(kinds(sent)).toEqual([]);
+    receiveVoiceFrame(ready);
+    expect(kinds(sent)).toEqual(["voice_model_warm"]);
+
+    // Ready and idle: each entry sends one warm message so the engine restarts its idle clock or loads if unloaded.
+    prewarmVoice();
+    expect(kinds(sent)).toEqual(["voice_model_warm", "voice_model_warm"]);
+
+    // Active session: does not send voice_model_warm.
+    pressVoice("room");
+    await flush();
+    const before = sent.length;
+    prewarmVoice();
+    expect(sent.length).toBe(before);
+    cancelVoice();
+
+    // Phone app own recognizer: skips engine warm-up entirely.
+    const beforePhone = sent.length;
+    setOwnVoice({ press: () => undefined, stop: () => undefined, stopTurn: () => undefined, cancel: () => undefined, closeTalk: () => undefined, hide: () => undefined });
+    try {
+      prewarmVoice();
+      expect(sent.length).toBe(beforePhone);
+    } finally {
+      setOwnVoice(null);
+    }
   });
 });

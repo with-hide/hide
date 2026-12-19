@@ -2762,6 +2762,7 @@ mod tests {
             search_path: None,
             screen_net_hosts: std::collections::HashMap::new(),
             voice_test_model: None,
+            voice_test_idle: None,
         }
     }
 

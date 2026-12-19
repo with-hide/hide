@@ -37,6 +37,7 @@ function link(): VoiceLink {
   return {
     events: {
       voiceModelRead: () => (sent.push({ kind: "voice_model_read" }), true),
+      voiceModelWarm: () => (sent.push({ kind: "voice_model_warm" }), true),
       voiceModelDownload: () => true,
       voiceModelDownloadCancel: () => undefined,
       voiceStart: (session) => (sent.push({ kind: "voice_start", session }), true),

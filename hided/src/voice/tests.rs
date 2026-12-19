@@ -385,7 +385,7 @@ fn a_test_s_own_model_reads_ready_and_is_never_downloaded() {
     let home = tempfile::tempdir().unwrap();
     let model = home.path().join("tiny.bin");
     std::fs::write(&model, b"ggml").unwrap();
-    let dictation = Dictation::new(home.path(), Some((model, 4)));
+    let dictation = Dictation::new(home.path(), Some((model, 4)), None);
     let mut window = dictation.connection();
     for kind in ["voice_model_read", "voice_model_download"] {
         let frame = assert_frame(&window.event(kind, &json!({}))[0], "voiceModel");
@@ -458,6 +458,12 @@ fn a_view_of_another_machine_answers_its_voice_frames_here_and_passes_the_rest_o
         assert_frame(&answered[0], "voiceModel")["payload"]["state"],
         "ready"
     );
+    let warm = json!({"schema_version": 2, "kind": "voice_model_warm", "payload": {}});
+    assert_eq!(
+        text_here(&mut view, &warm.to_string()),
+        Some(Vec::new()),
+        "remote view warms this machine's engine without forwarding to the host"
+    );
     // Another kind, even one whose text names a voice kind, goes on.
     let key = json!({"schema_version": 2, "kind": "key", "payload": {"text": "\"voice_start"}});
     assert!(text_here(&mut view, &key.to_string()).is_none());
@@ -468,11 +474,79 @@ fn a_view_of_another_machine_answers_its_voice_frames_here_and_passes_the_rest_o
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_model_warm_loads_once_and_does_nothing_when_missing_or_unsupported() {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("model.bin"), b"four").unwrap();
+    let (model, _) = watch::channel(ModelState::Missing);
+    let told = model.clone();
+    let spec = ModelSpec {
+        file: "model.bin",
+        url: "http://127.0.0.1:9/never",
+        sha256: "unused",
+        size: 4,
+    };
+    let models = ModelStore::new(dir.path().to_owned(), spec, move |state| {
+        told.send_replace(state);
+    });
+    let loads_for_loader = Arc::clone(&loads);
+    let loader: Loader = Box::new(move || {
+        loads_for_loader.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Box::new(Fake {
+            count: 0,
+            gate: Arc::default(),
+        }) as Box<dyn Transcriber>)
+    });
+    let dictation = Dictation::around(Voice::with(models, loader, true), model);
+    let mut window = dictation.connection();
+    assert!(window.event("voice_model_warm", &json!({})).is_empty());
+    // Wait until the warm-up load transitions back to ready.
+    let mut saw_ready = false;
+    for _ in 0..2 {
+        let frame = assert_frame(&next(&mut window).await, "voiceModel");
+        if frame["payload"]["state"] == "ready" {
+            saw_ready = true;
+            break;
+        }
+    }
+    assert!(saw_ready, "warm-up reaches ready");
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // Pressing start right after uses the already-loaded model with no reload.
+    assert!(window.event("voice_start", &start("s1")).is_empty());
+    assert!(send(&mut window, "s1", &speech(600)).is_empty());
+    assert!(
+        window
+            .event("voice_stop", &json!({"session": "s1"}))
+            .is_empty()
+    );
+    let mut models_seen = Vec::new();
+    let _phrase = assert_frame(&next_result(&mut window, &mut models_seen).await, "voicePhrase");
+    let _final = assert_frame(&next_result(&mut window, &mut models_seen).await, "voiceFinal");
+    assert!(models_seen.is_empty(), "no reload on start: {models_seen:?}");
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // Missing model or unsupported CPU: silent no-op (no error, no download).
+    for (ready, cpu) in [(false, true), (true, false)] {
+        let (dictation, dir, _) = rig(ready, cpu);
+        let mut window = dictation.connection();
+        assert!(window.event("voice_model_warm", &json!({})).is_empty());
+        if !ready {
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+    }
+}
+
 #[test]
 fn latency_diagnostic_records_carry_timings_and_never_spoken_words() {
     assert_eq!(
         note_record(hide_voice::Note::ModelLoaded { load_ms: 412 }),
         json!({"component": "voice", "kind": "voice.model_loaded", "load_ms": 412})
+    );
+    assert_eq!(
+        note_record(hide_voice::Note::ModelUnloaded { idle_ms: 2_700_000 }),
+        json!({"component": "voice", "kind": "voice.model_unloaded", "idle_ms": 2_700_000})
     );
     assert_eq!(
         note_record(hide_voice::Note::Phrase {

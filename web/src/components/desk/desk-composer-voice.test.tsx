@@ -62,6 +62,7 @@ beforeEach(() => {
   configureVoice({
     events: {
       voiceModelRead: () => (sent.push("voice_model_read"), true),
+      voiceModelWarm: () => (sent.push("voice_model_warm"), true),
       voiceModelDownload: () => (sent.push("voice_model_download"), true),
       voiceModelDownloadCancel: () => void sent.push("voice_model_download_cancel"),
       voiceStart: (id) => ((session = id), sent.push("voice_start"), true),
@@ -94,14 +95,14 @@ it("draws 🎤 in a box given a voice key, with its name and chord on hover, and
 it("listens on ⇧⌘S, shows each phrase, and on ↵ puts the words at the caret, spaced from the words around them, never sending", async () => {
   const box = await mountBox("어제 머지된PR", 6, vi.fn());
   await box.key(box.field, { code: "KeyS", key: "S", metaKey: true, shiftKey: true });
-  expect(sent).toEqual(["voice_start"]);
+  expect(sent).toEqual(["voice_model_warm", "voice_start"]);
   expect(box.field.closest(".hidden")).not.toBeNull();
   await act(async () => mic.frame!(Int16Array.of(1), 0.3));
   await act(async () => receiveVoiceFrame({ type: "voice_phrase", payload: { session, index: 0, text: "윈도우에서 확인 안 된" } }));
   expect(box.container.querySelector("[data-voice-words]")!.textContent).toBe("윈도우에서 확인 안 된");
   expect(box.container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
   await box.key(box.frame(), { key: "Enter" });
-  expect(sent).toEqual(["voice_start", "audio", "voice_stop"]);
+  expect(sent).toEqual(["voice_model_warm", "voice_start", "audio", "voice_stop"]);
   expect(box.container.querySelector("[data-voice-bar='finishing']")!.textContent).toContain("Turning the last words into text");
   await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session, text: "윈도우에서 확인 안 된", capped: false } }));
   expect(box.field.value).toBe("어제 머지된 윈도우에서 확인 안 된 PR");
@@ -121,12 +122,12 @@ it("leaves ⇧⌘S to the input method while it composes a syllable, Safari's ke
     expect(press.keyCode === 229 || press.isComposing, "the press reads as composing").toBe(true);
     expect(press.defaultPrevented, "the input method keeps the key").toBe(false);
   }
-  expect(sent).toEqual([]);
+  expect(sent).toEqual(["voice_model_warm"]);
   expect(useVoiceStore.getState().session).toBeNull();
   expect(box.field.value).toBe("한");
   expect(box.field.closest(".hidden")).toBeNull();
   await box.key(box.field, { code: "KeyS", key: "S", metaKey: true, shiftKey: true });
-  expect(sent).toEqual(["voice_start"]);
+  expect(sent).toEqual(["voice_model_warm", "voice_start"]);
 });
 
 it("cancels on esc and leaves the box as it was", async () => {
@@ -135,7 +136,7 @@ it("cancels on esc and leaves the box as it was", async () => {
   await act(async () => new Promise((done) => setTimeout(done, 0)));
   expect(useVoiceStore.getState().session?.phase).toBe("listening");
   await box.key(box.frame(), { key: "Escape" });
-  expect(sent).toEqual(["voice_start", "voice_cancel"]);
+  expect(sent).toEqual(["voice_model_warm", "voice_start", "voice_cancel"]);
   expect(useVoiceStore.getState().session).toBeNull();
   expect(box.field.value).toBe("그대로");
 });
@@ -234,7 +235,7 @@ it("shows on-device live words in grey (subtle-foreground) in place of dots, tur
   expect(box.field.value).toBe("어제 머지된 PR 중에 윈도우에서 확인 안 된 거");
 });
 
-it("prewarms macOS live speech once when a voice-capable box takes focus, and not while unfocused or on boxes without voice", async () => {
+it("prewarms macOS live speech and the engine when a voice-capable box takes focus, and not while unfocused or on boxes without voice", async () => {
   const prewarms: string[] = [];
   configureLiveSpeech({
     prewarm: (lang) => void prewarms.push(lang),
@@ -257,8 +258,9 @@ it("prewarms macOS live speech once when a voice-capable box takes focus, and no
   await act(async () => plainRoot.render(<TooltipProvider><DeskComposer value="" label="plain" placeholder="" onChange={() => undefined} onSend={() => undefined} /></TooltipProvider>));
   await act(async () => plainContainer.querySelector<HTMLTextAreaElement>("[data-desk-composer-input]")!.focus());
   expect(prewarms).toEqual([]);
+  expect(sent).toEqual([]);
 
-  // Mounting a voice box unfocused does not prewarm; focusing it warms once.
+  // Mounting a voice box unfocused does not prewarm; focusing it warms live speech once and asks the engine to warm.
   const voiceContainer = document.createElement("div");
   document.body.append(voiceContainer);
   const voiceRoot = createRoot(voiceContainer);
@@ -268,14 +270,22 @@ it("prewarms macOS live speech once when a voice-capable box takes focus, and no
   });
   await act(async () => voiceRoot.render(<TooltipProvider><DeskComposer value="" label="voice" placeholder="" voice="room" onChange={() => undefined} onSend={() => undefined} /></TooltipProvider>));
   expect(prewarms).toEqual([]);
+  expect(sent).toEqual([]);
   const field = voiceContainer.querySelector<HTMLTextAreaElement>("[data-desk-composer-input]")!;
+  const mic = voiceContainer.querySelector<HTMLButtonElement>("[data-voice-button]")!;
   await act(async () => field.focus());
   expect(prewarms).toEqual(["ko-KR"]);
+  expect(sent).toEqual(["voice_model_warm"]);
+  // Moving focus between controls inside the same composer does not send another warm message.
+  await act(async () => mic.focus());
+  expect(sent).toEqual(["voice_model_warm"]);
+  // Leaving and re-entering the box sends one warm message so the engine restarts its idle clock or loads if unloaded.
   await act(async () => {
-    field.blur();
+    mic.blur();
     field.focus();
   });
   expect(prewarms).toEqual(["ko-KR"]);
+  expect(sent).toEqual(["voice_model_warm", "voice_model_warm"]);
 });
 
 it("shows one quiet muted line (not warning) when macOS speech recognition is denied while Whisper keeps listening", async () => {

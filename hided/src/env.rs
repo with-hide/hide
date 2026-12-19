@@ -107,6 +107,9 @@ pub const HIDE_TEST_MEMORY_PRESSURE_FILE: &str = hide_host::memory::TEST_PRESSUR
 /// Test-only: a speech model file dictation runs in place of the pinned one
 /// (`voice`).
 pub const HIDE_TEST_VOICE_MODEL: &str = "HIDE_TEST_VOICE_MODEL";
+/// Test-only: milliseconds of inactivity before dictation unloads its loaded
+/// model in place of [`hide_voice::IDLE_UNLOAD`] (`voice`).
+pub const HIDE_TEST_VOICE_IDLE_MS: &str = hide_voice::TEST_IDLE_MS_VARIABLE;
 
 pub const REGISTRY: &[EnvKey] = &[
     EnvKey {
@@ -314,6 +317,12 @@ pub const REGISTRY: &[EnvKey] = &[
         absent_behavior: "Dictation uses the pinned large-v3-turbo model in ~/.hide/cache/voice-models, downloaded on a window's first request and checked by its SHA-256 (docs/adr/0069-dictation-on-this-machine.md)",
     },
     EnvKey {
+        key: HIDE_TEST_VOICE_IDLE_MS,
+        required: false,
+        format: "positive integer milliseconds (>= 1); read only when HOME is a fixture HOME (in the temporary folder, carrying .hide-e2e-device-home, and not the account's own); test-only, set by an isolated candidate or runtime test to observe model unload without waiting 45 minutes",
+        absent_behavior: "Dictation unloads its loaded speech model after hide_voice::IDLE_UNLOAD (45 minutes) without a session or warm-up (docs/adr/0069-dictation-on-this-machine.md)",
+    },
+    EnvKey {
         key: HOME,
         required: true,
         format: "absolute home-directory path",
@@ -385,6 +394,8 @@ pub struct Env {
     /// The model file dictation runs in place of the pinned one, with its
     /// size (`HIDE_TEST_VOICE_MODEL`).
     pub voice_test_model: Option<(PathBuf, u64)>,
+    /// Test-only idle unload timeout override for dictation (`HIDE_TEST_VOICE_IDLE_MS`).
+    pub voice_test_idle: Option<std::time::Duration>,
 }
 
 /// What [`EnvError`] says when `HIDE_BOT` and `HIDE_ACCESS` name two bots.
@@ -632,6 +643,19 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         },
         None => None,
     };
+    let voice_test_idle = match read(HIDE_TEST_VOICE_IDLE_MS).filter(|_| fixture_home(&home)) {
+        Some(value) => match value.parse::<u64>() {
+            Ok(ms) if ms > 0 => Some(std::time::Duration::from_millis(ms)),
+            _ => {
+                errors.push(EnvError {
+                    key: HIDE_TEST_VOICE_IDLE_MS,
+                    kind: "invalid",
+                });
+                None
+            }
+        },
+        None => None,
+    };
     let host_cli_dir = match read(HIDE_HOST_CLI_DIR) {
         Some(value) if !valid_helper_root(&value) => {
             errors.push(EnvError {
@@ -768,6 +792,7 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         search_path,
         screen_net_hosts,
         voice_test_model,
+        voice_test_idle,
     };
     (env, errors)
 }
@@ -1074,6 +1099,36 @@ mod tests {
         // Under any other HOME it reads as unset, as every test-only key.
         let env = from_map(&[(HOME, "/Users/example"), (HIDE_TEST_VOICE_MODEL, &model)]).unwrap();
         assert_eq!(env.voice_test_model, None);
+    }
+
+    #[test]
+    fn a_test_s_voice_idle_timeout_is_a_positive_millisecond_count_under_a_fixture_home() {
+        let home = if cfg!(windows) {
+            tempfile::tempdir()
+        } else {
+            tempfile::tempdir_in("/tmp")
+        }
+        .unwrap();
+        std::fs::write(home.path().join(FIXTURE_HOME_MARKER), "").unwrap();
+        let fixture = home.path().to_str().unwrap().to_owned();
+        let env = from_map(&[(HOME, &fixture), (HIDE_TEST_VOICE_IDLE_MS, "5000")]).unwrap();
+        assert_eq!(
+            env.voice_test_idle,
+            Some(std::time::Duration::from_millis(5_000))
+        );
+        for refused in ["0", "-1", "abc"] {
+            let err =
+                from_map(&[(HOME, &fixture), (HIDE_TEST_VOICE_IDLE_MS, refused)]).unwrap_err();
+            assert_eq!(
+                err.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                [format!("{HIDE_TEST_VOICE_IDLE_MS}: invalid")],
+                "{refused}"
+            );
+        }
+        // Under any other HOME it reads as unset, as every test-only key.
+        let env =
+            from_map(&[(HOME, "/Users/example"), (HIDE_TEST_VOICE_IDLE_MS, "5000")]).unwrap();
+        assert_eq!(env.voice_test_idle, None);
     }
 
     #[test]
