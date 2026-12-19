@@ -335,7 +335,7 @@ impl Runtime {
         for receipt in &body.conversation.results {
             if taken.contains(&receipt.item)
                 && !threads.contains(&receipt.thread)
-                && self.automation_wakes(receipt.thread)
+                && self.automation_owns_thread(receipt.thread)
             {
                 threads.push(receipt.thread);
             }

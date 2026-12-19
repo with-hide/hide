@@ -1346,7 +1346,7 @@ impl Runtime {
 
     /// Whether thread `thread` is the one a bot automation's runs wake,
     /// one that ended included: its result is a run's.
-    pub(super) fn automation_wakes(&self, thread: u64) -> bool {
+    pub(super) fn automation_owns_thread(&self, thread: u64) -> bool {
         self.automations
             .book
             .automations
