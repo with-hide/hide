@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { copyTree } from "./copy-tree.mjs";
-import { LIVE_SPEECH_HELPER, buildLiveSpeechHelper } from "./live-speech.mjs";
+import { LIVE_SPEECH_HELPER, buildLiveSpeechHelper } from "./macos-helpers.mjs";
 import { resolve } from "../../scripts/check-token-contrast.mjs";
 import { readTokens } from "../../scripts/gen-tokens.mjs";
 

@@ -212,7 +212,7 @@ it("shows on-device live words in grey (subtle-foreground) in place of dots, tur
   expect(box.container.querySelector("[data-voice-speaking]")).not.toBeNull();
 
   // Live partial arrives: grey text replaces dots.
-  await act(async () => emit!({ kind: "partial", session, text: "어제 머지된" }));
+  await act(async () => emit!({ kind: "partial", session, text: "어제 머지된", epoch: 0 }));
   expect(box.container.querySelector("[data-voice-speaking]")).toBeNull();
   const liveSpan = box.container.querySelector<HTMLElement>("[data-voice-live]")!;
   expect(liveSpan.textContent).toBe("어제 머지된");
@@ -223,7 +223,7 @@ it("shows on-device live words in grey (subtle-foreground) in place of dots, tur
   expect(box.container.querySelector("[data-voice-live]")).toBeNull();
   expect(box.container.querySelector("[data-voice-words]")!.textContent).toBe("어제 머지된 PR 중에");
 
-  await act(async () => emit!({ kind: "partial", session, text: "윈도우에서 아직 확인 안 된" }));
+  await act(async () => emit!({ kind: "partial", session, text: "윈도우에서 아직 확인 안 된", epoch: 1 }));
   const words = box.container.querySelector<HTMLElement>("[data-voice-words]")!;
   expect(words.textContent).toBe("어제 머지된 PR 중에 윈도우에서 아직 확인 안 된");
   expect(words.querySelector("[data-voice-live]")!.textContent).toBe("윈도우에서 아직 확인 안 된");
@@ -232,6 +232,50 @@ it("shows on-device live words in grey (subtle-foreground) in place of dots, tur
   await box.key(box.frame(), { key: "Enter" });
   await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session, text: "어제 머지된 PR 중에 윈도우에서 확인 안 된 거", capped: false } }));
   expect(box.field.value).toBe("어제 머지된 PR 중에 윈도우에서 확인 안 된 거");
+});
+
+it("prewarms macOS live speech once when a voice-capable box takes focus, and not while unfocused or on boxes without voice", async () => {
+  const prewarms: string[] = [];
+  configureLiveSpeech({
+    prewarm: (lang) => void prewarms.push(lang),
+    start: () => undefined,
+    audio: () => undefined,
+    confirm: () => undefined,
+    reset: () => undefined,
+    stop: () => undefined,
+    onEvent: () => () => undefined,
+  }, () => "ko-KR");
+
+  // A box without voice never triggers prewarm even when focused.
+  const plainContainer = document.createElement("div");
+  document.body.append(plainContainer);
+  const plainRoot = createRoot(plainContainer);
+  onTestFinished(async () => {
+    await act(async () => plainRoot.unmount());
+    plainContainer.remove();
+  });
+  await act(async () => plainRoot.render(<TooltipProvider><DeskComposer value="" label="plain" placeholder="" onChange={() => undefined} onSend={() => undefined} /></TooltipProvider>));
+  await act(async () => plainContainer.querySelector<HTMLTextAreaElement>("[data-desk-composer-input]")!.focus());
+  expect(prewarms).toEqual([]);
+
+  // Mounting a voice box unfocused does not prewarm; focusing it warms once.
+  const voiceContainer = document.createElement("div");
+  document.body.append(voiceContainer);
+  const voiceRoot = createRoot(voiceContainer);
+  onTestFinished(async () => {
+    await act(async () => voiceRoot.unmount());
+    voiceContainer.remove();
+  });
+  await act(async () => voiceRoot.render(<TooltipProvider><DeskComposer value="" label="voice" placeholder="" voice="room" onChange={() => undefined} onSend={() => undefined} /></TooltipProvider>));
+  expect(prewarms).toEqual([]);
+  const field = voiceContainer.querySelector<HTMLTextAreaElement>("[data-desk-composer-input]")!;
+  await act(async () => field.focus());
+  expect(prewarms).toEqual(["ko-KR"]);
+  await act(async () => {
+    field.blur();
+    field.focus();
+  });
+  expect(prewarms).toEqual(["ko-KR"]);
 });
 
 it("shows one quiet muted line (not warning) when macOS speech recognition is denied while Whisper keeps listening", async () => {

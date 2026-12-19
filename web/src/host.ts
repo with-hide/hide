@@ -220,12 +220,12 @@ export type AppNotesBridge = {
 };
 
 /** Why live on-device words are unavailable for this session; dictation continues with Whisper alone. */
-export type LiveSpeechUnavailableReason = "permission_denied" | "permission_not_determined" | "no_on_device_model" | "unsupported" | "failed";
+export type LiveSpeechUnavailableReason = "permission_denied" | "permission_not_determined" | "no_on_device_model" | "busy" | "unsupported" | "failed";
 
 /** An event from the host's on-device live-speech helper (macOS; docs/ui-behavior/voice-input.md). */
 export type LiveSpeechEvent =
   | { kind: "ready"; session: string; locale: string }
-  | { kind: "partial"; session: string; text: string }
+  | { kind: "partial"; session: string; text: string; epoch?: number }
   | { kind: "unavailable"; session: string; reason: LiveSpeechUnavailableReason };
 
 /**
@@ -234,14 +234,16 @@ export type LiveSpeechEvent =
  * recognizer.
  */
 export type LiveSpeechBridge = {
+  /** Starts the helper and warms the authorized on-device recognizer for `language` when a voice box takes focus; never prompts for permission. */
+  prewarm?(language: string): void;
   /** Begins a live-speech session for `session` in BCP 47 `language` (e.g. `ko-KR`). */
   start(session: string, language: string): void;
   /** Sends one 16 kHz mono signed 16-bit little-endian PCM frame for `session`. */
   audio(session: string, pcm16: Uint8Array): void;
-  /** Whisper confirmed a phrase ending at `endMs` ms from session start: rotate and replay any audio after `endMs`. */
-  confirm(session: string, endMs?: number): void;
-  /** Clears live words and rotates cleanly from now (e.g. after talk mode finishes reading aloud). */
-  reset(session: string): void;
+  /** Whisper confirmed a phrase ending at `endMs` ms from session start (at sequence `epoch`): rotate and replay any audio after `endMs`. */
+  confirm(session: string, endMs?: number, epoch?: number): void;
+  /** Clears live words and rotates cleanly from now (at sequence `epoch`, e.g. after talk mode finishes reading aloud). */
+  reset(session: string, epoch?: number): void;
   /** Stops `session` and releases its recognition task. */
   stop(session: string): void;
   /** Receives `ready`, `partial`, and `unavailable` events for sessions started from this page; returns unsubscribe. */

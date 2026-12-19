@@ -80,16 +80,7 @@ export function installOwnVoice(next: Recognizer, speaks: () => string): () => v
   };
 }
 
-/**
- * The recognizer's language for the interface's: the phone's own preferred language of the same tongue where it has one
- * (`en-GB` for an English interface on a British phone), else the language's usual region.
- */
-export function recognitionLanguage(interfaceLanguage: string, preferred: readonly string[]): string {
-  const base = interfaceLanguage.split("-")[0]!.toLowerCase();
-  const own = base === "zh" ? null : preferred.find((one) => one.toLowerCase().split("-")[0] === base && one.includes("-"));
-  if (own) return own;
-  return { en: "en-US", ko: "ko-KR", ja: "ja-JP", zh: "zh-CN" }[base] ?? "en-US";
-}
+export { recognitionLanguage } from "./dictation";
 
 /** 🎤 or the waveform in `box`, as `pressVoice` reads them for the engine. */
 function press(box: string, mode: VoiceMode): void {

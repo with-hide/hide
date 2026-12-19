@@ -177,6 +177,10 @@ let liveLanguageOverride: (() => string) | null = null;
 let liveUnsub: { bridge: LiveSpeechBridge; off: () => void } | null = null;
 /** Session id currently streaming audio to the host's on-device live-speech helper, or null. */
 let liveSession: string | null = null;
+/** Monotonic confirm/reset counter for `liveSession`; partials from an older epoch are dropped. */
+let liveEpoch = 0;
+/** Last `(bridge, language)` pair already prewarmed on composer focus, to avoid redundant IPC. */
+let livePrewarmed: { bridge: LiveSpeechBridge; language: string } | null = null;
 /** When the first voiced frame went to live speech, for first-word latency diagnostics (numbers only). */
 let liveSpeechAt: number | null = null;
 let liveFirstLogged = false;
@@ -187,14 +191,23 @@ const state = () => useVoiceStore.getState();
 const set = (next: Partial<VoiceState>) => useVoiceStore.setState(next);
 const log = (message: string) => useShellStore.getState().noteDiagnostic(`voice: ${message}`);
 
-/** Language tag for the system's on-device live recognizer, matching the phone's `recognitionLanguage` rule. */
-function liveLanguageNow(): string {
-  if (liveLanguageOverride) return liveLanguageOverride();
-  const base = (clientI18n.language || "en").split("-")[0]!.toLowerCase();
-  const preferred = typeof navigator === "undefined" ? [] : (navigator.languages ?? []);
+/**
+ * The recognizer's language for the interface's: the device's own preferred language of the same tongue where it has
+ * one (`en-GB` for an English interface on a British device), else the language's usual region. Shared by the phone's
+ * on-device recognizer (`onDevice.ts`) and macOS live speech.
+ */
+export function recognitionLanguage(interfaceLanguage: string, preferred: readonly string[]): string {
+  const base = interfaceLanguage.split("-")[0]!.toLowerCase();
   const own = base === "zh" ? null : preferred.find((one) => one.toLowerCase().split("-")[0] === base && one.includes("-"));
   if (own) return own;
   return { en: "en-US", ko: "ko-KR", ja: "ja-JP", zh: "zh-CN" }[base] ?? "en-US";
+}
+
+/** Language tag for the system's on-device live recognizer. */
+function liveLanguageNow(): string {
+  if (liveLanguageOverride) return liveLanguageOverride();
+  const preferred = typeof navigator === "undefined" ? [] : (navigator.languages ?? [navigator.language]);
+  return recognitionLanguage(clientI18n.language || "en", preferred);
 }
 
 function activeLiveBridge(): LiveSpeechBridge | null {
@@ -209,7 +222,7 @@ function ensureLiveSubscription(bridge: LiveSpeechBridge): void {
 
 /**
  * Overrides the host's on-device live-speech bridge for tests (`undefined` restores `liveSpeechBridge()`).
- * Also resets the per-window `live_denied` notice gate so each test starts clean.
+ * Also resets the per-window `live_denied` notice gate and prewarm cache so each test starts clean.
  */
 export function configureLiveSpeech(bridge: LiveSpeechBridge | null | undefined, language?: () => string): void {
   stopLive();
@@ -217,7 +230,21 @@ export function configureLiveSpeech(bridge: LiveSpeechBridge | null | undefined,
   liveUnsub = null;
   liveBridgeOverride = bridge;
   liveLanguageOverride = language ?? null;
+  livePrewarmed = null;
   liveDeniedNoted = false;
+}
+
+/**
+ * Warms the macOS on-device live-speech helper when a voice-capable box takes focus (never at app start).
+ * The helper checks authorization first and stays silent when permission has not been granted.
+ */
+export function prewarmLiveSpeech(): void {
+  const bridge = activeLiveBridge();
+  if (!bridge?.prewarm) return;
+  const lang = liveLanguageNow();
+  if (livePrewarmed?.bridge === bridge && livePrewarmed.language === lang) return;
+  livePrewarmed = { bridge, language: lang };
+  bridge.prewarm(lang);
 }
 
 function startLive(sessionId: string): void {
@@ -225,6 +252,7 @@ function startLive(sessionId: string): void {
   if (!bridge) return;
   ensureLiveSubscription(bridge);
   liveSession = sessionId;
+  liveEpoch = 0;
   liveSpeechAt = null;
   liveFirstLogged = false;
   bridge.start(sessionId, liveLanguageNow());
@@ -233,7 +261,10 @@ function startLive(sessionId: string): void {
 function stopLive(sessionId?: string): void {
   const id = sessionId ?? liveSession;
   if (id === null) return;
-  if (liveSession === id) liveSession = null;
+  if (liveSession === id) {
+    liveSession = null;
+    liveEpoch = 0;
+  }
   liveSpeechAt = null;
   liveFirstLogged = false;
   activeLiveBridge()?.stop(id);
@@ -244,7 +275,10 @@ export function resetLiveWords(): void {
   const current = state().session;
   if (!current) return;
   if (current.live) set({ session: { ...current, live: "" } });
-  if (liveSession === current.id) activeLiveBridge()?.reset(current.id);
+  if (liveSession === current.id) {
+    liveEpoch += 1;
+    activeLiveBridge()?.reset(current.id, liveEpoch);
+  }
 }
 
 function receiveLiveEvent(event: LiveSpeechEvent): void {
@@ -257,6 +291,7 @@ function receiveLiveEvent(event: LiveSpeechEvent): void {
       return;
     case "partial": {
       if (current.phase !== "listening") return;
+      if ((event.epoch ?? 0) < liveEpoch) return;
       if (current.mode === "talk" && !(talkHooks?.acceptsLive?.() ?? true)) return;
       const text = event.text.trim();
       if (text && !liveFirstLogged) {
@@ -269,6 +304,7 @@ function receiveLiveEvent(event: LiveSpeechEvent): void {
     }
     case "unavailable":
       liveSession = null;
+      liveEpoch = 0;
       log(`live speech unavailable (${event.reason})`);
       if (event.reason === "permission_denied" && !liveDeniedNoted) {
         liveDeniedNoted = true;
@@ -513,10 +549,13 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       if (current.mode === "talk" && !(talkHooks?.heard(phrase.text, said) ?? true)) return;
       const phrases = [...current.phrases];
       phrases[phrase.index] = phrase.text;
-      // Whisper confirmed this phrase in black: clear grey live words and tell the helper to rotate from `end_ms` so
-      // any audio spoken after the phrase replays cleanly without duplicating confirmed words.
+      // Whisper confirmed this phrase in black: clear grey live words, advance the epoch so any in-flight IPC partial
+      // from before this confirm is dropped, and tell the helper to rotate from `end_ms`.
       set({ session: { ...current, phrases, live: "" } });
-      if (liveSession === phrase.session) activeLiveBridge()?.confirm(phrase.session, phrase.end_ms);
+      if (liveSession === phrase.session) {
+        liveEpoch += 1;
+        activeLiveBridge()?.confirm(phrase.session, phrase.end_ms, liveEpoch);
+      }
       // Numbers only, never the spoken words: how long from the phrase's audio end until it appeared here.
       if (phrase.end_ms !== undefined && audioFrom?.id === phrase.session) {
         log(`phrase ${phrase.index} shown ${Math.max(0, Math.round(Date.now() - said.to))} ms after phrase end`);

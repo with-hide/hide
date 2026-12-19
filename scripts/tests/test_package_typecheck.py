@@ -27,7 +27,7 @@ class PackageTypecheck(unittest.TestCase):
         self.repo = Path(self.temp.name)
         scripts = self.repo / "desktop/scripts"
         scripts.mkdir(parents=True)
-        for name in ("package", "agent-desktop", "app-identity", "build-identity", "copy-tree", "device-helpers", "fuses", "installers", "live-speech", "macos-signing",
+        for name in ("package", "agent-desktop", "app-identity", "build-identity", "copy-tree", "device-helpers", "fuses", "installers", "macos-helpers", "macos-signing",
                      "release-binaries"):
             shutil.copyfile(ROOT / f"desktop/scripts/{name}.mjs", scripts / f"{name}.mjs")
         (self.repo / "scripts").mkdir()

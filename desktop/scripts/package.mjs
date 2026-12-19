@@ -36,7 +36,7 @@ import { applyFuses, assertFuses } from "./fuses.mjs";
 import { APP_ID, buildInstallers } from "./installers.mjs";
 import { assertNotarized, developerIdOptions, macosSigning, notarizeApp } from "./macos-signing.mjs";
 import { APP_IDENTITY, SIGNED_AS_APP, identityDrift } from "./app-identity.mjs";
-import { LIVE_SPEECH_HELPER, buildLiveSpeechHelper } from "./live-speech.mjs";
+import { LIVE_SPEECH_HELPER, NOTIFICATION_HELPER, assertHelperEmbeddedPlist, buildLiveSpeechHelper, buildNotificationHelper } from "./macos-helpers.mjs";
 import { orderOnMain, resolveVersion } from "./build-identity.mjs";
 import { DEVICE_BUNDLE_MANIFEST, DEVICE_KITS } from "./device-helpers.mjs";
 import { checkReleaseBinaries, recordReleaseBinaries, RELEASE_PROGRAMS } from "./release-binaries.mjs";
@@ -214,38 +214,9 @@ const MICROPHONE_REASON = APP_IDENTITY.usage.NSMicrophoneUsageDescription;
  */
 const SPEECH_RECOGNITION_REASON = APP_IDENTITY.usage.NSSpeechRecognitionUsageDescription;
 
-/**
- * macOS's notification permission helper (PRD first-run-onboarding D-12):
- * one Swift file compiled for this machine's architecture, with the app's
- * identifier embedded as its Info.plist, since macOS keys notification
- * settings to it. A failed compile stops the package; nothing is shipped in
- * its place.
- */
-function buildNotificationHelper() {
-  const source = path.join(root, "native", "notification-status", "main.swift");
-  const work = path.join(out, "notification-status");
-  fs.rmSync(work, { recursive: true, force: true });
-  fs.mkdirSync(work, { recursive: true });
-  const plist = path.join(work, "Info.plist");
-  fs.writeFileSync(
-    plist,
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key>
-  <string>${APP_BUNDLE_ID}</string>
-  <key>CFBundleName</key>
-  <string>hide-notification-status</string>
-</dict>
-</plist>
-`,
-  );
-  const binary = path.join(work, "hide-notification-status");
-  run("/usr/bin/xcrun", ["swiftc", "-O", source, "-target", `${system.arch}-apple-macosx11.0`, "-o", binary, "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", plist], { stdio: "inherit" });
-  return binary;
-}
-const notificationHelper = platform === "darwin" ? buildNotificationHelper() : null;
+const notificationHelper = platform === "darwin"
+  ? buildNotificationHelper({ root, arch: system.arch, workDir: path.join(out, "notification-status"), outfile: path.join(out, "notification-status", NOTIFICATION_HELPER) })
+  : null;
 const liveSpeechHelper = platform === "darwin"
   ? buildLiveSpeechHelper({ root, arch: system.arch, workDir: path.join(out, "live-speech"), outfile: path.join(out, "live-speech", LIVE_SPEECH_HELPER) })
   : null;
@@ -352,8 +323,14 @@ if (platform === "darwin") {
   const drift = identityDrift(JSON.parse(run("/usr/bin/plutil", ["-convert", "json", "-o", "-", path.join(bundle, "Contents", "Info.plist")])));
   if (drift.length > 0) throw new Error(`hide.app's Info.plist differs from contracts/app-identity.json:\n${drift.join("\n")}`);
   for (const built of macosHelpers) {
-    const helper = path.join(bundle, "Contents", "MacOS", path.basename(built));
+    const name = path.basename(built);
+    const helper = path.join(bundle, "Contents", "MacOS", name);
     if (!fs.statSync(helper, { throwIfNoEntry: false })?.isFile()) throw new Error(`the macOS helper did not land at ${helper}`);
+    assertHelperEmbeddedPlist(helper, {
+      CFBundleIdentifier: APP_BUNDLE_ID,
+      CFBundleName: name,
+      ...(name === LIVE_SPEECH_HELPER ? { NSSpeechRecognitionUsageDescription: SPEECH_RECOGNITION_REASON } : {}),
+    });
   }
   // A Developer ID bundle was signed inside the packager; a release's is notarized below.
   if (signing.mode === "adhoc") run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", "--timestamp=none", bundle], { stdio: "inherit" });

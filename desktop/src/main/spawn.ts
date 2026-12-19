@@ -116,6 +116,8 @@ export type StreamChildHandlers = {
 
 export type StreamChildHandle = {
   write(chunk: Uint8Array): boolean;
+  /** Bytes currently buffered on the child's stdin pipe, for back-pressure bounds. */
+  writableLength(): number;
   end(): void;
   kill(): void;
 };
@@ -182,6 +184,10 @@ export function startStreamChild(file: string, args: readonly string[], handlers
       } catch {
         return false;
       }
+    },
+    writableLength(): number {
+      if (exited || !child.stdin || child.stdin.destroyed) return 0;
+      return child.stdin.writableLength;
     },
     end(): void {
       if (!exited && child.stdin && !child.stdin.destroyed) child.stdin.end();

@@ -4,9 +4,9 @@
 // words back to the owning WebContents while Whisper confirms each phrase.
 //
 // Runs strictly on-device on macOS: outside macOS, or when the helper is missing,
-// exits unexpectedly, lacks permission, or has no on-device model for the language,
-// it reports `unavailable` and dictation continues with Whisper alone. Never logs
-// spoken words.
+// busy with another window, exits unexpectedly, lacks permission, or has no
+// on-device model for the language, it reports `unavailable` and dictation
+// continues with Whisper alone. Never logs spoken words.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -21,6 +21,12 @@ export const LIVE_SPEECH_HELPER = "hide-live-speech";
 const MAX_FIELD = 64;
 /** Maximum PCM16 audio chunk size accepted over IPC (matches the helper's 64 KiB cap). */
 export const MAX_AUDIO_BYTES = 65_536;
+/**
+ * Upper bound on bytes buffered in the helper's stdin pipe before dropping
+ * incoming PCM16 audio frames (~4 s of 16 kHz mono PCM16). Control commands
+ * (`start`, `confirm`, `reset`, `stop`, `quit`) are never dropped.
+ */
+export const MAX_PENDING_AUDIO_BYTES = 131_072;
 
 const KIND_COMMAND = 1;
 const KIND_AUDIO = 2;
@@ -29,6 +35,7 @@ const REASONS: ReadonlySet<string> = new Set([
   "permission_denied",
   "permission_not_determined",
   "no_on_device_model",
+  "busy",
   "unsupported",
   "failed",
 ]);
@@ -65,7 +72,8 @@ export function parseHelperLine(line: string): LiveSpeechEvent | null {
     return { kind: "ready", session: record.session, locale: record.locale };
   }
   if (record.event === "partial" && typeof record.text === "string") {
-    return { kind: "partial", session: record.session, text: record.text };
+    const epoch = typeof record.epoch === "number" && Number.isInteger(record.epoch) && record.epoch >= 0 ? record.epoch : 0;
+    return { kind: "partial", session: record.session, text: record.text, epoch };
   }
   if (record.event === "unavailable" && typeof record.reason === "string" && REASONS.has(record.reason)) {
     return { kind: "unavailable", session: record.session, reason: record.reason as LiveSpeechUnavailableReason };
@@ -82,7 +90,7 @@ export function locateLiveSpeechHelper({ packaged, executableDir, distDir, exist
 export type LiveSpeechSender = {
   /** Sends one event back to the page that owns the active session. */
   send(event: LiveSpeechEvent): void;
-  /** Unique token identifying the owning WebContents, for cleanup on destroy/navigation. */
+  /** Unique token identifying the owning WebContents, for cleanup on destroy/navigation/crash. */
   ownerKey: unknown;
 };
 
@@ -105,10 +113,27 @@ export class LiveSpeechHost {
   private readonly spawnChild: (file: string, args: readonly string[], handlers: StreamChildHandlers) => StreamChildHandle;
   private child: StreamChildHandle | null = null;
   private active: ActiveSession | null = null;
+  private prewarmedLanguage: string | null = null;
   private stopped = false;
 
   constructor(private readonly deps: LiveSpeechHostDeps) {
     this.spawnChild = deps.spawn ?? ((file, args, handlers) => startStreamChild(file, args, handlers));
+  }
+
+  /**
+   * Starts the helper and warms the authorized on-device recognizer when a
+   * voice-capable box takes focus on macOS (never at app start, never triggers
+   * a TCC dialog, and never disturbs an active session).
+   */
+  prewarm(language: unknown): void {
+    if (this.stopped || this.deps.platform !== "darwin" || !this.deps.helperPath || !validField(language)) return;
+    if (this.active) return;
+    if (this.child && this.prewarmedLanguage === language) return;
+    const helper = this.ensureChild();
+    if (!helper) return;
+    if (helper.write(encodeCommandFrame({ op: "prewarm", language }))) {
+      this.prewarmedLanguage = language;
+    }
   }
 
   start(sender: LiveSpeechSender, session: unknown, language: unknown): void {
@@ -120,6 +145,12 @@ export class LiveSpeechHost {
     if (!this.deps.helperPath) {
       this.log("live_speech.unavailable", { reason: "helper_missing" });
       sender.send({ kind: "unavailable", session, reason: "unsupported" });
+      return;
+    }
+    // Never let a second window hijack an active session (e.g. pressing 🎤 in Hide & Peek while the main window dictates).
+    if (this.active && this.active.sender.ownerKey !== sender.ownerKey) {
+      this.log("live_speech.unavailable", { reason: "busy" });
+      sender.send({ kind: "unavailable", session, reason: "busy" });
       return;
     }
     this.active = { id: session, sender };
@@ -140,19 +171,23 @@ export class LiveSpeechHost {
     if (!this.owns(ownerKey, session) || !this.child) return;
     if (!(pcm16 instanceof Uint8Array)) return;
     if (pcm16.byteLength === 0 || pcm16.byteLength > MAX_AUDIO_BYTES || pcm16.byteLength % 2 !== 0) return;
+    if (this.child.writableLength() > MAX_PENDING_AUDIO_BYTES) return;
     this.child.write(encodeAudioFrame(pcm16));
   }
 
-  confirm(ownerKey: unknown, session: unknown, endMs: unknown): void {
+  confirm(ownerKey: unknown, session: unknown, endMs: unknown, epoch?: unknown): void {
     if (!this.owns(ownerKey, session) || !this.child) return;
     const cmd: Record<string, unknown> = { op: "confirm", session };
     if (typeof endMs === "number" && Number.isFinite(endMs) && endMs >= 0) cmd.endMs = Math.round(endMs);
+    if (validEpoch(epoch)) cmd.epoch = epoch;
     this.child.write(encodeCommandFrame(cmd));
   }
 
-  reset(ownerKey: unknown, session: unknown): void {
+  reset(ownerKey: unknown, session: unknown, epoch?: unknown): void {
     if (!this.owns(ownerKey, session) || !this.child) return;
-    this.child.write(encodeCommandFrame({ op: "reset", session }));
+    const cmd: Record<string, unknown> = { op: "reset", session };
+    if (validEpoch(epoch)) cmd.epoch = epoch;
+    this.child.write(encodeCommandFrame(cmd));
   }
 
   stopSession(ownerKey: unknown, session: unknown): void {
@@ -162,7 +197,7 @@ export class LiveSpeechHost {
     this.child?.write(encodeCommandFrame({ op: "stop", session: id }));
   }
 
-  /** Called when a surface's WebContents is destroyed or navigates away. */
+  /** Called when a surface's WebContents is destroyed, navigates away, or its renderer crashes. */
   ownerGone(ownerKey: unknown): void {
     const active = this.active;
     if (!active || active.sender.ownerKey !== ownerKey) return;
@@ -175,6 +210,7 @@ export class LiveSpeechHost {
   stop(): void {
     this.stopped = true;
     this.active = null;
+    this.prewarmedLanguage = null;
     const current = this.child;
     this.child = null;
     if (!current) return;
@@ -198,7 +234,10 @@ export class LiveSpeechHost {
         if (detail) this.log("live_speech.helper_stderr", { detail });
       },
       onExit: (code, signal, spawnError) => {
-        if (this.child === handle) this.child = null;
+        if (this.child === handle) {
+          this.child = null;
+          this.prewarmedLanguage = null;
+        }
         if (!this.stopped) this.log("live_speech.helper_exited", { code, signal, ...(spawnError ? { detail: spawnError } : {}) });
         const stranded = this.active;
         this.active = null;
@@ -234,6 +273,10 @@ function validField(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= MAX_FIELD;
 }
 
+function validEpoch(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
 /**
  * Binds one desktop web surface's live-speech IPC channels (`hide`, `hide-ask`,
  * or `hide-remote`) to `host`, verifying every message through `accept`.
@@ -248,10 +291,15 @@ export function bindLiveSpeechChannels(
     if (watched.has(contents)) return;
     watched.add(contents);
     contents.once("destroyed", () => host.ownerGone(contents));
+    contents.on("render-process-gone", () => host.ownerGone(contents));
     contents.on("did-start-navigation", (details) => {
       if (details.isMainFrame && !details.isSameDocument) host.ownerGone(contents);
     });
   };
+  ipcMain.on(channels.prewarm, (event: IpcMainEvent, language: unknown) => {
+    const contents = accept(event);
+    if (contents) host.prewarm(language);
+  });
   ipcMain.on(channels.start, (event: IpcMainEvent, session: unknown, language: unknown) => {
     const contents = accept(event);
     if (!contents) return;
@@ -271,13 +319,13 @@ export function bindLiveSpeechChannels(
     const contents = accept(event);
     if (contents) host.audio(contents, session, pcm16);
   });
-  ipcMain.on(channels.confirm, (event: IpcMainEvent, session: unknown, endMs: unknown) => {
+  ipcMain.on(channels.confirm, (event: IpcMainEvent, session: unknown, endMs: unknown, epoch: unknown) => {
     const contents = accept(event);
-    if (contents) host.confirm(contents, session, endMs);
+    if (contents) host.confirm(contents, session, endMs, epoch);
   });
-  ipcMain.on(channels.reset, (event: IpcMainEvent, session: unknown) => {
+  ipcMain.on(channels.reset, (event: IpcMainEvent, session: unknown, epoch: unknown) => {
     const contents = accept(event);
-    if (contents) host.reset(contents, session);
+    if (contents) host.reset(contents, session, epoch);
   });
   ipcMain.on(channels.stop, (event: IpcMainEvent, session: unknown) => {
     const contents = accept(event);

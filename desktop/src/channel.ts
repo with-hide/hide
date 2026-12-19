@@ -300,6 +300,7 @@ export const PICK_POINTER_CHANNEL = "hide-pick:pointer";
  * channel prefix gated by that surface's origin and frame guard.
  */
 export type LiveSpeechChannels = {
+  prewarm: string;
   start: string;
   audio: string;
   confirm: string;
@@ -310,6 +311,7 @@ export type LiveSpeechChannels = {
 
 export function liveSpeechChannels(prefix: "hide" | "hide-ask" | "hide-remote"): LiveSpeechChannels {
   return {
+    prewarm: `${prefix}:live-speech-prewarm`,
     start: `${prefix}:live-speech-start`,
     audio: `${prefix}:live-speech-audio`,
     confirm: `${prefix}:live-speech-confirm`,

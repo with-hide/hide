@@ -4,260 +4,221 @@
 
 import Foundation
 
-/// Accumulates streaming Apple Speech hypotheses across recognizer pauses and
-/// silent hypothesis resets, matching Sokki's `TranscriptAccumulator`.
-///
-/// Apple Speech does not guarantee one continuous transcription per session:
-/// after a pause it may finalize the task mid-session or silently restart the
-/// hypothesis so `bestTranscription` suddenly holds only the newest words.
-/// Keeping the committed prefix preserves the live words of an unconfirmed
-/// phrase until Whisper confirms it.
-struct TranscriptAccumulator: Equatable {
-    private(set) var committedText = ""
-    private(set) var segmentText = ""
+/// One segment inside an Apple Speech transcription, carrying its UTF-16 range
+/// in `formattedString` and cumulative session audio times (`originMs + timestamp`).
+struct TimedSegment: Equatable {
+    let rangeLocation: Int
+    let rangeLength: Int
+    let startMs: Int64
+    let endMs: Int64
+    /// True when Apple reported real audio timing rather than its 10 ms
+    /// synthetic interim placeholder (`duration <= 0.02`).
+    let timed: Bool
 
-    /// Full unconfirmed live transcript so far.
+    static func isRealTiming(durationSeconds: TimeInterval) -> Bool {
+        durationSeconds > 0.02
+    }
+}
+
+/// One recognition segment snapshot with the task's cumulative audio origin and
+/// Apple's segment timings, used to slice provisional tails without doubling.
+struct TimedSnapshot: Equatable {
+    let text: String
+    let originMs: Int64
+    let segments: [TimedSegment]
+
+    var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Extracts only words whose audio belongs after `endMs`, using Apple's own
+    /// real word timings (or the task's origin when the entire task began at or
+    /// after `endMs`). Never guesses from fed audio length or 10 ms interim
+    /// placeholder timings, so confirmed words never double in grey.
+    func tail(afterMs endMs: Int64) -> String {
+        if originMs >= endMs { return trimmedText }
+        guard let firstAfter = segments.first(where: { $0.timed && (($0.startMs + $0.endMs) / 2) >= endMs && $0.endMs > endMs }) else {
+            return ""
+        }
+        let utf16 = text.utf16
+        let start = utf16.index(utf16.startIndex, offsetBy: max(0, min(firstAfter.rangeLocation, utf16.count)))
+        return String(text[start...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Accumulates streaming Apple Speech hypotheses across recognizer pauses and
+/// silent hypothesis resets while keeping segment timings for confirm handoffs.
+struct TranscriptAccumulator: Equatable {
+    private(set) var committed: [TimedSnapshot] = []
+    private(set) var active: TimedSnapshot?
+
     var text: String {
-        Self.joined(committedText, segmentText)
+        (committed.map(\.trimmedText) + [active?.trimmedText ?? ""]).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    /// Feeds the latest partial hypothesis. Returns true when a silent reset
-    /// was detected and the earlier segment was committed.
     @discardableResult
-    mutating func ingestPartial(_ partial: String) -> Bool {
+    mutating func ingestPartial(_ partial: String, originMs: Int64 = 0, segments: [TimedSegment] = []) -> Bool {
         let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let didReset = Self.isSegmentReset(previous: segmentText, next: trimmed)
-        if didReset {
-            commitSegment()
-        }
-        segmentText = trimmed
+        let didReset = Self.isSegmentReset(previous: active?.trimmedText ?? "", next: trimmed)
+        if didReset { commitSegment() }
+        active = TimedSnapshot(text: partial, originMs: originMs, segments: segments)
         return didReset
     }
 
-    /// Moves the active segment into the committed prefix (on mid-session `isFinal`
-    /// or quiet task rotation).
     mutating func commitSegment() {
-        committedText = Self.joined(committedText, segmentText)
-        segmentText = ""
+        if let current = active, !current.trimmedText.isEmpty { committed.append(current) }
+        active = nil
     }
 
-    /// Clears all live words (on Whisper phrase confirmation, talk reading end,
-    /// or session end).
+    func provisionalTail(afterMs endMs: Int64) -> String {
+        (committed + (active.map { [$0] } ?? [])).map { $0.tail(afterMs: endMs) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     mutating func reset() {
-        committedText = ""
-        segmentText = ""
+        committed.removeAll(keepingCapacity: false)
+        active = nil
     }
 
-    /// Distinguishes a silent hypothesis reset (much shorter and shares no
-    /// meaningful prefix) from an ordinary minor revision.
     static func isSegmentReset(previous: String, next: String) -> Bool {
         guard previous.count >= 12, next.count * 2 < previous.count else { return false }
         let commonPrefix = zip(previous, next).prefix { $0.0 == $0.1 }.count
         return commonPrefix < min(4, next.count)
     }
-
-    private static func joined(_ head: String, _ tail: String) -> String {
-        if head.isEmpty { return tail }
-        if tail.isEmpty { return head }
-        return head + " " + tail
-    }
 }
 
-/// Rolling window of recent 16 kHz mono Int16 samples keyed by cumulative
-/// sample offset from the start of the current session.
-///
-/// When Whisper confirms a phrase ending at `endMs`, the helper rotates to a
-/// fresh `SFSpeechAudioBufferRecognitionRequest` and replays only the samples
-/// after `endMs`, so speech already spoken for the next phrase is never clipped
-/// and earlier confirmed words never reappear in grey.
+/// Fixed-capacity circular buffer of recent 16 kHz mono Int16 samples keyed by
+/// cumulative sample offset from session start (O(chunk) append, zero memmove).
 struct AudioRingBuffer {
     static let sampleRate: Int64 = 16_000
-    /// Keep at most 4 seconds (~128 KiB) in memory: enough for a phrase's
-    /// 360 ms pause plus Metal Whisper transcription lag, and no more.
     let maxSamples: Int
-    /// Replay at most 3 seconds on a phrase confirmation.
     let maxReplaySamples: Int
 
-    private var samples: [Int16] = []
+    private var storage: [Int16]
+    private var readIndex = 0
+    private var count = 0
     private(set) var headSample: Int64 = 0
     private(set) var tailSample: Int64 = 0
 
     init(maxSamples: Int = 16_000 * 4, maxReplaySamples: Int = 16_000 * 3) {
-        self.maxSamples = maxSamples
-        self.maxReplaySamples = maxReplaySamples
+        self.maxSamples = max(1, maxSamples)
+        self.maxReplaySamples = max(1, min(maxReplaySamples, self.maxSamples))
+        self.storage = [Int16](repeating: 0, count: self.maxSamples)
     }
 
-    /// Total session audio duration appended so far, in milliseconds.
-    var totalMs: Int64 {
-        (tailSample * 1000) / Self.sampleRate
-    }
+    var totalMs: Int64 { (tailSample * 1000) / Self.sampleRate }
 
-    /// Appends raw little-endian Int16 samples and returns the new total duration in ms.
     @discardableResult
     mutating func append(_ chunk: [Int16]) -> Int64 {
         guard !chunk.isEmpty else { return totalMs }
-        samples.append(contentsOf: chunk)
         tailSample += Int64(chunk.count)
-        if samples.count > maxSamples {
-            let overflow = samples.count - maxSamples
-            samples.removeFirst(overflow)
+        if chunk.count >= maxSamples {
+            let start = chunk.count - maxSamples
+            for i in 0..<maxSamples { storage[i] = chunk[start + i] }
+            readIndex = 0
+            count = maxSamples
+            headSample = tailSample - Int64(maxSamples)
+            return totalMs
+        }
+        let writeIndex = (readIndex + count) % maxSamples
+        let firstPart = min(chunk.count, maxSamples - writeIndex)
+        for i in 0..<firstPart { storage[writeIndex + i] = chunk[i] }
+        for i in 0..<(chunk.count - firstPart) { storage[i] = chunk[firstPart + i] }
+        let nextCount = count + chunk.count
+        if nextCount > maxSamples {
+            let overflow = nextCount - maxSamples
+            readIndex = (readIndex + overflow) % maxSamples
             headSample += Int64(overflow)
+            count = maxSamples
+        } else {
+            count = nextCount
         }
         return totalMs
     }
 
-    /// Returns buffered samples starting at `fromMs` (clamped to the retained
-    /// window and `maxReplaySamples`), without changing `tailSample`.
-    func slice(fromMs: Int64) -> [Int16] {
-        let clampedMs = max(0, fromMs)
-        let requested = (clampedMs * Self.sampleRate) / 1000
-        let earliest = max(headSample, tailSample - Int64(maxReplaySamples))
-        let start = max(requested, earliest)
-        guard start < tailSample else { return [] }
+    /// Returns buffered samples starting at `fromMs` (clamped to retained window
+    /// and `maxReplaySamples`) alongside the exact session audio ms of sample 0.
+    func slice(fromMs: Int64) -> (startMs: Int64, samples: [Int16]) {
+        let requested = (max(0, fromMs) * Self.sampleRate) / 1000
+        let start = max(requested, max(headSample, tailSample - Int64(maxReplaySamples)))
+        guard start < tailSample else { return (totalMs, []) }
         let offset = Int(start - headSample)
-        guard offset >= 0, offset < samples.count else { return [] }
-        return Array(samples[offset...])
+        let length = Int(tailSample - start)
+        guard offset >= 0, offset < count, length > 0 else { return (totalMs, []) }
+        var out = [Int16](repeating: 0, count: length)
+        let startPos = (readIndex + offset) % maxSamples
+        let firstPart = min(length, maxSamples - startPos)
+        for i in 0..<firstPart { out[i] = storage[startPos + i] }
+        for i in 0..<(length - firstPart) { out[firstPart + i] = storage[i] }
+        return ((start * 1000) / Self.sampleRate, out)
     }
 
-    /// Drops retained samples older than `beforeMs`, preserving cumulative offsets.
     mutating func discard(beforeMs: Int64) {
         let target = max(0, beforeMs) * Self.sampleRate / 1000
         guard target > headSample else { return }
         let drop = Int(min(target, tailSample) - headSample)
         guard drop > 0 else { return }
-        if drop >= samples.count {
-            samples.removeAll(keepingCapacity: true)
+        if drop >= count {
+            readIndex = 0
+            count = 0
             headSample = tailSample
         } else {
-            samples.removeFirst(drop)
+            readIndex = (readIndex + drop) % maxSamples
+            count -= drop
             headSample += Int64(drop)
         }
     }
 
-    /// Resets the buffer and sample timeline for a brand-new session or turn.
     mutating func clear() {
-        samples.removeAll(keepingCapacity: false)
+        for i in 0..<storage.count { storage[i] = 0 }
+        readIndex = 0
+        count = 0
         headSample = 0
         tailSample = 0
     }
 }
 
-/// Tracks snapshots of `(audioMs, liveText)` within the current unconfirmed
-/// stretch so that when Whisper confirms up to `endMs` while newer words are
-/// already visible, we can provisionally strip the confirmed prefix without a
-/// blank flash while the rotated task processes the replayed tail.
-struct LiveSnapshots {
-    private var entries: [(audioMs: Int64, text: String)] = []
-    private let limit = 64
-
-    mutating func record(audioMs: Int64, text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if let last = entries.last, last.text == trimmed { return }
-        entries.append((audioMs: audioMs, text: trimmed))
-        if entries.count > limit {
-            entries.removeFirst(entries.count - limit)
-        }
-    }
-
-    /// Computes an optional provisional tail for audio after `endMs` when
-    /// `totalMs - endMs > 300` and `currentText` strictly extends what was
-    /// already shown at or before `endMs`.
-    func provisionalTail(currentText: String, endMs: Int64, totalMs: Int64) -> String {
-        guard totalMs - endMs > 300 else { return "" }
-        let current = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !current.isEmpty else { return "" }
-        guard let before = entries.last(where: { $0.audioMs <= endMs })?.text, !before.isEmpty else {
-            return ""
-        }
-        guard current.count > before.count, current.hasPrefix(before) else { return "" }
-        return String(current.dropFirst(before.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    mutating func clear() {
-        entries.removeAll(keepingCapacity: false)
-    }
-}
-
-/// Decides whether a recognition task end should rotate to a fresh request
-/// (pauses, recognizer task limit) or stop live words for the session without
-/// ever falling back off-device.
+/// Decides whether a recognition task end should rotate to a fresh request or
+/// stop live words without ever falling back off-device.
 struct RunTracker {
-    enum Next: Equatable {
-        case rotate
-        case stop(reason: String)
-    }
-
+    enum Next: Equatable { case rotate; case stop(reason: String) }
     static let quickRunSeconds: TimeInterval = 1.0
     static let quickRunsMax = 5
-
     private var quickRuns = 0
 
-    mutating func reset() {
-        quickRuns = 0
-    }
+    mutating func reset() { quickRuns = 0 }
 
-    /// Evaluates a task termination (`isFinal` with nil error, or an NSError
-    /// domain/code). `wrote` is whether this task produced any partial text.
     mutating func taskEnded(error: (domain: String, code: Int)?, wrote: Bool, seconds: TimeInterval) -> Next {
-        if let error, !Self.isQuietEnd(domain: error.domain, code: error.code) {
-            return .stop(reason: "failed")
-        }
+        if let error, !Self.isQuietEnd(domain: error.domain, code: error.code) { return .stop(reason: "failed") }
         quickRuns = (!wrote && seconds < Self.quickRunSeconds) ? quickRuns + 1 : 0
-        if quickRuns >= Self.quickRunsMax {
-            return .stop(reason: "failed")
-        }
-        return .rotate
+        return quickRuns >= Self.quickRunsMax ? .stop(reason: "failed") : .rotate
     }
 
-    /// Expected recognizer ends that are not failures: no speech detected
-    /// (1110), cancelled (216), or recognizer-initiated pause/limit (301).
     static func isQuietEnd(domain: String, code: Int) -> Bool {
         domain == "kAFAssistantErrorDomain" && [1110, 216, 301].contains(code)
     }
 }
 
-/// Resolves a requested BCP 47 tag to an on-device supported locale identifier,
-/// or nil when no on-device model is available. Never selects an off-device
-/// recognizer.
+/// Resolves a requested BCP 47 tag to an on-device supported locale using the
+/// system's supported locales list, never crossing Chinese script variants.
 enum LocaleResolver {
-    private static let defaults: [String: String] = [
-        "ko": "ko-KR",
-        "en": "en-US",
-        "ja": "ja-JP",
-        "zh": "zh-CN",
-    ]
-
-    static func resolve(_ requested: String, supportsOnDevice: (String) -> Bool) -> String? {
+    static func resolve(_ requested: String, availableLocales: [String], supportsOnDevice: (String) -> Bool) -> String? {
         let cleaned = requested.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
         if supportsOnDevice(cleaned) { return cleaned }
-        let base = cleaned.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { String($0).lowercased() } ?? ""
-        if let fallback = defaults[base], fallback != cleaned, supportsOnDevice(fallback) {
-            return fallback
-        }
-        return nil
+        let base = baseLanguage(cleaned)
+        guard !base.isEmpty, base != "zh" else { return nil }
+        return availableLocales.sorted().first { $0 != cleaned && baseLanguage($0) == base && supportsOnDevice($0) }
+    }
+
+    private static func baseLanguage(_ tag: String) -> String {
+        tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { String($0).lowercased() } ?? ""
     }
 }
 
-/// Length-prefixed stdin frame decoder: 1-byte kind (`0x01` JSON command,
-/// `0x02` raw PCM16LE audio), 4-byte big-endian payload length, then payload.
+/// Length-prefixed stdin frame decoder (`0x01` JSON command, `0x02` raw PCM16LE audio).
 struct StdinFrameDecoder {
-    enum Kind: UInt8, Equatable {
-        case command = 1
-        case audio = 2
-    }
-
-    struct Frame: Equatable {
-        let kind: Kind
-        let payload: Data
-    }
-
-    enum DecodeError: Error, Equatable {
-        case invalidKind(UInt8)
-        case payloadTooLarge(Int)
-    }
+    enum Kind: UInt8, Equatable { case command = 1; case audio = 2 }
+    struct Frame: Equatable { let kind: Kind; let payload: Data }
+    enum DecodeError: Error, Equatable { case invalidKind(UInt8); case payloadTooLarge(Int) }
 
     static let maxPayloadBytes = 65_536
     private var buffer = Data()
@@ -267,23 +228,17 @@ struct StdinFrameDecoder {
         var frames: [Frame] = []
         while buffer.count >= 5 {
             let rawKind = buffer[buffer.startIndex]
-            guard let kind = Kind(rawValue: rawKind) else {
-                throw DecodeError.invalidKind(rawKind)
-            }
-            let b0 = Int(buffer[buffer.startIndex + 1])
-            let b1 = Int(buffer[buffer.startIndex + 2])
-            let b2 = Int(buffer[buffer.startIndex + 3])
-            let b3 = Int(buffer[buffer.startIndex + 4])
-            let length = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
-            if length > Self.maxPayloadBytes {
-                throw DecodeError.payloadTooLarge(length)
-            }
+            guard let kind = Kind(rawValue: rawKind) else { throw DecodeError.invalidKind(rawKind) }
+            let length = (Int(buffer[buffer.startIndex + 1]) << 24)
+                | (Int(buffer[buffer.startIndex + 2]) << 16)
+                | (Int(buffer[buffer.startIndex + 3]) << 8)
+                | Int(buffer[buffer.startIndex + 4])
+            if length > Self.maxPayloadBytes { throw DecodeError.payloadTooLarge(length) }
             let total = 5 + length
             guard buffer.count >= total else { break }
             let start = buffer.startIndex + 5
-            let payload = Data(buffer[start..<(start + length)])
+            frames.append(Frame(kind: kind, payload: Data(buffer[start..<(start + length)])))
             buffer.removeFirst(total)
-            frames.append(Frame(kind: kind, payload: payload))
         }
         return frames
     }
@@ -296,10 +251,8 @@ func decodePcm16LE(_ data: Data) -> [Int16] {
     return data.withUnsafeBytes { raw in
         var out = [Int16](repeating: 0, count: count)
         let bytes = raw.bindMemory(to: UInt8.self)
-        for index in 0..<count {
-            let lo = UInt16(bytes[index * 2])
-            let hi = UInt16(bytes[index * 2 + 1]) << 8
-            out[index] = Int16(bitPattern: lo | hi)
+        for i in 0..<count {
+            out[i] = Int16(bitPattern: UInt16(bytes[i * 2]) | (UInt16(bytes[i * 2 + 1]) << 8))
         }
         return out
     }

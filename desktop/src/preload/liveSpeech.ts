@@ -11,6 +11,7 @@ const REASONS: ReadonlySet<string> = new Set([
   "permission_denied",
   "permission_not_determined",
   "no_on_device_model",
+  "busy",
   "unsupported",
   "failed",
 ]);
@@ -23,7 +24,8 @@ function readEvent(value: unknown): LiveSpeechEvent | null {
     return { kind: "ready", session: record.session, locale: record.locale };
   }
   if (record.kind === "partial" && typeof record.text === "string") {
-    return { kind: "partial", session: record.session, text: record.text };
+    const epoch = typeof record.epoch === "number" && Number.isInteger(record.epoch) && record.epoch >= 0 ? record.epoch : 0;
+    return { kind: "partial", session: record.session, text: record.text, epoch };
   }
   if (record.kind === "unavailable" && typeof record.reason === "string" && REASONS.has(record.reason)) {
     return { kind: "unavailable", session: record.session, reason: record.reason as LiveSpeechUnavailableReason };
@@ -33,17 +35,20 @@ function readEvent(value: unknown): LiveSpeechEvent | null {
 
 export function createLiveSpeechBridge(channels: LiveSpeechChannels): LiveSpeechBridge {
   return {
+    prewarm(language: string): void {
+      ipcRenderer.send(channels.prewarm, language);
+    },
     start(session: string, language: string): void {
       ipcRenderer.send(channels.start, session, language);
     },
     audio(session: string, pcm16: Uint8Array): void {
       ipcRenderer.send(channels.audio, session, pcm16);
     },
-    confirm(session: string, endMs?: number): void {
-      ipcRenderer.send(channels.confirm, session, endMs);
+    confirm(session: string, endMs?: number, epoch?: number): void {
+      ipcRenderer.send(channels.confirm, session, endMs, epoch);
     },
-    reset(session: string): void {
-      ipcRenderer.send(channels.reset, session);
+    reset(session: string, epoch?: number): void {
+      ipcRenderer.send(channels.reset, session, epoch);
     },
     stop(session: string): void {
       ipcRenderer.send(channels.stop, session);
