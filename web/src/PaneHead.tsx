@@ -14,19 +14,24 @@ import { cn } from "./lib/utils";
  * is the pane that holds the keyboard: its title stays foreground while unfocused panes are muted and veiled.
  * `surface` picks the head's ground: `"card"` (default, for Desk and non-canvas hosts) paints `bg-card` with a bottom
  * hairline; `"pane"` (for rounded workspace pane cards) paints `bg-background` seamlessly into the terminal.
+ * `marked` is the keyboard pane among other panes on screen: its head steps up to `bg-card` and carries a soft primary
+ * line along its top (`--size-tab-indicator` at `--opacity-secondary`), so it is found at a glance beside the veiled
+ * ones without reading brightness alone (operator 2026-12-19).
  */
-export function PaneHeadBar({ left, focused = false, surface = "card", className, children, ...props }: Omit<ComponentProps<"header">, "children"> & { left: ReactNode; children: ReactNode; focused?: boolean; surface?: "card" | "pane" }) {
+export function PaneHeadBar({ left, focused = false, marked = false, surface = "card", className, children, ...props }: Omit<ComponentProps<"header">, "children"> & { left: ReactNode; children: ReactNode; focused?: boolean; marked?: boolean; surface?: "card" | "pane" }) {
   return (
     <>
       <header
         className={cn(
           "group/header @container/pane relative flex h-(--size-pane-header) shrink-0 items-center gap-sm pl-sm pr-[calc((var(--size-tab-overflow-control)-var(--size-control-sm))/2)] text-caption",
-          surface === "pane" ? "bg-background" : "bg-card",
+          surface === "pane" && !marked ? "bg-background" : "bg-card",
           focused ? "text-foreground" : "text-muted-foreground",
           className,
         )}
+        data-pane-head-marked={marked ? "true" : undefined}
         {...props}
       >
+        {marked ? <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-(--size-tab-indicator) bg-primary opacity-(--opacity-secondary)" /> : null}
         {/* A Workspace pane's head moves the pane from a press on this row (`paneMoveStartTarget`); elsewhere nothing reads it. */}
         <div data-pane-move-row="true" className="flex min-w-0 flex-1 items-center gap-sm self-stretch overflow-hidden">{left}</div>
         {children}
