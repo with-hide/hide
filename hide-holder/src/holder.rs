@@ -703,7 +703,7 @@ impl Holder {
             return Err(format!("the program's session: {error}"));
         }
         // Started: from here a failure ends and reaps the session it started.
-        let started = Started {
+        let mut started = Started {
             session: Some(session),
             child: Some(child),
             pair: Some(pair),
