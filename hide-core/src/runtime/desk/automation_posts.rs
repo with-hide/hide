@@ -121,7 +121,19 @@ pub(super) fn answer(
     at: u64,
 ) -> super::seat::Send {
     let send = sent(received);
-    let grant = opened(runtime, send.adapter);
+    answer_to(runtime, (0, &send), report, at);
+    send
+}
+
+/// The turn of run message `send` in its thread, in seat `seat`, as
+/// `answer` takes it.
+fn answer_to(
+    runtime: &mut Runtime,
+    (seat, send): (usize, &super::seat::Send),
+    report: Option<crate::automations::Outcome>,
+    at: u64,
+) {
+    let grant = opened_in(runtime, seat, send.adapter);
     if let Some(outcome) = report {
         let caller = crate::workspace_control::desk_caller_id(grant);
         runtime
@@ -135,21 +147,26 @@ pub(super) fn answer(
             .0
             .expect("the run's report is taken");
     }
-    runtime.test_seat_report(SeatReport::Text {
-        tag: send.tag,
-        text: "Two questions wait for an answer.".into(),
-    });
-    runtime.test_seat_report(SeatReport::TurnEnded {
-        tag: send.tag,
-        outcome: super::seat::TurnOutcome::Done,
-    });
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::Text {
+            tag: send.tag,
+            text: "Two questions wait for an answer.".into(),
+        },
+    ));
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ));
     runtime.snapshot_delta_payload(0);
     runtime.desk.threads.test_saved();
     // The lists are made again once the turn's file is on disk, which lets
     // go of every body nothing holds, before the clock follows the run.
     runtime.compose_desk_threads();
     runtime.tick_automations(at);
-    send
 }
 
 /// The 스레드 tab's rows for `read`, by number, and its count.
@@ -279,6 +296,289 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
     let section = runtime.snapshot.automations.clone().unwrap();
     assert_eq!(section.items[0].unseen, 0, "no run to look at (D-18)");
     assert!(!section.items[0].running);
+}
+
+/// A daily automation of the default bot named `name` at `time`: its id and
+/// its next time.
+fn add_named(runtime: &mut Runtime, name: &str, time: &str) -> (String, u64) {
+    let added = automations(
+        runtime,
+        json!({
+            "call": "add", "name": name, "task": TASK,
+            "schedule": {"kind": "daily", "time": time}, "bot": {"id": "hide"},
+        }),
+    )
+    .expect("the automation is made");
+    (
+        added["id"].as_str().unwrap().to_owned(),
+        added["next_run_at_unix_ms"].as_u64().unwrap(),
+    )
+}
+
+/// The results the main bot was handed in its turn `send`, by thread.
+fn results_in(send: &super::seat::Send) -> Vec<u64> {
+    send.text
+        .lines()
+        .filter_map(|line| line.strip_prefix("[Result #"))
+        .filter_map(|rest| rest.split(']').next()?.parse().ok())
+        .collect()
+}
+
+/// The main bot's turn ends.
+fn room_turn_ends(runtime: &mut Runtime, send: &super::seat::Send) {
+    let seat = runtime.desk.seats.of(ROOM).unwrap();
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ));
+}
+
+/// Three automations of the default bot at one time, each run's message
+/// sent in its thread, with a seat for each and the conversation: the run
+/// turns, in the order they were sent.
+fn three_at_once(
+    runtime: &mut Runtime,
+    received: &std::sync::mpsc::Receiver<super::worker::Order>,
+) -> (u64, [(usize, super::seat::Send); 3]) {
+    runtime.desk.stored.settings.threads_cap = Some(4);
+    let time = later();
+    let (_, due) = add_named(runtime, "Questions", &time);
+    add_named(runtime, "Ads", &time);
+    add_named(runtime, "Comments", &time);
+    assert!(runtime.tick_automations(due));
+    settle(runtime, due);
+    let next = || loop {
+        match received.try_recv().expect("no Send order") {
+            super::worker::Order::Seat(seat, super::seat::SeatOrder::Send(send)) => {
+                return (seat, *send);
+            }
+            _ => continue,
+        }
+    };
+    (due, [(); 3].map(|()| next()))
+}
+
+/// The automation whose runs wake thread `thread`.
+fn id_of(runtime: &Runtime, thread: u64) -> String {
+    runtime
+        .automation_book()
+        .into_iter()
+        .find(|automation| automation.bot_run.thread == Some(thread))
+        .expect("an automation wakes the thread")
+        .id
+}
+
+/// When run `send`'s reply came, which its result is told from.
+fn replied_at(runtime: &Runtime, send: &super::seat::Send) -> u64 {
+    runtime
+        .desk
+        .threads
+        .line(send.thread)
+        .unwrap()
+        .last_reply_at_ms
+        .unwrap()
+}
+
+/// Round-3 decision 9 (아침 묶음, S16 가; manage c1): runs of one bot that
+/// started for the same time and found something within ten minutes of the
+/// first one's result are told by the main bot once; a quiet one is not
+/// waited for and not in it (decision 16). The clock is the one handed to
+/// each tick.
+#[test]
+fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_result() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (due, [(one, found), (two, quiet), (three, last)]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, (one, &found), None, due + 10_000);
+    let first = replied_at(&runtime, &found);
+    assert!(
+        !runtime.tick_desk_results(first + 60_000),
+        "the others of its time still run"
+    );
+    assert!(
+        runtime.desk_take_results(ROOM).0.is_empty(),
+        "a turn of the bot for something else leaves the held result"
+    );
+    answer_to(
+        &mut runtime,
+        (two, &quiet),
+        Some(crate::automations::Outcome::Nothing),
+        due + 20_000,
+    );
+    assert!(!runtime.tick_desk_results(first + 6 * MINUTE_MS));
+    answer_to(&mut runtime, (three, &last), None, due + 30_000);
+    assert!(runtime.tick_desk_results(first + 8 * MINUTE_MS));
+    let told = sent(&received);
+    assert_eq!(told.thread, ROOM);
+    let mut both = vec![found.thread, last.thread];
+    both.sort_unstable();
+    let mut results = results_in(&told);
+    results.sort_unstable();
+    assert_eq!(
+        results, both,
+        "once, and not the quiet run #{}",
+        quiet.thread
+    );
+    room_turn_ends(&mut runtime, &told);
+    assert!(!runtime.tick_desk_results(u64::MAX), "told once");
+}
+
+/// Round-3 decision 9: the first result of a time waits ten minutes at
+/// most, and a run of that time that ends after them comes on its own.
+#[test]
+fn a_run_that_ends_past_ten_minutes_of_the_first_result_comes_on_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (due, [(one, early), (two, quiet), (three, late)]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, (one, &early), None, due + 10_000);
+    let first = replied_at(&runtime, &early);
+    let bundle = super::results::BUNDLE_MS;
+    assert!(!runtime.tick_desk_results(first + bundle - 1));
+    assert!(runtime.tick_desk_results(first + bundle));
+    let told = sent(&received);
+    assert_eq!(results_in(&told), [early.thread]);
+    room_turn_ends(&mut runtime, &told);
+    answer_to(
+        &mut runtime,
+        (two, &quiet),
+        Some(crate::automations::Outcome::Nothing),
+        due + 20_000,
+    );
+    answer_to(&mut runtime, (three, &late), None, due + 30_000);
+    assert!(runtime.tick_desk_results(u64::MAX));
+    let told = sent(&received);
+    assert_eq!(results_in(&told), [late.thread], "on its own");
+}
+
+/// Round-3 decision 9 with `정리 묻기`: a quiet run that returns because its
+/// automation found nothing for long joins its time's bundle.
+#[test]
+fn a_long_quiet_run_returns_with_the_others_of_its_time() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (due, [(one, found), (two, quiet), (three, last)]) = three_at_once(&mut runtime, &received);
+    {
+        let automation = runtime.test_automation_mut(&id_of(&runtime, quiet.thread));
+        automation.created_at_unix_ms = due - 20 * DAY_MS;
+        automation.bot_run.outcomes.quiet = crate::automations::QUIET_ASK_RUNS - 1;
+    }
+    answer_to(&mut runtime, (one, &found), None, due + 10_000);
+    let first = replied_at(&runtime, &found);
+    answer_to(
+        &mut runtime,
+        (two, &quiet),
+        Some(crate::automations::Outcome::Nothing),
+        due + 20_000,
+    );
+    assert!(!runtime.tick_desk_results(first + 60_000), "one still runs");
+    answer_to(&mut runtime, (three, &last), None, due + 30_000);
+    assert!(runtime.tick_desk_results(first + 2 * MINUTE_MS));
+    let told = sent(&received);
+    let mut all = vec![found.thread, quiet.thread, last.thread];
+    all.sort_unstable();
+    let mut results = results_in(&told);
+    results.sort_unstable();
+    assert_eq!(results, all, "{}", told.text);
+    assert_eq!(told.text.matches("has found nothing since").count(), 1);
+}
+
+/// Round-3 decision 9: a result held for its time's others returns before
+/// the next run of its own automation wakes the thread, which would
+/// otherwise replace it.
+#[test]
+fn a_held_result_returns_before_its_automation_s_next_run_wakes_the_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (due, [(one, found), ..]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, (one, &found), None, due + 10_000);
+    let first = replied_at(&runtime, &found);
+    assert!(!runtime.tick_desk_results(first + 60_000), "held");
+    let id = id_of(&runtime, found.thread);
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, due + 40_000);
+    let returned = runtime.desk.threads.body(ROOM).is_some_and(|body| {
+        body.conversation.items.iter().any(|item| {
+            matches!(item, crate::model::DeskItem::Letter { thread: Some(n), .. } if *n == found.thread)
+        })
+    });
+    assert!(
+        returned,
+        "the held result returned before the run's message"
+    );
+}
+
+/// ADR 0070 `RunMark`: the first run, whose message is the head of the
+/// thread it made, marks the head's author with how it ended, so the thread
+/// folds a quiet first run as it folds a later one.
+#[test]
+fn a_quiet_first_run_marks_the_head_of_the_thread_it_made() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    let send = answer(
+        &mut runtime,
+        &received,
+        Some(crate::automations::Outcome::Nothing),
+        due + 10_000,
+    );
+    assert_eq!(show(&mut runtime, &id)["outcomes"]["quiet"], 1);
+    let page = thread_call(&mut runtime, json!({"read": {"thread": send.thread}})).unwrap();
+    let run = &page["head"]["author"]["run"];
+    assert_eq!(
+        (&run["number"], &run["outcome"]),
+        (&json!(1), &json!("nothing")),
+        "{}",
+        page["head"]
+    );
+}
+
+/// Round-3 `정리 묻기` (S16 다): the quiet run that makes an automation one
+/// that found nothing for two weeks over ten quiet runs returns to the main
+/// bot with what Hide knows of it, once; the next quiet run reaches nothing.
+#[test]
+fn a_long_quiet_automation_is_told_to_its_main_bot_once() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    {
+        let automation = runtime.test_automation_mut(&id);
+        automation.created_at_unix_ms = due - 20 * DAY_MS;
+        automation.bot_run.outcomes.quiet = crate::automations::QUIET_ASK_RUNS - 1;
+    }
+    for round in 1..=2u64 {
+        automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+        settle(&mut runtime, due);
+        answer(
+            &mut runtime,
+            &received,
+            Some(crate::automations::Outcome::Nothing),
+            due + round * 10_000,
+        );
+        let told = runtime.tick_desk_results(u64::MAX);
+        if round == 1 {
+            assert!(told, "the run that turns it long quiet returns");
+            let summary = sent(&received);
+            assert!(
+                summary.text.contains(&format!(
+                    "[Automation {id} \"Issues\" has found nothing since"
+                )) && summary.text.contains("10 quiet runs in a row"),
+                "{}",
+                summary.text
+            );
+            room_turn_ends(&mut runtime, &summary);
+        } else {
+            assert!(!told, "once in a quiet stretch");
+        }
+    }
+    let shown = show(&mut runtime, &id);
+    assert_eq!(shown["outcomes"]["quiet"], 11, "{shown}");
+    assert_eq!(shown["outcomes"]["last"]["outcome"], "nothing");
+    assert_eq!(shown["outcomes"]["quiet_told"], true);
 }
 
 /// Round-3 `건너뜀 · 앞 회차 진행 중`: a time that comes while the run

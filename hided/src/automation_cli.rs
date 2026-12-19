@@ -1499,10 +1499,12 @@ fn changed_answer(read_back: Value, changed: &Value, from_device: bool) -> Value
 mod tests {
     use super::*;
 
-    /// How a bot automation's run reports, and asking before a change the
-    /// operator did not ask for, are one text for every agent, in a bot's
-    /// thread (Hide Bot's instructions) and in a pane (`hide automation
-    /// help`) (round-3 decisions 4, 10).
+    /// How a bot automation's run reports, asking before a change the
+    /// operator did not ask for, pointing a repeated request at the
+    /// automation that does it, and asking about one that found nothing for
+    /// long, are one text for every agent, in a bot's thread (Hide Bot's
+    /// instructions) and in a pane (`hide automation help`) (round-3
+    /// decisions 4, 10, `많아져도 복잡하지 않게`).
     #[test]
     fn a_bot_thread_and_a_pane_are_taught_the_same_report_and_ask_first_lines() {
         let shared: Vec<&str> = HELP
@@ -1510,9 +1512,11 @@ mod tests {
             .filter(|line| {
                 line.starts_with("- Ask the operator in the conversation before")
                     || line.starts_with("- A bot automation's run ends with")
+                    || line.starts_with("- Before `hide automation add` or `hide automation draft`")
+                    || line.starts_with("- A result that starts with `[Automation")
             })
             .collect();
-        assert_eq!(shared.len(), 2, "{shared:?}");
+        assert_eq!(shared.len(), 4, "{shared:?}");
         for line in shared {
             assert!(
                 hide_desk::INSTRUCTIONS.lines().any(|taught| taught == line),

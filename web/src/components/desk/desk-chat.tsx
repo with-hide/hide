@@ -66,7 +66,7 @@ import { scrollAnchor, scrollToItem } from "../../conversationScroll";
 import { conversationBot } from "../../deskBoxes";
 import { rowBotFace } from "../../deskBots";
 import { sameDay, threadRow } from "../../deskThreads";
-import { runMark, runShow } from "../../autoCard";
+import { runShow } from "../../autoCard";
 import { RunFootLine, RunHeadLine } from "./run-fold";
 import { withParticle } from "../../i18n/particle";
 import { AgentLogo } from "../../AgentLogo";
@@ -1243,18 +1243,11 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   // An automation's thread shows its runs by day, its quiet runs folded (round-3, `runShow`): the items those hide are left out here.
   // Its first run is the thread's first post (`first`), which the page holds apart from its items: it is the first span.
   const firstRun = first?.author?.kind === "automation" && first.author.run ? first : null;
-  const runs = useMemo(() => {
-    const shown = runShow(firstRun ? [firstPost(firstRun), ...given] : given, sameDay);
-    // The core marks a run's outcome on its message, not yet on the thread's head that the first post comes from, so a
-    // first run with no outcome may have reported: it takes no `결과를 알리지 않고 끝나서` line it may not have earned.
-    if (!firstRun || firstRun.author?.kind !== "automation" || firstRun.author.run?.outcome !== undefined) return shown;
-    const next = given.findIndex((item) => runMark(item) !== null);
-    const end = (next === -1 ? given : given.slice(0, next)).at(-1);
-    if (end === undefined || shown.foots.get(end.id)?.kind !== "unreported") return shown;
-    const foots = new Map(shown.foots);
-    foots.delete(end.id);
-    return { ...shown, foots };
-  }, [given, firstRun?.item, firstRun?.at_ms, firstRun?.author]);
+  // The core marks its outcome on the thread's head as on a later run's message.
+  const runs = useMemo(
+    () => runShow(firstRun ? [firstPost(firstRun), ...given] : given, sameDay),
+    [given, firstRun?.item, firstRun?.at_ms, firstRun?.author],
+  );
   const items = useMemo(() => (runs.hidden.size === 0 ? given : given.filter((item) => !runs.hidden.has(item.id))), [given, runs]);
   const { t } = useInterfaceTranslation();
   const hover = useMessageHover();
