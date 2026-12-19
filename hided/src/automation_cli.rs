@@ -1499,8 +1499,10 @@ fn changed_answer(read_back: Value, changed: &Value, from_device: bool) -> Value
 mod tests {
     use super::*;
 
-    /// How a bot automation's run reports, asking before a change the
-    /// operator did not ask for, pointing a repeated request at the
+    /// How a bot automation's run reports, what its brief and its method
+    /// hold (round-3 decision 26), naming the automation after a change the
+    /// operator asked for, asking before a change the operator did not ask
+    /// for, pointing a repeated request at the
     /// automation that does it, and asking about one that found nothing for
     /// long, are one text for every agent, in a bot's thread (Hide Bot's
     /// instructions) and in a pane (`hide automation help`) (round-3
@@ -1514,9 +1516,11 @@ mod tests {
                     || line.starts_with("- A bot automation's run ends with")
                     || line.starts_with("- Before `hide automation add` or `hide automation draft`")
                     || line.starts_with("- A result that starts with `[Automation")
+                    || line.starts_with("- A bot automation's `--brief` is the task line")
+                    || line.starts_with("- After you change an automation because")
             })
             .collect();
-        assert_eq!(shared.len(), 4, "{shared:?}");
+        assert_eq!(shared.len(), 6, "{shared:?}");
         for line in shared {
             assert!(
                 hide_desk::INSTRUCTIONS.lines().any(|taught| taught == line),
