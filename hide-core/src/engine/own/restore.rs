@@ -1498,6 +1498,8 @@ mod tests {
         }
     }
 
+    type TerminateOutcome = Result<Option<u64>, HolderError>;
+
     #[derive(Default)]
     struct RetryHolders {
         recovery: HolderRecovery,
@@ -1506,7 +1508,7 @@ mod tests {
         records: Mutex<BTreeMap<String, u64>>,
         reserve_outcomes: Mutex<BTreeMap<String, VecDeque<Result<(), HolderError>>>>,
         start_outcomes: Mutex<BTreeMap<String, VecDeque<Result<(), HolderError>>>>,
-        terminate_outcomes: Mutex<BTreeMap<String, VecDeque<Result<Option<u64>, HolderError>>>>,
+        terminate_outcomes: Mutex<BTreeMap<String, VecDeque<TerminateOutcome>>>,
         reserve_calls: Mutex<BTreeMap<String, Vec<Option<u64>>>>,
         terminates: Mutex<Vec<String>>,
         typed: (Mutex<Vec<(String, String)>>, Condvar),
