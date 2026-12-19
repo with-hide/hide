@@ -443,10 +443,19 @@ fn a_holder_that_fails_after_claim_reports_before_waiting_on_the_records_lock() 
         let read = BufReader::new(reader).read_line(&mut line);
         let _ = tx.send(read.map(|_| line));
     });
-    let line = rx
-        .recv_timeout(START_LIMIT)
-        .expect("holder must report 'failed ...' within START_LIMIT without waiting on claim.end")
-        .unwrap();
+    let waited_from = Instant::now();
+    let line = match rx.recv_timeout(START_LIMIT) {
+        Ok(read) => read.unwrap(),
+        Err(err) => {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let rec = folder.panes.record("p1");
+            panic!(
+                "holder did not report 'failed ...' within {START_LIMIT:?} ({err:?}, elapsed {:?}, alive={}, rec={rec:?}, log={log})",
+                waited_from.elapsed(),
+                holder.is_running()
+            );
+        }
+    };
     assert!(
         line.starts_with("failed ") && line.contains("records' lock"),
         "expected lock failure report, got {line:?}"
