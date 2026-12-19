@@ -490,7 +490,7 @@ fn a_main_bot_reply_that_tells_runs_names_their_threads() {
 
     thread_call(
         &mut runtime,
-        json!({"send": {"text": "anything else?", "intent": "own"}}),
+        json!({"send": {"thread": ROOM, "text": "anything else?"}}),
     )
     .unwrap();
     let (seat, asked) = next();
