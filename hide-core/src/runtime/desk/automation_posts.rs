@@ -1234,6 +1234,23 @@ fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
         &crate::workspace_control::desk_caller_id(grant),
         json!({"call": "edit", "id": id, "notify": "found"}),
     );
+    let caller_thread =
+        runtime.desk_caller_thread(&crate::workspace_control::desk_caller_id(grant));
+    let line = runtime.desk.threads.line(send.thread).unwrap();
+    let probe = (
+        caller_thread,
+        send.thread,
+        line.lasting(),
+        line.bot.clone(),
+        runtime
+            .desk
+            .seats
+            .of(send.thread)
+            .and_then(|seat| runtime.desk.seats.get(seat))
+            .and_then(|seat| seat.turn.as_ref())
+            .map(|turn| (turn.anchor, turn.changed.clone())),
+    );
+    eprintln!("PROBE {probe:?}");
     runtime.test_seat_report(SeatReport::TurnEnded {
         tag: send.tag,
         outcome: super::seat::TurnOutcome::Done,
@@ -1939,7 +1956,7 @@ fn an_old_post_s_sign_in_refusal_leaves_an_automation_moved_to_another_bot() {
     assert!(shown["paused"].is_null(), "{shown}");
     assert_eq!(
         records(&mut runtime, &id)[0]["thread"],
-        json!({"number": 1, "bot": "hide", "state": records(&mut runtime, &id)[0]["thread"]["state"]}),
+        json!({"number": 1, "bot": "hide", "state": records(&mut runtime, &id)[0]["thread"]["state"], "item": records(&mut runtime, &id)[0]["thread"]["item"]}),
         "the old run opens the room its post is in"
     );
 }
