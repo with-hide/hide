@@ -159,14 +159,26 @@ export function postsOf(rows: readonly PhoneThreadRow[], files: (count: number) 
   return rows.map((row): DeskItem => ({ kind: "user", id: row.number, text: row.text ?? row.title, at_ms: row.at_unix_ms, mentions: [], attachments: row.files > 0 ? [{ name: files(row.files), bytes: UNSENT_BYTES, path: "" }] : [], author: openerOf(row) }));
 }
 
+/**
+ * The operator's words already turned into the desktop's shape, by the item the computer sent, so a page that moves keeps
+ * each message it still holds the same and `DeskUserMessage` draws it once. A reply is made again each time: its lines
+ * read which other items the page holds.
+ */
+const userShapes = new WeakMap<PhoneItem, DeskItem>();
+
 /** A page's items in the desktop conversation's shapes, with the job cards they name. */
 export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; jobs: Record<string, DeskJob> } {
   const shown = new Set(items.map((item) => item.id));
   const jobs: Record<string, DeskJob> = {};
   const desk = items.flatMap((item): DeskItem[] => {
     switch (item.kind) {
-      case "user":
-        return [{ kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.spoken ? { spoken: true } : {}), ...(item.author !== undefined || item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) }];
+      case "user": {
+        const kept = userShapes.get(item);
+        if (kept) return [kept];
+        const made: DeskItem = { kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.spoken ? { spoken: true } : {}), ...(item.author !== undefined || item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) };
+        userShapes.set(item, made);
+        return [made];
+      }
       case "reply":
         return [{ kind: "reply", id: item.id, agent: item.agent, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, state: item.state, thought_ms: null, lines: replyLines(item.progress ?? [], shown), ...(item.progress_cut ? { lines_cut: 1 } : {}), ...(item.end ? { end: item.end } : {}), mentions: item.sessions, missions: item.missions, ...(item.automations ? { automations: item.automations } : {}), ...(item.automation_drafts ? { automation_drafts: item.automation_drafts } : {}) }];
       case "letter":
