@@ -476,10 +476,10 @@ it("draws an automation thread's first run as its day line, folds quiet runs and
   expect(container.textContent).not.toContain("새 질문 없음");
 });
 
-// Review round 1: the core keeps a run's outcome on its message, not on the thread's head the first post comes from, so a
-// first run with no outcome on it takes no `결과를 알리지 않고 끝나서` line.
-it("puts no unreported line under a first run whose head carries no outcome", async () => {
-  const first = { item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 1, author: { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-18", run: { number: 1 } } };
+// The core marks the first run's outcome on the thread's head as on a later run's message: a first run that reported
+// nothing folds, and one whose head carries no outcome ended without reporting and says so (정한 것 30).
+it("folds a quiet first run and says a first run that never reported", async () => {
+  const head = (run: { number: number; outcome?: "nothing" }) => ({ item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 1, author: { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-18", run } });
   const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "새 질문 1개", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [] }];
   const container = document.createElement("div");
   document.body.append(container);
@@ -491,11 +491,16 @@ it("puts no unreported line under a first run whose head carries no outcome", as
     vi.unstubAllGlobals();
   });
   const noop = () => undefined;
-  await act(async () => root.render(
+  const draw = (first: ReturnType<typeof head>) => act(async () => root.render(
     <TooltipProvider>
       <DeskChat items={items} first={first} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
     </TooltipProvider>,
   ));
+  await draw(head({ number: 1 }));
   expect(container.querySelector("[data-desk-thread-first='1'] [data-auto-run-day]")).not.toBeNull();
+  expect(container.querySelector("[data-auto-run-foot]")?.getAttribute("data-auto-run-foot")).toBe("unreported");
+  await draw(head({ number: 1, outcome: "nothing" }));
   expect(container.querySelector("[data-auto-run-foot]")).toBeNull();
+  expect(container.querySelectorAll("[data-auto-run-quiet]")).toHaveLength(1);
+  expect(container.textContent).not.toContain("새 질문 1개");
 });

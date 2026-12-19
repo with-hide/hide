@@ -22,6 +22,18 @@ pub(super) const BUNDLE_MS: u64 = 10 * 60 * 1000;
 /// last reply and when that came.
 type Ready = (u64, u64, u64, u64);
 
+/// Which ready results a pass returns.
+#[derive(Clone, Copy)]
+pub(super) enum Collect {
+    /// Those whose settling interval ended, as the clock finds them.
+    Due,
+    /// Every one of this conversation's, which its turn takes now.
+    Room(u64),
+    /// This thread's, now, before a new message moves its line: a held one
+    /// too, which the next message would otherwise replace.
+    Thread(u64),
+}
+
 impl Runtime {
     pub(super) fn desk_pending_result(&self, line: &ThreadLine) -> Option<u64> {
         if !line.is_conversation() {
@@ -65,14 +77,16 @@ impl Runtime {
         }
         let before = self.desk.threads.settling.len();
         self.desk.threads.settling.retain(|_, due| *due > now);
-        if !self.desk_collect_results(None, now) && self.desk.threads.settling.len() == before {
+        if !self.desk_collect_results(Collect::Due, now)
+            && self.desk.threads.settling.len() == before
+        {
             return false;
         }
         self.desk_changed();
         true
     }
 
-    pub(super) fn desk_collect_results(&mut self, only: Option<u64>, now: u64) -> bool {
+    pub(super) fn desk_collect_results(&mut self, scope: Collect, now: u64) -> bool {
         let mut facts = None;
         let ready: Vec<Ready> = self
             .desk
@@ -83,7 +97,9 @@ impl Runtime {
                 // A bot run's thread returns once its run ended, so what
                 // the run reported is read before its result is told.
                 if !line.reporting
-                    || self.automation_wakes(line.number)
+                    || line
+                        .last_reply
+                        .is_some_and(|reply| self.automation_run_replying(line.number, reply))
                     || line.queued > 0
                     || line.stopped.is_some()
                     || line.last_reply_cut
@@ -93,7 +109,12 @@ impl Runtime {
                     return None;
                 }
                 let room = super::conversation::number(line.bot.as_deref()).ok()?;
-                if only.is_some_and(|n| n != room) || self.desk.threads.history_full(room) {
+                let wanted = match scope {
+                    Collect::Due => true,
+                    Collect::Room(only) => only == room,
+                    Collect::Thread(only) => only == line.number,
+                };
+                if !wanted || self.desk.threads.history_full(room) {
                     return None;
                 }
                 let at = line.last_reply_at_ms?;
@@ -112,11 +133,11 @@ impl Runtime {
                 Some((room, line.number, reply, at))
             })
             .collect();
-        // An operator's turn takes every result now; only a wake waits.
-        let ready = if only.is_none() {
-            self.desk_unbundled(ready, now)
-        } else {
-            ready
+        // Runs of one time wait for each other, unless a message is about
+        // to move a thread's line.
+        let ready = match scope {
+            Collect::Due | Collect::Room(_) => self.desk_unbundled(ready, now),
+            Collect::Thread(_) => ready,
         };
         if ready.is_empty() {
             return false;
@@ -124,7 +145,7 @@ impl Runtime {
         let settled: std::collections::BTreeSet<_> = ready
             .iter()
             .filter(|(_, thread, _, _)| {
-                only.is_some()
+                !matches!(scope, Collect::Due)
                     || self
                         .desk
                         .threads
@@ -202,7 +223,7 @@ impl Runtime {
                     agent_kind: None,
                     mark: None,
                 });
-                if only.is_some() {
+                if !matches!(scope, Collect::Due) {
                     let due = self
                         .desk
                         .threads
@@ -255,11 +276,12 @@ impl Runtime {
         changed
     }
 
-    /// The ready results of bot runs that started for the same time with a
-    /// run of the same bot that still goes are held, from the first one's
-    /// reply for at most `BUNDLE_MS`, so its main bot speaks of them once
-    /// (round-3 decision 9); a run that ends past that returns on its own,
-    /// and a quiet one, which returns nothing, is not waited for.
+    /// The ready results of bot runs that went for the same time with a run
+    /// of the same bot that still goes are held, from the first one's reply
+    /// for at most `BUNDLE_MS`, so its main bot speaks of them once (round-3
+    /// decision 9); a run that ends past that returns on its own, a quiet
+    /// one that returns nothing is not waited for, and the hold is read
+    /// again from the book and the replies on every pass.
     fn desk_unbundled(&self, mut ready: Vec<Ready>, now: u64) -> Vec<Ready> {
         let starts: std::collections::HashMap<u64, u64> = ready
             .iter()
@@ -283,7 +305,7 @@ impl Runtime {
                 continue;
             }
             let others = self
-                .automation_going_for(due, now)
+                .automation_going_for(due)
                 .into_iter()
                 .any(|(bot, number)| {
                     self.desk_conversation_number(bot) == Some(room)
@@ -305,7 +327,7 @@ impl Runtime {
         if !self.desk.threads.exempt(room) {
             return Default::default();
         }
-        self.desk_collect_results(Some(room), crate::links::now_ms());
+        self.desk_collect_results(Collect::Room(room), crate::links::now_ms());
         self.desk.threads.settling.remove(&room);
         // What Hide adds of an automation that found nothing for long, by
         // the thread its result came from.

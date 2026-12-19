@@ -176,6 +176,14 @@ impl Runtime {
         if let Some(item) = self.desk_automation_message(thread, &post.intent) {
             return Ok(Some((thread, item)));
         }
+        // The run before's result, held for its time's others, returns
+        // now, before this run's message moves the line (round-3 decision 9).
+        if line.reporting {
+            self.desk_collect_results(
+                super::results::Collect::Thread(thread),
+                crate::links::now_ms(),
+            );
+        }
         let (_, selection) = self.desk_automation_runner(&post)?;
         let agent = selection.agent.ok_or("desk_agent_missing")?;
         let stopped = self.desk_message_agent(agent, selection.profile.as_deref(), true, true)?;

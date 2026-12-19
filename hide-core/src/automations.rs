@@ -572,7 +572,10 @@ pub struct RunMark {
     pub note: Option<String>,
 }
 
-/// A run's report: when, what, and its one line ("게시판 열림 · 미답변 3개").
+/// A run's report: when, what, and its one line ("게시판 열림 · 미답변 3개"),
+/// and the time the run went for, which runs of one bot that went for the
+/// same time return together by (round-3 decision 9); none for a run made
+/// by hand.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report {
@@ -580,12 +583,16 @@ pub struct Report {
     pub outcome: Outcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_unix_ms: Option<u64>,
 }
 
 /// What a bot automation's runs reported so far, kept on the automation
 /// since a quiet run keeps no record (round-3 decision 12): the last
 /// report (the card's 마지막 확인), the quiet runs since one last found
-/// something, when that was, and the runs in a row that could not check.
+/// something, when that was, the runs in a row that could not check, and
+/// whether its main bot was told it found nothing for long (round-3 `정리
+/// 묻기`), which a found run clears.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Outcomes {
@@ -597,6 +604,8 @@ pub struct Outcomes {
     pub found_at_unix_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unchecked: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet_told: bool,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -1179,23 +1188,34 @@ impl Automation {
         self.bot_run.again_at_unix_ms = None;
     }
 
-    /// Whether a run reporting `outcome` at `now` is the one that makes it
-    /// an automation that has found nothing for long (`QUIET_ASK_RUNS`,
-    /// `QUIET_ASK_MS`, round-3 `정리 묻기`): only the quiet run that crosses
-    /// both, so its main bot asks once in a quiet stretch, and asks again
-    /// only after a run found something. Read before `conclude` counts it;
-    /// a collecting or calling automation never asks.
-    pub fn turns_long_quiet(&self, outcome: Outcome, now: u64) -> bool {
-        if outcome != Outcome::Nothing || !self.bot_run.notify.is_found() {
-            return false;
-        }
+    /// Whether a quiet run ending at `now` makes it one that found nothing
+    /// for long (`QUIET_ASK_RUNS`, `QUIET_ASK_MS`, round-3 `정리 묻기`) whose
+    /// main bot was not told yet: one that notifies `found`, is on, has not
+    /// ended and is not running its last time. Read by `conclude` before it
+    /// counts the run.
+    fn quiet_for_long(&self, now: u64) -> bool {
         let tally = &self.bot_run.outcomes;
-        let since = self.quiet_since();
-        let long = |quiet: u32, at: u64| {
-            quiet >= QUIET_ASK_RUNS && at.saturating_sub(since) >= QUIET_ASK_MS
-        };
-        let before = tally.last.as_ref().map_or(since, |last| last.at_unix_ms);
-        long(tally.quiet.saturating_add(1), now) && !long(tally.quiet, before)
+        self.bot_run.notify.is_found()
+            && self.on()
+            && self.bot_run.ended_at_unix_ms.is_none()
+            && !self.last_run()
+            && !tally.quiet_told
+            && tally.quiet.saturating_add(1) >= QUIET_ASK_RUNS
+            && now.saturating_sub(self.quiet_since()) >= QUIET_ASK_MS
+    }
+
+    /// Whether its main bot is told now that it found nothing for long: its
+    /// last run was quiet, the told mark stands and it has not ended. What
+    /// Hide's line on the returned result reads.
+    pub fn quiet_told(&self) -> bool {
+        self.bot_run.outcomes.quiet_told
+            && !self.done()
+            && self
+                .bot_run
+                .outcomes
+                .last
+                .as_ref()
+                .is_some_and(|last| last.outcome == Outcome::Nothing)
     }
 
     /// Since when its quiet runs found nothing: when one last found
@@ -1213,12 +1233,19 @@ impl Automation {
     /// one keeps no record and is counted, with when one last found
     /// something; three in a row that could not check stop it for a person;
     /// `done`, and the last run before the day it runs until, end it.
-    pub fn conclude(&mut self, number: u64, now: u64) {
+    /// Whether this quiet run is the one its main bot is told of, as it found
+    /// nothing for long (`quiet_for_long`): once in a quiet stretch, marked
+    /// until a run finds something.
+    pub fn conclude(&mut self, number: u64, now: u64) -> bool {
         let Some(run) = self.run_mut(number) else {
-            return;
+            return false;
         };
         let outcome = run.outcome.unwrap_or(Outcome::Found);
         let note = run.note.clone();
+        let due_unix_ms = (run.trigger != Trigger::Manual)
+            .then_some(run.due_unix_ms)
+            .flatten();
+        let tells = outcome == Outcome::Nothing && self.quiet_for_long(now);
         // A wait that wakes once has had its one wake once that run ended; a
         // run made by hand leaves it waiting.
         let woken_once =
@@ -1229,16 +1256,19 @@ impl Automation {
             at_unix_ms: now,
             outcome,
             note,
+            due_unix_ms,
         });
         match outcome {
             Outcome::Found => {
                 tally.quiet = 0;
                 tally.found_at_unix_ms = Some(now);
                 tally.unchecked = 0;
+                tally.quiet_told = false;
             }
             Outcome::Nothing => {
                 tally.quiet = tally.quiet.saturating_add(1);
                 tally.unchecked = 0;
+                tally.quiet_told |= tells;
                 let look = self.look_run;
                 self.records.retain(|entry| {
                     !matches!(entry, Entry::Run(run) if run.number == number)
@@ -1260,6 +1290,7 @@ impl Automation {
         if last && self.bot_run.ended_at_unix_ms.is_none() {
             self.end(now);
         }
+        tells
     }
 
     /// When it was done: the end of its newest run, or when it was made.
@@ -3583,6 +3614,7 @@ mod tests {
                     at_unix_ms: now,
                     outcome: Outcome::Nothing,
                     note: Some("미답변 0개".into()),
+                    due_unix_ms: None,
                 }),
                 quiet: 2,
                 found_at_unix_ms: Some(now - 24 * HOUR),
@@ -3709,48 +3741,65 @@ mod tests {
         assert_eq!(until.next_time(now + HOUR, &seoul()), None);
     }
 
-    /// Round-3 `정리 묻기`: the quiet run that makes an automation one
-    /// that found nothing for two weeks over ten quiet runs is the one its
-    /// main bot is told of, once in a quiet stretch; a run that finds
-    /// something starts the count again, and a collecting one never asks.
+    /// Round-3 `정리 묻기`: the quiet run that ends after an automation
+    /// found nothing for two weeks over ten quiet runs is the one its main
+    /// bot is told of, decided when the run ends, once in a quiet stretch; a
+    /// run that could not check counts neither way, a found run starts the
+    /// stretch again, and one that collects or ends never asks.
     #[test]
-    fn only_the_quiet_run_that_crosses_two_weeks_and_ten_runs_asks_and_once() {
+    fn only_the_quiet_run_that_ends_past_two_weeks_and_ten_runs_asks_and_once() {
         const DAY: u64 = 24 * HOUR;
         let made = at("2026-12-01T09:00");
-        let mut automation = bot_automation(made);
-        // Whether the run asks.
+        // Whether the run, ending at `at`, is told.
         let run = |automation: &mut Automation, outcome: Outcome, at: u64| {
-            let asks = automation.turns_long_quiet(outcome, at);
             let number = automation.new_run(Trigger::Scheduled, Some(at), at);
             let run = automation.run_mut(number).unwrap();
             run.state = RunState::Succeeded;
             run.outcome = Some(outcome);
-            automation.conclude(number, at);
-            asks
+            automation.conclude(number, at)
         };
+        let mut automation = bot_automation(made);
         // Twelve quiet runs in a day: many runs, but not long.
         for hour in 0..12 {
             assert!(!run(&mut automation, Outcome::Nothing, made + hour * HOUR));
         }
-        // One a day after that: the run on day 14 is the first past both.
-        let asked: Vec<u64> = (1..=20)
-            .filter(|day| run(&mut automation, Outcome::Nothing, made + day * DAY))
-            .collect();
-        assert_eq!(asked, [14]);
-        // A found run starts the stretch again; the next long one asks once
-        // more.
-        let found = made + 21 * DAY;
+        // A daily run's turn: found on day 0 at 09:00:20, the day-14 run ends
+        // at 09:00:25, five seconds past two weeks, and is the one told.
+        let found = made + 20_000;
         assert!(!run(&mut automation, Outcome::Found, found));
         let asked: Vec<u64> = (1..=20)
-            .filter(|day| run(&mut automation, Outcome::Nothing, found + day * DAY))
+            .filter(|day| run(&mut automation, Outcome::Nothing, made + day * DAY + 25_000))
             .collect();
         assert_eq!(asked, [14]);
-        assert_eq!(automation.quiet_since(), found);
+        assert!(automation.quiet_told());
+        // A found run starts the stretch again; a run that could not check on
+        // the day the stretch turns long does not use up the ask.
+        let found = made + 21 * DAY;
+        assert!(!run(&mut automation, Outcome::Found, found));
+        assert!(!automation.quiet_told());
+        let asked: Vec<u64> = (1..=20)
+            .filter(|day| {
+                let outcome = if *day == 14 {
+                    Outcome::Unchecked
+                } else {
+                    Outcome::Nothing
+                };
+                run(&mut automation, outcome, found + day * DAY)
+            })
+            .collect();
+        assert_eq!(asked, [15]);
+        // One that collects, and one whose last run this is, never ask.
         let mut collect = bot_automation(made);
         collect.bot_run.notify = Notify::Collect;
         collect.bot_run.outcomes.quiet = QUIET_ASK_RUNS;
-        assert!(!collect.turns_long_quiet(Outcome::Nothing, made + 30 * DAY));
-        assert!(!automation.turns_long_quiet(Outcome::Unchecked, found + 60 * DAY));
+        assert!(!run(&mut collect, Outcome::Nothing, made + 30 * DAY));
+        let mut ending = bot_automation(made);
+        ending.bot_run.until = Some(Until::Date(Day::parse("2026-12-31").unwrap()));
+        ending.next_due_unix_ms = None;
+        ending.bot_run.outcomes.quiet = QUIET_ASK_RUNS;
+        assert!(ending.last_run());
+        assert!(!run(&mut ending, Outcome::Nothing, made + 30 * DAY));
+        assert!(!ending.quiet_told());
     }
 
     /// Round-3 `언제까지`: no time after the day it runs until; the last run

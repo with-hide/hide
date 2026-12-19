@@ -906,31 +906,28 @@ impl Runtime {
         })
     }
 
-    /// The time the newest bot run that went in thread `thread` started
-    /// for, when a time started it: runs of one bot that started for the
-    /// same time return to its main bot together (round-3 decision 9,
-    /// `results.rs`). None for a run by hand.
+    /// The time the run whose result thread `thread` returns went for,
+    /// from its report (`Report::due_unix_ms`): runs of one bot that went
+    /// for the same time return to its main bot together (round-3 decision
+    /// 9, `results.rs`). None for a run by hand. The newest report of the
+    /// automations that wake the thread, since its result is drawn once its
+    /// run ended.
     pub(super) fn automation_run_due(&self, thread: u64) -> Option<u64> {
         self.automations
             .book
             .automations
             .iter()
             .filter(|automation| automation.bot_run.thread == Some(thread))
-            .filter_map(|automation| automation.runs().next_back())
-            .filter(|run| {
-                run.trigger != Trigger::Manual
-                    && run
-                        .thread
-                        .as_ref()
-                        .is_some_and(|post| post.number == thread)
-            })
-            .find_map(|run| run.due_unix_ms)
+            .filter_map(|automation| automation.bot_run.outcomes.last.as_ref())
+            .max_by_key(|last| last.at_unix_ms)?
+            .due_unix_ms
     }
 
-    /// The bot runs that started for time `due` and still go and may still
-    /// return to their main bot (`Notify::speaks`, or a quiet stretch that
-    /// turns long): each one's bot, and its thread once it has one.
-    pub(super) fn automation_going_for(&self, due: u64, now: u64) -> Vec<(&str, Option<u64>)> {
+    /// The bot runs that went for time `due` and still go, each one's bot
+    /// and its thread once it has one: any of them may still return to its
+    /// main bot, unless it notifies otherwise or reported it could not
+    /// check.
+    pub(super) fn automation_going_for(&self, due: u64) -> Vec<(&str, Option<u64>)> {
         self.automations
             .book
             .automations
@@ -938,25 +935,35 @@ impl Runtime {
             .filter_map(|automation| {
                 let run = automation.active_run()?;
                 let bot = automation.bot()?;
-                let last = automation.last_run();
-                let notify = automation.bot_run.notify;
-                let may_speak = match run.outcome {
-                    None => notify.speaks(crate::automations::Outcome::Found, last),
-                    Some(outcome) => {
-                        notify.speaks(outcome, last) || automation.turns_long_quiet(outcome, now)
-                    }
-                };
-                (run.trigger != Trigger::Manual && run.due_unix_ms == Some(due) && may_speak)
+                let may_return = automation.bot_run.notify == crate::automations::Notify::Found
+                    && run.outcome != Some(crate::automations::Outcome::Unchecked);
+                (run.trigger != Trigger::Manual && run.due_unix_ms == Some(due) && may_return)
                     .then_some((bot.id.as_str(), automation.bot_run.thread))
             })
             .collect()
     }
 
+    /// Whether the reply `reply` of thread `thread` is the one of a bot run
+    /// that still goes: its result is drawn once the run ended, so what it
+    /// reported is read first. A run whose message is not yet placed, or
+    /// came after the reply, is a later run, and the reply an earlier one's.
+    pub(super) fn automation_run_replying(&self, thread: u64, reply: u64) -> bool {
+        self.automations.book.automations.iter().any(|automation| {
+            automation.bot_run.thread == Some(thread)
+                && automation
+                    .active_run()
+                    .and_then(|run| run.thread.as_ref())
+                    .filter(|post| post.number == thread)
+                    .and_then(|post| post.item)
+                    .is_some_and(|item| item < reply)
+        })
+    }
+
     /// What Hide tells the main bot with the result thread `thread`
-    /// returned, when its automation has found nothing for long (the quiet
-    /// run `Automation::turns_long_quiet` returned): the automation, since
+    /// returned, when its automation's last run left it one that found
+    /// nothing for long (`Automation::quiet_told`): the automation, since
     /// when and over how many quiet runs, which the bot's guidance asks the
-    /// operator about. None once a later run found something.
+    /// operator about.
     pub(super) fn automation_result_line(&self, thread: u64) -> Option<String> {
         let zone = self.zone();
         let automation = self
@@ -965,23 +972,15 @@ impl Runtime {
             .automations
             .iter()
             .find(|automation| {
-                automation.bot_run.thread == Some(thread)
-                    && automation
-                        .bot_run
-                        .outcomes
-                        .last
-                        .as_ref()
-                        .is_some_and(|last| last.outcome == crate::automations::Outcome::Nothing)
+                automation.bot_run.thread == Some(thread) && automation.quiet_told()
             })?;
-        let quiet = automation.bot_run.outcomes.quiet;
-        (quiet >= crate::automations::QUIET_ASK_RUNS).then(|| {
-            format!(
-                "[Automation {} \"{}\" has found nothing since {}: {quiet} quiet runs in a row.]",
-                automation.id,
-                automation.name,
-                crate::automations::local_minute(automation.quiet_since(), &zone),
-            )
-        })
+        Some(format!(
+            "[Automation {} \"{}\" has found nothing since {}: {} quiet runs in a row.]",
+            automation.id,
+            automation.name,
+            crate::automations::local_minute(automation.quiet_since(), &zone),
+            automation.bot_run.outcomes.quiet,
+        ))
     }
 
     /// The threads a bot run goes in now (`automation_wakes`).
@@ -1242,8 +1241,14 @@ impl Runtime {
                     None => {}
                 }
                 self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
-                if let Some(automation) = self.automation_mut(&key.0) {
-                    automation.conclude(key.1, now);
+                // A quiet run that leaves it one that found nothing for long
+                // returns to the main bot too (round-3 `정리 묻기`), its
+                // result not yet drawn: a thread returns once its run ended.
+                if self
+                    .automation_mut(&key.0)
+                    .is_some_and(|automation| automation.conclude(key.1, now))
+                {
+                    self.desk_automation_speaks(post.number, true);
                 }
                 true
             }
@@ -1327,6 +1332,7 @@ impl Runtime {
         } else {
             let key = (id.to_owned(), number);
             self.finish_run(&key, RunState::Succeeded, None, Close::Now, now);
+            // A call is its own notice: no quiet stretch of it is told.
             if let Some(automation) = self.automation_mut(id) {
                 automation.conclude(number, now);
             }
@@ -3722,14 +3728,10 @@ impl Runtime {
         {
             return Err("automation_report_not_until_done");
         }
-        // A quiet run that makes it one that found nothing for long returns
-        // too, so its main bot asks the operator whether to keep it
-        // (round-3 `정리 묻기`, `automation_result_line`).
         let speaks = automation
             .bot_run
             .notify
-            .speaks(outcome, automation.last_run())
-            || automation.turns_long_quiet(outcome, now);
+            .speaks(outcome, automation.last_run());
         let run = automation
             .run_mut(number)
             .ok_or("automation_report_no_run")?;

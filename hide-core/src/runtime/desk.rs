@@ -2018,11 +2018,10 @@ impl Runtime {
             return Err("desk_queued_full");
         }
         // A follow-up in the thread can arrive before the room's
-        // settling interval ends. Preserve the answer to the first ask.
-        if line.reporting
-            && let Some(origin) = line.origin
-        {
-            self.desk_collect_results(Some(origin.conversation), crate::links::now_ms());
+        // settling interval ends, or while a bot run's result waits for its
+        // time's others. Preserve the answer to the first ask.
+        if line.reporting {
+            self.desk_collect_results(results::Collect::Thread(thread), crate::links::now_ms());
         }
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
