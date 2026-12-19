@@ -18,7 +18,8 @@ import { sameDisplayPreferences, type DisplayPreferences } from "../../../web/sr
 import type { InterfaceLanguage } from "../../../web/src/i18n/locale";
 import { HAND_WITHIN_MS, type RemoteWorkResult } from "../../../web/src/remoteView";
 import { matchHost, type Command } from "../../../web/src/shortcuts";
-import { COMMAND_CHANNEL, REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { COMMAND_CHANNEL, REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_LIVE_SPEECH_CHANNELS, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { bindLiveSpeechChannels, type LiveSpeechHost } from "./liveSpeech";
 import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { PRESS_WITHIN_MS, toBounds } from "./browserSync";
 import type { BrowserRect } from "../../../web/src/host";
@@ -103,6 +104,8 @@ export type RemoteScreensDeps = {
   storage?: RemoteStorage;
   /** Hands a web address to this computer's default browser. */
   openExternal?: (url: string) => void;
+  /** Shared on-device live-speech helper controller for dictation inside another machine's screen. */
+  liveSpeech?: LiveSpeechHost;
 };
 
 /** How long a command the shell's menu held for a screen waits for that screen to show again. */
@@ -207,6 +210,9 @@ export class RemoteScreens {
       clipboard.writeText(text);
       return true;
     });
+    if (this.deps.liveSpeech) {
+      bindLiveSpeechChannels(REMOTE_LIVE_SPEECH_CHANNELS, (event) => (this.screenOf(event) ? event.sender : null), this.deps.liveSpeech);
+    }
   }
 
   /** The shell's ask: one machine's screen over `rect`, every other hidden; or none. */

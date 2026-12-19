@@ -22,6 +22,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use hide_platform::fs::Access;
+use hide_platform::fs::identity::{self, FileId, Stamp};
 use hide_platform::fs::lock::{Lock, Mode, Waited, lock_file};
 use serde::{Deserialize, Serialize};
 
@@ -350,14 +351,38 @@ pub fn check_pane(pane: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What one record file held at the instant its open handle was read:
+/// its filesystem identity and stamp paired with the parsed record or why it
+/// could not be read.
+pub struct StampedRead {
+    pub id: FileId,
+    pub stamp: Stamp,
+    pub read: Result<PaneRecord, Unreadable>,
+}
+
 /// The record at `path`; `None` when there is no file.
 pub fn read(path: &Path) -> Result<Option<PaneRecord>, Unreadable> {
-    let bytes = match read_bounded(path) {
-        Ok(bytes) => bytes,
-        Err(Unreadable::Io(error)) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Unreadable::Io(error)),
     };
+    let bytes = read_bounded_file(&mut file, path)?;
     parse(&bytes).map(Some)
+}
+
+/// Reads the record at `path` together with the identity and stamp of the
+/// exact open file read; `None` when no file exists there.
+pub fn read_stamped(path: &Path) -> Result<Option<StampedRead>, Unreadable> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Unreadable::Io(error)),
+    };
+    let id = identity::file_id_of(&file).map_err(Unreadable::Io)?;
+    let stamp = identity::stamp_of(&file).map_err(Unreadable::Io)?;
+    let read = read_bounded_file(&mut file, path).and_then(|bytes| parse(&bytes));
+    Ok(Some(StampedRead { id, stamp, read }))
 }
 
 /// A record from its bytes.
@@ -393,15 +418,17 @@ pub fn parse(bytes: &[u8]) -> Result<PaneRecord, Unreadable> {
     Ok(record)
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, Unreadable> {
+fn read_bounded_file(file: &mut std::fs::File, path: &Path) -> Result<Vec<u8>, Unreadable> {
     use std::io::Read;
-    let file = std::fs::File::open(path).map_err(Unreadable::Io)?;
     let mut bytes = Vec::new();
     file.take(MAX_RECORD as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(Unreadable::Io)?;
     if bytes.len() > MAX_RECORD {
-        let length = std::fs::metadata(path).map_or(bytes.len() as u64, |meta| meta.len());
+        let length = file
+            .metadata()
+            .or_else(|_| std::fs::metadata(path))
+            .map_or(bytes.len() as u64, |meta| meta.len());
         return Err(Unreadable::TooLarge(length));
     }
     Ok(bytes)

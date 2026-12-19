@@ -37,7 +37,8 @@ vi.mock("./microphone", async (actual) => {
 });
 
 import { useShellStore } from "../store";
-import { cancelVoice, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
+import type { LiveSpeechBridge, LiveSpeechEvent } from "../host";
+import { cancelVoice, configureLiveSpeech, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, prewarmLiveSpeech, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, resetLiveWords, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
 
 type Sent = { kind: string; session?: string } | { audio: string };
 
@@ -71,6 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  configureLiveSpeech(undefined);
   configureVoice(null);
 });
 
@@ -366,4 +368,229 @@ it("logs phrase-end-to-shown and stop-to-filled latencies without logging spoken
     useShellStore.setState({ noteDiagnostic: before });
     vi.useRealTimers();
   }
+});
+
+describe("on-device live words alongside Whisper (macOS)", () => {
+  function fakeLiveBridge() {
+    const calls: unknown[] = [];
+    let emit: ((event: LiveSpeechEvent) => void) | null = null;
+    const bridge: LiveSpeechBridge = {
+      prewarm: (language) => void calls.push({ op: "prewarm", language }),
+      start: (session, language) => void calls.push({ op: "start", session, language }),
+      audio: (session, pcm16) => void calls.push({ op: "audio", session, bytes: pcm16.byteLength }),
+      confirm: (session, endMs, epoch) => void calls.push({ op: "confirm", session, endMs, epoch }),
+      reset: (session, epoch) => void calls.push({ op: "reset", session, epoch }),
+      stop: (session) => void calls.push({ op: "stop", session }),
+      onEvent: (listener) => {
+        emit = listener;
+        return () => {
+          if (emit === listener) emit = null;
+        };
+      },
+    };
+    return { bridge, calls, emit: (event: LiveSpeechEvent) => emit?.(event) };
+  }
+
+  it("streams the same 16 kHz frames to live speech, clears grey words on Whisper confirm without doubling, and fills only Whisper's text", async () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    const notes: string[] = [];
+    const before = useShellStore.getState().noteDiagnostic;
+    useShellStore.setState({ noteDiagnostic: (message: string) => void notes.push(message) });
+    try {
+      receiveVoiceFrame(ready);
+      pressVoice("room");
+      await flush();
+      const id = useVoiceStore.getState().session!.id;
+      expect(live.calls).toEqual([{ op: "start", session: id, language: "ko-KR" }]);
+      live.emit({ kind: "ready", session: id, locale: "ko-KR" });
+      mic.open!(Int16Array.of(100, -100, 200), 0.1);
+      expect(live.calls.at(-1)).toEqual({ op: "audio", session: id, bytes: 6 });
+
+      // Apple Speech shows grey words immediately before Whisper confirms.
+      live.emit({ kind: "partial", session: id, text: "어제 머지된 피알 중에", epoch: 0 });
+      expect(useVoiceStore.getState().session?.live).toBe("어제 머지된 피알 중에");
+      expect(useVoiceStore.getState().session?.phrases).toEqual([]);
+
+      // Whisper confirms phrase 0 with end_ms: grey clears immediately and helper rotates from end_ms with epoch 1.
+      receiveVoiceFrame({ type: "voice_phrase", payload: { session: id, index: 0, text: "어제 머지된 PR 중에", start_ms: 0, end_ms: 1400 } });
+      expect(useVoiceStore.getState().session?.phrases).toEqual(["어제 머지된 PR 중에"]);
+      expect(useVoiceStore.getState().session?.live).toBe("");
+      expect(live.calls.at(-1)).toEqual({ op: "confirm", session: id, endMs: 1400, epoch: 1 });
+
+      // Next phrase streams in grey at epoch 1 without repeating phrase 0.
+      live.emit({ kind: "partial", session: id, text: "윈도우에서 확인 안 된 거", epoch: 1 });
+      expect(useVoiceStore.getState().session?.live).toBe("윈도우에서 확인 안 된 거");
+
+      // Stop keeps grey visible during finishing, stops live helper, and fills strictly with Whisper's final.
+      stopVoice();
+      await flush();
+      expect(useVoiceStore.getState().session?.phase).toBe("finishing");
+      expect(useVoiceStore.getState().session?.live).toBe("윈도우에서 확인 안 된 거");
+      expect(live.calls.at(-1)).toEqual({ op: "stop", session: id });
+
+      receiveVoiceFrame({ type: "voice_final", payload: { session: id, text: "어제 머지된 PR 중에 윈도우 확인 안 된 거", capped: false } });
+      expect(useVoiceStore.getState().filled?.text).toBe("어제 머지된 PR 중에 윈도우 확인 안 된 거");
+      expect(useVoiceStore.getState().session).toBeNull();
+      // Never logs spoken words.
+      expect(notes.join("\n")).not.toContain("머지");
+      expect(notes.join("\n")).not.toContain("윈도우");
+      expect(notes.some((n) => /voice: live first word shown \d+ ms after speech/.test(n))).toBe(true);
+    } finally {
+      useShellStore.setState({ noteDiagnostic: before });
+    }
+  });
+
+  it("never inserts live words when Whisper returns empty text or when esc cancels", async () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    receiveVoiceFrame(ready);
+
+    // Case 1: Whisper final is empty despite live grey words -> nothing fills.
+    pressVoice("room");
+    await flush();
+    const id1 = useVoiceStore.getState().session!.id;
+    live.emit({ kind: "partial", session: id1, text: "들린 줄 알았던 말" });
+    stopVoice();
+    await flush();
+    receiveVoiceFrame({ type: "voice_final", payload: { session: id1, text: "   ", capped: false } });
+    expect(useVoiceStore.getState().filled).toBeNull();
+
+    // Case 2: esc cancels both confirmed phrases and live words.
+    pressVoice("room");
+    await flush();
+    const id2 = useVoiceStore.getState().session!.id;
+    receiveVoiceFrame({ type: "voice_phrase", payload: { session: id2, index: 0, text: "확정된 말" } });
+    live.emit({ kind: "partial", session: id2, text: "말하는 중인 말" });
+    cancelVoice();
+    expect(useVoiceStore.getState().session).toBeNull();
+    expect(useVoiceStore.getState().filled).toBeNull();
+    expect(live.calls.at(-1)).toEqual({ op: "stop", session: id2 });
+  });
+
+  it("keeps dictating with Whisper alone on permission denial (one quiet line once) or missing on-device model (no line)", async () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    receiveVoiceFrame(ready);
+
+    // First refusal: shows one quiet line and continues Whisper dictation without interruption.
+    pressVoice("room");
+    await flush();
+    const id1 = useVoiceStore.getState().session!.id;
+    live.emit({ kind: "unavailable", session: id1, reason: "permission_denied" });
+    expect(useVoiceStore.getState().session?.phase).toBe("listening");
+    expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "live_denied" });
+    // Audio frames stop going to live speech after unavailable, while Whisper still receives them.
+    const callsBeforeAudio = live.calls.length;
+    mic.open!(Int16Array.of(10, 20), 0.2);
+    expect(live.calls.length).toBe(callsBeforeAudio);
+    receiveVoiceFrame({ type: "voice_phrase", payload: { session: id1, index: 0, text: "위스퍼 문장" } });
+    stopVoice();
+    await flush();
+    receiveVoiceFrame({ type: "voice_final", payload: { session: id1, text: "위스퍼 문장", capped: false } });
+    expect(useVoiceStore.getState().filled?.text).toBe("위스퍼 문장");
+    expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "live_denied" });
+
+    // Second refusal in the same window: quiet, does not show the line again.
+    pressVoice("room");
+    await flush();
+    const id2 = useVoiceStore.getState().session!.id;
+    live.emit({ kind: "unavailable", session: id2, reason: "permission_denied" });
+    expect(useVoiceStore.getState().line).toBeNull();
+    cancelVoice();
+
+    // No on-device model (e.g. ja-JP): no line at all, Whisper works normally.
+    configureLiveSpeech(live.bridge, () => "ja-JP");
+    pressVoice("room");
+    await flush();
+    const id3 = useVoiceStore.getState().session!.id;
+    live.emit({ kind: "unavailable", session: id3, reason: "no_on_device_model" });
+    expect(useVoiceStore.getState().line).toBeNull();
+    expect(useVoiceStore.getState().session?.phase).toBe("listening");
+    resetLiveWords();
+    cancelVoice();
+  });
+
+  it("never drops or doubles words across consecutive Whisper phrase confirmations", async () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+    const id = useVoiceStore.getState().session!.id;
+
+    // Phrase 0 live -> confirmed -> stale epoch-0 partial dropped -> phrase 1 epoch-1 tail arrives -> confirmed -> phrase 2 -> final.
+    live.emit({ kind: "partial", session: id, text: "첫 번째 문장", epoch: 0 });
+    receiveVoiceFrame({ type: "voice_phrase", payload: { session: id, index: 0, text: "첫 번째 문장", start_ms: 0, end_ms: 1200 } });
+    expect(useVoiceStore.getState().session?.phrases).toEqual(["첫 번째 문장"]);
+    expect(useVoiceStore.getState().session?.live).toBe("");
+
+    // In-flight IPC partial sent by the helper before it processed confirm(epoch=1) is dropped instead of leaving a stale grey copy.
+    live.emit({ kind: "partial", session: id, text: "첫 번째 문장", epoch: 0 });
+    expect(useVoiceStore.getState().session?.live).toBe("");
+
+    // Rotated helper replays audio after 1200ms and streams phrase 1 at epoch 1 without repeating phrase 0.
+    live.emit({ kind: "partial", session: id, text: "두 번째 문장", epoch: 1 });
+    expect(useVoiceStore.getState().session?.phrases).toEqual(["첫 번째 문장"]);
+    expect(useVoiceStore.getState().session?.live).toBe("두 번째 문장");
+
+    receiveVoiceFrame({ type: "voice_phrase", payload: { session: id, index: 1, text: "두 번째 문장", start_ms: 1300, end_ms: 2600 } });
+    expect(useVoiceStore.getState().session?.phrases).toEqual(["첫 번째 문장", "두 번째 문장"]);
+    expect(useVoiceStore.getState().session?.live).toBe("");
+    expect(live.calls.filter((c) => (c as { op?: string }).op === "confirm")).toEqual([
+      { op: "confirm", session: id, endMs: 1200, epoch: 1 },
+      { op: "confirm", session: id, endMs: 2600, epoch: 2 },
+    ]);
+
+    live.emit({ kind: "partial", session: id, text: "세 번째", epoch: 2 });
+    stopVoice();
+    await flush();
+    receiveVoiceFrame({ type: "voice_final", payload: { session: id, text: "첫 번째 문장 두 번째 문장 세 번째 문장", capped: false } });
+    expect(useVoiceStore.getState().filled?.text).toBe("첫 번째 문장 두 번째 문장 세 번째 문장");
+  });
+
+  it("drops stale pre-reset IPC partials after resetLiveWords and prewarms once per language", async () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    prewarmLiveSpeech();
+    prewarmLiveSpeech();
+    expect(live.calls).toEqual([{ op: "prewarm", language: "ko-KR" }]);
+
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+    const id = useVoiceStore.getState().session!.id;
+
+    live.emit({ kind: "partial", session: id, text: "읽기 전 말", epoch: 0 });
+    resetLiveWords();
+    expect(useVoiceStore.getState().session?.live).toBe("");
+    expect(live.calls.at(-1)).toEqual({ op: "reset", session: id, epoch: 1 });
+
+    // Stale partial from before reset is dropped; post-reset partial at epoch 1 shows.
+    live.emit({ kind: "partial", session: id, text: "읽기 전 말", epoch: 0 });
+    expect(useVoiceStore.getState().session?.live).toBe("");
+    live.emit({ kind: "partial", session: id, text: "새 질문", epoch: 1 });
+    expect(useVoiceStore.getState().session?.live).toBe("새 질문");
+    cancelVoice();
+  });
+
+  it("streams 10 ms frames immediately to live speech while updating waveform bars every 100 ms", async () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+
+    // 9 frames of 160 samples (90 ms): each reaches liveSpeech immediately, waveform bar stays quiet until 100 ms.
+    const frame = new Int16Array(160).fill(500);
+    for (let i = 0; i < 9; i += 1) mic.open!(frame, 0.2);
+    expect(live.calls.filter((c) => (c as { op?: string }).op === "audio")).toHaveLength(9);
+    expect(useVoiceStore.getState().levels.at(-1)).toBe(0);
+
+    // 10th frame completes 100 ms: one waveform bar pushes with RMS 0.2.
+    mic.open!(frame, 0.2);
+    expect(live.calls.filter((c) => (c as { op?: string }).op === "audio")).toHaveLength(10);
+    expect(useVoiceStore.getState().levels.at(-1)).toBeCloseTo(0.2, 5);
+    cancelVoice();
+  });
 });

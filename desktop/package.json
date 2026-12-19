@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "lint": "eslint src e2e scripts static && node ../web/scripts/check-e2e-test-size.mjs e2e",
     "test": "vitest run",
+    "test:native": "node scripts/macos-helpers.mjs --test",
     "e2e": "node scripts/build.mjs && playwright test",
     "package": "node scripts/build.mjs && node scripts/package.mjs"
   },

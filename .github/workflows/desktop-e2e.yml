@@ -315,6 +315,10 @@ jobs:
             bash scripts/download.sh "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin" "$model.part"
             mv "$model.part" "$model"
           fi
+      - name: Run macOS Swift helper unit tests
+        if: runner.os == 'macOS' && matrix.shard == 1
+        timeout-minutes: 5
+        run: node desktop/scripts/macos-helpers.mjs --test
       - name: Desktop app end-to-end
         id: suite
         # A cap, not a target: a shard that plans more than 720 s of tests

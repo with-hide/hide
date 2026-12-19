@@ -20,7 +20,11 @@ describe("the small window's preload", () => {
     await import("./ask");
     const api = world.api as HideAskBridge;
     expect(world.name).toBe("hideAsk");
-    expect(Object.keys(api).sort()).toEqual(["activity", "card", "close", "drawn", "endPicking", "fold", "move", "onContinue", "onUpdate", "openHide", "openPath", "openSettings", "pick", "probePaths", "resize", "setHeight"]);
+    expect(Object.keys(api).sort()).toEqual([
+      "activity", "card", "close", "drawn", "endPicking", "fold",
+      ...(process.platform === "darwin" ? ["liveSpeech"] : []),
+      "move", "onContinue", "onUpdate", "openHide", "openPath", "openSettings", "pick", "probePaths", "resize", "setHeight",
+    ]);
     const box = { x: 20, y: 12, width: 382, height: 128, held: false };
     api.drawn("p1");
     api.endPicking();

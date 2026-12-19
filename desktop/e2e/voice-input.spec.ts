@@ -7,7 +7,7 @@
 import { expect } from "@playwright/test";
 import { chord } from "../../web/e2e/chords";
 import { enterWorkspace } from "../../web/e2e/wire";
-import { launchShell, startStack, test } from "./fixture";
+import { hostLog, launchShell, startStack, test } from "./fixture";
 import { fakeMicrophone, RECORDING, testModel, useTestModel } from "./voice-fixture";
 
 /**
@@ -89,6 +89,9 @@ test("dictates into the bot room's box: words as they are heard, then in the box
     try {
       await enterWorkspace(page, "fixture");
       await page.locator('[data-sidebar-bot="hide"]').click();
+      // On macOS the desktop bridge exposes the on-device live-speech helper; Windows and Linux carry none.
+      const hasLiveBridge = await page.evaluate(() => Boolean((window as { hideHost?: { liveSpeech?: unknown } }).hideHost?.liveSpeech));
+      expect(hasLiveBridge).toBe(process.platform === "darwin");
       // The box by its words, which it keeps (hidden) while it listens; 🎤 gives way to the listening row then.
       const box = page.locator("[data-desk-composer]").filter({ has: page.locator("[data-desk-composer-input]") }).first();
       const field = box.locator("[data-desk-composer-input]");
@@ -119,6 +122,21 @@ test("dictates into the bot room's box: words as they are heard, then in the box
       await page.keyboard.press("Escape");
       await expect(box.locator("[data-voice-bar]")).toHaveCount(0);
       await expect(field).toHaveText(filled ?? "");
+
+      // Log whichever live-speech path this runner proved: on macOS either live words (`ready`) or Whisper-only fallback
+      // (`permission_not_determined`, `permission_denied`, `no_on_device_model`), never a missing helper binary.
+      const liveEvents = hostLog(stack.run.env).filter((entry) => entry.event.startsWith("live_speech."));
+      const summary = process.platform === "darwin"
+        ? liveEvents.find((entry) => entry.event === "live_speech.ready")
+          ? { platform: process.platform, path: "live_words", events: liveEvents }
+          : { platform: process.platform, path: `fallback:${String(liveEvents.find((entry) => entry.event === "live_speech.unavailable")?.reason ?? "unknown")}`, events: liveEvents }
+        : { platform: process.platform, path: "non-macos-whisper-only", events: liveEvents };
+      console.log(`voice-input live-speech path: ${JSON.stringify(summary)}`);
+      await test.info().attach("live-speech-path.json", { body: JSON.stringify(summary), contentType: "application/json" });
+      if (process.platform === "darwin") {
+        expect(liveEvents.some((entry) => entry.event === "live_speech.ready" || entry.event === "live_speech.unavailable")).toBe(true);
+        expect(liveEvents.some((entry) => entry.reason === "helper_missing")).toBe(false);
+      }
     } finally {
       // What reached the engine, on every run: the log tells a box that heard nothing apart from one sent no speech.
       const heard = await sentAudio(page);

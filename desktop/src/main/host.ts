@@ -19,7 +19,7 @@ import { keySystemOf, pageKeepsKeyboard, systemRegistry, type Chord } from "../.
 import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { readAskChord } from "./ask/hotkey";
 import type { MenuCommand } from "./menu";
-import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_CONTINUE_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_CONTINUE_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, LIVE_SPEECH_CHANNELS, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -68,6 +68,7 @@ import { frameOptions, hidesTitleBar, windowChrome } from "./windowChrome";
 import type { FirewallAnswer, FirewallState } from "../../../web/src/host";
 import { allowFirewall, firewallState } from "./firewall";
 import { NOTIFICATION_SETTINGS_URL, NotificationPermissionReader } from "./notificationPermission";
+import { LiveSpeechHost, bindLiveSpeechChannels, locateLiveSpeechHelper } from "./liveSpeech";
 import { fromPage, toPage, WirePathError } from "./wirePath";
 import { EndedAsks } from "./ask/physical/endedAsks";
 import { WhatsNew, whatsNewIo } from "./whatsNew";
@@ -199,6 +200,7 @@ export class DesktopHost {
   /** Shown agent notifications, kept so their click still reaches the shell. */
   private readonly notifications = new KeptNotifications<Notification>();
   private readonly permission: NotificationPermissionReader;
+  private readonly liveSpeech: LiveSpeechHost;
   /** Notification clicks, held until the shell reports its count, which it does once it holds a live snapshot to open them in. */
   private readonly clicks = new ClickGate();
   /** Ask with a hotkey's Open Hide, held as a click is until the shell holds a live snapshot. */
@@ -227,6 +229,12 @@ export class DesktopHost {
       (grants) => this.toShell(EXTERNAL_FORGOT_CHANNEL, grants),
     );
     this.permission = new NotificationPermissionReader(process.platform, path.dirname(process.execPath), log, () => Notification.isSupported());
+    this.liveSpeech = new LiveSpeechHost({
+      platform: process.platform,
+      helperPath: locateLiveSpeechHelper({ packaged: app.isPackaged, executableDir: path.dirname(process.execPath), distDir: __dirname }),
+      noPrompt: showInactive,
+      log,
+    });
     this.editor = new Editor(
       log,
       () => ({
@@ -271,6 +279,7 @@ export class DesktopHost {
     this.listenEditor();
     this.listenPractice();
     this.listenWake();
+    bindLiveSpeechChannels(LIVE_SPEECH_CHANNELS, (event) => (this.fromShell(event) ? event.sender : null), this.liveSpeech);
     ipcMain.on(COMPUTER_USE_GET_CHANNEL, (event: IpcMainEvent) => {
       if (this.fromShell(event)) event.sender.send(COMPUTER_USE_CHANNEL, this.computerUse.current());
     });
@@ -326,6 +335,7 @@ export class DesktopHost {
     this.computerUse.stop();
     this.runner.stop();
     this.permission.stop();
+    this.liveSpeech.stop();
     this.editor.stop();
     this.updates?.stop();
     this.externals.flush();
@@ -450,7 +460,7 @@ export class DesktopHost {
     const storage = RemoteStorage.at(app.getPath("userData"), this.log, (partition) => this.browsers?.closeRemotePartition(partition), (device, key) => this.browsers?.remoteRetry(device, key));
     const remote = new RemoteScreens({
       window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, bindings: () => this.bindings, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log,
-      browsers: () => this.browsers, egress, storage, openExternal: (url) => this.openExternal(url),
+      browsers: () => this.browsers, egress, storage, openExternal: (url) => this.openExternal(url), liveSpeech: this.liveSpeech,
     });
     this.remote = remote;
     remote.listen();
@@ -2006,6 +2016,11 @@ export class DesktopHost {
     } catch {
       return false;
     }
+  }
+
+  /** Shared on-device live-speech helper controller for Hide & Peek's small window (`index.ts`). */
+  liveSpeechHost(): LiveSpeechHost {
+    return this.liveSpeech;
   }
 
   /** A web or mail address handed to the system's default app, anything else refused (`externalLink`): a page's own link, and a link pressed in the small ask window. */

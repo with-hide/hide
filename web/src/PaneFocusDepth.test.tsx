@@ -125,7 +125,7 @@ afterEach(async () => {
 });
 
 describe("pane focus depth, rounded cards, and View area veils", () => {
-  it("veils unfocused panes instead of drawing a lime outline or tinted header, and sets xterm cursorInactiveStyle to outline", async () => {
+  it("veils unfocused panes and marks the keyboard pane's head with a lighter ground and a soft line, not a lime outline or tint, and sets xterm cursorInactiveStyle to outline", async () => {
     const p1 = makePane("p1", "Claude Code");
     const p2 = makePane("p2", "zsh");
     const tab: Tab = {
@@ -184,13 +184,14 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     expect(split.className).toContain("gap-(--size-pane-gap)");
     expect(split.style.gridTemplateColumns).toBe("minmax(0, 0.5fr) minmax(0, 0.5fr)");
 
-    // Focused pane: card with rounded-lg, no lime header tint, unveiled (opacity-0), controls shown.
+    // Focused pane: card with rounded-lg, no lime header tint but a lighter head and a soft top line, unveiled (opacity-0), controls shown.
     const focusedView = container.querySelector<HTMLElement>("[data-pane-view='p1']")!;
     expect(focusedView.className).toContain("rounded-lg");
     expect(focusedView.className).toContain("overflow-hidden");
     const focusedHeader = focusedView.querySelector("header")!;
     expect(focusedHeader.className).not.toContain("bg-primary");
-    expect(focusedHeader.className).toContain("bg-background");
+    expect(focusedHeader.className).toContain("bg-card");
+    expect(focusedHeader.hasAttribute("data-pane-head-marked")).toBe(true);
     expect(focusedHeader.className).toContain("text-foreground");
     const focusedVeil = focusedView.querySelector<HTMLElement>("[data-pane-veil]")!;
     expect(focusedVeil.dataset.paneVeil).toBe("false");
@@ -204,6 +205,8 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     expect(unfocusedView.className).toContain("rounded-lg");
     const unfocusedHeader = unfocusedView.querySelector("header")!;
     expect(unfocusedHeader.className).toContain("text-muted-foreground");
+    expect(unfocusedHeader.className).toContain("bg-background");
+    expect(unfocusedHeader.hasAttribute("data-pane-head-marked")).toBe(false);
     const unfocusedVeil = unfocusedView.querySelector<HTMLElement>("[data-pane-veil]")!;
     expect(unfocusedVeil.dataset.paneVeil).toBe("true");
     expect(unfocusedVeil.className).toContain("opacity-100");
@@ -219,6 +222,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     await act(async () => { noteKeyboardOwner({ kind: "none" }); });
     expect(container.querySelectorAll("[data-pane-veil='true']")).toHaveLength(0);
     expect(container.querySelectorAll("[data-pane-veil='false']")).toHaveLength(2);
+    expect(container.querySelectorAll("[data-pane-head-marked]")).toHaveLength(0);
 
     // Zoomed pane keeps the exact same rule (unveiled when keyboard owner, veiled otherwise, no boundaries).
     await act(async () => {

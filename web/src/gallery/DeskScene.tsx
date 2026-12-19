@@ -879,6 +879,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     }
     case "voice-idle":
     case "voice-listening":
+    case "voice-live":
+    case "voice-live-denied":
     case "voice-finishing":
     case "voice-filled":
     case "voice-model":
@@ -903,6 +905,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       body = <AskVoiceBoard now={now} />;
       break;
     case "talk-listening":
+    case "talk-live":
     case "talk-converting":
     case "talk-answering":
     case "talk-reading":

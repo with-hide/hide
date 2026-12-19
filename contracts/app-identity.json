@@ -8,6 +8,7 @@
     "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
     "NSCameraUsageDescription": "This app needs access to the camera",
     "NSLocalNetworkUsageDescription": "Hide connects directly to your other computers on this network.",
-    "NSMicrophoneUsageDescription": "Hide listens while you dictate into a message box or talk to a bot, and turns your speech into text on this computer. Programs you run in Hide's terminals use this permission too."
+    "NSMicrophoneUsageDescription": "Hide listens while you dictate into a message box or talk to a bot, and turns your speech into text on this computer. Programs you run in Hide's terminals use this permission too.",
+    "NSSpeechRecognitionUsageDescription": "Hide uses on-device speech recognition to show your words as you speak while you dictate into a message box or talk to a bot."
   }
 }

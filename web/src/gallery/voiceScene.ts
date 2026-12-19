@@ -9,6 +9,8 @@ import { useTalkStore, type TalkState } from "../voice/talk";
 export const VOICE_SCENES = [
   { state: "voice-idle", label: "말로 쓰기: 평소, 📎 옆 🎤 (mission-167)" },
   { state: "voice-listening", label: "말로 쓰기: 듣는 중, 마디마다 글자 · 말하는 마디는 ··· · 파형 · 시간 · 취소 esc · 다 말했어요 ↵" },
+  { state: "voice-live", label: "말로 쓰기: 맥 · 듣는 중, 확정 마디 검정 + 말하는 단어 회색 바로 보임 (mission-171)" },
+  { state: "voice-live-denied", label: "말로 쓰기: 맥 · 음성 인식 권한 꺼짐, 로컬 받아쓰기만으로 듣는 중 + 조용한 안내 한 줄 (mission-171)" },
   { state: "voice-finishing", label: "말로 쓰기: 다 말했어요 뒤, 마지막 말 글자로 바꾸는 중" },
   { state: "voice-filled", label: "말로 쓰기: 커서 자리에 채움, 채운 곳만 잠깐 칠함, 보내기는 사람이" },
   { state: "voice-model", label: "말로 쓰기: 처음 누름, 모델 받기 한 줄" },
@@ -28,6 +30,7 @@ export const VOICE_SCENES = [
   { state: "voice-busy", label: "말로 쓰기: 다른 창에서 듣는 중" },
   { state: "voice-ask", label: "Hide & Peek 작은 창: 🎤, 듣는 중, 채움 (mission-167)" },
   { state: "talk-listening", label: "대화모드: 듣는 중, 말하는 중인 글이 대화 끝에 · 대화 끝 esc (mission-167)" },
+  { state: "talk-live", label: "대화모드: 맥 · 듣는 중, 확정 마디 검정 + 말하는 단어 회색 바로 보임 (mission-171)" },
   { state: "talk-converting", label: "대화모드: 말이 멈춰 글자로 바꾸는 중" },
   { state: "talk-answering", label: "대화모드: 보냄, 🎤 말로 표시 · 답하는 중" },
   { state: "talk-reading", label: "대화모드: 답을 읽는 중, 답 밑 🔊 읽는 중" },
@@ -44,10 +47,14 @@ const PHRASES = ["어제 머지된 PR 중에", "윈도우에서 아직 확인 �
 
 /** The store as the scene `state` draws the box `box`. */
 export function voiceSceneState(state: VoiceSceneState, box: string, now: number): Partial<VoiceState> {
-  const session = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, mode: "dictate" as const, phase, phrases, startedAt: now - 7_000 });
+  const session = (phase: "listening" | "finishing", phrases: string[], live?: string) => ({ id: "scene", box, mode: "dictate" as const, phase, phrases, ...(live !== undefined ? { live } : {}), startedAt: now - 7_000 });
   switch (state) {
     case "voice-listening":
       return { model: MODEL, session: session("listening", PHRASES), levels: TALKING };
+    case "voice-live":
+      return { model: MODEL, session: session("listening", [PHRASES[0]!], "윈도우에서 아직 확인 안 된"), levels: TALKING };
+    case "voice-live-denied":
+      return { model: MODEL, session: session("listening", [PHRASES[0]!]), line: { box, kind: "live_denied" }, levels: TALKING };
     case "voice-finishing":
       return { model: MODEL, session: session("finishing", [...PHRASES, "정리해 줘"]) };
     case "voice-filled":
@@ -107,10 +114,12 @@ export function useVoiceScene(state: VoiceSceneState, box: string, now: number):
 /** A talk scene's state: what the window's dictation and talk stores hold for the box `box` that talks. */
 export function talkSceneState(state: VoiceSceneState, box: string, now: number): { voice: Partial<VoiceState>; talk: TalkState | null } {
   const talk = (over: Partial<TalkState>): TalkState => ({ box, id: 1, converting: false, held: 0, awaiting: false, reading: null, voice: true, ...over });
-  const turn = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, mode: "talk" as const, phase, phrases, startedAt: now - 4_000 });
+  const turn = (phase: "listening" | "finishing", phrases: string[], live?: string) => ({ id: "scene", box, mode: "talk" as const, phase, phrases, ...(live !== undefined ? { live } : {}), startedAt: now - 4_000 });
   switch (state) {
     case "talk-listening":
       return { voice: { model: MODEL, session: turn("listening", ["163 CI 끝나면"]), levels: TALKING }, talk: talk({}) };
+    case "talk-live":
+      return { voice: { model: MODEL, session: turn("listening", ["163 CI 끝나면"], "바로 알려 줘"), levels: TALKING }, talk: talk({}) };
     case "talk-converting":
       return { voice: { model: MODEL, session: turn("finishing", ["163 CI 끝나면", "알려 줘"]), levels: TALKING }, talk: talk({ converting: true }) };
     case "talk-answering":
