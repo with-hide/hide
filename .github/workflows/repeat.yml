@@ -141,7 +141,7 @@ jobs:
         timeout-minutes: 5
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.resolve.outputs.web-count-needed == 'true' || steps.resolve.outputs.units-count-needed == 'true'
         timeout-minutes: 5
         with:
@@ -355,7 +355,7 @@ jobs:
         timeout-minutes: 5
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         timeout-minutes: 5
         with:
           node-version: 22
@@ -470,7 +470,7 @@ jobs:
         timeout-minutes: 5
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         timeout-minutes: 5
         with:
           node-version: 22
