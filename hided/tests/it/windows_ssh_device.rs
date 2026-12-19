@@ -445,6 +445,7 @@ impl<'a> Walk<'a> {
         let ended = match self.pane.take() {
             Some((panes, pane)) => panes
                 .terminate(&pane)
+                .map(|_| ())
                 .map_err(|error| format!("{pane} did not end: {error}")),
             None => Ok(()),
         };

@@ -1442,3 +1442,313 @@ fn transport_transitions_derive_pane_headers_once_each() {
     );
     assert_eq!(runtime.pane_header_derivations, before + 1);
 }
+
+/// A pane whose restore failed is never attached blindly: after tab rotation
+/// releases it out of the attach window, revisiting it sends no Attach; the
+/// same holds for a failed pane on a connected device.
+#[test]
+fn failed_restored_pane_is_never_attached_after_tab_rotation_local_or_remote() {
+    let mut runtime = runtime();
+    let terminals = record_terminals(&mut runtime);
+
+    let mut failed_pane = pane("w1:p1", "/tmp/hide-failed-restore");
+    failed_pane.failed_terminal_id = Some("terminal-w1-p1".into());
+    let mut ck = checkout("w1", "ck1", "/tmp/hide-failed-restore", Some(failed_pane));
+    ck.tabs[0].id = Some("w1:t1".into());
+    for i in 2..=7 {
+        let mut extra = tab(
+            "w1",
+            "ck1",
+            Some(pane(&format!("w1:p{i}"), "/tmp/hide-failed-restore")),
+        );
+        extra.id = Some(format!("w1:t{i}"));
+        extra.label = Some(format!("tab-{i}"));
+        ck.tabs.push(extra);
+    }
+    runtime.snapshot.navigator.workspaces = vec![workspace(
+        "w1",
+        "Fixture",
+        "/tmp/hide-failed-restore",
+        vec![ck],
+    )];
+    for i in 1..=7 {
+        runtime
+            .snapshot
+            .pane_layouts
+            .push(crate::model::PaneLayoutSnapshot {
+                workspace_id: "w1".into(),
+                tab_id: format!("w1:t{i}"),
+                focused_pane_id: format!("w1:p{i}"),
+                zoomed: false,
+                root: crate::model::PaneLayoutNodeSnapshot::Pane {
+                    pane_id: format!("w1:p{i}"),
+                },
+            });
+    }
+
+    // Direct request_terminal_control on the failed pane sends no Attach.
+    assert!(!runtime.request_terminal_control("w1:p1"));
+    assert!(terminals.attaches().is_empty());
+
+    // Simulate the failed pane being marked released after rotating through 6
+    // other tabs outside ATTACHED_TAB_LIMIT = 5.
+    runtime
+        .terminal_states
+        .insert("w1:p1".into(), terminal_state("released", 1));
+    runtime.snapshot.tab.id = Some("w1:t2".into());
+    runtime.track_visible_tab_attachments();
+    let _ = terminals.take();
+
+    // Revisit the failed pane's tab: neither sync_terminal_intents nor
+    // request_terminal_control may send Attach.
+    runtime.snapshot.tab.id = Some("w1:t1".into());
+    runtime.track_visible_tab_attachments();
+    assert!(!runtime.request_terminal_control("w1:p1"));
+    assert!(
+        terminals.attaches().is_empty(),
+        "revisiting a failed pane must send no Attach"
+    );
+
+    // Connected device's failed pane is also never attached during
+    // reconcile_remote_terminal_panes, while a healthy peer attaches normally.
+    let remote_failed = "remote:mini:pane:w9:p1";
+    let remote_ok = "remote:mini:pane:w9:p2";
+    let mut rf_pane = pane(remote_failed, "/tmp/hide-remote");
+    rf_pane.failed_terminal_id = Some("terminal-remote-p1".into());
+    let mut remote_ck = checkout(
+        "remote:mini:workspace:w9",
+        "remote:mini:checkout:w9",
+        "/tmp/hide-remote",
+        Some(rf_pane),
+    );
+    remote_ck.tabs[0]
+        .panes
+        .push(pane(remote_ok, "/tmp/hide-remote"));
+    runtime.snapshot.status.remote.push(RemoteStatusSnapshot {
+        target_id: "mini".to_owned(),
+        state: "connected".to_owned(),
+        message: None,
+        session: Some(RemoteSessionSnapshot {
+            workspaces: vec![workspace(
+                "remote:mini:workspace:w9",
+                "Remote",
+                "/tmp/hide-remote",
+                vec![remote_ck],
+            )],
+            agents: Vec::new(),
+            active_tab_ids: Default::default(),
+            focused_workspace_id: None,
+            focused_checkout_id: None,
+            focused_tab_id: None,
+            focused_pane_id: None,
+            pane_layouts: Vec::new(),
+            pane_hook_tokens: Default::default(),
+            issue_tokens: Default::default(),
+            issue_links: Default::default(),
+        }),
+        files: RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        unreachable_since_unix_ms: None,
+    });
+    let live: HashSet<String> = [remote_failed.to_owned(), remote_ok.to_owned()]
+        .into_iter()
+        .collect();
+    let active: HashSet<String> = live.clone();
+    runtime.reconcile_remote_terminal_panes("mini", &live, &active);
+    let attaches = terminals.attaches();
+    assert_eq!(
+        attaches,
+        vec![(remote_ok.to_owned(), false)],
+        "only the healthy remote pane may attach"
+    );
+}
+
+/// ReconnectPane on a failed restored pane routes through Engine::retry_failed_pane
+/// (for both a local pane and a connected device's pane), deduplicates while in
+/// flight, and attaches manually once the retry succeeds.
+#[test]
+fn reconnect_pane_on_failed_pane_retries_engine_and_attaches_for_local_and_remote_panes() {
+    use crate::engine::fake::{FakeEngine, reply};
+    use std::sync::mpsc::channel;
+
+    let (gate_tx, gate_rx) = channel::<()>();
+    let gate_rx = Arc::new(Mutex::new(gate_rx));
+    let local_fake = {
+        let gate_rx = Arc::clone(&gate_rx);
+        FakeEngine::start(move |method, params| match method {
+            "retry_failed_pane" => {
+                assert_eq!(params["pane"], "w1:p1");
+                let _ = gate_rx.lock().unwrap().recv();
+                reply(())
+            }
+            other => panic!("unexpected local engine call: {other}"),
+        })
+    };
+    let remote_fake = FakeEngine::start(|method, params| match method {
+        "retry_failed_pane" => {
+            assert_eq!(params["pane"], "w9:p1");
+            reply(())
+        }
+        other => panic!("unexpected remote engine call: {other}"),
+    });
+
+    let shared = SharedRuntime::new(runtime());
+    let terminals = {
+        let mut rt = shared.lock().unwrap();
+        let terminals = record_terminals(&mut rt);
+        rt.install_worker_context(shared.weak(), crate::handle::ChangeNotifier::noop());
+        rt.live = Some(live::LiveContext {
+            runtime: shared.weak(),
+            ..local_fake.live()
+        });
+        rt.install_remote_control(RemoteControlContext::new(
+            "mini",
+            remote_fake.engine(),
+            shared.weak(),
+            crate::handle::ChangeNotifier::noop(),
+        ));
+
+        let mut local_failed = pane("w1:p1", "/tmp/hide-retry-local");
+        local_failed.failed_terminal_id = Some("terminal-local".into());
+        rt.snapshot.navigator.workspaces = vec![workspace(
+            "w1",
+            "Local",
+            "/tmp/hide-retry-local",
+            vec![checkout(
+                "w1",
+                "ck1",
+                "/tmp/hide-retry-local",
+                Some(local_failed),
+            )],
+        )];
+
+        let remote_id = "remote:mini:pane:w9:p1";
+        let mut remote_failed = pane(remote_id, "/tmp/hide-retry-remote");
+        remote_failed.failed_terminal_id = Some("terminal-remote".into());
+        rt.snapshot.status.remote.push(RemoteStatusSnapshot {
+            target_id: "mini".to_owned(),
+            state: "connected".to_owned(),
+            message: None,
+            session: Some(RemoteSessionSnapshot {
+                workspaces: vec![workspace(
+                    "remote:mini:workspace:w9",
+                    "Remote",
+                    "/tmp/hide-retry-remote",
+                    vec![checkout(
+                        "remote:mini:workspace:w9",
+                        "remote:mini:checkout:w9",
+                        "/tmp/hide-retry-remote",
+                        Some(remote_failed),
+                    )],
+                )],
+                agents: Vec::new(),
+                active_tab_ids: Default::default(),
+                focused_workspace_id: None,
+                focused_checkout_id: None,
+                focused_tab_id: None,
+                focused_pane_id: None,
+                pane_layouts: Vec::new(),
+                pane_hook_tokens: Default::default(),
+                issue_tokens: Default::default(),
+                issue_links: Default::default(),
+            }),
+            files: RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            unreachable_since_unix_ms: None,
+        });
+        terminals
+    };
+
+    let reconnect = |pane_id: &str| {
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "reconnect_pane",
+            "payload": { "pane_id": pane_id }
+        }))
+        .unwrap()
+    };
+
+    // Local failed pane: first click starts retry (setting snapshot retrying=true),
+    // second click while in-flight is deduplicated.
+    assert!(shared.lock().unwrap().dispatch_json(&reconnect("w1:p1")));
+    {
+        let rt = shared.lock().unwrap();
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .expect("terminal pane snapshot created on retry");
+        assert!(snap.retrying, "retrying must be true while retry runs");
+        assert_eq!(snap.retry_error, None);
+    }
+    assert!(
+        !shared.lock().unwrap().dispatch_json(&reconnect("w1:p1")),
+        "duplicate click while retry is in flight must be ignored"
+    );
+    assert!(
+        terminals.attaches().is_empty(),
+        "must not attach before engine retry completes"
+    );
+    gate_tx.send(()).unwrap();
+    wait(&shared, "local pane retry completion", |rt| {
+        !rt.failed_pane_retries.contains("w1:p1")
+    });
+    {
+        let rt = shared.lock().unwrap();
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .unwrap();
+        assert!(!snap.retrying);
+        assert_eq!(snap.retry_error, None);
+    }
+    assert_eq!(terminals.attaches(), vec![("w1:p1".to_owned(), true)]);
+    assert_eq!(local_fake.calls().len(), 1);
+
+    // Failed retry stores a pane-local retry_error on TerminalPaneSnapshot
+    // without setting a global status.last_error.
+    {
+        let mut rt = shared.lock().unwrap();
+        rt.snapshot.status.last_error = None;
+        rt.ingest_failed_pane_retry(
+            "w1:p1",
+            Err(crate::engine::EngineError::Refused {
+                code: "holder_start_failed".to_owned(),
+                message: "folder missing".to_owned(),
+            }),
+        );
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .unwrap();
+        assert!(!snap.retrying);
+        assert!(
+            snap.retry_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("folder missing")),
+            "retry_error must carry the pane-local failure reason: {:?}",
+            snap.retry_error
+        );
+        assert!(
+            rt.snapshot.status.last_error.is_none(),
+            "failed retry must not pollute global status.last_error"
+        );
+    }
+
+    // Connected device failed pane: routes to device engine with un-scoped pane id and attaches.
+    let remote_id = "remote:mini:pane:w9:p1";
+    assert!(shared.lock().unwrap().dispatch_json(&reconnect(remote_id)));
+    wait(&shared, "remote pane retry completion", |rt| {
+        !rt.failed_pane_retries.contains(remote_id)
+    });
+    assert_eq!(terminals.attaches(), vec![(remote_id.to_owned(), true)]);
+    assert_eq!(remote_fake.calls().len(), 1);
+}

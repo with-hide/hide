@@ -478,9 +478,9 @@ impl PaneHolders for LocalPanes {
             .filter(|launch| launch.readiness == ShellReadiness::Integrated)
     }
 
-    fn terminate(&self, pane: &str) -> Result<(), HolderError> {
+    fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError> {
         match self.holders.terminate(self.owner()?, &self.service, pane) {
-            Ok(_) => Ok(()),
+            Ok(record) => Ok(Some(record.incarnation)),
             Err(CloseError::NoRecord) => Err(HolderError::NoPane {
                 message: format!("pane {pane} has no holder on this machine"),
             }),

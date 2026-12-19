@@ -121,8 +121,8 @@ Sleep, restoration failure and a local stream that can be attached again draw bo
 A start or a close that passes by itself is a small caption over whatever the terminal shows.
 Connection and sleep recovery controls stay in the body, and limited integration stays a header icon.
 The engine's explicit restoration failure is a terminal fact, independent of a saved sleep record; the pane's agent runs no process, so its row reads stopped and at rest rather than unknown ([status-model.md](../status-model.md#where-each-axis-comes-from)).
-Its pane body says the terminal could not be restored, names its folder and offers Close pane; raw details remain in diagnostics.
-Visiting this pane preserves a saved conversation and its title without waking it, and neither Wake nor attach Retry is offered as terminal recovery.
+Its body names the folder and offers Retry (disabled offline or while retrying as `Retrying…`) beside Close pane; failed retries update the body without a global banner.
+Visiting preserves saved sessions without waking or attaching; Retry sends `reconnect_pane` to settle, restart, attach, and resume locally or on a device.
 A missing folder alone never establishes restoration failure.
 An explicit close rereads the failed terminal's incarnation and failure before sending the close, and keeps the pane until the engine confirms removal.
 A whole-tab close requires the same pane membership; a nonfailed peer must be quiet or the same terminal included in the existing close confirmation.

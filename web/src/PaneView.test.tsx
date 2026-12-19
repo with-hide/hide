@@ -130,3 +130,79 @@ it("draws what the session made in one order: its views, then its work chip, the
     await unmount();
   }
 });
+
+it("offers Retry beside Close pane on a failed restored pane and dispatches one reconnect_pane event", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  initializeInterfaceI18n("en");
+  useShellStore.setState({
+    agents: [],
+    rest: { status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: "off" }, terminal: { headers: {} } } as unknown as SnapshotRest,
+  });
+  useUiStore.setState({ screen: { kind: "workspace" } as never, overviewOpen: false, paneConversation: null });
+  const events: unknown[] = [];
+  const actions = createActions((event) => {
+    events.push(event);
+    return true;
+  });
+  const failedPane: PaneRow = { ...PANE, id: "h1:p3", device_pane_id: "h1:p3", failed_terminal_id: "terminal-h1-p3" };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={undefined} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const retry = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(retry).not.toBeNull();
+    expect(retry?.textContent).toBe("Retry");
+    expect(retry?.disabled).toBe(false);
+    await act(async () => {
+      retry?.click();
+    });
+    expect(events).toEqual([{ schema_version: 2, kind: "reconnect_pane", payload: { pane_id: "h1:p3" } }]);
+
+    // In-flight retry disables the button and shows Retrying… with aria-busy.
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: true }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const retrying = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(retrying?.disabled).toBe(true);
+    expect(retrying?.getAttribute("aria-busy")).toBe("true");
+    expect(retrying?.textContent).toBe("Retrying…");
+
+    // Failed retry shows the pane-local reason on the pane body and re-enables Retry.
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: false, retry_error: "folder missing" }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const failedAgain = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(failedAgain?.disabled).toBe(false);
+    expect(container.querySelector("[data-pane-restore-error='true']")?.textContent).toBe("folder missing");
+
+    // Offline connected device disables Retry so it cannot be pressed while disconnected.
+    const remotePane: PaneRow = { ...failedPane, id: "remote:mini:pane:h1:p3", device_id: "mini", device_pane_id: "h1:p3" };
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={remotePane} transport={undefined} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} local={false} offline />
+        </TooltipProvider>,
+      ),
+    );
+    const offlineRetry = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='remote:mini:pane:h1:p3']");
+    expect(offlineRetry?.disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

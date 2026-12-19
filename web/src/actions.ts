@@ -4166,6 +4166,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     closeTab,
 
+    /**
+     * Reconnects a terminal transport or retries a pane whose restore or
+     * initial holder start failed, on this machine or a connected device.
+     */
+    reconnectPane(paneId: string) {
+      dispatch({ schema_version: 2, kind: "reconnect_pane", payload: { pane_id: paneId } });
+    },
+
     closePane(paneId?: string) {
       const id = paneId ?? keyboardPane();
       if (remoteContext(rest())) {

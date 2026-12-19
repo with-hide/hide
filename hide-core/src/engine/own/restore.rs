@@ -57,16 +57,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hide_agent_adapter::definition::Catalog;
-use hide_node_link::holders::HolderRecovery;
+use hide_node_link::holders::{HolderError, HolderRecovery};
 use hide_node_link::protocol::Call;
 
 use super::agents::{self, PaneAgent};
 use super::shell_line;
 use super::starts::STARTS_AT_ONCE;
 use super::store::{self, Read};
-use super::topology::{Pane, Restored, Topology};
+use super::topology::{Pane, Restored, Topology, refused};
 use super::{EngineError, Env, OwnEngine, holder_error};
 use crate::agent_start::{ShellStart, StartError};
+use crate::engine::Answer;
 use crate::model::PaneLaunch;
 use crate::node_access::{NodeLink, call_as};
 use crate::runtime::agent_choice::{choice_arguments, launch_describes};
@@ -96,6 +97,49 @@ const FOLDER_WAIT: Duration = Duration::from_secs(10);
 /// was not resumed, whether its shell would not take it or the load had not
 /// settled yet.
 const RESUME_ATTEMPTS: usize = 2;
+
+/// How many times a transient holder start failure during restore is tried
+/// (one initial attempt plus two retries with jittered backoff), so a busy
+/// restart or brief lock stall recovers by itself without looping forever.
+const RESTORE_START_ATTEMPTS: usize = 3;
+
+/// Base backoff before retry attempt `attempt` (1-indexed: 1 => first retry,
+/// 2 => second retry) plus deterministic per-pane jitter so concurrent panes
+/// do not collide on retry.
+fn restore_retry_delay(pane: &str, attempt: usize) -> Duration {
+    let base_ms: u64 = match attempt {
+        1 => 150,
+        _ => 350,
+    };
+    let hash = pane.bytes().fold(attempt as u64, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(u64::from(byte))
+    });
+    let jitter_ms = hash % 150;
+    Duration::from_millis(base_ms + jitter_ms)
+}
+
+/// Whether `error` is a transient restore start failure worth retrying:
+/// lock contention, temporary start-queue pressure, or a busy remote pane
+/// lane. An unanswered call (`reply_unknown`), permanent refusal, or
+/// unconfirmed holder liveness is never retried automatically.
+fn is_transient_restore_error(error: &EngineError) -> bool {
+    matches!(
+        error,
+        EngineError::Refused { code, .. }
+            if matches!(
+                code.as_str(),
+                "holder_start_failed"
+                    | "holder_start_queue_full"
+                    | "holder_start_timeout"
+                    | "node_busy"
+            )
+    )
+}
+
+#[allow(clippy::disallowed_methods)] // bounded jittered backoff between transient restore start retries
+fn sleep_restore_retry(delay: Duration) {
+    std::thread::sleep(delay);
+}
 
 /// The name of the tab running holders the saved session does not place
 /// are gathered in.
@@ -153,11 +197,11 @@ struct Restart {
 }
 
 /// What starting every pane of a restore left: the panes that could not
-/// start, with why, the agents to resume, in `restarts` order, and the panes
-/// whose agent opened a shell that is not resumed, with the line that says
-/// why.
+/// start, with their error, the agents to resume, in `restarts` order, and
+/// the panes whose agent opened a shell that is not resumed, with the line
+/// that says why.
 struct Restarted {
-    failures: Vec<(String, String)>,
+    failures: Vec<(String, EngineError)>,
     resumes: Vec<Resume>,
     left: Vec<(String, String)>,
 }
@@ -343,7 +387,7 @@ fn conversation(agent: &PaneAgent, cwd: &str) -> (String, String) {
     }
 }
 
-impl OwnEngine<'static> {
+impl OwnEngine<'_> {
     fn restore(&self, saved: &BTreeSet<String>) -> Result<Vec<Resume>, EngineError> {
         let recovery = match self.shared.holders.recovered(RECOVERY_WAIT) {
             Ok(recovery) => recovery,
@@ -524,25 +568,7 @@ impl OwnEngine<'static> {
             (idle, running)
         };
         let both: Vec<Restart> = restarts.iter().chain(&idle).cloned().collect();
-        let no_launches = BTreeMap::new();
-        let launches = self
-            .shared
-            .place
-            .as_ref()
-            .map_or(&no_launches, |place| &*place.launches);
-        let waiting = self
-            .shared
-            .place
-            .as_ref()
-            .map(|place| crate::herdr_import::waiting(&place.engine_dir))
-            .unwrap_or_default();
-        let plans = plans(
-            &self.shared.definitions.get(),
-            launches,
-            &both,
-            running,
-            &waiting,
-        );
+        let plans = self.plan_restarts(&both, running);
         let Restarted {
             failures,
             mut resumes,
@@ -575,10 +601,10 @@ impl OwnEngine<'static> {
                     !said.contains(pane)
                         && both.iter().any(|r| r.pane == *pane && r.agent.is_some())
                 })
-                .map(|(pane, why)| {
+                .map(|(pane, error)| {
                     (
                         pane.clone(),
-                        format!("its new shell could not start ({why})"),
+                        format!("its new shell could not start ({error})"),
                     )
                 }),
         );
@@ -597,38 +623,12 @@ impl OwnEngine<'static> {
             // until an agent shows in its pane, and the core ends its
             // registration. Said before a failed pane takes its agent back,
             // which a pane that runs one cannot be said of.
-            for (pane, why) in &left {
-                let Some(agent) = both
-                    .iter()
-                    .find(|restart| restart.pane == *pane)
-                    .and_then(|restart| restart.agent.as_ref())
-                else {
-                    continue;
-                };
-                if topology.not_resumed(
-                    pane,
-                    NotResumed {
-                        pane_id: pane.clone(),
-                        agent: agent.kind.clone(),
-                        session: agent.session.clone(),
-                        why: why.clone(),
-                    },
-                ) {
-                    crate::diagnostic!(serde_json::json!({
-                        "component": "own_engine",
-                        "kind": "agent.not_resumed",
-                        "pane_id": pane,
-                        "agent": agent.kind,
-                        "by_session": agent.session.is_some(),
-                        "message": why,
-                    }));
-                }
-            }
-            for (pane, why) in &failures {
+            record_not_resumed(&mut topology, &both, &left);
+            for (pane, error) in &failures {
                 if let Ok(found) = topology.pane_mut(pane) {
-                    found.failed = Some(why.clone());
+                    found.failed = Some(error.to_string());
                     // The agent never ran again, so it is still the pane's:
-                    // the next restore resumes it as this one would have.
+                    // the next restore or an explicit Retry resumes it as this one would have.
                     found.agent = restarts
                         .iter()
                         .find(|restart| restart.pane == *pane)
@@ -766,6 +766,35 @@ impl OwnEngine<'static> {
         resumes
     }
 
+    /// Plans how each pane in `restarts` resumes its saved agent (or stays a
+    /// shell with a reason), consulting the engine's launch catalog and any
+    /// waiting import records once.
+    fn plan_restarts(
+        &self,
+        restarts: &[Restart],
+        running: BTreeSet<(String, String)>,
+    ) -> BTreeMap<String, Plan> {
+        let no_launches = BTreeMap::new();
+        let launches = self
+            .shared
+            .place
+            .as_ref()
+            .map_or(&no_launches, |place| &*place.launches);
+        let waiting = self
+            .shared
+            .place
+            .as_ref()
+            .map(|place| crate::herdr_import::waiting(&place.engine_dir))
+            .unwrap_or_default();
+        plans(
+            &self.shared.definitions.get(),
+            launches,
+            restarts,
+            running,
+            &waiting,
+        )
+    }
+
     /// Starts every pane of `restarts`, [`STARTS_AT_ONCE`] at a time, each
     /// in its folder or in `home` when the folder is gone, opening with the
     /// line its plan says when its agent is not resumed.
@@ -811,14 +840,56 @@ impl OwnEngine<'static> {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .push((restart.pane.clone(), notice.clone()));
                         }
-                        match self.start_pane_replacing(
-                            &restart.pane,
-                            None,
-                            &cwd,
-                            Env::new(),
-                            notice.as_deref(),
-                            restart.previous,
-                        ) {
+                        let mut previous = restart.previous;
+                        let mut attempt = 1usize;
+                        let result = loop {
+                            let outcome = self.start_pane_replacing(
+                                &restart.pane,
+                                None,
+                                &cwd,
+                                Env::new(),
+                                notice.as_deref(),
+                                previous,
+                            );
+                            match outcome {
+                                Ok(()) => break Ok(()),
+                                Err(error)
+                                    if attempt < RESTORE_START_ATTEMPTS
+                                        && is_transient_restore_error(&error)
+                                        && self.running().is_ok()
+                                        && self.topology().pane(&restart.pane).is_ok() =>
+                                {
+                                    let delay = restore_retry_delay(&restart.pane, attempt);
+                                    crate::diagnostic!(serde_json::json!({
+                                        "component": "own_engine",
+                                        "kind": "engine.restore_start_retrying",
+                                        "pane_id": restart.pane,
+                                        "attempt": attempt,
+                                        "max_attempts": RESTORE_START_ATTEMPTS,
+                                        "delay_ms": delay.as_millis() as u64,
+                                        "message": error.to_string(),
+                                    }));
+                                    sleep_restore_retry(delay);
+                                    if self.running().is_err()
+                                        || self.topology().pane(&restart.pane).is_err()
+                                    {
+                                        break Err(error);
+                                    }
+                                    // Settle any record the failed attempt may have
+                                    // reserved so the next attempt replaces its exact
+                                    // incarnation; refuse to proceed past an unknown
+                                    // incarnation or unconfirmed close.
+                                    match self.shared.holders.terminate(&restart.pane) {
+                                        Ok(Some(incarnation)) => previous = Some(incarnation),
+                                        Err(HolderError::NoPane { .. }) => {}
+                                        Ok(None) | Err(_) => break Err(error),
+                                    }
+                                    attempt += 1;
+                                }
+                                Err(error) => break Err(error),
+                            }
+                        };
+                        match result {
                             Ok(()) if resumable => {
                                 started
                                     .lock()
@@ -831,12 +902,13 @@ impl OwnEngine<'static> {
                                     "component": "own_engine",
                                     "kind": "engine.restore_start_failed",
                                     "pane_id": restart.pane,
+                                    "attempts": attempt,
                                     "message": error.to_string(),
                                 }));
                                 failures
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    .push((restart.pane.clone(), error.to_string()));
+                                    .push((restart.pane.clone(), error));
                             }
                         }
                     }
@@ -1216,6 +1288,135 @@ impl OwnEngine<'static> {
         }
     }
 
+    /// Operator-initiated Retry for a pane whose restore or initial start
+    /// failed: settles any stale holder record (learning its exact incarnation
+    /// from the node) and pending intent, starts a fresh holder through the
+    /// same restore path, clears the failure, and resumes its saved agent
+    /// conversation if one is planned.
+    pub(super) fn retry_failed_pane_now(&self, pane: &str) -> Answer<()> {
+        self.restored()?;
+        let (cwd, agent, running) = {
+            let topology = self.topology();
+            let held = topology.pane(pane)?;
+            if held.failed.is_none() {
+                return Ok(());
+            }
+            if held.closing {
+                return Err(refused("pane_closing", format!("pane {pane} is closing")));
+            }
+            let running: BTreeSet<(String, String)> = topology
+                .panes()
+                .filter(|(id, p)| *id != pane && p.failed.is_none())
+                .filter_map(|(_, p)| Some(conversation(p.agent.as_ref()?, &p.cwd)))
+                .collect();
+            (held.cwd.clone(), held.agent.clone(), running)
+        };
+        // Settle any leftover Reserved/Preparing/Ended record and clear Known::Failed
+        // before reserving a fresh incarnation; take the settled incarnation from
+        // the node rather than a topology cache so every failed pane (restore,
+        // new tab/split, renewal loss, or unanswered reserve) replaces its real
+        // record. An older node that answers null leaves the incarnation unknown
+        // and is refused clearly rather than colliding on reserve(None).
+        let previous = match self.shared.holders.terminate(pane) {
+            Ok(Some(incarnation)) => Some(incarnation),
+            Err(HolderError::NoPane { .. }) => None,
+            Ok(None) => {
+                return Err(refused(
+                    "device_update_required",
+                    "this device's Hide is older; update it to retry failed panes".to_owned(),
+                ));
+            }
+            Err(error) => return Err(holder_error(error)),
+        };
+        self.release_closed(&[pane.to_owned()])?;
+
+        let restarts = vec![Restart {
+            pane: pane.to_owned(),
+            cwd,
+            agent: agent.clone(),
+            previous,
+        }];
+        let plans = self.plan_restarts(&restarts, running);
+        let home = self.home().ok();
+        let Restarted {
+            mut failures,
+            resumes,
+            left,
+        } = self.start_restarts(&restarts, &plans, home.as_deref());
+        if let Some((_, error)) = failures.pop() {
+            {
+                let mut topology = self.topology();
+                if let Ok(found) = topology.pane_mut(pane) {
+                    found.failed = Some(error.to_string());
+                }
+            }
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "engine.pane_retry_failed",
+                "pane_id": pane,
+                "message": error.to_string(),
+            }));
+            self.changed();
+            return Err(error);
+        }
+
+        let resumable = !resumes.is_empty();
+        let closed = {
+            let mut topology = self.topology();
+            match topology.pane_mut(pane) {
+                Ok(found) => {
+                    found.failed = None;
+                    if resumable {
+                        let saved_agent = found.agent.take().or(agent.clone());
+                        found.restored = saved_agent.map(Restored::Resume);
+                    } else {
+                        if !left.is_empty() {
+                            found.agent = None;
+                        }
+                        found.restored = None;
+                    }
+                    record_not_resumed(&mut topology, &restarts, &left);
+                    false
+                }
+                Err(_) => true,
+            }
+        };
+        if closed {
+            let _ = self.end_panes(&[pane.to_owned()]);
+            return Err(refused(
+                "pane_not_found",
+                format!("pane {pane} does not exist"),
+            ));
+        }
+
+        crate::diagnostic!(serde_json::json!({
+            "component": "own_engine",
+            "kind": "engine.pane_retried",
+            "pane_id": pane,
+            "resuming": resumable,
+        }));
+        self.changed();
+
+        if resumable {
+            let shared = Arc::downgrade(&self.shared);
+            if let Err(error) = std::thread::Builder::new()
+                .name("hide-own-engine-pane-retry-resume".into())
+                .spawn(move || {
+                    OwnEngine::resume_agents(&shared, &resumes);
+                })
+            {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "own_engine",
+                    "kind": "agent.resume_not_typed",
+                    "pane_id": pane,
+                    "message": format!("the pane retry resume thread could not start: {error}"),
+                    "final": true,
+                }));
+            }
+        }
+        Ok(())
+    }
+
     /// Every saved pane, when the node never said which run: none is
     /// started over a holder that may still run.
     fn mark_unrestored(&self, saved: &BTreeSet<String>, why: &str) {
@@ -1228,5 +1429,663 @@ impl OwnEngine<'static> {
             }
         }
         self.changed();
+    }
+}
+
+/// Records every agent whose resume will not be typed so the session names it
+/// and the core ends its registration.
+fn record_not_resumed(topology: &mut Topology, restarts: &[Restart], left: &[(String, String)]) {
+    for (pane, why) in left {
+        let Some(agent) = restarts
+            .iter()
+            .find(|restart| restart.pane == *pane)
+            .and_then(|restart| restart.agent.as_ref())
+        else {
+            continue;
+        };
+        if topology.not_resumed(
+            pane,
+            NotResumed {
+                pane_id: pane.clone(),
+                agent: agent.kind.clone(),
+                session: agent.session.clone(),
+                why: why.clone(),
+            },
+        ) {
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "agent.not_resumed",
+                "pane_id": pane,
+                "agent": agent.kind,
+                "by_session": agent.session.is_some(),
+                "message": why,
+            }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    use hide_node_link::holders::{
+        HolderError, HolderForeground, HolderIntent, HolderProcess, HolderProcesses, HolderProof,
+        HolderRecovery, HolderRequest, HolderReservation, HolderScroll, HolderStart, PaneEnded,
+        PaneFactsSink, PaneHolders, PaneInput, PaneRead, PaneText, RecoverablePane, ScreenRules,
+        StyledRead,
+    };
+
+    use super::super::Place;
+    use super::*;
+    use crate::engine::{Engine, Wait};
+
+    struct StubNode;
+    impl NodeLink for StubNode {
+        fn call(
+            &self,
+            call: Call,
+            _timeout: Duration,
+        ) -> Result<hide_node_link::link::LinkAnswer, hide_node_link::link::LinkError> {
+            match call {
+                Call::Directory { path } => Ok(serde_json::json!(path).into()),
+                Call::AgentInstalled { .. } => Ok(serde_json::json!(null).into()),
+                _ => Err(hide_node_link::link::LinkError::NotConnected(
+                    "stub node".to_owned(),
+                )),
+            }
+        }
+    }
+
+    type TerminateOutcome = Result<Option<u64>, HolderError>;
+
+    #[derive(Default)]
+    struct RetryHolders {
+        recovery: HolderRecovery,
+        issued: AtomicU64,
+        next_incarnation: AtomicU64,
+        records: Mutex<BTreeMap<String, u64>>,
+        reserve_outcomes: Mutex<BTreeMap<String, VecDeque<Result<(), HolderError>>>>,
+        start_outcomes: Mutex<BTreeMap<String, VecDeque<Result<(), HolderError>>>>,
+        terminate_outcomes: Mutex<BTreeMap<String, VecDeque<TerminateOutcome>>>,
+        reserve_calls: Mutex<BTreeMap<String, Vec<Option<u64>>>>,
+        terminates: Mutex<Vec<String>>,
+        typed: (Mutex<Vec<(String, String)>>, Condvar),
+    }
+
+    impl RetryHolders {
+        fn new(recovery: HolderRecovery, base_incarnation: u64) -> Arc<Self> {
+            let records: BTreeMap<String, u64> = recovery
+                .recoverable
+                .iter()
+                .map(|record| (record.pane.clone(), record.incarnation))
+                .collect();
+            Arc::new(Self {
+                recovery,
+                issued: AtomicU64::new(0),
+                next_incarnation: AtomicU64::new(base_incarnation),
+                records: Mutex::new(records),
+                ..Self::default()
+            })
+        }
+
+        fn script_reserve(&self, pane: &str, outcomes: Vec<Result<(), HolderError>>) {
+            self.reserve_outcomes
+                .lock()
+                .unwrap()
+                .insert(pane.to_owned(), outcomes.into());
+        }
+
+        fn script_start(&self, pane: &str, outcomes: Vec<Result<(), HolderError>>) {
+            self.start_outcomes
+                .lock()
+                .unwrap()
+                .insert(pane.to_owned(), outcomes.into());
+        }
+
+        fn script_terminate(&self, pane: &str, outcomes: Vec<Result<Option<u64>, HolderError>>) {
+            self.terminate_outcomes
+                .lock()
+                .unwrap()
+                .insert(pane.to_owned(), outcomes.into());
+        }
+
+        fn reserve_count(&self, pane: &str) -> usize {
+            self.reserve_calls
+                .lock()
+                .unwrap()
+                .get(pane)
+                .map_or(0, Vec::len)
+        }
+
+        fn reserve_previous(&self, pane: &str) -> Vec<Option<u64>> {
+            self.reserve_calls
+                .lock()
+                .unwrap()
+                .get(pane)
+                .cloned()
+                .unwrap_or_default()
+        }
+
+        fn wait_for_typed(&self, pane: &str, needle: &str, timeout: Duration) -> Option<String> {
+            let deadline = Instant::now() + timeout;
+            let mut guard = self.typed.0.lock().unwrap();
+            loop {
+                if let Some((_, line)) = guard
+                    .iter()
+                    .find(|(p, line)| p == pane && line.contains(needle))
+                {
+                    return Some(line.clone());
+                }
+                let left = deadline.checked_duration_since(Instant::now())?;
+                let (next, _) = self.typed.1.wait_timeout(guard, left).unwrap();
+                guard = next;
+            }
+        }
+    }
+
+    impl PaneHolders for RetryHolders {
+        fn request(&self) -> Result<HolderRequest, HolderError> {
+            Ok(HolderRequest {
+                owner: 1,
+                number: self.issued.fetch_add(1, Ordering::Relaxed) + 1,
+            })
+        }
+        fn retire(&self, _: HolderRequest) -> Result<(), HolderError> {
+            Ok(())
+        }
+        fn reserve(
+            &self,
+            start: &HolderStart,
+            previous: Option<u64>,
+            _: HolderRequest,
+        ) -> Result<HolderReservation, HolderError> {
+            self.reserve_calls
+                .lock()
+                .unwrap()
+                .entry(start.pane.clone())
+                .or_default()
+                .push(previous);
+            let scripted = self
+                .reserve_outcomes
+                .lock()
+                .unwrap()
+                .get_mut(&start.pane)
+                .and_then(VecDeque::pop_front);
+            if let Some(Err(err)) = scripted {
+                return Err(err);
+            }
+            let mut records = self.records.lock().unwrap();
+            let existing = records.get(&start.pane).copied();
+            if existing != previous {
+                return Err(HolderError::Refused {
+                    code: "pane_conflict".to_owned(),
+                    message: format!(
+                        "pane {} already has incarnation {existing:?}, not {previous:?}",
+                        start.pane
+                    ),
+                });
+            }
+            let incarnation = self.next_incarnation.fetch_add(1, Ordering::Relaxed) + 1;
+            records.insert(start.pane.clone(), incarnation);
+            Ok(HolderReservation { incarnation })
+        }
+        fn start_reserved(
+            &self,
+            start: &HolderStart,
+            _: HolderReservation,
+            _: HolderRequest,
+        ) -> Result<(), HolderError> {
+            let scripted = self
+                .start_outcomes
+                .lock()
+                .unwrap()
+                .get_mut(&start.pane)
+                .and_then(VecDeque::pop_front);
+            scripted.unwrap_or(Ok(()))
+        }
+        fn cancel(&self, _: &HolderIntent, _: HolderRequest) -> Result<(), HolderError> {
+            Ok(())
+        }
+        fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError> {
+            self.terminates.lock().unwrap().push(pane.to_owned());
+            if let Some(scripted) = self
+                .terminate_outcomes
+                .lock()
+                .unwrap()
+                .get_mut(pane)
+                .and_then(VecDeque::pop_front)
+            {
+                return scripted;
+            }
+            match self.records.lock().unwrap().get(pane).copied() {
+                Some(incarnation) => Ok(Some(incarnation)),
+                None => Err(HolderError::NoPane {
+                    message: format!("pane {pane} has no holder on this machine"),
+                }),
+            }
+        }
+        fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
+            Ok(("$ ".to_owned(), false))
+        }
+        fn read_with_screen(&self, _: &str, _: u16, _: Duration) -> Result<PaneRead, HolderError> {
+            Ok(PaneRead {
+                body: PaneText {
+                    text: "$ ".to_owned(),
+                    truncated: false,
+                },
+                screen: None,
+            })
+        }
+        fn read_styled(&self, _: &str, _: StyledRead) -> Result<(String, bool), HolderError> {
+            Ok(("$ ".to_owned(), false))
+        }
+        fn read_visible(&self, _: &str) -> Result<String, HolderError> {
+            Ok("$ ".to_owned())
+        }
+        fn scroll(&self, _: &str, _: Option<u64>) -> Result<HolderScroll, HolderError> {
+            Ok(HolderScroll {
+                offset_from_bottom: 0,
+                max_offset_from_bottom: 0,
+            })
+        }
+        fn processes(&self, _: &str, _: Duration) -> Result<HolderProcesses, HolderError> {
+            Ok(HolderProcesses {
+                shell: 42,
+                foreground: Some(HolderForeground {
+                    group: 42,
+                    members: vec![(42, "zsh".to_owned())],
+                    folders: Some(Vec::new()),
+                }),
+            })
+        }
+        fn process(
+            &self,
+            _: &str,
+            _: u32,
+            _: Duration,
+        ) -> Result<Option<HolderProcess>, HolderError> {
+            Ok(None)
+        }
+        fn proof(&self, _: &str) -> Result<HolderProof, HolderError> {
+            Ok(HolderProof {
+                incarnation: 1,
+                program: 42,
+                started: 1,
+            })
+        }
+        fn input(&self, pane: &str, input: PaneInput) -> Result<(), HolderError> {
+            let text = match input {
+                PaneInput::Bytes(b) | PaneInput::Paste(b) => {
+                    String::from_utf8_lossy(&b).into_owned()
+                }
+                PaneInput::Keys(_) => String::new(),
+            };
+            self.typed.0.lock().unwrap().push((pane.to_owned(), text));
+            self.typed.1.notify_all();
+            Ok(())
+        }
+        fn letter(
+            &self,
+            _: &str,
+            _: Vec<PaneInput>,
+            _: PaneInput,
+            _: Duration,
+        ) -> Result<(), HolderError> {
+            Ok(())
+        }
+        fn recovered(&self, _: Duration) -> Result<HolderRecovery, HolderError> {
+            Ok(self.recovery.clone())
+        }
+        fn watch_ends(&self, _: PaneEnded) {}
+        fn watch_facts(&self, _: PaneFactsSink) {}
+        fn set_rules(&self, _: &str, _: Option<ScreenRules>) -> Result<(), HolderError> {
+            Ok(())
+        }
+    }
+
+    fn write_saved_session(engine_dir: &Path, cwd: &str, panes: &[(&str, Option<(&str, &str)>)]) {
+        std::fs::create_dir_all(engine_dir).unwrap();
+        let tabs: Vec<serde_json::Value> = panes
+            .iter()
+            .enumerate()
+            .map(|(idx, (pane_id, agent))| {
+                let tab_id = format!("h1:t{}", idx + 1);
+                serde_json::json!({
+                    "id": tab_id,
+                    "label": format!("tab-{}", idx + 1),
+                    "focused": pane_id,
+                    "zoomed": false,
+                    "root": { "type": "pane", "id": pane_id },
+                    "panes": [{
+                        "id": pane_id,
+                        "cwd": cwd,
+                        "label": null,
+                        "tokens": {},
+                        "agent": agent.map(|(kind, session)| serde_json::json!({
+                            "kind": kind,
+                            "name": null,
+                            "session": session,
+                        }))
+                    }]
+                })
+            })
+            .collect();
+        let saved = serde_json::json!({
+            "format": 1,
+            "workspace_numbers": 1,
+            "focused_workspace": "h1",
+            "workspaces": [{
+                "id": "h1",
+                "label": "test",
+                "tokens": {},
+                "worktree": null,
+                "active_tab": "h1:t1",
+                "tab_numbers": panes.len(),
+                "pane_numbers": panes.len(),
+                "tabs": tabs,
+            }]
+        });
+        std::fs::write(
+            engine_dir.join("session.json"),
+            serde_json::to_string_pretty(&saved).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn make_place(root: &Path) -> Place {
+        let engine_dir = root.join("engine");
+        let home_dir = root.join("home");
+        std::fs::create_dir_all(&home_dir).unwrap();
+        let home = hide_platform::path::to_wire(&home_dir).unwrap();
+        Place {
+            engine_dir,
+            home,
+            node: Arc::new(StubNode),
+            windows: false,
+            definitions: Arc::new(Catalog::read(Vec::new())),
+            launches: Arc::new(BTreeMap::new()),
+            switched: false,
+        }
+    }
+
+    fn lock_timeout() -> HolderError {
+        HolderError::Refused {
+            code: "holder_start_failed".to_owned(),
+            message: "the records' lock was held for 5 s".to_owned(),
+        }
+    }
+
+    #[test]
+    fn transient_restore_failures_are_retried_bounded_times_and_permanent_or_unanswered_are_not() {
+        let root = tempfile::tempdir().unwrap();
+        let place = make_place(root.path());
+        write_saved_session(
+            &place.engine_dir,
+            &place.home,
+            &[
+                ("h1:p1", None),
+                ("h1:p2", None),
+                ("h1:p3", None),
+                ("h1:p4", None),
+            ],
+        );
+        let holders = RetryHolders::new(HolderRecovery::default(), 100);
+        // p1: fails twice transiently, succeeds on 3rd attempt -> recovered!
+        holders.script_reserve(
+            "h1:p1",
+            vec![Err(lock_timeout()), Err(lock_timeout()), Ok(())],
+        );
+        // p2: fails persistently with transient error -> stops at RESTORE_START_ATTEMPTS (3).
+        holders.script_reserve(
+            "h1:p2",
+            vec![
+                Err(lock_timeout()),
+                Err(lock_timeout()),
+                Err(lock_timeout()),
+                Ok(()),
+            ],
+        );
+        // p3: unanswered start -> must NEVER retry automatically (1 attempt only).
+        holders.script_start(
+            "h1:p3",
+            vec![Err(HolderError::Unreachable {
+                message: "the holder said nothing within 10 s".to_owned(),
+            })],
+        );
+        // p4: permanent refusal (Liveness::Unknown / holder_unconfirmed) -> 1 attempt only.
+        holders.script_reserve(
+            "h1:p4",
+            vec![Err(HolderError::Refused {
+                code: "holder_unconfirmed".to_owned(),
+                message: "earlier holder liveness unknown".to_owned(),
+            })],
+        );
+
+        let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
+        engine.wait_restored(Duration::from_secs(10)).unwrap();
+
+        let session = engine.session(Wait::Each(Duration::from_secs(5))).unwrap();
+        let failed = |pane_id: &str| {
+            session
+                .panes
+                .iter()
+                .find(|p| p.pane_id == pane_id)
+                .unwrap()
+                .restore_error
+                .is_some()
+        };
+        assert!(!failed("h1:p1"), "p1 must recover on attempt 3");
+        assert!(failed("h1:p2"), "p2 must fail after bounded retries");
+        assert!(failed("h1:p3"), "p3 unanswered must fail without retry");
+        assert!(
+            failed("h1:p4"),
+            "p4 permanent refusal must fail without retry"
+        );
+
+        assert_eq!(holders.reserve_count("h1:p1"), 3);
+        assert_eq!(holders.reserve_count("h1:p2"), RESTORE_START_ATTEMPTS);
+        assert_eq!(holders.reserve_count("h1:p3"), 1);
+        assert_eq!(holders.reserve_count("h1:p4"), 1);
+    }
+
+    #[test]
+    fn retry_failed_pane_settles_stale_record_starts_fresh_holder_and_resumes_saved_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let place = make_place(root.path());
+        let session_id = "00000000-0000-4000-8000-000000000001";
+        write_saved_session(
+            &place.engine_dir,
+            &place.home,
+            &[("h1:p1", Some(("claude-code", session_id)))],
+        );
+        let recovery = HolderRecovery {
+            recoverable: vec![RecoverablePane {
+                pane: "h1:p1".to_owned(),
+                cwd: Some(place.home.clone()),
+                incarnation: 3600,
+            }],
+            ..HolderRecovery::default()
+        };
+        let holders = RetryHolders::new(recovery, 3600);
+        // All 3 restore attempts succeed at reserve (writing 3601, 3602, 3603)
+        // and fail at start_reserved, leaving h1:p1 failed with incarnation 3603.
+        holders.script_start(
+            "h1:p1",
+            vec![
+                Err(lock_timeout()),
+                Err(lock_timeout()),
+                Err(lock_timeout()),
+            ],
+        );
+
+        let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
+        engine.wait_restored(Duration::from_secs(10)).unwrap();
+
+        let before = engine.session(Wait::Each(Duration::from_secs(5))).unwrap();
+        assert!(
+            before
+                .panes
+                .iter()
+                .find(|p| p.pane_id == "h1:p1")
+                .unwrap()
+                .restore_error
+                .is_some(),
+            "pane must start failed after 3 restore failures"
+        );
+        assert_eq!(
+            holders.reserve_previous("h1:p1"),
+            vec![Some(3600), Some(3601), Some(3602)],
+            "each retry must advance previous to the incarnation reserved by the failed attempt"
+        );
+
+        // Now operator clicks Retry: start_outcomes queue is drained so start succeeds.
+        holders.terminates.lock().unwrap().clear();
+        engine
+            .retry_failed_pane(Wait::Each(Duration::from_secs(10)), "h1:p1")
+            .expect("retry_failed_pane must succeed");
+
+        assert!(
+            holders
+                .terminates
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p == "h1:p1"),
+            "retry must settle any stale record before reserving"
+        );
+        assert_eq!(
+            holders.reserve_previous("h1:p1").last().copied(),
+            Some(Some(3603)),
+            "retry must pass the last reserved incarnation as previous"
+        );
+
+        let after = engine.session(Wait::Each(Duration::from_secs(5))).unwrap();
+        assert_eq!(
+            after
+                .panes
+                .iter()
+                .find(|p| p.pane_id == "h1:p1")
+                .unwrap()
+                .restore_error,
+            None,
+            "retry must clear restore_error"
+        );
+
+        // Saved Claude Code conversation must resume in the recovered pane.
+        let resumed_line = holders
+            .wait_for_typed("h1:p1", session_id, Duration::from_secs(5))
+            .expect("saved Claude Code session resume line must be typed");
+        assert!(
+            resumed_line.contains("claude") && resumed_line.contains(session_id),
+            "unexpected resume line: {resumed_line}"
+        );
+    }
+
+    #[test]
+    fn retry_failed_pane_recovers_non_restore_failed_pane_from_settled_incarnation() {
+        let root = tempfile::tempdir().unwrap();
+        let place = make_place(root.path());
+        write_saved_session(&place.engine_dir, &place.home, &[("h1:p1", None)]);
+        let holders = RetryHolders::new(HolderRecovery::default(), 400);
+        // The new tab's pane (h1:p2) reserves incarnation 402, then fails start_reserved
+        // asynchronously via OnFailure::Mark (no restore path ever saw it).
+        holders.script_start("h1:p2", vec![Err(lock_timeout())]);
+
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        engine.wait_restored(Duration::from_secs(10)).unwrap();
+
+        let (changed_tx, changed_rx) = std::sync::mpsc::channel::<()>();
+        *engine.shared.wake.lock().unwrap() = Some(Arc::new(move || {
+            let _ = changed_tx.send(());
+        }));
+
+        let (_, pane_id) = engine
+            .create_tab(
+                Wait::Each(Duration::from_secs(5)),
+                "h1",
+                &place.home,
+                "new",
+                true,
+                Env::new(),
+            )
+            .unwrap();
+        assert_eq!(pane_id, "h1:p2");
+
+        // Wait on the engine's change notification for start_after_answer to mark h1:p2 failed.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let session = engine.session(Wait::Each(Duration::from_secs(5))).unwrap();
+            if session
+                .panes
+                .iter()
+                .find(|p| p.pane_id == pane_id)
+                .is_some_and(|p| p.restore_error.is_some())
+            {
+                break;
+            }
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .expect("new tab pane did not fail in time");
+            let _ = changed_rx.recv_timeout(left);
+        }
+
+        // Retry settles the existing record via terminate() -> Ok(Some(402)) and
+        // reserves with previous=Some(402) instead of hitting pane_conflict on None.
+        engine
+            .retry_failed_pane(Wait::Each(Duration::from_secs(10)), &pane_id)
+            .expect("non-restore failed pane retry must succeed");
+
+        assert_eq!(
+            holders.reserve_previous(&pane_id),
+            vec![None, Some(402)],
+            "retry must replace the settled record's incarnation from terminate()"
+        );
+        let after = engine.session(Wait::Each(Duration::from_secs(5))).unwrap();
+        assert_eq!(
+            after
+                .panes
+                .iter()
+                .find(|p| p.pane_id == pane_id)
+                .unwrap()
+                .restore_error,
+            None
+        );
+    }
+
+    #[test]
+    fn retry_failed_pane_refuses_when_older_node_terminate_hides_incarnation() {
+        let root = tempfile::tempdir().unwrap();
+        let place = make_place(root.path());
+        write_saved_session(&place.engine_dir, &place.home, &[("h1:p1", None)]);
+        let holders = RetryHolders::new(HolderRecovery::default(), 500);
+        holders.script_reserve(
+            "h1:p1",
+            vec![Err(HolderError::Refused {
+                code: "holder_unconfirmed".to_owned(),
+                message: "earlier holder liveness unknown".to_owned(),
+            })],
+        );
+
+        let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
+        engine.wait_restored(Duration::from_secs(10)).unwrap();
+
+        // Older device node answers PaneCall::Terminate with null -> Ok(None).
+        holders.script_terminate("h1:p1", vec![Ok(None)]);
+        let before_reserves = holders.reserve_count("h1:p1");
+        let err = engine
+            .retry_failed_pane(Wait::Each(Duration::from_secs(5)), "h1:p1")
+            .expect_err("older node hiding settled incarnation must refuse retry");
+        assert!(
+            matches!(err, EngineError::Refused { ref code, .. } if code == "device_update_required"),
+            "expected device_update_required refusal, got {err:?}"
+        );
+        assert_eq!(
+            holders.reserve_count("h1:p1"),
+            before_reserves,
+            "retry must not call reserve(None) when terminate() hid the incarnation"
+        );
     }
 }
