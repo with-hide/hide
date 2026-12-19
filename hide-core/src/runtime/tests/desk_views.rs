@@ -2601,6 +2601,49 @@ fn choosing_another_pane_of_a_paired_tab_keeps_one_owner_on_both_sides() {
     );
 }
 
+/// Focus mode shows the pane's View the operator last had in front, else
+/// its newest: on entering, on entering again after leaving, and on coming
+/// back to the pane from another, as ⌘E's fold already does (operator
+/// decision 2026-12-19, replacing D-49's unseen first).
+#[test]
+fn focus_mode_shows_the_view_the_operator_last_had_in_front() {
+    let (mut runtime, _checkout, directory) = setup("pair-last-seen");
+    engine_splits_first_tab(&mut runtime, &directory);
+    control_file(&mut runtime, "w-order:t1:p", &directory, "a.md", "a");
+    control_file(&mut runtime, "w-order:t1:p", &directory, "b.md", "b");
+    control_file(&mut runtime, "w-order:t1:q", &directory, "c.md", "c");
+    pair_event(&mut runtime, Some("w-order:t1:p"));
+    assert_eq!(fronts(&runtime, &directory), ["b.md"], "never looked at: the newest");
+
+    let a = display_id(&runtime, &directory, "a.md");
+    view_act(
+        &mut runtime,
+        &directory,
+        serde_json::json!({"action": "focus", "display_id": a}),
+    );
+    assert_eq!(fronts(&runtime, &directory), ["a.md"]);
+
+    pair_event(&mut runtime, None);
+    pair_event(&mut runtime, Some("w-order:t1:p"));
+    assert_eq!(
+        fronts(&runtime, &directory),
+        ["a.md"],
+        "entering again: what the operator last had in front, not the newest"
+    );
+
+    runtime.dispatch_json(&operator_focus_event("w-order:t1:q"));
+    runtime.sync_workspace_view();
+    assert_eq!(fronts(&runtime, &directory), ["c.md"]);
+    runtime.dispatch_json(&operator_focus_event("w-order:t1:p"));
+    runtime.sync_workspace_view();
+    assert_eq!(drawn_pair(&runtime), Some(paired(TABS[0], "w-order:t1:p")));
+    assert_eq!(
+        fronts(&runtime, &directory),
+        ["a.md"],
+        "coming back to the pane: the same"
+    );
+}
+
 fn front_pair(runtime: &Runtime) -> crate::model::PairViewSnapshot {
     runtime
         .snapshot
