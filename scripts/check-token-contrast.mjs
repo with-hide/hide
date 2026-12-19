@@ -156,6 +156,7 @@ export function layerFailures(tokens) {
         check(`${layer} on ${under}:`, at(layer), at(under), floor(dark, light));
       }
       check('--pane-veil over --background:', over(tokens, '--pane-veil', mode, at('--background')), at('--background'), floor(1.05, 1.04));
+      check('--pane-veil-soft over --background:', over(tokens, '--pane-veil-soft', mode, at('--background')), at('--background'), floor(1.015, 1.015));
       const selected = tokens['--opacity-selected-fill']?.value;
       const surfaces = FILL_SURFACES.map(name => [name, at(name)]);
       if (selected !== undefined) {

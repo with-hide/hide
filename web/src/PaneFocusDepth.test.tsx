@@ -7,6 +7,7 @@ import { AgentAreas } from "./AgentAreas";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { PaneCanvas, RemotePaneCanvas } from "./PaneGrid";
+import { PairLayer } from "./PairLayer";
 import { PaneView } from "./PaneView";
 import { frameStyle, type RemoteView } from "./remote";
 import type { Checkout, PaneLayout, PaneRow, SnapshotRest, Tab, ViewDisplaySnapshot, ViewLayoutSnapshot } from "./snapshot";
@@ -428,5 +429,117 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
       );
     });
     expect(container.querySelector("[data-pane-veil]")).toBeNull();
+  });
+
+  it("draws no veil at all in focus mode on either the paired pane or its View areas, and restores the veil outside focus mode", async () => {
+    const p1 = makePane("p1", "Claude Code");
+    const p2 = makePane("p2", "zsh");
+    const tab: Tab = {
+      id: "t1",
+      workspace_id: "ws1",
+      checkout_id: "c1",
+      label: "Claude",
+      empty: false,
+      delegated: false,
+      panes: [p1, p2],
+      sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: "p1" },
+    };
+    const layout: PaneLayout = {
+      workspace_id: "ws1",
+      tab_id: "t1",
+      focused_pane_id: "p1",
+      zoomed: false,
+      root: { type: "split", direction: "right", ratio: 0.5, first: { type: "pane", pane_id: "p1" }, second: { type: "pane", pane_id: "p2" } },
+    };
+    const makeDisplay = (id: string, label: string): ViewDisplaySnapshot => ({
+      id, label, kind: "file", state: "opening", tab_id: null, preview: false, path: `/work/app/${label}`,
+    } as ViewDisplaySnapshot);
+    const viewLayout: ViewLayoutSnapshot = {
+      root: {
+        split: {
+          id: "vs1",
+          axis: "row",
+          ratio: 0.5,
+          first: { area: { id: "v1", active: "d1", displays: [makeDisplay("d1", "README.md")] } },
+          second: { area: { id: "v2", active: "d2", displays: [makeDisplay("d2", "notes.md")] } },
+        },
+      },
+      active_area: "v1",
+      display_count: 2,
+      limits: { areas: 6, depth: 3, displays: 32 },
+    };
+    const checkout: Checkout = {
+      id: "c1", workspace_id: "ws1", label: "app", path: "/work/app", branch: "main", purpose: null,
+      is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "t1",
+      strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false }],
+      next_tab_label: "2", tabs: [tab], agent_scope: emptyScope(),
+    };
+    const baseRest = legacyRest({
+      navigator: {
+        focused_device_id: "local",
+        focused_checkout_id: "c1",
+        devices: [{ id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }],
+        workspaces: [{ id: "ws1", path: "/work/app", device_id: "local", label: "app", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
+      },
+      pane_layouts: [layout],
+      terminal: { panes: [], headers: {} },
+    }, []);
+    const workspaceView = {
+      device_id: "local", path: "/work/app", open: true, layout: viewLayout,
+      tray: { tab_id: "t1", shown: true, count: 2, pair: { tab_id: "t1", pane_id: "p1", alone: false, folded: [] } },
+      tool: null, document_width: null,
+      explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+      pair_mode: { on: true, ratio: 0.5 },
+    };
+    useShellStore.setState({
+      focusedPaneId: "p1",
+      rest: { ...baseRest, workspace_view: workspaceView } as unknown as SnapshotRest,
+    });
+    const actions = createActions(() => true);
+
+    await act(async () => {
+      noteKeyboardOwner({ kind: "pane", workspace: "c1", paneId: "p1" });
+      root.render(
+        <TooltipProvider>
+          <div className="relative flex h-full w-full">
+            <PairLayer checkout={checkout} paneId="p1" alone={false} paneWidth={450} covered={false} actions={actions} />
+            <ViewAreas actions={actions} />
+          </div>
+        </TooltipProvider>,
+      );
+    });
+
+    // Keyboard in the paired pane: neither the pane nor either View area wears a veil.
+    expect(container.querySelector("[data-pair-pane='p1'] [data-pane-view='p1']")).not.toBeNull();
+    expect(container.querySelector("[data-pane-veil]")).toBeNull();
+    expect(container.querySelector("[data-view-veil]")).toBeNull();
+
+    // Moving keyboard to View area v1 or v2 still leaves the paired pane and all View areas unveiled.
+    await act(async () => { noteKeyboardOwner({ kind: "view", workspace: "c1", areaId: "v1" }); });
+    expect(container.querySelector("[data-pane-veil]")).toBeNull();
+    expect(container.querySelector("[data-view-veil]")).toBeNull();
+
+    await act(async () => { noteKeyboardOwner({ kind: "view", workspace: "c1", areaId: "v2" }); });
+    expect(container.querySelector("[data-pane-veil]")).toBeNull();
+    expect(container.querySelector("[data-view-veil]")).toBeNull();
+
+    // Leaving focus mode restores the depth veil on split panes and split View areas.
+    await act(async () => {
+      useShellStore.setState({
+        rest: { ...baseRest, workspace_view: { ...workspaceView, tray: { tab_id: "t1", shown: true, count: 2, pair: null }, pair_mode: { on: false, ratio: 0.5 } } } as unknown as SnapshotRest,
+      });
+      noteKeyboardOwner({ kind: "view", workspace: "c1", areaId: "v1" });
+      root.render(
+        <TooltipProvider>
+          <div className="relative flex h-full w-full">
+            <PaneCanvas tab={tab} actions={actions} />
+            <ViewAreas actions={actions} />
+          </div>
+        </TooltipProvider>,
+      );
+    });
+    expect(container.querySelectorAll("[data-pane-veil='true']")).toHaveLength(2);
+    expect(container.querySelector("[data-view-body='v1'] [data-view-veil='false']")).not.toBeNull();
+    expect(container.querySelector("[data-view-body='v2'] [data-view-veil='true']")).not.toBeNull();
   });
 });

@@ -19,8 +19,12 @@ export type KeyboardOwner =
   | { kind: "agent"; workspace: string; areaId?: string }
   | { kind: "none" };
 
+/** Which side of Hide Bot's split room currently holds the keyboard, or `none` outside both sides. */
+export type DeskFocusSide = "centre" | "side" | "none";
+
 const NO_OWNER: KeyboardOwner = { kind: "none" };
 let owner: KeyboardOwner = NO_OWNER;
+let deskSide: DeskFocusSide = "none";
 let inputRevision = 0;
 let windowActive = true;
 let returningFocus = false;
@@ -46,6 +50,7 @@ export function returnKeyboardFocus(restore: () => void): void {
   try { restore(); } finally { returningFocus = previous; }
 }
 function visibleOwner(): KeyboardOwner { return windowActive ? owner : NO_OWNER; }
+function visibleDeskSide(): DeskFocusSide { return windowActive ? deskSide : "none"; }
 const listeners = new Set<() => void>();
 let commandOwner: KeyboardOwner = owner;
 export function subscribeKeyboardOwner(listener: () => void): () => void {
@@ -54,6 +59,16 @@ export function subscribeKeyboardOwner(listener: () => void): () => void {
 }
 export function useKeyboardOwner(): KeyboardOwner {
   return useSyncExternalStore(subscribeKeyboardOwner, visibleOwner, visibleOwner);
+}
+export function useDeskFocusSide(): DeskFocusSide {
+  return useSyncExternalStore(subscribeKeyboardOwner, visibleDeskSide, visibleDeskSide);
+}
+export function deskFocusSide(): DeskFocusSide { return deskSide; }
+export function noteDeskFocusSide(next: DeskFocusSide): void { publishDeskFocusSide(next); }
+function publishDeskFocusSide(next: DeskFocusSide): void {
+  if (deskSide === next) return;
+  deskSide = next;
+  for (const listener of listeners) listener();
 }
 export function keyboardCommandOwner(): KeyboardOwner { return commandOwner; }
 
@@ -131,6 +146,16 @@ function commandOwnerOf(target: Element | null): KeyboardOwner {
     : visual;
 }
 
+/** Which side of Hide Bot's room `target` belongs to, or `none` outside both sides or while a layer holds focus. */
+function deskSideOf(target: Element | null): DeskFocusSide {
+  if (!target || typeof target.closest !== "function") return "none";
+  if (target.closest('[role="menu"], [data-palette], [role="dialog"]')) return "none";
+  if (target.closest('[data-desk-tab-panel="left"]')) return "none";
+  if (target.closest("[data-desk-chat-column]")) return "centre";
+  if (target.closest("[data-desk-session-panel]")) return "side";
+  return "none";
+}
+
 /**
  * A menu command the host delivered has run. When it was pressed in a native
  * page, the keyboard is the shell's again, so the owner follows the element
@@ -139,6 +164,7 @@ function commandOwnerOf(target: Element | null): KeyboardOwner {
 export function noteCommandDelivered(): void {
   if (!handedBack) return;
   handedBack = null;
+  publishDeskFocusSide(deskSideOf(document.activeElement));
   publishKeyboardOwner(ownerOf(document.activeElement) ?? owner);
   commandOwner = commandOwnerOf(document.activeElement);
 }
@@ -148,6 +174,7 @@ export function installKeyboardOwner(): () => void {
   // A desktop tile's page holds no keyboard until the tile takes it; its
   // host tells each new document that, and each move, after (ADR 0063).
   windowActive = !remoteBridge()?.browser;
+  if (typeof document !== "undefined") publishDeskFocusSide(deskSideOf(document.activeElement));
   const record = (event: Event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (event.type === "focusin" && target !== null && target === handedBack) return;
@@ -163,6 +190,7 @@ export function installKeyboardOwner(): () => void {
       commandOwner = commandOwnerOf(target);
       inDeskLeft = target?.closest('[data-desk-tab-panel="left"]') != null;
     }
+    publishDeskFocusSide(deskSideOf(target));
     publishKeyboardOwner(ownerOf(target) ?? owner);
   };
   // Native browser pages are outside the renderer DOM. Their host reports
@@ -187,7 +215,9 @@ export function installKeyboardOwner(): () => void {
     const located = locateDisplay(view.layout.root, event.id);
     if (!located) return;
     inputRevision++;
-    inDeskLeft = onDesk;
+    const deskInRight = onDesk && typeof document !== "undefined" && typeof document.querySelector === "function" && document.querySelector('[data-desk-session-panel] [data-desk-tab-panel="right"]') !== null;
+    inDeskLeft = onDesk && !deskInRight;
+    publishDeskFocusSide(deskInRight ? "side" : "none");
     noteKeyboardOwner({ kind: "view", workspace: screen, areaId: located.area.id });
     commandOwner = owner;
     handedBack = document.activeElement !== document.body ? document.activeElement : null;
@@ -213,6 +243,7 @@ export function installKeyboardOwner(): () => void {
     window.removeEventListener("focus", browserWindowFocus);
     windowActive = true;
     inDeskLeft = false;
+    publishDeskFocusSide("none");
     noteKeyboardOwner({ kind: "none" });
     commandOwner = owner;
     handedBack = null;

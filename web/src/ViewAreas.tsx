@@ -196,6 +196,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
     inStrip,
     barEnd: inStrip ? (area) => <PairOthers hidden={area.displays.filter((display) => display.id !== area.active && !inStrip(display))} label={(display) => tabLabel(display, t)} actions={actions} /> : undefined,
     keyboardArea: owner.kind === "view" && owner.workspace === checkoutId ? owner.areaId : null,
+    veil: pair === null,
     label: (display) => tabLabel(display, t),
     sameContent: showsSameDocument,
     tab: (display, interaction) => <DisplayTab display={display} workspace={workspace} interaction={interaction} actions={actions} project={suffix?.get(display.id) ?? null} />,

@@ -88,9 +88,12 @@ function layered() {
     '--black': {type: 'palette', oklch: [0, 0, 0]},
     '--veil-dark': {type: 'palette', oklch: [26, 0.006, 270]},
     '--veil-light': {type: 'palette', oklch: [94, 0.004, 270]},
+    '--veil-soft-dark': {type: 'palette', oklch: [23, 0.006, 270]},
+    '--veil-soft-light': {type: 'palette', oklch: [96.5, 0.002, 270]},
     '--pane-canvas': step('#050608', '#EDEEF1'),
     '--background': step('#0E0F12', '#FFFFFF'),
     '--pane-veil': {type: 'fill', value: {step: '--veil-dark', alpha: 0.45}, light: {step: '--veil-light', alpha: 0.42}},
+    '--pane-veil-soft': {type: 'fill', value: {step: '--veil-soft-dark', alpha: 0.25}, light: {step: '--veil-soft-light', alpha: 0.35}},
     '--sidebar': step('#151619', '#F8F8FA'),
     '--card': step('#1C1D20', '#F3F3F5'),
     '--muted': step('#1C1D20', '#F3F3F5'),
@@ -198,4 +201,10 @@ test('the pane canvas and focus veil must stand apart from the terminal backgrou
   const veilFailures = layerFailures(faintVeil);
   assert.equal(veilFailures.length, 4, veilFailures.join('\n'));
   assert.ok(veilFailures.every(line => line.includes('--pane-veil over --background:')), veilFailures.join('\n'));
+
+  const faintSoftVeil = layered();
+  faintSoftVeil['--pane-veil-soft'] = {type: 'fill', value: {step: '--veil-soft-dark', alpha: 0.05}, light: {step: '--veil-soft-light', alpha: 0.05}};
+  const softFailures = layerFailures(faintSoftVeil);
+  assert.equal(softFailures.length, 4, softFailures.join('\n'));
+  assert.ok(softFailures.every(line => line.includes('--pane-veil-soft over --background:')), softFailures.join('\n'));
 });
