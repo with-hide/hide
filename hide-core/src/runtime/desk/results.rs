@@ -181,7 +181,7 @@ impl Runtime {
             } else {
                 cut_text(text, MAX_LETTER_BYTES)
             };
-            let changed = changed_automations.clone();
+            let told = changed_automations.clone();
             let Some(target) = self.desk.threads.body(room) else {
                 continue;
             };
@@ -210,7 +210,7 @@ impl Runtime {
                     item,
                     text: Some(text.clone()),
                     attempted: false,
-                    changed,
+                    changed: told,
                 });
                 centre.push(DeskItem::Letter {
                     thread: Some(thread),
