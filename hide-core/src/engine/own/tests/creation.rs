@@ -322,3 +322,279 @@ fn publication_before_tab_close_includes_the_new_pane() {
     assert!(!holders.started().iter().any(|start| start.pane == pane));
     capacity_returned(&engine);
 }
+
+fn free_start_slots_are_full(engine: &OwnEngine<'_>) {
+    let turns: Vec<_> = (0..16)
+        .map(|_| engine.shared.starts.reserve().unwrap())
+        .collect();
+    assert_eq!(
+        engine.shared.starts.reserve().err().unwrap().code(),
+        Some("holder_start_queue_full")
+    );
+    drop(turns);
+}
+
+fn wait_pane_started(engine: &OwnEngine<'_>, pane: &str) {
+    let starting = engine.topology().pane(pane).unwrap().starting.clone();
+    if let Some(starting) = starting {
+        starting.wait().expect("pane holder started cleanly");
+    }
+}
+
+/// with-hide/hide#4197: 8 panes whose holder start fails with an unknown
+/// outcome (drawn via `start_after_answer` or restored via
+/// `start_pane_replacing`) must release their `starts::Turn` slots as soon as
+/// each start worker returns, while keeping per-pane isolation (#3646). The
+/// 9th pane, a new tab, and a split all start at once.
+#[test]
+fn eight_failed_local_starts_leave_no_start_slot_held() {
+    // 1) 8 drawn starts (`start_after_answer`) fail with `Unreachable`.
+    let holders = Arc::new(Holders::default());
+    let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+    let (workspace, _, first) = engine
+        .create_workspace(WAIT, "/w", "w", true, Env::new())
+        .unwrap();
+
+    holders.lose_starts.store(true, Ordering::Release);
+    let mut failed_panes = Vec::new();
+    for i in 0..starts::STARTS_AT_ONCE {
+        let (_, pane) = engine
+            .create_tab(
+                WAIT,
+                &workspace,
+                "/w",
+                &format!("fail-{i}"),
+                false,
+                Env::new(),
+            )
+            .unwrap();
+        failed_panes.push(pane);
+    }
+    for pane in &failed_panes {
+        let starting = engine
+            .topology()
+            .pane(pane)
+            .unwrap()
+            .starting
+            .clone()
+            .unwrap();
+        assert!(starting.wait().unwrap_err().reply_unknown());
+    }
+    holders.lose_starts.store(false, Ordering::Release);
+
+    // Per-pane isolation (#3646) stays: all 8 unresolved intents stay in
+    // `pending` and block a duplicate start of their own pane id.
+    assert_eq!(
+        engine.shared.pending.lock().unwrap().len(),
+        starts::STARTS_AT_ONCE
+    );
+    assert!(
+        engine
+            .admit_start(
+                start_request(&failed_panes[0], None, "/w", Env::new(), None),
+                false,
+                None,
+            )
+            .is_err()
+    );
+
+    // Zero start slots are held: the 9th pane, a new tab, and a split start at once.
+    let (_, ninth) = engine
+        .create_tab(WAIT, &workspace, "/w", "ninth", true, Env::new())
+        .expect("9th pane starts at once after 8 failures");
+    wait_pane_started(&engine, &ninth);
+    let split = engine
+        .split_beside(WAIT, &first, None, Env::new())
+        .expect("split starts at once after 8 failures");
+    wait_pane_started(&engine, &split);
+
+    assert!(holders.started().iter().any(|s| s.pane == ninth));
+    assert!(holders.started().iter().any(|s| s.pane == split));
+    assert_eq!(
+        engine.shared.pending.lock().unwrap().len(),
+        starts::STARTS_AT_ONCE
+    );
+    free_start_slots_are_full(&engine);
+
+    // 2) 8 restored panes (`start_pane_replacing`, already in topology with
+    //    `accepted = true`) fail with `Unreachable`: the 9th pane and a new
+    //    tab still start at once.
+    let restore_holders = Arc::new(Holders::default());
+    let restore_engine = OwnEngine::new(Arc::clone(&restore_holders) as Arc<dyn PaneHolders>);
+    let (ws, _, seed) = restore_engine
+        .create_workspace(WAIT, "/w", "w", true, Env::new())
+        .unwrap();
+    let mut panes = vec![seed];
+    for i in 1..=starts::STARTS_AT_ONCE {
+        let (_, pane) = restore_engine
+            .create_tab(WAIT, &ws, "/w", &format!("r-{i}"), false, Env::new())
+            .unwrap();
+        wait_pane_started(&restore_engine, &pane);
+        panes.push(pane);
+    }
+    restore_holders.lose_starts.store(true, Ordering::Release);
+    for pane in &panes[..starts::STARTS_AT_ONCE] {
+        let err = restore_engine
+            .start_pane_replacing(pane, None, "/w", Env::new(), None, None)
+            .unwrap_err();
+        assert!(err.reply_unknown(), "{err:?}");
+    }
+    restore_holders.lose_starts.store(false, Ordering::Release);
+    assert_eq!(
+        restore_engine.shared.pending.lock().unwrap().len(),
+        starts::STARTS_AT_ONCE
+    );
+    restore_engine
+        .start_pane_replacing(
+            &panes[starts::STARTS_AT_ONCE],
+            None,
+            "/w",
+            Env::new(),
+            None,
+            None,
+        )
+        .expect("9th restored pane starts at once after 8 failures");
+    let (_, extra) = restore_engine
+        .create_tab(WAIT, &ws, "/w", "after-restore", true, Env::new())
+        .expect("new tab starts at once after 8 restore failures");
+    wait_pane_started(&restore_engine, &extra);
+    assert_eq!(
+        restore_engine.shared.pending.lock().unwrap().len(),
+        starts::STARTS_AT_ONCE
+    );
+    free_start_slots_are_full(&restore_engine);
+}
+
+/// Fake device `NodeLink` whose next `fail_starts` `PaneCall::StartReserved`
+/// RPCs time out (`LinkError::Unknown` -> `HolderError::Unreachable` ->
+/// `EngineError::Unanswered`), and whose later starts succeed.
+struct TimeoutDeviceLink {
+    fail_starts: std::sync::atomic::AtomicUsize,
+    incarnation: std::sync::atomic::AtomicU64,
+    started: Mutex<Vec<String>>,
+}
+
+impl hide_node_link::link::NodeLink for TimeoutDeviceLink {
+    fn call(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _: Duration,
+    ) -> Result<hide_node_link::link::LinkAnswer, hide_node_link::link::LinkError> {
+        use hide_node_link::holders::PaneCall;
+        use hide_node_link::link::LinkError;
+        use hide_node_link::protocol::Call;
+        let Call::Pane { call } = call else {
+            return Err(LinkError::Unknown(format!("unexpected call {call:?}")));
+        };
+        let ok = |value: serde_json::Value| Ok(serde_json::json!({ "Ok": value }).into());
+        match call {
+            PaneCall::Recovered { .. } => ok(serde_json::json!({
+                "owner": 1,
+                "last_request": 0,
+                "closed": [],
+                "ended": [],
+                "present": [],
+                "recoverable": [],
+            })),
+            PaneCall::Reserve { .. } => {
+                let inc = self.incarnation.fetch_add(1, Ordering::AcqRel) + 1;
+                ok(serde_json::json!({ "incarnation": inc }))
+            }
+            PaneCall::StartReserved { start, .. } => {
+                let left = self.fail_starts.load(Ordering::Acquire);
+                if left > 0
+                    && self
+                        .fail_starts
+                        .compare_exchange(left, left - 1, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
+                    return Err(LinkError::Unknown(
+                        "the device did not answer before the start deadline".to_owned(),
+                    ));
+                }
+                self.started.lock().unwrap().push(start.pane);
+                ok(serde_json::Value::Null)
+            }
+            PaneCall::Cancel { .. } | PaneCall::Retire { .. } | PaneCall::Terminate { .. } => {
+                ok(serde_json::Value::Null)
+            }
+            PaneCall::ShellLaunch => ok(serde_json::Value::Null),
+            other => Err(LinkError::Unknown(format!("unexpected pane call {other:?}"))),
+        }
+    }
+}
+
+/// with-hide/hide#4197: 8 device panes whose `LinkPanes::start_reserved` RPCs
+/// time out (`LinkError::Unknown` -> `HolderError::Unreachable`) leave zero
+/// start slots held: the 9th pane, a new tab, and a split start at once.
+#[test]
+fn eight_device_link_start_timeouts_leave_no_start_slot_held() {
+    use hide_node_link::link_panes::LinkPanes;
+
+    let link = Arc::new(TimeoutDeviceLink {
+        fail_starts: std::sync::atomic::AtomicUsize::new(0),
+        incarnation: std::sync::atomic::AtomicU64::new(0),
+        started: Mutex::new(Vec::new()),
+    });
+    let holders: Arc<dyn PaneHolders> = Arc::new(LinkPanes::new(
+        Arc::clone(&link) as Arc<dyn hide_node_link::link::NodeLink>,
+        Arc::new(drop),
+    ));
+    holders.recovered(BOUND).unwrap();
+    let engine = OwnEngine::new(Arc::clone(&holders));
+    let (workspace, _, first) = engine
+        .create_workspace(WAIT, "/remote", "remote", true, Env::new())
+        .unwrap();
+
+    // Next 8 device starts time out on `LinkPanes::start_reserved` RPC.
+    link.fail_starts
+        .store(starts::STARTS_AT_ONCE, Ordering::Release);
+    let mut failed = Vec::new();
+    for i in 0..starts::STARTS_AT_ONCE {
+        let (_, pane) = engine
+            .create_tab(
+                WAIT,
+                &workspace,
+                "/remote",
+                &format!("timeout-{i}"),
+                false,
+                Env::new(),
+            )
+            .unwrap();
+        failed.push(pane);
+    }
+    for pane in &failed {
+        let starting = engine
+            .topology()
+            .pane(pane)
+            .unwrap()
+            .starting
+            .clone()
+            .unwrap();
+        assert!(starting.wait().unwrap_err().reply_unknown());
+    }
+    assert_eq!(
+        engine.shared.pending.lock().unwrap().len(),
+        starts::STARTS_AT_ONCE
+    );
+
+    // 9th pane (new tab) and a split start at once over the same `LinkPanes`,
+    // while the 8 unresolved device panes remain isolated in `pending`.
+    let (_, ninth) = engine
+        .create_tab(WAIT, &workspace, "/remote", "ninth-tab", true, Env::new())
+        .expect("9th device pane starts at once after 8 RPC timeouts");
+    wait_pane_started(&engine, &ninth);
+    let split = engine
+        .split_beside(WAIT, &first, None, Env::new())
+        .expect("device split starts at once after 8 RPC timeouts");
+    wait_pane_started(&engine, &split);
+
+    let started = link.started.lock().unwrap().clone();
+    assert!(started.contains(&ninth), "{started:?}");
+    assert!(started.contains(&split), "{started:?}");
+    assert_eq!(
+        engine.shared.pending.lock().unwrap().len(),
+        starts::STARTS_AT_ONCE
+    );
+    free_start_slots_are_full(&engine);
+}
