@@ -330,11 +330,13 @@ fn room_turn_ends(runtime: &mut Runtime, send: &super::seat::Send) {
 }
 
 /// Three automations of the default bot at one time, each run's message
-/// sent in its thread: the run turns, in the order they were sent.
+/// sent in its thread, with a seat for each and the conversation: the run
+/// turns, in the order they were sent.
 fn three_at_once(
     runtime: &mut Runtime,
     received: &std::sync::mpsc::Receiver<super::worker::Order>,
 ) -> (u64, [super::seat::Send; 3]) {
+    runtime.desk.stored.settings.threads_cap = Some(4);
     let time = later();
     let (_, due) = add_named(runtime, "Questions", &time);
     add_named(runtime, "Ads", &time);
