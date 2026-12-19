@@ -686,8 +686,12 @@ mod tests {
         let link = |answer| LinkPanes::new(Arc::new(TerminateAnswer(answer)), Arc::new(drop));
         assert_eq!(link(json!({ "Ok": 42 })).terminate("p1").unwrap(), Some(42));
         assert_eq!(link(json!({ "Ok": null })).terminate("p1").unwrap(), None);
+        let no_pane = serde_json::to_value(Err::<Option<u64>, _>(HolderError::NoPane {
+            message: "gone".to_owned(),
+        }))
+        .unwrap();
         assert!(matches!(
-            link(json!({ "Err": { "NoPane": { "message": "gone" } } })).terminate("p1"),
+            link(no_pane).terminate("p1"),
             Err(HolderError::NoPane { .. })
         ));
     }
