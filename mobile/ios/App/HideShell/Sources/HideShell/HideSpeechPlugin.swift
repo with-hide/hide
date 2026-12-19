@@ -169,16 +169,17 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             feed.append(buffer)
             self?.measure(buffer)
         }
-        // A headset coming or going stops the engine by itself: the session ends rather than listen to nothing.
-        routeObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            self?.log.info("speech route changed: the session ends")
-            self?.endAll(reason: "interrupted", reading: false)
-        }
         engine.prepare()
         do {
             try engine.start()
         } catch {
             return "microphone_missing"
+        }
+        // A headset coming or going stops the engine by itself: the session ends rather than listen to nothing. Watched
+        // once the engine runs, so turning echo cancellation on before it is no change.
+        routeObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            self?.log.info("speech route changed: the session ends")
+            self?.endAll(reason: "interrupted", reading: false)
         }
         return nil
     }
