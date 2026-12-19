@@ -1679,4 +1679,60 @@ mod tests {
             HOLDER_CAP
         );
     }
+
+    /// with-hide/hide#4197 (c1): below `HOLDER_CAP` `reserve()` admits via the
+    /// `record_paths()` fast path; at `HOLDER_CAP` (including unreadable
+    /// records) a new pane is refused `Cap` while replacing an already-live
+    /// record is still admitted.
+    #[test]
+    fn reserve_boundary_admits_below_cap_refuses_at_cap_and_allows_live_replacement() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+
+        // Fill to HOLDER_CAP - 1: 126 valid Running + 1 corrupt unreadable.
+        for i in 0..(HOLDER_CAP - 2) {
+            let pane = format!("p{i:03}");
+            let rec = PaneRecord {
+                format: RECORD_FORMAT,
+                pane: pane.clone(),
+                owner: panes.owner().to_owned(),
+                incarnation: (i + 1) as u64,
+                phase: Phase::Running,
+                protocol: PROTOCOL_VERSION,
+                version_folder: "v1-0000000000000000".to_owned(),
+                spec: DIGEST.to_owned(),
+                reservation: None,
+                reserved_at_unix_ms: 1,
+                boot: panes.boot.clone(),
+                holder: None,
+                program: None,
+                end: None,
+            };
+            record::write(&layout::pane_record(&panes.state_dir, &pane), &rec).unwrap();
+        }
+        std::fs::write(layout::pane_record(&panes.state_dir, "corrupt"), b"{").unwrap();
+
+        // 127 < HOLDER_CAP -> admitted via fast path, bringing live count to 128.
+        let r128 = owner.issue("p128", DIGEST).unwrap();
+        let reserved128 = panes.reserve(&r128, "p128", DIGEST, &cwd, None).unwrap();
+        assert_eq!(reserved128.phase, Phase::Reserved);
+
+        // 128 == HOLDER_CAP -> a 129th new pane must be refused `Cap { count: 128 }`.
+        let r129 = owner.issue("p129", DIGEST).unwrap();
+        let refused = panes.reserve(&r129, "p129", DIGEST, &cwd, None);
+        assert!(
+            matches!(refused, Err(StartRefusal::Cap { count }) if count == HOLDER_CAP),
+            "expected Cap at {HOLDER_CAP}, got {refused:?}"
+        );
+
+        // Replacing an already-live record (`p000` has no running holder/program)
+        // keeps live count at 128 and must be admitted.
+        let replace = owner.issue("p000", DIGEST).unwrap();
+        let replaced = panes
+            .reserve(&replace, "p000", DIGEST, &cwd, Some(1))
+            .unwrap();
+        assert!(replaced.incarnation > 1);
+    }
 }

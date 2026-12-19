@@ -1431,10 +1431,7 @@ fn queued_lock_waiters_are_served_in_fifo_order_without_starvation() {
             // While waiter 0 holds the lock and waiters 1..5 are queued:
             // 1) a zero-wait newcomer must not cut in;
             // 2) a fresh waiter joining now must run AFTER waiters 1..5.
-            assert!(matches!(
-                acquire(Duration::ZERO, &never),
-                Waited::TimedOut
-            ));
+            assert!(matches!(acquire(Duration::ZERO, &never), Waited::TimedOut));
             let (newcomer_entered_tx, newcomer_entered_rx) = std::sync::mpsc::channel();
             let order_ref = &order;
             let newcomer = scope.spawn(move || {
