@@ -3,9 +3,10 @@
 //!
 //! The thread starts with a machine's first session and owns the loaded
 //! model. It takes a session's phrases in order and tells the session's
-//! sink each result. It drops the model and ends once [`IDLE_UNLOAD`]
-//! passed with no session, so a person who dictates every few minutes waits
-//! for the load once while memory is not held for a feature no one uses.
+//! sink each result. Once loaded, the model stays in memory while the
+//! daemon runs so a press after any pause starts immediately without
+//! waiting for a reload; a person who never dictates loads nothing, and
+//! the model drops cleanly when the service or process ends.
 
 use std::ffi::{CStr, c_char, c_uint, c_void};
 use std::path::Path;
@@ -13,9 +14,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-
-/// How long the model stays loaded after the last session ended.
-pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
 
 /// What a session's sink is told, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +77,7 @@ pub(crate) enum Job {
     Phrase {
         session: u64,
         phrase: crate::vad::Phrase,
+        enqueued: Instant,
     },
     UtteranceEnd {
         session: u64,
@@ -152,90 +151,76 @@ const TICK: Duration = Duration::from_secs(1);
 /// What the engine thread is given to run.
 pub(crate) struct Body {
     pub shared: Arc<Shared>,
-    pub id: u64,
     pub jobs: Receiver<Job>,
     pub loader: Arc<Loader>,
-    pub idle: Duration,
     pub stall: Duration,
     /// Told when the model is being loaded, so a window can say so.
     pub models: Arc<crate::model::ModelStore>,
 }
 
-/// The engine thread's body: runs until it has been idle with no session
-/// for `idle`, then drops the model it loaded.
+/// The engine thread's body: runs until [`Job::Quit`] (service drop or
+/// process exit), keeping the loaded model in memory across idle pauses.
 pub(crate) fn run(body: Body) {
     let Body {
         shared,
-        id,
         jobs,
         loader,
-        idle,
         stall,
         models,
     } = body;
     let mut model: Option<Box<dyn Transcriber>> = None;
     let mut current: Option<(Run, Vec<String>)> = None;
     loop {
-        let wait = if current.is_some() {
-            TICK.min(stall)
-        } else {
-            idle
-        };
-        let job = match jobs.recv_timeout(wait) {
-            Ok(job) => job,
-            Err(RecvTimeoutError::Timeout) if current.is_some() => {
-                if let Some((run, texts)) = current.as_mut() {
-                    let quiet = run.started.elapsed().saturating_sub(Duration::from_millis(
-                        run.heard_at.load(Ordering::Acquire),
-                    ));
-                    let over = run.started.elapsed()
-                        > Duration::from_millis(crate::MAX_RECORDING_MS as u64) + RECORDING_GRACE;
-                    if quiet >= stall || over {
-                        run.cancelled.store(true, Ordering::Release);
-                        let session = run.session;
-                        let event = if over {
-                            Event::Final {
-                                text: texts.join(" "),
-                                capped: true,
-                            }
-                        } else {
-                            Event::Failed(Failure::AudioStalled)
-                        };
-                        end(&shared, session);
-                        (run.sink)(event);
-                        current = None;
+        let job = if current.is_some() {
+            match jobs.recv_timeout(TICK.min(stall)) {
+                Ok(job) => job,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some((run, texts)) = current.as_mut() {
+                        let quiet = run.started.elapsed().saturating_sub(Duration::from_millis(
+                            run.heard_at.load(Ordering::Acquire),
+                        ));
+                        let over = run.started.elapsed()
+                            > Duration::from_millis(crate::MAX_RECORDING_MS as u64)
+                                + RECORDING_GRACE;
+                        if quiet >= stall || over {
+                            run.cancelled.store(true, Ordering::Release);
+                            let session = run.session;
+                            let event = if over {
+                                Event::Final {
+                                    text: texts.join(" "),
+                                    capped: true,
+                                }
+                            } else {
+                                Event::Failed(Failure::AudioStalled)
+                            };
+                            end(&shared, session);
+                            (run.sink)(event);
+                            current = None;
+                        }
                     }
-                }
-                continue;
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                let mut slot = lock(&shared);
-                // A session's start sends its first job under this lock, so
-                // a session that began before it is seen here.
-                if slot.live.is_some() {
                     continue;
                 }
-                // The model is freed and the place given up under one hold
-                // of the lock: a start that comes meanwhile waits, then
-                // finds no engine and starts its own, never beside this one.
-                drop(model.take());
-                if slot.engine.as_ref().is_some_and(|engine| engine.id == id) {
-                    slot.engine = None;
-                }
-                return;
+                Err(RecvTimeoutError::Disconnected) => return,
             }
-            Err(RecvTimeoutError::Disconnected) => return,
+        } else {
+            match jobs.recv() {
+                Ok(job) => job,
+                Err(_) => return,
+            }
         };
         match job {
             Job::Begin(begun) => {
                 if model.is_none() {
                     models.loading();
+                    let load_started = Instant::now();
                     let loaded = loader();
+                    let load_ms = load_started.elapsed().as_millis().min(u32::MAX as u128) as u32;
                     models.loaded();
                     match loaded {
                         Ok(loaded) => {
                             model = Some(loaded);
                             stop_at_exit();
+                            crate::note(crate::Note::ModelLoaded { load_ms });
                         }
                         Err(EngineFailed) => {
                             let mut begun = begun;
@@ -247,7 +232,11 @@ pub(crate) fn run(body: Body) {
                 }
                 current = Some((begun, Vec::new()));
             }
-            Job::Phrase { session, phrase } => {
+            Job::Phrase {
+                session,
+                phrase,
+                enqueued,
+            } => {
                 let Some((run, texts)) = current.as_mut().filter(|(run, _)| run.session == session)
                 else {
                     continue;
@@ -264,14 +253,15 @@ pub(crate) fn run(body: Body) {
                     .map(|&sample| f32::from(sample) / 32_768.0)
                     .collect();
                 let model = model.as_mut().expect("a begun run has a model");
+                let transcribe_started = Instant::now();
                 let read = model.transcribe(&samples, run.language, &run.cancelled);
-                crate::note(crate::Note::Phrase {
-                    session,
-                    millis: end_ms - start_ms,
-                    words: read
-                        .as_ref()
-                        .map_or(0, |text| text.split_whitespace().count()),
-                });
+                let transcribe_ms = transcribe_started
+                    .elapsed()
+                    .as_millis()
+                    .min(u32::MAX as u128) as u32;
+                let words = read
+                    .as_ref()
+                    .map_or(0, |text| text.split_whitespace().count());
                 // The phrase's audio is dropped here, once transcribed.
                 drop((samples, phrase));
                 let ended = match read {
@@ -295,6 +285,14 @@ pub(crate) fn run(body: Body) {
                         true
                     }
                 };
+                let wait_ms = enqueued.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                crate::note(crate::Note::Phrase {
+                    session,
+                    millis: end_ms - start_ms,
+                    words,
+                    transcribe_ms,
+                    wait_ms,
+                });
                 if ended {
                     current = None;
                     end(&shared, session);
@@ -493,10 +491,12 @@ impl Whisper {
         if let Ok(mut kept) = LOAD_LINES.lock() {
             *kept = Some(Vec::new());
         }
-        let context = whisper_rs::WhisperContext::new_with_params(
-            path,
-            whisper_rs::WhisperContextParameters::default(),
-        );
+        let mut ctx_params = whisper_rs::WhisperContextParameters::default();
+        // Flash attention speeds up Metal GPU attention (~15% faster on M4/M4 Pro)
+        // while whisper.cpp's CPU f16 flash-attention kernel is ~2.3x slower than
+        // CPU BLAS/SIMD matrix multiply at full context, so enable it on Metal only.
+        ctx_params.flash_attn(cfg!(target_os = "macos"));
+        let context = whisper_rs::WhisperContext::new_with_params(path, ctx_params);
         let lines = LOAD_LINES
             .lock()
             .ok()
@@ -528,6 +528,9 @@ impl Whisper {
         // Each phrase on its own: a phrase decoded with the one before as
         // its prompt repeats it after a mistake.
         params.set_no_context(true);
+        // Keep Whisper's full 30-second encoder window (`audio_ctx = 0`):
+        // truncating `audio_ctx` caused large-v3-turbo to repeat final clauses
+        // on 4-15 s Korean phrases and degraded small-q5_1 loanwords.
         params.set_single_segment(true);
         params.set_no_timestamps(true);
         params.set_suppress_blank(true);

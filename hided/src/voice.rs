@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use hide_voice::{Event, Failure, ModelState, StartRefusal, Voice};
 use serde::Deserialize;
@@ -53,21 +54,9 @@ impl Dictation {
     /// A test's own model file (`HIDE_TEST_VOICE_MODEL`, with its size)
     /// takes the pinned model's place, ready as it is.
     pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>) -> Arc<Self> {
-        // The engine's notes, never what was said: the backend it started on
-        // and each phrase's length and word count.
-        hide_voice::report_to(|note| match note {
-            hide_voice::Note::Backend { lines } => hide_core::diagnostic!(json!({
-                "component": "voice", "kind": "voice.backend", "lines": lines,
-            })),
-            hide_voice::Note::Phrase {
-                session,
-                millis,
-                words,
-            } => hide_core::diagnostic!(json!({
-                "component": "voice", "kind": "voice.phrase", "engine_session": session,
-                "millis": millis, "words": words,
-            })),
-        });
+        // The engine's notes, never what was said: the backend it started on,
+        // model load duration, and each phrase's audio length, word count and latency.
+        hide_voice::report_to(|note| hide_core::diagnostic!(note_record(note)));
         let (model, _) = watch::channel(ModelState::Missing);
         let told = model.clone();
         let listener = move |state| {
@@ -135,6 +124,8 @@ struct Held {
     number: u64,
     id: String,
     session: hide_voice::Session,
+    /// When `voice_stop` arrived, for logging stop-to-final latency.
+    stopped_at: Option<Instant>,
 }
 
 impl Connection {
@@ -172,10 +163,13 @@ impl Connection {
                 if kind == "voice_cancel" {
                     // Its results still on their way are dropped with it.
                     self.let_go();
-                    log_ended(&session, "cancelled");
+                    log_ended(&session, "cancelled", None);
                     return Vec::new();
                 }
-                let stopped = self.held.as_mut().map(|held| held.session.stop());
+                let stopped = self.held.as_mut().map(|held| {
+                    held.stopped_at.get_or_insert_with(Instant::now);
+                    held.session.stop()
+                });
                 match stopped {
                     Some(Err(hide_voice::AudioError::EngineGone)) => self.engine_gone(&session),
                     _ => Vec::new(),
@@ -249,7 +243,7 @@ impl Connection {
     /// it: the session is over.
     fn engine_gone(&mut self, session: &str) -> Vec<String> {
         self.let_go();
-        log_ended(session, Reason::TranscribeFailed.as_str());
+        log_ended(session, Reason::TranscribeFailed.as_str(), None);
         vec![error_frame(Some(session), Reason::TranscribeFailed)]
     }
 
@@ -284,6 +278,7 @@ impl Connection {
                     number,
                     id: start.session,
                     session,
+                    stopped_at: None,
                 });
                 Ok(())
             }
@@ -304,6 +299,9 @@ impl Connection {
     fn result(&mut self, number: u64, event: Event) -> Option<String> {
         let held = self.held.as_ref().filter(|held| held.number == number)?;
         let session = held.id.clone();
+        let stop_ms = held
+            .stopped_at
+            .map(|at| at.elapsed().as_millis().min(u64::MAX as u128) as u64);
         if matches!(event, Event::Final { .. } | Event::Failed(_)) {
             self.let_go();
         }
@@ -319,7 +317,7 @@ impl Connection {
             ),
             Event::UtteranceEnd => frame("voice_utterance_end", json!({"session": session})),
             Event::Final { text, capped } => {
-                log_ended(&session, if capped { "capped" } else { "stopped" });
+                log_ended(&session, if capped { "capped" } else { "stopped" }, stop_ms);
                 frame(
                     "voice_final",
                     json!({"session": session, "text": text, "capped": capped}),
@@ -327,7 +325,7 @@ impl Connection {
             }
             Event::Failed(failure) => {
                 let reason = Reason::failed(failure);
-                log_ended(&session, reason.as_str());
+                log_ended(&session, reason.as_str(), None);
                 error_frame(Some(&session), reason)
             }
         })
@@ -476,11 +474,40 @@ fn log_model(state: ModelState) {
     hide_core::diagnostic!(json!({"component": "voice", "kind": kind, "reason": reason}));
 }
 
-/// A session's end, by its id and why; never what was said.
-fn log_ended(session: &str, how: &str) {
-    hide_core::diagnostic!(json!({
+/// Formats an engine [`hide_voice::Note`] for the diagnostic log, never containing spoken words.
+fn note_record(note: hide_voice::Note) -> Value {
+    match note {
+        hide_voice::Note::Backend { lines } => json!({
+            "component": "voice", "kind": "voice.backend", "lines": lines,
+        }),
+        hide_voice::Note::ModelLoaded { load_ms } => json!({
+            "component": "voice", "kind": "voice.model_loaded", "load_ms": load_ms,
+        }),
+        hide_voice::Note::Phrase {
+            session,
+            millis,
+            words,
+            transcribe_ms,
+            wait_ms,
+        } => json!({
+            "component": "voice", "kind": "voice.phrase", "engine_session": session,
+            "millis": millis, "words": words,
+            "transcribe_ms": transcribe_ms, "wait_ms": wait_ms,
+        }),
+    }
+}
+
+/// Formats a session's end for the diagnostic log, by its id, why, and stop-to-final latency when stopped; never what was said.
+fn ended_record(session: &str, how: &str, stop_ms: Option<u64>) -> Value {
+    json!({
         "component": "voice", "kind": "voice.ended", "session": session, "how": how,
-    }));
+        "stop_ms": stop_ms,
+    })
+}
+
+/// A session's end, by its id, why, and stop-to-final latency when stopped; never what was said.
+fn log_ended(session: &str, how: &str, stop_ms: Option<u64>) {
+    hide_core::diagnostic!(ended_record(session, how, stop_ms));
 }
 
 #[cfg(test)]

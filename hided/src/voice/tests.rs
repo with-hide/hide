@@ -106,7 +106,7 @@ fn rig(ready: bool, cpu: bool) -> (Arc<Dictation>, tempfile::TempDir, Gate) {
             gate: Arc::clone(&shared),
         }) as Box<dyn Transcriber>)
     });
-    let voice = Voice::with(models, loader, Duration::from_secs(60), cpu);
+    let voice = Voice::with(models, loader, cpu);
     (Dictation::around(voice, model), dir, gate)
 }
 
@@ -465,5 +465,39 @@ fn a_view_of_another_machine_answers_its_voice_frames_here_and_passes_the_rest_o
     assert!(
         view.audio(&json!({"request_id": "r", "offset": 0, "eof": true}), &[1])
             .is_none()
+    );
+}
+
+#[test]
+fn latency_diagnostic_records_carry_timings_and_never_spoken_words() {
+    assert_eq!(
+        note_record(hide_voice::Note::ModelLoaded { load_ms: 412 }),
+        json!({"component": "voice", "kind": "voice.model_loaded", "load_ms": 412})
+    );
+    assert_eq!(
+        note_record(hide_voice::Note::Phrase {
+            session: 3,
+            millis: 2_800,
+            words: 4,
+            transcribe_ms: 165,
+            wait_ms: 172,
+        }),
+        json!({
+            "component": "voice",
+            "kind": "voice.phrase",
+            "engine_session": 3,
+            "millis": 2_800,
+            "words": 4,
+            "transcribe_ms": 165,
+            "wait_ms": 172,
+        })
+    );
+    assert_eq!(
+        ended_record("s1", "stopped", Some(180)),
+        json!({"component": "voice", "kind": "voice.ended", "session": "s1", "how": "stopped", "stop_ms": 180})
+    );
+    assert_eq!(
+        ended_record("s1", "cancelled", None),
+        json!({"component": "voice", "kind": "voice.ended", "session": "s1", "how": "cancelled", "stop_ms": null})
     );
 }

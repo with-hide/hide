@@ -17,8 +17,9 @@ const fn frames(ms: usize) -> usize {
 }
 
 /// The pause that ends a phrase: its text follows about this much after the
-/// person paused, plus the time to transcribe it.
-pub const PHRASE_PAUSE_MS: usize = 500;
+/// person paused, plus the time to transcribe it. Long enough to keep
+/// intra-word stop closures (20–60 ms) and short 300 ms hesitations intact.
+pub const PHRASE_PAUSE_MS: usize = 360;
 /// The silence after speech that ends an utterance, which talk mode sends
 /// on. Longer than a phrase's pause, so a breath between phrases is not one.
 pub const UTTERANCE_PAUSE_MS: usize = 1_200;
@@ -291,6 +292,17 @@ mod tests {
         audio.extend(hush(600));
         let heard = feed_in_chunks(&mut segmenter, &audio);
         assert_eq!(lengths(&heard), vec![Some(1_700)]);
+    }
+
+    #[test]
+    fn a_pause_at_the_phrase_pause_cuts_the_phrase_before_half_a_second() {
+        let mut segmenter = Segmenter::default();
+        let mut audio = speech(600);
+        // Literal 400 ms pause (< 500 ms) so reverting PHRASE_PAUSE_MS to 500 ms fails.
+        audio.extend(hush(400));
+        let heard = feed_in_chunks(&mut segmenter, &audio);
+        // 600 ms of speech plus the 200 ms tail.
+        assert_eq!(lengths(&heard), vec![Some(800)]);
     }
 
     #[test]

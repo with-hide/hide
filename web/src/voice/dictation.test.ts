@@ -36,6 +36,7 @@ vi.mock("./microphone", async (actual) => {
   };
 });
 
+import { useShellStore } from "../store";
 import { cancelVoice, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
 
 type Sent = { kind: string; session?: string } | { audio: string };
@@ -334,4 +335,35 @@ it("says the device line for a microphone that would not open for another reason
   await flush();
   expect(kinds(sent)).toEqual([]);
   expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_missing" });
+});
+
+it("logs phrase-end-to-shown and stop-to-filled latencies without logging spoken words", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const notes: string[] = [];
+  const before = useShellStore.getState().noteDiagnostic;
+  useShellStore.setState({ noteDiagnostic: (message: string) => void notes.push(message) });
+  try {
+    vi.setSystemTime(10_000);
+    receiveVoiceFrame(ready);
+    pressVoice("room");
+    await flush();
+    const id = useVoiceStore.getState().session!.id;
+    // First 100 ms frame captured at t=10_000 -> audio started at t=9_900.
+    mic.open!(new Int16Array(1600), 0.2);
+    // Phrase audio ended at 1_200 ms -> t=11_100; arrives at t=11_420 (320 ms lag).
+    vi.setSystemTime(11_420);
+    receiveVoiceFrame({ type: "voice_phrase", payload: { session: id, index: 0, text: "비밀 문장", start_ms: 0, end_ms: 1200 } });
+    // User stops at t=12_000, final arrives at t=12_180 (180 ms after stop).
+    vi.setSystemTime(12_000);
+    stopVoice();
+    await flush();
+    vi.setSystemTime(12_180);
+    receiveVoiceFrame({ type: "voice_final", payload: { session: id, text: "비밀 문장", capped: false } });
+    expect(notes).toContain("voice: phrase 0 shown 320 ms after phrase end");
+    expect(notes).toContain("voice: filled in 180 ms after stop");
+    expect(notes.join("\n")).not.toContain("비밀");
+  } finally {
+    useShellStore.setState({ noteDiagnostic: before });
+    vi.useRealTimers();
+  }
 });
