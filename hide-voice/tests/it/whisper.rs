@@ -123,9 +123,16 @@ fn selected_spec() -> ModelSpec {
     }
 }
 
+/// Serializes the ignored real-model tests in this binary so two Whisper
+/// engines never fight over the same CPU cores on a four-core CI runner.
+static REAL_ENGINE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 #[ignore = "downloads a pinned model once; run on the Mac mini (see the module's notes)"]
 fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
+    let _serial = REAL_ENGINE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     assert!(cpu_supported());
     let store = ready(selected_spec());
     let voice = Voice::with(std::sync::Arc::clone(&store), whisper_loader(store), true);
@@ -168,6 +175,9 @@ fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
 #[test]
 #[ignore = "downloads a pinned model once; run on the Mac mini (see the module's notes)"]
 fn a_long_single_phrase_does_not_repeat_its_final_clause() {
+    let _serial = REAL_ENGINE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     assert!(cpu_supported());
     let store = ready(selected_spec());
     let voice = Voice::with(std::sync::Arc::clone(&store), whisper_loader(store), true);

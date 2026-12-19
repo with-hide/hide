@@ -84,17 +84,21 @@ const phase = () => {
 let audio: { id: string; at: number } | null = null;
 /** The microphone's next frame, the first of the session listening now. */
 function frame() {
+  // Capture before `mic.onFrame` so `audio.at <= audioFrom.at` even if the real
+  // wall clock ticks between the two calls on a busy CI runner.
+  const before = Date.now() - 100;
   mic.onFrame!(new Int16Array(1600), 0);
-  audio = { id: session()!.id, at: Date.now() - 100 };
+  audio = { id: session()!.id, at: before };
 }
 /**
  * The engine's phrase, said at `said` on the window's clock (by default the second before now): its span in the session's
  * audio, as the engine counts it, however late it comes.
  */
-function phrase(index: number, text: string, said = { from: Date.now() - 1000, to: Date.now() }) {
+function phrase(index: number, text: string, said?: { from: number; to: number }) {
   if (audio?.id !== session()!.id) frame();
+  const span = said ?? { from: Date.now() - 1000, to: Date.now() };
   const at = audio!.at;
-  receiveVoiceFrame({ type: "voice_phrase", payload: { session: session()!.id, index, text, start_ms: Math.max(0, said.from - at), end_ms: Math.max(0, said.to - at) } });
+  receiveVoiceFrame({ type: "voice_phrase", payload: { session: session()!.id, index, text, start_ms: Math.max(0, span.from - at), end_ms: Math.max(0, span.to - at) } });
 }
 const pause = () => receiveVoiceFrame({ type: "voice_utterance_end", payload: { session: session()!.id } });
 /** The engine's final for the turn, and the box's answer to the turn it sent. */
