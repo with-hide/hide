@@ -595,7 +595,10 @@ pub fn remove_program(to: &Path) -> io::Result<()> {
     let name = to
         .file_name()
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    fs::rename(to, to.with_file_name(super::temporary_name(name, SET_ASIDE)))
+    fs::rename(
+        to,
+        to.with_file_name(super::temporary_name(name, SET_ASIDE)),
+    )
 }
 
 /// Removes every copy of the program `to` that [`replace_program`] set aside

@@ -138,7 +138,10 @@ fn plain_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
             path.display()
         )),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{} could not be inspected: {error}", path.display())),
+        Err(error) => Err(format!(
+            "{} could not be inspected: {error}",
+            path.display()
+        )),
     }
 }
 
@@ -306,7 +309,10 @@ fn plain_file_there(path: &Path) -> Result<bool, String> {
             path.display()
         )),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("{} could not be inspected: {error}", path.display())),
+        Err(error) => Err(format!(
+            "{} could not be inspected: {error}",
+            path.display()
+        )),
     }
 }
 
@@ -403,7 +409,10 @@ pub(crate) fn install(target: &KitTarget) -> Result<(), String> {
             .and_then(|_| atomic::replace_program(&staged, &command))
             .map_err(|error| {
                 let _ = std::fs::remove_file(&staged);
-                format!("Hide's command could not be put at {}: {error}", command.display())
+                format!(
+                    "Hide's command could not be put at {}: {error}",
+                    command.display()
+                )
             })?;
     }
     // A copy a call still ran when an earlier pass replaced it.
