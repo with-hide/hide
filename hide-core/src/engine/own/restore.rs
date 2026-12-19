@@ -1540,11 +1540,8 @@ mod tests {
             match call {
                 Call::Directory { path } => Ok(serde_json::json!(path).into()),
                 Call::AgentInstalled { .. } => Ok(serde_json::json!(null).into()),
-                _ => Err(hide_node_link::link::LinkError::Refused(
-                    hide_node_link::protocol::ErrorDetail {
-                        code: hide_node_link::protocol::ErrorCode::Unsupported,
-                        message: "stub node".to_owned(),
-                    },
+                _ => Err(hide_node_link::link::LinkError::NotConnected(
+                    "stub node".to_owned(),
                 )),
             }
         }
@@ -1811,7 +1808,7 @@ mod tests {
             home,
             node: Arc::new(StubNode),
             windows: false,
-            definitions: Arc::new(Catalog::built_in()),
+            definitions: Arc::new(Catalog::read(Vec::new())),
             launches: Arc::new(BTreeMap::new()),
             switched: false,
         }

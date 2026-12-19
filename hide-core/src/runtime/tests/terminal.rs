@@ -1456,13 +1456,14 @@ fn failed_restored_pane_is_never_attached_after_tab_rotation_local_or_remote() {
     let mut ck = checkout("w1", "ck1", "/tmp/hide-failed-restore", Some(failed_pane));
     ck.tabs[0].id = Some("w1:t1".into());
     for i in 2..=7 {
-        ck.tabs.push(TabSnapshot {
-            id: Some(format!("w1:t{i}")),
-            label: format!("tab-{i}"),
-            focused: false,
-            delegated: false,
-            panes: vec![pane(&format!("w1:p{i}"), "/tmp/hide-failed-restore")],
-        });
+        let mut extra = tab(
+            "w1",
+            "ck1",
+            Some(pane(&format!("w1:p{i}"), "/tmp/hide-failed-restore")),
+        );
+        extra.id = Some(format!("w1:t{i}"));
+        extra.label = Some(format!("tab-{i}"));
+        ck.tabs.push(extra);
     }
     runtime.snapshot.navigator.workspaces = vec![workspace(
         "w1",
@@ -1535,9 +1536,15 @@ fn failed_restored_pane_is_never_attached_after_tab_rotation_local_or_remote() {
                 vec![remote_ck],
             )],
             agents: Vec::new(),
-            active_tab_id: None,
+            active_tab_ids: Default::default(),
+            focused_workspace_id: None,
+            focused_checkout_id: None,
+            focused_tab_id: None,
             focused_pane_id: None,
             pane_layouts: Vec::new(),
+            pane_hook_tokens: Default::default(),
+            issue_tokens: Default::default(),
+            issue_links: Default::default(),
         }),
         files: RemoteFileListSnapshot::idle(),
         catalog: Default::default(),
@@ -1635,9 +1642,15 @@ fn reconnect_pane_on_failed_pane_retries_engine_and_attaches_for_local_and_remot
                     )],
                 )],
                 agents: Vec::new(),
-                active_tab_id: None,
+                active_tab_ids: Default::default(),
+                focused_workspace_id: None,
+                focused_checkout_id: None,
+                focused_tab_id: None,
                 focused_pane_id: None,
                 pane_layouts: Vec::new(),
+                pane_hook_tokens: Default::default(),
+                issue_tokens: Default::default(),
+                issue_links: Default::default(),
             }),
             files: RemoteFileListSnapshot::idle(),
             catalog: Default::default(),

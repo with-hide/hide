@@ -1582,7 +1582,7 @@ impl Runtime {
             .name("hide-core-pane-retry".into())
             .spawn(move || {
                 let result = engine.retry_failed_pane(
-                    crate::engine::Wait::Each(Duration::from_secs(60)),
+                    crate::engine::Wait::Each(std::time::Duration::from_secs(60)),
                     &engine_pane_id,
                 );
                 let Some(runtime) = runtime.upgrade() else {
