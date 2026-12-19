@@ -706,6 +706,7 @@ impl Holder {
         let started = Started {
             session: Some(session),
             child: Some(child),
+            pair: Some(pair),
             log: log.clone(),
         };
         // The program and `running` in one write of the record: the window
@@ -725,6 +726,10 @@ impl Holder {
                 .map_err(|reason| format!("the pane's record: {reason}"))?;
         }
         let running_at = clock.begun.elapsed();
+        let pair = started
+            .pair
+            .take()
+            .expect("a started PTY pair is kept once");
         drop(pair.slave);
         let master = pair.master;
         let reader = master
@@ -1503,10 +1508,11 @@ impl Holder {
 
 /// A session started but not yet handed to the holder: dropped on a failed
 /// start, it ends what it started and reaps the direct child so Unix does not
-/// leave it as a zombie through the whole `TREE_END_LIMIT` wait.
+/// leave it exiting/zombie through the whole `TREE_END_LIMIT` wait.
 struct Started {
     session: Option<Session>,
     child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
+    pair: Option<portable_pty::PtyPair>,
     log: Log,
 }
 
@@ -1521,6 +1527,12 @@ impl Started {
 
 impl Drop for Started {
     fn drop(&mut self) {
+        // On Unix, closing the PTY before ending the session unblocks a child
+        // stuck in kernel ttyclose/exit (?Es) when no PTY reader has started
+        // yet. On Windows, terminate the job first so closing ConPTY cannot
+        // block on unread console output.
+        #[cfg(unix)]
+        drop(self.pair.take());
         let reaper = self.child.take().and_then(|mut child| {
             thread::Builder::new()
                 .name("start-cleanup-reaper".to_owned())
@@ -1542,6 +1554,8 @@ impl Drop for Started {
                 );
             }
         }
+        #[cfg(not(unix))]
+        drop(self.pair.take());
     }
 }
 
