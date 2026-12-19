@@ -192,7 +192,10 @@ fn a_long_single_phrase_does_not_repeat_its_final_clause() {
         end_ms - start_ms >= 10_000,
         "expected a single phrase >= 10 s, got {start_ms}..{end_ms} ms"
     );
-    assert!(phrase.contains("오늘") && phrase.contains("테스트"), "{phrase}");
+    assert!(
+        phrase.contains("오늘") && phrase.contains("테스트"),
+        "{phrase}"
+    );
     // The final clause ("...공유할 예정입니다.") must appear once, never repeated.
     assert_eq!(
         phrase.matches("예정").count(),
