@@ -143,7 +143,7 @@ The hosted site in a phone's browser, and an app built before this, draw no 🎤
 
 ### The plugin
 
-`HideSpeech` is the apps' own plugin, Swift in `HideShell` and Java in the Android app, with the same calls on both: `start` (asks for the permissions on the first press, then listens in the page's language), `stop` (answers the last words), `cancel`, `speak` and `stopSpeaking` (the phone's voice, one sentence at a time) and `voices`; it sends `heard` (the session's whole transcript each time the recognizer revises it), `level` (the loudness, ten times a second), `ended` (the recognizer stopped by itself, with why and what it heard) and `service` (Android left recognition on the phone for its service).
+`HideSpeech` is the apps' own plugin, Swift in `HideShell` and Java in the Android app, with the same calls on both: `start` (asks for the permissions on the first press, then listens in the page's language), `stop` (answers the last words), `cancel`, `speak` and `stopSpeaking` (the phone's voice, one sentence at a time) and `voices`; it sends `heard` (the session's whole transcript each time the recognizer revises it), `level` (the loudness, ten times a second), `ended` (the recognizer stopped by itself, with why and what it heard) and `service` (recognition left the phone for the system's service).
 It is a local plugin and not an established one, for two reasons: the apps link no npm plugin and expose a fixed list of plugins to the page ([ADR 0060](../adr/0060-ios-app-host.md), [ADR 0061](../adr/0061-android-app-host.md), `mobile/scripts/check-versions.mjs`), and the established pair (`@capacitor-community/speech-recognition` with `@capacitor-community/text-to-speech`) cannot share iOS's one audio session: the voice plugin sets only the `ambient` or `playback` category, which cuts the microphone talk mode keeps open while it reads.
 One plugin owns both sides: on iOS one `playAndRecord` session (`defaultToSpeaker`), `SFSpeechRecognizer` with partial results and `AVSpeechSynthesizer`; on Android `SpeechRecognizer` with partial results and `TextToSpeech`, since Android's web view has no `speechSynthesis`.
 The recognizer ends a run by itself at a pause (Android) or at its own limit (iOS); the plugin starts the next run at once and keeps what the last one wrote, so a session lasts until the page ends it. Some Android recognizers sound a short tone as a run starts.
@@ -184,7 +184,7 @@ The line takes the place the box's notice takes, as on the computer, a warning i
 - Only telling, in the muted colour, while it listens: a phone whose recognition does not run on the phone, `이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요. 컴퓨터로는 글자만 가요.` (Android: `폰의 음성 인식 서비스가`).
 
 Where the sound goes, plainly: the plugin asks for recognition on the phone (`requiresOnDeviceRecognition` on an iPhone that supports it for the language, Android 12's on-device recognizer where the phone has one).
-Where the phone cannot, Apple's speech recognition (iOS) or the phone's recognition service, often Google's (Android), hears the sound over the network, and the line above says so; the computer never hears it either way.
+Where the phone cannot, or its own model for the language fails before it wrote a word (the plugin's `service` event), Apple's speech recognition (iOS) or the phone's recognition service, often Google's (Android), hears the sound over the network, and the line above says so; the computer never hears it either way.
 A failure the person cannot act on goes to the log only (`voice: phone ...`).
 
 ### The phone's send
