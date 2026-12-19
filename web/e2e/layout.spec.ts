@@ -84,11 +84,16 @@ test("⌘D splits the focused pane, a divider drag moves the divider under the p
     // Panes sit as rounded cards across a 6px gap with no 1px pane hairlines.
     await expect(page.locator("[data-pane-boundary]")).toHaveCount(0);
     await expect(page.locator("[data-pane-focus-outline]")).toHaveCount(0);
+    const gap = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-pane-gap")));
     const cardBoxes = await page.locator("[data-pane-view]").evaluateAll((els) =>
       els.map((el) => ({ rect: el.getBoundingClientRect(), radius: getComputedStyle(el).borderTopLeftRadius })),
     );
     expect(cardBoxes).toHaveLength(3);
     for (const card of cardBoxes) expect(Number.parseFloat(card.radius)).toBeGreaterThan(0);
+    // Adjacent split cards sit `--size-pane-gap` apart horizontally with no hairline.
+    const sortedX = [...cardBoxes].sort((a, b) => a.rect.left - b.rect.left);
+    expect(Math.abs(sortedX[1]!.rect.left - sortedX[0]!.rect.right - gap)).toBeLessThan(2);
+    expect(Math.abs(sortedX[2]!.rect.left - sortedX[1]!.rect.right - gap)).toBeLessThan(2);
     await screenshot(page, "layout-two-splits");
 
     // A drag of the divider between B and C sends one resize_pane on release
@@ -175,17 +180,17 @@ test("a right-click focuses its pane and opens the terminal menu, whose Zoom pan
     const otherPane = stack.panes[0]!;
 
     // A right-click selects its pane, but the menu holds the keyboard until
-    // it closes, so every pane is veiled (no pane emphasized) while it is open.
+    // it closes, so no canvas carries input emphasis (no pane veiled) while it is open.
     const otherView = page.locator(`[data-pane-view="${otherPane}"]`);
     await otherView.locator("[data-terminal-host]").click({ button: "right", position: { x: 40, y: 40 } });
     await expect(page.getByRole("menu")).toBeVisible();
     await expect(otherView).toHaveAttribute("data-focused", "true");
-    await expect(page.locator('[data-pane-veil="false"]')).toHaveCount(0);
-    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(3);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await stack.control.until((rest) => corePaneFocus(rest) === otherPane, `the core's focus on ${otherPane}`);
     await expect(otherView.locator('[data-pane-veil="false"]')).toHaveCount(1);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(2);
     await focusPane(page, stack, shellPaneId);
 
     // A right-click in the terminal opens the editing, layout and pane menu.
@@ -195,7 +200,7 @@ test("a right-click focuses its pane and opens the terminal menu, whose Zoom pan
     for (const item of ["Paste", "Select all", "Find", "Split right", "Split down", "Zoom terminal", "Copy name and ID"]) {
       await expect(menu.getByRole("menuitem", { name: item, exact: false }).first()).toBeVisible();
     }
-    await expect(page.locator('[data-pane-veil="false"]')).toHaveCount(0);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(0);
     await screenshot(page, "layout-terminal-menu");
     await menu.getByRole("menuitem", { name: /^Zoom terminal/ }).click();
     await expect(page.locator("[data-canvas]")).toHaveAttribute("data-zoomed", "true");

@@ -73,31 +73,40 @@ function makePane(id: string, title: string, identity: string | null, device = "
   };
 }
 
-function ViewAreasPanel({ workspaceId, owner, actions }: { workspaceId: string; owner: ReturnType<typeof useKeyboardOwner>; actions: ReturnType<typeof createActions> }) {
+function ViewAreasPanel({ workspaceId, owner, actions, kind = "file" }: { workspaceId: string; owner: ReturnType<typeof useKeyboardOwner>; actions: ReturnType<typeof createActions>; kind?: "file" | "browser" }) {
   const layout = useMemo<ViewLayoutSnapshot>(() => {
     const area = (id: string) => ({
       id,
       active: `${id}-1`,
-      displays: ["한글 노트.md", "검증 결과.md"].map((label, i) => ({
-        id: `${id}-${i + 1}`, label, kind: "file", state: "open", tab_id: null, preview: false, path: `/fixture/${label}`,
-      }) as ViewDisplaySnapshot),
+      displays: (kind === "browser"
+        ? [{ id: `${id}-1`, label: "localhost:3000", kind: "browser", state: "open", tab_id: null, preview: false, path: "http://localhost:3000" }]
+        : ["한글 노트.md", "검증 결과.md"].map((label, i) => ({
+            id: `${id}-${i + 1}`, label, kind: "file", state: "open", tab_id: null, preview: false, path: `/fixture/${label}`,
+          }))) as ViewDisplaySnapshot[],
     });
     return {
       root: workspaceId === "fixture"
         ? { split: { id: "s1", axis: "row", ratio: 0.5, first: { area: area("a1") }, second: { area: area("a2") } } }
         : { area: area("v1") },
       active_area: workspaceId === "fixture" ? "a1" : "v1",
-      display_count: workspaceId === "fixture" ? 4 : 2,
+      display_count: workspaceId === "fixture" ? 4 : kind === "browser" ? 1 : 2,
       limits: { areas: 6, depth: 5, displays: 64 },
     };
-  }, [workspaceId]);
+  }, [workspaceId, kind]);
   const adapter: AreaAdapter<ViewDisplaySnapshot> = {
     words: VIEW_WORDS,
     keyboardArea: owner.kind === "view" && owner.workspace === workspaceId ? owner.areaId : null,
     label: (item) => item.label,
     sameContent: (a, b) => a.path === b.path,
     tab: (item, interaction) => <DisplayTab display={item} interaction={interaction} actions={actions} />,
-    body: () => <textarea aria-label="Readable Korean content" readOnly value={CONTENT} className="min-h-0 min-w-0 flex-1 resize-none bg-background p-sm font-mono text-caption text-foreground outline-none" />,
+    body: (item) => item.kind === "browser" ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-card px-sm text-caption text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate rounded-sm border border-border bg-background px-sm py-xxs font-mono text-foreground">{item.path}</span>
+        </div>
+        <div className="relative min-h-0 min-w-0 flex-1 bg-background" data-browser-slot={item.id} />
+      </div>
+    ) : <textarea aria-label="Readable Korean content" readOnly value={CONTENT} className="min-h-0 min-w-0 flex-1 resize-none bg-background p-sm font-mono text-caption text-foreground outline-none" />,
     empty: () => null, floating: (item) => item.label,
     menu: () => [], runMenu: () => {}, focus: () => {}, focusArea: () => {}, move: () => {}, split: () => {}, resize: () => {}, newTab: () => {},
     newTabLabel: "New tab", tabListLabel: "View tabs", actionsLabel: "View actions",
@@ -105,11 +114,11 @@ function ViewAreasPanel({ workspaceId, owner, actions }: { workspaceId: string; 
   return <Tree layout={layout} adapter={adapter} />;
 }
 
-function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-view-focused" | "zoomed" | "device" }) {
+function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" }) {
   const owner = useKeyboardOwner();
   const actions = useMemo(() => createActions(() => true), []);
   const zoomed = state === "zoomed";
-  const withView = state === "beside-view" || state === "beside-view-focused";
+  const withView = state === "beside-view" || state === "beside-view-focused" || state === "beside-page";
   const viewFocused = state === "beside-view-focused";
   const isDevice = state === "device";
 
@@ -253,8 +262,8 @@ function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-vie
         {isDevice ? <RemotePaneCanvas view={remoteView} connected actions={actions} /> : <AgentAreas checkout={checkout} actions={actions} />}
       </div>
       {withView ? (
-        <div className="flex min-h-0 w-(--size-lane-ideal) shrink-0 flex-col bg-pane-canvas">
-          <ViewAreasPanel workspaceId={checkout.id} owner={owner} actions={actions} />
+        <div className="flex min-h-0 w-(--size-lane-ideal) shrink-0 flex-col border-l border-border bg-pane-canvas">
+          <ViewAreasPanel workspaceId={checkout.id} owner={owner} actions={actions} kind={state === "beside-page" ? "browser" : "file"} />
         </div>
       ) : null}
     </div>
@@ -273,7 +282,7 @@ export function AreaFocusScene({ theme, palette = "neutral", state }: { theme: "
     return remove;
   }, [theme, palette, state]);
 
-  if (state === "split" || state === "beside-view" || state === "beside-view-focused" || state === "zoomed" || state === "device") {
+  if (state === "split" || state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || state === "zoomed" || state === "device") {
     return <TooltipProvider><PaneFocusDemo state={state} /></TooltipProvider>;
   }
   return (

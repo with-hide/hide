@@ -8,6 +8,7 @@ import { holdShellDrag } from "./shellDrag";
 import { readTabStripSizes } from "./tabStripSizes";
 import { useUiStore } from "./ui";
 import { useInterfaceTranslation } from "./i18n/client";
+import { useKeyboardOwner } from "./viewFocus";
 import { IDLE, movePointer, pressTab, relayout, releasePointer, type DragSession } from "./areaDrag";
 import { focusFromKeyboard, installFocusModality } from "./areaFocus";
 import { RATIO_MAX, RATIO_MIN, RESIZE_STEP, areasOf, topRightArea, dropTarget, findArea, locateDisplay, ratioAtOffset, revealedScroll, sameTarget, singleAreaGeometry, steppedRatio, tabStripFit, areaGeometry,
@@ -19,7 +20,7 @@ import { RATIO_MAX, RATIO_MIN, RESIZE_STEP, areasOf, topRightArea, dropTarget, f
  * tab shrinks from titled through compact to marks as its bar fills, with
  * the selected title kept longest in both Agent and View areas.
  */
-export type AreaTabInteraction = { selected: boolean; fit: TabFit; areaActive: boolean; dragging: boolean; press: (event: React.PointerEvent<HTMLElement>) => void; select: () => void };
+export type AreaTabInteraction = { selected: boolean; fit: TabFit; dragging: boolean; press: (event: React.PointerEvent<HTMLElement>) => void; select: () => void };
 
 /**
  * The classes that fit a tab's contents to its slot (`Component / Adaptive
@@ -83,6 +84,7 @@ function titleTextWidth(title: HTMLElement): number {
   return width;
 }
 
+export type AreaEdges = { top: boolean; right: boolean; bottom: boolean; left: boolean };
 export type DrawnArea<I extends AreaItem> = { layout: AreaLayout<I>; geometry: Geometry; sizes: LayoutSizes };
 export type AreaAdapter<I extends AreaItem> = {
   words: AreaWords;
@@ -100,7 +102,7 @@ export type AreaAdapter<I extends AreaItem> = {
   label: (item: I) => string;
   sameContent: (a: I, b: I) => boolean;
   tab: (item: I, interaction: AreaTabInteraction) => React.ReactNode;
-  body: (item: I, area: Area<I>) => React.ReactNode;
+  body: (item: I, area: Area<I>, edges?: AreaEdges) => React.ReactNode;
   empty: (area: Area<I>) => React.ReactNode;
   floating: (item: I) => React.ReactNode;
   menu: (id: string, geometry: Geometry, sizes: LayoutSizes) => MenuEntry<string>[];
@@ -128,10 +130,11 @@ function tokenPx(name: string): number {
 }
 
 function readLayoutSizes(): LayoutSizes {
+  const gap = tokenPx("--size-pane-gap");
   return {
     areaMinWidth: tokenPx("--size-workspace-area-min"),
     areaMinHeight: tokenPx("--size-view-area-min-height"),
-    divider: tokenPx("--size-resize-handle"),
+    divider: gap > 0 ? gap : tokenPx("--size-resize-handle"),
     tabStrip: tokenPx("--size-tab-strip"),
   };
 }
@@ -167,7 +170,7 @@ function AreaTree({ layout, adapter, children }: { layout: AreaLayout<I>; adapte
     observer.observe(body);
     return () => observer.disconnect();
   }, [body]);
-  const sizes = useMemo(readLayoutSizes, []);
+  const sizes = useMemo(() => readLayoutSizes(), []);
   const measured = size.width > 0 && size.height > 0;
   const rect = useMemo<Rect>(() => ({ x: 0, y: 0, width: size.width, height: size.height }), [size.width, size.height]);
   const whole = useMemo(() => areaGeometry(layout.root, rect, sizes), [layout.root, rect, sizes]);
@@ -358,9 +361,9 @@ function AreaTree({ layout, adapter, children }: { layout: AreaLayout<I>; adapte
       <div ref={setBody} className="relative flex min-h-0 min-w-0 flex-1" {...data("areas", single ? "single" : "tree")}>
         {children}
         {!measured || !shownArea ? null : single ? (
-          <AreaView area={shownArea} index={areas.indexOf(shownArea)} count={areas.length} switcher />
+          <AreaView area={shownArea} index={areas.indexOf(shownArea)} count={areas.length} switcher edges={ALL_EDGES} />
         ) : (
-          <NodeView node={layout.root} />
+          <NodeView node={layout.root} edges={ALL_EDGES} />
         )}
         <ResizeGuide control={guide} />
         {session.phase === "dragging" ? <DragPreview session={session} /> : null}
@@ -399,7 +402,12 @@ function ResizeGuide({ control }: { control: React.MutableRefObject<((rect: Rect
     };
   }, [control]);
   if (!rect) return null;
-  return <div className="pointer-events-none absolute z-20 bg-primary" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} {...data("resize-guide", "true")} />;
+  const vertical = rect.height >= rect.width;
+  return (
+    <div className="pointer-events-none absolute z-20 flex items-center justify-center" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} {...data("resize-guide", "true")}>
+      <span aria-hidden="true" className={`bg-primary ${vertical ? "h-full w-(--size-resize-handle)" : "h-(--size-resize-handle) w-full"}`} />
+    </div>
+  );
 }
 
 /** Where a divider dragged to `ratio` would sit. */
@@ -412,23 +420,27 @@ function guideAt(box: DividerBox, ratio: number): Rect {
     : { x: box.span.x, y: box.span.y + first, width: box.span.width, height: thickness };
 }
 
-function NodeView({ node }: { node: AreaNode<I> }) {
+const ALL_EDGES: AreaEdges = { top: true, right: true, bottom: true, left: true };
+
+function NodeView({ node, edges }: { node: AreaNode<I>; edges: AreaEdges }) {
   const tree = useTree();
   if ("area" in node) {
     const areas = areasOf(tree.layout.root);
-    return <AreaView area={node.area} index={areas.findIndex((area) => area.id === node.area.id)} count={areas.length} switcher={false} />;
+    return <AreaView area={node.area} index={areas.findIndex((area) => area.id === node.area.id)} count={areas.length} switcher={false} edges={edges} />;
   }
   const { split } = node;
   const box = tree.geometry.dividers.find((divider) => divider.id === split.id);
   const row = split.axis === "row";
+  const firstEdges = row ? { ...edges, right: false } : { ...edges, bottom: false };
+  const secondEdges = row ? { ...edges, left: false } : { ...edges, top: false };
   return (
     <div className={`flex min-h-0 min-w-0 flex-1 ${row ? "flex-row" : "flex-col"}`} {...data("split", split.id)}>
       <div className="flex min-h-0 min-w-0 shrink-0" style={box ? (row ? { width: box.first } : { height: box.first }) : undefined}>
-        <NodeView node={split.first} />
+        <NodeView node={split.first} edges={firstEdges} />
       </div>
       {box ? <Separator split={split} box={box} /> : null}
       <div className="flex min-h-0 min-w-0 flex-1">
-        <NodeView node={split.second} />
+        <NodeView node={split.second} edges={secondEdges} />
       </div>
     </div>
   );
@@ -439,6 +451,7 @@ function Separator({ split, box }: { split: AreaSplit<I>; box: DividerBox }) {
   const tree = useTree();
   const { t } = useInterfaceTranslation();
   const row = split.axis === "row";
+  const span = row ? "w-(--size-pane-gap) cursor-col-resize" : "h-(--size-pane-gap) cursor-row-resize";
   return (
     <div
       role="separator"
@@ -449,7 +462,7 @@ function Separator({ split, box }: { split: AreaSplit<I>; box: DividerBox }) {
       aria-valuemax={Math.round(RATIO_MAX * 100)}
       tabIndex={0}
       {...data("divider", split.id)}
-      className={`relative z-10 shrink-0 bg-pane-canvas outline-none hover:bg-primary focus-visible:bg-primary ${row ? "w-[var(--size-resize-handle)] cursor-col-resize" : "h-[var(--size-resize-handle)] cursor-row-resize"}`}
+      className={`group/sep relative z-10 flex shrink-0 items-center justify-center bg-pane-canvas outline-none ${span}`}
       onPointerDown={(event) => tree.startResize(box, event)}
       onKeyDown={(event) => {
         const back = row ? "ArrowLeft" : "ArrowUp";
@@ -459,16 +472,29 @@ function Separator({ split, box }: { split: AreaSplit<I>; box: DividerBox }) {
         const next = steppedRatio(box, event.key === back ? -RESIZE_STEP : RESIZE_STEP);
         if (next !== null) tree.adapter.resize(split.id, next);
       }}
-    />
+    >
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none bg-transparent group-hover/sep:bg-primary group-focus-visible/sep:bg-primary ${row ? "h-full w-(--size-resize-handle)" : "h-(--size-resize-handle) w-full"}`}
+      />
+    </div>
   );
 }
 
-function AreaView({ area, index, count, switcher }: { area: Area<I>; index: number; count: number; switcher: boolean }) {
+function AreaView({ area, index, count, switcher, edges }: { area: Area<I>; index: number; count: number; switcher: boolean; edges: AreaEdges }) {
   const tree = useTree();
   const { t } = useInterfaceTranslation();
+  const owner = useKeyboardOwner();
   const display = tree.adapter.shown ? tree.adapter.shown(area) : area.displays.find((row) => row.id === area.active) ?? null;
   const active = tree.layout.active_area === area.id;
   const keyboard = tree.adapter.keyboardArea === area.id;
+  // Veil inactive View areas only while a canvas surface (pane or View area)
+  // holds the keyboard; menus, search, tools and an inactive window leave all
+  // surfaces unveiled with no emphasis.
+  const veiled = (owner.kind === "pane" || owner.kind === "view") && !keyboard;
+  const viewPadding = column === "view"
+    ? `pt-(--size-pane-gap) ${edges.right ? "pr-(--size-pane-gap)" : ""} ${edges.bottom ? "pb-(--size-pane-gap)" : ""} ${edges.left ? "pl-(--size-pane-gap)" : ""}`
+    : "";
   // The operator's pointer, or Tab, into a display makes it the one they
   // work in; a focus the page moved itself asks for nothing (B20).
   const claim = () => {
@@ -483,9 +509,9 @@ function AreaView({ area, index, count, switcher }: { area: Area<I>; index: numb
       data-active-area={active ? "true" : "false"}
       data-keyboard-area={keyboard ? "true" : "false"}
     >
-      <AreaTabBar area={area} active={keyboard} index={index} count={count} switcher={switcher} />
+      <AreaTabBar area={area} index={index} count={count} switcher={switcher} />
       <div
-        className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${column === "view" ? "p-(--size-pane-gap)" : ""}`}
+        className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${viewPadding}`}
         {...data("body", area.id)}
         onPointerDown={claim}
         onFocus={() => {
@@ -494,15 +520,15 @@ function AreaView({ area, index, count, switcher }: { area: Area<I>; index: numb
       >
         {column === "view" ? (
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-background">
-            {display ? tree.adapter.body(display, area) : tree.adapter.empty(area)}
+            {display ? tree.adapter.body(display, area, edges) : tree.adapter.empty(area)}
             <div
               aria-hidden="true"
-              data-view-veil={keyboard ? "false" : "true"}
-              className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${keyboard ? "opacity-0" : "opacity-100"}`}
+              data-view-veil={veiled ? "true" : "false"}
+              className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${veiled ? "opacity-100" : "opacity-0"}`}
             />
           </div>
         ) : (
-          display ? tree.adapter.body(display, area) : tree.adapter.empty(area)
+          display ? tree.adapter.body(display, area, edges) : tree.adapter.empty(area)
         )}
       </div>
     </section>
@@ -513,7 +539,7 @@ function AreaView({ area, index, count, switcher }: { area: Area<I>; index: numb
  * An area's own tab bar; keyboard ownership is shown by depth (unveiled body),
  * not a lime tab underline. Its New tab follows the tabs.
  */
-function AreaTabBar({ area, active, index, count, switcher }: { area: Area<I>; active: boolean; index: number; count: number; switcher: boolean }) {
+function AreaTabBar({ area, index, count, switcher }: { area: Area<I>; index: number; count: number; switcher: boolean }) {
   const tree = useTree();
   const { t } = useInterfaceTranslation();
   const shown = area.displays.find((row) => row.id === area.active) ?? null;
@@ -593,7 +619,7 @@ function AreaTabBar({ area, active, index, count, switcher }: { area: Area<I>; a
     return () => observer.disconnect();
   }, [area.active, stripped.length, fits]);
   return (
-    <div className="flex h-[var(--size-tab-strip)] shrink-0 items-stretch bg-pane-canvas px-(--size-pane-gap)" data-area-tab-bar={area.id} {...data("tab-bar", area.id)} {...tree.adapter.barAttributes}>
+    <div className="flex h-[var(--size-tab-strip)] shrink-0 items-stretch bg-pane-canvas" data-area-tab-bar={area.id} {...data("tab-bar", area.id)} {...tree.adapter.barAttributes}>
       {tree.adapter.barStart?.(area)}
       <div ref={zone} className="flex min-w-0 flex-1 items-stretch">
         <div ref={strip} role="tablist" aria-label={t("panes.area.tabListOf", { label: tree.adapter.tabListLabel, index: index + 1, total: count })} className="flex min-w-0 items-stretch overflow-x-auto">
@@ -610,7 +636,7 @@ function AreaTabBar({ area, active, index, count, switcher }: { area: Area<I>; a
               data-tab-menu={display.id}
               data-area-item={display.id}
             >
-              {tree.adapter.tab(display, { selected: display.id === selectedId, fit: fits[display.id === selectedId ? "selected" : "others"], areaActive: active, dragging: tree.draggingId === display.id, press: (event) => tree.press(display.id, event), select: () => { if (!tree.takeClick()) tree.focus(display.id); } })}
+              {tree.adapter.tab(display, { selected: display.id === selectedId, fit: fits[display.id === selectedId ? "selected" : "others"], dragging: tree.draggingId === display.id, press: (event) => tree.press(display.id, event), select: () => { if (!tree.takeClick()) tree.focus(display.id); } })}
             </EntryContextMenu>
           ))}
         </div>

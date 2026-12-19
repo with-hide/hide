@@ -175,7 +175,10 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     // Canvas and split use the card canvas token and pane-gap token.
     const canvas = container.querySelector<HTMLElement>("[data-canvas='t1']")!;
     expect(canvas.className).toContain("bg-pane-canvas");
-    expect(canvas.className).toContain("p-(--size-pane-gap)");
+    expect(canvas.className).toContain("pt-(--size-pane-gap)");
+    expect(canvas.className).toContain("pr-(--size-pane-gap)");
+    expect(canvas.className).toContain("pb-(--size-pane-gap)");
+    expect(canvas.className).toContain("pl-(--size-pane-gap)");
     const split = container.querySelector<HTMLElement>("[data-split='right']")!;
     expect(split.className).toContain("gap-(--size-pane-gap)");
     expect(split.style.gridTemplateColumns).toBe("minmax(0, 0.5fr) minmax(0, 0.5fr)");
@@ -205,16 +208,16 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     expect(unfocusedVeil.className).toContain("opacity-100");
     expect(unfocusedView.querySelector<HTMLElement>("[data-pane-menu='p2']")!.className).toContain("opacity-0");
 
-    // xterm instances request hollow box cursor when inactive.
+    // xterm instances explicitly pin hollow box cursor when inactive.
     expect(terminalOptions.length).toBeGreaterThanOrEqual(2);
     for (const opts of terminalOptions) {
       expect(opts.cursorInactiveStyle).toBe("outline");
     }
 
-    // Menus, search, or an inactive app remove emphasis: every pane is veiled.
+    // Menus, search, tools, or an inactive app show no canvas emphasis: no pane is veiled.
     await act(async () => { noteKeyboardOwner({ kind: "none" }); });
-    expect(container.querySelectorAll("[data-pane-veil='true']")).toHaveLength(2);
-    expect(container.querySelectorAll("[data-pane-veil='false']")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-pane-veil='true']")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-pane-veil='false']")).toHaveLength(2);
 
     // Zoomed pane keeps the exact same rule (unveiled when keyboard owner, veiled otherwise, no boundaries).
     await act(async () => {
@@ -264,7 +267,10 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
 
     const remoteCanvas = container.querySelector<HTMLElement>("[data-remote-canvas='true']")!;
     expect(remoteCanvas.className).toContain("bg-pane-canvas");
-    expect(remoteCanvas.className).toContain("p-(--size-pane-gap)");
+    expect(remoteCanvas.className).toContain("pt-(--size-pane-gap)");
+    expect(remoteCanvas.className).toContain("pr-(--size-pane-gap)");
+    expect(remoteCanvas.className).toContain("pb-(--size-pane-gap)");
+    expect(remoteCanvas.className).toContain("pl-(--size-pane-gap)");
     expect(container.querySelector("[data-pane-boundary]")).toBeNull();
     expect(container.querySelector(`[data-pane-view="${p1.id}"] [data-pane-veil="false"]`)).not.toBeNull();
     expect(container.querySelector(`[data-pane-view="${p2.id}"] [data-pane-veil="true"]`)).not.toBeNull();
@@ -343,7 +349,13 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     // No accent border on the View area body.
     expect(v1Body.className).not.toContain("border-primary");
     expect(v1Body.className).not.toContain("border-2");
-    expect(v1Body.className).toContain("p-(--size-pane-gap)");
+    // Split View areas keep outer pane-gap padding and omit internal split-edge padding so the separator provides one single gap.
+    expect(v1Body.className).toContain("pt-(--size-pane-gap)");
+    expect(v1Body.className).toContain("pl-(--size-pane-gap)");
+    expect(v1Body.className).not.toContain("pr-(--size-pane-gap)");
+    expect(v2Body.className).toContain("pt-(--size-pane-gap)");
+    expect(v2Body.className).toContain("pr-(--size-pane-gap)");
+    expect(v2Body.className).not.toContain("pl-(--size-pane-gap)");
     // Keyboard View area is unveiled; the other View area is veiled.
     expect(v1Body.querySelector<HTMLElement>("[data-view-veil]")!.dataset.viewVeil).toBe("false");
     expect(v2Body.querySelector<HTMLElement>("[data-view-veil]")!.dataset.viewVeil).toBe("true");
@@ -353,6 +365,11 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     // Moving keyboard to a terminal pane veils both View areas.
     await act(async () => { noteKeyboardOwner({ kind: "pane", workspace: "c1", paneId: "p1" }); });
     expect(container.querySelectorAll("[data-view-veil='true']")).toHaveLength(2);
+
+    // Menus, search, tools, or an inactive window remove View area emphasis too.
+    await act(async () => { noteKeyboardOwner({ kind: "none" }); });
+    expect(container.querySelectorAll("[data-view-veil='true']")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-view-veil='false']")).toHaveLength(2);
 
     // Agent tab strip uses the same canvas background with no lime selected-tab underline.
     const agentTab: Tab = {
@@ -386,7 +403,22 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     expect(container.querySelector("[data-agent-tab-bar] .bg-primary")).toBeNull();
     expect(container.querySelector<HTMLElement>("[data-agent-tab-bar]")!.className).toContain("bg-pane-canvas");
 
-    // A PaneView drawn inside a View tab (`beside`) draws no veil of its own (its View area owns the veil).
+    // A PaneView drawn outside a pane canvas (an automation run terminal with `owned`, docs, gallery, or `beside` inside a View tab)
+    // draws no focus veil and keeps the card head surface rather than canvas card rounding.
+    const ownedPane = makePane("run-pane", "Automation run");
+    await act(async () => {
+      noteKeyboardOwner({ kind: "none" });
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={ownedPane} transport={undefined} focused={true} scale={1} actions={createActions(() => true)} agentKind="claude" markSymbol="quiet" markTone="" paneCount={1} zoomed={false} owned />
+        </TooltipProvider>,
+      );
+    });
+    const ownedSection = container.querySelector<HTMLElement>("[data-pane-view='run-pane']")!;
+    expect(ownedSection.className).not.toContain("rounded-lg");
+    expect(ownedSection.querySelector("header")!.className).toContain("bg-card");
+    expect(container.querySelector("[data-pane-veil]")).toBeNull();
+
     const besidePane = makePane("pb", "Worker");
     await act(async () => {
       root.render(

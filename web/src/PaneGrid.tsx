@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
+import type { AreaEdges } from "./AreaTree";
 import { useUiStore } from "./ui";
 import { markTone } from "./agentRow";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -54,7 +55,10 @@ export function agentProps(agent: AgentRow | undefined) {
   return { agentKind: agent?.agent_kind ?? null, markSymbol: agent?.mark ?? null, markStatus: agent?.status_code ?? null, markTone: agent ? markTone(agent) : "", lettersWaiting: agent?.letters_waiting ?? 0, noticesWaiting: agent?.notices_waiting ?? 0, lettersUnreadable: agent?.letters_reason === "unreadable" };
 }
 
-export function PaneCanvas({ actions, tab }: { actions: Actions; tab: Tab | null }) {
+const canvasPadding = (edges?: AreaEdges) =>
+  `pt-(--size-pane-gap) ${edges?.right === false ? "" : "pr-(--size-pane-gap)"} ${edges?.bottom === false ? "" : "pb-(--size-pane-gap)"} ${edges?.left === false ? "" : "pl-(--size-pane-gap)"}`;
+
+export function PaneCanvas({ actions, tab, edges }: { actions: Actions; tab: Tab | null; edges?: AreaEdges }) {
   const { t } = useInterfaceTranslation();
   const checkout = useShellStore((s) => focusedCheckout(s.rest));
   const layout = useShellStore((s) => layoutForTab(s.rest, tab?.id ?? null));
@@ -80,6 +84,7 @@ export function PaneCanvas({ actions, tab }: { actions: Actions; tab: Tab | null
       transportRows={transportRows ?? EMPTY_TRANSPORTS}
       scales={scales ?? EMPTY_SCALES}
       actions={actions}
+      edges={edges}
     />
   );
 }
@@ -114,7 +119,7 @@ export function PairPaneCanvas({ paneId, actions }: { paneId: string; actions: A
     <div className="relative h-full w-full min-h-0 min-w-0 bg-pane-canvas p-(--size-pane-gap)" data-layout-pane={paneId} data-pair-pane={paneId}>
       {/* Keyed by pane, so another pane taking the left mounts its own view and the keys follow it (B25), as on the tab's canvas. */}
       {pane ? (
-        <PaneView key={paneId} pane={pane} transport={transport} focused={focused} scale={scale} actions={actions} {...agentProps(agents.get(paneId))} paneCount={1} zoomed={false} local={local} keysStayOnDesk={entered.current !== paneId} entryInput={moved.current ? null : entry?.input ?? null} entryKeys={moved.current ? "pane" : entry?.keys ?? "pane"} />
+        <PaneView key={paneId} pane={pane} transport={transport} focused={focused} scale={scale} actions={actions} {...agentProps(agents.get(paneId))} paneCount={1} zoomed={false} local={local} canvas keysStayOnDesk={entered.current !== paneId} entryInput={moved.current ? null : entry?.input ?? null} entryKeys={moved.current ? "pane" : entry?.keys ?? "pane"} />
       ) : (
         <div className="h-full rounded-lg bg-background" data-pane-missing={paneId} />
       )}
@@ -133,11 +138,13 @@ export function RemotePaneCanvas({
   view,
   connected,
   actions,
+  edges,
 }: {
   view: RemoteView;
   /** False while the device's connection is down; the panes show its last state. */
   connected: boolean;
   actions: Actions;
+  edges?: AreaEdges;
 }) {
   const transportRows = useShellStore((s) => s.rest?.terminal?.panes ?? EMPTY_TRANSPORTS);
   const scales = useShellStore((s) => s.rest?.ui_state?.pane_text_scales ?? EMPTY_SCALES);
@@ -160,7 +167,7 @@ export function RemotePaneCanvas({
   const transports = new Map(transportRows.map((row) => [row.pane_id, row]));
   const frames = layout.zoomed ? [{ pane_id: layout.focused_pane_id, x: 0, y: 0, width: 1, height: 1 }] : layout.frames;
   return (
-    <div className={cn("relative min-h-0 min-w-0 flex-1 bg-pane-canvas p-(--size-pane-gap)", away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-remote-canvas="true" data-zoomed={layout.zoomed ? "true" : "false"}>
+    <div className={cn("relative min-h-0 min-w-0 flex-1 bg-pane-canvas", canvasPadding(edges), away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-remote-canvas="true" data-zoomed={layout.zoomed ? "true" : "false"}>
       <div className="relative h-full w-full min-h-0 min-w-0">
         {frames.map((frame) => {
           const pane = panes.get(frame.pane_id);
@@ -178,6 +185,7 @@ export function RemotePaneCanvas({
                   zoomed={layout.zoomed}
                   local={false}
                   offline={!connected}
+                  canvas
                 />
               ) : (
                 <div className="h-full rounded-lg bg-background" data-pane-missing={frame.pane_id} />
@@ -197,12 +205,14 @@ const TabCanvas = memo(function TabCanvas({
   transportRows,
   scales,
   actions,
+  edges,
 }: {
   tab: Tab;
   layout: PaneLayout;
   transportRows: TerminalPane[];
   scales: Record<string, number>;
   actions: Actions;
+  edges?: AreaEdges;
 }) {
   const focusedPaneId = useShellStore((s) => s.focusedPaneId);
   const agents = useAgentsByPane();
@@ -222,7 +232,7 @@ const TabCanvas = memo(function TabCanvas({
   };
   const root: LayoutNode = layout.zoomed ? { type: "pane", pane_id: layout.focused_pane_id } : layout.root;
   return (
-    <div className={cn("relative min-h-0 min-w-0 flex-1 bg-pane-canvas p-(--size-pane-gap)", away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-zoomed={layout.zoomed ? "true" : "false"}>
+    <div className={cn("relative min-h-0 min-w-0 flex-1 bg-pane-canvas", canvasPadding(edges), away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-zoomed={layout.zoomed ? "true" : "false"}>
       <LayoutView node={root} {...props} />
     </div>
   );
@@ -243,6 +253,7 @@ function LayoutView({ node, ...props }: { node: LayoutNode } & PaneProps) {
             {...agentProps(props.agents.get(node.pane_id))}
             paneCount={props.paneCount}
             zoomed={props.zoomed}
+            canvas
           />
         ) : (
           // The layout names a pane the tab rows do not carry yet; the next

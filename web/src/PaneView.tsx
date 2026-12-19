@@ -139,6 +139,7 @@ export const PaneView = memo(function PaneView({
   entryKeys = "pane",
   offline = false,
   owned = false,
+  canvas = false,
   beside = null,
 }: {
   pane: PaneRow;
@@ -174,6 +175,8 @@ export const PaneView = memo(function PaneView({
   offline?: boolean;
   /** True where a screen owns the pane's life, as an automation's run terminal (PRD automations B16): its head carries no ⋯ menu and no ✕. */
   owned?: boolean;
+  /** True when drawn as a card on a workspace pane canvas (`PaneGrid.tsx`): rounded corners, seamless head surface, and depth veil when another canvas surface holds the keyboard. */
+  canvas?: boolean;
   /**
    * The pane drawn as a session's tab on a desk, beside the session it was opened from (`SessionPaneCard.tsx`): the keyboard in
    * it chooses no pane, its head carries what reads and answers the session and ↗ to its own tab, and what acts on its
@@ -196,6 +199,11 @@ export const PaneView = memo(function PaneView({
   const owner = useKeyboardOwner();
   const besideKeys = useShellStore((s) => beside !== null && keyboardSession(s.rest, owner) === paneId);
   const input = beside ? besideKeys : owner.kind === "pane" && owner.paneId === paneId;
+  // Veil inactive canvas panes only while a canvas surface (pane or View area)
+  // holds the keyboard; menus, search, tools and an inactive window leave all
+  // surfaces unveiled with no emphasis.
+  const canvasFocused = owner.kind === "pane" || owner.kind === "view";
+  const veiled = canvas && canvasFocused && !input;
   // ⌘F's bar stands in one pane: the session's tab it was opened in, else the pane that holds the keyboard.
   const finds = useUiStore((s) => (beside ? s.findBeside === paneId : focused && s.findBeside === null));
   // The grip, ◧ and the zoom show on the pane that holds the keyboard, and on any other while it is pointed at.
@@ -402,7 +410,7 @@ export const PaneView = memo(function PaneView({
   const header = useShellStore((s) => s.rest?.terminal?.headers?.[paneId]);
   return (
     <section
-      className={`group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background ${beside ? "" : "overflow-hidden rounded-lg"}`}
+      className={`group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background${canvas ? " overflow-hidden rounded-lg" : ""}`}
       data-pane-view={paneId}
       data-focused={focused ? "true" : "false"}
       data-menu-open={paneMenu.open ? "true" : "false"}
@@ -424,7 +432,7 @@ export const PaneView = memo(function PaneView({
     >
       <PaneHeadBar
         focused={input}
-        divider={false}
+        surface={canvas ? "pane" : "card"}
         onPointerDown={(event) => {
           if (!beside && paneMoveStartTarget(event.currentTarget, event.target)) move?.press(paneId, title, event);
         }}
@@ -553,7 +561,7 @@ export const PaneView = memo(function PaneView({
           <Button
             variant="ghost"
             size="icon-sm"
-            className={`shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground ${paneMenu.open || mention ? "" : tools}`}
+            className={`shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground ${canvas && !paneMenu.open && !mention ? tools : ""}`}
             aria-haspopup="menu"
             data-pane-menu={paneId}
             onClick={(event) => {
@@ -623,13 +631,13 @@ export const PaneView = memo(function PaneView({
           <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}
       </div>
-      {beside ? null : (
+      {canvas ? (
         <div
           aria-hidden="true"
-          data-pane-veil={input ? "false" : "true"}
-          className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${input ? "opacity-0" : "opacity-100"}`}
+          data-pane-veil={veiled ? "true" : "false"}
+          className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${veiled ? "opacity-100" : "opacity-0"}`}
         />
-      )}
+      ) : null}
     </section>
   );
 });
