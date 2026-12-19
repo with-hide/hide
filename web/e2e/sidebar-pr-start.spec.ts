@@ -25,7 +25,7 @@ import { startHided, type Daemon } from "./hided-fixture";
 import { fixtureProgram } from "./platform-fixture";
 import { toPage } from "../../desktop/src/main/wirePath";
 import { countSent, enterWorkspace } from "./wire";
-import { initGithubRepository } from "./github-remote";
+import { GH_POLL_ANSWERS, initGithubRepository } from "./github-remote";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -81,7 +81,7 @@ const args = process.argv.slice(2);
 const key = args.slice(0, 2).join(" ");
 const byRepository = ${JSON.stringify(byRepository)};
 if (fs.existsSync(${JSON.stringify(down)})) { console.error("dial tcp: network is unreachable"); process.exit(1); }
-if (key === "auth status") process.exit(0);
+${GH_POLL_ANSWERS}if (key === "auth status") process.exit(0);
 if (key === "api user") { console.log("example-user"); process.exit(0); }
 if (process.argv.slice(2).join(" ").includes("review-requested:@me")) { console.log("[]"); process.exit(0); }
 if (process.argv.slice(2).join(" ").includes("HideHeadRuns")) { const repository = {}; for (let i = 0; i < process.argv.slice(2).join(" ").split("object(oid:").length - 1; i++) repository["c" + i] = { checkSuites: { totalCount: 0, nodes: [] } }; console.log(JSON.stringify({ data: { repository } })); process.exit(0); }
