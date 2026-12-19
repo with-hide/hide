@@ -60,7 +60,7 @@ export function usePhoneAutomationCards(bot: string, conversation: number | null
   const under = useMemo(() => (item: number): ReactNode => {
     const reply = items.find((one) => one.id === item);
     if (conversation === null || reply?.kind !== "reply") return null;
-    const register = (draft: number, { schedule, notify, until, runNow }: DraftRegistration) => phoneAutomationCall({ action: "add", card: { thread: conversation, item, draft }, schedule, notify, ...(until ? { until } : {}), run_now: runNow });
+    const register = (draft: number, { schedule, notify, until, runNow }: DraftRegistration) => phoneAutomationCall({ action: "add", card: { thread: conversation, item, draft }, schedule, notify, until, run_now: runNow });
     return <ReplyAutomationCards cards={replyCards(reply.automation_drafts, automations as readonly AutoFacts[], conversation, item)} zone={zone} size="phone" presses={presses} onRegister={register} />;
   }, [items, conversation, automations, zone, presses]);
   const asks = useMemo(() => bottomAsks(automations, bot, t), [automations, bot, t]);

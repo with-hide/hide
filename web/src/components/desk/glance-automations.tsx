@@ -1,5 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, RepeatIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { cn } from "../../lib/utils";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { AUTO_GROUPS, autoGroups, type AutoFacts, type AutoGroup } from "../../autoCard";
 import { useWordsIn } from "../../automationMarks";
 import { scheduleText, whenText } from "../../automationWords";
@@ -55,10 +56,11 @@ function useNewAutomation(newForm: NewAutomationForm) {
 }
 
 /** A card's presses with `삭제` asking first: the automation screen's own confirm, held here for the card it was pressed on. */
-function useRemoveConfirm(automations: readonly Automation[], presses: AutomationPresses) {
+/** `삭제` asks first (`AutomationRemoveDialog`): its presses, whose remove opens the dialog, and the dialog to draw. */
+export function useRemoveConfirm(automations: readonly Automation[], presses: AutomationPresses) {
   const [removing, setRemoving] = useState<string | null>(null);
   const automation = removing === null ? null : (automations.find((one) => one.id === removing) ?? null);
-  const asked: AutomationPresses = { ...presses, onAction: (id, action) => (action === "remove" ? setRemoving(id) : presses.onAction(id, action)) };
+  const asked = useMemo<AutomationPresses>(() => ({ ...presses, onAction: (id, action) => (action === "remove" ? setRemoving(id) : presses.onAction(id, action)) }), [presses]);
   const dialog = automation ? <AutomationRemoveDialog automation={automation} open onOpenChange={(open) => (open ? undefined : setRemoving(null))} onConfirm={() => presses.onAction(automation.id, "remove")} /> : null;
   return { presses: asked, dialog };
 }
@@ -114,7 +116,7 @@ export function AutoGroupsList<A extends AutoFacts>({ automations, zone, size = 
           const Chevron = ended ? ChevronDownIcon : ChevronRightIcon;
           return (
             <section key={group} className="flex min-w-0 flex-col" aria-label={name} data-auto-group={group}>
-              <RowButton className={`${GLANCE_ROW} py-xxs text-caption text-muted-foreground`} aria-expanded={ended} onClick={() => setEnded(!ended)} data-auto-group-more="ended">
+              <RowButton className={cn(GLANCE_ROW, "py-xxs text-muted-foreground", size === "phone" ? "min-h-(--size-touch-target) text-body" : "text-caption")} aria-expanded={ended} onClick={() => setEnded(!ended)} data-auto-group-more="ended">
                 <GlanceSlot><Chevron aria-hidden="true" className="size-(--size-icon-sm)" /></GlanceSlot>
                 {name} <span className="tabular-nums">{rows.length}</span>
               </RowButton>
@@ -144,7 +146,7 @@ export function AutomationExamples({ bot, onPick }: { bot: string; onPick: (text
         <p className="text-caption text-muted-foreground break-keep">{t("autoCard.empty.body")}</p>
       </div>
       {EXAMPLES.map((example) => (
-        <RowButton key={example.words} className="flex-col items-start gap-xxs rounded-lg border border-border px-md py-sm" onClick={() => onPick(t(example.words))} data-auto-example={example.words}>
+        <RowButton key={example.words} className="min-h-(--size-touch-target) flex-col items-start gap-xxs rounded-lg border border-border px-md py-sm" onClick={() => onPick(t(example.words))} data-auto-example={example.words}>
           <span className="min-w-0 text-body text-foreground break-keep">{t(example.words)}</span>
           <span className="min-w-0 text-caption text-muted-foreground">{t(example.hint)}</span>
         </RowButton>

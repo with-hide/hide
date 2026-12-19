@@ -1,3 +1,4 @@
+import { quietPause } from "./autoCard";
 import { StatusMark } from "./components/status-mark";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, ClockIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -300,7 +301,7 @@ function AutomationCard({ automation, actions }: { automation: Automation; actio
   const once = isOnce(automation);
   const runner = useRunner(automation);
   // A bot automation rests while Hide Bot is off, dimmed with that one word (PRD bot-automation D-17).
-  const resting = automation.paused?.reason === "operator" || runner?.off === true;
+  const resting = (automation.paused !== undefined && automation.paused !== null && quietPause(automation.paused.reason)) || runner?.off === true;
   return (
     <div className={cn("relative flex min-w-0 flex-col gap-sm rounded-lg border border-border bg-card p-md", resting && "opacity-(--opacity-dimmed)")} data-automation-runner={runner ? "bot" : "agent"} data-automation-row={automation.id} data-automation-row-once={once ? "true" : undefined} data-automation-row-paused={automation.paused ? automation.paused.reason : undefined}>
       <RowOverlayButton className="rounded-lg" aria-label={t("automationScreen.open", { name: automation.name })} onClick={() => actions.openAutomation(automation.id)} data-automation-open={automation.id} />
@@ -346,7 +347,8 @@ function StateBadge({ automation }: { automation: Automation }) {
     );
   }
   if (!automation.paused) return null;
-  if (automation.paused.reason === "operator") return <Badge data-automation-state="paused"><PauseIcon aria-hidden="true" />{t("automation.next.paused")}</Badge>;
+  // Stopped by the operator, or because its thread was deleted: quiet, nothing for anyone to fix (`quietPause`).
+  if (quietPause(automation.paused.reason)) return <Badge data-automation-state="paused"><PauseIcon aria-hidden="true" />{automation.paused.reason === "operator" ? t("automation.next.paused") : pauseReasonText(automation.paused.reason, t)}</Badge>;
   return <Badge variant="outline" className="text-destructive" data-automation-state="stopped">{pauseReasonText(automation.paused.reason, t)}</Badge>;
 }
 

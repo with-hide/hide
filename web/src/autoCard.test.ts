@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoMark, bottomAsks, endText, lastText, replyCards, rowWhen, runShow, threadAuto, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoMark, bottomAsks, endText, lastText, replyCards, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -117,6 +117,7 @@ describe("an automation's one thread", () => {
     const later = at(132, { schedule: once("2026-12-19"), notify: "call", next_run_at_unix_ms: null, thread: { number: 132, bot: "creator", state: "done" }, again_at_unix_ms: NOW + 30 * 60_000 });
     expect(threadAuto(132, [later])).toEqual({ kind: "clock", next: NOW + 30 * 60_000 });
     expect(rowWhen(later, words)).toBe("오늘 00:30");
+    expect(whenLine(later, words)).toBe("오늘 00:30에 다시 불러요");
   });
 });
 

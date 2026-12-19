@@ -1348,7 +1348,7 @@ const cardCalls = new Map<string, (ok: boolean) => void>();
  * A bot automation's card pressed on the phone (round-3): a draft registered (`add`, its card naming it) or its 알림 or 끝
  * changed (`edit`). It answers whether the Mac took it; an older Mac refuses it, and what the Mac did shows on the automation.
  */
-export function phoneAutomationCall(call: { action: "add"; card: AutomationOrigin; schedule: AutomationSchedule; run_now?: boolean; notify?: AutomationNotify; until?: AutomationUntil } | { action: "edit"; id: string; notify?: AutomationNotify; until?: AutomationUntil | null }): Promise<boolean> {
+export function phoneAutomationCall(call: { action: "add"; card: AutomationOrigin; schedule: AutomationSchedule; run_now?: boolean; notify?: AutomationNotify; until?: AutomationUntil | null } | { action: "edit"; id: string; notify?: AutomationNotify; until?: AutomationUntil | null }): Promise<boolean> {
   const requestId = newRequestId();
   return new Promise((resolve) => {
     cardCalls.set(requestId, resolve);

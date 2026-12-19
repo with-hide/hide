@@ -31,6 +31,7 @@ import { AgentMark } from "../../AgentMark";
 import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { ThreadMark } from "./thread-mark";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
+import { ThreadAutoMark } from "./thread-face";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed"; /** Why it could not be read. */ code?: string };
@@ -347,7 +348,7 @@ export function ThreadHead({ thread, title, row, workspace, onBack, post = null,
       {row ? <HeadMarks row={row} /> : null}
       <ThreadPostHint post={post} label={name} reveals>
         <h2 className="flex min-w-0 flex-1 gap-xs truncate text-body font-semibold text-foreground" data-desk-thread-title={thread}>
-          <StartPress onPress={onStart}><span className="min-w-0 truncate">{title}</span><span className="shrink-0 font-normal text-muted-foreground">#{thread}</span></StartPress>
+          <StartPress onPress={onStart}><ThreadAutoMark thread={thread} /><span className="min-w-0 truncate">{title}</span><span className="shrink-0 font-normal text-muted-foreground">#{thread}</span></StartPress>
         </h2>
       </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}

@@ -664,7 +664,7 @@ export type PhoneMessage =
   /** A once automation's line of 내 차례 was opened: its ended run `run` is looked at, and the core takes the line away (mission-104). */
   | { type: "automation"; request_id: string; action: "look_seen"; id: string; run: number }
   /** A reply's draft card registered from the phone (round-3): the Mac reads its name, task, bot and check from the card; the same card answers the same automation. An older Mac answers `invalid_request`. */
-  | { type: "automation"; request_id: string; action: "add"; card: AutomationOrigin; schedule: AutomationSchedule; run_now?: boolean; notify?: AutomationNotify; until?: AutomationUntil }
+  | { type: "automation"; request_id: string; action: "add"; card: AutomationOrigin; schedule: AutomationSchedule; run_now?: boolean; notify?: AutomationNotify; until?: AutomationUntil | null }
   /** A bot automation's 알림 or 끝 changed from its card on the phone, those keys alone (`until: null` is 계속). */
   | { type: "automation"; request_id: string; action: "edit"; id: string; notify?: AutomationNotify; until?: AutomationUntil | null }
   /** One call on Hide Bot's threads, the desktop window's own (`desk_thread_call`), answered by a `bot_thread_result`. */

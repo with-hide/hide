@@ -106,6 +106,8 @@ const monthDay = (day: string): string => day.slice(5);
 export function whenLine(automation: AutoFacts, words: Words): string {
   const { t, language, zone, now } = words;
   const schedule = automation.schedule;
+  // A call put off (`30분 뒤에 다시`) says when it rings again, which its own time no longer is (S7).
+  if (automation.again_at_unix_ms != null) return t("autoCard.last.again", { when: whenText(automation.again_at_unix_ms, now, zone, language, t) });
   if (schedule.kind === "once") {
     const at = automation.next_run_at_unix_ms != null ? whenText(automation.next_run_at_unix_ms, now, zone, language, t) : onceText(schedule, language, t);
     return t("autoCard.when.once", { when: at });

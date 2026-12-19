@@ -58,7 +58,7 @@ export function RunHeadLine({ head, size = "desktop" }: { head: RunHead; size?: 
       </RowButton>
       {open ? (
         <ol className={cn("flex min-w-0 flex-col gap-xxs pl-xl pr-lg pb-xs text-muted-foreground", size === "phone" ? "text-body" : "text-caption")} data-auto-run-quiet-list="true">
-          {runs.map((run) => <li key={run.at} className="min-w-0 truncate">{oneDay ? clockWords(run.at) : `${dayWords(run.at, language)} ${clockWords(run.at)}`} · {t("autoCard.run.quiet")}{run.note ? ` · ${run.note}` : ""}</li>)}
+          {runs.map((run, index) => <li key={`${run.at}-${index}`} className="min-w-0 truncate">{oneDay ? clockWords(run.at) : `${dayWords(run.at, language)} ${clockWords(run.at)}`} · {t("autoCard.run.quiet")}{run.note ? ` · ${run.note}` : ""}</li>)}
         </ol>
       ) : null}
     </div>

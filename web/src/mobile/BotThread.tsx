@@ -25,6 +25,7 @@ import { LookViewer, LooksList, ViewingHead } from "./Looks";
 import { PhoneChip } from "./parts";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
 import { closeOverTalk, heldRow, openMission, showInTalk, usePhone } from "./store";
+import { ThreadAutoMark } from "../components/desk/thread-face";
 
 const NO_NOTICES = { items: [] };
 
@@ -71,7 +72,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const origin = row?.origin ?? null;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
-      <PageHead back={back} title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> {title}</span>} line={made ? <ThreadMadeChips thread={thread} made={made} /> : null} />
+      <PageHead back={back} title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>} line={made ? <ThreadMadeChips thread={thread} made={made} /> : null} />
       <BotTalk
         bot={bot} thread={thread} row={row} page={page} box={box} scrollKey={`phone:${host ?? ""}:thread:${thread}`}
         lead={origin && page?.page ? (

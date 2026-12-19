@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
 import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
 import { onceText, scheduleText } from "../../automationWords";
 import { useWordsIn } from "../../automationMarks";
@@ -31,6 +31,13 @@ export type AutoCardPresses = {
   onCompose: (text: string) => void;
 };
 
+/** A card at the phone's size takes presses a touch target tall (DESIGN_GUIDE); its root says so to every press inside. */
+const Touch = createContext(false);
+const TOUCH = "h-auto min-h-(--size-touch-target)";
+function useTouch(): string | undefined {
+  return useContext(Touch) ? TOUCH : undefined;
+}
+
 /** What a card's menus change: its notify, or its end (`null` runs it until turned off). */
 export type AutoChange = { notify: AutomationNotify } | { until: AutomationUntil | null };
 
@@ -46,6 +53,7 @@ export function AutoKindIcon({ kind, className }: { kind: AutoKind; className?: 
 export function AutoCard({ automation, zone, look = "full", size = "desk", presses }: { automation: AutoFacts; zone: string | undefined; look?: "full" | "fold"; size?: AutoCardSize; presses: AutoCardPresses }) {
   const words = useWordsIn(zone);
   const { t } = words;
+  const touch = size === "phone" ? TOUCH : undefined;
   const state = autoState(automation);
   const name = automation.name;
   const menuLabel = t("autoCard.menu", { name });
@@ -64,6 +72,7 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
     </span>
   );
   return (
+    <Touch.Provider value={size === "phone"}>
     <section className={cardFrame(size)} aria-label={name} data-auto-card={automation.id} data-auto-card-state={state} data-auto-card-look={look}>
       {head}
       {look === "fold" ? <span className="mt-xxs min-w-0 text-body text-subtle-foreground" data-auto-card-sum="true">{whenLine(automation, words)}</span> : (
@@ -87,19 +96,21 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
         <span className="mr-xs">{t("autoCard.lastLabel")}</span>
         {lastText(automation, words)}
       </p>
-      {state === "made" ? (
+      {/* 지금 한 번 해보기 on a card that runs; 편집 and 삭제 stay on a stopped or ended one too. */}
+      {state === "made" || presses.edits !== false ? (
         <span className="mt-md flex min-w-0 items-center gap-sm">
-          <Button variant="secondary" size="sm" disabled={automation.running} onClick={() => presses.onAction(automation.id, "run")} data-auto-card-try={automation.id}>{t("autoCard.tryNow")}</Button>
+          {state === "made" ? <Button variant="secondary" size="sm" className={touch} disabled={automation.running} onClick={() => presses.onAction(automation.id, "run")} data-auto-card-try={automation.id}>{t("autoCard.tryNow")}</Button> : null}
           <span className="min-w-0 flex-1" />
           {presses.edits === false ? null : <EntryDropdown
             label={menuLabel}
             items={items}
             onSelect={(action) => presses.onAction(automation.id, action)}
-            trigger={<Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={menuLabel} data-auto-card-more={automation.id}><EllipsisIcon /></Button>}
+            trigger={<Button variant="ghost" size="icon-sm" className={cn("shrink-0 text-subtle-foreground", size === "phone" && "size-(--size-touch-target)")} aria-label={menuLabel} data-auto-card-more={automation.id}><EllipsisIcon /></Button>}
           />}
         </span>
       ) : null}
     </section>
+    </Touch.Provider>
   );
 }
 
@@ -174,11 +185,12 @@ function Label({ children }: { children: ReactNode }) {
 
 /** A line's action at its right: words in the caption size, as a row's own word action is. */
 function LineAction({ children, className, ...props }: ComponentProps<typeof Button>) {
-  return <Button variant="text" size="inline" className={cn("shrink-0 gap-xxs justify-self-end text-caption font-medium text-subtle-foreground", className)} {...props}>{children}</Button>;
+  return <Button variant="text" size="inline" className={cn("shrink-0 gap-xxs justify-self-end text-caption font-medium text-subtle-foreground", useTouch(), className)} {...props}>{children}</Button>;
 }
 
 /** `바꾸기 ▾` on 알림 (S3 1): the three values only, the one it has checked, each with what it does. */
 function NotifyMenu({ notify, words, onPick }: { notify: AutomationNotify; words: Words; onPick: (notify: AutomationNotify) => void }) {
+  const touch = useTouch();
   const { t } = words;
   return (
     <DropdownMenu>
@@ -188,7 +200,7 @@ function NotifyMenu({ notify, words, onPick }: { notify: AutomationNotify; words
       <DropdownMenuContent align="end" data-auto-card-notify-items="true">
         <DropdownMenuRadioGroup value={notify} onValueChange={(value) => onPick(value as AutomationNotify)}>
           {NOTIFY_VALUES.map((value) => (
-            <DropdownMenuRadioItem key={value} value={value} indicator="check" data-auto-card-notify-item={value}>
+            <DropdownMenuRadioItem key={value} value={value} indicator="check" className={touch} data-auto-card-notify-item={value}>
               <span className="shrink-0">{t(NOTIFY_NAMES[value])}</span>
               <span className="min-w-0 truncate text-caption text-muted-foreground">{t(NOTIFY_HINTS[value])}</span>
             </DropdownMenuRadioItem>
@@ -204,6 +216,7 @@ function NotifyMenu({ notify, words, onPick }: { notify: AutomationNotify; words
  * puts `~되면 끝` into the bot's box, since only words say when it is done.
  */
 function EndMenu({ until, words, onPick, onDate, onDone }: { until: AutomationUntil | null; words: Words; onPick: (until: AutomationUntil | null) => void; onDate: () => void; onDone: () => void }) {
+  const touch = useTouch();
   const { t } = words;
   const value = until === null ? "keep" : "date" in until ? "date" : "done";
   const pick = (next: string) => (next === "keep" ? onPick(null) : next === "date" ? onDate() : onDone());
@@ -214,15 +227,15 @@ function EndMenu({ until, words, onPick, onDate, onDone }: { until: AutomationUn
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" data-auto-card-end-items="true">
         <DropdownMenuRadioGroup value={value} onValueChange={pick}>
-          <DropdownMenuRadioItem value="keep" indicator="check" data-auto-card-end-item="keep">
+          <DropdownMenuRadioItem value="keep" indicator="check" className={touch} data-auto-card-end-item="keep">
             <span className="shrink-0">{t("autoCard.endMenu.keep")}</span>
             <span className="min-w-0 truncate text-caption text-muted-foreground">{t("autoCard.endMenu.keepHint")}</span>
           </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="date" indicator="check" data-auto-card-end-item="date">
+          <DropdownMenuRadioItem value="date" indicator="check" className={touch} data-auto-card-end-item="date">
             <span className="shrink-0">{t("autoCard.endMenu.date")}</span>
             {until && "date" in until ? <span className="min-w-0 truncate text-caption text-muted-foreground">{until.date.slice(5)}</span> : null}
           </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="done" indicator="check" data-auto-card-end-item="done">
+          <DropdownMenuRadioItem value="done" indicator="check" className={touch} data-auto-card-end-item="done">
             <span className="shrink-0">{t("autoCard.endMenu.done")}</span>
             <span className="min-w-0 truncate text-caption text-muted-foreground">{t("autoCard.endMenu.doneHint")}</span>
           </DropdownMenuRadioItem>
@@ -234,12 +247,13 @@ function EndMenu({ until, words, onPick, onDate, onDone }: { until: AutomationUn
 
 /** The last day `날짜까지…` asks for, in the 끝 line: a day and `저장`, which sets it; Escape or another pick leaves it. */
 function EndDay({ until, words, onSave, onClose }: { until: AutomationUntil | null; words: Words; onSave: (day: string) => void; onClose: () => void }) {
+  const touch = useTouch();
   const { t } = words;
   const [day, setDay] = useState(until && "date" in until ? until.date : "");
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-xs" data-auto-card-end-date="true">
-      <Input type="date" className="w-auto" value={day} autoFocus aria-label={t("autoCard.endDate")} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }} onChange={(event) => setDay(event.target.value)} data-auto-card-end-day="true" />
-      <Button variant="secondary" size="sm" disabled={day === ""} onClick={() => onSave(day)} data-auto-card-end-save="true">{t("autoCard.endDateSave")}</Button>
+      <Input type="date" className={cn("w-auto", touch)} value={day} autoFocus aria-label={t("autoCard.endDate")} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }} onChange={(event) => setDay(event.target.value)} data-auto-card-end-day="true" />
+      <Button variant="secondary" size="sm" className={touch} disabled={day === ""} onClick={() => onSave(day)} data-auto-card-end-save="true">{t("autoCard.endDateSave")}</Button>
     </span>
   );
 }
@@ -293,6 +307,7 @@ export type DraftRegistration = { card: AutomationDraftCard; schedule: Automatio
  * dimmed until it is filled. A register the core refused keeps the card and logs why.
  */
 export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose }: { card: AutomationDraftCard; zone: string | undefined; size?: AutoCardSize; /** None where the screen cannot register it (the phone before its call): its buttons stay dimmed. */ onRegister: ((registration: DraftRegistration) => Promise<boolean>) | null; onCompose: (text: string) => void }) {
+  const touch = size === "phone" ? TOUCH : undefined;
   const words = useWordsIn(zone);
   const { t, language } = words;
   const [picked, setPicked] = useState<AutomationSchedule | null>(null);
@@ -318,11 +333,12 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose
       aria-label={t("autoCard.field.when")}
       data-auto-when-picks="true"
     >
-      {WHEN_PICKS.map((pick, index) => <ToggleGroupItem key={index} variant="pill" size="sm" value={String(index)} data-auto-when-pick={index}>{scheduleText(pick, language, t)}</ToggleGroupItem>)}
-      <ToggleGroupItem variant="pill" size="sm" value={OWN} data-auto-when-pick="own">{t("autoCard.whenOwn")}</ToggleGroupItem>
+      {WHEN_PICKS.map((pick, index) => <ToggleGroupItem key={index} variant="pill" size="sm" className={touch} value={String(index)} data-auto-when-pick={index}>{scheduleText(pick, language, t)}</ToggleGroupItem>)}
+      <ToggleGroupItem variant="pill" size="sm" className={touch} value={OWN} data-auto-when-pick="own">{t("autoCard.whenOwn")}</ToggleGroupItem>
     </ToggleGroup>
   );
   return (
+    <Touch.Provider value={size === "phone"}>
     <section className={cardFrame(size)} aria-label={card.name} data-auto-draft={card.name}>
       <span className="flex min-w-0 items-center gap-sm">
         <AutoKindIcon kind={kind} className="text-subtle-foreground" />
@@ -348,10 +364,11 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose
       />
       <span className={cn("mt-md flex min-w-0 items-center gap-sm", size === "phone" && "flex-wrap")} data-auto-draft-ready={schedule ? "yes" : "no"}>
         {/* Desk draws no lime button of its own (DESIGN_GUIDE): both answers are secondary, as the approval card's are. */}
-        <Button variant="secondary" size="sm" disabled={!schedule || sending || !onRegister} onClick={() => register(false)} data-auto-draft-register="true">{t("autoCard.register")}</Button>
-        <Button variant="secondary" size="sm" disabled={!schedule || sending || !onRegister} onClick={() => register(true)} data-auto-draft-register-try="true">{t("autoCard.registerTry")}</Button>
+        <Button variant="secondary" size="sm" className={touch} disabled={!schedule || sending || !onRegister} onClick={() => register(false)} data-auto-draft-register="true">{t("autoCard.register")}</Button>
+        <Button variant="secondary" size="sm" className={touch} disabled={!schedule || sending || !onRegister} onClick={() => register(true)} data-auto-draft-register-try="true">{t("autoCard.registerTry")}</Button>
       </span>
     </section>
+    </Touch.Provider>
   );
 }
 
@@ -389,6 +406,7 @@ export type BottomAskPresses = {
  * `스레드로`. Once answered the core takes it away; the thread keeps the answer.
  */
 export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: BottomAsk; zone: string | undefined; size?: AutoCardSize; presses: BottomAskPresses }) {
+  const touch = size === "phone" ? TOUCH : undefined;
   const words = useWordsIn(zone);
   const { t } = words;
   const [sending, setSending] = useState(false);
@@ -408,12 +426,12 @@ export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: Bott
       <span className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">
         {choices === null ? (
           <>
-            <Button variant="ask" size="sm" onClick={() => presses.onResume(ask.automation.id)} data-auto-bottom-ask-resume="true">{t("autoCard.stop.resume")}</Button>
-            {ask.thread !== null ? <Button variant="secondary" size="sm" onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
+            <Button variant="ask" size="sm" className={touch} onClick={() => presses.onResume(ask.automation.id)} data-auto-bottom-ask-resume="true">{t("autoCard.stop.resume")}</Button>
+            {ask.thread !== null ? <Button variant="secondary" size="sm" className={touch} onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
           </>
         ) : choices.length > 0 ? choices.map((choice, index) => (
-          <Button key={choice} variant={index === 0 ? "ask" : "secondary"} size="sm" disabled={sending} onClick={() => answer(choice)} data-auto-bottom-ask-choice={index}>{choice}</Button>
-        )) : ask.thread !== null ? <Button variant="secondary" size="sm" onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
+          <Button key={choice} variant={index === 0 ? "ask" : "secondary"} size="sm" className={touch} disabled={sending} onClick={() => answer(choice)} data-auto-bottom-ask-choice={index}>{choice}</Button>
+        )) : ask.thread !== null ? <Button variant="secondary" size="sm" className={touch} onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
       </span>
     </section>
   );

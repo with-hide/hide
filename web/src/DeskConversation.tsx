@@ -28,7 +28,7 @@ import { useStartedThreads } from "./useStartedThreads";
 import { bottomAsks, replyCards } from "./autoCard";
 import { callAutomations } from "./automationCall";
 import { BottomAskCard, ReplyAutomationCards, type DraftRegistration } from "./components/desk/auto-card";
-import { botAutomations } from "./components/desk/glance-automations";
+import { botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
 import { callDeskThreads } from "./deskThreadCall";
 import type { AutomationOrigin } from "./snapshot";
 import { useAutomationPresses } from "./useAutomationPresses";
@@ -100,6 +100,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
           bar={bar}
         />
         {dialog}
+        {automationCards.dialog}
       </GoneThreads.Provider>
     </AnswerFolders.Provider>
     </LinkOpenContext.Provider>
@@ -153,18 +154,20 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
  * A bot's automations in its conversation (round-3, decision 13; 정한 것 1, 9, 19): the cards under the reply that made them, a
  * draft until it is registered, and the questions its automations' threads put to the operator, at the conversation's foot.
  */
-function useAutomationCards(botId: string, conversation: number | null, actions: Actions): { under: (item: DeskItem) => ReactNode; foot: ReactNode } {
+function useAutomationCards(botId: string, conversation: number | null, actions: Actions): { under: (item: DeskItem) => ReactNode; foot: ReactNode; dialog: ReactNode } {
   const { t } = useInterfaceTranslation();
   const section = useShellStore((s) => s.automations);
   const zone = section?.zone;
   const automations = useMemo(() => botAutomations(section?.items, botId), [section?.items, botId]);
-  const presses = useAutomationPresses(actions, botId);
+  // 삭제 on a card under a reply asks first, as it does in the 자동화 tab.
+  const confirm = useRemoveConfirm(automations, useAutomationPresses(actions, botId));
+  const presses = confirm.presses;
   const under = useCallback((item: DeskItem) => {
     if (conversation === null || item.kind !== "reply") return null;
     const cards = replyCards(item.automation_drafts, automations, conversation, item.id);
     return <ReplyAutomationCards cards={cards} zone={zone} presses={presses} onRegister={(draft, registration) => registerDraft(registration, { thread: conversation, item: item.id, draft })} />;
   }, [automations, conversation, zone, presses]);
-  const asks = useMemo(() => bottomAsks(section?.items ?? [], botId, t), [section?.items, botId, t]);
+  const asks = useMemo(() => bottomAsks(automations, botId, t), [automations, botId, t]);
   const foot = asks.length === 0 ? null : asks.map((ask) => (
     <BottomAskCard
       key={`${ask.kind}:${ask.automation.id}`}
@@ -177,12 +180,12 @@ function useAutomationCards(botId: string, conversation: number | null, actions:
       }}
     />
   ));
-  return { under, foot };
+  return { under, foot, dialog: confirm.dialog };
 }
 
 /** A draft card registered (round-3 카드): one `add` naming the card, which a second press answers with the same automation. */
 async function registerDraft({ card, schedule, notify, until, runNow }: DraftRegistration, origin: AutomationOrigin): Promise<boolean> {
-  const answer = await callAutomations({ call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, ...(until ? { until } : {}), ...(card.method ? { method: card.method } : {}), run_now: runNow, card: origin });
+  const answer = await callAutomations({ call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, until, ...(card.method ? { method: card.method } : {}), run_now: runNow, card: origin });
   if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation draft register: ${answer.code}`);
   return answer.ok;
 }

@@ -7,6 +7,7 @@
 // removing stay with an agent. How a schedule and a next run read is
 // `automationWords.ts`, shared with the desktop.
 
+import { quietPause } from "../autoCard";
 import { ClockIcon, Loader2Icon } from "lucide-react";
 import { LookLine } from "../automationMarks";
 import { isOnce, nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
@@ -43,10 +44,10 @@ export function ScheduleLine({ automation, page = false, className }: { automati
   const when = nextRunText(automation, Date.now(), zone, language, t);
   const once = automation.schedule.kind === "once";
   const after = next.kind === "running" ? when
-    : paused ? (paused.reason === "operator" ? pauseReasonText(paused.reason, t) : t("mobile.automations.ask", { reason: pauseReasonText(paused.reason, t) }))
+    : paused ? (quietPause(paused.reason) ? pauseReasonText(paused.reason, t) : t("mobile.automations.ask", { reason: pauseReasonText(paused.reason, t) }))
       : once && next.kind === "at" ? null
         : page && next.kind === "at" ? t("mobile.automations.nextAt", { when }) : when;
-  const tone = next.kind === "running" ? "working" : paused && paused.reason !== "operator" ? "warning" : "quiet";
+  const tone = next.kind === "running" ? "working" : paused && !quietPause(paused.reason) ? "warning" : "quiet";
   return (
     <span className={cn("break-keep text-body", (once || automation.bot !== undefined) && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
       {automation.bot !== undefined ? <AutomationBot bot={automation.bot} /> : null}

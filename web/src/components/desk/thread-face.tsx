@@ -69,6 +69,12 @@ export const ThreadAutos = createContext<ThreadAutoReads>({
   useZone: () => useShellStore((s) => s.automations?.zone),
 });
 
+/** An opened thread's ↻ or ◷ beside its title, as its line has it (S2, S5, S12, S15); nothing for a thread no automation keeps. */
+export function ThreadAutoMark({ thread, className }: { thread: number; className?: string }) {
+  const auto = useContext(ThreadAutos).useAuto(thread);
+  return auto ? <AutoKindIcon kind={auto.kind} className={cn("shrink-0 self-center text-subtle-foreground", className)} /> : null;
+}
+
 /** `◷ 다음 19:00` after a follow-up's number (S15, 정한 것 28): when the bot wakes the thread next. */
 function NextWake({ auto, small }: { auto: ThreadAuto; small: string }) {
   const reads = useContext(ThreadAutos);
@@ -126,7 +132,8 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
       <div className={cn("flex min-w-0", look.title, look.head)}>
         {mark}
         {logo}
-        {auto ? <AutoKindIcon kind={auto.kind} className={cn("-mr-xxs text-subtle-foreground", look.inline ? "" : "self-center")} /> : null}
+        {/* ↻ before the title; ◷ stands after the number with its next time (NextWake), before the title only once it has none. */}
+        {auto && (auto.kind === "repeat" || auto.next === null) ? <AutoKindIcon kind={auto.kind} className={cn("-mr-xxs text-subtle-foreground", look.inline ? "" : "self-center")} /> : null}
         <span className={cn("min-w-0 truncate", (look.weights ?? WEIGHT)[weight])} {...part("title", "true")}>{title}</span>
         {number !== undefined && row?.source !== "hotkey" && row?.source !== "conversation" ? <span className={cn("shrink-0 tabular-nums text-muted-foreground", look.small)} {...part("number", "true")}>#{number}</span> : null}
         {auto ? <NextWake auto={auto} small={look.small} /> : null}

@@ -4,7 +4,6 @@ import type { Catalog, Catalogs } from "../schema";
 // places at the bottom of a bot's conversation (`web/src/autoCard.ts`).
 export const autoCardEnglish = {
   "autoCard.draft": "Draft",
-  "autoCard.changed": "Changed · new card below",
   "autoCard.ended": "Ended",
   "autoCard.field.when": "When",
   "autoCard.field.todo": "Task",
@@ -76,7 +75,6 @@ export const autoCardEnglish = {
   "autoCard.example.untilHint": "Until it is done · once",
   "autoCard.repeat": "Repeat",
   "autoCard.repeatMenu": "Repeat · make what this thread did an automation",
-  "autoCard.repeatHint": "Make what this thread did an automation",
   "autoCard.repeatAsk": "Repeat what #{{thread}} did as an automation",
   "autoCard.bottom.ask": "{{name}} {{thread}} asks · {{time}}",
   "autoCard.bottom.call": "Call · {{time}}",
@@ -99,7 +97,6 @@ export const autoCardEnglish = {
 
 const ko = {
   "autoCard.draft": "초안",
-  "autoCard.changed": "바뀜 · 새 카드 아래",
   "autoCard.ended": "끝남",
   "autoCard.field.when": "언제",
   "autoCard.field.todo": "할 일",
@@ -171,7 +168,6 @@ const ko = {
   "autoCard.example.untilHint": "될 때까지 · 한 번",
   "autoCard.repeat": "반복하기",
   "autoCard.repeatMenu": "반복하기 · 이 스레드가 한 일을 자동화로",
-  "autoCard.repeatHint": "이 스레드가 한 일을 자동화로",
   "autoCard.repeatAsk": "#{{thread}}에서 한 일을 자동화로 반복해 줘",
   "autoCard.bottom.ask": "{{name}} {{thread}} 물어요 · {{time}}",
   "autoCard.bottom.call": "불러 주기 · {{time}}",
@@ -194,7 +190,6 @@ const ko = {
 
 const zh = {
   "autoCard.draft": "草稿",
-  "autoCard.changed": "已更改 · 新卡片在下方",
   "autoCard.ended": "已结束",
   "autoCard.field.when": "时间",
   "autoCard.field.todo": "任务",
@@ -266,7 +261,6 @@ const zh = {
   "autoCard.example.untilHint": "直到完成 · 一次",
   "autoCard.repeat": "重复",
   "autoCard.repeatMenu": "重复 · 把这个话题做的事变成自动化",
-  "autoCard.repeatHint": "把这个话题做的事变成自动化",
   "autoCard.repeatAsk": "把 #{{thread}} 做的事做成自动化重复",
   "autoCard.bottom.ask": "{{name}} {{thread}} 在问 · {{time}}",
   "autoCard.bottom.call": "叫你 · {{time}}",
@@ -289,7 +283,6 @@ const zh = {
 
 const ja = {
   "autoCard.draft": "下書き",
-  "autoCard.changed": "変更 · 新しいカードは下",
   "autoCard.ended": "終了",
   "autoCard.field.when": "いつ",
   "autoCard.field.todo": "やること",
@@ -361,7 +354,6 @@ const ja = {
   "autoCard.example.untilHint": "終わるまで · 一回",
   "autoCard.repeat": "繰り返す",
   "autoCard.repeatMenu": "繰り返す · このスレッドがしたことを自動化に",
-  "autoCard.repeatHint": "このスレッドがしたことを自動化に",
   "autoCard.repeatAsk": "#{{thread}} でしたことを自動化で繰り返して",
   "autoCard.bottom.ask": "{{name}} {{thread}} が聞いています · {{time}}",
   "autoCard.bottom.call": "呼び出し · {{time}}",
