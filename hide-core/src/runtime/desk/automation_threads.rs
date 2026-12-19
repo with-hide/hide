@@ -407,13 +407,15 @@ impl Runtime {
     }
 
     /// Whether thread `thread`'s last reply returns to its main bot when its
-    /// turn ends (`Notify::speaks`, the result return of `results.rs`).
+    /// turn ends (`Notify::speaks`, the result return of `results.rs`). The
+    /// lists are made again, which arm a finished thread's return.
     pub(in crate::runtime) fn desk_automation_speaks(&mut self, thread: u64, speaks: bool) {
         if let Some(line) = self.desk.threads.line_mut(thread)
             && line.reporting != speaks
         {
             line.reporting = speaks;
             self.desk.threads.changed(thread);
+            self.desk_changed();
         }
     }
 

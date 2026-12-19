@@ -473,7 +473,6 @@ fn a_long_quiet_run_returns_with_the_others_of_its_time() {
         Some(crate::automations::Outcome::Nothing),
         due + 20_000,
     );
-    runtime.compose_desk_threads();
     assert!(!runtime.tick_desk_results(first + 60_000), "one still runs");
     answer_to(&mut runtime, (three, &last), None, due + 30_000);
     assert!(runtime.tick_desk_results(first + 2 * MINUTE_MS));
@@ -560,8 +559,6 @@ fn a_long_quiet_automation_is_told_to_its_main_bot_once() {
             Some(crate::automations::Outcome::Nothing),
             due + round * 10_000,
         );
-        // The run's end set its thread to return; the lists arm its result.
-        runtime.compose_desk_threads();
         let told = runtime.tick_desk_results(u64::MAX);
         if round == 1 {
             assert!(told, "the run that turns it long quiet returns");
