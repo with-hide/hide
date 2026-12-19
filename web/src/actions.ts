@@ -108,7 +108,7 @@ import { threadRow } from "./deskThreads";
 import { botBox, boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThread, deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, closeTree as closeDeskTree, filesProject, filesShown, toggleFilesProject, pressPlace, showPicture, takeRight, type PressPlace, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskPicture, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -659,7 +659,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * did once. The core keeps the lane per Workspace, so another Workspace is
    * never touched.
    */
-  const setWorkspaceView = (patch: { open?: boolean; documents?: boolean; explorer?: boolean; tool?: Tool | null; document_width?: number; panel_width?: number; width_request_id?: string; reveal?: string; pair_ratio?: number }) => {
+  const setWorkspaceView = (patch: { open?: boolean; documents?: boolean; explorer?: boolean; list_folded?: boolean; tool?: Tool | null; document_width?: number; panel_width?: number; width_request_id?: string; reveal?: string; pair_ratio?: number }) => {
     if (!workspaceViewOf(rest())) return diagnostic("workspace_view: no Workspace in front");
     return dispatch({ schema_version: 2, kind: "workspace_view", payload: patch });
   };
@@ -878,6 +878,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     ui().setStackFront("view");
     setWorkspaceView({ explorer: true });
   };
+
+  /**
+   * The tree's head's fold (operator, 2026-12-19): the tree leaves the viewing column's list column and the column
+   * folds to its rail, in one event, so the press puts the column away whatever it held.
+   */
+  const foldTree = () => setWorkspaceView({ explorer: false, list_folded: true });
 
   /**
    * Brings the desk in front of the viewing column (B6, B11): the lane comes
@@ -3309,6 +3315,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * The tree's head's fold in Hide Bot's room (operator, 2026-12-19): the tree at the left's column closes as its list
+     * icon closes it, and the list column folds to its rail, the one event this sends.
+     */
+    deskFoldTree() {
+      const tabs = deskTabCount(deskViewOf(rest(), deskThreadNow()));
+      ui().setDeskRoom((now) => closeDeskTree(now, tabs));
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { list_folded: true } });
+    },
+
+    /**
      * A project's `파일`, on a thread's head (Doop 12-04 ⑨, 3) or its row of 개요's `프로젝트` (drawing ⑪ ②): the tree of
      * `project`'s own folder in the left's column, the thread's or the room's own, or that column closed. A project
      * the catalog no longer lists opens nothing.
@@ -4792,6 +4808,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     toggleTool,
     toggleExplorer,
+    foldTree,
     closeTool,
     closeDocuments,
     toggleDocuments,

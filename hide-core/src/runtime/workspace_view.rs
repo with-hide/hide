@@ -232,6 +232,12 @@ pub(super) struct WorkspaceViewPayload {
     /// while it has a tab (mission-152). The tool column is left as it is.
     #[serde(default)]
     pub(super) explorer: Option<bool>,
+    /// `true` folds the viewing column's list column to its rail, `false`
+    /// unfolds it: the one fold `desk_lane` keeps for every list of its
+    /// kind. The tree's head sends it with `explorer: false`, so the
+    /// column's fold takes the tree away and folds the column in one event.
+    #[serde(default)]
+    pub(super) list_folded: Option<bool>,
     /// `project`, `memory` or `changes` shows that tool in the tool column, a
     /// call the page shows even when the tool was already there; `null`
     /// closes the tool column alone (B14). The viewing column is left as it
@@ -1047,9 +1053,18 @@ impl Runtime {
         let revealed = payload
             .reveal
             .is_some_and(|path| self.unfold_to(&key, &path));
+        let folded = payload
+            .list_folded
+            .is_some_and(|folded| self.desk_fold_list(folded));
         // The tree called in focus mode stands the desk ⌘E folded beside the pane.
         let unfolded = tree_called && self.unfold_pair_desk(&key, &tab);
-        if !entry_changed && !called && !revealed && !width_request_changed && !unfolded {
+        if !entry_changed
+            && !called
+            && !revealed
+            && !width_request_changed
+            && !unfolded
+            && !folded
+        {
             return false;
         }
         if entry_changed {

@@ -4863,6 +4863,25 @@ impl Runtime {
         changed
     }
 
+    /// The list column folded to its rail or unfolded from the viewing
+    /// column's tree head (`workspace_view`): the fold `desk_lane` keeps,
+    /// saved and shown as that event's is; false when it already stood so.
+    pub(super) fn desk_fold_list(&mut self, folded: bool) -> bool {
+        if self.desk.stored.lane.list_folded == folded {
+            return false;
+        }
+        self.desk.stored.lane.list_folded = folded;
+        self.save_desk();
+        self.compose_desk();
+        true
+    }
+
+    /// Whether the store keeps the list column folded, for a test outside Desk's module.
+    #[cfg(test)]
+    pub(super) fn desk_list_folded(&self) -> bool {
+        self.desk.stored.lane.list_folded
+    }
+
     pub(super) fn save_desk(&self) {
         if let Some(store) = &self.desk.store {
             store.save(self.desk.stored.clone());
