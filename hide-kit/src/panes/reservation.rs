@@ -43,11 +43,7 @@ impl Panes {
                 return Err(StartRefusal::OtherOwner(Box::new(existing)));
             }
             if existing.phase != Phase::Ended
-                && existing.reservation.as_ref().is_some_and(|intent| {
-                    intent.owner == owner.incarnation()
-                        && intent.request == request
-                        && intent.number == request_guard.number()
-                })
+                && self.matches_intent(&existing, request_guard, request)
             {
                 return Ok(existing);
             }
@@ -160,12 +156,7 @@ impl Panes {
             request_guard.cancel();
             match self.record(pane) {
                 Ok(Some(mut current))
-                    if current.owner == self.owner
-                        && current.reservation.as_ref().is_some_and(|intent| {
-                            intent.owner == owner.incarnation()
-                                && intent.request == digest
-                                && intent.number == request_guard.number()
-                        }) =>
+                    if self.matches_intent(&current, request_guard, digest) =>
                 {
                     self.prepare_close(&mut current);
                     // Not cancelled until it lands, whatever the write did:
@@ -299,6 +290,20 @@ impl Panes {
             .map(Started::Started)
     }
 
+    fn matches_intent(
+        &self,
+        record: &PaneRecord,
+        request_guard: &super::Request<'_>,
+        digest: &str,
+    ) -> bool {
+        record.owner == self.owner
+            && record.reservation.as_ref().is_some_and(|intent| {
+                intent.owner == request_guard.owner().incarnation()
+                    && intent.request == digest
+                    && intent.number == request_guard.number()
+            })
+    }
+
     fn exact_reservation(
         &self,
         request_guard: &super::Request<'_>,
@@ -306,18 +311,12 @@ impl Panes {
         incarnation: u64,
         digest: &str,
     ) -> Result<PaneRecord, StartRefusal> {
-        let owner = request_guard.owner();
         let current = self
             .record(pane)
             .map_err(StartRefusal::RecordUnreadable)?
             .ok_or_else(|| StartRefusal::Failed("the reservation is missing".to_owned()))?;
-        if current.owner != self.owner
-            || current.incarnation != incarnation
-            || !current.reservation.as_ref().is_some_and(|intent| {
-                intent.owner == owner.incarnation()
-                    && intent.request == digest
-                    && intent.number == request_guard.number()
-            })
+        if current.incarnation != incarnation
+            || !self.matches_intent(&current, request_guard, digest)
         {
             return Err(StartRefusal::Conflict(Box::new(current)));
         }
@@ -332,22 +331,16 @@ impl Panes {
         digest: &str,
         reason: &str,
     ) -> Result<(), StartRefusal> {
-        let owner = request_guard.owner();
         let settled = (|| -> Result<(), String> {
             let _lock = self.lock()?;
-            let Some(mut current) = self.record(pane).map_err(|error| error.to_string())? else {
-                return Ok(());
-            };
-            if current.owner != self.owner
-                || current.incarnation != incarnation
-                || !current.reservation.as_ref().is_some_and(|intent| {
-                    intent.owner == owner.incarnation()
-                        && intent.request == digest
-                        && intent.number == request_guard.number()
-                })
+            let mut current = match self.exact_reservation(request_guard, pane, incarnation, digest)
             {
-                return Ok(());
-            }
+                Ok(current) => current,
+                // Already gone or replaced by another start: no stuck Reserved
+                // record of this attempt remains.
+                Err(StartRefusal::Conflict(_) | StartRefusal::Failed(_)) => return Ok(()),
+                Err(other) => return Err(other.to_string()),
+            };
             match current.phase {
                 Phase::Ended => Ok(()),
                 Phase::Reserved => {

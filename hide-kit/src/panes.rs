@@ -1033,18 +1033,7 @@ impl Panes {
             if current.incarnation != reserved.incarnation {
                 return Ok(FailedStart::MovedOn);
             }
-            let written_in = current
-                .holder
-                .is_some_and(|named| holder.is_none_or(|holder| holder == named));
-            let took_place = match current.phase {
-                Phase::Reserved | Phase::Preparing => false,
-                Phase::Running | Phase::Closing => true,
-                Phase::Ended => !matches!(
-                    current.end.as_ref().map(|end| end.reason),
-                    Some(EndReason::StartFailed | EndReason::StartUnconfirmed)
-                ),
-            };
-            if written_in && took_place {
+            if start_took_place(&current, holder) {
                 return Ok(FailedStart::Started(Box::new(current)));
             }
             let holder = current.holder.or(holder);
@@ -1122,6 +1111,14 @@ impl Panes {
         }
     }
 
+    /// Best-effort orphan cleanup when `settle_failed_start` could not lock or
+    /// write the pane's record. Reads the atomically replaced record lock-free
+    /// first so a holder that already wrote itself `running` is not killed.
+    /// Note: a holder that acquires the records' lock between this lock-free
+    /// read and `end_holder_tree` could write `running` right before being
+    /// ended, leaving a `Running` record for a dead holder until the next
+    /// reconcile reads it `Gone`; no second holder can start because the
+    /// unresolved request and incarnation fence stay in place.
     fn cleanup_unsettled_start(
         &self,
         reserved: &PaneRecord,
@@ -1133,24 +1130,10 @@ impl Panes {
             Ok(None) => None,
             Err(_) => return None,
         };
-        if let Some(current) = &current {
-            if current.incarnation != reserved.incarnation {
-                return None;
-            }
-            let written_in = current
-                .holder
-                .is_some_and(|named| holder.is_none_or(|holder| holder == named));
-            let took_place = match current.phase {
-                Phase::Reserved | Phase::Preparing => false,
-                Phase::Running | Phase::Closing => true,
-                Phase::Ended => !matches!(
-                    current.end.as_ref().map(|end| end.reason),
-                    Some(EndReason::StartFailed | EndReason::StartUnconfirmed)
-                ),
-            };
-            if written_in && took_place {
-                return None;
-            }
+        if let Some(current) = &current
+            && (current.incarnation != reserved.incarnation || start_took_place(current, holder))
+        {
+            return None;
         }
         let holder = current.as_ref().and_then(|record| record.holder).or(holder);
         match holder.map(|holder| (holder, self.holder_liveness(&reserved.pane, holder))) {
@@ -2056,6 +2039,23 @@ enum Earlier {
     Unsettled,
     /// Its holder can be told neither running nor gone; why.
     Unconfirmed(String),
+}
+
+/// Whether `current` records that `holder` wrote itself in and moved past
+/// reservation/preparation (including exiting on its own after running).
+fn start_took_place(current: &PaneRecord, holder: Option<Identity>) -> bool {
+    let written_in = current
+        .holder
+        .is_some_and(|named| holder.is_none_or(|holder| holder == named));
+    let took_place = match current.phase {
+        Phase::Reserved | Phase::Preparing => false,
+        Phase::Running | Phase::Closing => true,
+        Phase::Ended => !matches!(
+            current.end.as_ref().map(|end| end.reason),
+            Some(EndReason::StartFailed | EndReason::StartUnconfirmed)
+        ),
+    };
+    written_in && took_place
 }
 
 /// What a start that did not say it was ready left in its record.
