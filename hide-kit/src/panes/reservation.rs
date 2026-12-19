@@ -155,9 +155,7 @@ impl Panes {
             let _lock = self.lock().map_err(StartRefusal::Failed)?;
             request_guard.cancel();
             match self.record(pane) {
-                Ok(Some(mut current))
-                    if self.matches_intent(&current, request_guard, digest) =>
-                {
+                Ok(Some(mut current)) if self.matches_intent(&current, request_guard, digest) => {
                     self.prepare_close(&mut current);
                     // Not cancelled until it lands, whatever the write did:
                     // the caller resolves the cancel again.
