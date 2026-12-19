@@ -1209,7 +1209,12 @@ fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
     )
     .unwrap();
     let send = sent(&received);
-    let grant = opened(&mut runtime, send.adapter);
+    let seat = runtime
+        .desk
+        .seats
+        .of(send.thread)
+        .expect("the work thread's seat");
+    let grant = opened_in(&mut runtime, seat, send.adapter);
     call(
         &mut runtime,
         &crate::workspace_control::desk_caller_id(grant),
