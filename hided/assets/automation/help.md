@@ -6,20 +6,20 @@ A wait or a check inside this conversation (watch CI every ten minutes until it 
 
 ```
 hide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]
-hide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]
+hide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]... [--method-miss <rule>]] [--run-now]
 hide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] [the options add takes with --bot]
 hide automation list        hide automation show <id|name>        hide automation preview --schedule <when>
 hide automation run <id|name>        hide automation pause <id|name>        hide automation resume <id|name>
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
-hide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]
+hide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... [--method-miss <rule>] | --no-method]
 hide automation remove <id|name>
 hide automation report found|nothing|unchecked|done [--note <text>]
 ```
 
 ## Making one from the operator's words
 - For an agent automation, `--brief` is what each run's agent is handed, written as a request it can carry out alone: what to do, where to look, what to leave behind (a file in its folder, a comment, a pull request) and when to ask the operator. A run starts with no memory of this conversation; Hide adds the last run's time, result and final answer to it.
-- A bot automation's `--brief` is the task line the operator reads on its card: one or two plain sentences in the operator's language that say what it looks at and what it tells them, with no commands, no `hide` calls and no report rules ("Find the course questions nobody has answered yet and tell me about them"). How a run checks goes in `--method <line>`, one plain line the card shows under it ("Reads the unanswered tab of the course's question board in my browser"), and in `--method-step <step>`, one per step, where the commands, the `hide` calls and what to report when belong; every run is handed the brief, the method and its steps together.
+- A bot automation's `--brief` is the task line the operator reads on its card: one or two plain sentences in the operator's language that say what it looks at and what it tells them, with no commands, no `hide` calls and no report rules ("Find the course questions nobody has answered yet and tell me about them"). How a run checks goes in `--method <line>`, one plain line the card shows under it ("Reads the unanswered tab of the course's question board in my browser"), and in `--method-step <step>`, one per step, where the commands, the `hide` calls and what to report when belong, and in `--method-miss <rule>`, one plain line of what counts as not able to check, which a run reports as `unchecked` ("A sign-in page or a board that does not open counts as not checked"); every run is handed the brief, the method, its steps and its miss rule together.
 - `--schedule` takes one of these, read in the zone of the machine that runs Hide:
   - `daily 09:00`: every day at 09:00.
   - `weekdays 09:00`: Monday to Friday at 09:00.
@@ -48,7 +48,7 @@ hide automation report found|nothing|unchecked|done [--note <text>]
   `--repo` names the project the post goes to, as the room's `@` names one; leave it out for the bot's own project. `--worktree` is an agent automation's alone.
   `--notify` is where a run's finding goes: `found` (the default) has the bot say it in its conversation when a run found something, `collect` keeps every run in its thread and only a question reaches the operator, and `call` calls the operator at each run, with done and again in 30 minutes as its answers.
   `--until <YYYY-MM-DD>` ends it after that day, and `--until-done <condition>` once a run reports `done`; without either it runs until it is paused.
-  `--method <line>` and `--method-step <step>` say how a run checks, as the operator reads it on the automation's card.
+  `--method <line>`, `--method-step <step>` and `--method-miss <rule>` say how a run checks and when it could not, as the operator reads it on the automation's card.
 - A bot automation's when can be a wait in place of `--schedule`, when the operator names a moment rather than a time ("when #4139 merges, add a line to the release notes"): Hide waits on it as `hide wait` does and wakes the automation's thread when it ends, with what it saw in the run's first lines.
   - `--wait-pr <n>`: the pull request merges (or closes without a merge, which wakes it with that reason).
   - `--wait-pr <n> --ci`: the checks on its newest push end, passed or failed; with `--repeat` it wakes again for each newer push's checks, and ends once the pull request merges or closes.
