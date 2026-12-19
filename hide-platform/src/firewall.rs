@@ -33,11 +33,6 @@ const COMMAND_WITHIN: Duration = Duration::from_secs(60);
 #[cfg(windows)]
 const FIREWALL_MODULE: &str = "NetSecurity";
 
-/// The module `Start-Process`, which asks Windows for an administrator,
-/// comes from.
-#[cfg(windows)]
-const PROCESS_MODULE: &str = "Microsoft.PowerShell.Management";
-
 /// How long Windows's permission prompt may stay open before the ask is
 /// given up: long enough for an account that is not an administrator to
 /// have one type a password. The desktop app waits a little past it.
@@ -164,20 +159,41 @@ pub fn run_elevated(program: &std::path::Path, arguments: &[&str]) -> io::Result
     #[cfg(windows)]
     {
         let quoted = |value: &str| format!("'{}'", value.replace('\'', "''"));
-        let arguments: Vec<String> = arguments.iter().map(|argument| quoted(argument)).collect();
+        let line: Vec<String> = arguments
+            .iter()
+            .map(|argument| crate::process::windows_word(argument))
+            .collect();
         let script = format!(
-            // Only a declined prompt is a decline: Windows says it with
-            // ERROR_CANCELLED inside the exception Start-Process throws, and
-            // any other failure to start is a failure.
-            "try {{ $p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode }} catch {{ $e = $_.Exception; while ($e) {{ if ($e -is [System.ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq {DECLINED_EXIT}) {{ exit {DECLINED_EXIT} }}; $e = $e.InnerException }}; exit 1 }}",
-            quoted(&program.to_string_lossy()),
-            arguments.join(","),
+            // .NET's own start, not Start-Process: Start-Process throws a new
+            // exception without Windows's error inside it, so a declined
+            // prompt read as any other failure (with-hide/hide#4162). Only a
+            // declined prompt is a decline: Windows says it with
+            // ERROR_CANCELLED inside the exception the start throws, and any
+            // other failure to start is a failure, its message the last line.
+            concat!(
+                "$s = [System.Diagnostics.ProcessStartInfo]::new({program}, {line}); ",
+                "$s.Verb = 'runas'; $s.UseShellExecute = $true; $s.WindowStyle = 'Hidden'; ",
+                "try {{ $p = [System.Diagnostics.Process]::Start($s); $p.WaitForExit(); exit $p.ExitCode }} ",
+                "catch {{ $e = $_.Exception; while ($e) {{ if ($e -is [System.ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq {declined}) {{ exit {declined} }}; $e = $e.InnerException }}; ",
+                "[Console]::Error.WriteLine($_.Exception.Message); exit 1 }}"
+            ),
+            program = quoted(&program.to_string_lossy()),
+            line = quoted(&line.join(" ")),
+            declined = DECLINED_EXIT,
         );
-        let finished = powershell_within(PROCESS_MODULE, &script, PROMPT_WITHIN)?;
+        let finished = powershell_within(None, &script, PROMPT_WITHIN)?;
         Ok(match finished.code {
             Some(0) => Elevated::Done,
             Some(DECLINED_EXIT) => Elevated::Declined,
-            code => Elevated::Failed(code),
+            code => {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "platform",
+                    "kind": "firewall.elevated_failed",
+                    "exit": code,
+                    "error": finished.last_error_line(),
+                }));
+                Elevated::Failed(code)
+            }
         })
     }
     #[cfg(not(windows))]
@@ -212,18 +228,19 @@ fn checked(script: &str, done: &str) -> io::Result<()> {
 /// the firewall's module.
 #[cfg(windows)]
 fn powershell(script: &str) -> io::Result<crate::process::Finished> {
-    powershell_within(FIREWALL_MODULE, script, COMMAND_WITHIN)
+    powershell_within(Some(FIREWALL_MODULE), script, COMMAND_WITHIN)
 }
 
 /// Runs `script` in Windows PowerShell with module auto-loading off and
 /// `module`, the one its cmdlets come from, imported by name, which costs
 /// under a second where auto-loading can first build a cache of every
 /// module (docs/TESTING.md), and gives it up `within` from now. A cmdlet of
-/// any other module fails by name: `Start-Process` run with the firewall's
-/// module failed every ask for an administrator (with-hide/hide#4162).
+/// any other module fails by name, so a script with no `module` calls .NET
+/// alone: `Start-Process` run with the firewall's module failed every ask
+/// for an administrator (with-hide/hide#4162).
 #[cfg(windows)]
 fn powershell_within(
-    module: &str,
+    module: Option<&str>,
     script: &str,
     within: Duration,
 ) -> io::Result<crate::process::Finished> {
@@ -244,7 +261,14 @@ fn powershell_within(
         "-ExecutionPolicy",
         "Bypass",
         "-Command",
-        &format!("$PSModuleAutoLoadingPreference = 'None'; Import-Module {module}; {script}"),
+        // The error line comes back in UTF-8, not the console's code page,
+        // which reads as noise in the log on a Korean or Japanese Windows.
+        &format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $PSModuleAutoLoadingPreference = 'None'; {}{script}",
+            module
+                .map(|module| format!("Import-Module {module}; "))
+                .unwrap_or_default()
+        ),
     ]);
     crate::process::run_to_end(&mut command, within, &Default::default())
         .map_err(|error| io::Error::other(format!("PowerShell did not answer: {error:?}")))

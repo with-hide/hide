@@ -11,7 +11,8 @@ use hide_platform::firewall::{Elevated, run_elevated};
 /// failed by name before Windows was asked, and every Allow answered
 /// `failed`. The test runs elevated, as the Windows runner does, so Windows
 /// starts the program without its prompt and the answer is the program's
-/// own exit.
+/// own exit, its words reaching it as written. A decline needs a person at
+/// the prompt, which no runner has.
 #[test]
 fn an_elevated_run_answers_with_the_programs_own_exit() {
     let groups = Command::new("whoami").arg("/groups").output().unwrap();
@@ -19,15 +20,25 @@ fn an_elevated_run_answers_with_the_programs_own_exit() {
         String::from_utf8_lossy(&groups.stdout).contains("S-1-16-12288"),
         "the test has to run elevated, as the Windows runner does: unelevated, Windows shows its permission prompt"
     );
-    let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+    // Windows PowerShell reads its words as the C runtime splits them, as
+    // `hide.exe` does; cmd.exe would not take a quoted `/c`.
+    let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
         .join("System32")
-        .join("cmd.exe");
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let exiting = |code: &str| {
+        run_elevated(
+            &powershell,
+            &["-NoProfile", "-NonInteractive", "-Command", code],
+        )
+        .unwrap()
+    };
+    assert_eq!(exiting("exit 0"), Elevated::Done);
+    assert_eq!(exiting("exit 7"), Elevated::Failed(Some(7)));
+    // A program Windows cannot start is a failure, never a decline.
     assert_eq!(
-        run_elevated(&cmd, &["/c", "exit 0"]).unwrap(),
-        Elevated::Done
-    );
-    assert_eq!(
-        run_elevated(&cmd, &["/c", "exit 7"]).unwrap(),
-        Elevated::Failed(Some(7))
+        run_elevated(&PathBuf::from(r"C:\hide-no-such-folder\none.exe"), &[]).unwrap(),
+        Elevated::Failed(Some(1))
     );
 }

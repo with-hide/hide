@@ -260,10 +260,12 @@ impl TaskScheduler {
 /// a headless console.
 fn task(agent: &LoginAgent<'_>, conhost: &Path, user: &str) -> String {
     let mut arguments = String::from("--headless ");
-    arguments.push_str(&quote(&agent.program.to_string_lossy()));
+    arguments.push_str(&crate::process::windows_word(
+        &agent.program.to_string_lossy(),
+    ));
     for argument in agent.arguments {
         arguments.push(' ');
-        arguments.push_str(&quote(argument));
+        arguments.push_str(&crate::process::windows_word(argument));
     }
     format!(
         concat!(
@@ -301,32 +303,6 @@ fn task(agent: &LoginAgent<'_>, conhost: &Path, user: &str) -> String {
     )
 }
 
-/// One word of the task's command line, as a Windows program's C runtime
-/// reads it back: quoted, with each quote and the backslashes before it or
-/// before the closing quote doubled.
-fn quote(word: &str) -> String {
-    let mut quoted = String::from("\"");
-    let mut backslashes = 0;
-    for character in word.chars() {
-        match character {
-            '\\' => backslashes += 1,
-            '"' => {
-                quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
-                quoted.push('"');
-                backslashes = 0;
-            }
-            other => {
-                quoted.extend(std::iter::repeat_n('\\', backslashes));
-                quoted.push(other);
-                backslashes = 0;
-            }
-        }
-    }
-    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
-    quoted.push('"');
-    quoted
-}
-
 fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -348,14 +324,6 @@ fn utf16_le(text: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_word_is_quoted_as_a_windows_program_reads_it_back() {
-        assert_eq!(quote("C:\\a b\\hided.exe"), "\"C:\\a b\\hided.exe\"");
-        assert_eq!(quote("C:\\dir\\"), "\"C:\\dir\\\\\"");
-        assert_eq!(quote("say \"hi\""), "\"say \\\"hi\\\"\"");
-        assert_eq!(quote("a\\\"b"), "\"a\\\\\\\"b\"");
-    }
 
     #[test]
     fn a_task_starts_at_logon_repeats_and_runs_under_a_headless_console() {
