@@ -385,7 +385,7 @@ test("an agent's mark on a pull request row takes the press while the row's butt
     const mark = row.locator("[data-pr-agent]").first();
     await expect(mark).toBeVisible({ timeout: 30_000 });
     // The row's buttons show under the pointer and by the keyboard, beside the mark rather than over it.
-    await row.locator('[data-pr-title="31"]').hover();
+    await row.locator('[data-pr-row="31"]').hover();
     await expect(row.locator('[data-pr-github="31"]')).toBeVisible();
     const before = sent.get("focus_pane") ?? 0;
     // No force: a click Playwright finds covered fails here.
