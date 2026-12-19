@@ -1242,14 +1242,12 @@ impl Automation {
         };
         let outcome = run.outcome.unwrap_or(Outcome::Found);
         let note = run.note.clone();
-        let due_unix_ms = (run.trigger != Trigger::Manual)
-            .then_some(run.due_unix_ms)
-            .flatten();
-        let tells = outcome == Outcome::Nothing && self.quiet_for_long(now);
+        let manual = run.trigger == Trigger::Manual;
+        let due_unix_ms = (!manual).then_some(run.due_unix_ms).flatten();
         // A wait that wakes once has had its one wake once that run ended; a
         // run made by hand leaves it waiting.
-        let woken_once =
-            run.trigger != Trigger::Manual && self.schedule.wait().is_some() && !self.waits_again();
+        let tells = outcome == Outcome::Nothing && self.quiet_for_long(now);
+        let woken_once = !manual && self.schedule.wait().is_some() && !self.waits_again();
         let last = self.last_run() || woken_once;
         let tally = &mut self.bot_run.outcomes;
         tally.last = Some(Report {
@@ -3619,6 +3617,7 @@ mod tests {
                 quiet: 2,
                 found_at_unix_ms: Some(now - 24 * HOUR),
                 unchecked: 0,
+                quiet_told: false,
             },
             ended_at_unix_ms: None,
             again_at_unix_ms: Some(now + HOUR),
