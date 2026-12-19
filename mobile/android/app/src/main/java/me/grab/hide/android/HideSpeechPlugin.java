@@ -74,9 +74,11 @@ public class HideSpeechPlugin extends Plugin {
     public void load() {
         // The voice service binds in the background: started now, it is ready when the first answer is read.
         voice = new TextToSpeech(getContext(), (status) -> main.post(() -> {
-            voiceReady = status == TextToSpeech.SUCCESS;
-            if (!voiceReady) Log.w(TAG, "voice service not ready: " + status);
-            voice.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            // The app may have closed while the service bound (`handleOnDestroy`): what waits is refused, nothing more.
+            TextToSpeech made = voice;
+            voiceReady = made != null && status == TextToSpeech.SUCCESS;
+            if (made != null && !voiceReady) Log.w(TAG, "voice service not ready: " + status);
+            if (made != null) made.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String id) {}
                 @Override public void onDone(String id) { main.post(() -> spoke(id, "done")); }
                 @Override public void onStop(String id, boolean interrupted) { main.post(() -> spoke(id, "stopped")); }
@@ -343,7 +345,7 @@ public class HideSpeechPlugin extends Plugin {
             return;
         }
         main.post(() -> whenVoice(() -> {
-            if (!Boolean.TRUE.equals(voiceReady)) {
+            if (!speaks()) {
                 call.reject("failed", "failed");
                 return;
             }
@@ -355,6 +357,11 @@ public class HideSpeechPlugin extends Plugin {
             speakId = UUID.randomUUID().toString();
             if (voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, speakId) != TextToSpeech.SUCCESS) spokeFailed(speakId);
         }));
+    }
+
+    /** The voice service is bound and can read: not before it answered, nor after the app closed. */
+    private boolean speaks() {
+        return voice != null && Boolean.TRUE.equals(voiceReady);
     }
 
     private void whenVoice(Runnable then) {
@@ -383,7 +390,7 @@ public class HideSpeechPlugin extends Plugin {
     @PluginMethod
     public void stopSpeaking(PluginCall call) {
         main.post(() -> {
-            if (voice != null && Boolean.TRUE.equals(voiceReady)) voice.stop();
+            if (speaks()) voice.stop();
             spoke(speakId, "stopped");
             call.resolve();
         });
@@ -394,7 +401,7 @@ public class HideSpeechPlugin extends Plugin {
     public void voices(PluginCall call) {
         main.post(() -> whenVoice(() -> {
             Set<String> languages = new TreeSet<>();
-            Set<Voice> all = Boolean.TRUE.equals(voiceReady) ? voice.getVoices() : null;
+            Set<Voice> all = speaks() ? voice.getVoices() : null;
             if (all != null) for (Voice one : all) languages.add(one.getLocale().toLanguageTag());
             JSObject answer = new JSObject();
             answer.put("languages", new JSArray(languages));
@@ -414,6 +421,10 @@ public class HideSpeechPlugin extends Plugin {
             endAll("background");
             if (voice != null) voice.shutdown();
             voice = null;
+            // A read waiting for the service is refused rather than left unanswered.
+            voiceReady = false;
+            for (Runnable waiting : afterVoice) waiting.run();
+            afterVoice.clear();
         });
     }
 
@@ -433,7 +444,7 @@ public class HideSpeechPlugin extends Plugin {
                 notifyListeners("ended", data);
             }
         }
-        if (voice != null && Boolean.TRUE.equals(voiceReady)) voice.stop();
+        if (speaks()) voice.stop();
         spoke(speakId, "stopped");
     }
 }
