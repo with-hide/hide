@@ -26,7 +26,7 @@ import { cn } from "../../lib/utils";
 type DeleteFailure = "thread" | "sessions";
 
 /** What a thread's menu offers. */
-export type ThreadRowAction = "open" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
+export type ThreadRowAction = "open" | "repeat" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
 type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
   & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending" | "source">>;
@@ -35,7 +35,7 @@ type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" 
  * What a bot's lasting conversation leaves out where it stands in a list as its bot's own work (operator 2026-12-18):
  * it has no first post to quote or copy, and it is never deleted (the core refuses it).
  */
-const THREAD_ONLY: ReadonlySet<ThreadRowAction> = new Set(["quote", "copy", "delete"]);
+const THREAD_ONLY: ReadonlySet<ThreadRowAction> = new Set(["repeat", "quote", "copy", "delete"]);
 
 /**
  * The thread's menu, each pick dimmed with its reason where it cannot apply. `읽음으로 표시` is a 내 차례 line's
@@ -49,6 +49,8 @@ export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterf
 function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
   return [
     { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
+    // `↻ 반복하기` (round-3, S4, 정한 것 4): the bot is asked for a draft of what this thread did, which it answers with its card.
+    { id: "repeat", label: t("autoCard.repeat"), menuLabel: t("autoCard.repeatMenu"), icon: "repeat", unavailable: null },
     { id: "read", label: t("deskBots.row.read"), unavailable: row.unread ? null : t("deskBots.row.readAlready") },
     { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread && !row.mark_read ? t("deskBots.row.unreadAlready") : null },
     { id: "quote", label: t("deskBots.row.quote"), unavailable: null, separated: true },
@@ -68,6 +70,7 @@ function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterface
  * asks does not wait for a seat.
  */
 export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => void): { select: (row: ThreadMenuRow, action: ThreadRowAction) => void; dialog: ReactNode } {
+  const { t } = useInterfaceTranslation();
   const [deleting, setDeleting] = useState<{ row: ThreadMenuRow; busy: boolean; failed: DeleteFailure | null; ask: number } | null>(null);
   const deleteAsks = useRef(0);
   const confirmDelete = (endSessions: boolean) => {
@@ -101,6 +104,8 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
         return actions.deskThreadRead(row.number);
       case "unread":
         return actions.deskThreadUnread(row.number);
+      case "repeat":
+        return void repeatInRoom(actions, row, t("autoCard.repeatAsk", { thread: row.number }));
       case "quote":
         return void quoteInRoom(actions, row);
       case "reference": {
@@ -122,6 +127,17 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
   };
   const dialog = <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? null} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />;
   return { select, dialog };
+}
+
+/**
+ * `↻ 반복하기` (round-3, S4): the thread's bot is asked, in its conversation, to make what thread `row` did an automation; its
+ * answer is a draft card whose 할 일 and 확인 it fills from that thread, 언제 left for the operator. That room comes forward.
+ */
+async function repeatInRoom(actions: Actions, row: ThreadMenuRow, text: string): Promise<void> {
+  const bot = rowBot(row);
+  actions.openDeskBot(bot);
+  const answer = await callDeskThreads({ send: { bot, source: "conversation", intent: crypto.randomUUID(), text, mentions: [] } });
+  if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk thread repeat: ${answer.code}`);
 }
 
 /**

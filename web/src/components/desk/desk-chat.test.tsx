@@ -430,3 +430,72 @@ it("offers the restart on a notice that a picked agent could not open", async ()
   await act(async () => restart!.click());
   expect(onNoticeAction).toHaveBeenCalled();
 });
+
+// round-3 (mission-169 S5, S13; review round 1): an automation's thread heads with its first run, which the page holds
+// apart from its items (`first`); that run stands as its day line like every other, a quiet run folds, and the line
+// under a run that could not check stands once, under its reply's last row, however many rows the reply is drawn as.
+it("draws an automation thread's first run as its day line, folds quiet runs and puts a run's foot once under its reply", async () => {
+  const DAY = 86_400_000;
+  const author = (number: number, outcome: "unchecked" | "nothing") => ({ kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-18", run: { number, outcome, note: outcome === "unchecked" ? "로그인 화면" : "없음" } });
+  const first = { item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 4, author: author(1, "unchecked") };
+  const items: DeskItem[] = [
+    {
+      kind: "reply", id: 2, agent: "claude", text: "로그인이 풀려 있어요.", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [],
+      lines: [
+        { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시판을 열어 볼게요." } } },
+        { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "open", title: "Open", status: "completed" } },
+      ],
+    } as DeskItem,
+    { kind: "user", id: 3, text: "질문 게시판을 확인해 줘", at_ms: DAY, mentions: [], author: author(2, "nothing") },
+    { kind: "reply", id: 4, agent: "claude", text: "새 질문 없음", at_ms: DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "user", id: 5, text: "질문 게시판을 확인해 줘", at_ms: 2 * DAY, mentions: [], author: author(3, "nothing") },
+    { kind: "reply", id: 6, agent: "claude", text: "새 질문 없음", at_ms: 2 * DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+  ];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} first={first} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  // The first run is its day line, not the post's words.
+  expect(container.querySelector("[data-desk-thread-first='1'] [data-auto-run-day]")).not.toBeNull();
+  expect(container.querySelector("[data-desk-thread-first='1'] [data-desk-user-words]")).toBeNull();
+  // Its foot once, under the reply's last row.
+  expect(Array.from(container.querySelectorAll("[data-auto-run-foot]"), (one) => one.getAttribute("data-auto-run-foot"))).toEqual(["miss"]);
+  // The two quiet runs next to each other are one line; their replies are hidden.
+  expect(container.querySelectorAll("[data-auto-run-quiet]")).toHaveLength(1);
+  expect(container.textContent).not.toContain("새 질문 없음");
+});
+
+// Review round 1: the core keeps a run's outcome on its message, not on the thread's head the first post comes from, so a
+// first run with no outcome on it takes no `결과를 알리지 않고 끝나서` line.
+it("puts no unreported line under a first run whose head carries no outcome", async () => {
+  const first = { item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 1, author: { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-18", run: { number: 1 } } };
+  const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "새 질문 1개", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [] }];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} first={first} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  expect(container.querySelector("[data-desk-thread-first='1'] [data-auto-run-day]")).not.toBeNull();
+  expect(container.querySelector("[data-auto-run-foot]")).toBeNull();
+});

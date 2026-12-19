@@ -17,6 +17,7 @@ import { mobileAutomationsCatalogs, mobileAutomationsEnglish } from "./resources
 import { mobileBotsCatalogs, mobileBotsEnglish } from "./resources/mobileBots";
 import { missionScreenCatalogs, missionScreenEnglish } from "./resources/missionScreen";
 import { automationWordsCatalogs, automationWordsEnglish } from "./resources/automationWords";
+import { autoCardCatalogs, autoCardEnglish } from "./resources/autoCard";
 import { whatsNewScenesCatalogs, whatsNewScenesEnglish } from "./resources/whatsNewScenes";
 import { automationScreenCatalogs, automationScreenEnglish } from "./resources/automationScreen";
 import { kindsCatalogs, kindsEnglish } from "./resources/kinds";
@@ -103,6 +104,7 @@ export const english = {
   ...mobileBotsEnglish,
   ...missionScreenEnglish,
   ...automationWordsEnglish,
+  ...autoCardEnglish,
   ...whatsNewScenesEnglish,
   ...automationScreenEnglish,
   ...plansEnglish,
@@ -195,6 +197,7 @@ export const catalogs = {
     ...mobileBotsCatalogs.ko,
     ...missionScreenCatalogs.ko,
     ...automationWordsCatalogs.ko,
+    ...autoCardCatalogs.ko,
     ...whatsNewScenesCatalogs.ko,
     ...automationScreenCatalogs.ko,
     ...plansCatalogs.ko,
@@ -282,6 +285,7 @@ export const catalogs = {
     ...mobileBotsCatalogs["zh-CN"],
     ...missionScreenCatalogs["zh-CN"],
     ...automationWordsCatalogs["zh-CN"],
+    ...autoCardCatalogs["zh-CN"],
     ...whatsNewScenesCatalogs["zh-CN"],
     ...automationScreenCatalogs["zh-CN"],
     ...plansCatalogs["zh-CN"],
@@ -369,6 +373,7 @@ export const catalogs = {
     ...mobileBotsCatalogs.ja,
     ...missionScreenCatalogs.ja,
     ...automationWordsCatalogs.ja,
+    ...autoCardCatalogs.ja,
     ...whatsNewScenesCatalogs.ja,
     ...automationScreenCatalogs.ja,
     ...plansCatalogs.ja,

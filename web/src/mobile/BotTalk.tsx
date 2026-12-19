@@ -109,7 +109,7 @@ const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: []
  * `row` its row as the computer's frames carry it, whose state moves without a page read. `lasting`: the bot's one conversation,
  * whose days are named, and whose messages start threads (`onStart`, contract B6).
  */
-export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, placeholder, label, onStart }: {
+export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, foot = null, placeholder, label, onStart }: {
   bot: PhoneBot;
   thread: number | null;
   row: PhoneThreadRow | null;
@@ -123,6 +123,8 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   lead?: ReactNode;
   empty?: ReactNode;
   lines?: MessageLines;
+  /** What Hide places after every message: the bot's automations' questions (round-3). */
+  foot?: ReactNode;
   placeholder: string;
   label: string;
   onStart?: (item: number) => void;
@@ -200,6 +202,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
             <Messages bot={bot} thread={thread} row={row ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
+            {foot}
           </div>
         )}
       </div>

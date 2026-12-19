@@ -27,13 +27,13 @@ import { patch, usePhone } from "../mobile/store";
 import "../mobile/mobile.css";
 import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMissionsData";
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
-import { ASKING, START_ITEM, TALK, phoneBotTalk, trailerMission } from "./mobilePhoneBotData";
+import { ASKING, START_ITEM, TALK, phoneBotAutomations, phoneBotTalk, trailerMission } from "./mobilePhoneBotData";
 import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneLookDetail, phoneLookGroups, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
 export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-notices" | "phone-bot-thread" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older";
 
 /** A bot's lasting conversation (drawings 14-1 to 14-5): the conversation, a new thread written from a message, a thread that asks, its threads, and its box while its agent is signed out. */
-const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-start", "phone-bot-talk-thread", "phone-bot-talk-threads", "phone-bot-talk-blocked"] as const;
+const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-start", "phone-bot-talk-thread", "phone-bot-talk-threads", "phone-bot-talk-blocked", "phone-bot-auto", "phone-bot-auto-list"] as const;
 type PhoneTalkScene = (typeof PHONE_TALK_SCENES)[number];
 
 /** The pull request tab's own scenes: the list, a page, the merge confirmation and the hand-over sheet. */
@@ -158,8 +158,12 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
       patch({ tab: "agents", botOpen: PHONE_BOT.id, threadOpen: null, bots: { bots: [PHONE_BOT], rows: [BOT_ROW, WORKING_ROW], omitted: 0, asks: [], unreadable: false } });
     }
     if (talkScene) {
-      const { bot, bots, talk, thread, notices } = phoneBotTalk(state === "phone-bot-talk-blocked");
+      const { bot, bots, talk: said, thread, notices } = phoneBotTalk(state === "phone-bot-talk-blocked");
       const missions = usePhone.getState().missions!;
+      // The bot's automations (round-3): a card, a draft and a question at the foot, and the list's 자동화 tab.
+      const auto = state.startsWith("phone-bot-auto") ? phoneBotAutomations(said) : null;
+      const talk = auto?.talk ?? said;
+      if (auto) patch({ automations: auto.automations, automationsZone: undefined, threadsOpen: state === "phone-bot-auto-list" });
       patch({
         tab: "agents", botOpen: bot.id, threadOpen: null, bots, notices, botTalk: talk, botPage: state === "phone-bot-talk-thread" ? thread : null, missions: [...missions, trailerMission(missions[0]!)],
         botDrafts: state === "phone-bot-talk-start" ? { [`start:${TALK}:${START_ITEM}`]: { text: "이 질문으로 영상 제목 세 개만 뽑아 줘. 평소 말투로." } } : {},
@@ -210,7 +214,10 @@ function TalkScene({ state }: { state: PhoneTalkScene }) {
   switch (state) {
     case "phone-bot-talk":
     case "phone-bot-talk-blocked":
+    case "phone-bot-auto":
       return <BotRoom bot={bot} />;
+    case "phone-bot-auto-list":
+      return <BotThreadList bot={bot} tab="automations" />;
     case "phone-bot-talk-start":
       return <BotStart bot={bot} conversation={TALK} item={START_ITEM} />;
     case "phone-bot-talk-thread":

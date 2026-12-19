@@ -25,6 +25,13 @@ import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
+import { bottomAsks, replyCards } from "./autoCard";
+import { callAutomations } from "./automationCall";
+import { BottomAskCard, ReplyAutomationCards, type DraftRegistration } from "./components/desk/auto-card";
+import { botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
+import { callDeskThreads } from "./deskThreadCall";
+import type { AutomationOrigin } from "./snapshot";
+import { useAutomationPresses } from "./useAutomationPresses";
 import { useThreadPresses } from "./useThreadPresses";
 
 const NO_AGENTS: readonly DeskAgent[] = [];
@@ -58,7 +65,8 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
     if (conversation !== null) actions.openDeskStart({ conversation, item });
   }, [actions, conversation]);
   const posts = usePostMenu(botBox(botId), face.name, actions, onStart);
-  const { lines, dialog } = useMessageLines({ botId, conversation, started, items: page?.items ?? NO_ITEMS, head: page?.head.item ?? null, newer: page?.newer ?? false, actions, line: room.line });
+  const automationCards = useAutomationCards(botId, conversation, actions);
+  const { lines, dialog } = useMessageLines({ botId, conversation, started, items: page?.items ?? NO_ITEMS, head: page?.head.item ?? null, newer: page?.newer ?? false, actions, line: room.line, held: automationCards.under });
 
   // Before the first message the box picks what the conversation starts on: the bot's own choice.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
@@ -84,6 +92,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
           head={<DeskFindBar actions={actions} place={findPlace} />}
           empty={(send) => <DeskEmpty bot={face} project={hasProject} onExample={(words) => send(examplePost(words, exampleProject(useShellStore.getState().rest, bot)))} />}
           lines={lines}
+          foot={automationCards.foot}
           posts={posts}
           box={box}
           actions={actions}
@@ -91,6 +100,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
           bar={bar}
         />
         {dialog}
+        {automationCards.dialog}
       </GoneThreads.Provider>
     </AnswerFolders.Provider>
     </LinkOpenContext.Provider>
@@ -101,7 +111,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
  * The lines under the conversation's messages: the threads started from each and its new thread not sent yet. A line of a
  * message the window does not hold yet, the answer still being written, stands under that answer.
  */
-function useMessageLines({ botId, conversation, started, items, head, newer, actions, line }: { botId: string; conversation: number | null; started: StartedThreads; items: readonly DeskItem[]; head: number | null; newer: boolean; actions: Actions; line: ConversationOpens["line"] }): { lines: MessageLines; dialog: ReactNode } {
+function useMessageLines({ botId, conversation, started, items, head, newer, actions, line, held: heldCards }: { botId: string; conversation: number | null; started: StartedThreads; items: readonly DeskItem[]; head: number | null; newer: boolean; actions: Actions; line: ConversationOpens["line"]; held: (item: DeskItem) => ReactNode }): { lines: MessageLines; dialog: ReactNode } {
   const open = useUiStore((s) => s.deskRoom.thread);
   const start = useUiStore((s) => s.deskRoom.start);
   const cards = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
@@ -120,19 +130,71 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
     const draw = (item: number) => {
       const rows = started.get(item) ?? [];
       const draft = conversation !== null && drafts.has(item) ? { conversation, item } : null;
-      if (rows.length === 0 && draft === null) return null;
+      const message = items.find((one) => one.id === item);
+      const held = message ? heldCards(message) : null;
+      if (rows.length === 0 && draft === null) return held;
       return (
-        <ThreadLines
-          rows={rows} draft={draft} open={open} openDraft={start !== null && start.item === item && start.conversation === conversation} arrived={arrived} jobs={jobs} failure={failure} actions={lineActions}
-          onDraft={(one) => actions.openDeskStart(one)} onClearDraft={(one) => clearStart(one, actions)}
-        />
+        <>
+          {held}
+          <ThreadLines
+            rows={rows} draft={draft} open={open} openDraft={start !== null && start.item === item && start.conversation === conversation} arrived={arrived} jobs={jobs} failure={failure} actions={lineActions}
+            onDraft={(one) => actions.openDeskStart(one)} onClearDraft={(one) => clearStart(one, actions)}
+          />
+        </>
       );
     };
     const last = items.at(-1)?.id ?? head;
     const coming = newer || last === null ? [] : [...started.keys()].filter((item) => item > last && !items.some((one) => one.id === item)).sort((a, b) => a - b);
     return { under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
-  }, [started, drafts, conversation, open, start, arrived, jobs, failure, lineActions, actions, items, head, newer]);
+  }, [started, drafts, conversation, open, start, arrived, jobs, failure, lineActions, actions, items, head, newer, heldCards]);
   return { lines, dialog: presses.dialog };
+}
+
+/**
+ * A bot's automations in its conversation (round-3, decision 13; 정한 것 1, 9, 19): the cards under the reply that made them, a
+ * draft until it is registered, and the questions its automations' threads put to the operator, at the conversation's foot.
+ */
+function useAutomationCards(botId: string, conversation: number | null, actions: Actions): { under: (item: DeskItem) => ReactNode; foot: ReactNode; dialog: ReactNode } {
+  const { t } = useInterfaceTranslation();
+  const section = useShellStore((s) => s.automations);
+  const zone = section?.zone;
+  const automations = useMemo(() => botAutomations(section?.items, botId), [section?.items, botId]);
+  // 삭제 on a card under a reply asks first, as it does in the 자동화 tab.
+  const confirm = useRemoveConfirm(automations, useAutomationPresses(actions, botId));
+  const presses = confirm.presses;
+  const under = useCallback((item: DeskItem) => {
+    if (conversation === null || item.kind !== "reply") return null;
+    const cards = replyCards(item.automation_drafts, automations, conversation, item.id);
+    return <ReplyAutomationCards cards={cards} zone={zone} presses={presses} onRegister={(draft, registration) => registerDraft(registration, { thread: conversation, item: item.id, draft })} />;
+  }, [automations, conversation, zone, presses]);
+  const asks = useMemo(() => bottomAsks(automations, botId, t), [automations, botId, t]);
+  const foot = asks.length === 0 ? null : asks.map((ask) => (
+    <BottomAskCard
+      key={`${ask.kind}:${ask.automation.id}`}
+      ask={ask}
+      zone={zone}
+      presses={{
+        onAnswer: (one, choice) => answerAsk(one.thread, one.item, choice),
+        onResume: (id) => actions.automation("resume", id),
+        onThread: (thread) => actions.openDeskThread(thread, botId),
+      }}
+    />
+  ));
+  return { under, foot, dialog: confirm.dialog };
+}
+
+/** A draft card registered (round-3 카드): one `add` naming the card, which a second press answers with the same automation. */
+async function registerDraft({ card, schedule, notify, until, runNow }: DraftRegistration, origin: AutomationOrigin): Promise<boolean> {
+  const answer = await callAutomations({ call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, until, ...(card.method ? { method: card.method } : {}), run_now: runNow, card: origin });
+  if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation draft register: ${answer.code}`);
+  return answer.ok;
+}
+
+/** A choice of a bottom question sent as its thread's answer, as the question card's own choice is. */
+async function answerAsk(thread: number, item: number | null, choice: string): Promise<boolean> {
+  const answer = await callDeskThreads({ send: { thread, text: choice, mentions: [], ...(item !== null ? { ask: item, way: "choice" as const } : {}) } });
+  if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation bottom answer: ${answer.code}`);
+  return answer.ok;
 }
 
 /** `지우기` on a new thread not sent yet: its words, quote and files go, and its side closes if it stands open. */

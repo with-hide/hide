@@ -543,10 +543,11 @@ describe("Hide Bot's room", () => {
     threadRowOf(thread([], { row: { projects: [{ id: "w-repo", label: "repo", gone: false }, { id: "w-api", label: "api", gone: true }] } }), 1),
     threadRowOf(thread([], { row: { number: 2, bot: "b-rev", title: "review it", text: "review it" } }), 1),
   ];
-  // mission-135 bot-side-automation (operator 2026-12-07; mission-168 B73): an automation pressed in the 자동화 tab stands
-  // its detail, the automation screen's own, in that tab under `‹ 자동화 › <name>`, the room staying in front; its `편집`
-  // opens the form in a dialog over the bot; deleted, the cards stand again.
-  it("keeps the operator in the bot when an automation's card is pressed, its 편집 a dialog over the bot", async () => {
+  // mission-135 bot-side-automation (operator 2026-12-07; mission-168 B73; round-3 정한 것 10): a row of the 자동화 tab opens
+  // into its card in place; an automation opened inside the room (a reply's chip) stands its detail, the automation
+  // screen's own, in that tab under `‹ 자동화 › <name>`, the room staying in front; its `편집` opens the form in a dialog over
+  // the bot; deleted, the rows stand again.
+  it("keeps the operator in the bot when an automation is opened in its room, its 편집 a dialog over the bot", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     const task = Array.from({ length: 12 }, (_, line) => `${line + 1}. 열린 PR을 모아 정리해 주세요.`).join("\n");
     const mine = { id: "a1", name: "매일 아침 PR 정리", task, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [], bot: { id: "hide" } };
@@ -554,7 +555,9 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ automations: section }));
     await render(withBots());
     await pressTab("automations");
-    await press("[data-desk-glance-automation='a1'] button");
+    await press("[data-auto-row='a1']");
+    expect(document.body.querySelector("[data-auto-card='a1']"), "the row opens into its card in place").not.toBeNull();
+    await act(async () => actions.openAutomation("a1", null, "bot"));
     expect(useUiStore.getState().screen?.kind).toBe("desk");
     const side = () => document.body.querySelector("[data-desk-automation-side='a1']");
     expect(side()?.querySelector("[data-desk-glance-crumb]")?.textContent).toContain("Automations");
@@ -571,9 +574,9 @@ describe("Hide Bot's room", () => {
     expect(dialog()).toBeNull();
     await press("[data-desk-glance-back]");
     expect(side()).toBeNull();
-    expect(document.body.querySelector("[data-desk-glance-automation='a1']")).not.toBeNull();
-    // Deleted while its detail stands, the cards stand again.
-    await press("[data-desk-glance-automation='a1'] button");
+    expect(document.body.querySelector("[data-auto-row='a1']")).not.toBeNull();
+    // Deleted while its detail stands, the rows stand again.
+    await act(async () => actions.openAutomation("a1", null, "bot"));
     expect(side()).not.toBeNull();
     await act(async () => useShellStore.setState({ automations: { items: [], unseen: 0 } as never }));
     await settle();
@@ -691,7 +694,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(withBots());
     await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS, bots: threadsOf(thread(), 1).bots } }));
-    expect(await menuItems("[data-desk-thread-menu='1']")).toEqual(["open", "read (off)", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
+    expect(await menuItems("[data-desk-thread-menu='1']")).toEqual(["open", "repeat", "read (off)", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
     expect(document.body.querySelector("[data-menu-item='quote']")?.textContent).toBe("Quote in a new post");
     const band = () => document.body.querySelector<HTMLElement>("[data-desk-chat-drop] [data-desk-quote-band]");
     await press("[data-menu-item='quote']");

@@ -13,7 +13,7 @@ import type { ThreadsListPlace } from "../../deskRoom";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { DeskBotFilter, DeskBotPart, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadsOpened } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { goingOn, useThreadPages, type KeptThreads } from "../../useThreadPages";
+import { goingOn, takesThread, threadStands, useThreadPages, useWokenThreads, type KeptThreads } from "../../useThreadPages";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
@@ -51,14 +51,15 @@ export type ThreadsListPages = { going: KeptThreads; over: KeptThreads };
  * Each group's rows from both reads, each thread once, where the core lists it now: a thread that went on or ended since
  * a read stands in its group at once, before the read catches up.
  */
-function groups(going: readonly DeskThreadRow[], over: readonly DeskThreadRow[], now: ReadonlySet<number>): { going: DeskThreadRow[]; over: DeskThreadRow[] } {
+function groups(going: readonly DeskThreadRow[], over: readonly DeskThreadRow[], now: ReadonlySet<number>, woken: ReadonlySet<number>, opened: DeskThreadsOpened | null): { going: DeskThreadRow[]; over: DeskThreadRow[] } {
   const seen = new Map<number, DeskThreadRow>();
   for (const row of [...going, ...over]) {
     const held = seen.get(row.number);
     if (!held || held.rev < row.rev) seen.set(row.number, row);
   }
   const rows = [...seen.values()].sort(laterFirst);
-  return { going: rows.filter((row) => now.has(row.number)), over: rows.filter((row) => !now.has(row.number)) };
+  const stands = new Map(rows.map((row) => [row.number, threadStands(row, now, woken)]));
+  return { going: rows.filter((row) => takesThread(stands.get(row.number)!, true, opened)), over: rows.filter((row) => takesThread(stands.get(row.number)!, false, opened)) };
 }
 
 /**
@@ -92,7 +93,8 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, pages, onLeave 
   const going = useThreadPages({ ...ask, ongoing: true, kept: pages?.going });
   const over = useThreadPages({ ...ask, ongoing: false, kept: pages?.over });
   const now = useGoingOn();
-  const rows = useMemo(() => groups(going.rows, over.rows, now), [going.rows, over.rows, now]);
+  const woken = useWokenThreads();
+  const rows = useMemo(() => groups(going.rows, over.rows, now, woken, opened), [going.rows, over.rows, now, woken, opened]);
   const hits = useMemo(() => new Map([...going.hits, ...over.hits]), [going.hits, over.hits]);
   const readOn = useReadOn(scroller, going, over);
   // Where the operator left the list: its scroll stands again once what stood there was read.

@@ -42,7 +42,7 @@ import {
   type ServerFrame,
 } from "./protocol";
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
-import type { DeskOutputKind, QueueAction } from "../snapshot";
+import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
 import { CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
@@ -476,6 +476,10 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   stillsLost();
   uploadsLost(null);
   refuseWaitingBotCalls();
+  for (const [id, answer] of cardCalls) {
+    cardCalls.delete(id);
+    answer(false);
+  }
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
   if (state.missionReopen) patch({ missionReopen: null, missionAnswerError: { mission: state.missionReopen.mission, notice: missionReopenFailure("offline") } });
   if (lastNow) patch({ missionAnswerError: { mission: lastNow.mission, notice: missionAnswerFailure("offline") } });
@@ -1337,6 +1341,24 @@ export function pressAutomation(id: string, action: AutomationAction): boolean {
   return sent;
 }
 
+/** The answers a card's register or change waits on, by request id; the socket closing answers each no. */
+const cardCalls = new Map<string, (ok: boolean) => void>();
+
+/**
+ * A bot automation's card pressed on the phone (round-3): a draft registered (`add`, its card naming it) or its 알림 or 끝
+ * changed (`edit`). It answers whether the Mac took it; an older Mac refuses it, and what the Mac did shows on the automation.
+ */
+export function phoneAutomationCall(call: { action: "add"; card: AutomationOrigin; schedule: AutomationSchedule; run_now?: boolean; notify?: AutomationNotify; until?: AutomationUntil | null } | { action: "edit"; id: string; notify?: AutomationNotify; until?: AutomationUntil | null }): Promise<boolean> {
+  const requestId = newRequestId();
+  return new Promise((resolve) => {
+    cardCalls.set(requestId, resolve);
+    if (!send({ type: "automation", request_id: requestId, ...call } as PhoneMessage)) {
+      cardCalls.delete(requestId);
+      resolve(false);
+    }
+  });
+}
+
 /**
  * A once automation's line of 내 차례 opened (mission-104 S-5): its ended run is looked at, so the core takes the line away, as
  * opening that run does on the desktop. Sent once per open beside the page it opens, never queued behind a button's press; one
@@ -1347,6 +1369,12 @@ export function seeAutomationLook(id: string, run: number): boolean {
 }
 
 function onAutomationResult(frame: Extract<ServerFrame, { type: "automation_result" }>): void {
+  const card = frame.request_id === undefined ? undefined : cardCalls.get(frame.request_id);
+  if (card) {
+    cardCalls.delete(frame.request_id!);
+    card(frame.ok);
+    return;
+  }
   const pending = usePhone.getState().automationPending;
   // Only the answer to the press the tab is waiting on.
   if (!pending || frame.request_id !== pending.requestId) return;

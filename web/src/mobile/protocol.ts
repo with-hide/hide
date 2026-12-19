@@ -11,7 +11,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
-import type { Automation, AutomationDraftCard, AutomationRecord, AutomationRun, AutomationSchedule, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
@@ -547,7 +547,7 @@ export type ServerFrame =
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
   | { type: "bot_thread_result"; request_id: string; ok: boolean; value?: unknown; code?: string }
   /** hided's answer to an `automation` press: whether it sent the core's event; what the core did comes back on the automation. */
-  | { type: "automation_result"; request_id?: string; action: AutomationAction | "look_seen" | null; id?: string | null; ok: boolean; reason: string | null }
+  | { type: "automation_result"; request_id?: string; action: AutomationAction | "look_seen" | "add" | "edit" | null; id?: string | null; ok: boolean; reason: string | null }
   /** hided's answer to a read or a merge: whether it sent the core's request; what GitHub did comes back on the card. */
   | { type: "pr_result"; request_id?: string; action: "read_pr" | "merge_pr" | "read_pr_feedback"; pr?: string | null; ok: boolean; reason: string | null }
   /** The holder watch's last screen mode; absent on older computers means false. */
@@ -663,6 +663,10 @@ export type PhoneMessage =
   | { type: "automation"; request_id: string; action: AutomationAction; id: string }
   /** A once automation's line of 내 차례 was opened: its ended run `run` is looked at, and the core takes the line away (mission-104). */
   | { type: "automation"; request_id: string; action: "look_seen"; id: string; run: number }
+  /** A reply's draft card registered from the phone (round-3): the Mac reads its name, task, bot and check from the card; the same card answers the same automation. An older Mac answers `invalid_request`. */
+  | { type: "automation"; request_id: string; action: "add"; card: AutomationOrigin; schedule: AutomationSchedule; run_now?: boolean; notify?: AutomationNotify; until?: AutomationUntil | null }
+  /** A bot automation's 알림 or 끝 changed from its card on the phone, those keys alone (`until: null` is 계속). */
+  | { type: "automation"; request_id: string; action: "edit"; id: string; notify?: AutomationNotify; until?: AutomationUntil | null }
   /** One call on Hide Bot's threads, the desktop window's own (`desk_thread_call`), answered by a `bot_thread_result`. */
   | { type: "bot_thread"; request_id: string; call: BotThreadCall }
   /** A thread's replies shown up to item `through`: read here and on the desktop. */

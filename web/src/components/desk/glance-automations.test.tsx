@@ -4,16 +4,18 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Automation } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
+import type { AutoChange } from "./auto-card";
 import { AutomationsTab, NextAutomationPart, type AutomationPresses } from "./glance-automations";
 
-// mission-168 (Doop frames 8 and 17): the 자동화 tab draws one card per automation under `자동화 N` and `＋ 새 자동화`,
-// which opens the automation screen's own form; a card's switch pauses or turns it on again, `지금 실행` runs it, its last
-// run's thread opens in the 스레드 tab, a press opens its detail, and its `⋯` and right-click hold 편집 and 삭제, the last
-// only after its confirm. 개요's `다음 자동화` is the soonest of them as the same card.
+// round-3 (mission-169 S1-S4, S16, S17): the 자동화 tab lists a bot's automations as rows in 할 말 있음, 지켜보는 중, 예정
+// and 끝남 (folded), a row opening into its card in place; an empty tab offers three examples a press puts into the bot's
+// box; the card's 알림 menu holds the three values alone and its 끝 menu 계속, a day and 될 때까지; 개요's 다음 자동화 is the
+// soonest automation's card folded.
 
+const HOUR = 3_600_000;
 const automation = (extra: Partial<Automation> = {}): Automation => ({
-  id: "a1", name: "아침 PR 정리", task: "PR을 정리해 줘", schedule: { kind: "weekdays", time: "09:00" }, reads_as: { kind: "weekdays", time: "09:00" },
-  next_run_at_unix_ms: null, agent: { kind: "claude" }, folder: { path: "/w", default: true, worktree: false }, running: false, done: false, unseen: 0, records: [],
+  id: "a1", name: "아침 정리", task: "어제 머지된 PR과 새 이슈 정리", schedule: { kind: "weekdays", time: "09:00" }, reads_as: { kind: "weekdays", time: "09:00" },
+  next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [],
   bot: { id: "b1" }, ...extra,
 }) as Automation;
 
@@ -36,122 +38,123 @@ async function render(node: React.ReactNode) {
   await act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>));
 }
 const press = (target: Element) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-const items = () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].map((item) => item.textContent);
+const click = (target: Element) => act(async () => { (target as HTMLElement).click(); });
+const items = () => [...document.querySelectorAll<HTMLElement>("[role='menuitem'], [role='menuitemradio']")];
 
-const presses = (acted: [string, string | number][] = []): AutomationPresses => ({
-  onOpen: (id) => acted.push([id, "open"]),
+type Acted = (string | AutoChange)[][];
+const presses = (acted: Acted = []): AutomationPresses => ({
   onAction: (id, action) => acted.push([id, action]),
-  onThread: (thread, bot) => acted.push([bot, thread]),
+  onChange: (id, change) => acted.push([id, change]),
+  onCompose: (text) => acted.push(["compose", text]),
 });
 
-it("stands with no automation, saying what one does, and `＋ 새 자동화` opens the new automation's form in a dialog", async () => {
-  const made = vi.fn((close: () => void) => <button type="button" onClick={close} data-test-form="true">form</button>);
-  await render(<AutomationsTab automations={[]} desk={null} newForm={made} presses={presses()} />);
-  expect(document.querySelector("[data-desk-automations-tab] h2")?.textContent).toBe("Automations");
-  expect(document.querySelector("[data-desk-automations-tab] p")?.textContent).toBe("Hand this bot work on a schedule");
-  expect(made).not.toHaveBeenCalled();
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-automation-new]")!.click());
-  expect(document.querySelector("[data-desk-glance-automation-dialog] [data-test-form]")).not.toBeNull();
-  await act(async () => document.querySelector<HTMLElement>("[data-test-form]")!.click());
-  expect(document.querySelector("[data-desk-glance-automation-dialog]")).toBeNull();
+it("offers three examples on an empty tab, a press putting its words into the bot's box and sending nothing (S4)", async () => {
+  const acted: Acted = [];
+  await render(<AutomationsTab automations={[]} bot="Creator" zone="UTC" presses={presses(acted)} />);
+  expect(document.querySelector("[data-auto-examples] h2")?.textContent).toBe("Nothing handed to Creator yet");
+  const examples = [...document.querySelectorAll<HTMLElement>("[data-auto-example]")];
+  expect(examples).toHaveLength(3);
+  expect(document.querySelector("[data-desk-glance-automation-new]"), "the tab has no button of its own to make one").toBeNull();
+  await click(examples[0]!);
+  expect(acted).toEqual([["compose", "Every morning at 9, tell me if any questions are still unanswered"]]);
 });
 
-const HOUR = 3_600_000;
-const ran = (started: number, thread: number) => ({ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: started, ended_at_unix_ms: started + 60_000, state: "succeeded", attempt: 1, opened: false, resumable: false, thread: { number: thread, bot: "b1", state: "done" } });
-
-it("draws a card per automation: its switch, schedule and agent, last run with its thread, next time and 지금 실행 (frame 8)", async () => {
+it("lists the rows in 할 말 있음, 지켜보는 중, 예정 and folded 끝남, and a row opens into its card in place (S16 나)", async () => {
   const now = Date.now();
-  const acted: [string, string | number][] = [];
+  const thread = (ask?: object) => ({ number: 170, bot: "b1", state: "done", ...(ask ? { ask } : {}) }) as Automation["thread"];
   await render(
     <AutomationsTab
+      bot="Creator"
+      zone="UTC"
+      presses={presses()}
       automations={[
-        automation({ id: "daily", name: "새 댓글 확인", next_run_at_unix_ms: now + HOUR, records: [ran(now - 2 * HOUR, 129)] as Automation["records"] }),
-        automation({ id: "paused", name: "경쟁 채널 보기", paused: { reason: "operator", at_unix_ms: 0 } }),
-        automation({ id: "going", name: "주간 정리", running: true }),
+        automation({ id: "found", name: "인프런 질문 확인", thread: thread(), outcomes: { last: { at_unix_ms: now - HOUR, outcome: "found", note: "답 안 한 4개" } }, next_run_at_unix_ms: now + HOUR }),
+        automation({ id: "asks", name: "광고 예산 점검", thread: thread({ item: 9, question: "메타 광고 관리자 로그인이 풀렸어요", choices: ["다시 로그인했어"], at_ms: now }) }),
+        automation({ id: "quiet", name: "유튜브 댓글", thread: thread(), outcomes: { last: { at_unix_ms: now, outcome: "nothing" }, quiet: 18, found_at_unix_ms: now - 48 * HOUR } }),
+        automation({ id: "off", name: "강의 새소식 초안", thread: thread(), paused: { reason: "operator", at_unix_ms: now } }),
+        automation({ id: "new", name: "아침 정리", next_run_at_unix_ms: now + HOUR }),
+        automation({ id: "ended", name: "PR 4139 챙기기", thread: thread(), ended_at_unix_ms: now }),
       ]}
-      desk={null}
-      newForm={null}
-      presses={presses(acted)}
     />,
   );
-  expect(document.querySelector("[data-desk-automations-tab] h2 [data-desk-glance-count]")?.textContent).toBe("3");
-  const card = (id: string) => document.querySelector<HTMLElement>(`[data-desk-glance-automation='${id}']`)!;
-  expect(card("daily").textContent).toContain("Weekdays 09:00 · Bot's setting");
-  expect(card("daily").querySelector("[data-desk-glance-automation-thread]")?.getAttribute("data-desk-glance-automation-thread")).toBe("129");
-  expect(card("paused").className, "a paused one is dimmed").toContain("opacity-(--opacity-dimmed)");
-  expect(card("paused").querySelector("[data-desk-glance-automation-next]")?.textContent).toBe("Paused");
-  expect(card("going").querySelector("[data-desk-glance-automation-running]")?.textContent).toBe("Running");
-  expect(card("going").querySelector<HTMLButtonElement>("[data-desk-glance-automation-run]")!.disabled, "a run going refuses another").toBe(true);
-  await act(async () => card("daily").querySelector<HTMLElement>("[data-desk-glance-automation-switch]")!.click());
-  await act(async () => card("paused").querySelector<HTMLElement>("[data-desk-glance-automation-switch]")!.click());
-  await act(async () => card("daily").querySelector<HTMLElement>("[data-desk-glance-automation-run]")!.click());
-  await act(async () => card("daily").querySelector<HTMLElement>("[data-desk-glance-automation-thread]")!.click());
-  await act(async () => card("daily").querySelector<HTMLElement>("[aria-label='새 댓글 확인']")!.click());
-  expect(acted).toEqual([["daily", "pause"], ["paused", "resume"], ["daily", "run"], ["b1", 129], ["daily", "open"]]);
+  const group = (name: string) => [...document.querySelectorAll<HTMLElement>(`[data-auto-group='${name}'] [data-auto-row]`)].map((row) => row.dataset.autoRow);
+  expect(group("say")).toEqual(["found", "asks"]);
+  expect(group("watch")).toEqual(["quiet", "off"]);
+  expect(group("planned")).toEqual(["new"]);
+  expect(group("ended"), "끝남 is folded").toEqual([]);
+  const row = (id: string) => document.querySelector<HTMLElement>(`[data-auto-row='${id}']`)!;
+  expect(row("asks").dataset.autoRowMark).toBe("ask");
+  expect(row("found").dataset.autoRowMark, "a found last run is green, no unread count").toBe("read");
+  expect(row("off").dataset.autoRowMark).toBe("off");
+  expect(row("quiet").querySelector("[data-auto-row-line]")?.textContent).toContain("Quiet 18 times");
+  expect(row("off").querySelector("[data-auto-row-line]")?.textContent).toBe("· Off · can be turned on again");
+  await click(document.querySelector("[data-auto-group-more='ended']")!);
+  expect(group("ended")).toEqual(["ended"]);
+  await click(row("new"));
+  expect(document.querySelector("[data-auto-card='new']")?.getAttribute("data-auto-card-look")).toBe("full");
+  await click(row("quiet"));
+  expect(document.querySelector("[data-auto-card='new']"), "one card is open at a time").toBeNull();
+  expect(document.querySelector("[data-auto-card='quiet']")).not.toBeNull();
 });
 
-it("holds 편집 and 삭제 in a card's ⋯ and its right-click, and 삭제 acts only once confirmed", async () => {
-  const acted: [string, string | number][] = [];
-  await render(<AutomationsTab automations={[automation()]} desk={null} newForm={null} presses={presses(acted)} />);
-  await press(document.querySelector("[data-desk-glance-automation-more]")!);
-  expect(items()).toEqual(["Edit", "Delete"]);
-  await press([...document.querySelectorAll("[role='menuitem']")].find((item) => item.textContent === "Edit")!);
-  const card = document.querySelector("[data-desk-glance-automation='a1']")!;
-  await act(async () => { card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  expect(items()).toEqual(["Edit", "Delete"]);
-  await act(async () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find((item) => item.textContent === "Delete")!.click());
-  expect(acted).toEqual([["a1", "edit"]]);
-  await act(async () => document.querySelector<HTMLElement>("[data-automation-remove-yes]")!.click());
+it("changes 알림 among its three values and 끝 to 계속 or a day in place, and 될 때까지 puts words in the box (S3)", async () => {
+  const acted: Acted = [];
+  await render(<AutomationsTab automations={[automation({ next_run_at_unix_ms: Date.now() + HOUR })]} bot="Creator" zone="UTC" presses={presses(acted)} />);
+  await click(document.querySelector("[data-auto-row='a1']")!);
+  const card = document.querySelector<HTMLElement>("[data-auto-card='a1']")!;
+  expect(card.querySelector("[data-auto-card-notify]")?.textContent).toBe("Only when there is something to see");
+  expect(card.querySelector("[data-auto-card-end]")?.textContent).toBe("On · until turned off");
+  // An automation that names no way of checking (a call, or one an older Mac made) has no 확인 line at all.
+  expect(card.querySelector("[data-auto-card-check]")).toBeNull();
+  await press(card.querySelector("[data-auto-card-notify-menu]")!);
+  expect(items().map((item) => item.dataset.autoCardNotifyItem)).toEqual(["found", "collect", "call"]);
+  expect(items().find((item) => item.getAttribute("aria-checked") === "true")?.dataset.autoCardNotifyItem).toBe("found");
+  await click(items().find((item) => item.dataset.autoCardNotifyItem === "collect")!);
+  await press(card.querySelector("[data-auto-card-end-menu]")!);
+  expect(items().map((item) => item.dataset.autoCardEndItem)).toEqual(["keep", "date", "done"]);
+  await click(items().find((item) => item.dataset.autoCardEndItem === "done")!);
+  await press(card.querySelector("[data-auto-card-end-menu]")!);
+  await click(items().find((item) => item.dataset.autoCardEndItem === "date")!);
+  const day = document.querySelector<HTMLInputElement>("[data-auto-card-end-day]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(day, "2026-12-31");
+    day.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(document.querySelector("[data-auto-card-end-save]")!);
+  expect(acted).toEqual([
+    ["a1", { notify: "collect" }],
+    ["compose", "End 아침 정리 when "],
+    ["a1", { until: { date: "2026-12-31" } }],
+  ]);
+});
+
+it("runs, pauses and edits from the card, and deletes only once confirmed", async () => {
+  const acted: Acted = [];
+  await render(<AutomationsTab automations={[automation({ next_run_at_unix_ms: Date.now() + HOUR, thread: { number: 3, bot: "b1", state: "done" } })]} bot="Creator" zone="UTC" presses={presses(acted)} />);
+  await click(document.querySelector("[data-auto-row='a1']")!);
+  await click(document.querySelector("[data-auto-card-switch]")!);
+  await click(document.querySelector("[data-auto-card-try]")!);
+  await press(document.querySelector("[data-auto-card-more]")!);
+  expect(items().map((item) => item.textContent)).toEqual(["Edit", "Delete"]);
+  await click(items().find((item) => item.textContent === "Delete")!);
+  expect(acted).toEqual([["a1", "pause"], ["a1", "run"]]);
+  await click(document.querySelector("[data-automation-remove-yes]")!);
   expect(acted.at(-1)).toEqual(["a1", "remove"]);
 });
 
-// Operator 2026-12-06 (Doop `tpdLtpGW1w`): a once automation not yet run is a booking, `Scheduled` by its name and its date
-// under it; one whose time was taken folds behind `Ended n` at the foot, dimmed, with no switch; a run still going stays.
-it("books a once automation not yet run and folds the ones already run behind `Ended n`", async () => {
-  const now = Date.now();
-  const once = (date: string) => ({ kind: "once", date, time: "15:00" }) as Automation["schedule"];
-  await render(
-    <AutomationsTab
-      automations={[
-        automation({ id: "ended", name: "Release notes", schedule: once("2026-12-05"), reads_as: once("2026-12-05"), records: [ran(now - 30 * HOUR, 57)] as Automation["records"] }),
-        automation({ id: "daily", next_run_at_unix_ms: now + HOUR }),
-        automation({ id: "booked", name: "Pre-release checklist", schedule: once("2099-12-08"), reads_as: once("2099-12-08"), next_run_at_unix_ms: now + 48 * HOUR }),
-        automation({ id: "going", name: "Running once", schedule: once("2026-12-06"), reads_as: once("2026-12-06"), running: true }),
-      ]}
-      desk={null}
-      newForm={null}
-      presses={presses()}
-    />,
-  );
-  const cards = () => [...document.querySelectorAll<HTMLElement>("[data-desk-glance-automation]")];
-  expect(cards().map((one) => one.dataset.deskGlanceAutomation)).toEqual(["daily", "booked", "going"]);
-  const booked = document.querySelector<HTMLElement>("[data-desk-glance-automation='booked']")!;
-  expect(booked.querySelector("[data-desk-glance-automation-booked]")?.textContent).toBe("Scheduled");
-  expect(booked.textContent).toContain("Once · Tue 12-08 15:00");
-  const more = document.querySelector<HTMLElement>("[data-desk-glance-more='automations']")!;
-  expect(more.textContent).toBe("Ended 1");
-  await act(async () => more.click());
-  const ended = document.querySelector<HTMLElement>("[data-desk-glance-automation='ended']")!;
-  expect(ended.className).toContain("opacity-(--opacity-dimmed)");
-  expect(ended.querySelector("[data-desk-glance-automation-switch]"), "nothing is left to turn on").toBeNull();
-});
-
-it("names the soonest automation that runs on its own in 개요, else what automations do and `＋ 새 자동화`, whose form opens over the bot (frame 17)", async () => {
+it("names the soonest automation that runs on its own in 개요 as its folded card, else `＋ 새 자동화` and its form (S17)", async () => {
   const now = Date.now();
   const onAll = vi.fn();
   const made = vi.fn((close: () => void) => <button type="button" onClick={close} data-test-form="true">form</button>);
-  await render(<NextAutomationPart automations={[automation({ id: "later", next_run_at_unix_ms: now + 5 * HOUR }), automation({ id: "paused", paused: { reason: "operator", at_unix_ms: 0 } }), automation({ id: "soon", next_run_at_unix_ms: now + HOUR })]} desk={null} presses={presses()} onAll={onAll} newForm={made} />);
-  expect([...document.querySelectorAll<HTMLElement>("[data-desk-glance-automation]")].map((one) => one.dataset.deskGlanceAutomation)).toEqual(["soon"]);
-  expect(document.querySelector("[data-desk-glance-automations-all]")?.textContent).toBe("Automations 3");
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-automations-all]")!.click());
+  await render(<NextAutomationPart automations={[automation({ id: "later", next_run_at_unix_ms: now + 5 * HOUR }), automation({ id: "paused", paused: { reason: "operator", at_unix_ms: 0 } }), automation({ id: "soon", next_run_at_unix_ms: now + HOUR })]} zone="UTC" presses={presses()} onAll={onAll} newForm={made} />);
+  const cards = [...document.querySelectorAll<HTMLElement>("[data-auto-card]")];
+  expect(cards.map((one) => [one.dataset.autoCard, one.dataset.autoCardLook])).toEqual([["soon", "fold"]]);
+  expect(cards[0]!.querySelector("[data-auto-card-sum]")?.textContent).toMatch(/^Weekdays 09:00 · next /);
+  expect(cards[0]!.querySelector("[data-auto-card-last]")?.textContent).toMatch(/^Last checkNot run yet · first run /);
+  await click(document.querySelector("[data-desk-glance-automations-all]")!);
   expect(onAll).toHaveBeenCalledTimes(1);
   document.body.innerHTML = "";
-  await render(<NextAutomationPart automations={[automation({ paused: { reason: "operator", at_unix_ms: 0 } })]} desk={null} presses={presses()} onAll={onAll} newForm={made} />);
-  expect(document.querySelector("[data-desk-glance-automations-empty]")?.textContent).toBe("Hand this bot work on a scheduleNew automation");
-  // The verify of mission-168: the press opens the new automation's form over the bot, as the 자동화 tab's does, not the tab.
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-automation-new]")!.click());
+  await render(<NextAutomationPart automations={[automation({ paused: { reason: "operator", at_unix_ms: 0 } })]} zone="UTC" presses={presses()} onAll={onAll} newForm={made} />);
+  await click(document.querySelector("[data-desk-glance-automation-new]")!);
   expect(document.querySelector("[data-desk-glance-automation-dialog] [data-test-form]")).not.toBeNull();
-  await act(async () => document.querySelector<HTMLElement>("[data-test-form]")!.click());
-  expect(document.querySelector("[data-desk-glance-automation-dialog]")).toBeNull();
-  expect(onAll).toHaveBeenCalledTimes(1);
 });

@@ -471,7 +471,7 @@ function Room({ chat, session = null, glance = false, panel = null, bot = false,
   return <DeskRoom head={<DeskRoomHead><ChatHead bot={bot} talking={talking} /></DeskRoomHead>} chat={chat} side={side} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
-const NO_AUTOMATION_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
+const NO_AUTOMATION_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onCompose: noop };
 
 /**
  * The bot's automations as 개요 draws them (operator 2026-12-06, Doop `tpdLtpGW1w`): one that repeats, a once automation
@@ -682,7 +682,7 @@ function SceneGlance({ empty = false }: { empty?: boolean }) {
   return (
     <GlancePanel
       week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
-      automation={<NextAutomationPart automations={empty ? [] : sceneAutomations()} desk={null} presses={NO_AUTOMATION_PRESSES} onAll={noop} newForm={null} />}
+      automation={<NextAutomationPart automations={empty ? [] : sceneAutomations()} zone={undefined} presses={NO_AUTOMATION_PRESSES} onAll={noop} newForm={null} />}
     />
   );
 }
