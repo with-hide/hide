@@ -141,7 +141,6 @@ const TabButton = memo(function TabButton({
   number,
   fit: slotFit,
   dragging,
-  areaActive,
   onSelect,
   onClose,
   onPointerDown,
@@ -180,8 +179,8 @@ const TabButton = memo(function TabButton({
       data-tab={entry.source_id}
       data-tab-kind={entry.kind}
       data-closing={closing ? "true" : "false"}
-      className={`group relative flex min-w-0 flex-1 cursor-default select-none items-center gap-xs text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${fit.tab} ${
-        active ? `text-foreground ${areaActive ? "bg-background" : "bg-secondary"}` : "text-subtle-foreground hover:bg-accent"
+      className={`group relative my-xxs flex min-w-0 flex-1 cursor-default select-none items-center gap-xs rounded-md text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${fit.tab} ${
+        active ? "bg-secondary text-foreground" : "text-subtle-foreground hover:bg-accent"
       } ${dragging ? "opacity-[var(--opacity-dimmed)]" : ""}`}
       onPointerDown={onPointerDown}
       onClick={onSelect}
@@ -222,7 +221,6 @@ const TabButton = memo(function TabButton({
           <XIcon />
         </Button>
       </Hint>
-      {active && areaActive ? <span className="absolute inset-x-0 bottom-0 h-[var(--size-tab-indicator)] bg-primary" /> : null}
       {number !== null ? <Keycap number={number} className="right-auto left-xxs" /> : null}
 
     </div>

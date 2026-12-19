@@ -402,7 +402,7 @@ export const PaneView = memo(function PaneView({
   const header = useShellStore((s) => s.rest?.terminal?.headers?.[paneId]);
   return (
     <section
-      className="group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background"
+      className={`group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background ${beside ? "" : "overflow-hidden rounded-lg"}`}
       data-pane-view={paneId}
       data-focused={focused ? "true" : "false"}
       data-menu-open={paneMenu.open ? "true" : "false"}
@@ -424,6 +424,7 @@ export const PaneView = memo(function PaneView({
     >
       <PaneHeadBar
         focused={input}
+        divider={false}
         onPointerDown={(event) => {
           if (!beside && paneMoveStartTarget(event.currentTarget, event.target)) move?.press(paneId, title, event);
         }}
@@ -552,7 +553,7 @@ export const PaneView = memo(function PaneView({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground"
+            className={`shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground ${paneMenu.open || mention ? "" : tools}`}
             aria-haspopup="menu"
             data-pane-menu={paneId}
             onClick={(event) => {
@@ -622,9 +623,13 @@ export const PaneView = memo(function PaneView({
           <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}
       </div>
-      {input && !beside ? (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 border-2 border-primary" data-pane-focus-outline="true" />
-      ) : null}
+      {beside ? null : (
+        <div
+          aria-hidden="true"
+          data-pane-veil={input ? "false" : "true"}
+          className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${input ? "opacity-0" : "opacity-100"}`}
+        />
+      )}
     </section>
   );
 });

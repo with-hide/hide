@@ -8,7 +8,8 @@ export function adjacentPane(paneId: string, direction: Edge): string | null {
   const boxes = Array.from(canvas.querySelectorAll<HTMLElement>("[data-layout-pane]"))
     .map((element) => ({ id: element.dataset.layoutPane!, rect: element.getBoundingClientRect() }))
     .filter(({ rect }) => rect.width > 0 && rect.height > 0);
-  // CSS grid, percentage positions and page zoom round each DOMRect separately.
-  // Treat edges within one physical display pixel as the same drawn edge.
-  return neighbourBox(boxes, paneId, direction, 1 / window.devicePixelRatio);
+  // Adjacent panes sit across `--size-pane-gap` and CSS rounding; cross the
+  // gap plus one physical display pixel without ever jumping another pane.
+  const gap = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-pane-gap")) || 0;
+  return neighbourBox(boxes, paneId, direction, gap + 1 / window.devicePixelRatio);
 }

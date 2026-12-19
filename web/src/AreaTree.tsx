@@ -449,7 +449,7 @@ function Separator({ split, box }: { split: AreaSplit<I>; box: DividerBox }) {
       aria-valuemax={Math.round(RATIO_MAX * 100)}
       tabIndex={0}
       {...data("divider", split.id)}
-      className={`relative z-10 shrink-0 bg-border outline-none hover:bg-primary focus-visible:bg-primary ${row ? "w-[var(--size-resize-handle)] cursor-col-resize" : "h-[var(--size-resize-handle)] cursor-row-resize"}`}
+      className={`relative z-10 shrink-0 bg-pane-canvas outline-none hover:bg-primary focus-visible:bg-primary ${row ? "w-[var(--size-resize-handle)] cursor-col-resize" : "h-[var(--size-resize-handle)] cursor-row-resize"}`}
       onPointerDown={(event) => tree.startResize(box, event)}
       onKeyDown={(event) => {
         const back = row ? "ArrowLeft" : "ArrowUp";
@@ -477,7 +477,7 @@ function AreaView({ area, index, count, switcher }: { area: Area<I>; index: numb
   };
   return (
     <section
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-pane-canvas"
       aria-label={t(`panes.area.nameOf.${column}` as const, { index: index + 1, total: count })}
       {...data("area-id", area.id)}
       data-active-area={active ? "true" : "false"}
@@ -485,22 +485,33 @@ function AreaView({ area, index, count, switcher }: { area: Area<I>; index: numb
     >
       <AreaTabBar area={area} active={keyboard} index={index} count={count} switcher={switcher} />
       <div
-        className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${column === "view" ? `border-2 ${keyboard ? "border-primary" : "border-transparent"}` : "border border-transparent"}`}
+        className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${column === "view" ? "p-(--size-pane-gap)" : ""}`}
         {...data("body", area.id)}
         onPointerDown={claim}
         onFocus={() => {
           if (focusFromKeyboard()) claim();
         }}
       >
-        {display ? tree.adapter.body(display, area) : tree.adapter.empty(area)}
+        {column === "view" ? (
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-background">
+            {display ? tree.adapter.body(display, area) : tree.adapter.empty(area)}
+            <div
+              aria-hidden="true"
+              data-view-veil={keyboard ? "false" : "true"}
+              className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${keyboard ? "opacity-0" : "opacity-100"}`}
+            />
+          </div>
+        ) : (
+          display ? tree.adapter.body(display, area) : tree.adapter.empty(area)
+        )}
       </div>
     </section>
   );
 }
 
 /**
- * An area's own tab bar; only the active area's shown tab carries the accent
- * indicator (B1, B20). Its New tab follows the tabs.
+ * An area's own tab bar; keyboard ownership is shown by depth (unveiled body),
+ * not a lime tab underline. Its New tab follows the tabs.
  */
 function AreaTabBar({ area, active, index, count, switcher }: { area: Area<I>; active: boolean; index: number; count: number; switcher: boolean }) {
   const tree = useTree();
@@ -582,7 +593,7 @@ function AreaTabBar({ area, active, index, count, switcher }: { area: Area<I>; a
     return () => observer.disconnect();
   }, [area.active, stripped.length, fits]);
   return (
-    <div className={`flex h-[var(--size-tab-strip)] shrink-0 items-stretch border-b border-border ${active ? "bg-background" : "bg-card"}`} data-area-tab-bar={area.id} {...data("tab-bar", area.id)} {...tree.adapter.barAttributes}>
+    <div className="flex h-[var(--size-tab-strip)] shrink-0 items-stretch bg-pane-canvas px-(--size-pane-gap)" data-area-tab-bar={area.id} {...data("tab-bar", area.id)} {...tree.adapter.barAttributes}>
       {tree.adapter.barStart?.(area)}
       <div ref={zone} className="flex min-w-0 flex-1 items-stretch">
         <div ref={strip} role="tablist" aria-label={t("panes.area.tabListOf", { label: tree.adapter.tabListLabel, index: index + 1, total: count })} className="flex min-w-0 items-stretch overflow-x-auto">

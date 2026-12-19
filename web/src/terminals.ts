@@ -1326,6 +1326,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     fontFamily: font.family(),
     fontSize: fontSizeAt(scale),
     theme: terminalTheme(),
+    // Every unfocused pane draws a hollow box cursor, reinforcing the focus veil.
+    cursorInactiveStyle: "outline",
     // The pane holder owns the history; the pane shows the viewport the core sends.
     scrollback: 0,
     allowProposedApi: true,

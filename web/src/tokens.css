@@ -41,6 +41,8 @@
 
 @theme inline {
   --color-background: var(--background);
+  --color-pane-canvas: var(--pane-canvas);
+  --color-pane-veil: var(--pane-veil);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -263,6 +265,7 @@
   --size-rail-link-glyph: 10px;
   --size-rail-mark: 8px;
   --size-pane-header: 28px;
+  --size-pane-gap: 6px;
   --size-sidebar-min: 220px;
   --size-sidebar-ideal: 292px;
   --size-sidebar-max: 440px;
@@ -517,6 +520,7 @@
   --motion-row-arrive: 1.4;
   --motion-list-move: 0.5;
   --motion-ask-unfold: 0.18;
+  --motion-pane-veil: 0.14;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;
@@ -549,6 +553,7 @@
 /* The palette: OKLCH ramps named by lightness. Semantic colors below draw from these; no class reaches them. */
 :root {
   --gray-0: #000000;
+  --gray-12: #050608;
   --gray-17: #0e0f12;
   --gray-20: #151619;
   --gray-23: #1c1d20;
@@ -567,9 +572,12 @@
   --gray-85: #cdced0;
   --gray-89: #d9dbdd;
   --gray-91: #e0e1e4;
+  --gray-94: #eaebee;
+  --gray-95: #edeef1;
   --gray-96-5: #f3f3f5;
   --gray-98: #f8f8fa;
   --gray-100: #ffffff;
+  --slate-14: #060a0e;
   --slate-20: #12171b;
   --slate-23: #191d22;
   --slate-26: #20252a;
@@ -587,6 +595,7 @@
   --slate-89: #d7dbe0;
   --slate-91: #dfe1e4;
   --slate-91-5: #e1e3e5;
+  --slate-94: #e9ebee;
   --slate-96: #f0f2f4;
   --slate-96-5: #f1f4f6;
   --slate-97: #f3f5f8;
@@ -608,6 +617,8 @@
 :root,
 .light {
   --background: var(--gray-100);
+  --pane-canvas: var(--gray-95);
+  --pane-veil: rgba(234, 235, 238, 0.42);
   --foreground: var(--gray-20);
   --card: var(--gray-96-5);
   --card-foreground: var(--foreground);
@@ -748,6 +759,8 @@
 
 .dark {
   --background: var(--gray-17);
+  --pane-canvas: var(--gray-12);
+  --pane-veil: rgba(35, 36, 39, 0.45);
   --foreground: var(--gray-96-5);
   --card: var(--gray-23);
   --card-foreground: var(--foreground);
@@ -891,6 +904,7 @@
 .palette-hide.light,
 .palette-hide .light {
   --background: var(--slate-98-5);
+  --pane-canvas: var(--slate-94);
   --foreground: var(--slate-20);
   --card: var(--slate-96-5);
   --popover: var(--gray-100);
@@ -919,6 +933,7 @@
 .palette-hide.dark,
 .palette-hide .dark {
   --background: var(--slate-20);
+  --pane-canvas: var(--slate-14);
   --foreground: var(--slate-96);
   --card: var(--slate-26);
   --popover: var(--slate-29);

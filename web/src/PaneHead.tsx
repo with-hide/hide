@@ -11,15 +11,16 @@ import { cn } from "./lib/utils";
  * alike. On its left the session, its state and what it made, one row that gives up its width first and clips at its
  * end; then its tools (`children`), which stay whole at any width. It is the container of its own width, so a chip
  * folds below the pane head breakpoints (`pane-head-narrow`, `pane-head-tight`) by the room this head has. `focused`
- * is the pane that holds the keyboard, its head in the accent's selected fill.
+ * is the pane that holds the keyboard: its title stays foreground while unfocused panes are muted and veiled.
  */
-export function PaneHeadBar({ left, focused = false, className, children, ...props }: Omit<ComponentProps<"header">, "children"> & { left: ReactNode; children: ReactNode; focused?: boolean }) {
+export function PaneHeadBar({ left, focused = false, divider = true, className, children, ...props }: Omit<ComponentProps<"header">, "children"> & { left: ReactNode; children: ReactNode; focused?: boolean; divider?: boolean }) {
   return (
     <>
       <header
         className={cn(
           "group/header @container/pane relative flex h-(--size-pane-header) shrink-0 items-center gap-sm pl-sm pr-[calc((var(--size-tab-overflow-control)-var(--size-control-sm))/2)] text-caption",
-          focused ? "bg-primary/[var(--opacity-selected-fill)] text-foreground" : "bg-card text-muted-foreground",
+          divider ? "bg-card" : "bg-background",
+          focused ? "text-foreground" : "text-muted-foreground",
           className,
         )}
         {...props}
@@ -28,7 +29,7 @@ export function PaneHeadBar({ left, focused = false, className, children, ...pro
         <div data-pane-move-row="true" className="flex min-w-0 flex-1 items-center gap-sm self-stretch overflow-hidden">{left}</div>
         {children}
       </header>
-      <div className="h-(--size-hairline) shrink-0 bg-border" />
+      {divider ? <div className="h-(--size-hairline) shrink-0 bg-border" /> : null}
     </>
   );
 }
