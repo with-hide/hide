@@ -64,19 +64,31 @@ function Speaking() {
 }
 
 /**
- * The words heard so far, each finished phrase solid, then the one being spoken; a phone's recognizer writes word by word,
- * and the last word it may still correct stands muted at the end in the dots' place (`tentative`).
+ * The words heard so far: confirmed phrases solid (`text-foreground`), followed by either live on-device words in grey
+ * (`text-subtle-foreground`, macOS) while the person speaks, the phone's last word muted while it may still revise it
+ * (`tentative`), or three breathing dots (`···`) when only confirmed phrases are shown.
  */
 export function VoiceWords({ session, className }: { session: VoiceSession; className?: string }) {
   const { t } = useInterfaceTranslation();
   const said = session.phrases.filter(Boolean).join(" ");
-  const cut = session.tentative ? said.search(/\S+$/u) : -1;
+  const live = session.live?.trim() ?? "";
+  const cut = !live && session.tentative ? said.search(/\S+$/u) : -1;
   const firm = cut > 0 ? said.slice(0, cut) : cut === 0 ? "" : said;
   const soft = cut >= 0 ? said.slice(cut) : "";
+  const spoken = [said, live].filter(Boolean).join(" ");
   return (
-    <p className={cn("break-keep text-foreground", className)} aria-live="polite" aria-label={said || t("voice.listening")} data-voice-words={session.phrases.length}>
+    <p className={cn("break-keep text-foreground", className)} aria-live="polite" aria-label={spoken || t("voice.listening")} data-voice-words={session.phrases.length}>
       {firm ? <span>{firm}</span> : null}
-      {soft ? <span className="text-muted-foreground" data-voice-tentative="true">{soft}</span> : <Speaking />}
+      {live ? (
+        <>
+          {firm ? " " : null}
+          <span className="text-subtle-foreground" data-voice-live="true">{live}</span>
+        </>
+      ) : soft ? (
+        <span className="text-muted-foreground" data-voice-tentative="true">{soft}</span>
+      ) : (
+        <Speaking />
+      )}
     </p>
   );
 }
@@ -181,6 +193,7 @@ const LINE_WORDS: Record<Exclude<VoiceLineKind, "model" | "mic_denied" | "off_de
   recognizer_missing: "voice.phone.missing",
   offline: "voice.phone.offline",
   mic_missing: "voice.mic.missing",
+  live_denied: "voice.live.deniedMac",
   unfinished: "voice.unfinished",
   stalled: "voice.stalled",
   cpu_unsupported: "voice.cpu",
@@ -194,7 +207,7 @@ export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, actions
   if (kind === "mic_denied") return { words: t(deniedKey()), warns: true };
   // Only tells: the phone's own service hears the sound, never the computer.
   if (kind === "off_device") return { words: t(ownVoiceSystem() === "ios" ? "voice.phone.offDeviceIos" : "voice.phone.offDeviceAndroid"), warns: false };
-  if (kind !== "model") return { words: t(LINE_WORDS[kind]), warns: kind !== "capped" };
+  if (kind !== "model") return { words: t(LINE_WORDS[kind]), warns: kind !== "capped" && kind !== "live_denied" };
   if (model === null) return null;
   if (model.state === "downloading") {
     return {

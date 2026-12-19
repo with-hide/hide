@@ -362,6 +362,7 @@ if (!app.requestSingleInstanceLock()) {
             tray?.says(trayDot(pose));
             showTray();
           },
+          liveSpeech: host.liveSpeechHost(),
         });
         hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => ask?.chordPressed());
         // The small window's page is loaded from the core before a press needs it.

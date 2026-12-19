@@ -518,7 +518,12 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       {head}
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
         {top}
-        {page === null ? (thread === null ? empty?.(sendExample) : <p className="m-auto px-md text-caption text-muted-foreground" data-desk-talk-unread={read.code ?? read.state}>{t(unreadable ? "desk.send.desk_conversation_unreadable" : read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>) : (
+        {page === null ? (
+          <>
+            {thread === null ? empty?.(sendExample) : <p className="m-auto px-md text-caption text-muted-foreground" data-desk-talk-unread={read.code ?? read.state}>{t(unreadable ? "desk.send.desk_conversation_unreadable" : read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>}
+            {talks ? <TalkSpeakingTurn box={key} /> : null}
+          </>
+        ) : (
           <>
             <DeskChat
               items={shown}

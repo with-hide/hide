@@ -357,7 +357,7 @@ function ReadAloudMark({ reply, hint }: { reply: string; hint: boolean }) {
  * words are heard. `inWindow` is the small window's bubble.
  */
 export function TalkSpeakingTurn({ box, inWindow = false }: { box: string; inWindow?: boolean }) {
-  const session = useVoiceStore((s) => (s.session?.mode === "talk" && s.session.box === box && s.session.phrases.some(Boolean) ? s.session : null));
+  const session = useVoiceStore((s) => (s.session?.mode === "talk" && s.session.box === box && (s.session.phrases.some(Boolean) || Boolean(s.session.live?.trim())) ? s.session : null));
   if (!session) return null;
   return (
     <div className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-end", inWindow ? "px-xs py-xs" : "px-lg py-sm")}>

@@ -95,6 +95,9 @@ try {
     // No package carries Herdr (PRD engine-bundle-4-herdr-removal D-2).
     const herdr = [bundled("herdr"), path.join(resources, "conpty")].filter((file) => fs.existsSync(file));
     if (herdr.length > 0) throw new Error(`carries Herdr: ${herdr.map((file) => path.relative(app, file)).join(", ")}`);
+    // The macOS live-speech helper ships only in hide.app on macOS, never in Windows or Linux packages.
+    const macHelpers = [bundled("hide-live-speech"), path.join(resources, "hide-live-speech"), path.join(app, "hide-live-speech")].filter((file) => fs.existsSync(file));
+    if (macHelpers.length > 0) throw new Error(`carries macOS live-speech helper: ${macHelpers.map((file) => path.relative(app, file)).join(", ")}`);
   });
 
   // The checks below never start the Electron host, so a library the package

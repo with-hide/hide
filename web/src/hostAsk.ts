@@ -6,7 +6,7 @@
 // preload exposes. This file is the contract both sides compile against:
 // the page owns the input, the chip and the answer; the host owns the read.
 
-import type { ProbedPath } from "./host";
+import type { LiveSpeechBridge, ProbedPath } from "./host";
 
 /** A rectangle as `[x, y, width, height]` in the bundle's `unit`. */
 export type AskRect = [number, number, number, number];
@@ -378,6 +378,8 @@ export type HideAskBridge = {
   probePaths(paths: string[]): Promise<ProbedPath[]>;
   /** A path of this computer the conversation names, handed to the system as the main window's ⌘-click hands it (`HostBridge.openPath`): the small window has no Views to open it in. */
   openPath(path: string): void;
+  /** On-device live speech words while dictating or talking in the small window (macOS); absent elsewhere. */
+  liveSpeech?: LiveSpeechBridge;
 };
 
 /**

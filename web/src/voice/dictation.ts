@@ -17,10 +17,12 @@
 // on the same store and with the same talk hooks, and each way in below hands over to it.
 
 import { create } from "zustand";
+import { liveSpeechBridge, type LiveSpeechBridge, type LiveSpeechEvent } from "../host";
+import { clientI18n } from "../i18n/translator";
 import type { VoiceError, VoiceFinal, VoiceModel, VoicePhrase } from "../snapshot";
 import { useShellStore } from "../store";
 import { MicrophoneError, openMicrophone, type Microphone } from "./microphone";
-import { audioFrame, VOICE_RATE } from "./pcm16";
+import { pcm16Bytes, audioFrame, VOICE_RATE } from "./pcm16";
 
 /** The events a session sends, through the window's actions (`actions.ts`), and the socket its audio rides. */
 export type VoiceLink = {
@@ -42,7 +44,7 @@ export type VoiceLink = {
  * in time (`unfinished`), a processor the engine cannot run on, another window already listening, and a recording the
  * two-minute cap ended; `talking`, another box of this window holds a talk.
  */
-export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "stalled" | "unfinished" | "cpu_unsupported" | "busy" | "talking" | "capped" | PhoneLineKind;
+export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "live_denied" | "stalled" | "unfinished" | "cpu_unsupported" | "busy" | "talking" | "capped" | PhoneLineKind;
 
 /**
  * The phone's own lines (`onDevice.ts`): speech recognition refused (iOS asks for it beside the microphone), no recognizer for
@@ -62,6 +64,11 @@ export type VoiceSession = {
   phase: "opening" | "listening" | "finishing";
   /** The phrases heard so far, by their index. */
   phrases: string[];
+  /**
+   * Unconfirmed words currently being spoken, from the system's on-device speech recognizer (macOS), shown in grey in
+   * place of `···` until the engine confirms the phrase; never fills the box or sends as a message.
+   */
+  live?: string;
   /** When the microphone opened, for the elapsed time. */
   startedAt: number;
   /**
@@ -85,6 +92,8 @@ export type VoiceState = {
 
 /** How many loudness readings the waveform draws. */
 export const LEVELS = 14;
+/** Samples aggregated per waveform bar (100 ms at 16 kHz), keeping waveform updates at 10 Hz even with 10 ms audio frames. */
+const WAVE_SAMPLES = VOICE_RATE / 10;
 /**
  * How long a stopped session waits with no news from the engine before it gives up, cancels and says so: well past the
  * second the engine takes on a Mac's GPU, for a processor that transcribes slower. It counts from when the model is
@@ -110,6 +119,8 @@ export type Said = { from: number; to: number };
 export type TalkHooks = {
   /** A phrase of a talk turn, said at `said`: whether it is the person's, kept for the turn, or the reading heard back, dropped. */
   heard(text: string, said: Said): boolean;
+  /** Whether unconfirmed live words may show right now (false while the system voice is reading aloud, so speaker echo never flashes). */
+  acceptsLive?(): boolean;
   /** The person stopped talking after speech (the engine's end of utterance). */
   paused(): void;
   /** The turn ended with these words (the kept phrases), at the cap when `capped`. The next turn listens after. */
@@ -145,6 +156,8 @@ let heldMic = 0;
  * length. A phrase's span in that audio (`VoicePhrase`) is when it was said from there (`Said`).
  */
 let audioFrom: { id: string; at: number } | null = null;
+let waveSamples = 0;
+let waveEnergy = 0;
 /** The box whose press waits for the model's first state, started at once if it reads ready, in its mode. */
 let waiting: { box: string; mode: VoiceMode } | null = null;
 let finalTimer: number | undefined;
@@ -156,10 +169,150 @@ let finalDue: string | null = null;
 let filledCount = 0;
 /** A box asked where the model stands before the window had its link: asked once the link comes. */
 let modelWanted = false;
+/** Test override for the host's live-speech bridge; `undefined` reads `liveSpeechBridge()`. */
+let liveBridgeOverride: LiveSpeechBridge | null | undefined;
+/** Test override for the live-speech BCP 47 language tag; `undefined` follows the active interface language. */
+let liveLanguageOverride: (() => string) | null = null;
+/** Active unsubscribe for the currently bound live-speech bridge. */
+let liveUnsub: { bridge: LiveSpeechBridge; off: () => void } | null = null;
+/** Session id currently streaming audio to the host's on-device live-speech helper, or null. */
+let liveSession: string | null = null;
+/** Monotonic confirm/reset counter for `liveSession`; partials from an older epoch are dropped. */
+let liveEpoch = 0;
+/** Last `(bridge, language)` pair already prewarmed on composer focus, to avoid redundant IPC. */
+let livePrewarmed: { bridge: LiveSpeechBridge; language: string } | null = null;
+/** When the first voiced frame went to live speech, for first-word latency diagnostics (numbers only). */
+let liveSpeechAt: number | null = null;
+let liveFirstLogged = false;
+/** Whether the quiet speech-recognition-denied line has already been shown once in this window. */
+let liveDeniedNoted = false;
 
 const state = () => useVoiceStore.getState();
 const set = (next: Partial<VoiceState>) => useVoiceStore.setState(next);
 const log = (message: string) => useShellStore.getState().noteDiagnostic(`voice: ${message}`);
+
+/**
+ * The recognizer's language for the interface's: the device's own preferred language of the same tongue where it has
+ * one (`en-GB` for an English interface on a British device), else the language's usual region. Shared by the phone's
+ * on-device recognizer (`onDevice.ts`) and macOS live speech.
+ */
+export function recognitionLanguage(interfaceLanguage: string, preferred: readonly string[]): string {
+  const base = interfaceLanguage.split("-")[0]!.toLowerCase();
+  const own = base === "zh" ? null : preferred.find((one) => one.toLowerCase().split("-")[0] === base && one.includes("-"));
+  if (own) return own;
+  return { en: "en-US", ko: "ko-KR", ja: "ja-JP", zh: "zh-CN" }[base] ?? "en-US";
+}
+
+/** Language tag for the system's on-device live recognizer. */
+function liveLanguageNow(): string {
+  if (liveLanguageOverride) return liveLanguageOverride();
+  const preferred = typeof navigator === "undefined" ? [] : (navigator.languages ?? [navigator.language]);
+  return recognitionLanguage(clientI18n.language || "en", preferred);
+}
+
+function activeLiveBridge(): LiveSpeechBridge | null {
+  return liveBridgeOverride !== undefined ? liveBridgeOverride : liveSpeechBridge();
+}
+
+function ensureLiveSubscription(bridge: LiveSpeechBridge): void {
+  if (liveUnsub?.bridge === bridge) return;
+  liveUnsub?.off();
+  liveUnsub = { bridge, off: bridge.onEvent(receiveLiveEvent) };
+}
+
+/**
+ * Overrides the host's on-device live-speech bridge for tests (`undefined` restores `liveSpeechBridge()`).
+ * Also resets the per-window `live_denied` notice gate and prewarm cache so each test starts clean.
+ */
+export function configureLiveSpeech(bridge: LiveSpeechBridge | null | undefined, language?: () => string): void {
+  stopLive();
+  liveUnsub?.off();
+  liveUnsub = null;
+  liveBridgeOverride = bridge;
+  liveLanguageOverride = language ?? null;
+  livePrewarmed = null;
+  liveDeniedNoted = false;
+}
+
+/**
+ * Warms the macOS on-device live-speech helper when a voice-capable box takes focus (never at app start).
+ * The helper checks authorization first and stays silent when permission has not been granted.
+ */
+export function prewarmLiveSpeech(): void {
+  const bridge = activeLiveBridge();
+  if (!bridge?.prewarm) return;
+  const lang = liveLanguageNow();
+  if (livePrewarmed?.bridge === bridge && livePrewarmed.language === lang) return;
+  livePrewarmed = { bridge, language: lang };
+  bridge.prewarm(lang);
+}
+
+function startLive(sessionId: string): void {
+  const bridge = activeLiveBridge();
+  if (!bridge) return;
+  ensureLiveSubscription(bridge);
+  liveSession = sessionId;
+  liveEpoch = 0;
+  liveSpeechAt = null;
+  liveFirstLogged = false;
+  bridge.start(sessionId, liveLanguageNow());
+}
+
+function stopLive(sessionId?: string): void {
+  const id = sessionId ?? liveSession;
+  if (id === null) return;
+  if (liveSession === id) {
+    liveSession = null;
+    liveEpoch = 0;
+  }
+  liveSpeechAt = null;
+  liveFirstLogged = false;
+  activeLiveBridge()?.stop(id);
+}
+
+/** Clears unconfirmed live words and rotates the helper from now (e.g. after talk mode finishes reading aloud). */
+export function resetLiveWords(): void {
+  const current = state().session;
+  if (!current) return;
+  if (current.live) set({ session: { ...current, live: "" } });
+  if (liveSession === current.id) {
+    liveEpoch += 1;
+    activeLiveBridge()?.reset(current.id, liveEpoch);
+  }
+}
+
+function receiveLiveEvent(event: LiveSpeechEvent): void {
+  const current = state().session;
+  if (!current || current.id !== event.session || liveSession !== event.session) return;
+  switch (event.kind) {
+    case "ready":
+      liveDeniedNoted = false;
+      log(`live speech ready (${event.locale})`);
+      return;
+    case "partial": {
+      if (current.phase !== "listening") return;
+      if ((event.epoch ?? 0) < liveEpoch) return;
+      if (current.mode === "talk" && !(talkHooks?.acceptsLive?.() ?? true)) return;
+      const text = event.text.trim();
+      if (text && !liveFirstLogged) {
+        liveFirstLogged = true;
+        const since = liveSpeechAt ?? current.startedAt;
+        log(`live first word shown ${Math.max(0, Math.round(Date.now() - since))} ms after speech`);
+      }
+      if ((current.live ?? "") !== text) set({ session: { ...current, live: text } });
+      return;
+    }
+    case "unavailable":
+      liveSession = null;
+      liveEpoch = 0;
+      log(`live speech unavailable (${event.reason})`);
+      if (event.reason === "permission_denied" && !liveDeniedNoted) {
+        liveDeniedNoted = true;
+        if (state().line === null) set({ line: { box: current.box, kind: "live_denied" } });
+      }
+      return;
+  }
+}
 
 /** Gives the controller the window's actions and socket, or takes them back (`null`); answers the link it replaces. */
 export function configureVoice(next: VoiceLink | null): VoiceLink | null {
@@ -210,7 +363,7 @@ export function pressVoice(box: string, mode: VoiceMode = "dictate"): void {
   const current = state().session;
   if (current) {
     if (mode === "talk" && current.mode === "dictate" && current.box === box && current.phase !== "finishing") {
-      set({ session: { ...current, mode: "talk", phrases: [] } });
+      set({ session: { ...current, mode: "talk", phrases: [], live: "" } });
       return;
     }
     // Another box of this window talks: this press starts nothing and says so; a talk ends by its own controls
@@ -279,6 +432,7 @@ export function stopVoice(): void {
     return;
   }
   set({ session: { ...current, phase: "finishing" } });
+  stopLive(current.id);
   stoppedAt = { id: current.id, at: Date.now() };
   const mic = microphone;
   microphone = null;
@@ -303,6 +457,7 @@ export function stopTalkTurn(): void {
   const current = state().session;
   if (!current || current.mode !== "talk" || current.phase !== "listening") return;
   set({ session: { ...current, phase: "finishing" } });
+  stopLive(current.id);
   stoppedAt = { id: current.id, at: Date.now() };
   engine = null;
   link?.events.voiceStop(current.id);
@@ -394,7 +549,13 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       if (current.mode === "talk" && !(talkHooks?.heard(phrase.text, said) ?? true)) return;
       const phrases = [...current.phrases];
       phrases[phrase.index] = phrase.text;
-      set({ session: { ...current, phrases } });
+      // Whisper confirmed this phrase in black: clear grey live words, advance the epoch so any in-flight IPC partial
+      // from before this confirm is dropped, and tell the helper to rotate from `end_ms`.
+      set({ session: { ...current, phrases, live: "" } });
+      if (liveSession === phrase.session) {
+        liveEpoch += 1;
+        activeLiveBridge()?.confirm(phrase.session, phrase.end_ms, liveEpoch);
+      }
       // Numbers only, never the spoken words: how long from the phrase's audio end until it appeared here.
       if (phrase.end_ms !== undefined && audioFrom?.id === phrase.session) {
         log(`phrase ${phrase.index} shown ${Math.max(0, Math.round(Date.now() - said.to))} ms after phrase end`);
@@ -410,7 +571,11 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       if (current.mode === "talk") return finishTurn(current, final.capped);
       const fillMs = stoppedAt?.id === current.id ? Math.max(0, Date.now() - stoppedAt.at) : null;
       filledCount += 1;
-      set({ filled: final.text.trim() ? { box: current.box, text: final.text.trim(), id: filledCount } : null, line: final.capped ? { box: current.box, kind: "capped" } : null });
+      const keepDenied = !final.capped && state().line?.box === current.box && state().line?.kind === "live_denied";
+      set({
+        filled: final.text.trim() ? { box: current.box, text: final.text.trim(), id: filledCount } : null,
+        line: final.capped ? { box: current.box, kind: "capped" } : keepDenied ? { box: current.box, kind: "live_denied" } : null,
+      });
       if (fillMs !== null) log(`filled in ${fillMs} ms after stop`);
       end();
       return;
@@ -448,7 +613,8 @@ function finishTurn(current: VoiceSession, capped: boolean): void {
     return;
   }
   engine = id;
-  set({ session: { id, box: current.box, mode: "talk", phase: "listening", phrases: [], startedAt: Date.now() } });
+  set({ session: { id, box: current.box, mode: "talk", phase: "listening", phrases: [], live: "", startedAt: Date.now() } });
+  startLive(id);
 }
 
 /** When `phrase` was said, from its span in its session's audio; a daemon from before the span sends none, said as it comes. */
@@ -525,6 +691,8 @@ function heardError(error: VoiceError): void {
 async function start(box: string, mode: VoiceMode): Promise<void> {
   if (!link) return refuse(box, mode, null);
   const id = crypto.randomUUID();
+  waveSamples = 0;
+  waveEnergy = 0;
   set({ session: { id, box, mode, phase: "opening", phrases: [], startedAt: Date.now() }, line: null, filled: null, levels: QUIET });
   const send = link.sendAudio;
   let mic: Microphone;
@@ -539,7 +707,18 @@ async function start(box: string, mode: VoiceMode): Promise<void> {
         // The frame just captured is the newest audio: a session's first one began its length ago.
         if (audioFrom?.id !== engine) audioFrom = { id: engine, at: Date.now() - (frame.length * 1000) / VOICE_RATE };
         send(audioFrame(engine, frame));
-        set({ levels: [...state().levels.slice(1), level] });
+        if (liveSession === engine) {
+          if (liveSpeechAt === null && level >= 0.01) liveSpeechAt = Date.now() - (frame.length * 1000) / VOICE_RATE;
+          activeLiveBridge()?.audio(engine, pcm16Bytes(frame));
+        }
+        waveEnergy += level * level * frame.length;
+        waveSamples += frame.length;
+        if (waveSamples >= WAVE_SAMPLES) {
+          const rms = Math.sqrt(waveEnergy / waveSamples);
+          waveSamples = 0;
+          waveEnergy = 0;
+          set({ levels: [...state().levels.slice(1), rms] });
+        }
       },
       (why) => {
         // This session's microphone: held, or still opening for it.
@@ -581,6 +760,7 @@ async function start(box: string, mode: VoiceMode): Promise<void> {
   engine = id;
   // A first press turned into talk while the microphone opened keeps that mode (`pressVoice`).
   set({ session: { ...current, phase: "listening", startedAt: Date.now() } });
+  startLive(id);
 }
 
 /**
@@ -589,6 +769,7 @@ async function start(box: string, mode: VoiceMode): Promise<void> {
  */
 function end(tell = true): void {
   const ended = state().session;
+  stopLive();
   microphone?.close();
   microphone = null;
   heldMic = 0;
@@ -597,6 +778,8 @@ function end(tell = true): void {
   finalTimer = undefined;
   finalDue = null;
   stoppedAt = null;
+  waveSamples = 0;
+  waveEnergy = 0;
   if (ended !== null) set({ session: null, levels: QUIET });
   if (tell && ended?.mode === "talk") talkHooks?.ended(ended.box);
 }

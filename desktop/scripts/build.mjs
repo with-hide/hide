@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { copyTree } from "./copy-tree.mjs";
+import { LIVE_SPEECH_HELPER, buildLiveSpeechHelper } from "./macos-helpers.mjs";
 import { resolve } from "../../scripts/check-token-contrast.mjs";
 import { readTokens } from "../../scripts/gen-tokens.mjs";
 
@@ -55,13 +56,16 @@ await build({ ...common, entryPoints: [path.join(root, "src/preload/deskHide.ts"
 await build({ ...common, entryPoints: [path.join(root, "src/preload/mini.ts")], outfile: path.join(dist, "mini-preload.js") });
 
 // macOS: what keeps a press on Hide's small windows from bringing Hide in front (`src/main/keepBehind.ts`), a Node-API
-// module compiled against the headers of the Node that runs this build, which Electron's Node-API matches. A failed
-// compile stops the build; nothing is shipped in its place.
+// module compiled against the headers of the Node that runs this build, which Electron's Node-API matches, and the
+// on-device live-speech helper (`native/live-speech/`, docs/ui-behavior/voice-input.md). A failed compile stops the
+// build; nothing is shipped in its place.
 if (process.platform === "darwin") {
   const headers = path.join(path.dirname(process.execPath), "..", "include", "node");
   if (!fs.existsSync(path.join(headers, "node_api.h"))) throw new Error(`no Node-API headers at ${headers}: build with a Node that ships its headers`);
   const target = `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macosx11.0`;
   execFileSync("/usr/bin/xcrun", ["clang", "-bundle", "-undefined", "dynamic_lookup", "-fobjc-arc", "-O2", "-Wall", "-Werror", "-framework", "AppKit", "-I", headers, "-target", target, path.join(root, "native", "window-activation", "window.m"), "-o", path.join(dist, "hide-window.node")], { stdio: "inherit" });
+  buildLiveSpeechHelper({ root, arch: process.arch, workDir: path.join(dist, ".live-speech-work"), outfile: path.join(dist, LIVE_SPEECH_HELPER) });
+  fs.rmSync(path.join(dist, ".live-speech-work"), { recursive: true, force: true });
 }
 
 copyTree(path.join(root, "static"), path.join(dist, "static"));

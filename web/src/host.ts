@@ -219,6 +219,37 @@ export type AppNotesBridge = {
   forget(key?: string): Promise<boolean>;
 };
 
+/** Why live on-device words are unavailable for this session; dictation continues with Whisper alone. */
+export type LiveSpeechUnavailableReason = "permission_denied" | "permission_not_determined" | "no_on_device_model" | "busy" | "unsupported" | "failed";
+
+/** An event from the host's on-device live-speech helper (macOS; docs/ui-behavior/voice-input.md). */
+export type LiveSpeechEvent =
+  | { kind: "ready"; session: string; locale: string }
+  | { kind: "partial"; session: string; text: string; epoch?: number }
+  | { kind: "unavailable"; session: string; reason: LiveSpeechUnavailableReason };
+
+/**
+ * Feeds the page's 16 kHz PCM16 dictation frames to the desktop host's on-device live-speech helper and receives live
+ * partial words while Whisper confirms each phrase. Absent in a plain browser tab and on systems without a local live
+ * recognizer.
+ */
+export type LiveSpeechBridge = {
+  /** Starts the helper and warms the authorized on-device recognizer for `language` when a voice box takes focus; never prompts for permission. */
+  prewarm?(language: string): void;
+  /** Begins a live-speech session for `session` in BCP 47 `language` (e.g. `ko-KR`). */
+  start(session: string, language: string): void;
+  /** Sends one 16 kHz mono signed 16-bit little-endian PCM frame for `session`. */
+  audio(session: string, pcm16: Uint8Array): void;
+  /** Whisper confirmed a phrase ending at `endMs` ms from session start (at sequence `epoch`): rotate and replay any audio after `endMs`. */
+  confirm(session: string, endMs?: number, epoch?: number): void;
+  /** Clears live words and rotates cleanly from now (at sequence `epoch`, e.g. after talk mode finishes reading aloud). */
+  reset(session: string, epoch?: number): void;
+  /** Stops `session` and releases its recognition task. */
+  stop(session: string): void;
+  /** Receives `ready`, `partial`, and `unavailable` events for sessions started from this page; returns unsubscribe. */
+  onEvent(listener: (event: LiveSpeechEvent) => void): () => void;
+};
+
 export type HostBridge = {
   kind: "electron";
   /** Replays system use once, then reports transitions only; absent on an older host. */
@@ -309,6 +340,8 @@ export type HostBridge = {
   askHotkey?: AskHotkeyBridge;
   /** What Ask with a hotkey learned about each app, for Settings › Labs; absent from an older host. */
   appNotes?: AppNotesBridge;
+  /** On-device live speech words while dictating or talking (macOS); absent on other hosts and older apps. */
+  liveSpeech?: LiveSpeechBridge;
 };
 
 /**
@@ -586,4 +619,13 @@ export function hostKind(): HostKind {
  */
 export function browserBridge(): BrowserBridge | null {
   return hostBridge()?.browser ?? remoteBridge()?.browser ?? null;
+}
+
+/**
+ * The host's on-device live-speech bridge (macOS desktop main window, Hide & Peek small window, and remote screens in
+ * the desktop window), or null in a plain browser tab or on a system without a live recognizer.
+ */
+export function liveSpeechBridge(): LiveSpeechBridge | null {
+  const ask: HideAskBridge | null = typeof window !== "undefined" ? (window.hideAsk ?? null) : null;
+  return hostBridge()?.liveSpeech ?? ask?.liveSpeech ?? remoteBridge()?.liveSpeech ?? null;
 }

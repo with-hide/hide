@@ -5,7 +5,7 @@ import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { useUiStore } from "../../ui";
 import { TooltipProvider } from "../ui/tooltip";
 import { DeskComposer } from "./desk-composer";
-import { DeskUserMessage } from "./desk-chat";
+import { DeskUserMessage, TalkSpeakingTurn } from "./desk-chat";
 
 // docs/ui-behavior/voice-input.md, Talk mode: the waveform before send and the dictation chord pressed twice turn talk
 // on in a box that sends turns; the talk bar stands in the box's place and says where the talk is; esc and `대화 끝` end
@@ -16,7 +16,8 @@ vi.mock("../../voice/microphone", async (actual) => ({
   openMicrophone: async () => ({ finish: async () => undefined, close: () => undefined }),
 }));
 
-import { configureVoice, receiveVoiceFrame } from "../../voice/dictation";
+import type { LiveSpeechEvent } from "../../host";
+import { configureLiveSpeech, configureVoice, receiveVoiceFrame } from "../../voice/dictation";
 import { configureSpeech } from "../../voice/speech";
 import { useTalkStore } from "../../voice/talk";
 import { CHORD_TWICE_MS } from "../../voice/useVoiceBox";
@@ -71,6 +72,7 @@ beforeEach(() => {
   receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 } });
   onTestFinished(() => {
     useTalkStore.setState({ talk: null });
+    configureLiveSpeech(undefined);
     configureVoice(null);
     vi.unstubAllGlobals();
   });
@@ -172,4 +174,51 @@ it("marks a spoken message with 🎤 and a typed one with nothing", async () => 
   expect(marks).toHaveLength(1);
   expect(marks[0]!.textContent).toBe("Spoken");
   expect(marks[0]!.closest("[data-desk-item='user']")!.textContent).toContain("말로 보냈어");
+});
+
+it("shows live grey words in talk mode while listening, suppresses them while reading, and sends only Whisper's confirmed phrases", async () => {
+  let emit: ((event: LiveSpeechEvent) => void) | null = null;
+  const resets: string[] = [];
+  configureLiveSpeech({
+    start: () => undefined,
+    audio: () => undefined,
+    confirm: () => undefined,
+    reset: (id) => void resets.push(id),
+    stop: () => undefined,
+    onEvent: (listener) => ((emit = listener), () => { emit = null; }),
+  }, () => "ko-KR");
+  const posted: string[] = [];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () => root.render(
+    <TooltipProvider>
+      <TalkSpeakingTurn box="room" />
+      <DeskComposer value="" label="box" placeholder="" voice="room" talkSend={async (text) => (posted.push(text), "taken" as const)} onChange={() => undefined} onSend={() => undefined} />
+    </TooltipProvider>,
+  ));
+  await act(async () => container.querySelector<HTMLElement>("[data-talk-button]")!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+
+  // Live grey words appear in TalkSpeakingTurn immediately before Whisper confirms.
+  await act(async () => emit!({ kind: "partial", session, text: "지금 말하는 중" }));
+  expect(container.querySelector("[data-talk-speaking] [data-voice-live]")!.textContent).toBe("지금 말하는 중");
+
+  // While reading aloud, incoming live partials are suppressed so speaker echo never flashes.
+  await act(async () => useTalkStore.setState((s) => ({ talk: s.talk ? { ...s.talk, reading: 9 } : null })));
+  await act(async () => emit!({ kind: "partial", session, text: "봇이 읽는 소리" }));
+  expect(container.querySelector("[data-talk-speaking] [data-voice-live]")!.textContent).toBe("지금 말하는 중");
+  await act(async () => useTalkStore.setState((s) => ({ talk: s.talk ? { ...s.talk, reading: null } : null })));
+
+  // Whisper confirms and sends strictly Whisper's text, never the raw Apple Speech text.
+  await act(async () => receiveVoiceFrame({ type: "voice_phrase", payload: { session, index: 0, text: "확정된 질문" } }));
+  expect(container.querySelector("[data-talk-speaking] [data-voice-live]")).toBeNull();
+  expect(container.querySelector("[data-talk-speaking] [data-voice-words]")!.textContent).toBe("확정된 질문");
+  await act(async () => receiveVoiceFrame({ type: "voice_utterance_end", payload: { session } }));
+  await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session, text: "확정된 질문", capped: false } }));
+  expect(posted).toEqual(["확정된 질문"]);
 });

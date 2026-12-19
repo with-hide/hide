@@ -29,7 +29,8 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_LIVE_SPEECH_CHANNELS, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { bindLiveSpeechChannels, type LiveSpeechHost } from "../liveSpeech";
 import { ASK_WINDOW, readAskActivity, readAskEdge, readCardBox, type AskActivity, type AskEdge, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -98,6 +99,8 @@ export type AskHostDeps = {
   trayAnchor: () => Rectangle | null;
   /** What goes on, as the desk Hide's pose says it, for the tray's dot and status; told on each change, the desk Hide shown or not. */
   said: (pose: DeskPose, doing: string | null) => void;
+  /** Shared on-device live-speech helper controller for dictation inside the small window. */
+  liveSpeech?: LiveSpeechHost;
 };
 
 /** Whether `url` is on `origin`; an address that does not parse is not. */
@@ -318,6 +321,9 @@ export class AskHost {
     ipcMain.on(ASK_OPEN_PATH_CHANNEL, (event, reported: unknown) => {
       if (this.fromAsk(event)) this.deps.openPath(reported);
     });
+    if (deps.liveSpeech) {
+      bindLiveSpeechChannels(ASK_LIVE_SPEECH_CHANNELS, (event) => (this.fromAsk(event) ? event.sender : null), deps.liveSpeech);
+    }
     ipcMain.on(ASK_GET_CHANNEL, (event) => {
       if (this.fromAsk(event) && this.last) event.sender.send(ASK_UPDATE_CHANNEL, this.last);
     });
