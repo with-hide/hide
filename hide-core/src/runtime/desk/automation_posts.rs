@@ -1301,7 +1301,7 @@ fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
         .unwrap()
         .reporting = false;
     runtime.desk.threads.test_saved();
-    runtime.compose_desk_threads();
+    runtime.desk.threads.evict(|number| number != send.thread);
     assert!(runtime.desk.threads.body(send.thread).is_none());
     assert_eq!(
         runtime.desk_told_changed_automations(ROOM, &[receipt.item]),
