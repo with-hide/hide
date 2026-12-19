@@ -66,7 +66,7 @@ describe("the 파일 tab's record of what threads opened", () => {
 
 describe("a made file's name cut in the middle", () => {
   it("keeps an extension and the eight characters before it, so four screenshots of one day read apart", () => {
-    expect(nameParts("CleanShot 2026-12-18 at 04.12@2x.png")).toEqual({ head: "CleanShot 2026-12-18 at ", tail: "04.12@2x.png" });
+    expect(nameParts("CleanShot 2026-12-18 at 04.12.png")).toEqual({ head: "CleanShot 2026-12-18 ", tail: "at 04.12.png" });
     expect(nameParts("a.md")).toEqual({ head: "", tail: "a.md" });
   });
 

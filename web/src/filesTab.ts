@@ -78,7 +78,7 @@ const EXTENSION = /^\.[\p{L}\p{N}]{1,8}$/u;
 
 /**
  * A made file's name cut before its last eight characters and its extension, when it has one, so a line can shorten the
- * middle and keep the end that tells names apart (`CleanShot…04.12@2x.png`); counted in characters, so a cut never splits
+ * middle and keep the end that tells names apart (`CleanShot…at 04.12.png`); counted in characters, so a cut never splits
  * one. A title or an address with no extension keeps its last eight characters.
  */
 export function nameParts(name: string): { head: string; tail: string } {

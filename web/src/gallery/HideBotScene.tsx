@@ -412,7 +412,7 @@ function caseFiles(drawn: readonly DeskThreadRow[], bot: string, project: boolea
     ({ ...OUTPUTS.notes, id, kind, label: name.split("/").at(-1)!, seen: true, device_id: "local", checkout: project ? root : null, path: `${project ? root : "/Users/me/.hide/bots/hide"}/${name}`, url: null, pane_id: null, thread, bot, opened_at_unix_ms: now - minutes * MINUTE });
   const files = [made("plan", "기획/구성안.md", drawn[1]!.number, 12), made("thumb", "썸네일-후보.html", drawn[0]!.number, 40, "page")];
   // Two screenshots of one day, whose names differ only at their end.
-  if (project) files.push(made("shot-1", "CleanShot 2026-12-18 at 04.12@2x.png", drawn[2]!.number, 50, "image"), made("shot-2", "CleanShot 2026-12-18 at 06.40@2x.png", drawn[2]!.number, 55, "image"));
+  if (project) files.push(made("shot-1", "CleanShot 2026-12-18 at 04.12.png", drawn[2]!.number, 50, "image"), made("shot-2", "CleanShot 2026-12-18 at 06.40.png", drawn[2]!.number, 55, "image"));
   if (!project) return { files, view: null };
   const path = `${root}/기획/구성안.md`;
   const listing = (folder: string, entries: [string, boolean][]) => ({ kind: "file_list", root_path: folder, truncated: false, entries: entries.map(([name, is_directory]) => ({ name, path: `${folder}/${name}`, is_directory })) });
