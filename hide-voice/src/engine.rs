@@ -151,7 +151,6 @@ const TICK: Duration = Duration::from_secs(1);
 /// What the engine thread is given to run.
 pub(crate) struct Body {
     pub shared: Arc<Shared>,
-    pub id: u64,
     pub jobs: Receiver<Job>,
     pub loader: Arc<Loader>,
     pub stall: Duration,
@@ -164,7 +163,6 @@ pub(crate) struct Body {
 pub(crate) fn run(body: Body) {
     let Body {
         shared,
-        id: _,
         jobs,
         loader,
         stall,

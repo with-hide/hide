@@ -251,7 +251,6 @@ impl Voice {
         let (ended_tx, ended) = mpsc::channel();
         let body = engine::Body {
             shared: Arc::clone(&self.shared),
-            id,
             jobs: queue,
             loader: Arc::clone(&self.loader),
             stall: self.stall,
