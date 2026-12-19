@@ -1967,68 +1967,66 @@ mod tests {
         served.join().unwrap();
     }
 
-    /// The credential a command outside the panes, with no bot key, gets
-    /// from a core that answers each of its `asks` bootstrap asks with
-    /// `answer` (given the ask and the reference it would issue), and the
-    /// asks it heard.
-    fn direct_credential(
-        asks: usize,
-        answer: fn(&Value, &str) -> Value,
-    ) -> (Result<PathBuf, String>, PathBuf, Vec<Value>) {
+    /// The credential a command outside the panes gets from a core that
+    /// answers a bot key's or a direct caller's ask (`access`) with
+    /// `refusal` and issues a reference to any other ask, and the asks the
+    /// core heard. `key` is the bot key the caller's home keeps, if any.
+    fn outside_credential(
+        key: Option<&str>,
+        refusal: &'static str,
+    ) -> (Result<bool, String>, Vec<Value>) {
         let state = short_dir();
-        private::create_dir_all(&state.path().join("pane-capabilities")).unwrap();
-        let (listener, _) = crate::pane_auth::bind(state.path()).unwrap();
+        if let Some(key) = key {
+            let keys = hide_kit::layout::access_keys(state.path());
+            private::create_dir_all(&keys).unwrap();
+            private::create_new_file(&keys.join("bot.key"))
+                .unwrap()
+                .write_all(
+                    json!({"schema_version": 1, "name": "bot", "key": key})
+                        .to_string()
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
         let reference = state.path().join("pane-capabilities").join("issued.json");
         let wire = hide_platform::path::to_wire(&reference).unwrap();
-        let (heard, hears) = mpsc::channel();
-        let core = std::thread::spawn(move || {
-            for _ in 0..asks {
-                let mut stream = listener.accept().unwrap();
-                let mut line = String::new();
-                BufReader::new(&mut stream).read_line(&mut line).unwrap();
-                let request: Value = serde_json::from_str(&line).unwrap();
-                let answer = answer(&request, &wire);
-                heard.send(request).unwrap();
-                writeln!(stream, "{answer}").unwrap();
+        let core = Asked::daemon(state.path(), move |request| {
+            if request["access"].is_null() {
+                json!({"ok": true, "reference": wire})
+            } else {
+                json!({"ok": false, "reason": refusal})
             }
         });
-        let env = env_at(state.path());
-        let credential = Credential::acquire(&env).map(|credential| credential.path.clone());
-        // Each ask was heard before it was answered; a core still waiting
-        // for an ask that never came is left to the test's end.
-        let heard: Vec<Value> = hears.try_iter().collect();
-        if heard.len() == asks {
-            core.join().unwrap();
-        }
-        (credential, reference, heard)
+        // Whether the credential is the reference this core issued.
+        let credential = Credential::acquire(&env_at(state.path()))
+            .map(|credential| credential.path == reference);
+        (credential, core.close())
     }
 
     /// with-hide/hide#4148: a core from before 1.5.0 cannot read a direct
     /// caller's `local` ask and refuses the line `invalid_request`, so a
     /// launchd job's `hide ps` failed; the command asks again as it did
-    /// there, by its folder, and runs on that core's credential. Any other
-    /// refusal of the ask is the command's answer, asked once.
+    /// there, by its folder, and runs on that core's credential. A bot
+    /// key's ask, which that core reads, and any other refusal stay the
+    /// command's answer, asked once.
     #[test]
     fn a_direct_command_asks_as_before_a_core_that_reads_no_local_ask() {
-        let (credential, reference, asks) = direct_credential(2, |request, reference| {
-            if request["access"].is_null() {
-                json!({"ok": true, "reference": reference})
-            } else {
-                json!({"ok": false, "reason": "invalid_request",
-                    "next_action": "Check hide command arguments and retry"})
-            }
-        });
-        assert_eq!(credential, Ok(reference));
+        let (credential, asks) = outside_credential(None, "invalid_request");
+        assert_eq!(credential, Ok(true));
+        assert_eq!(asks.len(), 2, "{asks:?}");
         assert_eq!(asks[0]["access"]["ask"], "local", "{asks:?}");
         assert_eq!(asks[1]["access"], Value::Null, "{asks:?}");
         assert_eq!(asks[1]["pane_id"], "", "{asks:?}");
 
-        let (credential, _, asks) = direct_credential(
-            1,
-            |_, _| json!({"ok": false, "reason": "caller_origin_unavailable"}),
-        );
+        let key = "a".repeat(64);
+        let (credential, asks) = outside_credential(Some(&key), "invalid_request");
+        assert_eq!(credential, Err("invalid_request".to_owned()));
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        assert_eq!(asks[0]["access"]["ask"], "use", "{asks:?}");
+
+        let (credential, asks) = outside_credential(None, "caller_origin_unavailable");
         assert_eq!(credential, Err("caller_origin_unavailable".to_owned()));
-        assert_eq!(asks.len(), 1);
+        assert_eq!(asks.len(), 1, "{asks:?}");
     }
 
     /// Writes a bootstrap record in `state` naming `socket`, as a daemon
