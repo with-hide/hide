@@ -1234,27 +1234,13 @@ fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
         &crate::workspace_control::desk_caller_id(grant),
         json!({"call": "edit", "id": id, "notify": "found"}),
     );
-    let caller_thread =
-        runtime.desk_caller_thread(&crate::workspace_control::desk_caller_id(grant));
-    let line = runtime.desk.threads.line(send.thread).unwrap();
-    let probe = (
-        caller_thread,
-        send.thread,
-        line.lasting(),
-        line.bot.clone(),
-        runtime
-            .desk
-            .seats
-            .of(send.thread)
-            .and_then(|seat| runtime.desk.seats.get(seat))
-            .and_then(|seat| seat.turn.as_ref())
-            .map(|turn| (turn.anchor, turn.changed.clone())),
-    );
-    eprintln!("PROBE {probe:?}");
-    runtime.test_seat_report(SeatReport::TurnEnded {
-        tag: send.tag,
-        outcome: super::seat::TurnOutcome::Done,
-    });
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ));
     let work = runtime
         .desk
         .threads
@@ -1274,7 +1260,6 @@ fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
             _ => None,
         })
         .expect("the work thread's reply");
-    eprintln!("ITEMS {:?}", serde_json::to_string(&work.conversation.items).unwrap());
     assert_eq!(reply.1, vec![id.clone()]);
     let item = runtime
         .desk
