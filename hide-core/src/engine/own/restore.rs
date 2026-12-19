@@ -1991,8 +1991,8 @@ mod tests {
         // asynchronously via OnFailure::Mark (no restore path ever saw it).
         holders.script_start("h1:p2", vec![Err(lock_timeout())]);
 
-        let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone())
-            .unwrap();
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
         engine.wait_restored(Duration::from_secs(10)).unwrap();
 
         let (_, pane_id) = engine
@@ -2019,7 +2019,10 @@ mod tests {
             {
                 break;
             }
-            assert!(Instant::now() < deadline, "new tab pane did not fail in time");
+            assert!(
+                Instant::now() < deadline,
+                "new tab pane did not fail in time"
+            );
             #[allow(clippy::disallowed_methods)]
             std::thread::sleep(Duration::from_millis(10));
         }
