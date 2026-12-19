@@ -314,7 +314,7 @@ pub fn is_finished(dir: &Path, name: &str) -> bool {
 /// source names an app.
 fn make(root: &Path, dir: &Path, name: &str, source: &Source) -> Result<Option<Given>, String> {
     #[cfg(test)]
-    tests::note_make();
+    tests::note_make(root);
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let staging = root.join(format!(
         ".staging-{name}-{}-{}",
@@ -533,13 +533,20 @@ fn used(dir: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Barrier;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::collections::HashMap;
+    use std::sync::{Barrier, OnceLock};
 
-    static MAKES: AtomicUsize = AtomicUsize::new(0);
+    fn makes() -> &'static Mutex<HashMap<PathBuf, usize>> {
+        static MAKES: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+        MAKES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
 
-    pub(super) fn note_make() {
-        MAKES.fetch_add(1, Ordering::Relaxed);
+    pub(super) fn note_make(root: &Path) {
+        *makes()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(root.to_path_buf())
+            .or_default() += 1;
     }
 
     /// with-hide/hide#4197: 8 concurrent cold `holders::prepare` calls for the
@@ -557,7 +564,7 @@ mod tests {
         };
         let names = VersionNames::default();
         let barrier = Barrier::new(8);
-        let before = MAKES.load(Ordering::Relaxed);
+        let root = layout::holders_root(home.path());
 
         let dirs: Vec<PathBuf> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..8)
@@ -573,10 +580,14 @@ mod tests {
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
 
-        let made_count = MAKES.load(Ordering::Relaxed) - before;
+        let made_count = makes()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&root)
+            .unwrap_or(0);
         assert_eq!(made_count, 1, "expected exactly one cold make()");
         assert!(dirs.iter().all(|dir| dir == &dirs[0]));
-        let staging: Vec<_> = fs::read_dir(layout::holders_root(home.path()))
+        let staging: Vec<_> = fs::read_dir(&root)
             .unwrap()
             .flatten()
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(".staging-"))

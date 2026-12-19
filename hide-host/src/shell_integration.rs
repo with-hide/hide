@@ -398,7 +398,7 @@ fn version_folder(home: &Path) -> io::Result<PathBuf> {
     // reads a folder half written; another writer that got there first wrote
     // the same text.
     #[cfg(test)]
-    tests::note_cold_write();
+    tests::note_cold_write(&root);
     let staging = tempfile::Builder::new()
         .prefix(".staging-")
         .tempdir_in(&root)?;
@@ -808,10 +808,19 @@ mod tests {
         assert!(age < UNUSED_FOR, "{age:?}");
     }
 
-    static COLD_WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn cold_writes() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, usize>> {
+        static COLD_WRITES: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>,
+        > = std::sync::OnceLock::new();
+        COLD_WRITES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+    }
 
-    pub(super) fn note_cold_write() {
-        COLD_WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pub(super) fn note_cold_write(root: &Path) {
+        *cold_writes()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(root.to_path_buf())
+            .or_default() += 1;
     }
 
     /// with-hide/hide#4197: 8 concurrent cold `shell_integration::install`
@@ -822,7 +831,7 @@ mod tests {
     fn concurrent_cold_installs_write_the_version_folder_once_with_no_extra_files() {
         let home = tempfile::tempdir().unwrap();
         let barrier = std::sync::Barrier::new(8);
-        let before = COLD_WRITES.load(std::sync::atomic::Ordering::Relaxed);
+        let root = hide_kit::layout::shell_integration(home.path());
 
         let zdotdirs: Vec<String> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..8)
@@ -836,12 +845,14 @@ mod tests {
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
 
-        let writes = COLD_WRITES.load(std::sync::atomic::Ordering::Relaxed) - before;
+        let writes = cold_writes()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&root)
+            .unwrap_or(0);
         assert_eq!(writes, 1, "expected exactly one cold staging write");
         assert!(zdotdirs.iter().all(|dir| dir == &zdotdirs[0]));
-        let entries = std::fs::read_dir(hide_kit::layout::shell_integration(home.path()))
-            .unwrap()
-            .count();
+        let entries = std::fs::read_dir(&root).unwrap().count();
         assert_eq!(
             entries, 1,
             "only the version folder itself may exist under shell_integration"
