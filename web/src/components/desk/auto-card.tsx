@@ -140,19 +140,24 @@ export function AutoLines({ size, dimmed, when, whenGap = false, task, method, n
       <Label>{t("autoCard.field.todo")}</Label>
       <span className="min-w-0 text-foreground" data-auto-card-task="true">{task}</span>
       {onTask ? <LineAction onClick={onTask} data-auto-card-edit-task="true">{t("autoCard.editTask")}</LineAction> : <span />}
-      <Label>{t("autoCard.field.check")}</Label>
-      <div className="flex min-w-0 flex-col gap-xs">
-        <span className="min-w-0 text-foreground" data-auto-card-check="true">{method?.line ?? ""}</span>
-        {open ? (
-          <div className="flex min-w-0 flex-col gap-xxs rounded-md bg-card px-sm py-xs text-caption text-subtle-foreground" data-auto-card-steps="true">
-            <span className="font-semibold text-foreground">{t("autoCard.method")}</span>
-            <ol className="flex min-w-0 list-decimal flex-col gap-xxs pl-lg">
-              {steps.map((step, index) => <li key={index} className="min-w-0 whitespace-pre-wrap">{step}</li>)}
-            </ol>
+      {/* A call checks nothing, and an older Mac names no way: no 확인 line then. */}
+      {method ? (
+        <>
+          <Label>{t("autoCard.field.check")}</Label>
+          <div className="flex min-w-0 flex-col gap-xs">
+            <span className="min-w-0 text-foreground" data-auto-card-check="true">{method.line}</span>
+            {open ? (
+              <div className="flex min-w-0 flex-col gap-xxs rounded-md bg-card px-sm py-xs text-caption text-subtle-foreground" data-auto-card-steps="true">
+                <span className="font-semibold text-foreground">{t("autoCard.method")}</span>
+                <ol className="flex min-w-0 list-decimal flex-col gap-xxs pl-lg">
+                  {steps.map((step, index) => <li key={index} className="min-w-0 whitespace-pre-wrap">{step}</li>)}
+                </ol>
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
-      {steps.length > 0 ? <LineAction aria-expanded={open} onClick={() => setOpen((now) => !now)} data-auto-card-detail={open ? "open" : "closed"}>{t(open ? "autoCard.detailFold" : "autoCard.detail")}</LineAction> : <span />}
+          {steps.length > 0 ? <LineAction aria-expanded={open} onClick={() => setOpen((now) => !now)} data-auto-card-detail={open ? "open" : "closed"}>{t(open ? "autoCard.detailFold" : "autoCard.detail")}</LineAction> : <span />}
+        </>
+      ) : null}
       <Label>{t("autoCard.field.notify")}</Label>
       <span className="min-w-0 text-foreground" data-auto-card-notify={notify}>{notifyText(notify, t)}</span>
       {onNotify ? <NotifyMenu notify={notify} words={words} onPick={onNotify} /> : <span />}

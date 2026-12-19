@@ -104,6 +104,8 @@ it("changes 알림 among its three values and 끝 to 계속 or a day in place, a
   const card = document.querySelector<HTMLElement>("[data-auto-card='a1']")!;
   expect(card.querySelector("[data-auto-card-notify]")?.textContent).toBe("Only when there is something to see");
   expect(card.querySelector("[data-auto-card-end]")?.textContent).toBe("On · until turned off");
+  // An automation that names no way of checking (a call, or one an older Mac made) has no 확인 line at all.
+  expect(card.querySelector("[data-auto-card-check]")).toBeNull();
   await press(card.querySelector("[data-auto-card-notify-menu]")!);
   expect(items().map((item) => item.dataset.autoCardNotifyItem)).toEqual(["found", "collect", "call"]);
   expect(items().find((item) => item.getAttribute("aria-checked") === "true")?.dataset.autoCardNotifyItem).toBe("found");
