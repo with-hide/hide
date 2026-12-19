@@ -176,6 +176,14 @@ impl Runtime {
         if let Some(item) = self.desk_automation_message(thread, &post.intent) {
             return Ok(Some((thread, item)));
         }
+        // The run before's result, held for its time's others, returns
+        // now, before this run's message moves the line (round-3 decision 9).
+        if line.reporting {
+            self.desk_collect_results(
+                super::results::Collect::Thread(thread),
+                crate::links::now_ms(),
+            );
+        }
         let (_, selection) = self.desk_automation_runner(&post)?;
         let agent = selection.agent.ok_or("desk_agent_missing")?;
         let stopped = self.desk_message_agent(agent, selection.profile.as_deref(), true, true)?;
@@ -349,30 +357,46 @@ impl Runtime {
     }
 
     /// Run message `item` of thread `thread` carries how its run ended
-    /// (`RunMark`), which the thread folds a quiet run by; the turn under
-    /// way holds the thread's body.
+    /// (`RunMark`), which the thread folds a quiet run by: a message in its
+    /// conversation, or the thread's head, whose author is the line's
+    /// opener, for the first run, which made the thread. The turn under way
+    /// holds the thread's body.
     pub(in crate::runtime) fn desk_automation_mark(
         &mut self,
         thread: u64,
         item: u64,
         mark: crate::automations::RunMark,
     ) {
-        let marked = self.desk.threads.body_mut(thread).and_then(|body| {
-            body.conversation
-                .items
-                .iter_mut()
-                .find_map(|placed| match placed {
-                    DeskItem::User {
-                        id,
-                        author: crate::model::DeskThreadOpener::Automation { run, .. },
-                        ..
-                    } if *id == item => {
-                        *run = Some(mark.clone());
-                        Some(())
-                    }
-                    _ => None,
-                })
-        });
+        let marked = self
+            .desk
+            .threads
+            .parts_mut(thread)
+            .and_then(|(line, body)| {
+                let head = line.head_item == Some(item)
+                    && match &mut line.opener {
+                        crate::model::DeskThreadOpener::Automation { run, .. } => {
+                            *run = Some(mark.clone());
+                            true
+                        }
+                        _ => false,
+                    };
+                let placed = body
+                    .conversation
+                    .items
+                    .iter_mut()
+                    .find_map(|placed| match placed {
+                        DeskItem::User {
+                            id,
+                            author: crate::model::DeskThreadOpener::Automation { run, .. },
+                            ..
+                        } if *id == item => {
+                            *run = Some(mark.clone());
+                            Some(())
+                        }
+                        _ => None,
+                    });
+                (head || placed.is_some()).then_some(())
+            });
         match marked {
             Some(()) => self.desk.threads.changed(thread),
             None => crate::diagnostic!(serde_json::json!({
@@ -383,13 +407,15 @@ impl Runtime {
     }
 
     /// Whether thread `thread`'s last reply returns to its main bot when its
-    /// turn ends (`Notify::speaks`, the result return of `results.rs`).
+    /// turn ends (`Notify::speaks`, the result return of `results.rs`). The
+    /// lists are made again, which arm a finished thread's return.
     pub(in crate::runtime) fn desk_automation_speaks(&mut self, thread: u64, speaks: bool) {
         if let Some(line) = self.desk.threads.line_mut(thread)
             && line.reporting != speaks
         {
             line.reporting = speaks;
             self.desk.threads.changed(thread);
+            self.desk_changed();
         }
     }
 

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
+import type { AreaEdges } from "./AreaTree";
 import { useUiStore } from "./ui";
 import { markTone } from "./agentRow";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -54,7 +55,10 @@ export function agentProps(agent: AgentRow | undefined) {
   return { agentKind: agent?.agent_kind ?? null, markSymbol: agent?.mark ?? null, markStatus: agent?.status_code ?? null, markTone: agent ? markTone(agent) : "", lettersWaiting: agent?.letters_waiting ?? 0, noticesWaiting: agent?.notices_waiting ?? 0, lettersUnreadable: agent?.letters_reason === "unreadable" };
 }
 
-export function PaneCanvas({ actions, tab }: { actions: Actions; tab: Tab | null }) {
+const canvasPadding = (edges?: AreaEdges) =>
+  `pt-(--size-pane-gap) ${edges?.right === false ? "" : "pr-(--size-pane-gap)"} ${edges?.bottom === false ? "" : "pb-(--size-pane-gap)"} ${edges?.left === false ? "" : "pl-(--size-pane-gap)"}`;
+
+export function PaneCanvas({ actions, tab, edges }: { actions: Actions; tab: Tab | null; edges?: AreaEdges }) {
   const { t } = useInterfaceTranslation();
   const checkout = useShellStore((s) => focusedCheckout(s.rest));
   const layout = useShellStore((s) => layoutForTab(s.rest, tab?.id ?? null));
@@ -64,10 +68,10 @@ export function PaneCanvas({ actions, tab }: { actions: Actions; tab: Tab | null
   // its panes meanwhile: their terminals park, alive and fed, at their size,
   // as a zoom's hidden panes do (PRD lane-desk-pair-view B17, D-16, D-26).
   const paired = useShellStore((s) => drawnPair(workspaceViewOf(s.rest))?.tab_id === tab?.id);
-  if (paired && tab) return <div className="relative min-h-0 min-w-0 flex-1" data-canvas={tab.id ?? ""} data-paired-canvas="true" />;
+  if (paired && tab) return <div className="relative min-h-0 min-w-0 flex-1 bg-pane-canvas" data-canvas={tab.id ?? ""} data-paired-canvas="true" />;
   if (!checkout || !tab || !layout) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center text-caption text-muted-foreground" data-canvas="empty">
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-pane-canvas text-caption text-muted-foreground" data-canvas="empty">
         {checkout ? t("panes.canvas.noTab") : t("panes.canvas.noCheckout")}
       </div>
     );
@@ -80,6 +84,7 @@ export function PaneCanvas({ actions, tab }: { actions: Actions; tab: Tab | null
       transportRows={transportRows ?? EMPTY_TRANSPORTS}
       scales={scales ?? EMPTY_SCALES}
       actions={actions}
+      edges={edges}
     />
   );
 }
@@ -111,12 +116,12 @@ export function PairPaneCanvas({ paneId, actions }: { paneId: string; actions: A
   const moved = useRef(false);
   if (paneId !== entered.current) moved.current = true;
   return (
-    <div className="relative h-full w-full min-h-0 min-w-0" data-layout-pane={paneId} data-pair-pane={paneId}>
+    <div className="relative h-full w-full min-h-0 min-w-0 bg-pane-canvas p-(--size-pane-gap)" data-layout-pane={paneId} data-pair-pane={paneId}>
       {/* Keyed by pane, so another pane taking the left mounts its own view and the keys follow it (B25), as on the tab's canvas. */}
       {pane ? (
-        <PaneView key={paneId} pane={pane} transport={transport} focused={focused} scale={scale} actions={actions} {...agentProps(agents.get(paneId))} paneCount={1} zoomed={false} local={local} keysStayOnDesk={entered.current !== paneId} entryInput={moved.current ? null : entry?.input ?? null} entryKeys={moved.current ? "pane" : entry?.keys ?? "pane"} />
+        <PaneView key={paneId} pane={pane} transport={transport} focused={focused} scale={scale} actions={actions} {...agentProps(agents.get(paneId))} paneCount={1} zoomed={false} local={local} canvas keysStayOnDesk={entered.current !== paneId} entryInput={moved.current ? null : entry?.input ?? null} entryKeys={moved.current ? "pane" : entry?.keys ?? "pane"} />
       ) : (
-        <div className="h-full bg-background" data-pane-missing={paneId} />
+        <div className="h-full rounded-lg bg-background" data-pane-missing={paneId} />
       )}
     </div>
   );
@@ -125,7 +130,7 @@ export function PairPaneCanvas({ paneId, actions }: { paneId: string; actions: A
 /**
  * A selected SSH device's visible tab (PRD S5 B19). The device's engine reports a remote
  * tab's geometry as each pane's rectangle rather than the split tree, so the
- * panes are placed where it says. Hairlines mark internal edges, without a
+ * panes are placed as rounded cards separated by `--size-pane-gap`, without a
  * resize handle: a remote pane's size is its host's. A zoomed tab draws the pane the engine
  * zoomed, its focused one, over the whole canvas.
  */
@@ -133,11 +138,13 @@ export function RemotePaneCanvas({
   view,
   connected,
   actions,
+  edges,
 }: {
   view: RemoteView;
   /** False while the device's connection is down; the panes show its last state. */
   connected: boolean;
   actions: Actions;
+  edges?: AreaEdges;
 }) {
   const transportRows = useShellStore((s) => s.rest?.terminal?.panes ?? EMPTY_TRANSPORTS);
   const scales = useShellStore((s) => s.rest?.ui_state?.pane_text_scales ?? EMPTY_SCALES);
@@ -148,10 +155,10 @@ export function RemotePaneCanvas({
   const away = useShellStore((s) => view.workspace.device_id !== windowDeviceId(s.rest?.navigator?.devices));
   const { t } = useInterfaceTranslation();
   const { tab, layout } = view;
-  if (paired && tab) return <div className="relative min-h-0 min-w-0 flex-1" data-canvas={tab.id ?? ""} data-remote-canvas="true" data-paired-canvas="true" />;
+  if (paired && tab) return <div className="relative min-h-0 min-w-0 flex-1 bg-pane-canvas" data-canvas={tab.id ?? ""} data-remote-canvas="true" data-paired-canvas="true" />;
   if (!tab || !layout) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center text-caption text-muted-foreground" data-canvas="empty">
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-pane-canvas text-caption text-muted-foreground" data-canvas="empty">
         {tab ? t("panes.canvas.remoteLayoutPending") : t("panes.canvas.noTab")}
       </div>
     );
@@ -160,32 +167,33 @@ export function RemotePaneCanvas({
   const transports = new Map(transportRows.map((row) => [row.pane_id, row]));
   const frames = layout.zoomed ? [{ pane_id: layout.focused_pane_id, x: 0, y: 0, width: 1, height: 1 }] : layout.frames;
   return (
-    <div className={cn("relative min-h-0 min-w-0 flex-1", away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-remote-canvas="true" data-zoomed={layout.zoomed ? "true" : "false"}>
-      {frames.map((frame) => {
-        const pane = panes.get(frame.pane_id);
-        return (
-          <div key={frame.pane_id} className="absolute min-h-0 min-w-0" style={frameStyle(frame)} data-layout-pane={frame.pane_id}>
-            {pane ? (
-              <PaneView
-                pane={pane}
-                transport={transports.get(frame.pane_id)}
-                focused={view.focusedPaneId === frame.pane_id}
-                scale={scales[frame.pane_id] ?? 1}
-                actions={actions}
-                {...agentProps(agents.get(frame.pane_id))}
-                paneCount={tab.panes.length}
-                zoomed={layout.zoomed}
-                local={false}
-                offline={!connected}
-              />
-            ) : (
-              <div className="h-full bg-background" data-pane-missing={frame.pane_id} />
-            )}
-            {frame.x > 0 ? <PaneBoundary vertical /> : null}
-            {frame.y > 0 ? <PaneBoundary vertical={false} /> : null}
-          </div>
-        );
-      })}
+    <div className={cn("relative min-h-0 min-w-0 flex-1 bg-pane-canvas", canvasPadding(edges), away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-remote-canvas="true" data-zoomed={layout.zoomed ? "true" : "false"}>
+      <div className="relative h-full w-full min-h-0 min-w-0">
+        {frames.map((frame) => {
+          const pane = panes.get(frame.pane_id);
+          return (
+            <div key={frame.pane_id} className="absolute min-h-0 min-w-0" style={frameStyle(frame)} data-layout-pane={frame.pane_id}>
+              {pane ? (
+                <PaneView
+                  pane={pane}
+                  transport={transports.get(frame.pane_id)}
+                  focused={view.focusedPaneId === frame.pane_id}
+                  scale={scales[frame.pane_id] ?? 1}
+                  actions={actions}
+                  {...agentProps(agents.get(frame.pane_id))}
+                  paneCount={tab.panes.length}
+                  zoomed={layout.zoomed}
+                  local={false}
+                  offline={!connected}
+                  canvas
+                />
+              ) : (
+                <div className="h-full rounded-lg bg-background" data-pane-missing={frame.pane_id} />
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -197,12 +205,14 @@ const TabCanvas = memo(function TabCanvas({
   transportRows,
   scales,
   actions,
+  edges,
 }: {
   tab: Tab;
   layout: PaneLayout;
   transportRows: TerminalPane[];
   scales: Record<string, number>;
   actions: Actions;
+  edges?: AreaEdges;
 }) {
   const focusedPaneId = useShellStore((s) => s.focusedPaneId);
   const agents = useAgentsByPane();
@@ -222,7 +232,7 @@ const TabCanvas = memo(function TabCanvas({
   };
   const root: LayoutNode = layout.zoomed ? { type: "pane", pane_id: layout.focused_pane_id } : layout.root;
   return (
-    <div className={cn("relative min-h-0 min-w-0 flex-1", away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-zoomed={layout.zoomed ? "true" : "false"}>
+    <div className={cn("relative min-h-0 min-w-0 flex-1 bg-pane-canvas", canvasPadding(edges), away && "border border-device-remote")} data-canvas={tab.id ?? ""} data-zoomed={layout.zoomed ? "true" : "false"}>
       <LayoutView node={root} {...props} />
     </div>
   );
@@ -243,11 +253,12 @@ function LayoutView({ node, ...props }: { node: LayoutNode } & PaneProps) {
             {...agentProps(props.agents.get(node.pane_id))}
             paneCount={props.paneCount}
             zoomed={props.zoomed}
+            canvas
           />
         ) : (
           // The layout names a pane the tab rows do not carry yet; the next
           // snapshot resolves it, and nothing is drawn that could be wrong.
-          <div className="h-full bg-background" data-pane-missing={node.pane_id} />
+          <div className="h-full rounded-lg bg-background" data-pane-missing={node.pane_id} />
         )}
       </div>
     );
@@ -257,12 +268,11 @@ function LayoutView({ node, ...props }: { node: LayoutNode } & PaneProps) {
 
 function SplitView({ node, ...props }: { node: Extract<LayoutNode, { type: "split" }> } & PaneProps) {
   const vertical = node.direction === "right";
-  const first = `${node.ratio * 100}%`;
-  const second = `${(1 - node.ratio) * 100}%`;
+  const tracks = `minmax(0, ${node.ratio}fr) minmax(0, ${1 - node.ratio}fr)`;
   return (
     <div
-      className="grid h-full min-h-0 w-full min-w-0"
-      style={vertical ? { gridTemplateColumns: `${first} ${second}` } : { gridTemplateRows: `${first} ${second}` }}
+      className="relative grid h-full min-h-0 w-full min-w-0 gap-(--size-pane-gap)"
+      style={vertical ? { gridTemplateColumns: tracks } : { gridTemplateRows: tracks }}
       data-split={node.direction}
     >
       <div className="relative min-h-0 min-w-0">
@@ -270,22 +280,9 @@ function SplitView({ node, ...props }: { node: Extract<LayoutNode, { type: "spli
       </div>
       <div className="relative min-h-0 min-w-0">
         <LayoutView node={node.second} {...props} />
-        <PaneBoundary vertical={vertical} />
       </div>
       <Divider node={node} dispatch={props.actions.dispatch} />
     </div>
-  );
-}
-
-/** One leading edge, painted over content without taking space or pointer input.
- * Focus outlines keep their higher layer; only one side owns a shared edge. */
-function PaneBoundary({ vertical }: { vertical: boolean }) {
-  return (
-    <div
-      aria-hidden="true"
-      data-pane-boundary={vertical ? "vertical" : "horizontal"}
-      className={cn("pointer-events-none absolute left-0 top-0 bg-border", vertical ? "h-full w-(--size-hairline)" : "h-(--size-hairline) w-full")}
-    />
   );
 }
 
@@ -339,7 +336,9 @@ function Divider({ node, dispatch }: { node: Extract<LayoutNode, { type: "split"
   );
   const onPointerCancel = useCallback(() => setTravel(null), []);
 
-  const at = `${node.ratio * 100}%`;
+  // The gap sits between the two fractional tracks: its centre shifts from the
+  // raw percentage by (0.5 - ratio) * gap, keeping the grab and guide centred.
+  const at = `calc(${node.ratio * 100}% + ${0.5 - node.ratio} * var(--size-pane-gap))`;
   const grab = vertical
     ? { left: `calc(${at} - var(--size-resize-grab) / 2)`, top: 0, bottom: 0, width: "var(--size-resize-grab)" }
     : { top: `calc(${at} - var(--size-resize-grab) / 2)`, left: 0, right: 0, height: "var(--size-resize-grab)" };

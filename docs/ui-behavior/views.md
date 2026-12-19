@@ -8,19 +8,20 @@
 The lane's documents, in its viewing column, hold one or more View areas, each with its own tab bar above its own view, split left/right or up/down as often as the limits allow.
 A split divides one area in two along one axis, and either half can split again along either axis, so every arrangement of side-by-side and stacked areas is a tree of halves.
 Each layout keeps its own active area for opening and layout actions.
-The recorded keyboard owner alone gives one Agent or View area the user-accent selected-tab underline.
-Every other area's tab bar uses the card background, and its selected tab keeps a foreground title and secondary background without the underline.
-The keyboard View area has a 2px accent content border outside any native page slot; the other areas reserve the same transparent border.
-The keyboard Agent pane has a 2px accent perimeter and a lightly accent-tinted header, in single, split and zoomed presentations.
-A pane command pressed without pointing at a pane (zoom, split, close, text size, find, the plan chip, ⌘.) acts on the pane the keyboard is on, the one whose header is tinted, even before the core's answer to the click that put it there arrives; with the keyboard on no pane of the tab on screen it acts on the core's focused pane (`keyboardPane` in `web/src/actions.ts`).
-Adjacent terminal panes share a 1 CSS px `--border` hairline, vertical or horizontal, using the leading edge of the second side so nested splits never double it.
-The same hairline marks connected-device panes and their retained layout while disconnected, using each frame's internal leading edges.
-It overlays content without taking terminal space or pointer input, stays below the focus perimeter, and leaves the resize grab and guide unchanged.
-Single and zoomed panes have no internal hairlines; unzoom restores them.
-This reuses the `Component / Agent column` library's second-pane border and the existing `--size-hairline` token across Neutral and Hide, light and dark.
-Menus, search, tools and an inactive app show no canvas input emphasis; returning input restores it without changing selection or geometry.
+The recorded keyboard owner is marked by depth across Agent and View areas, never by a user-accent selected-tab underline, a 2px accent border or an accent-tinted header.
+Every area's tab bar sits on `--pane-canvas` with its selected tab in the foreground title and secondary fill, without an accent underline.
+The keyboard Agent pane and keyboard View area stay unveiled on `--background`; the keyboard Agent pane's head keeps `--background` with a foreground title and visible head controls.
+Every other Agent pane and View area wears one translucent veil (`--pane-veil`, `pointer-events: none`, under the resize grab) while a pane or View area holds the keyboard, so its background reads one step lifted and its text dimmed, and an unfocused terminal draws a hollow box cursor (`cursorInactiveStyle: "outline"`), alike in single, split, zoomed, connected-device panes and View areas.
+On a native browser page in the desktop app, the OS-composited Chromium view sits over the View area's slot, so the DOM `--pane-veil` covers the View area's page toolbar and chrome above the slot while the live page itself stays unfiltered, uncaptured, and square at its bottom corners (see [page-behavior.md](../browser-displays/page-behavior.md#page-focus-and-recent-cycling)); the veiled toolbar and unveiled active pane mark where the keyboard is, and when the native page holds the keyboard its toolbar stays unveiled while terminal panes and other View areas wear `--pane-veil`.
+The veil fades briefly over `--motion-pane-veil` as focus moves, and reduced motion turns the transition off.
+A pane command pressed without pointing at a pane (zoom, split, close, text size, find, the plan chip, ⌘.) acts on the pane the keyboard is on, the unveiled one with a foreground header title, even before the core's answer to the click that put it there arrives; with the keyboard on no pane of the tab on screen it acts on the core's focused pane (`keyboardPane` in `web/src/actions.ts`).
+Panes within a tab, split Agent areas, and split View areas within a layout are drawn as `--radius-lg` cards over `--pane-canvas`, separated by `--size-pane-gap` (6px) gaps from each other and from the outer edges of their column, with no 1px `--border` hairlines between adjacent panes; connected-device panes and their retained layout while disconnected use the same card gap and corner radius, and the lane divider separates the viewing column from Agent Views.
+The resize grab and guide stay centred in the gap between adjacent panes or View areas, above the focus veil.
+Single and zoomed panes draw as one card inside the outer `--size-pane-gap` inset; unzoom restores the split cards.
+All four brightness levels (`--pane-canvas`, `--background`, `--sidebar`, `--card`) and `--pane-veil` come from `design/tokens.json` across Neutral and Hide, light and dark.
+Menus, search, tools and an inactive app show no canvas input emphasis (no pane or View area wears the veil, so terminal text stays at full contrast beside another app or while a menu is open); returning input to a pane or View area restores the veil on the other surfaces without changing selection or geometry.
 A View's address and path controls retain that View as the target of Close and New tab while suppressing its canvas emphasis.
-The content stays readable and unfiltered; focus adds no content blur, opacity reduction, capture loop or geometry change.
+The content stays readable and unfiltered; focus moves only the translucent veil on inactive areas, with no content blur, capture loop or geometry change.
 The same rule applies at every lane width, in the narrow single-area presentation and in both themes.
 A View area's tabs use the same continuous shrinking strip as Agent tabs, with the same preferred, title-minimum and icon-identity widths.
 The selected view reads its whole name, a lone tab too, wider than the preferred width when the name needs it but never past `--size-tab-selected-max` (240px, the preferred width plus a third), a longer name cut with an ellipsis there and a short one taking only its name, and the other views share what is left: they first give up their close controls, then their titles, each naming itself whole in its tooltip; the selected view gives up width only when the others are down to their marks (PRD lane-desk-pair-view D-30).

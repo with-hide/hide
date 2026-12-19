@@ -244,9 +244,12 @@ test("focus mode's desk shows the left pane's tabs and what the operator opens m
     await expect(page.locator(`[data-pair-layer="${left}"]`)).toHaveAttribute("data-pair-alone", "true");
     await expect(screen(page)).toHaveAttribute("data-lane-view", "none");
     await expect(page.locator("[data-pair-others]")).toBeHidden();
+    const gap = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-pane-gap")));
     const body = (await page.locator("[data-lane-row]").boundingBox())!;
+    const pairCanvas = (await page.locator(`[data-pair-pane="${left}"]`).boundingBox())!;
     const alone = (await paneView(page, left!).boundingBox())!;
-    expect(Math.abs(alone.width - body.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pairCanvas.width - body.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(alone.width - (body.width - 2 * gap))).toBeLessThanOrEqual(1);
     await expect(paneView(page, left!).locator(".xterm-helper-textarea"), "the folded desk hands the keys to the pane").toBeFocused();
   } finally {
     daemon?.stop();
@@ -627,12 +630,16 @@ test("the rail's desk button folds and stands focus mode's desk, counting the pa
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "pair");
     await expect(deskTabs(page)).toHaveCount(1);
     // D-61: the band takes the tab row's place and height, so the body is as tall as outside the mode.
+    const gap = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-pane-gap")));
     const bandBox = (await band(page).boundingBox())!;
+    const pairCanvas = (await page.locator(`[data-pair-pane="${left}"]`).boundingBox())!;
     const paneBox = (await paneView(page, left!).boundingBox())!;
     expect(Math.abs(bandBox.y - tabRow.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(bandBox.height - tabRow.height)).toBeLessThanOrEqual(1);
-    expect(Math.abs(paneBox.y - (tabRow.y + tabRow.height))).toBeLessThanOrEqual(1);
-    expect(Math.abs(paneBox.y + paneBox.height - (agents.y + agents.height))).toBeLessThanOrEqual(1);
+    expect(Math.abs(pairCanvas.y - (tabRow.y + tabRow.height))).toBeLessThanOrEqual(1);
+    expect(Math.abs(pairCanvas.y + pairCanvas.height - (agents.y + agents.height))).toBeLessThanOrEqual(1);
+    expect(Math.abs(paneBox.y - (tabRow.y + tabRow.height + gap))).toBeLessThanOrEqual(1);
+    expect(Math.abs(paneBox.y + paneBox.height - (agents.y + agents.height - gap))).toBeLessThanOrEqual(1);
 
     // D-63: the sidebar and the rail stay; the rail's desk button is ⌘E here, pressed while the desk stands and,
     // folded, counting the left pane's Views; choosing one from the pane's `N views` stands the desk again.

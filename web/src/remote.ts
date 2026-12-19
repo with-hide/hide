@@ -210,10 +210,31 @@ export function withDeviceForward(event: ReturnType<typeof remoteControl>) {
   return { ...event, payload: { ...event.payload, focus_device: true } };
 }
 
-/** A remote pane's rectangle as CSS percentages of the canvas. */
+/**
+ * A remote pane's rectangle as CSS percentages of the padded canvas, inset by
+ * half `--size-pane-gap` on each internal edge so adjacent remote panes keep
+ * the same `--size-pane-gap` separation as local split panes.
+ */
 export function frameStyle(frame: { x: number; y: number; width: number; height: number }): Record<string, string> {
-  const percent = (value: number) => `${Math.max(0, Math.min(1, value)) * 100}%`;
-  return { left: percent(frame.x), top: percent(frame.y), width: percent(frame.width), height: percent(frame.height) };
+  const clamp = (value: number) => Math.max(0, Math.min(1, value));
+  const x = clamp(frame.x);
+  const y = clamp(frame.y);
+  const w = clamp(frame.width);
+  const h = clamp(frame.height);
+  const axis = (start: number, span: number) => {
+    const lead = start > 0.001;
+    const trail = start + span < 0.999;
+    const pos = lead ? `calc(${start * 100}% + var(--size-pane-gap) / 2)` : `${start * 100}%`;
+    const size = lead && trail
+      ? `calc(${span * 100}% - var(--size-pane-gap))`
+      : lead || trail
+        ? `calc(${span * 100}% - var(--size-pane-gap) / 2)`
+        : `${span * 100}%`;
+    return [pos, size] as const;
+  };
+  const [left, width] = axis(x, w);
+  const [top, height] = axis(y, h);
+  return { left, top, width, height };
 }
 
 export type DeviceCatalogLine = {
