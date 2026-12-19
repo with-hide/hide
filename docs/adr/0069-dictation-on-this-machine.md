@@ -37,7 +37,7 @@ The HTTPS client is the one the device kit cache downloads with (`hide_kit::http
 ### Phrases and the end of an utterance
 
 A small energy detector (`hide-voice/src/vad.rs`) splits the stream: each 20 ms frame is speech when it stands about 10 dB above the room's floor, the quietest frame of the last two seconds, and above a fixed minimum.
-A pause of 500 ms ends a phrase (`PHRASE_PAUSE_MS`), which goes to the engine at once, so its text follows the pause by about half a second plus the time to transcribe it.
+A pause of 360 ms ends a phrase (`PHRASE_PAUSE_MS`), which goes to the engine at once, so its text follows the pause by 360 ms plus the time to transcribe it while keeping intra-word stop closures (20 to 60 ms) and short 300 ms hesitations intact.
 Silence of 1.2 s after speech is the end of an utterance (`UTTERANCE_PAUSE_MS`), sent after the phrase before it, for talk mode to send on.
 Talk mode ends each turn's session there (`voice_stop`) and starts the next at its final, on the window's open microphone, so the two-minute cap counts one turn of a talk that goes on ([voice-input.md, Talk mode](../ui-behavior/voice-input.md#talk-mode)).
 A phrase is cut at 25 seconds even while the person goes on, inside Whisper's 30-second window, and a sound shorter than 160 ms of speech is no phrase.
@@ -46,7 +46,7 @@ whisper.cpp's own voice detector was not used: it needs a second model file and 
 ### Sessions and the engine
 
 One session runs per machine, whichever window started it; a second start is refused `busy`.
-Each engine thread has its own number in the machine's slot: an engine that ends gives its place up only while the slot still names it, and one that ends idle frees its model and its place under one hold of the slot's lock, so a start that comes meanwhile waits for the free and two models never live at once.
+Each engine thread has its own number in the machine's slot: an engine that ends on a panic gives its place up only while the slot still names it.
 A session belongs to the connection that started it (`hided/src/voice.rs`, `Connection`) until its last frame: `voice_stop` transcribes what is left and ends it with the phrases joined, `voice_cancel` ends it with nothing more, after a stop too, and the connection's close cancels it, since dropping a `hide_voice::Session` is its cancel.
 The connection numbers its sessions and drops a result of a session it let go, so a phrase read just before a cancel never reaches the window after it.
 A cancel, and the service's end, stop a phrase being transcribed through whisper.cpp's abort callback.
@@ -54,16 +54,17 @@ Two minutes of audio end a session (`MAX_RECORDING_MS`): it transcribes what it 
 The clock bounds a session too, so a window that stops sending never holds the machine's one session and the model: 15 seconds without audio end it with `audio_stalled` (`AUDIO_STALL`), and two and a half minutes since its start end it as the cap does.
 Transcription runs on one engine thread, never on a socket's task and never under the core's `Mutex<Runtime>`; the core never hears of dictation.
 The engine thread starts with the machine's first session and owns the loaded model; it frees the machine's session before it sends a session's last frame, so a window may start again on that news.
-The model stays loaded while dictation is in use and is dropped, with the thread, five minutes after the last session ended (`IDLE_UNLOAD`).
+Once a session loads the model, the engine thread keeps it loaded in memory while the daemon runs (blocking with zero CPU while idle) and drops it only when the service or daemon ends (`stop_at_exit` before Metal teardown), so a press after a long pause never waits for a reload; a user who never dictates loads nothing, and a user who dictates pays the loaded model's memory footprint (about 780 MB RSS on macOS Metal and 800 MB on CPU for the 574 MB model and state buffers).
+Each phrase sizes whisper.cpp's encoder context (`audio_ctx`) to the phrase length plus 5.12 s of trailing silence runway, rounded up to multiples of 256 frames (512-frame / 10.24 s floor, up to 1280 frames / 25.6 s) so short phrases do not pay for a full 30-second encoder window and Metal's flash-attention KV cache padding (`GGML_PAD(n_ctx, 256)`) never leaves unmasked stale slots across phrases; timestamps stay enabled (`no_timestamps = false`) so Whisper large-v3-turbo stops cleanly at end-of-speech rather than repeating the last clause, and flash attention is turned on for macOS Metal only (CPU stays off where ggml's CPU f16 flash-attention kernel is slower than matrix multiply).
 A session that starts on an unloaded model waits for the load (the SHA-256 read, and on a Mac the GPU's first shader build, 5 to 13 seconds on the Mac mini the first time); the model reads `loading` meanwhile and `ready` after, so a window says so rather than guess from the delay, and the session takes its audio all the while.
-Audio lives only in memory: a phrase's samples are dropped once it is transcribed, and nothing of it is written to disk or to the log, which names a session by its id and how it ended.
+Audio lives only in memory: a phrase's samples are dropped once it is transcribed, and nothing of it is written to disk or to the log, which records only session ids, how a session ended, and timing numbers (`voice.model_loaded` `load_ms`, `voice.phrase` `transcribe_ms` and `wait_ms`, and `voice.ended` `stop_ms`).
 The engine waits for room when a connection has 32 results unsent, so a slow socket slows the engine rather than piling results up.
 
 ### Language
 
-A session takes the language spoken as a hint (`voice_start` `language`) or detects it per phrase when it is null.
-A Korean recording with English words in it (`hide-voice/tests/fixtures/korean-english.wav`) read the same both ways, on the small model and on the dictation model, and the dictation model kept `Windows` in Latin letters either way; detection cost a second encoder pass, about one more second a phrase on the Mac mini's GPU (2026-12-18).
-So the window passes the interface language as the hint, and null only when the person chose detection.
+A session takes the language spoken as an explicit hint (`voice_start` `language`) or detects it per phrase when it is null.
+`vendor/whisper-rs-sys` patches `whisper_full_with_state` so language auto-detection applies `params.audio_ctx`, honors `params.abort_callback`, and reuses its encoder output (`kv_cross`) at `seek == 0` instead of running the 32-layer encoder a second time (`vendor/whisper-rs-sys/PATCHES.md`), cutting auto-detection overhead from a full second encoder pass to a single decoder step (~5–10 ms).
+Because forcing the app's interface language onto speech spoken in another language silently mistranslates it (Korean speech with `language: "en"` turns into English), the window sends no language hint (`language: null`) unless an explicit dictation language choice is given, keeping mixed Korean and English accurate on every interface language.
 
 ### The wire
 

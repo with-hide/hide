@@ -12,9 +12,6 @@ struct Fake {
     count: usize,
     gate: Arc<Mutex<Option<Gate>>>,
     alive: Arc<AtomicUsize>,
-    dropped: mpsc::Sender<()>,
-    /// Taken by the drop, which waits at it, as freeing a model takes time.
-    drop_gate: Arc<Mutex<Option<Gate>>>,
     /// Set, a phrase panics the engine.
     panics: Arc<AtomicBool>,
 }
@@ -59,12 +56,7 @@ impl Transcriber for Fake {
 
 impl Drop for Fake {
     fn drop(&mut self) {
-        if let Some(gate) = self.drop_gate.lock().unwrap().take() {
-            let _ = gate.entered.send(());
-            let _ = gate.release.recv();
-        }
         self.alive.fetch_sub(1, Ordering::SeqCst);
-        let _ = self.dropped.send(());
     }
 }
 
@@ -74,8 +66,6 @@ struct Rig {
     loads: Arc<AtomicUsize>,
     alive: Arc<AtomicUsize>,
     gate: Arc<Mutex<Option<Gate>>>,
-    dropped: mpsc::Receiver<()>,
-    drop_gate: Arc<Mutex<Option<Gate>>>,
     panics: Arc<AtomicBool>,
     /// The most models alive at once.
     most: Arc<AtomicUsize>,
@@ -83,7 +73,7 @@ struct Rig {
     states: Receiver<ModelState>,
 }
 
-fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
+fn rig_with(cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let spec = ModelSpec {
         file: "model.bin",
@@ -102,16 +92,13 @@ fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) ->
     let loads = Arc::new(AtomicUsize::new(0));
     let alive = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(Mutex::new(None));
-    let drop_gate = Arc::new(Mutex::new(None));
     let panics = Arc::new(AtomicBool::new(false));
     let most = Arc::new(AtomicUsize::new(0));
-    let (dropped_tx, dropped) = mpsc::channel();
     let loader: Loader = {
-        let (loads, alive, gate, drop_gate, panics, most) = (
+        let (loads, alive, gate, panics, most) = (
             Arc::clone(&loads),
             Arc::clone(&alive),
             Arc::clone(&gate),
-            Arc::clone(&drop_gate),
             Arc::clone(&panics),
             Arc::clone(&most),
         );
@@ -126,20 +113,16 @@ fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) ->
                 count: 0,
                 gate: Arc::clone(&gate),
                 alive: Arc::clone(&alive),
-                dropped: dropped_tx.clone(),
-                drop_gate: Arc::clone(&drop_gate),
                 panics: Arc::clone(&panics),
             }) as Box<dyn Transcriber>)
         })
     };
     Rig {
-        voice: Voice::with(models, loader, idle, cpu),
+        voice: Voice::with(models, loader, cpu),
         _dir: dir,
         loads,
         alive,
         gate,
-        dropped,
-        drop_gate,
         panics,
         most,
         states,
@@ -147,7 +130,7 @@ fn rig_with(idle: Duration, cpu: bool, model_on_disk: bool, load_fails: bool) ->
 }
 
 fn rig() -> Rig {
-    rig_with(Duration::from_secs(60), true, true, false)
+    rig_with(true, true, false)
 }
 
 /// A gate set in `place`, with the ends the test holds: what says the
@@ -347,13 +330,13 @@ fn audio_that_is_not_whole_samples_or_too_long_is_refused() {
 
 #[test]
 fn a_start_is_refused_without_the_model_or_on_a_processor_the_engine_cannot_run_on() {
-    let missing = rig_with(Duration::from_secs(60), true, false, false);
+    let missing = rig_with(true, false, false);
     let (sink, _) = events_sink();
     assert_eq!(
         missing.voice.start(None, sink).err(),
         Some(StartRefusal::ModelMissing)
     );
-    let old = rig_with(Duration::from_secs(60), false, true, false);
+    let old = rig_with(false, true, false);
     let (sink, _) = events_sink();
     assert_eq!(
         old.voice.start(None, sink).err(),
@@ -367,7 +350,7 @@ fn a_start_is_refused_without_the_model_or_on_a_processor_the_engine_cannot_run_
 
 #[test]
 fn a_model_that_cannot_load_fails_the_session_and_frees_the_machine() {
-    let rig = rig_with(Duration::from_secs(60), true, true, true);
+    let rig = rig_with(true, true, true);
     let (sink, events) = events_sink();
     let _session = rig.voice.start(None, sink).unwrap();
     assert_eq!(next(&events), Event::Failed(Failure::ModelFailed));
@@ -375,9 +358,9 @@ fn a_model_that_cannot_load_fails_the_session_and_frees_the_machine() {
 }
 
 #[test]
-fn the_model_is_loaded_once_kept_across_sessions_and_dropped_when_idle() {
-    let rig = rig_with(Duration::from_millis(300), true, true, false);
-    for _ in 0..2 {
+fn the_model_is_loaded_once_and_kept_across_sessions_until_the_service_ends() {
+    let rig = rig();
+    for _ in 0..3 {
         let (mut session, events) = start_when_free(&rig.voice);
         send(&mut session, &speech(600));
         session.stop().unwrap();
@@ -386,16 +369,10 @@ fn the_model_is_loaded_once_kept_across_sessions_and_dropped_when_idle() {
     }
     assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
     assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
-    rig.dropped
-        .recv_timeout(Duration::from_secs(10))
-        .expect("dropped once idle");
-    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
-    // The next session loads it again.
-    let (mut session, events) = start_when_free(&rig.voice);
-    send(&mut session, &speech(600));
-    session.stop().unwrap();
-    assert!(matches!(next(&events), Event::Phrase { .. }));
-    assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.most.load(Ordering::SeqCst), 1);
+    let Rig { voice, alive, .. } = rig;
+    drop(voice);
+    assert_eq!(alive.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -437,44 +414,54 @@ fn the_service_s_end_drops_the_model_before_it_returns() {
 }
 
 #[test]
-fn a_start_while_the_idle_engine_frees_its_model_waits_and_one_model_lives_at_a_time() {
-    let rig = rig_with(Duration::from_millis(100), true, true, false);
-    let (dropping, release) = gate_in(&rig.drop_gate);
-    let (mut session, events) = start_when_free(&rig.voice);
-    send(&mut session, &speech(300));
-    session.stop().unwrap();
-    assert!(matches!(next(&events), Event::Phrase { .. }));
-    assert!(matches!(next(&events), Event::Final { .. }));
-    drop(session);
-    // The idle engine is freeing its model, which takes a while.
-    dropping.recv_timeout(Duration::from_secs(10)).unwrap();
-    std::thread::scope(|scope| {
-        let (started_tx, started) = mpsc::channel();
-        let voice = &rig.voice;
-        let starting = scope.spawn(move || {
-            let (sink, events) = events_sink();
-            let session = voice.start(None, sink);
-            let _ = started_tx.send(());
-            (session, events)
-        });
-        // The start waits for the free rather than run beside it.
-        assert!(started.recv_timeout(Duration::from_millis(300)).is_err());
-        drop(release);
-        let (first, events) = starting.join().unwrap();
-        let mut first = first.expect("a free machine once the model is freed");
-        let (other, _) = events_sink();
-        assert_eq!(voice.start(None, other).err(), Some(StartRefusal::Busy));
-        send(&mut first, &speech(300));
-        first.stop().unwrap();
-        assert!(matches!(next(&events), Event::Phrase { .. }));
-        assert!(matches!(next(&events), Event::Final { .. }));
+fn model_load_and_phrase_notes_report_latency() {
+    let (notes_tx, notes) = mpsc::channel();
+    report_to(move |note| {
+        let _ = notes_tx.send(note);
     });
-    assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        rig.most.load(Ordering::SeqCst),
-        1,
-        "never two models at once"
-    );
+    let rig = rig();
+    let (entered, release) = gate_in(&rig.gate);
+    let (sink, events) = events_sink();
+    let mut session = rig.voice.start(None, sink).unwrap();
+    send(&mut session, &speech(600));
+    send(&mut session, &hush(600));
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    // Wait until a monotonic clock has ticked at least a millisecond while the
+    // phrase sits inside transcribe, without using thread::sleep.
+    let spin = Instant::now();
+    while spin.elapsed() < Duration::from_millis(5) {
+        std::hint::spin_loop();
+    }
+    drop(release);
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Final { .. }));
+    let mut saw_load = false;
+    let mut saw_phrase = false;
+    while let Ok(note) = notes.try_recv() {
+        match note {
+            Note::ModelLoaded { .. } => saw_load = true,
+            Note::Phrase {
+                millis,
+                words,
+                transcribe_ms,
+                wait_ms,
+                ..
+            } => {
+                assert_eq!(millis, 800);
+                assert_eq!(words, 3);
+                assert!(transcribe_ms >= 1, "transcribe_ms={transcribe_ms}");
+                assert!(
+                    wait_ms >= transcribe_ms,
+                    "wait_ms={wait_ms} < transcribe_ms={transcribe_ms}"
+                );
+                saw_phrase = true;
+            }
+            Note::Backend { .. } => {}
+        }
+    }
+    assert!(saw_load, "expected Note::ModelLoaded");
+    assert!(saw_phrase, "expected Note::Phrase");
 }
 
 #[test]

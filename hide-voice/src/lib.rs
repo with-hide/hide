@@ -21,8 +21,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub use engine::{
-    AUDIO_STALL, EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper,
-    cpu_supported, language,
+    AUDIO_STALL, EngineFailed, Event, Failure, Loader, Sink, Transcriber, Whisper, cpu_supported,
+    language,
 };
 pub use model::{DICTATION, DownloadFailure, ModelSpec, ModelState, ModelStore};
 pub use vad::{MAX_PHRASE_MS, PHRASE_PAUSE_MS, RATE, UTTERANCE_PAUSE_MS};
@@ -39,11 +39,17 @@ use engine::{Engine, Job, Run, Shared, Slot, lock};
 pub enum Note {
     /// whisper.cpp's lines about its backend and device while the model loaded, at most a few, each cut short.
     Backend { lines: Vec<String> },
-    /// One phrase of session `session`: its audio's length and the words it read as.
+    /// The model finished loading (SHA-256 verification and backend initialization), in milliseconds.
+    ModelLoaded { load_ms: u32 },
+    /// One phrase of session `session`: its audio's length, word count, pure
+    /// transcription duration (`transcribe_ms`), and elapsed time from when
+    /// the phrase left the segmenter until it was handed to the sink (`wait_ms`).
     Phrase {
         session: u64,
         millis: u32,
         words: usize,
+        transcribe_ms: u32,
+        wait_ms: u32,
     },
 }
 
@@ -104,7 +110,6 @@ pub struct Voice {
     models: Arc<ModelStore>,
     shared: Arc<Shared>,
     loader: Arc<Loader>,
-    idle: Duration,
     stall: Duration,
     cpu: bool,
 }
@@ -121,12 +126,12 @@ impl Voice {
     /// ([`ModelStore::fixed`]).
     pub fn over(models: Arc<ModelStore>) -> Self {
         let loader = whisper_loader(Arc::clone(&models));
-        Self::with(models, loader, IDLE_UNLOAD, cpu_supported())
+        Self::with(models, loader, cpu_supported())
     }
 
     /// The service over `models`, transcribing with what `loader` loads and
-    /// dropping it `idle` after the last session.
-    pub fn with(models: Arc<ModelStore>, loader: Loader, idle: Duration, cpu: bool) -> Self {
+    /// keeping the loaded model in memory until the service drops.
+    pub fn with(models: Arc<ModelStore>, loader: Loader, cpu: bool) -> Self {
         let shared = Arc::new(Shared {
             slot: Mutex::new(Slot {
                 engine: None,
@@ -144,7 +149,6 @@ impl Voice {
             models,
             shared,
             loader: Arc::new(loader),
-            idle,
             stall: AUDIO_STALL,
             cpu,
         }
@@ -250,7 +254,6 @@ impl Voice {
             id,
             jobs: queue,
             loader: Arc::clone(&self.loader),
-            idle: self.idle,
             stall: self.stall,
             models: Arc::clone(&self.models),
         };
@@ -354,6 +357,7 @@ impl Session {
                 Segment::Phrase(phrase) => Job::Phrase {
                     session: self.session,
                     phrase,
+                    enqueued: Instant::now(),
                 },
                 Segment::UtteranceEnd => Job::UtteranceEnd {
                     session: self.session,
@@ -392,6 +396,7 @@ impl Session {
                 .send(Job::Phrase {
                     session: self.session,
                     phrase,
+                    enqueued: Instant::now(),
                 })
                 .map_err(|_| AudioError::EngineGone)?;
         }

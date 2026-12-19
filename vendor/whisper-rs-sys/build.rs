@@ -103,6 +103,7 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed=wrapper.h");
+    println!("cargo:rerun-if-changed=whisper.cpp/src/whisper.cpp");
 
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let whisper_root = out.join("whisper.cpp");
@@ -116,6 +117,15 @@ fn main() {
                 e
             )
         });
+    } else {
+        // Keep the copied whisper.cpp in sync on incremental/cached builds when
+        // our patched source changes without triggering a full re-copy otherwise.
+        let src = PathBuf::from("./whisper.cpp/src/whisper.cpp");
+        let dst = whisper_root.join("src/whisper.cpp");
+        let fresh = std::fs::read(&src).expect("read ./whisper.cpp/src/whisper.cpp");
+        if std::fs::read(&dst).ok().as_deref() != Some(fresh.as_slice()) {
+            std::fs::write(&dst, fresh).expect("sync whisper.cpp into OUT_DIR");
+        }
     }
 
     if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {

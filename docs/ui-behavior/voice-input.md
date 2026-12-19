@@ -30,8 +30,11 @@ The microphone opens first, and the session starts on this computer's engine onl
 A press made while the window's connection is down does nothing, and a press that waits for the model's first state stops waiting after ten seconds with no answer: neither starts the microphone later.
 While it listens, the box shows the words heard so far in place of what was written (which stays, hidden, with its caret): each finished phrase solid, then three dots breathing one after another for the phrase being spoken (`VoiceWords`).
 The bar under it is a lime dot breathing on the working dot's motion, a small waveform of the sound's loudness, the elapsed time, `취소 esc`, and the lime `다 말했어요 ↵` at its end (`VoiceBar`); the one-line box draws the dot, the words and the stop as `✓ ↵`.
-A phrase appears when the person pauses, about half a second to a second after it was said, since the engine transcribes phrase by phrase.
+A phrase appears when the person pauses for 360 ms (`PHRASE_PAUSE_MS`) plus the time to transcribe it, since the engine transcribes phrase by phrase.
+Without an explicit dictation language choice, the window sends no language hint (`language: null`) so the engine detects each phrase's language in place (reusing the single encoder pass) rather than applying the app's interface language silently, which would mistranslate speech spoken in another language; an explicit `voice_start` `language` hint is honored when provided.
 The first session after Hide starts waits for the model to load, 5 to 13 seconds, while the sound is already taken: the box listens as usual and the line under it says `받아쓰기 준비 중 · 처음 한 번만 걸려요` until the model is ready.
+Once loaded, the model stays in memory for as long as Hide runs (about 780 MB RSS on macOS Metal and 800 MB on CPU for the 574 MB model and its buffers; zero bytes while dictation is never used), so pressing 🎤 after a pause never waits for a reload.
+Both the daemon (`voice.model_loaded`, `voice.phrase` `transcribe_ms` and `wait_ms`, `voice.ended` `stop_ms`) and the window (`voice: phrase ... shown ... ms after phrase end`, `voice: filled in ... ms after stop`) log latency numbers only, never spoken words.
 The frame holds the keyboard while it listens, so ↵, esc and the chord reach it; esc ends the listening before anything else it would do, a ■ beside the box or the small window's close.
 
 ## Ending

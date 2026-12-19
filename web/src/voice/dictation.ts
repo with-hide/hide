@@ -28,7 +28,7 @@ export type VoiceLink = {
     voiceModelRead(): boolean;
     voiceModelDownload(): boolean;
     voiceModelDownloadCancel(): void;
-    voiceStart(session: string): boolean;
+    voiceStart(session: string, language?: string | null): boolean;
     voiceStop(session: string): void;
     voiceCancel(session: string): void;
   };
@@ -149,6 +149,8 @@ let audioFrom: { id: string; at: number } | null = null;
 let waiting: { box: string; mode: VoiceMode } | null = null;
 let finalTimer: number | undefined;
 let waitTimer: number | undefined;
+/** When the session was stopped (`stopVoice` or `stopTalkTurn`), for logging stop-to-final latency. */
+let stoppedAt: { id: string; at: number } | null = null;
 /** The stopped session whose final is due once the model is loaded, which starts the final's wait. */
 let finalDue: string | null = null;
 let filledCount = 0;
@@ -277,6 +279,7 @@ export function stopVoice(): void {
     return;
   }
   set({ session: { ...current, phase: "finishing" } });
+  stoppedAt = { id: current.id, at: Date.now() };
   const mic = microphone;
   microphone = null;
   // The audio thread's last part frame goes out before the stop, which the engine reads in order.
@@ -300,6 +303,7 @@ export function stopTalkTurn(): void {
   const current = state().session;
   if (!current || current.mode !== "talk" || current.phase !== "listening") return;
   set({ session: { ...current, phase: "finishing" } });
+  stoppedAt = { id: current.id, at: Date.now() };
   engine = null;
   link?.events.voiceStop(current.id);
   if (state().model?.state === "loading") finalDue = current.id;
@@ -385,11 +389,16 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       const phrase = frame.payload as VoicePhrase;
       const current = state().session;
       if (current?.id !== phrase.session) return;
+      const said = saidAt(phrase);
       // Talk keeps only the person's words; the reading heard back is dropped where it stood.
-      if (current.mode === "talk" && !(talkHooks?.heard(phrase.text, saidAt(phrase)) ?? true)) return;
+      if (current.mode === "talk" && !(talkHooks?.heard(phrase.text, said) ?? true)) return;
       const phrases = [...current.phrases];
       phrases[phrase.index] = phrase.text;
       set({ session: { ...current, phrases } });
+      // Numbers only, never the spoken words: how long from the phrase's audio end until it appeared here.
+      if (phrase.end_ms !== undefined && audioFrom?.id === phrase.session) {
+        log(`phrase ${phrase.index} shown ${Math.max(0, Math.round(Date.now() - said.to))} ms after phrase end`);
+      }
       // A phrase after the stop is the engine working through what it queued: the wait starts again.
       if (current.phase === "finishing" && finalTimer !== undefined) waitForFinal(current.id);
       return;
@@ -399,8 +408,10 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       const current = state().session;
       if (current?.id !== final.session) return;
       if (current.mode === "talk") return finishTurn(current, final.capped);
+      const fillMs = stoppedAt?.id === current.id ? Math.max(0, Date.now() - stoppedAt.at) : null;
       filledCount += 1;
       set({ filled: final.text.trim() ? { box: current.box, text: final.text.trim(), id: filledCount } : null, line: final.capped ? { box: current.box, kind: "capped" } : null });
+      if (fillMs !== null) log(`filled in ${fillMs} ms after stop`);
       end();
       return;
     }
@@ -419,11 +430,14 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
 
 /** A talk turn's final: its kept words go to talk, and the next turn listens on the open microphone. */
 function finishTurn(current: VoiceSession, capped: boolean): void {
+  const fillMs = stoppedAt?.id === current.id ? Math.max(0, Date.now() - stoppedAt.at) : null;
+  stoppedAt = null;
   window.clearTimeout(finalTimer);
   finalTimer = undefined;
   finalDue = null;
   engine = null;
   set({ session: { ...current, phase: "finishing" } });
+  if (fillMs !== null) log(`talk turn finished in ${fillMs} ms after stop`);
   talkHooks?.finished(current.phrases.filter(Boolean).join(" "), capped);
   // Talk ended while it took the words: nothing more listens.
   if (state().session?.id !== current.id) return;
@@ -582,6 +596,7 @@ function end(tell = true): void {
   window.clearTimeout(finalTimer);
   finalTimer = undefined;
   finalDue = null;
+  stoppedAt = null;
   if (ended !== null) set({ session: null, levels: QUIET });
   if (tell && ended?.mode === "talk") talkHooks?.ended(ended.box);
 }
