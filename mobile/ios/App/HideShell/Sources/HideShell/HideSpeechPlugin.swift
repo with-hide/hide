@@ -197,8 +197,10 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             if startRun() { return }
         }
         if let error, !Self.quiet(error) {
-            // The recognizer gave up: say why, with what it had written.
-            let reason = recognizer.map { !$0.supportsOnDeviceRecognition && !$0.isAvailable } == true ? "offline" : "failed"
+            // The recognizer gave up: say why, with what it had written. One that could not write a first word cannot
+            // recognize this language here (the simulator's, whose model is a disk image it cannot open, is one).
+            let offline = recognizer.map { !$0.supportsOnDeviceRecognition && !$0.isAvailable } == true
+            let reason = offline ? "offline" : committed.isEmpty ? "unavailable" : "failed"
             let text = committed
             teardown()
             notifyListeners("ended", data: ["session": id, "reason": reason, "text": text])

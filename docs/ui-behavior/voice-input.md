@@ -179,7 +179,7 @@ The line takes the place the box's notice takes, as on the computer, a warning i
 
 - The microphone refused: `Hide의 마이크가 꺼져 있어요. 설정 › Hide에서 마이크를 켜 주세요.` on iOS, `설정 › 애플리케이션 › Hide › 권한` on Android.
 - Speech recognition refused (iOS): `Hide의 음성 인식이 꺼져 있어요. 설정 › Hide에서 음성 인식을 켜 주세요.`
-- No recognizer for the language on this phone, or none at all: `이 폰은 이 언어의 말을 글자로 바꾸지 못해요.`
+- No recognizer for the language on this phone, none at all, or one that failed before it wrote a first word: `이 폰은 이 언어의 말을 글자로 바꾸지 못해요.`
 - A recognizer that needs the network and has none: `이 폰의 받아쓰기는 인터넷이 필요해요. 연결한 뒤 다시 눌러 주세요.`
 - Only telling, in the muted colour, while it listens: a phone whose recognition does not run on the phone, `이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요. 컴퓨터로는 글자만 가요.` (Android: `폰의 음성 인식 서비스가`).
 
