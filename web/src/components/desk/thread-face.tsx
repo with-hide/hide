@@ -3,7 +3,7 @@
 // (`thread-lines.tsx`) and the rows of 개요, `모든 스레드` and `외부 대화` (`thread-row.tsx`) are this in frames of their
 // own, each naming its parts (`name`) and saying where it stands (`place`), which is all that differs.
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { threadAuto, type ThreadAuto } from "../../autoCard";
 import { useWordsIn } from "../../automationMarks";
 import { whenText } from "../../automationWords";
@@ -60,20 +60,14 @@ export type FaceAction = { name: "cancel" | "retry" | "clear"; label: string; on
  */
 export type ThreadAutoReads = { useAuto: (thread: number | undefined) => ThreadAuto | null; useZone: () => string | undefined };
 export const ThreadAutos = createContext<ThreadAutoReads>({
-  useAuto: (thread) => useShellStore((s) => (thread === undefined ? null : threadAutoOf(thread, s.automations?.items))),
+  // The store's list itself, and the mark worked out once per list: a selector that made the mark would hand back a new
+  // object on every read, and two marked rows on one screen would redraw each other without end.
+  useAuto: (thread) => {
+    const items = useShellStore((s) => s.automations?.items);
+    return useMemo(() => (thread === undefined || !items ? null : threadAuto(thread, items)), [thread, items]);
+  },
   useZone: () => useShellStore((s) => s.automations?.zone),
 });
-
-/** The same mark for the same values, so a store update that leaves it alone redraws nothing. */
-let last: { thread: number; items: unknown; auto: ThreadAuto | null } | null = null;
-function threadAutoOf(thread: number, items: Parameters<typeof threadAuto>[1] | undefined): ThreadAuto | null {
-  if (!items) return null;
-  if (last && last.thread === thread && last.items === items) return last.auto;
-  const auto = threadAuto(thread, items);
-  const same = last && last.thread === thread && last.auto?.kind === auto?.kind && last.auto?.next === auto?.next ? last.auto : auto;
-  last = { thread, items, auto: same };
-  return same;
-}
 
 /** `◷ 다음 19:00` after a follow-up's number (S15, 정한 것 28): when the bot wakes the thread next. */
 function NextWake({ auto, small }: { auto: ThreadAuto; small: string }) {
