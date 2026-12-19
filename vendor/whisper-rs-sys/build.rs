@@ -103,7 +103,6 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed=wrapper.h");
-    println!("cargo:rerun-if-changed=whisper.cpp/src/whisper.cpp");
 
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let whisper_root = out.join("whisper.cpp");
@@ -117,15 +116,14 @@ fn main() {
                 e
             )
         });
+        sync_whisper_tree(std::path::Path::new("whisper.cpp"), &whisper_root, false)
+            .expect("watch whisper.cpp tree");
     } else {
-        // Keep the copied whisper.cpp in sync on incremental/cached builds when
-        // our patched source changes without triggering a full re-copy otherwise.
-        let src = PathBuf::from("./whisper.cpp/src/whisper.cpp");
-        let dst = whisper_root.join("src/whisper.cpp");
-        let fresh = std::fs::read(&src).expect("read ./whisper.cpp/src/whisper.cpp");
-        if std::fs::read(&dst).ok().as_deref() != Some(fresh.as_slice()) {
-            std::fs::write(&dst, fresh).expect("sync whisper.cpp into OUT_DIR");
-        }
+        // Watch and sync the vendored whisper.cpp tree into OUT_DIR on
+        // incremental/cached builds, rewriting only files whose bytes differ so
+        // untouched sources keep their mtime.
+        sync_whisper_tree(std::path::Path::new("whisper.cpp"), &whisper_root, true)
+            .expect("sync whisper.cpp tree into OUT_DIR");
     }
 
     if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {
@@ -417,6 +415,37 @@ fn add_link_search_path(dir: &std::path::Path) -> std::io::Result<()> {
         }
         if holds_a_library {
             println!("cargo:rustc-link-search={}", dir.display());
+        }
+    }
+    Ok(())
+}
+
+// Hide's change (vendor/whisper-rs-sys/PATCHES.md): watch every vendored file
+// under whisper.cpp/ and sync changed files into OUT_DIR on incremental builds
+// so edits to whisper.cpp, ggml, or headers never compile against a stale copy.
+fn sync_whisper_tree(
+    src_dir: &std::path::Path,
+    dst_dir: &std::path::Path,
+    sync: bool,
+) -> std::io::Result<()> {
+    println!("cargo:rerun-if-changed={}", src_dir.display());
+    for entry in std::fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let src_path = entry.path();
+        let dst_path = dst_dir.join(entry.file_name());
+        if src_path.is_dir() {
+            sync_whisper_tree(&src_path, &dst_path, sync)?;
+        } else {
+            println!("cargo:rerun-if-changed={}", src_path.display());
+            if sync {
+                let fresh = std::fs::read(&src_path)?;
+                if std::fs::read(&dst_path).ok().as_deref() != Some(fresh.as_slice()) {
+                    if let Some(parent) = dst_path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&dst_path, fresh)?;
+                }
+            }
         }
     }
     Ok(())

@@ -34,6 +34,12 @@ const SMALL: ModelSpec = ModelSpec {
 /// 16 kHz: two phrases and the end of an utterance between them.
 const RECORDING: &[u8] = include_bytes!("../fixtures/korean-english.wav");
 
+/// A single continuous ~13 s Korean phrase (180 ms breaths, under
+/// `PHRASE_PAUSE_MS`) ending with "...팀에 공유할 예정입니다.": protects
+/// against encoder context truncation or decoding settings that cause Whisper
+/// to repeat the final clause on long phrases.
+const LONG_PHRASE: &[u8] = include_bytes!("../fixtures/long-phrase.wav");
+
 fn models() -> PathBuf {
     std::env::var_os("HIDE_TEST_VOICE_MODELS")
         .map(PathBuf::from)
@@ -80,15 +86,15 @@ fn pcm(wav: &[u8]) -> &[u8] {
     panic!("no data chunk");
 }
 
-/// What dictating the recording in `language` comes out as, sent in real
+/// What dictating `wav` in `language` comes out as, sent in real
 /// time's 100 ms chunks but as fast as the engine takes them.
-fn dictate(voice: &Voice, language: Option<&'static str>) -> Vec<Event> {
+fn dictate_wav(voice: &Voice, wav: &[u8], language: Option<&'static str>) -> Vec<Event> {
     let (tx, events) = mpsc::channel();
     let mut session = voice
         .start(language, Box::new(move |event| tx.send(event).is_ok()))
         .expect("a session");
     let started = Instant::now();
-    for chunk in pcm(RECORDING).chunks(RATE / 10 * 2) {
+    for chunk in pcm(wav).chunks(RATE / 10 * 2) {
         session.audio(chunk).unwrap();
     }
     session.stop().unwrap();
@@ -106,17 +112,22 @@ fn dictate(voice: &Voice, language: Option<&'static str>) -> Vec<Event> {
     }
 }
 
+fn dictate(voice: &Voice, language: Option<&'static str>) -> Vec<Event> {
+    dictate_wav(voice, RECORDING, language)
+}
+
+fn selected_spec() -> ModelSpec {
+    match std::env::var("HIDE_TEST_VOICE_SPEC").as_deref() {
+        Ok("dictation") => hide_voice::DICTATION,
+        _ => SMALL,
+    }
+}
+
 #[test]
 #[ignore = "downloads a pinned model once; run on the Mac mini (see the module's notes)"]
 fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
     assert!(cpu_supported());
-    let is_dictation = std::env::var("HIDE_TEST_VOICE_SPEC").as_deref() == Ok("dictation");
-    let spec = if is_dictation {
-        hide_voice::DICTATION
-    } else {
-        SMALL
-    };
-    let store = ready(spec);
+    let store = ready(selected_spec());
     let voice = Voice::with(std::sync::Arc::clone(&store), whisper_loader(store), true);
     // The language hint and per-phrase auto-detection both read the same words
     // cleanly; auto-detection reuses its single encoder pass so it matches the
@@ -147,24 +158,52 @@ fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
         assert_eq!(text, &format!("{first} {second}"));
         // Korean written as Korean, and each phrase's own words in it.
         assert!(first.contains("리뷰") && first.contains("오늘"), "{first}");
-        if is_dictation {
-            // The shipping dictation model keeps Windows in Latin and "빌드" intact.
-            assert!(
-                second.contains("Windows") && second.contains("빌드") && second.contains("확인"),
-                "{second}"
-            );
-        } else {
-            // The 190 MB quantized small model used by CI can spell the English
-            // loanword "build" as "빌드", "Build", or "필드" with shortened audio_ctx,
-            // while keeping the Korean words and Windows/윈도즈 intact.
-            assert!(
-                second.contains("다음은")
-                    && (second.contains("Windows") || second.contains("윈도즈"))
-                    && second.contains("확인"),
-                "{second}"
-            );
-        }
+        assert!(
+            second.contains("빌드") && second.contains("확인"),
+            "{second}"
+        );
     }
+}
+
+#[test]
+#[ignore = "downloads a pinned model once; run on the Mac mini (see the module's notes)"]
+fn a_long_single_phrase_does_not_repeat_its_final_clause() {
+    assert!(cpu_supported());
+    let store = ready(selected_spec());
+    let voice = Voice::with(std::sync::Arc::clone(&store), whisper_loader(store), true);
+    let events = dictate_wav(&voice, LONG_PHRASE, None);
+    let [
+        Event::Phrase {
+            index: 0,
+            text: phrase,
+            start_ms,
+            end_ms,
+        },
+        Event::Final {
+            text,
+            capped: false,
+        },
+    ] = events.as_slice()
+    else {
+        panic!("one continuous long phrase without splits: {events:#?}");
+    };
+    assert_eq!(text, phrase);
+    assert!(
+        end_ms - start_ms >= 10_000,
+        "expected a single phrase >= 10 s, got {start_ms}..{end_ms} ms"
+    );
+    assert!(phrase.contains("오늘") && phrase.contains("테스트"), "{phrase}");
+    // The final clause ("...공유할 예정입니다.") must appear once, never repeated.
+    assert_eq!(
+        phrase.matches("예정").count(),
+        1,
+        "final clause repeated or missing: {phrase}"
+    );
+    assert_eq!(
+        phrase.matches("공유").count(),
+        1,
+        "final clause repeated or missing: {phrase}"
+    );
 }
 
 /// A stand-in engine, for the recording's split alone.

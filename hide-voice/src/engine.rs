@@ -437,42 +437,6 @@ pub struct Whisper {
         whisper_rs::FullParams<'static, 'static>,
     )>,
     threads: i32,
-    max_audio_ctx: i32,
-}
-
-/// Samples per Whisper encoder audio frame: 2 mel frames of 10 ms at 16 kHz.
-const AUDIO_CTX_SAMPLES: usize = crate::vad::RATE / 50;
-/// Alignment matching whisper.cpp's flash-attention KV cache padding
-/// (`GGML_PAD(n_ctx, 256)` in `whisper_build_graph_encoder` and
-/// `whisper_build_graph_cross`), which leaves `[n_ctx .. n_ctx_pad)` unmasked
-/// across calls. Rounding to 256 keeps `n_ctx == n_ctx_pad` on every call.
-const AUDIO_CTX_STEP: usize = 256;
-/// Trailing silence frames (~5.12 s) kept after the phrase inside the encoder
-/// window: Whisper large-v3-turbo's 4-layer decoder needs this silence runway
-/// to stop cleanly instead of repeating the final clause.
-const AUDIO_CTX_MARGIN: usize = 256;
-/// Smallest encoder window (10.24 s, ~3x smaller than Whisper's 30 s default).
-const AUDIO_CTX_MIN: usize = 512;
-/// Largest 256-aligned window under Whisper's 1500-frame (30 s) default.
-const AUDIO_CTX_MAX_ALIGNED: usize = 1280;
-
-/// Encoder context width for a phrase of `samples` 16 kHz samples, or `0` to
-/// use the model's full 30-second window.
-pub(crate) fn audio_ctx_for(samples: usize, max_audio_ctx: i32) -> i32 {
-    let needed = samples.div_ceil(AUDIO_CTX_SAMPLES);
-    if needed > AUDIO_CTX_MAX_ALIGNED || max_audio_ctx < AUDIO_CTX_MIN as i32 {
-        return 0;
-    }
-    let with_margin = needed.saturating_add(AUDIO_CTX_MARGIN);
-    let aligned = with_margin
-        .div_ceil(AUDIO_CTX_STEP)
-        .saturating_mul(AUDIO_CTX_STEP)
-        .clamp(AUDIO_CTX_MIN, AUDIO_CTX_MAX_ALIGNED);
-    if aligned > max_audio_ctx as usize {
-        0
-    } else {
-        aligned as i32
-    }
 }
 
 /// The most backend lines a load keeps, and the most characters of each.
@@ -540,7 +504,6 @@ impl Whisper {
             .unwrap_or_default();
         crate::note(crate::Note::Backend { lines });
         let context = context.map_err(|_| EngineFailed)?;
-        let max_audio_ctx = context.n_audio_ctx();
         let state = context.create_state().map_err(|_| EngineFailed)?;
         let threads =
             std::thread::available_parallelism().map_or(4, |count| count.get().min(8)) as i32;
@@ -548,7 +511,6 @@ impl Whisper {
             state,
             params: Vec::new(),
             threads,
-            max_audio_ctx,
         })
     }
 
@@ -566,11 +528,11 @@ impl Whisper {
         // Each phrase on its own: a phrase decoded with the one before as
         // its prompt repeats it after a mistake.
         params.set_no_context(true);
-        // Keep timestamps enabled with shortened `audio_ctx`: Whisper
-        // large-v3-turbo uses timestamp tokens to emit EOT cleanly at the end
-        // of speech instead of repeating the final clause.
-        params.set_single_segment(false);
-        params.set_no_timestamps(false);
+        // Keep Whisper's full 30-second encoder window (`audio_ctx = 0`):
+        // truncating `audio_ctx` caused large-v3-turbo to repeat final clauses
+        // on 4-15 s Korean phrases and degraded small-q5_1 loanwords.
+        params.set_single_segment(true);
+        params.set_no_timestamps(true);
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_print_special(false);
@@ -610,22 +572,13 @@ impl Transcriber for Whisper {
         } else {
             samples
         };
-        let audio_cs = (samples.len() * 100 / crate::vad::RATE) as i64;
         let mut params = self.params(language);
-        params.set_audio_ctx(audio_ctx_for(samples.len(), self.max_audio_ctx));
         // SAFETY: `abort` outlives this call, and with it the decode.
         unsafe { params.set_abort_callback_user_data(Arc::as_ptr(abort) as *mut c_void) };
         self.state.full(params, samples).map_err(|_| EngineFailed)?;
         let mut text = String::new();
         for segment in self.state.as_iter() {
             if segment.no_speech_probability() > NO_SPEECH {
-                continue;
-            }
-            let start = segment.start_timestamp();
-            let end = segment.end_timestamp();
-            // Skip hallucinations emitted past the end of the audio or with
-            // zero duration at a silence tail.
-            if start >= audio_cs.max(1) || (end > 0 && end <= start) {
                 continue;
             }
             text.push_str(&segment.to_str_lossy().map_err(|_| EngineFailed)?);
@@ -637,31 +590,3 @@ impl Transcriber for Whisper {
 /// A segment Whisper finds this likely to hold no speech is left out: it is
 /// what it writes for a breath or a noise ("Thank you.").
 const NO_SPEECH: f32 = 0.6;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn audio_ctx_sizes_to_phrase_with_aligned_floor_and_margin() {
-        let secs = |s: usize| s * crate::vad::RATE;
-        // Short phrases up to 5.12 s share the 512-frame (10.24 s) floor.
-        assert_eq!(audio_ctx_for(0, 1500), 512);
-        assert_eq!(audio_ctx_for(secs(1), 1500), 512);
-        assert_eq!(audio_ctx_for(secs(3), 1500), 512);
-        assert_eq!(audio_ctx_for(256 * AUDIO_CTX_SAMPLES, 1500), 512);
-        // Past 5.12 s steps up in 256-frame multiples to keep >= 5.12 s runway.
-        assert_eq!(audio_ctx_for(256 * AUDIO_CTX_SAMPLES + 1, 1500), 768);
-        assert_eq!(audio_ctx_for(secs(10), 1500), 768);
-        assert_eq!(audio_ctx_for(secs(11), 1500), 1024);
-        assert_eq!(audio_ctx_for(secs(16), 1500), 1280);
-        // Phrases up to MAX_PHRASE_MS (25 s) stay aligned at 1280 (25.6 s) so
-        // Metal flash attention never falls back to unaligned 1500 (`n_ctx_pad = 1536`).
-        assert_eq!(audio_ctx_for(secs(21), 1500), 1280);
-        assert_eq!(audio_ctx_for(secs(25), 1500), 1280);
-        // Past 25.6 s falls back to Whisper's default 30 s window (0).
-        assert_eq!(audio_ctx_for(secs(26), 1500), 0);
-        // Never requests more than the loaded model supports.
-        assert_eq!(audio_ctx_for(secs(2), 256), 0);
-    }
-}

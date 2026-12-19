@@ -3572,8 +3572,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     voiceModelDownloadCancel() {
       dispatch({ schema_version: 2, kind: "voice_model_download_cancel", payload: {} });
     },
-    voiceStart(session: string, language?: string | null) {
-      return dispatch({ schema_version: 2, kind: "voice_start", payload: language ? { session, language } : { session } }) !== false;
+    voiceStart(session: string) {
+      return dispatch({ schema_version: 2, kind: "voice_start", payload: { session } }) !== false;
     },
     voiceStop(session: string) {
       dispatch({ schema_version: 2, kind: "voice_stop", payload: { session } });

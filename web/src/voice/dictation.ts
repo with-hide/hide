@@ -28,7 +28,7 @@ export type VoiceLink = {
     voiceModelRead(): boolean;
     voiceModelDownload(): boolean;
     voiceModelDownloadCancel(): void;
-    voiceStart(session: string, language?: string | null): boolean;
+    voiceStart(session: string): boolean;
     voiceStop(session: string): void;
     voiceCancel(session: string): void;
   };

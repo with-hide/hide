@@ -298,9 +298,10 @@ mod tests {
     fn a_pause_at_the_phrase_pause_cuts_the_phrase_before_half_a_second() {
         let mut segmenter = Segmenter::default();
         let mut audio = speech(600);
-        audio.extend(hush(PHRASE_PAUSE_MS));
+        // Literal 400 ms pause (< 500 ms) so reverting PHRASE_PAUSE_MS to 500 ms fails.
+        audio.extend(hush(400));
         let heard = feed_in_chunks(&mut segmenter, &audio);
-        // 600 ms of speech plus the 200 ms tail; no need to wait 500 ms.
+        // 600 ms of speech plus the 200 ms tail.
         assert_eq!(lengths(&heard), vec![Some(800)]);
     }
 
