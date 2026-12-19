@@ -17,7 +17,7 @@ export type AutomationCall =
   /** An agent automation names `agent` and its folder; a bot automation names `bot` alone (PRD bot-automation B1), and one registered from a reply's draft card names that `card` (round-3), which the same press again answers. */
   | { call: "add"; name: string; task: string; schedule: AutomationSchedule; agent?: AutomationAgent; folder?: string; worktree?: boolean; bot?: AutomationBot; run_now?: boolean; example?: "report" | "briefing" | "ci"; notify?: AutomationNotify; until?: AutomationUntil | null; method?: AutomationMethod; card?: AutomationOrigin }
   /** `bot` makes it write to that bot with its picks; `bot: null` makes it run `agent` again (PRD bot-automation B4, B17); a bot automation's card changes `notify` and `until` alone, `until: null` running it until turned off (round-3). */
-  | { call: "edit"; id: string; name?: string; task?: string; schedule?: AutomationSchedule; agent?: AutomationAgent; folder?: string | null; worktree?: boolean; bot?: AutomationBot | null; notify?: AutomationNotify; until?: AutomationUntil | null }
+  | { call: "edit"; id: string; name?: string; task?: string; schedule?: AutomationSchedule; agent?: AutomationAgent; folder?: string | null; worktree?: boolean; bot?: AutomationBot | null; notify?: AutomationNotify; until?: AutomationUntil | null; method?: AutomationMethod | null }
   | { call: "run_open"; id: string; run: number };
 
 /**

@@ -376,6 +376,8 @@ it("opens a card's 고치기 with the task focused, and registers a draft from t
     await answer();
     expect(document.querySelector<HTMLInputElement>('[data-automation-field="name"]')?.value).toBe("인프런 질문 확인");
     expect(document.querySelector<HTMLTextAreaElement>('[data-automation-field="task"]')?.value).toBe("답 안 한 질문을 찾아 알려 줘요");
+    // Its check method stands beside it, the line, the steps one to a line and the 못 봄 rule.
+    expect(["method", "method-steps", "method-miss"].map((name) => document.querySelector<HTMLInputElement>(`[data-automation-field="${name}"]`)?.value)).toEqual(["질문 게시판을 봐요", "미답변 탭을 열어요", "로그인 화면이면 못 봄"]);
     await act(async () => document.querySelector<HTMLButtonElement>("[data-automation-create-run]")!.click());
     await act(async () => {
       vi.advanceTimersByTime(50);

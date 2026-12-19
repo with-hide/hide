@@ -50,6 +50,17 @@ describe("the automation form's values", () => {
     expect(editCall(inProject, { ...draftOf(inProject, undefined), folder: null }, false)).toEqual({ call: "edit", id: "a1", folder: null });
   });
 
+  // Round-3 decision 26: the how lives in a bot automation's check method, which its edit window changes beside 할 일.
+  it("opens a bot automation on its check method and sends the method only when it moved, none to clear it", () => {
+    const bot = automation({ bot: { id: "b1" }, method: { line: "게시판을 봐요", steps: ["미답변 탭을 열어요", "제목을 모아요"], miss: "로그인 화면이면 못 봄" } });
+    const opened = draftOf(bot, undefined);
+    expect(opened.method).toEqual({ line: "게시판을 봐요", steps: "미답변 탭을 열어요\n제목을 모아요", miss: "로그인 화면이면 못 봄" });
+    expect(editCall(bot, opened, false)).toBeNull();
+    expect(editCall(bot, { ...opened, method: { ...opened.method, steps: "미답변 탭을 열어요\n\n 새 글도 봐요 " } }, false)).toEqual({ call: "edit", id: "a1", method: { line: "게시판을 봐요", steps: ["미답변 탭을 열어요", "새 글도 봐요"], miss: "로그인 화면이면 못 봄" } });
+    expect(editCall(bot, { ...opened, method: { line: " ", steps: "", miss: "" } }, false)).toEqual({ call: "edit", id: "a1", method: null });
+    expect(refusalField("automation_method_invalid")).toBe("method");
+  });
+
   it("renames an automation whose worktree folder the form no longer lists without touching its worktree", () => {
     const unlisted = automation({ folder: { path: "/gone", default: false, worktree: true } });
     expect(editCall(unlisted, { ...draftOf(unlisted, undefined), name: "주간 점검" }, false)).toEqual({ call: "edit", id: "a1", name: "주간 점검" });

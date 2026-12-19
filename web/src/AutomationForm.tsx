@@ -43,7 +43,8 @@ import { useUiStore } from "./ui";
 // (mission-135 bot-side-automation). A card's `고치기` opens the same dialog with
 // 지침 focused, an automation's edit, or a reply's draft as a new automation
 // filled with its lines, whose make registers that draft as the card's
-// `[등록]` does (round-3 decision 26).
+// `[등록]` does (round-3 decision 26). A bot automation's form holds its check
+// method beside 지침: the line, the steps and the 못 봄 rule its card shows.
 
 const OWN_FOLDER = "__own";
 const DEFAULT_EFFORT = "__default";
@@ -233,6 +234,15 @@ export function AutomationForm({ section, automation, example = null, dialog = n
           <Textarea id="automation-task" rows={4} autoFocus={dialog?.task === true} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={leave("task")} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
           {field("task")}
         </Field>
+        {draft.runner === "bot" ? (
+          // How a run checks (round-3 decision 26): the line the card's 확인 shows, its steps one to a line, and its 못 봄 rule.
+          <Field label={t("automationScreen.form.method")} htmlFor="automation-method">
+            <Input id="automation-method" value={draft.method.line} maxLength={200} placeholder={t("automationScreen.form.methodPlaceholder")} onChange={(event) => change({ method: { ...draft.method, line: event.target.value } })} aria-invalid={refusal?.field === "method" || undefined} data-automation-field="method" />
+            <Textarea rows={3} value={draft.method.steps} placeholder={t("automationScreen.form.methodStepsPlaceholder")} aria-label={t("automationScreen.form.methodSteps")} onChange={(event) => change({ method: { ...draft.method, steps: event.target.value } })} data-automation-field="method-steps" />
+            <Input value={draft.method.miss} maxLength={200} placeholder={t("automationScreen.form.methodMissPlaceholder")} aria-label={t("automationScreen.form.methodMiss")} onChange={(event) => change({ method: { ...draft.method, miss: event.target.value } })} data-automation-field="method-miss" />
+            {field("method")}
+          </Field>
+        ) : null}
         {draft.runner === "agent" ? (<>
         <Field label={t("automationScreen.form.agent")}>
           <AgentFields draft={draft} change={change} actions={actions} />
