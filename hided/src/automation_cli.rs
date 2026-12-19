@@ -1557,8 +1557,14 @@ mod tests {
     #[test]
     fn a_method_carries_its_miss_rule_and_takes_it_only_beside_a_method() {
         let edit = request(&[
-            "edit", "a1", "--method", "Reads the board", "--method-step", "Open the board",
-            "--method-miss", "A sign-in page counts as not checked",
+            "edit",
+            "a1",
+            "--method",
+            "Reads the board",
+            "--method-step",
+            "Open the board",
+            "--method-miss",
+            "A sign-in page counts as not checked",
         ]);
         let Request::Edit { keeps, .. } = &edit else {
             panic!("{edit:?}")
@@ -1578,12 +1584,16 @@ mod tests {
             json!({"line": "Reads the board", "steps": ["Open the board"], "miss": "A sign-in page counts as not checked"})
         );
         // Without a miss rule the call names none.
-        let Request::Edit { keeps, .. } = request(&["edit", "a1", "--method", "Reads the board"]) else {
+        let Request::Edit { keeps, .. } = request(&["edit", "a1", "--method", "Reads the board"])
+        else {
             panic!()
         };
         let mut call = json!({});
         keeps_json(&keeps, &mut call).unwrap();
-        assert_eq!(call["method"], json!({"line": "Reads the board", "steps": []}));
+        assert_eq!(
+            call["method"],
+            json!({"line": "Reads the board", "steps": []})
+        );
         assert_eq!(
             parse(&words(&["edit", "a1", "--method-miss", "A sign-in page"])).unwrap_err(),
             "--method-step and --method-miss go with --method"

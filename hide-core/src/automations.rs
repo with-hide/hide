@@ -3691,7 +3691,10 @@ mod tests {
         );
         assert_eq!(written["notify"], "collect");
         assert_eq!(written["until"], serde_json::json!({"date": "2026-12-31"}));
-        assert_eq!(written["method"]["miss"], "로그인 화면이 나오면 못 봄으로 남겨요");
+        assert_eq!(
+            written["method"]["miss"],
+            "로그인 화면이 나오면 못 봄으로 남겨요"
+        );
         assert_eq!(written["outcomes"]["quiet"], 2);
         assert!(written["outcomes"].get("unchecked").is_none());
         let read: Automation = serde_json::from_value(written).unwrap();
@@ -3793,7 +3796,11 @@ mod tests {
             "{text}"
         );
         assert_eq!(
-            checked_method(&Method { line: "a".into(), steps: vec![], miss: Some("x".repeat(NOTE_CAP + 1)) }),
+            checked_method(&Method {
+                line: "a".into(),
+                steps: vec![],
+                miss: Some("x".repeat(NOTE_CAP + 1))
+            }),
             Err("automation_method_invalid")
         );
         automation.bot_run.until = Some(Until::Done("#4139 is merged".into()));
