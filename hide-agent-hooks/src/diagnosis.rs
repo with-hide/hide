@@ -201,6 +201,17 @@ impl MemoryCompatibility {
     pub fn supports_injection(&self) -> bool {
         matches!(self, Self::Supported { .. })
     }
+
+    /// The version the runtime's `--version` answered, or `None` when no
+    /// program was found or it answered none in time.
+    pub fn installed_version(&self) -> Option<&str> {
+        match self {
+            Self::Supported { version } => Some(version),
+            Self::UpdateRequired {
+                installed_version, ..
+            } => installed_version.as_deref(),
+        }
+    }
 }
 
 impl RuntimeDiagnosis {

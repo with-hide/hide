@@ -145,7 +145,8 @@ Antigravity's declaration also clears the composer of an agy fork's pane before 
 
 An agent update can move or restyle its composer under the declaration, so a release is allowed only for an agent version whose declaration was seen to work.
 Hide knows a version from the hook diagnosis of the machine the pane is on, which reads the installed runtime's `--version` there (`hide_agent_hooks::runtime_compatibility`).
-The core's own machine's is refreshed with the kit.
+The core's own machine's is read at launch, after each install pass and a minute after each answer, with or without a window (`kit::KitPump`), since a `--version` that took too long on a busy machine at launch once left Codex's version unknown for the whole run, with no composer check and no letter released from a possible draft (with-hide/hide#3484).
+A version the read did not find while the agent's hook is in place is logged as `agent_hooks` `version.unread` with the machine and the agent, once per changed answer.
 A device's helper answers the same `HookDiagnosis` call from its own account and its own program search, the same on macOS, Linux and Windows, and the device's coordinator asks it as soon as the device is connected and again a minute after each answer (`kit::DeviceDiagnosisReader`, a worker thread outside the runtime lock, never gated on a window being attached, since letters are delivered without one).
 The core keeps the last answer for each registered device (`Runtime::ingest_device_hook_diagnosis`) and drops it with the device, so a pane on a device is read by the version its own machine has installed, never by the core's or another device's; a read the device cannot answer keeps the last one.
 An agent with no hook runtime, a device not read yet, or a program that answers no version has no version Hide knows, and its drafts hold as before (`version_unknown`).
