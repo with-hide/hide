@@ -1491,7 +1491,11 @@ export type SidebarLens = "projects" | "tasks";
 /** The sidebar's lists in ⇧⌘B's order: 프로젝트 and 태스크. */
 export const SIDEBAR_LENSES: readonly SidebarLens[] = ["projects", "tasks"];
 
-/** Normalizes a sidebar lens from the wire; a retired `"prs"` value opens as 태스크. */
+/**
+ * Normalizes a sidebar lens from the wire; a retired `"prs"` value opens as
+ * 태스크. Keep this transition branch until no older core or snapshot sends
+ * `"prs"` (the current core maps it on load in `SidebarLens::parse_stored`).
+ */
 export function sidebarLensOf(lens: string | undefined): SidebarLens {
   return lens === "tasks" || lens === "prs" ? "tasks" : "projects";
 }

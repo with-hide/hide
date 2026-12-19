@@ -21,7 +21,7 @@ import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
 import { ageWords } from "./overviewLens";
 import { allAgents } from "./paneAgents";
-import { hasPullRequests, prListModel } from "./prWork";
+import { hasPullRequests, prReading } from "./prWork";
 import { projectRepository, settingsTarget } from "./projectSettings";
 import { COSTLY_SHOWN, costPrefix, dayHeights, durationWords, frontProject, missedCount, pricedUsd, projectCost, removableDisk, strayParts, strayView, taskName, tokenWords, usd, type TaskFilter } from "./projectStatus";
 import { machineName } from "./screenMachine";
@@ -118,8 +118,7 @@ function Counts({ project, status, actions }: { project: Workspace; status: Proj
   const buckets = project.agent_scope.buckets;
   const sessions = buckets.turn + buckets.working + buckets.delegating + buckets.resting;
   const missed = useShellStore((s) => missedCount(s.linkSummaries, project.id, summariesEnabled(s.rest?.status?.background_ai)));
-  const agents = useShellStore((s) => s.agents);
-  const reading = useMemo(() => prListModel([{ workspace: project, agents, device: null }], null, Date.now()).reading, [project, agents]);
+  const reading = useMemo(() => prReading(hasPullRequests(project) ? [project] : [], Date.now()), [project]);
   const worktrees: DetailItem = { kind: "worktrees", workspace_id: project.id };
   const worktreesOpen = useDetailOpen(worktrees);
   const prs = status?.prs.open ?? null;

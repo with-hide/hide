@@ -41,8 +41,8 @@ pub(super) struct TaskPrOnlyPayload {
     pub(super) only_prs: bool,
 }
 
-/// The project the sidebar's 태스크 and PR lists show, or every project for
-/// none. A 현황 tile turns the sidebar to its list in the same event.
+/// The project the sidebar's 태스크 list shows, or every project for none.
+/// A 현황 tile turns the sidebar to its list in the same event.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SidebarProjectPayload {

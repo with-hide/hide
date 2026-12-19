@@ -8,10 +8,10 @@
 Web owner: `web/src/ProjectTool.tsx`, `web/src/projectStatus.ts` and `web/src/ProjectDetail.tsx` (the worktree table, 남은 것 and 작업 비용 as card tabs on a desk); core owners: `hide-core/src/agent_state/tally/project_status.rs` (the counts and 흘린 것), `hide-core/src/runtime/strays.rs` (마무리 맡기기, 놔두기 and 되돌리기), `hide-core/src/usage_ledger/project_cost.rs` (each session's spend) and `hide-core/src/usage_ledger/tasks.rs` (the tasks and the week).
 The Project tool is the rail's first tool and is about the project of the checkout in front (PRD lane-two-columns D-14, B26).
 Its head names the project, then its repository, path and machine on one dim line, then ⚙, which opens Project Settings, and `✕`, which closes the tool column.
-The left of the screen is state and the middle is work under way; this column is what came of it (PRD project-panel-results D-01), so it holds no list of what waits on the operator, which the sidebar's 태스크 and PR list already show.
+The left of the screen is state and the middle is work under way; this column is what came of it (PRD project-panel-results D-01), so it holds no list of what waits on the operator, which the sidebar's 태스크 list and Overview's PR tab already show.
 
 Under the head one line counts `세션 N · PR N · 워크트리 N` (B1, B2).
-세션 turns the sidebar to 태스크 narrowed to the project, PR to the PR list narrowed the same way, and 워크트리 opens the worktree table in the viewing column, reading pressed while the table shows, when a second press folds it.
+세션 turns the sidebar to 태스크 narrowed to the project, PR opens Overview's PR tab narrowed to the project, and 워크트리 opens the worktree table in the viewing column, reading pressed while the table shows, when a second press folds it.
 A project with no GitHub remote has no PR item, and after a failed read a ⚠ and the last read's age stand beside its number (B3).
 While Hide AI's summaries are on and the project has open missed work, `놓친 일 N` in the missed-work colour (`--missed`) ends the line and opens the Overview's backlog with the project's 놓친 일 unfolded (B4).
 A number is a quiet bar until the core has answered, and a 0 is drawn as 0 (B5).

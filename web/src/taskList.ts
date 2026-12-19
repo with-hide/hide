@@ -70,6 +70,8 @@ export function rowCount(bands: readonly TaskBand[]): number {
 export type TaskList = {
   /** The device's own open tasks, the folded ones and other devices' not counted. */
   total: number;
+  /** How many rows in the full unfiltered task list (open, resting, cleanup and archived) carry a pull request. */
+  prCount: number;
   groups: TaskGroup[];
   /** The 상태별 view's folds, drawn once under every group; `보관됨` the very last. */
   resting: TaskEntry[];
@@ -120,37 +122,27 @@ export function archivedHasPullRequest(row: ArchivedSession): boolean {
   return prMarkParts(row.members.flatMap((member) => member.pulls)) !== null;
 }
 
-/** How many rows in a task list (open, resting, cleanup and archived) carry a pull request. */
-export function taskPrCount(list: TaskList): number {
-  const inGroups = list.groups.reduce(
-    (sum, group) =>
-      sum
-      + group.entries.filter((entry) => taskHasPullRequest(entry.agent)).length
-      + group.resting.filter((entry) => taskHasPullRequest(entry.agent)).length
-      + group.cleanup.filter((entry) => taskHasPullRequest(entry.agent)).length
-      + group.archived.filter((entry) => archivedHasPullRequest(entry.row)).length,
-    0,
-  );
-  return inGroups
-    + list.resting.filter((entry) => taskHasPullRequest(entry.agent)).length
-    + list.cleanup.filter((entry) => taskHasPullRequest(entry.agent)).length
-    + list.archived.filter((entry) => archivedHasPullRequest(entry.row)).length;
-}
-
 export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: string, rows: ReadonlyMap<string, AgentRow>, projects: readonly Workspace[], view: TaskView, archivedRows: readonly ArchivedSession[] = [], asks: readonly OwnAsk[] = [], elsewhere: readonly ElsewhereTask[] = [], rests: readonly OwnAsk[] = [], onlyPrs = false): TaskList {
   const byCheckout = new Map(projects.flatMap((project) => project.checkouts.map((checkout) => [checkout.id, project] as const)));
   const entries: TaskEntry[] = [];
   const cards = [...(tasks?.cards ?? []).map((card) => ({ card, device: null, deviceId: null })), ...elsewhere];
+  let prCount = 0;
   for (const { card, device, deviceId: from } of cards) {
     const agent = rows.get(card.root);
     if (!agent) continue;
-    if (onlyPrs && !taskHasPullRequest(agent)) continue;
+    const hasPr = taskHasPullRequest(agent);
+    if (hasPr) prCount += 1;
+    if (onlyPrs && !hasPr) continue;
     entries.push({ card, agent, device, deviceId: from, project: card.checkouts.map((id) => byCheckout.get(id)).find((row) => row !== undefined) ?? null });
   }
   const open = entries.filter(({ card }) => card.group !== "resting" && card.group !== "cleanup");
   const resting = entries.filter(({ card }) => card.group === "resting");
   const cleanup = entries.filter(({ card }) => card.group === "cleanup");
-  const archived = (onlyPrs ? archivedRows.filter(archivedHasPullRequest) : archivedRows).map((row) => ({ row, project: archivedProject(row, projects) }));
+  const archived = archivedRows.flatMap((row) => {
+    const hasPr = archivedHasPullRequest(row);
+    if (hasPr) prCount += 1;
+    return !onlyPrs || hasPr ? [{ row, project: archivedProject(row, projects) }] : [];
+  });
   const shownAsks = onlyPrs ? [] : asks;
   const shownRests = onlyPrs ? [] : rests;
   const inTurn = new Set([...open.filter(({ card }) => card.group === "needs_you").map(({ agent }) => runAutomationId(agent)), ...shownAsks.map(automationOf)]);
@@ -163,7 +155,7 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
       const entries = inGroup(open, state);
       return { key: `state:${state}`, state, project: null, entries, bands: [band(state, entries, shownAsks, deviceId)], counts: {}, resting: [], rests: [], cleanup: [], archived: [] };
     }).filter((group) => rowCount(group.bands) > 0);
-    return { total: open.filter((entry) => entry.device === null).length, groups, resting, rests: restingItems, cleanup, archived };
+    return { total: open.filter((entry) => entry.device === null).length, prCount, groups, resting, rests: restingItems, cleanup, archived };
   }
   // One group per project, the projects that ask first, then in the order their first task stands (B6).
   const order: (Workspace | null)[] = [];
@@ -182,7 +174,7 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
     const counts: Partial<Record<TaskGroupState, number>> = Object.fromEntries(bands.map((band) => [band.state, rowCount([band])]));
     return { key: `project:${project?.id ?? ""}`, state: null, project, entries: bands.flatMap((band) => band.entries), bands, counts, resting: mine(resting), rests: restingItems.filter((own) => askProject(own) === project), cleanup: mine(cleanup), archived: archived.filter((entry) => entry.project === project) };
   });
-  return { total: open.filter((entry) => entry.device === null).length, groups, resting: [], rests: [], cleanup: [], archived: [] };
+  return { total: open.filter((entry) => entry.device === null).length, prCount, groups, resting: [], rests: [], cleanup: [], archived: [] };
 }
 
 /** The automation an item is about; null for a mission's, a Hide Bot thread's, or a paired machine's update. */

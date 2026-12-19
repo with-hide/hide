@@ -104,14 +104,23 @@ export function PrListScene({ params }: { params: URLSearchParams }) {
     });
     project.pull_requests = pulls;
     const rows = ROWS.filter((row) => row.mine || row.asked || row.bot).map((row) => {
-      const placed = row.draft ? { group: "drafts" as const, reason: { kind: "draft" as const, since_unix_ms: AT - 86_400_000 } } : reviewPlace(row.review ?? "not-required");
+      const placed = row.draft
+        ? { group: "drafts" as const, reason: { kind: "draft" as const, since_unix_ms: AT - 86_400_000 } }
+        : row.state === "failed"
+          ? { group: "blocked" as const, reason: { kind: "failed" as const, name: "ci", count: 1 } }
+          : row.checks === "pending"
+            ? { group: "waiting" as const, reason: { kind: "ci" as const, count: 1 } }
+            : row.asked && row.asked !== "none"
+              ? { group: "needs_you" as const, reason: { kind: "review" as const, name: row.author, since_unix_ms: AT - 3_600_000 } }
+              : reviewPlace(row.review ?? "not-required");
       const agent = row.agentIndex !== undefined ? base.agents[row.agentIndex] ?? null : null;
       return {
         number: row.number,
-        group: row.state === "failed" ? ("blocked" as const) : row.checks === "pending" ? ("working" as const) : placed.group,
+        group: placed.group,
         fold: null,
         reason: placed.reason,
         agents: agent ? [{ pane_id: agent.pane_id, occurrence: 0 }] : [],
+        by_agent: row.mine,
         agent_pane: agent?.pane_id ?? null,
         checkout_id: row.mine ? checkout.id : null,
         checkout_ids: row.mine ? [checkout.id] : [],

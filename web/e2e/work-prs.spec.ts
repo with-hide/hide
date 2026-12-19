@@ -20,7 +20,7 @@ import { setAgentState, startAgentInProject } from "./fixture-agents";
 import { startHided } from "./hided-fixture";
 import { fakeGh, git, head, holdReads, moveHead, releaseReads, skewCardHead, writes, type ExtraQuery } from "./work-prs-fixture";
 import { chord } from "./chords";
-import { chooseTheme, countSent, hideExplorer, registerFolder, screenshot, showExplorer, showProjectRow, showSidebarPrs, showTool } from "./wire";
+import { chooseTheme, countSent, hideExplorer, registerFolder, screenshot, showExplorer, showOverviewPrs, showProjectRow, showTool } from "./wire";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -68,7 +68,7 @@ async function openWork(page: Page, fn: (stack: { gh: { bin: string; state: stri
         control.send("github_request", { workspace_id: project.workspace, refresh: true });
       });
     }
-    await showSidebarPrs(page);
+    await showOverviewPrs(page);
     const work = page.locator('[data-overview-prs="true"]');
     await expect(work.locator("[data-pr]").first()).toBeVisible({ timeout: 30_000 });
     await fn({ gh, work, sent, last, daemon, project });
@@ -88,29 +88,40 @@ async function unfold(card: Locator, section: "files"): Promise<void> {
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
-test("the Overview PR list filters by review, agent, others and all, and says the state on each row", async ({ page }) => {
+test("the Overview PR list filters by review, agent, others and all, and says the core reason on each row", async ({ page }) => {
   await openWork(page, async ({ work }) => {
+    // The rail is the documents button, then Project · Memory | Explorer · Changes (PRD lane-two-columns B25, B41).
+    await expect(page.locator("[data-lane-tool]")).toHaveCount(5);
+    // The Project icon counts worktrees left behind, not the PRs that wait on the operator (PRD project-panel-results D-01).
+    await expect(page.locator('[data-lane-tool="project"] [data-lane-todo-count]')).toHaveCount(0);
+
     // The four chips: review, agent, other, all.
     const chips = await work.locator("[data-prs-filter]").evaluateAll((items) => items.map((item) => item.getAttribute("data-prs-filter")));
     expect(chips).toEqual(["review", "agent", "other", "all"]);
     const rowsShown = () => work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
     expect(await rowsShown()).toEqual(["31", "32", "33", "34", "35", "36"]);
+    // Review chip keeps only PRs asked of the operator (#33), not merge/update PRs (#31, #32).
     await work.locator('[data-prs-filter="review"]').click();
-    expect(await rowsShown()).toEqual(["31", "32", "33"]);
+    expect(await rowsShown()).toEqual(["33"]);
     await work.locator('[data-prs-filter="other"]').click();
     expect(await rowsShown()).toEqual(["33", "36"]);
     await work.locator('[data-prs-filter="all"]').click();
-    await expect(work.locator('[data-pr="31"] [data-pr-state-label]')).toHaveAttribute("data-pr-state-label", "mergeable");
-    await expect(work.locator('[data-pr="34"] [data-pr-state-label]')).toHaveAttribute("data-pr-state-label", "conflict");
-    await expect(work.locator('[data-pr="35"] [data-pr-state-label]')).toHaveAttribute("data-pr-state-label", "draft");
+    const reason = (number: number) => work.locator(`[data-pr="${number}"] [data-pr-reason]`);
+    await expect(reason(31)).toHaveAttribute("data-pr-reason", "merge");
+    await expect(reason(32)).toHaveAttribute("data-pr-reason", "update");
+    await expect(reason(33)).toHaveAttribute("data-pr-reason", "review");
+    await expect(reason(34)).toHaveAttribute("data-pr-reason", "conflict");
+    await expect(reason(35)).toHaveAttribute("data-pr-reason", "draft");
     await screenshot(page, "work-prs-light");
   });
 });
 
 // Issue #1189: the pull request list alone decides whether a project's read
-// succeeds. A question beside it that fails leaves the list standing and says
-// which question could not be read in the PR header's reason line.
+// succeeds. A question beside it that fails leaves the judgments derived from
+// it unknown, the list stays, and the warning line above it names which
+// question could not be read.
 const warning = (work: Locator) => work.locator('[data-prs-stale="true"]');
+const reasonOf = (work: Locator, number: number) => work.locator(`[data-pr="${number}"] [data-pr-reason]`).first();
 async function warnsWith(page: Page, work: Locator, text: string, name: string): Promise<void> {
   await expect(warning(work)).toContainText(text);
   const dir = process.env.HIDE_E2E_SCREENSHOT_DIR;
@@ -119,36 +130,54 @@ async function warnsWith(page: Page, work: Locator, text: string, name: string):
   await page.screenshot({ path: path.join(dir, `${name}.png`), clip: box });
 }
 
-test("an unreadable account keeps the open PR list and names the unread question", async ({ page }) => {
+test("an unreadable account keeps the open PR list and leaves every pull request's owner unjudged", async ({ page }) => {
   await openWork(
     page,
     async ({ work }) => {
       const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
       expect(shown).toEqual(["31", "32", "33", "34", "35", "36"]);
+      for (const number of [31, 32, 33, 34]) {
+        await expect(reasonOf(work, number)).toHaveAttribute("data-pr-reason", "unjudged");
+        await expect(reasonOf(work, number)).toContainText("Unsorted · can't tell if it is yours");
+      }
+      // Unknown owners are not misclassified into agent or other; only the bot (#36) is proven other.
+      await expect(work.locator('[data-prs-filter="agent"]')).toHaveAttribute("data-prs-filter-count", "0");
+      await expect(work.locator('[data-prs-filter="other"]')).toHaveAttribute("data-prs-filter-count", "1");
       await warnsWith(page, work, "GitHub read incomplete · could not read the signed-in account", "work-prs-unread-account-light");
     },
     { failing: ["account"] },
   );
 });
 
-test("unreadable review requests keep the list and name the unread question", async ({ page }) => {
+test("unreadable review requests keep the list and judge a team's ask only as unknown", async ({ page }) => {
   await openWork(
     page,
     async ({ work }) => {
       const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
       expect(shown).toEqual(["31", "32", "33", "34", "35", "36", "38"]);
+      await expect(reasonOf(work, 33)).toHaveAttribute("data-pr-reason", "review");
+      await expect(reasonOf(work, 38)).toHaveAttribute("data-pr-reason", "unjudged");
+      await expect(reasonOf(work, 38)).toContainText("Unsorted · can't tell if a review was asked of you");
+      // Only direct review #33 counts under review; unknown #38 is not guessed.
+      await expect(work.locator('[data-prs-filter="review"]')).toHaveAttribute("data-prs-filter-count", "1");
       await warnsWith(page, work, "GitHub read incomplete · could not read review requests", "work-prs-unread-review-requests-light");
     },
     { failing: ["review_requests"], teamAsk: true },
   );
 });
 
-test("an unreadable facts query keeps the list and names the merge queue and reviews", async ({ page }) => {
+test("an unreadable facts query keeps the list, holds back only the pull requests a queue could hold, and names the merge queue and reviews", async ({ page }) => {
   await openWork(
     page,
     async ({ work }) => {
       const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
       expect(shown).toEqual(["31", "32", "33", "34", "35", "36"]);
+      await expect(reasonOf(work, 33)).toHaveAttribute("data-pr-reason", "review");
+      await expect(reasonOf(work, 34)).toHaveAttribute("data-pr-reason", "conflict");
+      for (const number of [31, 32]) {
+        await expect(reasonOf(work, number)).toHaveAttribute("data-pr-reason", "unjudged");
+        await expect(reasonOf(work, number)).toContainText("Unsorted · can't tell if it is in the merge queue");
+      }
       await warnsWith(page, work, "GitHub read incomplete · could not read the merge queue, reviews", "work-prs-unread-merge-queue-light");
     },
     { failing: ["merge_queue"] },
@@ -161,6 +190,8 @@ test("all four extra questions failing still lists every open pull request and n
     async ({ work }) => {
       const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
       expect(shown).toEqual(["31", "32", "33", "34", "35", "36", "38"]);
+      await expect(reasonOf(work, 31)).toHaveAttribute("data-pr-reason", "unjudged");
+      await expect(reasonOf(work, 31)).toContainText("Unsorted · can't tell if it is yours");
       await warnsWith(page, work, "GitHub read incomplete · could not read the signed-in account, review requests, the merge queue, reviews", "work-prs-unread-all-light");
     },
     { failing: ["account", "review_requests", "merge_queue"], teamAsk: true },
@@ -254,7 +285,7 @@ test("the card opens as a desk tab and Merge goes out on the head it showed", as
     // The merged pull request's card draws no Merge, and reopening Overview › PR no longer lists it among open PRs.
     await expect(card.locator("[data-pr-card-merge]")).toHaveCount(0);
     await expect(card).toBeVisible();
-    await showSidebarPrs(page);
+    await showOverviewPrs(page);
     await expect(work.locator('[data-pr="31"]')).toHaveCount(0);
   });
 });
@@ -265,7 +296,7 @@ test("the lane chord brings the card back with its tool and alone, and another c
     const cardTab = page.locator('[role="tab"][data-tab-kind="card"]');
     await page.keyboard.press("Escape");
     await showTool(page, "project");
-    await showSidebarPrs(page);
+    await showOverviewPrs(page);
     await work.locator('[data-pr-row="31"]').click();
     const card = cardOf(page, 31);
     await expect(card).toBeVisible({ timeout: 30_000 });
@@ -331,7 +362,7 @@ test("in a stacked lane with the Project tool in front, every way of opening the
     };
     await toolInFront();
     // Overview's PR row.
-    await showSidebarPrs(page);
+    await showOverviewPrs(page);
     await work.locator('[data-pr-row="31"]').click();
     await expect(cardOf(page, 31)).toBeVisible({ timeout: 30_000 });
     await expect(screen).toHaveAttribute("data-lane-view", "documents");
@@ -376,7 +407,7 @@ test("a pull request row opens the card on its maker's standing desk with the ke
     // A closed lane coming up hands the keys to the desk on its own; the operator's case is the desk already standing.
     await page.locator(`[data-terminal-host="${makerPane}"]`).click();
     await expect(page.locator(`[data-terminal-host="${makerPane}"] textarea`)).toBeFocused();
-    await showSidebarPrs(page);
+    await showOverviewPrs(page);
     await work.locator('[data-pr-row="31"]').click();
     await expect(page.locator('[data-view-area-id] [role="tab"][data-tab-kind="card"][aria-selected="true"]')).toBeFocused();
     await page.keyboard.press(chord("close_tab"));
@@ -452,7 +483,7 @@ test("the list and the card read without sideways scrolling in each language and
       // The card on the desk, then Overview's PR list, both read without sideways scrolling.
       await expect(review).toBeVisible();
       await expect.poll(() => overflow(review)).toBeLessThanOrEqual(0);
-      await showSidebarPrs(page);
+      await showOverviewPrs(page);
       await expect(work.locator('[data-prs-view="board"]')).toBeVisible();
       await expect.poll(() => overflow(work.locator('[data-prs-view="board"]'))).toBeLessThanOrEqual(0);
       await screenshot(page, `work-prs-${language}-${theme}`);
@@ -461,6 +492,8 @@ test("the list and the card read without sideways scrolling in each language and
   });
 });
 
+// Overview › PR lists open pull requests only; a merged pull request's card is
+// opened from a task row's PR mark, a checkout row, or ⌘K (`pr_open`).
 test("a merged pull request opens its card and draws its parts, with no Merge", async ({ page }) => {
   await openWork(page, async ({ daemon, project }) => {
     await page.keyboard.press("Escape");

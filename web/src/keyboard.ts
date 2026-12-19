@@ -458,7 +458,7 @@ export function installKeyboard(actions: Actions): () => void {
       case "open_project_memory":
         return actions.openFrontProjectMemory();
       case "open_sidebar_prs":
-        return actions.openSidebarPrs();
+        return actions.openOverviewPrs();
       case "desk_terminal":
         return actions.deskTerminal();
       case "toggle_lane_documents":

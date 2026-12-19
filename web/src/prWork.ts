@@ -1,14 +1,15 @@
-// The PRs tool's list (PRD work-tab-pr-lens, sidebar-task-lens D-17): which pull requests
-// a scope lists, in the groups and with the reasons the core decided
-// (`hide-core/src/agent_state/work/board.rs`). This module only joins the
-// core's rows with the pull requests and agents they name, and counts what is
-// asked of the operator; it applies no grouping rule of its own.
+// Overview's PR list model (mission-170) and shared code-host reading state:
+// joins each project's open `workspace.pull_requests` with the core's personal
+// board rows (`agent_scope.prs.rows` from `hide-core/src/agent_state/work/board.rs`),
+// keeping holders (`row.agents`), agent ownership (`row.by_agent`), review asks
+// (`pr.work.asked_of_me`) and authorship (`pr.work.mine`, `author_is_bot`)
+// strictly on core-owned facts while leaving unread answers uncounted.
 
-import { scopeOccurrences, type PrBoard, type PrGroupId, type PrReason } from "./agentScope";
+import { scopeOccurrences, type PrBoard, type PrReason } from "./agentScope";
 import { readsHere } from "./devices";
-import { namedHost, samePull } from "./codeHost";
+import { namedHost } from "./codeHost";
 import { GH_REFUSAL_KEY, isGhRefusal, type GhRefusal } from "./githubFailure";
-import { rowPulls, settled } from "./prMark";
+import { settled } from "./prMark";
 import type { TFunction } from "i18next";
 import type { AgentRow, Device, ExtraQuery, GithubStatus, PullRequest, Workspace } from "./snapshot";
 
@@ -23,16 +24,6 @@ export type PrEntry = {
   row: PrBoard["rows"][number];
   reason: PrReason;
   agents: AgentRow[];
-};
-
-export type PrGroupView = {
-  group: PrGroupId;
-  /** The rows the group draws as rows. */
-  entries: PrEntry[];
-  /** The review asks of a team, folded into one line (D-15). */
-  team: PrEntry[];
-  /** The pull requests nothing has moved on for 7 days, folded into one line (D-11). */
-  old: PrEntry[];
 };
 
 /** How code host reads stand for the projects a list gathers (B39, B42, B43). */
@@ -56,17 +47,6 @@ export type HostReading = { key: string; name: string; program: string; reading:
 
 /** A status without a declaration is from a core before hosts, which read GitHub alone. */
 const UNDECLARED: Omit<HostReading, "reading"> = namedHost(null);
-
-export type PrListModel = {
-  groups: PrGroupView[];
-  /** Needs You rows that are not folded: the PRs side of the Work count. */
-  needsYou: PrEntry[];
-  reading: PrReading;
-  /** Projects of the scope that have a GitHub remote; none hides the PRs basis (B41). */
-  projects: number;
-  /** Every listed pull request, folded ones included. */
-  total: number;
-};
 
 export type PrScopeProject = { workspace: Workspace; agents: AgentRow[]; device: string | null };
 
@@ -182,59 +162,27 @@ function hostReadingOf(statuses: readonly GithubStatus[], now: number, firstFail
   return unread.length > 0 ? { state: "partial", unread } : { state: "ready" };
 }
 
-/**
- * The list of `projects`, in the core's groups. `only` is the checkout the
- * scope chip narrows to (D-19): the pull requests that checkout's sessions
- * made or worked on, as the core named them (`checkout_ids`).
- */
-export function prListModel(projects: readonly PrScopeProject[], only: string | null, now: number): PrListModel {
-  const scoped = projects.filter((project) => hasPullRequests(project.workspace));
-  const byGroup = new Map<PrGroupId, PrGroupView>();
-  const needsYou: PrEntry[] = [];
-  let total = 0;
-  for (const { workspace, agents, device } of scoped) {
-    const board = workspace.agent_scope.prs;
-    const pulls = new Map((workspace.pull_requests ?? []).map((pr) => [pr.number, pr]));
-    for (const group of board.groups) {
-      const view = byGroup.get(group.group) ?? { group: group.group, entries: [], team: [], old: [] };
-      byGroup.set(group.group, view);
-      for (const number of group.numbers) {
-        const row = board.rows.find((candidate) => candidate.number === number);
-        const pr = pulls.get(number);
-        if (!row || !pr) throw new Error(`Core PR row without its pull request: ${workspace.id}#${number}`);
-        if (only !== null && !row.checkout_ids.includes(only)) continue;
-        const entry: PrEntry = { key: `${workspace.id}#${number}`, project: workspace, device, pr, row, reason: row.reason, agents: scopeOccurrences(row.agents, agents) };
-        total += 1;
-        if (row.fold === "team") view.team.push(entry);
-        else if (row.fold === "old") view.old.push(entry);
-        else view.entries.push(entry);
-        if (group.group === "needs_you" && row.fold === null) needsYou.push(entry);
-      }
-    }
-  }
-  const order: PrGroupId[] = ["needs_you", "working", "blocked", "waiting", "drafts", "bots", "merged"];
-  const groups = order.flatMap((group) => {
-    const view = byGroup.get(group);
-    return view && view.entries.length + view.team.length + view.old.length > 0 ? [view] : [];
-  });
-  return { groups, needsYou, reading: prReading(scoped.map((project) => project.workspace), now), projects: scoped.length, total };
-}
-
 /** Whether the card can be opened for this project by this core; another machine's project goes to GitHub. */
 export function opensCard(workspace: Workspace, devices: readonly Device[] | null | undefined): boolean {
   return readsHere(workspace, devices);
 }
 
-/** The groups that start folded (B7): everything after Needs You and Agent is working and Blocked. */
-export const FOLDED_GROUPS: ReadonlySet<PrGroupId> = new Set(["waiting", "drafts", "bots", "merged"]);
-
 /** The entry of one pull request wherever the core placed it, for a card opened on a PR the list may not show. */
 export function findPrEntry(scope: PrScopeProject, number: number): PrEntry | null {
-  const [model] = [prListModel([scope], null, Date.now())];
-  for (const group of model.groups) {
-    for (const entry of [...group.entries, ...group.team, ...group.old]) if (entry.pr.number === number) return entry;
-  }
-  return null;
+  const { workspace, agents, device } = scope;
+  if (!hasPullRequests(workspace)) return null;
+  const row = workspace.agent_scope.prs.rows.find((candidate) => candidate.number === number);
+  const pr = (workspace.pull_requests ?? []).find((candidate) => candidate.number === number);
+  if (!row || !pr) return null;
+  return {
+    key: `${workspace.id}#${number}`,
+    project: workspace,
+    device,
+    pr,
+    row,
+    reason: row.reason,
+    agents: scopeOccurrences(row.agents, agents),
+  };
 }
 
 /** The four filter chips of the Overview's PR part, in display order. */
@@ -249,12 +197,14 @@ export type OverviewPrEntry = {
   pr: PullRequest;
   /** The core board row when the core listed this PR; null for another person's PR outside the personal board. */
   row: PrBoard["rows"][number] | null;
-  /** Live agents holding or working on this PR, urgent board agents first. */
+  /** Live agents holding or working on this PR, as the core ordered `row.agents`. */
   agents: AgentRow[];
-  /** Whether the pull request waits for review or operator action (`리뷰 기다림`). */
+  /** True only when the core proved a review was asked of the operator or their team (`asked_of_me === "direct" | "team"`). */
   needsReview: boolean;
-  /** Whether Hide's agents or the signed-in operator opened/hold it (`에이전트가 연 것`); false is `다른 사람`. */
+  /** True only when the core recorded an agent session or live agent on this PR (`row.by_agent` or `row.agents`). */
   byAgent: boolean;
+  /** True only when not `byAgent` and the core proved another person or a bot opened it (`mine === false` or `author_is_bot`). Unread `mine == null` stays unknown (false for both `byAgent` and `byOther`). */
+  byOther: boolean;
 };
 
 export type OverviewPrModel = {
@@ -265,13 +215,12 @@ export type OverviewPrModel = {
   projects: number;
 };
 
-function prMatchesSession(pr: PullRequest, agent: AgentRow): boolean {
-  return rowPulls(agent).some((pull) => (pr.reference && pull.reference ? samePull(pr.reference, pull.reference) : pull.number === pr.number && pull.url === pr.url));
-}
-
 /**
- * Every open pull request of `projects`, others' included, classified for the
- * Overview's four chips (`리뷰 기다림`, `에이전트가 연 것`, `다른 사람`, `전체`).
+ * Every open pull request of `projects`, others' included, narrowed by core
+ * facts for the Overview's four chips (`리뷰 기다림`, `에이전트가 연 것`,
+ * `다른 사람`, `전체`). Unread account or review-request answers remain
+ * unknown: never counted into a decided chip, while `row.reason` carries the
+ * core's `unjudged` line.
  */
 export function overviewPrModel(projects: readonly PrScopeProject[], now: number): OverviewPrModel {
   const scoped = projects.filter((project) => hasPullRequests(project.workspace));
@@ -282,18 +231,11 @@ export function overviewPrModel(projects: readonly PrScopeProject[], now: number
     for (const pr of workspace.pull_requests ?? []) {
       if (pr.badge === "merged" || pr.badge === "closed" || settled(pr.state)) continue;
       const row = byNumber.get(pr.number) ?? null;
-      const boardAgents = row ? scopeOccurrences(row.agents, agents) : [];
-      const seen = new Set(boardAgents.map((agent) => agent.pane_id));
-      const extraAgents = agents.filter((agent) => !seen.has(agent.pane_id) && prMatchesSession(pr, agent));
-      const holders = [...boardAgents, ...extraAgents];
-      const hasCheckout = (row?.checkout_ids.length ?? 0) > 0 || workspace.checkouts.some((checkout) => checkout.pull_request?.number === pr.number);
-      const byAgent = holders.length > 0 || hasCheckout || (pr.work?.mine === true && !pr.work.author_is_bot);
-      const needsReview =
-        pr.work?.asked_of_me === "direct"
-        || pr.work?.asked_of_me === "team"
-        || row?.group === "needs_you"
-        || (!pr.is_draft && pr.review === "review_required" && row?.group !== "working" && row?.group !== "blocked");
-      entries.push({ key: `${workspace.id}#${pr.number}`, project: workspace, device, pr, row, agents: holders, needsReview, byAgent });
+      const holders = row ? scopeOccurrences(row.agents, agents) : [];
+      const byAgent = row?.by_agent === true || holders.length > 0;
+      const byOther = !byAgent && (pr.work?.mine === false || pr.work?.author_is_bot === true);
+      const needsReview = pr.work?.asked_of_me === "direct" || pr.work?.asked_of_me === "team";
+      entries.push({ key: `${workspace.id}#${pr.number}`, project: workspace, device, pr, row, agents: holders, needsReview, byAgent, byOther });
     }
   }
   entries.sort((left, right) => {
@@ -308,7 +250,7 @@ export function overviewPrModel(projects: readonly PrScopeProject[], now: number
   });
   const review = entries.filter((entry) => entry.needsReview).length;
   const agent = entries.filter((entry) => entry.byAgent).length;
-  const other = entries.length - agent;
+  const other = entries.filter((entry) => entry.byOther).length;
   return {
     entries,
     counts: { review, agent, other, all: entries.length },
@@ -325,43 +267,8 @@ export function overviewPrEntries(model: OverviewPrModel, filter: OverviewPrFilt
     case "agent":
       return model.entries.filter((entry) => entry.byAgent);
     case "other":
-      return model.entries.filter((entry) => !entry.byAgent);
+      return model.entries.filter((entry) => entry.byOther);
     case "all":
       return model.entries;
   }
-}
-
-export type OverviewPrState = { kind: string; label: string; tone: string };
-
-/** Concise state label and semantic colour at the right end of an Overview PR row. */
-export function overviewPrState(entry: OverviewPrEntry, t: TFunction<"translation">): OverviewPrState {
-  const { pr, row } = entry;
-  if (pr.is_draft || pr.state === "draft") {
-    return { kind: "draft", label: t("agentSessions.pr.draft"), tone: "text-pr-draft" };
-  }
-  if (pr.review === "changes_requested" || row?.reason.kind === "changes") {
-    return { kind: "changes", label: t("board.review.changes"), tone: "text-pr-failed" };
-  }
-  if (row?.reason.kind === "conflict") {
-    return { kind: "conflict", label: t("overviewRedesign.prState.conflict"), tone: "text-pr-failed" };
-  }
-  if (pr.state === "failed" || pr.checks === "failed") {
-    return { kind: "failed", label: t("overviewRedesign.prState.failed"), tone: "text-pr-failed" };
-  }
-  if (row?.reason.kind === "ci" || pr.checks === "pending") {
-    return { kind: "ci_pending", label: t("overviewRedesign.prState.ciPending"), tone: "text-pr-pending" };
-  }
-  if (row?.reason.kind === "queued") {
-    return { kind: "queued", label: t("overviewRedesign.prState.queued"), tone: "text-pr-pending" };
-  }
-  if (pr.state === "mergeable" || row?.reason.kind === "merge") {
-    return { kind: "mergeable", label: t("agentSessions.pr.mergeable"), tone: "text-pr-mergeable" };
-  }
-  if (pr.work?.asked_of_me === "direct" || pr.work?.asked_of_me === "team" || pr.review === "review_required") {
-    return { kind: "review_required", label: t("board.review.required"), tone: "text-warning" };
-  }
-  if (pr.state === "pending") {
-    return { kind: "pending", label: t("agentSessions.pr.pending"), tone: "text-pr-pending" };
-  }
-  return { kind: "open", label: t("requests.badge.open"), tone: "text-muted-foreground" };
 }

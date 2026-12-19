@@ -114,7 +114,7 @@ export async function showProjectMemory(page: Page): Promise<void> {
 }
 
 /** Opens the Overview's PR tab (`[data-overview-prs="true"]`). */
-export async function showSidebarPrs(page: Page): Promise<void> {
+export async function showOverviewPrs(page: Page): Promise<void> {
   const prs = page.locator('[data-overview-prs="true"]');
   if (await prs.isVisible().catch(() => false)) return;
   const tab = page.locator('[data-main-tab="prs"]');

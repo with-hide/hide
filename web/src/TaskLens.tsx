@@ -32,7 +32,7 @@ import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { RowButton } from "./components/ui/row-button";
 import { Keycap } from "./components/ui/keycap";
-import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
+import { ToggleChip, ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { RowTimeSlot } from "./components/row-time-slot";
 import { taskRowSince } from "./rowSince";
 import { EntryContextMenu, type MenuEntry } from "./components/entry-menu";
@@ -58,7 +58,7 @@ import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
 import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, sidebarLensOf, type AgentRow, type TaskView } from "./snapshot";
 import { useShellStore } from "./store";
 import { useShallow } from "zustand/react/shallow";
-import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskPrCount, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
+import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
 import { PeerWorkRows, usePeerEntries } from "./GuestWorkRows";
@@ -161,9 +161,8 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const works = useMemo(() => (filter || !local ? [] : listedWorks(notices, threads, deviceId)), [filter, local, notices, threads, deviceId]);
   const lines = useMemo(() => (works.length === 0 ? asks : [...asks, ...works]), [asks, works]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
-  const allList = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, false), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests]);
-  const prCount = useMemo(() => taskPrCount(allList), [allList]);
-  const list = useMemo(() => (prOnly ? taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, true) : allList), [prOnly, allList, scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests]);
+  const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly]);
+  const prCount = list.prCount;
   // A connected machine's own rows and lines are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49, mission-135 peer):
   // the same entries the groups draw (`usePeerEntries`), so a machine that tells only its own line is drawn too.
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).
@@ -177,17 +176,17 @@ export function TaskLens({ actions }: { actions: Actions }) {
       <div className="flex shrink-0 flex-wrap items-center gap-x-xs gap-y-xxs px-md py-xs text-micro text-muted-foreground">
         <div className="flex min-w-0 flex-wrap items-center gap-xs">
           <SidebarProjectFilter deviceId={deviceId} actions={actions} />
-          <Button
-            variant={prOnly ? "tint" : "secondary"}
-            size="inline"
-            aria-pressed={prOnly}
+          <ToggleChip
+            pressed={prOnly}
+            onPressedChange={(next) => actions.setTaskPrOnly(next)}
+            variant="tint"
+            size="xs"
             data-task-pr-filter={prOnly ? "on" : "off"}
             data-task-pr-count={scope ? prCount : undefined}
-            onClick={() => actions.setTaskPrOnly(!prOnly)}
-            className={cn("rounded-full px-xs py-px text-micro tabular-nums", prOnly ? "font-medium" : "font-normal text-subtle-foreground hover:text-foreground")}
+            className="tabular-nums"
           >
             {scope ? t("taskLens.prFilter", { count: prCount }) : t("taskLens.prFilterLoading")}
-          </Button>
+          </ToggleChip>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-xs">
           <span className="shrink-0 tabular-nums" data-task-count={scope ? list.total : undefined}>{scope ? t("taskLens.count", { count: list.total }) : t("taskLens.countLoading")}</span>

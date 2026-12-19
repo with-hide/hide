@@ -110,14 +110,19 @@ afterEach(async () => {
 });
 
 describe("overviewPrModel", () => {
-  it("lists every open PR of the project including others' outside the personal board, and excludes merged/closed", () => {
+  it("lists every open PR including others' outside the personal board, classifies strictly from core facts, and excludes merged/closed", () => {
     const agent = legacyAgentRow({ id: "p1", pane_id: "p1", identity_label: "Rex UI · 포커스 손보기", agent_kind: "claude", mark: "going", group: "working", status_code: "working" });
     const pulls = [
+      // Live agent + mergeable needs_you (merge is NOT a review ask)
       pr(4171, { title: "Agent mergeable", state: "mergeable", work: { ...pr(4171).work!, mine: true } }),
+      // Recorded agent session (`by_agent: true`), currently idle (`agents: []`)
       pr(4179, { title: "Agent CI running", state: "pending", checks: "pending", work: { ...pr(4179).work!, mine: true } }),
+      // Operator hand-opened PR (no agent session): stays in 전체, neither agent nor other
+      pr(4180, { title: "Hand-opened PR", state: "mergeable", work: { ...pr(4180).work!, mine: true } }),
+      // External PR asked of me -> 리뷰 기다림 + 다른 사람
       pr(3589, { title: "External review ask", badge: "review", state: "pending", review: "review_required", work: { ...pr(3589).work!, author: "contributor", mine: false, asked_of_me: "direct" } }),
-      // Another person's open PR not asked of me and not in agent_scope.prs.rows
-      pr(3590, { title: "Teammate open PR", state: "pending", work: { ...pr(3590).work!, author: "teammate", mine: false, asked_of_me: "none" } }),
+      // Another person's open PR not asked of me and not in agent_scope.prs.rows (even with review_required, NOT in 리뷰 기다림)
+      pr(3590, { title: "Teammate open PR", state: "pending", review: "review_required", work: { ...pr(3590).work!, author: "teammate", mine: false, asked_of_me: "none" } }),
       pr(4152, { title: "Bot failed checks", state: "failed", checks: "failed", work: { ...pr(4152).work!, author: "dependabot", author_is_bot: true, mine: false } }),
       pr(4100, { title: "Already merged", badge: "merged", state: "merged" }),
       pr(4099, { title: "Already closed", badge: "closed", state: "closed" }),
@@ -127,25 +132,51 @@ describe("overviewPrModel", () => {
       ...emptyScope(),
       prs: {
         rows: [
-          { number: 4171, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [{ pane_id: "p1", occurrence: 0 }], agent_pane: "p1", checkout_id: "hide-main", checkout_ids: ["hide-main"], issue: null },
-          { number: 4179, group: "working", fold: null, reason: { kind: "ci", count: 1 }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
-          { number: 3589, group: "needs_you", fold: null, reason: { kind: "review", name: "contributor" }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
-          { number: 4152, group: "blocked", fold: null, reason: { kind: "failed", name: "ci" }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 4171, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [{ pane_id: "p1", occurrence: 0 }], by_agent: true, agent_pane: "p1", checkout_id: "hide-main", checkout_ids: ["hide-main"], issue: null },
+          { number: 4179, group: "working", fold: null, reason: { kind: "ci", count: 1 }, agents: [], by_agent: true, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 4180, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 3589, group: "needs_you", fold: null, reason: { kind: "review", name: "contributor" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 4152, group: "blocked", fold: null, reason: { kind: "failed", name: "ci" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
         ],
         groups: [
-          { group: "needs_you", numbers: [4171, 3589] },
+          { group: "needs_you", numbers: [4171, 4180, 3589] },
           { group: "working", numbers: [4179] },
           { group: "blocked", numbers: [4152] },
         ],
-        needs_you: 2,
+        needs_you: 3,
       },
     };
     const model = overviewPrModel([{ workspace: ws, agents: [agent], device: null }], AT);
-    expect(model.counts).toEqual({ review: 2, agent: 2, other: 3, all: 5 });
-    expect(overviewPrEntries(model, "all").map((entry) => entry.pr.number).sort()).toEqual([3589, 3590, 4152, 4171, 4179]);
-    expect(overviewPrEntries(model, "review").map((entry) => entry.pr.number).sort()).toEqual([3589, 4171]);
+    expect(model.counts).toEqual({ review: 1, agent: 2, other: 3, all: 6 });
+    expect(overviewPrEntries(model, "all").map((entry) => entry.pr.number).sort()).toEqual([3589, 3590, 4152, 4171, 4179, 4180]);
+    expect(overviewPrEntries(model, "review").map((entry) => entry.pr.number)).toEqual([3589]);
     expect(overviewPrEntries(model, "agent").map((entry) => entry.pr.number).sort()).toEqual([4171, 4179]);
     expect(overviewPrEntries(model, "other").map((entry) => entry.pr.number).sort()).toEqual([3589, 3590, 4152]);
+  });
+
+  it("keeps unread account and review-request answers uncounted instead of misclassifying them", () => {
+    const pulls = [
+      pr(31, { title: "Owner unknown", state: "mergeable", work: { ...pr(31).work!, mine: null, asked_of_me: "none" } }),
+      pr(32, { title: "Review ask unknown", state: "pending", work: { ...pr(32).work!, author: "teammate", mine: false, asked_of_me: "unknown" } }),
+      pr(36, { title: "Bot PR stays known", state: "failed", checks: "failed", work: { ...pr(36).work!, author: "dependabot", author_is_bot: true, mine: null } }),
+    ];
+    const ws = project("hide", pulls);
+    ws.agent_scope = {
+      ...emptyScope(),
+      prs: {
+        rows: [
+          { number: 31, group: "waiting", fold: null, reason: { kind: "unjudged", text: "account" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 32, group: "waiting", fold: null, reason: { kind: "unjudged", text: "review_requests" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 36, group: "bots", fold: null, reason: { kind: "failed", name: "ci" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+        ],
+        groups: [{ group: "waiting", numbers: [31, 32] }, { group: "bots", numbers: [36] }],
+        needs_you: 0,
+      },
+    };
+    const model = overviewPrModel([{ workspace: ws, agents: [], device: null }], AT);
+    expect(model.counts).toEqual({ review: 0, agent: 0, other: 2, all: 3 });
+    expect(overviewPrEntries(model, "other").map((entry) => entry.pr.number).sort()).toEqual([32, 36]);
+    expect(overviewPrEntries(model, "all").map((entry) => entry.pr.number).sort()).toEqual([31, 32, 36]);
   });
 });
 
@@ -166,7 +197,7 @@ describe("OverviewPrs", () => {
     document.body.append(container);
     const root = createRoot(container);
     await act(async () => root.render(
-      <TooltipProvider>
+      <TooltipProvider delayDuration={0}>
         <OverviewPrs model={model} actions={actions} project={workspaces.length === 1 ? workspaces[0]! : null} showProject={workspaces.length > 1} />
       </TooltipProvider>,
     ));
@@ -177,20 +208,21 @@ describe("OverviewPrs", () => {
     };
   }
 
-  it("switches across the four chips, draws holder and state, and opens the PR card on press", async () => {
+  it("switches across the four chips, draws core ReasonLine and fallback state, shows the hover card, and opens the PR card on press", async () => {
     const agent = legacyAgentRow({ id: "p1", pane_id: "p1", identity_label: "Rex UI · 포커스 손보기", agent_kind: "claude", mark: "going", group: "working", status_code: "working" });
     const ws = project("hide", [
       pr(4171, { title: "fix: pane focus depth", state: "mergeable", work: { ...pr(4171).work!, mine: true } }),
       pr(3589, { title: "feat: pin sessions", badge: "review", state: "pending", review: "review_required", work: { ...pr(3589).work!, author: "외부 기여자", mine: false, asked_of_me: "direct" } }),
+      pr(3590, { title: "chore: teammate outside personal board", state: "pending", work: { ...pr(3590).work!, author: "teammate", mine: false, asked_of_me: "none" } }),
       pr(4152, { title: "build: bump deps", state: "failed", checks: "failed", work: { ...pr(4152).work!, author: "dependabot", author_is_bot: true, mine: false } }),
     ]);
     ws.agent_scope = {
       ...emptyScope(),
       prs: {
         rows: [
-          { number: 4171, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [{ pane_id: "p1", occurrence: 0 }], agent_pane: "p1", checkout_id: "hide-main", checkout_ids: ["hide-main"], issue: null },
-          { number: 3589, group: "needs_you", fold: null, reason: { kind: "review", name: "외부 기여자" }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
-          { number: 4152, group: "blocked", fold: null, reason: { kind: "failed", name: "ci" }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 4171, group: "needs_you", fold: null, reason: { kind: "merge" }, agents: [{ pane_id: "p1", occurrence: 0 }], by_agent: true, agent_pane: "p1", checkout_id: "hide-main", checkout_ids: ["hide-main"], issue: null },
+          { number: 3589, group: "needs_you", fold: null, reason: { kind: "review", name: "외부 기여자" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
+          { number: 4152, group: "blocked", fold: null, reason: { kind: "failed", name: "ci" }, agents: [], by_agent: false, agent_pane: null, checkout_id: null, checkout_ids: [], issue: null },
         ],
         groups: [{ group: "needs_you", numbers: [4171, 3589] }, { group: "blocked", numbers: [4152] }],
         needs_you: 2,
@@ -205,16 +237,39 @@ describe("OverviewPrs", () => {
       expect(container.querySelector('[data-prs-filter="other"]')?.textContent).toContain("다른 사람");
       expect(container.querySelector('[data-prs-filter="all"]')?.textContent).toBe("전체");
 
-      // Holder and semantic state labels
+      // Board rows draw core ReasonLine; PRs outside the personal board draw the core pr.state word
       expect(container.querySelector('[data-pr="4171"] [data-pr-holder="agent"]')?.textContent).toContain("Rex UI · 포커스 손보기");
-      expect(container.querySelector('[data-pr="4171"] [data-pr-state-label="mergeable"]')?.textContent).toBe("머지 가능");
+      expect(container.querySelector('[data-pr="4171"] [data-pr-reason="merge"]')?.textContent).toContain("머지");
       expect(container.querySelector('[data-pr="3589"] [data-pr-holder="author"]')?.textContent).toBe("외부 기여자");
-      expect(container.querySelector('[data-pr="4152"] [data-pr-state-label="failed"]')?.textContent).toBe("검사 실패");
+      expect(container.querySelector('[data-pr="3589"] [data-pr-reason="review"]')).not.toBeNull();
+      expect(container.querySelector('[data-pr="3590"] [data-pr-state-label="pending"]')).not.toBeNull();
+      expect(container.querySelector('[data-pr="4152"] [data-pr-reason="failed"]')?.textContent).toContain("ci");
       expect(container.querySelector('[data-prs-host-link]')?.textContent).toContain("GitHub");
+
+      // ArrowDown on a filter chip stays on the chips and does not jump into the PR rows
+      const firstChip = container.querySelector<HTMLButtonElement>('[data-prs-filter="review"]')!;
+      await act(async () => {
+        firstChip.focus();
+        firstChip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      });
+      expect(document.activeElement?.getAttribute("data-pr-focus")).toBeNull();
+
+      // Focusing a row opens the PR hover card preview (`CheckoutCardHint`)
+      const rowButton = container.querySelector<HTMLButtonElement>('[data-pr-row="4171"]')!;
+      await act(async () => {
+        rowButton.focus();
+      });
+      const hoverCard = document.body.querySelector('[data-checkout-card="pull_request"]');
+      expect(hoverCard).not.toBeNull();
+      expect(hoverCard?.textContent).toContain("fix: pane focus depth");
 
       // Switch to 다른 사람 chip
       await act(async () => container.querySelector<HTMLButtonElement>('[data-prs-filter="other"]')!.click());
-      expect([...container.querySelectorAll("[data-pr]")].map((row) => row.getAttribute("data-pr"))).toEqual(["3589", "4152"]);
+      expect([...container.querySelectorAll("[data-pr]")].map((row) => row.getAttribute("data-pr"))).toEqual(["3589", "3590", "4152"]);
+
+      // Switch to 리뷰 기다림 chip: only review-asked PRs
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-prs-filter="review"]')!.click());
+      expect([...container.querySelectorAll("[data-pr]")].map((row) => row.getAttribute("data-pr"))).toEqual(["3589"]);
 
       // Switch to 에이전트가 연 것 chip and open the PR card
       await act(async () => container.querySelector<HTMLButtonElement>('[data-prs-filter="agent"]')!.click());

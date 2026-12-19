@@ -2775,7 +2775,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * or a list not tied to one pull request. Opens Overview on the PR tab
      * for the front device.
      */
-    openSidebarPrs() {
+    openOverviewPrs() {
       this.openOverview(frontDeviceId(rest()), { view: "prs" });
     },
 

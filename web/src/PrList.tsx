@@ -17,12 +17,13 @@ import { type GhRefusal } from "./githubFailure";
 import { holdsCommandKey } from "./host";
 import { cn } from "./lib/utils";
 import { checkoutCard, pullRequestCard } from "./projects";
+import { PR_LOOK } from "./prMark";
+import { ReasonLine } from "./prReason";
 import {
   blockedLines,
   opensCard,
   OVERVIEW_PR_FILTERS,
   overviewPrEntries,
-  overviewPrState,
   readingWarning,
   type OverviewPrEntry,
   type OverviewPrFilter,
@@ -92,7 +93,7 @@ export function OverviewPrs({
   const repo = project ? hostRepository(project) : null;
   const host = project ? namedHost(projectHost(project)) : null;
 
-  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+  const keys = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : null;
     if (step === null && event.key !== "Home" && event.key !== "End") return;
@@ -157,7 +158,7 @@ export function OverviewPrs({
           ))}
         </div>
       ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-md" data-prs-view="board" onKeyDown={keys}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-md" data-prs-view="board">
           <ToggleGroup
             type="single"
             variant="tint"
@@ -195,7 +196,7 @@ export function OverviewPrs({
               </Button>
             </div>
           ) : (
-            <ul className="flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-card" role="list">
+            <ul className="flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-card" role="list" onKeyDown={keys}>
               {shown.map((entry) => (
                 <OverviewPrRow key={entry.key} entry={entry} actions={actions} showProject={showProject} cardHosts={cardHosts} />
               ))}
@@ -232,7 +233,6 @@ function OverviewPrRow({
   const canCard = opensCard(project, devices);
   const checkoutId = activeCheckout(entry);
   const open = () => (canCard ? actions.openPrCard(project.id, pr.number, checkoutId) : github());
-  const state = overviewPrState(entry, t);
   const review = prReview(pr);
   const checkout = checkoutId ? project.checkouts.find((candidate) => candidate.id === checkoutId) ?? null : null;
   const hoverCard = useMemo(
@@ -278,10 +278,14 @@ function OverviewPrRow({
         ) : null}
         <Holder entry={entry} actions={actions} />
         {review ? <ReviewerMarks review={review} /> : null}
-        <span className={cn("shrink-0 text-caption font-medium", state.tone)} data-pr-state-label={state.kind}>
-          {state.label}
-        </span>
-        <RowActions entry={entry} cardHosts={cardHosts} actions={actions} linking={linking} onLinking={setLinking} hasRow={row !== null} />
+        {row ? (
+          <ReasonLine reason={row.reason} group={row.group} className="shrink-0 text-caption" />
+        ) : (
+          <span className={cn("shrink-0 text-caption font-medium", PR_LOOK[pr.state].tone)} data-pr-state-label={pr.state}>
+            {t(`agentSessions.pr.${pr.state}`)}
+          </span>
+        )}
+        <RowActions entry={entry} cardHosts={cardHosts} actions={actions} linking={linking} onLinking={setLinking} />
       </div>
     </li>
   );
@@ -342,14 +346,12 @@ function RowActions({
   actions,
   linking,
   onLinking,
-  hasRow,
 }: {
   entry: OverviewPrEntry;
   cardHosts: CardHosts;
   actions: Actions;
   linking: boolean;
   onLinking: (open: boolean) => void;
-  hasRow: boolean;
 }) {
   const { t } = useInterfaceTranslation();
   const { pr, project, row } = entry;
@@ -358,7 +360,8 @@ function RowActions({
   const worktree = checkout?.is_worktree === true && checkout.is_primary !== true;
   const local = project.tasks?.source?.kind === "local";
   const host = projectActionHost(project, cardHosts(project.id, pr.number));
-  const linkable = (!hasRow || row?.issue === null) && offers(host, "issues") && (!local || (worktree && !folderGone));
+  const hasIssue = row !== null ? row.issue !== null : (pr.closing_issues?.length ?? 0) > 0;
+  const linkable = !hasIssue && offers(host, "issues") && (!local || (worktree && !folderGone));
   const handover = offers(host, "handover");
   const delegate = () => useUiStore.getState().setWorkspaceDialog({ kind: "pr_delegate", workspaceId: project.id, prNumber: pr.number });
 

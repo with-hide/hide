@@ -1,7 +1,7 @@
 import type { Catalog, Catalogs } from "../schema";
 
-// The sidebar's 프로젝트 | 태스크 switch and 태스크 list, the lane's 보기
-// slot and the PR list (PRD sidebar-task-lens).
+// The sidebar's 프로젝트 | 태스크 switch, 태스크 list (including its PR filter
+// chip) and the lane's 보기 slot (PRD sidebar-task-lens; mission-170).
 export const taskLensEnglish = {
   "taskLens.switch": "Sidebar list",
   "taskLens.lens.projects": "Projects",

@@ -1,6 +1,6 @@
 // Flow 10's world: two invented projects, one whose remote is on GitHub and one
-// on gitlab.com, each with an agent at work. The core read both, so the
-// sidebar's PR list holds GitHub's pull request beside the gitlab.com
+// on gitlab.com, each with an agent at work. The core read both, so Overview's
+// PR tab holds GitHub's pull request beside the gitlab.com
 // project's merge requests, each project's checkout names the host that read
 // it (`GithubStatus.host`), and each pull request carries the reference its
 // host made (`ChangeRequestRef`). The world answers the sidebar's lists and a
@@ -147,7 +147,7 @@ function apply(model: GitlabModel, event: CoreEvent): GitlabModel | null {
       const lens = (p.lens as SidebarLens | undefined) ?? nextSidebarLens(model.lens);
       return lens === model.lens ? null : { ...model, lens };
     }
-    // ⇧⌘R and the 이슈 없는 PR line: the sidebar turns to the list it names.
+    // Narrowing the sidebar's 태스크 list to one project turns the sidebar to it.
     case "sidebar_project_set": {
       const lens = p.lens as SidebarLens | undefined;
       return !lens || lens === model.lens ? null : { ...model, lens };

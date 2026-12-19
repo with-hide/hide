@@ -157,11 +157,12 @@ Selection, pan and zoom stay local to the mounted view, and closing the view sto
 
 ### PR
 
-Web owners are `web/src/PrList.tsx` (`OverviewPrs`) and `web/src/prWork.ts` (`overviewPrModel`, `overviewPrEntries`, `overviewPrState`).
+Web owners are `web/src/PrList.tsx` (`OverviewPrs`) and `web/src/prWork.ts` (`overviewPrModel`, `overviewPrEntries`).
 The PR tab lists every open pull request of the chosen device and optional project scope, other people's open pull requests included (excluding merged and closed ones); ⇧⌘R (`Open PR list`) and the Project tool's PR count open this tab.
 Its header shows `PR`, the scoped open count (`<project> · 열린 것 N` or `열린 것 N`), and a host link (`GitHub ↗` / `GitLab ↗`) when scoped to one repository.
-Four filter chips in order narrow the list: `리뷰 기다림 N` (asked of me or my team, `needs_you`, or open non-draft awaiting review), `에이전트가 연 것 N` (linked agent/checkout or signed-in author), `다른 사람 N` (every other open pull request), and `전체`.
-Each row draws its PR mark and number (`#N` / `!N`), title, project tag when listing several projects, who holds it (live or linked agent opening its pane on press, else the author's name), reviewers when known, semantic state (`머지 가능`, `CI 도는 중`, `검사 실패`, `변경 요청`, `충돌`, `리뷰 필요`, `초안`), and hover actions (`⋯`).
+Four filter chips in order narrow the list from core-owned facts alone: `리뷰 기다림 N` (`pr.work.asked_of_me` is `direct` or `team`), `에이전트가 연 것 N` (`row.by_agent` or live `row.agents`), `다른 사람 N` (not `에이전트가 연 것`, and `pr.work.mine` is `false` or `author_is_bot`), and `전체`.
+When an extra question could not be read (`mine` null or `asked_of_me` `unknown`), affected pull requests stay uncounted in the decided chips and appear in `전체` with the core's `unjudged` reason line.
+Each row draws its PR mark and number (`#N` / `!N`), title, project tag when listing several projects, who holds it (live agents from `row.agents` opening their pane on press, else the author's name), reviewers when known, state (the core's `ReasonLine` for board rows, falling back to the core's `pr.state` for pull requests outside the personal board), and hover actions (`⋯`).
 Hovering or keyboard-focusing a row opens the PR hover card (`CheckoutCardHint`), and pressing a row opens the PR card as a desk tab (closing a modal Overview first; ⌘-click opens the host page).
 A host that cannot be read keeps its reason line: a whole-host refusal (`gh`/`glab` missing, outdated or signed out) shows the blocked lines with `설정 열기`, and a stale, partial or single-host refusal beside a readable host draws the warning line above the readable pull requests.
 

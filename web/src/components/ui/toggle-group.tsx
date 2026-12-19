@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
+import { Toggle as TogglePrimitive, ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils";
 
@@ -10,6 +10,9 @@ import { cn } from "../../lib/utils";
 // same chips with the picked one in the light fill and an edge rather than the
 // solid foreground, for a filter that stands beside a screen's one primary
 // button, which keeps the only strong colour (Add a project's sources).
+// `variant="tint"` draws calm tinted filter chips (`bg-secondary` at rest,
+// `bg-selected text-primary` when active), shared by Overview's PR chips
+// (`ToggleGroup`) and single-chip toggles (`ToggleChip`, e.g. `PR 있는 것`).
 // `variant="swatch"` with `size="swatch"` draws a choice that is a picture or a
 // colour (a bot's face and tile colour), the picked one ringed in the focus lime.
 const toggleVariants = cva(
@@ -48,4 +51,9 @@ function ToggleGroupItem({ className, variant, size, ...props }: ComponentProps<
   return <ToggleGroupPrimitive.Item data-slot="toggle-group-item" className={cn(toggleVariants({ variant, size }), className)} {...props} />;
 }
 
-export { ToggleGroup, ToggleGroupItem, toggleVariants };
+/** One standalone toggle chip sharing `toggleVariants` (default `tint`, `xs`) so single-chip filters match `ToggleGroup` chips. */
+function ToggleChip({ className, variant = "tint", size = "xs", ...props }: ComponentProps<typeof TogglePrimitive.Root> & VariantProps<typeof toggleVariants>) {
+  return <TogglePrimitive.Root data-slot="toggle-chip" className={cn(toggleVariants({ variant, size }), className)} {...props} />;
+}
+
+export { ToggleChip, ToggleGroup, ToggleGroupItem, toggleVariants };

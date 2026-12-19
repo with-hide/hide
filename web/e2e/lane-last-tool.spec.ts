@@ -8,8 +8,8 @@ import { chooseLane, enterWorkspace, screenshot, showExplorer } from "./wire";
 
 // A lane closed whole keeps its columns for the next ⌘E, a tool pressed into
 // it opens alone, a lane whose last column closed comes back on the file tree
-// beside the empty desk (mission-152), ⇧⌘L opens the Memory tool, ⇧⌘R the sidebar's PR list and ⇧⌘G
-// Changes (PRD lane-two-columns B14, B15, B24, B25). Each test starts one
+// beside the empty desk (mission-152), ⇧⌘L opens the Memory tool, ⇧⌘R Overview's PR tab and ⇧⌘G
+// Changes (PRD lane-two-columns B14, B15, B24, B25; mission-170). Each test starts one
 // stack and asserts one contract.
 
 const screen = (page: Page) => page.locator("[data-workspace-screen]");
@@ -178,7 +178,7 @@ test("⌘E bringing the documents back hands the keyboard to the shown document"
   }
 });
 
-test("⇧⌘L opens the Project's Memory tool, ⇧⌘R the sidebar's PR list, ⇧⌘G Changes and closes it showing, ⌥⌘1-4 do nothing, and the last tool survives a restart (B24, B25)", async ({ page }) => {
+test("⇧⌘L opens the Project's Memory tool, ⇧⌘R Overview's PR tab, ⇧⌘G Changes and closes it showing, ⌥⌘1-4 do nothing, and the last tool survives a restart (B24, B25)", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   const engine = await startFixture({ agents: false });

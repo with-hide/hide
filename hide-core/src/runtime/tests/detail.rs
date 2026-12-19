@@ -10,7 +10,7 @@ fn event(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bool 
 /// A 현황 tile narrows the 태스크 list and turns the sidebar to it in one event;
 /// the chip's ✕ lifts the narrowing and leaves the lens where it is.
 #[test]
-fn the_sidebar_project_narrows_both_lists_until_lifted() {
+fn the_sidebar_project_narrows_the_tasks_list_until_lifted() {
     let mut runtime = runtime();
     assert_eq!(runtime.snapshot.ui_state.sidebar_project, None);
     runtime.snapshot.ui_state.left_sidebar_visible = false;
@@ -902,6 +902,7 @@ fn with_pull_requests(runtime: &mut Runtime, makers: &[(u32, &str)]) {
             pane_id: pane.into(),
             occurrence: 0,
         }],
+        by_agent: true,
         agent_pane: None,
         checkout_id: None,
         checkout_ids: Vec::new(),

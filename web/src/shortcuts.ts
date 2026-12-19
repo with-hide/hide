@@ -185,7 +185,7 @@ export type AreaCommandId = (typeof AREA_COMMANDS)[number];
  * a letter of their name (⇧⌘E Explorer, ⇧⌘G Changes), Alt+Shift with the same letter elsewhere
  * (PRD lane-two-columns D-08); the Project and Memory tools have no chord
  * until one is bound, because ⇧⌘L opens Memory without closing it
- * (`open_project_memory`) and ⇧⌘R the sidebar's PR list (`open_sidebar_prs`, B25).
+ * (`open_project_memory`) and ⇧⌘R Overview's PR tab (`open_sidebar_prs`, kept as the stored command id).
  */
 export type LaneToolCommandId = `toggle_lane_${RailItem}`;
 export const LANE_TOOL_COMMANDS: readonly LaneToolCommandId[] = RAIL_ITEMS.map((tool): LaneToolCommandId => `toggle_lane_${tool}`);
@@ -401,7 +401,7 @@ export const PC_KEYS: Readonly<Partial<Record<CommandId, { chord?: Chord; browse
   move_to_trash: { chord: { code: "Delete" }, passthrough: "explorer" },
   // The rule would give Copy Relative Path the same Alt+Shift+C as Copy Path,
   // VS Code's own chord for it is a two-step sequence this registry cannot
-  // hold, and Alt+Shift+R opens the sidebar's PR list (PRD lane-two-columns B25), so
+  // hold, and Alt+Shift+R opens Overview's PR tab (command id `open_sidebar_prs`), so
   // it takes the free Alt+Shift+H.
   copy_relative_path: { chord: { code: "KeyH", alt: true, shift: true }, passthrough: "explorer" },
   // A terminal copies with Ctrl+Shift+C there, so Ctrl+C, X and V are free for the tree, as in every file manager.
@@ -844,8 +844,8 @@ const RETIRED_KEYS: readonly string[] = ["toggle_sidebar_view", "project_home", 
 
 /**
  * Stored commands read as the command that took their place. The PRs tool
- * became the sidebar's PR list, and a chord the operator bound to it keeps
- * doing what it did, now there (PRD lane-two-columns B25). The new name, once
+ * became the PR list (now Overview's PR tab), and a chord the operator bound
+ * to it keeps doing what it did, via the stored `open_sidebar_prs` id. The new name, once
  * stored, wins over the old. `toggle_lane_memory` is a live command again,
  * so a chord stored under it toggles the Memory tool as it did before. The
  * Mission tool became the mission screen, and a chord bound to it opens that
