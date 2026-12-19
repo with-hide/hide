@@ -1323,7 +1323,7 @@ impl OwnEngine<'_> {
             Ok(None) => {
                 return Err(refused(
                     "device_update_required",
-                    "this device's Hide is older; update it to retry failed panes",
+                    "this device's Hide is older; update it to retry failed panes".to_owned(),
                 ));
             }
             Err(error) => return Err(holder_error(error)),
