@@ -12,7 +12,7 @@ use super::workspace_view::WorkspaceKey;
 use super::*;
 use crate::model::{
     DetailItem, PRACTICE_CHAPTER_LIMIT, PRACTICE_STEP_LIMIT, PracticeProgress, SidebarLens,
-    SidebarProject, TaskView, practice_chapter_id_valid,
+    SidebarProject, SidebarSection, TaskView, practice_chapter_id_valid,
 };
 use crate::workspace_views::Place;
 use serde::Deserialize;
@@ -39,6 +39,17 @@ pub(super) struct TaskViewPayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct TaskPrOnlyPayload {
     pub(super) only_prs: bool,
+}
+
+/// One sidebar section layout change (`sidebar_sections_set`, mission-170):
+/// reorder all three sections, fold/unfold one section, or hide/show one
+/// hideable section.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum SidebarSectionsPayload {
+    Order { order: Vec<String> },
+    Fold { section: String, folded: bool },
+    Hide { section: String, hidden: bool },
 }
 
 /// The project the sidebar's 태스크 list shows, or every project for none.
@@ -164,6 +175,95 @@ impl Runtime {
             return false;
         }
         self.snapshot.ui_state.task_pr_only = payload.only_prs;
+        self.persist_ui_state();
+        true
+    }
+
+    pub(super) fn set_sidebar_sections(&mut self, payload: SidebarSectionsPayload) -> bool {
+        let changed = match payload {
+            SidebarSectionsPayload::Order { order: items } => {
+                let mut order = Vec::with_capacity(SidebarSection::ALL.len());
+                for name in &items {
+                    let Some(section) = SidebarSection::parse(name) else {
+                        self.set_error(
+                            "sidebar_sections.unknown",
+                            format!(
+                                "{name} is not a sidebar section; expected shortcuts, bots or list"
+                            ),
+                            false,
+                        );
+                        return true;
+                    };
+                    if order.contains(&section) {
+                        self.set_error(
+                            "sidebar_sections.invalid_order",
+                            "Sidebar section order must list each section once",
+                            false,
+                        );
+                        return true;
+                    }
+                    order.push(section);
+                }
+                if order.len() != SidebarSection::ALL.len() {
+                    self.set_error(
+                        "sidebar_sections.invalid_order",
+                        "Sidebar section order must include shortcuts, bots and list",
+                        false,
+                    );
+                    return true;
+                }
+                let sections = &mut self.snapshot.ui_state.sidebar_sections;
+                if sections.order == order {
+                    false
+                } else {
+                    sections.order = order;
+                    true
+                }
+            }
+            SidebarSectionsPayload::Fold { section, folded } => {
+                let Some(parsed) = SidebarSection::parse(&section) else {
+                    self.set_error(
+                        "sidebar_sections.unknown",
+                        format!(
+                            "{section} is not a sidebar section; expected shortcuts, bots or list"
+                        ),
+                        false,
+                    );
+                    return true;
+                };
+                self.snapshot
+                    .ui_state
+                    .sidebar_sections
+                    .set_folded(parsed, folded)
+            }
+            SidebarSectionsPayload::Hide { section, hidden } => {
+                let Some(parsed) = SidebarSection::parse(&section) else {
+                    self.set_error(
+                        "sidebar_sections.unknown",
+                        format!(
+                            "{section} is not a sidebar section; expected shortcuts, bots or list"
+                        ),
+                        false,
+                    );
+                    return true;
+                };
+                if hidden && !parsed.can_hide() {
+                    self.set_error(
+                        "sidebar_sections.cannot_hide_list",
+                        "The sidebar list section cannot be hidden",
+                        false,
+                    );
+                    return true;
+                }
+                self.snapshot
+                    .ui_state
+                    .sidebar_sections
+                    .set_hidden(parsed, hidden)
+            }
+        };
+        if !changed {
+            return false;
+        }
         self.persist_ui_state();
         true
     }

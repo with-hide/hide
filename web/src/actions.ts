@@ -422,6 +422,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       expanded_agent_pane_ids: _lineageFolds,
       sessions_expanded_agent_pane_ids: _sessionFolds,
       folded_guest_work: _guestFolds,
+      sidebar_sections: _sidebarSections,
       selected_pane_id: _pane,
       focused_checkout_id: _checkout,
       focused_device_id: _device,
@@ -436,6 +437,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     void _language;
     void _projectFolds;
     void _guestFolds;
+    void _sidebarSections;
     void _checkoutFolds;
     void _lineageFolds;
     void _sessionFolds;
@@ -2801,6 +2803,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "task_pr_only_set", payload: { only_prs: onlyPrs } });
     },
 
+    /** Reorders the sidebar's top-level sections (`바로가기`, `봇`, `목록`) for this device. */
+    setSidebarSectionOrder(order: readonly import("./snapshot").SidebarSection[]) {
+      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "order", order: [...order] } });
+    },
+
+    /** Folds or unfolds one sidebar section to its head row. */
+    setSidebarSectionFolded(section: import("./snapshot").SidebarSection, folded: boolean) {
+      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "fold", section, folded } });
+    },
+
+    /** Hides or restores one hideable sidebar section (`바로가기` or `봇`). */
+    setSidebarSectionHidden(section: import("./snapshot").SidebarSection, hidden: boolean) {
+      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "hide", section, hidden } });
+    },
+
     /**
      * The 세션 tile's 놓친 일 N (B28): the Overview's backlog for the project,
      * its 놓친 일 group unfolded.
@@ -3181,11 +3198,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       ui().setDeskRoom((room) => comeToBot(room, bot));
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
-    },
-
-    /** The sidebar's bot section folded to its head, or unfolded (B3): the core keeps it, the same in every window. */
-    deskBotsFold(folded: boolean) {
-      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bots_folded: folded } });
     },
 
     /** A room's project filter (B11), or none; kept per bot by the core. */

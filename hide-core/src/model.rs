@@ -5598,6 +5598,155 @@ fn serialize_interface_language<S: serde::Serializer>(
         .serialize(serializer)
 }
 
+/// One movable top-level section of the sidebar (mission-170):
+/// - `Shortcuts`: `바로가기` (Overview, Missions, Automations)
+/// - `Bots`: `봇` (Hide Bot tiles)
+/// - `List`: `목록` (Projects | Tasks switch and its list; cannot be hidden)
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarSection {
+    Shortcuts,
+    Bots,
+    List,
+}
+
+impl SidebarSection {
+    pub const ALL: [Self; 3] = [Self::Shortcuts, Self::Bots, Self::List];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "shortcuts" => Some(Self::Shortcuts),
+            "bots" => Some(Self::Bots),
+            "list" => Some(Self::List),
+            _ => None,
+        }
+    }
+
+    /// The list block is the sidebar's purpose and can only be moved or folded,
+    /// never hidden.
+    pub fn can_hide(self) -> bool {
+        !matches!(self, Self::List)
+    }
+}
+
+/// The sidebar's per-device section layout (`ui_state.sidebar_sections`,
+/// mission-170): display order of all three sections, which sections are folded
+/// to their head row, and which sections are hidden (restorable from Settings).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SidebarSections {
+    pub order: Vec<SidebarSection>,
+    #[serde(default)]
+    pub folded: Vec<SidebarSection>,
+    #[serde(default)]
+    pub hidden: Vec<SidebarSection>,
+}
+
+impl Default for SidebarSections {
+    fn default() -> Self {
+        Self {
+            order: SidebarSection::ALL.to_vec(),
+            folded: Vec::new(),
+            hidden: Vec::new(),
+        }
+    }
+}
+
+impl SidebarSections {
+    /// Decodes a stored JSON value from `core-state.json`. Unknown section
+    /// names, duplicates, missing sections in `order`, or `"list"` in `hidden`
+    /// are repaired instead of failing the load; the returned `bool` is `true`
+    /// when anything unrecognized or invalid was dropped or repaired.
+    pub fn read_stored(value: serde_json::Value) -> Result<(Self, bool), ()> {
+        let Some(map) = value.as_object() else {
+            return Err(());
+        };
+        let mut dropped = false;
+        let mut order = Vec::new();
+        if let Some(raw) = map.get("order") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if !order.contains(&section) => order.push(section),
+                    _ => dropped = true,
+                }
+            }
+        }
+        for section in SidebarSection::ALL {
+            if !order.contains(&section) {
+                if map.contains_key("order") {
+                    dropped = true;
+                }
+                order.push(section);
+            }
+        }
+
+        let mut folded = Vec::new();
+        if let Some(raw) = map.get("folded") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if !folded.contains(&section) => folded.push(section),
+                    _ => dropped = true,
+                }
+            }
+        }
+
+        let mut hidden = Vec::new();
+        if let Some(raw) = map.get("hidden") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if section.can_hide() && !hidden.contains(&section) => {
+                        hidden.push(section);
+                    }
+                    _ => dropped = true,
+                }
+            }
+        }
+
+        Ok((
+            Self {
+                order,
+                folded,
+                hidden,
+            },
+            dropped,
+        ))
+    }
+
+    pub fn set_folded(&mut self, section: SidebarSection, folded: bool) -> bool {
+        let had = self.folded.contains(&section);
+        if had == folded {
+            return false;
+        }
+        if folded {
+            self.folded.push(section);
+        } else {
+            self.folded.retain(|entry| *entry != section);
+        }
+        true
+    }
+
+    pub fn set_hidden(&mut self, section: SidebarSection, hidden: bool) -> bool {
+        let had = self.hidden.contains(&section);
+        if had == hidden {
+            return false;
+        }
+        if hidden {
+            self.hidden.push(section);
+        } else {
+            self.hidden.retain(|entry| *entry != section);
+        }
+        true
+    }
+}
+
 /// Which list the sidebar shows under its head (PRD sidebar-task-lens
 /// D-10): the projects tree or every task of the rail's device.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -5916,6 +6065,10 @@ pub struct UiStateSnapshot {
     /// like `sidebar_project` so it survives a reload.
     #[serde(default)]
     pub task_pr_only: bool,
+    /// Order, folded and hidden state for the sidebar's sections (`바로가기`,
+    /// `봇`, `목록`), kept per device in `core-state.json` (mission-170).
+    #[serde(default)]
+    pub sidebar_sections: SidebarSections,
     /// Practice mode's progress, by chapter id (`practice_progress_set`):
     /// the learner's place in each onboarding chapter, kept like the lens so
     /// a relaunch resumes it. At most [`PRACTICE_CHAPTER_LIMIT`] chapters.
@@ -7010,6 +7163,7 @@ impl Default for UiStateSnapshot {
             task_view: TaskView::default(),
             sidebar_project: None,
             task_pr_only: false,
+            sidebar_sections: SidebarSections::default(),
             practice: BTreeMap::new(),
             practice_invite_closed: false,
             moving_cards: Vec::new(),
@@ -10779,6 +10933,14 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "sidebar_lens", &lenses);
         checked.insert("sidebar_lens");
+        let sidebar_sections = SidebarSection::ALL;
+        for variant in sidebar_sections {
+            match variant {
+                SidebarSection::Shortcuts | SidebarSection::Bots | SidebarSection::List => {}
+            }
+        }
+        assert_wire(&contract, "sidebar_section", &sidebar_sections);
+        checked.insert("sidebar_section");
 
         let views = [TaskView::Status, TaskView::Project];
         for variant in views {

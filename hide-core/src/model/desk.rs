@@ -247,12 +247,10 @@ pub struct DeskLane {
         deserialize_with = "lane_field_leniently"
     )]
     pub glance_groups: GlanceFolds,
-    /// The sidebar's bot section is folded to its head, its tiles hidden
-    /// (PRD Hide Bot 2 B3); written only while true.
-    #[serde(
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "lane_field_leniently"
-    )]
+    /// An older store's sidebar bot-section fold, migrated once on load into
+    /// `ui_state.sidebar_sections.folded` (`Runtime::install_desk_store`) and
+    /// never written again (mission-170).
+    #[serde(skip_serializing, deserialize_with = "lane_field_leniently")]
     pub bots_folded: bool,
     /// Each bot room's project filter (B11), by bot id: a bot with no
     /// entry shows every project. An entry leaves with its bot, so there

@@ -1488,6 +1488,26 @@ export type DocumentsSection = {
 
 export type SidebarLens = "projects" | "tasks";
 
+/** The sidebar's movable sections in default order (`contracts/snapshot-wire-enums.json`: `sidebar_section`, mission-170). */
+export const SIDEBAR_SECTIONS = ["shortcuts", "bots", "list"] as const;
+export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number];
+export type SidebarSections = {
+  order: SidebarSection[];
+  folded: SidebarSection[];
+  hidden: SidebarSection[];
+};
+
+const DEFAULT_SIDEBAR_SECTIONS: SidebarSections = {
+  order: [...SIDEBAR_SECTIONS],
+  folded: [],
+  hidden: [],
+};
+
+/** Returns the core's validated `ui_state.sidebar_sections`, or the default layout when absent. */
+export function sidebarSectionsOf(raw?: SidebarSections | null): SidebarSections {
+  return raw ?? DEFAULT_SIDEBAR_SECTIONS;
+}
+
 /** The sidebar's lists in ⇧⌘B's order: 프로젝트 and 태스크. */
 export const SIDEBAR_LENSES: readonly SidebarLens[] = ["projects", "tasks"];
 
@@ -3796,8 +3816,6 @@ export type DeskLane = {
    * group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47).
    */
   bot_sides?: Record<string, DeskBotSide>;
-  /** The sidebar's bot section folded to its head (PRD Hide Bot 2 B3); absent while unfolded. */
-  bots_folded?: boolean;
   /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
   bot_filters?: Record<string, DeskBotFilter>;
   /** Where each bot room's 스레드 tab takes its threads from (mission-168 T1, `거르기 › 어디서 연 스레드`), by bot id; a bot with none lists every one. */
@@ -5050,6 +5068,8 @@ export type SnapshotRest = {
     sidebar_project?: SidebarProject | null;
     /** Whether the sidebar's 태스크 list keeps only rows carrying a pull request; absent reads as false. */
     task_pr_only?: boolean;
+    /** Per-device order, folded and hidden state for the sidebar's sections (`바로가기`, `봇`, `목록`; mission-170). */
+    sidebar_sections?: SidebarSections;
     /** Practice mode's progress by chapter id (`practice_progress_set`): the chapter version played, the step reached, and whether the end was reached; absent reads as none. */
     practice?: Record<string, { version: number; step: number; finished: boolean }>;
     /** The sidebar's invitation to practice was closed with its × (`practice_invite_close`); absent reads as open. */

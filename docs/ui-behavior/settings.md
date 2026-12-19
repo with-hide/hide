@@ -1,6 +1,6 @@
 # Settings: general, notifications, skills, missions and Hide AI
 
-- Code: `web/src/settings.ts`, `web/src/settings/ChordButton.tsx`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
+- Code: `web/src/settings.ts`, `web/src/settings/ChordButton.tsx`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/SidebarGroup.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Settings: each machine's install kit
@@ -64,7 +64,8 @@ A failure the operator cannot act on stays in the diagnostic log; the screen sen
 
 ### General
 
-General has the Appearance group and, under it, the Opening group (`열기`).
+General has the Appearance group, the Sidebar group (`사이드바`) and, under them, the Opening group (`열기`).
+Sidebar (`SidebarGroup`) holds one `Switch` per hideable sidebar section (`바로가기` and `봇`), waiting for a live connection and sending `sidebar_sections_set`; hidden sections are restored here and nowhere else, and `목록` cannot be hidden so it has no switch ([Sidebar](sidebar.md#sidebar-hierarchy)).
 Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
 Interface text, 11 to 17 pt with 13 the default, sizes every text outside the terminals and the editor's code, the sidebar included.
 Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul and for circled numbers and letters (① to ⑳, Ⓐ), which it draws at 125% so the digit inside reads at the smallest size; Inter's own ① is nearly twice the capital height and stops at ⑨.

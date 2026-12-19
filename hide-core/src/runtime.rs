@@ -2466,6 +2466,10 @@ impl Runtime {
                         "ui_state.sidebar_project_unknown",
                         "The stored sidebar project was not recognized; every project was used",
                     ),
+                    persistence::UnrecognizedField::SidebarSections => (
+                        "ui_state.sidebar_sections_unknown",
+                        "Some of the sidebar's section choices were not recognized; the rest loaded",
+                    ),
                     persistence::UnrecognizedField::Practice => (
                         "ui_state.practice_unknown",
                         "Some of the stored practice progress was not recognized; the rest loaded",

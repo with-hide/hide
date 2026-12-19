@@ -45,7 +45,7 @@ import { FilePathChip } from "../components/desk/file-path-chip";
 import { PreviewTileView, type TileFile } from "../components/desk/preview-tile";
 import type { Preview } from "../filePreview";
 import { MarkdownText } from "../MarkdownText";
-import { SidebarHeader } from "../components/sidebar-header";
+import { SidebarTopLine } from "../components/sidebar-header";
 import { SidebarBots } from "../components/sidebar-bots";
 import { SCENE_TILES } from "./botFixtures";
 import { noticeConversation, railDeskThread } from "./railConversationData";
@@ -166,7 +166,7 @@ function SceneSidebar({ jobs, selected }: { jobs: readonly DeskJob[]; selected: 
   const projects = [...new Set(jobs.map((job) => job.project.label))];
   return (
     <aside className="flex w-(--size-sidebar-ideal) shrink-0 flex-col gap-xs border-r border-sidebar-border bg-sidebar px-xs py-sm text-sidebar-foreground" data-desk-scene-sidebar="true">
-      <SidebarHeader searchChord={null} onSearch={noop} />
+      <SidebarTopLine searchChord={null} onSearch={noop} />
       <SidebarBots tiles={SCENE_TILES} selected={selected === null ? "hide" : null} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       {projects.map((project) => {
         const rows = jobs.filter((job) => job.project.label === project && job.state !== "moved_out");

@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{
     AgentLogoMode, ColorTheme, DeviceRegistration, LinkOpen, OverviewGraphChoices,
     PRACTICE_CHAPTER_LIMIT, PRACTICE_STEP_LIMIT, PaneCompletion, PaneReadRecord, PaneTurnRowMode,
-    PracticeProgress, RightPanelSection, SidebarLens, SidebarProject, TaskView, ThemePreference,
-    UiStateSnapshot, WorkspaceRegistration, default_accent_hex, default_font_size,
+    PracticeProgress, RightPanelSection, SidebarLens, SidebarProject, SidebarSections, TaskView,
+    ThemePreference, UiStateSnapshot, WorkspaceRegistration, default_accent_hex, default_font_size,
     default_pane_text_scale, default_panel_visible, default_sidebar_width,
     default_terminal_font_size, practice_chapter_id_valid,
 };
@@ -92,6 +92,11 @@ struct StoredUiState {
     sidebar_project: Option<serde_json::Value>,
     #[serde(default)]
     task_pr_only: bool,
+    /// Kept as JSON and read via [`SidebarSections::read_stored`], so a section
+    /// name this build does not know or an invalid entry is dropped and the
+    /// rest of the store still loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidebar_sections: Option<serde_json::Value>,
     /// Kept as JSON and read chapter by chapter (`read_practice`), so a
     /// chapter this build cannot read is dropped and the rest still load.
     #[serde(default)]
@@ -467,6 +472,8 @@ pub enum UnrecognizedField {
     SidebarLens,
     /// The project the sidebar's lists are narrowed to; every project was used.
     SidebarProject,
+    /// The sidebar sections' order, fold or hidden state; recognized entries loaded.
+    SidebarSections,
     /// Practice-mode progress; the chapters that read loaded.
     Practice,
     /// A card of an older build's 보기 slot; the cards that read move.
@@ -737,6 +744,20 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
         stored.moving_cards,
         &mut unrecognized,
     );
+    let sidebar_sections = match stored.sidebar_sections {
+        None => SidebarSections::default(),
+        Some(value) => match SidebarSections::read_stored(value) {
+            Ok((sections, false)) => sections,
+            Ok((sections, true)) => {
+                unrecognized.push(UnrecognizedField::SidebarSections);
+                sections
+            }
+            Err(()) => {
+                unrecognized.push(UnrecognizedField::SidebarSections);
+                SidebarSections::default()
+            }
+        },
+    };
     let overview_graph = match stored.overview_graph {
         None => OverviewGraphChoices::default(),
         Some(value) => match OverviewGraphChoices::read_stored(value) {
@@ -853,6 +874,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             task_view,
             sidebar_project,
             task_pr_only: stored.task_pr_only,
+            sidebar_sections,
             practice,
             practice_invite_closed: stored.practice_invite_closed,
             moving_cards,
@@ -1050,6 +1072,10 @@ pub fn save(
             serde_json::to_value(project).expect("the sidebar's project serializes")
         }),
         task_pr_only: state.task_pr_only,
+        sidebar_sections: Some(
+            serde_json::to_value(&state.sidebar_sections)
+                .expect("the sidebar's section layout serializes"),
+        ),
         practice: Some(
             serde_json::to_value(&state.practice).expect("practice progress serializes"),
         ),
@@ -2088,7 +2114,64 @@ mod tests {
         assert_eq!(older_state.task_view, TaskView::Status);
         assert_eq!(older_state.sidebar_project, None);
         assert!(!older_state.task_pr_only);
+        assert_eq!(older_state.sidebar_sections, SidebarSections::default());
         assert!(older_state.moving_cards.is_empty());
+    }
+
+    /// Mission-170: sidebar section order, folded and hidden choices survive a
+    /// relaunch; unknown section names and a hand-edited hidden `list` are
+    /// dropped with a diagnostic while the rest of the store loads.
+    #[test]
+    fn sidebar_sections_survive_a_relaunch_and_repair_unrecognized_entries() {
+        use crate::model::SidebarSection;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        let sections = SidebarSections {
+            order: vec![
+                SidebarSection::List,
+                SidebarSection::Shortcuts,
+                SidebarSection::Bots,
+            ],
+            folded: vec![SidebarSection::Shortcuts, SidebarSection::List],
+            hidden: vec![SidebarSection::Bots],
+        };
+        let state = UiStateSnapshot {
+            sidebar_sections: sections.clone(),
+            ..UiStateSnapshot::default()
+        };
+        save(&path, &state, &PaneTerminalSizes::new()).expect("persist sidebar sections");
+        let (restored, _sizes, disposition) = load(&path);
+        assert_eq!(disposition, LoadDisposition::Loaded);
+        assert_eq!(restored.sidebar_sections, sections);
+
+        // Hand-edited store with an unknown section and `list` in `hidden`.
+        let repaired_json = br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null,"sidebar_sections":{"order":["bots","future","list"],"folded":["bots","future"],"hidden":["list","shortcuts"]}}"#;
+        let (repaired, _sizes, disposition) = decode(repaired_json);
+        assert_eq!(
+            disposition,
+            LoadDisposition::Unrecognized(vec![UnrecognizedField::SidebarSections])
+        );
+        assert_eq!(
+            repaired.sidebar_sections.order,
+            vec![
+                SidebarSection::Bots,
+                SidebarSection::List,
+                SidebarSection::Shortcuts
+            ]
+        );
+        assert_eq!(repaired.sidebar_sections.folded, vec![SidebarSection::Bots]);
+        assert_eq!(
+            repaired.sidebar_sections.hidden,
+            vec![SidebarSection::Shortcuts]
+        );
+
+        let bad_json = br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null,"sidebar_sections":"invalid"}"#;
+        let (fallback, _sizes, disposition) = decode(bad_json);
+        assert_eq!(
+            disposition,
+            LoadDisposition::Unrecognized(vec![UnrecognizedField::SidebarSections])
+        );
+        assert_eq!(fallback.sidebar_sections, SidebarSections::default());
     }
 
     /// PRD lane-desk-pair-view D-18, B34, B35: an older build's 보기 slots,
