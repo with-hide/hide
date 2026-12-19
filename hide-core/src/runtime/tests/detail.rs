@@ -467,7 +467,14 @@ fn a_stored_bots_folded_migrates_once_into_sidebar_sections_and_is_dropped_from_
     ));
     assert!(runtime.snapshot.ui_state.sidebar_sections.folded.is_empty());
     let reopened = super::appearance::runtime_at(&state_path);
-    assert!(reopened.snapshot.ui_state.sidebar_sections.folded.is_empty());
+    assert!(
+        reopened
+            .snapshot
+            .ui_state
+            .sidebar_sections
+            .folded
+            .is_empty()
+    );
 }
 
 #[test]
