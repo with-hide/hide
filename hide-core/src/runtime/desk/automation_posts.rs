@@ -1348,6 +1348,47 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     assert!(shown["thread"].get("ask").is_none(), "{shown}");
 }
 
+/// Round-3 불러 주기 in a Korean interface (scenario S7): the call's two
+/// answers read `했어` and `30분 뒤에 다시`, and `했어` ends the run as
+/// Hide's own answer.
+#[test]
+fn a_call_words_its_answers_in_the_interface_language() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    runtime.set_system_language(Some(crate::model::InterfaceLanguage::Korean));
+    let added = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "name": "Papers", "task": TASK, "bot": {"id": "hide"},
+            "schedule": {"kind": "daily", "time": later()}, "notify": "call",
+        }),
+    )
+    .unwrap();
+    let id = added["id"].as_str().unwrap().to_owned();
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    let now = super::super::unix_milliseconds();
+    settle(&mut runtime, now);
+    answer(&mut runtime, &received, None, now + 2_000);
+    runtime.snapshot_delta_payload(0);
+    let ask = show(&mut runtime, &id)["thread"]["ask"].clone();
+    assert_eq!(ask["choices"], json!(["했어", "30분 뒤에 다시"]), "{ask}");
+    thread_call(
+        &mut runtime,
+        json!({"send": {"thread": 1, "text": "했어", "ask": ask["item"], "way": "choice"}}),
+    )
+    .unwrap();
+    assert!(
+        received.try_iter().all(|order| !matches!(
+            order,
+            super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
+        )),
+        "no agent wakes"
+    );
+    let shown = show(&mut runtime, &id);
+    assert!(shown["thread"].get("ask").is_none(), "{shown}");
+    assert_eq!(records(&mut runtime, &id)[0]["state"], "succeeded", "{shown}");
+}
+
 /// Review S4, rounds 2 and 3: folding a call (×) ends its run as `했어`
 /// would, and no call stands or rings again over the folded one; the next
 /// run's call is its own and rings.
