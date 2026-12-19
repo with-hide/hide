@@ -14,6 +14,7 @@ pub mod model;
 pub mod sample;
 mod vad;
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -21,19 +22,19 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub use engine::{
-    AUDIO_STALL, EngineFailed, Event, Failure, Loader, Sink, Transcriber, Whisper, cpu_supported,
-    language,
+    AUDIO_STALL, EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper,
+    cpu_supported, language,
 };
 pub use model::{DICTATION, DownloadFailure, ModelSpec, ModelState, ModelStore};
 pub use vad::{MAX_PHRASE_MS, PHRASE_PAUSE_MS, RATE, UTTERANCE_PAUSE_MS};
 
-use engine::{Engine, Job, Run, Shared, Slot, lock};
+use engine::{Clock, Job, Run, Shared, Slot, SystemClock, lock};
 
 /**
  * What the engine notes for the daemon's log, never what was said: the backend and device whisper.cpp started on, as
- * its own load lines name them ("using Metal backend", "found device: …"), and each phrase the pauses cut, by its
- * length and the number of words it read as. A phrase of no words, or no phrase at all, is how a window that hears
- * only noise or a tone shows in the log.
+ * its own load lines name them ("using Metal backend", "found device: …"), when the model loaded or unloaded after
+ * idling, and each phrase the pauses cut, by its length and the number of words it read as. A phrase of no words, or
+ * no phrase at all, is how a window that hears only noise or a tone shows in the log.
  */
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
@@ -41,6 +42,10 @@ pub enum Note {
     Backend { lines: Vec<String> },
     /// The model finished loading (SHA-256 verification and backend initialization), in milliseconds.
     ModelLoaded { load_ms: u32 },
+    /// Loading the model failed (checksum mismatch or backend init), in milliseconds.
+    ModelLoadFailed { load_ms: u32 },
+    /// The model was dropped after `idle_ms` without a session or warm-up to release its memory.
+    ModelUnloaded { idle_ms: u64 },
     /// One phrase of session `session`: its audio's length, word count, pure
     /// transcription duration (`transcribe_ms`), and elapsed time from when
     /// the phrase left the segmenter until it was handed to the sink (`wait_ms`).
@@ -110,6 +115,8 @@ pub struct Voice {
     models: Arc<ModelStore>,
     shared: Arc<Shared>,
     loader: Arc<Loader>,
+    clock: Arc<dyn Clock>,
+    idle: Duration,
     stall: Duration,
     cpu: bool,
 }
@@ -130,15 +137,34 @@ impl Voice {
     }
 
     /// The service over `models`, transcribing with what `loader` loads and
-    /// keeping the loaded model in memory until the service drops.
+    /// dropping the loaded model after [`IDLE_UNLOAD`] without a session or
+    /// warm-up.
     pub fn with(models: Arc<ModelStore>, loader: Loader, cpu: bool) -> Self {
+        Self::with_clock(models, loader, cpu, Arc::new(SystemClock))
+    }
+
+    pub(crate) fn with_clock(
+        models: Arc<ModelStore>,
+        loader: Loader,
+        cpu: bool,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let shared = Arc::new(Shared {
             slot: Mutex::new(Slot {
-                engine: None,
+                engine_id: None,
+                ended: None,
+                jobs: VecDeque::new(),
+                warm_queued: false,
+                quitting: false,
                 live: None,
                 next: 0,
                 engines: 0,
+                #[cfg(test)]
+                parked: false,
+                #[cfg(test)]
+                wait_cycles: 0,
             }),
+            wake: Condvar::new(),
             freed: Condvar::new(),
         });
         if let Ok(mut slots) = engine::SLOTS.lock() {
@@ -149,9 +175,18 @@ impl Voice {
             models,
             shared,
             loader: Arc::new(loader),
+            clock,
+            idle: IDLE_UNLOAD,
             stall: AUDIO_STALL,
             cpu,
         }
+    }
+
+    /// The same service, unloading the model after `idle` without a session or
+    /// warm-up in place of [`IDLE_UNLOAD`].
+    pub fn unloading_after(mut self, idle: Duration) -> Self {
+        self.idle = idle;
+        self
     }
 
     /// The same service, ending a session after `stall` without audio in
@@ -170,6 +205,30 @@ impl Voice {
         self.cpu
     }
 
+    /// Loads the speech model ahead of a press when it is downloaded on disk
+    /// and not yet loaded, or restarts the idle unload clock when it is
+    /// already loaded.
+    ///
+    /// Does nothing when the processor is unsupported, the model is not
+    /// present on disk (never triggers a download), a session is already
+    /// running, or a warm-up is already queued (repeated calls converge to one
+    /// load and refresh the idle clock).
+    pub fn warm(&self) {
+        if !self.cpu || !matches!(self.models.state(), ModelState::Ready | ModelState::Loading) {
+            return;
+        }
+        let mut slot = lock(&self.shared);
+        if slot.quitting || slot.live.is_some() || slot.warm_queued {
+            return;
+        }
+        if self.ensure_engine(&mut slot).is_err() {
+            return;
+        }
+        slot.warm_queued = true;
+        slot.jobs.push_back(Job::Warm);
+        self.shared.wake.notify_all();
+    }
+
     /// Starts this machine's one session, in `language` (from [`language`])
     /// or detected per phrase, telling `sink` what it hears.
     pub fn start(
@@ -184,47 +243,33 @@ impl Voice {
             return Err(StartRefusal::ModelMissing);
         }
         let mut slot = lock(&self.shared);
+        if slot.quitting {
+            return Err(StartRefusal::EngineUnavailable);
+        }
         if slot.live.is_some() {
             return Err(StartRefusal::Busy);
         }
+        let engine_id = self.ensure_engine(&mut slot)?;
         let session = slot.next;
         slot.next += 1;
         let cancelled = Arc::new(AtomicBool::new(false));
-        let started = Instant::now();
+        let started = self.clock.now();
         let heard_at = Arc::new(AtomicU64::new(0));
-        let mut job = Job::Begin(Run {
+        slot.jobs.push_back(Job::Begin(Run {
             session,
             language,
             cancelled: Arc::clone(&cancelled),
             sink,
             started,
             heard_at: Arc::clone(&heard_at),
-        });
-        // An engine that ended on a panic took its queue with it: the send
-        // fails and a new engine takes the job.
-        let jobs = loop {
-            if slot.engine.is_none() {
-                slot.engines += 1;
-                let engine = self.spawn_engine(slot.engines)?;
-                slot.engine = Some(engine);
-            }
-            let jobs = slot
-                .engine
-                .as_ref()
-                .map(|engine| engine.jobs.clone())
-                .expect("an engine was just placed");
-            match jobs.send(job) {
-                Ok(()) => break jobs,
-                Err(mpsc::SendError(back)) => {
-                    job = back;
-                    slot.engine = None;
-                }
-            }
-        };
+        }));
         slot.live = Some((session, Arc::clone(&cancelled)));
+        self.shared.wake.notify_all();
         Ok(Session {
             session,
-            jobs,
+            engine_id,
+            shared: Arc::clone(&self.shared),
+            clock: Arc::clone(&self.clock),
             cancelled,
             segmenter: Some(Segmenter::default()),
             heard: 0,
@@ -246,13 +291,18 @@ impl Voice {
         slot.live.is_none()
     }
 
-    fn spawn_engine(&self, id: u64) -> Result<Engine, StartRefusal> {
-        let (jobs, queue) = mpsc::channel();
+    fn ensure_engine(&self, slot: &mut Slot) -> Result<u64, StartRefusal> {
+        if let Some(id) = slot.engine_id {
+            return Ok(id);
+        }
+        slot.engines += 1;
+        let id = slot.engines;
         let (ended_tx, ended) = mpsc::channel();
         let body = engine::Body {
             shared: Arc::clone(&self.shared),
-            jobs: queue,
             loader: Arc::clone(&self.loader),
+            clock: Arc::clone(&self.clock),
+            idle: self.idle,
             stall: self.stall,
             models: Arc::clone(&self.models),
         };
@@ -267,7 +317,9 @@ impl Voice {
                 engine::run(body);
             })
             .map_err(|_| StartRefusal::EngineUnavailable)?;
-        Ok(Engine { id, jobs, ended })
+        slot.engine_id = Some(id);
+        slot.ended = Some(ended);
+        Ok(id)
     }
 }
 
@@ -291,13 +343,17 @@ struct ClearOnExit {
 impl Drop for ClearOnExit {
     fn drop(&mut self) {
         let mut slot = lock(&self.shared);
-        if slot
-            .engine
-            .as_ref()
-            .is_some_and(|engine| engine.id == self.id)
-        {
-            slot.engine = None;
+        if slot.engine_id == Some(self.id) {
+            slot.engine_id = None;
+            slot.ended = None;
+            slot.jobs.clear();
+            slot.warm_queued = false;
+            slot.quitting = false;
             slot.live = None;
+            #[cfg(test)]
+            {
+                slot.parked = false;
+            }
         }
         drop(slot);
         self.shared.freed.notify_all();
@@ -321,7 +377,9 @@ pub fn whisper_loader(models: Arc<ModelStore>) -> Loader {
 /// until its last event: dropping it, even after a stop, cancels it.
 pub struct Session {
     session: u64,
-    jobs: Sender<Job>,
+    engine_id: u64,
+    shared: Arc<Shared>,
+    clock: Arc<dyn Clock>,
     cancelled: Arc<AtomicBool>,
     /// `None` once it stopped listening (a stop or the cap).
     segmenter: Option<Segmenter>,
@@ -340,8 +398,13 @@ impl Session {
         let Some(segmenter) = self.segmenter.as_mut() else {
             return Ok(Heard::Capped);
         };
-        self.heard_at
-            .store(self.started.elapsed().as_millis() as u64, Ordering::Release);
+        self.heard_at.store(
+            self.clock
+                .now()
+                .saturating_duration_since(self.started)
+                .as_millis() as u64,
+            Ordering::Release,
+        );
         let room = MAX_SAMPLES - self.heard;
         let samples: Vec<i16> = pcm
             .as_chunks::<2>()
@@ -362,7 +425,7 @@ impl Session {
                     session: self.session,
                 },
             };
-            self.jobs.send(job).map_err(|_| AudioError::EngineGone)?;
+            self.enqueue(job)?;
         }
         if self.heard < MAX_SAMPLES {
             return Ok(Heard::Listening);
@@ -391,20 +454,26 @@ impl Session {
             return Ok(());
         };
         if let Some(phrase) = segmenter.finish() {
-            self.jobs
-                .send(Job::Phrase {
-                    session: self.session,
-                    phrase,
-                    enqueued: Instant::now(),
-                })
-                .map_err(|_| AudioError::EngineGone)?;
-        }
-        self.jobs
-            .send(Job::Finish {
+            self.enqueue(Job::Phrase {
                 session: self.session,
-                capped,
-            })
-            .map_err(|_| AudioError::EngineGone)
+                phrase,
+                enqueued: Instant::now(),
+            })?;
+        }
+        self.enqueue(Job::Finish {
+            session: self.session,
+            capped,
+        })
+    }
+
+    fn enqueue(&self, job: Job) -> Result<(), AudioError> {
+        let mut slot = lock(&self.shared);
+        if slot.engine_id != Some(self.engine_id) || slot.quitting {
+            return Err(AudioError::EngineGone);
+        }
+        slot.jobs.push_back(job);
+        self.shared.wake.notify_all();
+        Ok(())
     }
 }
 
@@ -414,9 +483,19 @@ impl Drop for Session {
     /// event this changes nothing, since the engine let it go.
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
-        let _ = self.jobs.send(Job::Cancel {
-            session: self.session,
-        });
+        let mut slot = lock(&self.shared);
+        if slot.engine_id == Some(self.engine_id)
+            && !slot.quitting
+            && slot
+                .live
+                .as_ref()
+                .is_some_and(|(live, _)| *live == self.session)
+        {
+            slot.jobs.push_back(Job::Cancel {
+                session: self.session,
+            });
+            self.shared.wake.notify_all();
+        }
     }
 }
 

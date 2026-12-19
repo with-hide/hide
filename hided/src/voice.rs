@@ -22,8 +22,9 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
 /// The client event kinds this module answers.
-pub(crate) const KINDS: [&str; 6] = [
+pub(crate) const KINDS: [&str; 7] = [
     "voice_model_read",
+    "voice_model_warm",
     "voice_model_download",
     "voice_model_download_cancel",
     "voice_start",
@@ -55,7 +56,7 @@ impl Dictation {
     /// takes the pinned model's place, ready as it is.
     pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>) -> Arc<Self> {
         // The engine's notes, never what was said: the backend it started on,
-        // model load duration, and each phrase's audio length, word count and latency.
+        // model load/unload lifecycle, and each phrase's audio length, word count and latency.
         hide_voice::report_to(|note| hide_core::diagnostic!(note_record(note)));
         let (model, _) = watch::channel(ModelState::Missing);
         let told = model.clone();
@@ -145,6 +146,12 @@ impl Connection {
                     self.dictation.voice.models().stop_download();
                 }
                 vec![self.dictation.model_frame()]
+            }
+            "voice_model_warm" => {
+                // Silent best-effort pre-load on composer focus; the engine skips
+                // missing models, unsupported CPUs, active sessions and duplicates.
+                self.dictation.voice.warm();
+                Vec::new()
             }
             "voice_start" => self.start(payload).err().into_iter().collect(),
             "voice_stop" | "voice_cancel" => {
@@ -482,6 +489,12 @@ fn note_record(note: hide_voice::Note) -> Value {
         }),
         hide_voice::Note::ModelLoaded { load_ms } => json!({
             "component": "voice", "kind": "voice.model_loaded", "load_ms": load_ms,
+        }),
+        hide_voice::Note::ModelLoadFailed { load_ms } => json!({
+            "component": "voice", "kind": "voice.model_load_failed", "load_ms": load_ms,
+        }),
+        hide_voice::Note::ModelUnloaded { idle_ms } => json!({
+            "component": "voice", "kind": "voice.model_unloaded", "idle_ms": idle_ms,
         }),
         hide_voice::Note::Phrase {
             session,

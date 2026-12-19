@@ -28,6 +28,7 @@ import { pcm16Bytes, audioFrame, VOICE_RATE } from "./pcm16";
 export type VoiceLink = {
   events: {
     voiceModelRead(): boolean;
+    voiceModelWarm(): boolean;
     voiceModelDownload(): boolean;
     voiceModelDownloadCancel(): void;
     voiceStart(session: string): boolean;
@@ -245,6 +246,17 @@ export function prewarmLiveSpeech(): void {
   if (livePrewarmed?.bridge === bridge && livePrewarmed.language === lang) return;
   livePrewarmed = { bridge, language: lang };
   bridge.prewarm(lang);
+}
+
+/**
+ * Warms dictation when a voice-capable box takes focus (never at app start):
+ * prewarms the macOS live-speech helper and asks this machine's engine to warm
+ * its model; the engine ignores missing models, unsupported processors, active
+ * sessions and repeated calls.
+ */
+export function prewarmVoice(): void {
+  prewarmLiveSpeech();
+  if (!own) link?.events.voiceModelWarm();
 }
 
 function startLive(sessionId: string): void {

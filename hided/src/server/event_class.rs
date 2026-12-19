@@ -509,6 +509,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("voice_model_download", OwnWindow),
     ("voice_model_download_cancel", OwnWindow),
     ("voice_model_read", OwnWindow),
+    ("voice_model_warm", OwnWindow),
     ("voice_start", OwnWindow),
     ("voice_stop", OwnWindow),
     ("wake_sleeping_session", Screen),

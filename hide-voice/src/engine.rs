@@ -1,19 +1,54 @@
 //! The engine thread: the one place a phrase is transcribed, never on a
 //! caller's thread and never under the core's lock.
 //!
-//! The thread starts with a machine's first session and owns the loaded
-//! model. It takes a session's phrases in order and tells the session's
-//! sink each result. Once loaded, the model stays in memory while the
-//! daemon runs so a press after any pause starts immediately without
-//! waiting for a reload; a person who never dictates loads nothing, and
-//! the model drops cleanly when the service or process ends.
+//! The thread starts with a machine's first warm-up or session and owns the
+//! loaded model. It takes a session's phrases in order and tells the session's
+//! sink each result. Once loaded, the model stays in memory across sessions and
+//! warm-ups until [`IDLE_UNLOAD`] elapses without either, when the engine drops
+//! it outside the slot lock to release its memory (Metal and CPU buffers alike)
+//! and parks with zero CPU until the next warm-up or session reloads it. A
+//! person who never downloads or uses dictation loads nothing, and the model
+//! drops cleanly when the service or process ends.
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_uint, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+/// How long the loaded speech model stays in memory with no active session or
+/// warm-up before the engine drops it to release its memory.
+///
+/// - **What it counts**: monotonic idle time since the last session ended, or
+///   since the last warm-up finished or refreshed an already-loaded model.
+/// - **What is in use**: an active dictation or talk session, and an in-flight
+///   model load, are never unloaded while running.
+/// - **At expiration**: the engine drops the loaded [`Transcriber`] outside
+///   the slot lock (releasing model and GPU buffers) and emits
+///   [`crate::Note::ModelUnloaded`]; the next warm-up or session reloads it
+///   cleanly, and a session starting during unload waits for the drop before
+///   reloading while taking audio without loss.
+///
+/// 45 minutes covers a typical coding and agent turn (5–30 minutes) without
+/// churning the 574 MB model load, while returning the footprint after a
+/// meeting, break, or shift away from dictation.
+pub const IDLE_UNLOAD: Duration = Duration::from_secs(45 * 60);
+
+/// Monotonic time source for engine deadlines; tests inject a fake clock.
+pub(crate) trait Clock: Send + Sync {
+    fn now(&self) -> Instant;
+}
+
+/// The system monotonic clock.
+pub(crate) struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
 
 /// What a session's sink is told, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +108,8 @@ pub type Loader = Box<dyn Fn() -> Result<Box<dyn Transcriber>, EngineFailed> + S
 
 /// A message to the engine thread.
 pub(crate) enum Job {
+    /// Load the model ahead of a press, or restart the idle clock if loaded.
+    Warm,
     Begin(Run),
     Phrase {
         session: u64,
@@ -89,8 +126,6 @@ pub(crate) enum Job {
     Cancel {
         session: u64,
     },
-    /// Drop the model and end, before the process exits.
-    Quit,
 }
 
 /// A session as the engine sees it.
@@ -99,35 +134,40 @@ pub(crate) struct Run {
     pub language: Option<&'static str>,
     pub cancelled: Arc<AtomicBool>,
     pub sink: Sink,
-    /// When the session started, and when its last audio came, in
-    /// milliseconds after that (`Session::audio`).
+    /// When the session started on the engine's clock, and when its last audio
+    /// came in milliseconds after that (`Session::audio`).
     pub started: Instant,
     pub heard_at: Arc<AtomicU64>,
 }
 
-/// The engine thread a service runs, while it runs.
-pub(crate) struct Engine {
-    /// Its own number, so an engine that ended late never clears its
-    /// successor's place.
-    pub id: u64,
-    pub jobs: Sender<Job>,
-    /// Answers once the thread has ended and dropped its model.
-    pub ended: Receiver<()>,
-}
-
-/// What the engine shares with the sessions that feed it.
+/// What the engine shares with the sessions and warm-ups that feed it.
 pub(crate) struct Slot {
-    pub engine: Option<Engine>,
+    /// The running engine thread's id, if one is alive.
+    pub engine_id: Option<u64>,
+    /// Answers once the current thread has ended and dropped its model.
+    pub ended: Option<Receiver<()>>,
+    /// Queued work for the engine thread, in FIFO order.
+    pub jobs: VecDeque<Job>,
+    /// Whether a [`Job::Warm`] is already queued, coalescing repeated focus
+    /// changes into one load or idle-clock refresh.
+    pub warm_queued: bool,
+    /// Set by [`stop`] so the engine drops its model and exits immediately.
+    pub quitting: bool,
     /// The session this machine runs and its cancel flag, until the engine
     /// is done with it.
     pub live: Option<(u64, Arc<AtomicBool>)>,
     pub next: u64,
     pub engines: u64,
+    #[cfg(test)]
+    pub parked: bool,
+    #[cfg(test)]
+    pub wait_cycles: u64,
 }
 
-/// The slot and the signal that the machine's session ended.
+/// The slot, the engine's wakeup signal, and the signal that a session ended.
 pub(crate) struct Shared {
     pub slot: Mutex<Slot>,
+    pub wake: Condvar,
     pub freed: Condvar,
 }
 
@@ -151,78 +191,191 @@ const TICK: Duration = Duration::from_secs(1);
 /// What the engine thread is given to run.
 pub(crate) struct Body {
     pub shared: Arc<Shared>,
-    pub jobs: Receiver<Job>,
     pub loader: Arc<Loader>,
+    pub clock: Arc<dyn Clock>,
+    pub idle: Duration,
     pub stall: Duration,
     /// Told when the model is being loaded, so a window can say so.
     pub models: Arc<crate::model::ModelStore>,
 }
 
-/// The engine thread's body: runs until [`Job::Quit`] (service drop or
-/// process exit), keeping the loaded model in memory across idle pauses.
+enum Next {
+    Quit,
+    Job(Job),
+    SessionTick,
+    IdleTimeout,
+}
+
+fn load_model(
+    loader: &Loader,
+    models: &crate::model::ModelStore,
+) -> Result<Box<dyn Transcriber>, EngineFailed> {
+    models.loading();
+    let load_started = Instant::now();
+    let loaded = loader();
+    let load_ms = load_started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+    models.loaded();
+    match loaded {
+        Ok(loaded) => {
+            stop_at_exit();
+            crate::note(crate::Note::ModelLoaded { load_ms });
+            Ok(loaded)
+        }
+        Err(EngineFailed) => {
+            crate::note(crate::Note::ModelLoadFailed { load_ms });
+            Err(EngineFailed)
+        }
+    }
+}
+
+/// The engine thread's body: runs until [`stop`] (service drop or process
+/// exit), keeping the loaded model in memory across sessions and warm-ups and
+/// dropping it outside the slot lock after `idle` without either.
 pub(crate) fn run(body: Body) {
     let Body {
         shared,
-        jobs,
         loader,
+        clock,
+        idle,
         stall,
         models,
     } = body;
     let mut model: Option<Box<dyn Transcriber>> = None;
     let mut current: Option<(Run, Vec<String>)> = None;
+    let mut idle_until: Option<Instant> = None;
+    // Stops further warm-up retries after a failed load on an intact model
+    // until a press loads successfully.
+    let mut warm_failed = false;
     loop {
-        let job = if current.is_some() {
-            match jobs.recv_timeout(TICK.min(stall)) {
-                Ok(job) => job,
-                Err(RecvTimeoutError::Timeout) => {
-                    if let Some((run, texts)) = current.as_mut() {
-                        let quiet = run.started.elapsed().saturating_sub(Duration::from_millis(
-                            run.heard_at.load(Ordering::Acquire),
-                        ));
-                        let over = run.started.elapsed()
-                            > Duration::from_millis(crate::MAX_RECORDING_MS as u64)
-                                + RECORDING_GRACE;
-                        if quiet >= stall || over {
-                            run.cancelled.store(true, Ordering::Release);
-                            let session = run.session;
-                            let event = if over {
-                                Event::Final {
-                                    text: texts.join(" "),
-                                    capped: true,
-                                }
-                            } else {
-                                Event::Failed(Failure::AudioStalled)
-                            };
-                            end(&shared, session);
-                            (run.sink)(event);
-                            current = None;
-                        }
-                    }
-                    continue;
+        let session_deadline = current.is_some().then(|| clock.now() + TICK.min(stall));
+        let next = {
+            let mut slot = lock(&shared);
+            loop {
+                if slot.quitting {
+                    break Next::Quit;
                 }
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        } else {
-            match jobs.recv() {
-                Ok(job) => job,
-                Err(_) => return,
+                if let Some(job) = slot.jobs.pop_front() {
+                    if matches!(job, Job::Warm) {
+                        slot.warm_queued = false;
+                    }
+                    break Next::Job(job);
+                }
+                let wait_for = match session_deadline.or(idle_until) {
+                    Some(deadline) => {
+                        let remaining = deadline.saturating_duration_since(clock.now());
+                        if remaining.is_zero() {
+                            break if session_deadline.is_some() {
+                                Next::SessionTick
+                            } else {
+                                Next::IdleTimeout
+                            };
+                        }
+                        Some(remaining)
+                    }
+                    None => None,
+                };
+                #[cfg(test)]
+                if session_deadline.is_none() {
+                    slot.parked = true;
+                    slot.wait_cycles += 1;
+                    shared.freed.notify_all();
+                }
+                slot = match wait_for {
+                    Some(remaining) => {
+                        shared
+                            .wake
+                            .wait_timeout(slot, remaining)
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .0
+                    }
+                    None => shared
+                        .wake
+                        .wait(slot)
+                        .unwrap_or_else(|poison| poison.into_inner()),
+                };
+                #[cfg(test)]
+                {
+                    slot.parked = false;
+                }
             }
         };
+        let job = match next {
+            Next::Quit => return,
+            Next::SessionTick => {
+                if let Some((run, texts)) = current.as_mut() {
+                    let elapsed = clock.now().saturating_duration_since(run.started);
+                    let quiet = elapsed.saturating_sub(Duration::from_millis(
+                        run.heard_at.load(Ordering::Acquire),
+                    ));
+                    let over = elapsed
+                        > Duration::from_millis(crate::MAX_RECORDING_MS as u64) + RECORDING_GRACE;
+                    if quiet >= stall || over {
+                        run.cancelled.store(true, Ordering::Release);
+                        let session = run.session;
+                        let event = if over {
+                            Event::Final {
+                                text: texts.join(" "),
+                                capped: true,
+                            }
+                        } else {
+                            Event::Failed(Failure::AudioStalled)
+                        };
+                        end(&shared, session);
+                        (run.sink)(event);
+                        current = None;
+                        idle_until = Some(clock.now() + idle);
+                    }
+                }
+                continue;
+            }
+            Next::IdleTimeout => {
+                // Drop outside the slot lock: a session or warm-up starting
+                // during unload queues immediately without blocking, takes
+                // audio all the while, and runs right after the drop finishes.
+                drop(model.take());
+                idle_until = None;
+                crate::note(crate::Note::ModelUnloaded {
+                    idle_ms: idle.as_millis().min(u64::MAX as u128) as u64,
+                });
+                continue;
+            }
+            Next::Job(job) => job,
+        };
         match job {
-            Job::Begin(begun) => {
+            Job::Warm => {
+                if current.is_some() {
+                    continue;
+                }
                 if model.is_none() {
-                    models.loading();
-                    let load_started = Instant::now();
-                    let loaded = loader();
-                    let load_ms = load_started.elapsed().as_millis().min(u32::MAX as u128) as u32;
-                    models.loaded();
-                    match loaded {
+                    if warm_failed {
+                        continue;
+                    }
+                    match load_model(&loader, &models) {
                         Ok(loaded) => {
                             model = Some(loaded);
-                            stop_at_exit();
-                            crate::note(crate::Note::ModelLoaded { load_ms });
+                            idle_until = Some(clock.now() + idle);
                         }
                         Err(EngineFailed) => {
+                            warm_failed = models.state() == crate::ModelState::Ready;
+                        }
+                    }
+                } else {
+                    idle_until = Some(clock.now() + idle);
+                }
+            }
+            Job::Begin(begun) => {
+                if begun.cancelled.load(Ordering::Acquire) {
+                    end(&shared, begun.session);
+                    continue;
+                }
+                if model.is_none() {
+                    match load_model(&loader, &models) {
+                        Ok(loaded) => {
+                            model = Some(loaded);
+                            warm_failed = false;
+                        }
+                        Err(EngineFailed) => {
+                            warm_failed = models.state() == crate::ModelState::Ready;
                             let mut begun = begun;
                             end(&shared, begun.session);
                             (begun.sink)(Event::Failed(Failure::ModelFailed));
@@ -230,6 +383,7 @@ pub(crate) fn run(body: Body) {
                         }
                     }
                 }
+                idle_until = None;
                 current = Some((begun, Vec::new()));
             }
             Job::Phrase {
@@ -252,9 +406,9 @@ pub(crate) fn run(body: Body) {
                     .iter()
                     .map(|&sample| f32::from(sample) / 32_768.0)
                     .collect();
-                let model = model.as_mut().expect("a begun run has a model");
+                let model_ref = model.as_mut().expect("a begun run has a model");
                 let transcribe_started = Instant::now();
-                let read = model.transcribe(&samples, run.language, &run.cancelled);
+                let read = model_ref.transcribe(&samples, run.language, &run.cancelled);
                 let transcribe_ms = transcribe_started
                     .elapsed()
                     .as_millis()
@@ -296,6 +450,7 @@ pub(crate) fn run(body: Body) {
                 if ended {
                     current = None;
                     end(&shared, session);
+                    idle_until = Some(clock.now() + idle);
                 }
             }
             Job::UtteranceEnd { session } => {
@@ -305,6 +460,7 @@ pub(crate) fn run(body: Body) {
                 {
                     current = None;
                     end(&shared, session);
+                    idle_until = Some(clock.now() + idle);
                 }
             }
             Job::Finish { session, capped } => {
@@ -316,14 +472,15 @@ pub(crate) fn run(body: Body) {
                             capped,
                         });
                     }
+                    idle_until = Some(clock.now() + idle);
                 }
             }
             Job::Cancel { session } => {
                 if take(&mut current, session).is_some() {
                     end(&shared, session);
+                    idle_until = Some(clock.now() + idle);
                 }
             }
-            Job::Quit => return,
         }
     }
 }
@@ -331,16 +488,19 @@ pub(crate) fn run(body: Body) {
 /// Ends the engine of `shared`, if one runs, stopping the phrase under way,
 /// and waits up to `within` for it to drop its model.
 pub(crate) fn stop(shared: &Shared, within: Duration) {
-    let engine = {
+    let ended = {
         let mut slot = lock(shared);
         if let Some((_, cancelled)) = &slot.live {
             cancelled.store(true, Ordering::Release);
         }
-        slot.engine.take()
+        slot.quitting = true;
+        slot.jobs.clear();
+        slot.warm_queued = false;
+        shared.wake.notify_all();
+        slot.ended.take()
     };
-    if let Some(engine) = engine {
-        let _ = engine.jobs.send(Job::Quit);
-        let _ = engine.ended.recv_timeout(within);
+    if let Some(ended) = ended {
+        let _ = ended.recv_timeout(within);
     }
 }
 

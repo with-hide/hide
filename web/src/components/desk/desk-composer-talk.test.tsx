@@ -61,6 +61,7 @@ beforeEach(() => {
   configureVoice({
     events: {
       voiceModelRead: () => (sent.push("voice_model_read"), true),
+      voiceModelWarm: () => true,
       voiceModelDownload: () => true,
       voiceModelDownloadCancel: () => undefined,
       voiceStart: (id) => ((session = id), sent.push("voice_start"), true),

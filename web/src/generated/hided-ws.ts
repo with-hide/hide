@@ -1540,7 +1540,7 @@ export interface VoiceAudioHeader {
   session: string;
 }
 /**
- * Payload of a voice_model frame: where the speech model stands on this machine. `missing` until it is downloaded, `downloading` with `percent` while it is fetched, `ready` once its file is whole and its SHA-256 matched, `loading` while a session that started waits for the model to load (the first session after the daemon started or after five idle minutes; its audio is kept meanwhile), then `ready` again, `failed` with `reason` when a download stopped: `network` (nothing arrived, or the server refused; what arrived is kept and the next download resumes from it), `checksum` (the file was not the pinned model; it was removed), `disk` (the file could not be written). `size_bytes` is the model's whole size.
+ * Payload of a voice_model frame: where the speech model stands on this machine. `missing` until it is downloaded, `downloading` with `percent` while it is fetched, `ready` once its file is whole and its SHA-256 matched, `loading` while a warm-up or session loads the model into memory (after the daemon started or after 45 idle minutes; a session started meanwhile takes its audio all the while and joins the load), then `ready` again, `failed` with `reason` when a download stopped: `network` (nothing arrived, or the server refused; what arrived is kept and the next download resumes from it), `checksum` (the file was not the pinned model; it was removed), `disk` (the file could not be written). `size_bytes` is the model's whole size.
  */
 export interface VoiceModel {
   state: "missing" | "downloading" | "ready" | "loading" | "failed";

@@ -956,6 +956,7 @@ describe("Hide Bot's room", () => {
     const before = configureVoice({
       events: {
         voiceModelRead: () => (sent.push("voice_model_read"), true),
+        voiceModelWarm: () => true,
         voiceModelDownload: () => true,
         voiceModelDownloadCancel: () => undefined,
         voiceStart: () => (sent.push("voice_start"), true),

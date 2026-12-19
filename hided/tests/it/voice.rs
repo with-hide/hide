@@ -76,6 +76,10 @@ async fn a_window_s_voice_events_and_audio_reach_dictation_and_attachments_still
         assert_eq!(model["payload"]["size_bytes"], hide_voice::DICTATION.size);
     }
     window
+        .send(event("voice_model_warm", json!({})))
+        .await
+        .unwrap();
+    window
         .send(event("voice_start", json!({"session": "s"})))
         .await
         .unwrap();
@@ -119,7 +123,7 @@ async fn a_connection_that_is_no_window_is_refused_dictation() {
     let (_dir, env) = test_env(true);
     let running = hided::start_daemon(env).await.expect("start daemon");
     let mut tool = open(running.port, &running.token, None).await;
-    for kind in ["voice_model_read", "voice_start"] {
+    for kind in ["voice_model_read", "voice_model_warm", "voice_start"] {
         tool.send(event(kind, json!({"session": "s"})))
             .await
             .unwrap();

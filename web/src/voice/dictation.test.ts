@@ -38,7 +38,7 @@ vi.mock("./microphone", async (actual) => {
 
 import { useShellStore } from "../store";
 import type { LiveSpeechBridge, LiveSpeechEvent } from "../host";
-import { cancelVoice, configureLiveSpeech, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, prewarmLiveSpeech, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, resetLiveWords, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
+import { cancelVoice, configureLiveSpeech, configureVoice, FINAL_WAIT_MS, loseVoiceConnection, MODEL_WAIT_MS, pressVoice, prewarmLiveSpeech, prewarmVoice, readVoiceModel, receiveVoiceFrame, releaseVoiceBox, resetLiveWords, setOwnVoice, stopVoice, useVoiceStore, type VoiceLink } from "./dictation";
 
 type Sent = { kind: string; session?: string } | { audio: string };
 
@@ -46,6 +46,7 @@ function link(sent: Sent[]): VoiceLink {
   return {
     events: {
       voiceModelRead: () => (sent.push({ kind: "voice_model_read" }), true),
+      voiceModelWarm: () => (sent.push({ kind: "voice_model_warm" }), true),
       voiceModelDownload: () => (sent.push({ kind: "voice_model_download" }), true),
       voiceModelDownloadCancel: () => void sent.push({ kind: "voice_model_download_cancel" }),
       voiceStart: (session) => (sent.push({ kind: "voice_start", session }), true),
@@ -592,5 +593,28 @@ describe("on-device live words alongside Whisper (macOS)", () => {
     expect(live.calls.filter((c) => (c as { op?: string }).op === "audio")).toHaveLength(10);
     expect(useVoiceStore.getState().levels.at(-1)).toBeCloseTo(0.2, 5);
     cancelVoice();
+  });
+
+  it("forwards focus warm-up to the engine without duplicating engine checks, and skips on phone own voice", () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    // Unread, missing, loading, or ready: the page sends voice_model_warm and lets the engine decide.
+    prewarmVoice();
+    receiveVoiceFrame({ type: "voice_model", payload: { state: "missing", percent: null, reason: null, size_bytes: 574_041_195 } });
+    prewarmVoice();
+    receiveVoiceFrame(ready);
+    prewarmVoice();
+    expect(kinds(sent)).toEqual(["voice_model_warm", "voice_model_warm", "voice_model_warm"]);
+    expect(live.calls).toEqual([{ op: "prewarm", language: "ko-KR" }]);
+
+    // Phone app own recognizer: skips engine warm-up entirely.
+    const beforePhone = sent.length;
+    setOwnVoice({ press: () => undefined, stop: () => undefined, stopTurn: () => undefined, cancel: () => undefined, closeTalk: () => undefined, hide: () => undefined });
+    try {
+      prewarmVoice();
+      expect(sent.length).toBe(beforePhone);
+    } finally {
+      setOwnVoice(null);
+    }
   });
 });

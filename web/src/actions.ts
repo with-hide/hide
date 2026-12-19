@@ -3583,6 +3583,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     voiceModelRead() {
       return dispatch({ schema_version: 2, kind: "voice_model_read", payload: {} }) !== false;
     },
+    voiceModelWarm() {
+      return dispatch({ schema_version: 2, kind: "voice_model_warm", payload: {} }) !== false;
+    },
     voiceModelDownload() {
       return dispatch({ schema_version: 2, kind: "voice_model_download", payload: {} }) !== false;
     },

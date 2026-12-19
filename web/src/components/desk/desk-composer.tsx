@@ -45,7 +45,7 @@ import { caretOnEdgeLine, wordRects } from "./caret-line";
 import { MentionInput, type MentionInputHandle } from "./mention-input";
 import { recallStep, type RecallPlace, type Recalled } from "./recall";
 import { useVoiceBox } from "../../voice/useVoiceBox";
-import { clearVoiceLine, prewarmLiveSpeech, useVoiceStore } from "../../voice/dictation";
+import { clearVoiceLine, prewarmVoice, useVoiceStore } from "../../voice/dictation";
 import { ListeningDot, TalkBar, TalkButton, VoiceBar, VoiceButton, VoiceStop, VoiceWords, voiceLine, Waveform } from "./voice-parts";
 import { talkBusy, talkPhase, type TalkSend } from "../../voice/talk";
 
@@ -475,9 +475,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             className={cn("relative isolate flex min-w-0 flex-col bg-background outline-none", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn("gap-xs rounded-xl border px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
             data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
             onPasteCapture={paste}
-            onFocus={() => {
+            onFocus={(event) => {
               setInside(true);
-              if (dictation) prewarmLiveSpeech();
+              if (dictation && !event.currentTarget.contains(event.relatedTarget)) prewarmVoice();
             }}
             onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
           >
