@@ -7,7 +7,8 @@
 // origin (`ask/askHost.ts`).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_LIVE_SPEECH_CHANNELS, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { createLiveSpeechBridge } from "./liveSpeech";
 import { readAskUpdate, type AskActivity, type AskEdge, type AskUpdate, type CardBox, type HideAskBridge } from "../../../web/src/hostAsk";
 import type { ProbedPath } from "../../../web/src/host";
 
@@ -71,6 +72,7 @@ const bridge: HideAskBridge = {
   openPath(path: string): void {
     ipcRenderer.send(ASK_OPEN_PATH_CHANNEL, path);
   },
+  ...(process.platform === "darwin" ? { liveSpeech: createLiveSpeechBridge(ASK_LIVE_SPEECH_CHANNELS) } : {}),
 };
 
 contextBridge.exposeInMainWorld("hideAsk", bridge);

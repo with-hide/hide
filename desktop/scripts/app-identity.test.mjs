@@ -22,8 +22,9 @@ describe("the app identity contract", () => {
     const withoutCamera = app();
     delete withoutCamera.NSCameraUsageDescription;
     expect(identityDrift(withoutCamera)).toEqual(['NSCameraUsageDescription is undefined, the contract says "This app needs access to the camera"']);
-    expect(identityDrift(app({ NSSpeechRecognitionUsageDescription: "speech" }))).toEqual(['NSSpeechRecognitionUsageDescription is "speech", the contract says undefined']);
+    expect(identityDrift(app({ NSContactsUsageDescription: "contacts" }))).toEqual(['NSContactsUsageDescription is "contacts", the contract says undefined']);
     expect(identityDrift(app({ NSMicrophoneUsageDescription: "another sentence" }))).toHaveLength(1);
+    expect(identityDrift(app({ NSSpeechRecognitionUsageDescription: "another sentence" }))).toHaveLength(1);
     expect(identityDrift(app({ CFBundleIdentifier: "another.app", CFBundleName: "another" }))).toHaveLength(2);
   });
 
@@ -37,8 +38,9 @@ describe("the app identity contract", () => {
     const fromElectron = { ...APP_IDENTITY.usage };
     delete fromElectron.NSLocalNetworkUsageDescription;
     delete fromElectron.NSMicrophoneUsageDescription;
+    delete fromElectron.NSSpeechRecognitionUsageDescription;
     const usage = Object.fromEntries(Object.entries(info).filter(([key]) => /^NS.*UsageDescription$/.test(key)));
-    // The microphone's sentence is the package's own, over the one Electron carries.
+    // The microphone's sentence is the package's own, over the one Electron carries; speech recognition is added by the package.
     expect(usage.NSMicrophoneUsageDescription).toEqual(expect.any(String));
     delete usage.NSMicrophoneUsageDescription;
     expect(usage).toEqual(fromElectron);

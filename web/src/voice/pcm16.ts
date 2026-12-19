@@ -1,13 +1,13 @@
 // The microphone's sound as the dictation wire takes it (`contracts/hided-ws.schema.json` `voice`): 16 kHz mono signed
-// 16-bit little-endian samples, cut into frames of a tenth of a second. The audio thread (`pcm16.worklet.ts`) runs this
-// on each block the microphone gives, so it holds no state but what it carries between blocks and allocates nothing
-// per sample.
+// 16-bit little-endian samples, cut into 10 ms frames so on-device live speech and the engine's 20 ms pause detector
+// receive speech with minimal buffering delay. The audio thread (`pcm16.worklet.ts`) runs this on each block the
+// microphone gives, so it holds no state but what it carries between blocks and allocates nothing per sample.
 
 /** The rate the engine listens at (`hide_voice::RATE`). */
 export const VOICE_RATE = 16_000;
 
-/** Samples in one frame sent: a tenth of a second, so a phrase's text follows its pause by little more than that. */
-export const FRAME_SAMPLES = VOICE_RATE / 10;
+/** Samples in one frame sent: 10 ms (160 samples), keeping live speech and VAD buffering delay minimal. */
+export const FRAME_SAMPLES = VOICE_RATE / 100;
 
 /**
  * Turns blocks of float samples at the microphone's rate into 16 kHz PCM16 frames: each output sample is the mean of
@@ -68,6 +68,14 @@ export class Pcm16Frames {
     this.energy = 0;
     done(whole, level);
   }
+}
+
+/** Encodes `samples` as signed 16-bit little-endian bytes, whatever the host's byte order. */
+export function pcm16Bytes(samples: Int16Array): Uint8Array {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let index = 0; index < samples.length; index += 1) view.setInt16(index * 2, samples[index]!, true);
+  return bytes;
 }
 
 /**

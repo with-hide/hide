@@ -293,3 +293,32 @@ export const MINI_SHOWN_CHANNEL = "hide-mini:shown";
  */
 export const PICK_STATE_CHANNEL = "hide-pick:state";
 export const PICK_POINTER_CHANNEL = "hide-pick:pointer";
+
+/**
+ * On-device live speech while dictating or talking (macOS, docs/ui-behavior/voice-input.md):
+ * each desktop web surface (main shell, Hide & Peek small window, remote screen) uses its own
+ * channel prefix gated by that surface's origin and frame guard.
+ */
+export type LiveSpeechChannels = {
+  start: string;
+  audio: string;
+  confirm: string;
+  reset: string;
+  stop: string;
+  event: string;
+};
+
+export function liveSpeechChannels(prefix: "hide" | "hide-ask" | "hide-remote"): LiveSpeechChannels {
+  return {
+    start: `${prefix}:live-speech-start`,
+    audio: `${prefix}:live-speech-audio`,
+    confirm: `${prefix}:live-speech-confirm`,
+    reset: `${prefix}:live-speech-reset`,
+    stop: `${prefix}:live-speech-stop`,
+    event: `${prefix}:live-speech-event`,
+  };
+}
+
+export const LIVE_SPEECH_CHANNELS = liveSpeechChannels("hide");
+export const ASK_LIVE_SPEECH_CHANNELS = liveSpeechChannels("hide-ask");
+export const REMOTE_LIVE_SPEECH_CHANNELS = liveSpeechChannels("hide-remote");

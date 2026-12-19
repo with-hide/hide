@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { staple } from "./macos-signing.mjs";
+import { developerIdOptions, staple } from "./macos-signing.mjs";
+import { LIVE_SPEECH_HELPER } from "./live-speech.mjs";
+import { APP_IDENTITY } from "./app-identity.mjs";
 
 /** A stapler answering `statuses` in order, recording each call and each pause. */
 function stapler(...statuses) {
@@ -31,5 +33,25 @@ describe("staple", () => {
     const fake = stapler(1, 0);
     expect(() => staple("/out/hide.app", fake.options)).toThrow("exit 1 after 1 try");
     expect(fake.pauses).toEqual([]);
+  });
+});
+
+describe("developerIdOptions", () => {
+  it("signs hide-live-speech and hide-notification-status under the app's bundle identifier with executable entitlements", () => {
+    const options = developerIdOptions(
+      { identity: "Developer ID Application: Test (TEAM123456)" },
+      ["hided", "hide"],
+      "/entitlements",
+      { "hide-notification-status": APP_IDENTITY.identifier, [LIVE_SPEECH_HELPER]: APP_IDENTITY.identifier },
+      { hided: APP_IDENTITY.identifier },
+    );
+    expect(options.osxSign.optionsForFile(`/out/hide.app/Contents/MacOS/${LIVE_SPEECH_HELPER}`)).toEqual({
+      entitlements: "/entitlements/executable.plist",
+      additionalArguments: ["--identifier", APP_IDENTITY.identifier],
+    });
+    expect(options.osxSign.optionsForFile("/out/hide.app/Contents/MacOS/hide-notification-status")).toEqual({
+      entitlements: "/entitlements/executable.plist",
+      additionalArguments: ["--identifier", APP_IDENTITY.identifier],
+    });
   });
 });

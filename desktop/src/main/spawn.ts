@@ -103,6 +103,96 @@ export class ChildRunner {
 }
 
 /**
+ * One long-lived stdin/stdout helper process (`liveSpeech.ts` on macOS):
+ * stays behind `spawn.ts` so every child process the host starts goes through
+ * this module, handles UTF-8 line splitting on stdout up to a bounded buffer,
+ * and kills the child on `stop()`.
+ */
+export type StreamChildHandlers = {
+  onLine(line: string): void;
+  onStderr?(text: string): void;
+  onExit(code: number | null, signal: NodeJS.Signals | null, spawnError: string | null): void;
+};
+
+export type StreamChildHandle = {
+  write(chunk: Uint8Array): boolean;
+  end(): void;
+  kill(): void;
+};
+
+/** Max buffered stdout bytes for a single unfinished line before dropping it. */
+const MAX_LINE_BYTES = 64 * 1024;
+
+export function startStreamChild(file: string, args: readonly string[], handlers: StreamChildHandlers, env?: Record<string, string | undefined>): StreamChildHandle {
+  const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], env, windowsHide: true });
+  let exited = false;
+  let lineChunks: Buffer[] = [];
+  let lineBytes = 0;
+  let overflowed = false;
+  const finish = (code: number | null, signal: NodeJS.Signals | null, spawnError: string | null) => {
+    if (exited) return;
+    exited = true;
+    lineChunks = [];
+    lineBytes = 0;
+    handlers.onExit(code, signal, spawnError);
+  };
+  child.stdout?.on("data", (chunk: Buffer) => {
+    let start = 0;
+    while (start < chunk.length) {
+      const nl = chunk.indexOf(0x0a, start);
+      if (nl === -1) {
+        const part = chunk.subarray(start);
+        if (!overflowed) {
+          if (lineBytes + part.length > MAX_LINE_BYTES) {
+            overflowed = true;
+            lineChunks = [];
+            lineBytes = 0;
+          } else {
+            lineChunks.push(part);
+            lineBytes += part.length;
+          }
+        }
+        return;
+      }
+      const part = chunk.subarray(start, nl);
+      if (!overflowed && lineBytes + part.length <= MAX_LINE_BYTES) {
+        const text = (lineChunks.length > 0 ? Buffer.concat([...lineChunks, part]) : part).toString("utf8").replace(/\r$/, "");
+        if (text.length > 0) handlers.onLine(text);
+      }
+      lineChunks = [];
+      lineBytes = 0;
+      overflowed = false;
+      start = nl + 1;
+    }
+  });
+  child.stderr?.on("data", (chunk: Buffer) => handlers.onStderr?.(chunk.toString("utf8")));
+  // Writing to a helper that just exited must not throw EPIPE as an uncaught error.
+  child.stdin?.on("error", () => undefined);
+  child.once("error", (error) => {
+    if (child.pid !== undefined) return;
+    finish(null, null, error.message);
+  });
+  child.once("close", (code, signal) => finish(code, signal, null));
+  return {
+    write(chunk: Uint8Array): boolean {
+      if (exited || !child.stdin || child.stdin.destroyed || !child.stdin.writable) return false;
+      try {
+        child.stdin.write(chunk);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    end(): void {
+      if (!exited && child.stdin && !child.stdin.destroyed) child.stdin.end();
+    },
+    kill(): void {
+      if (!exited && child.pid !== undefined) child.kill("SIGKILL");
+    },
+  };
+}
+
+/**
  * The children this host starts and does not own: on Windows VS Code's
  * `Code.exe` handed a folder (`editor.ts`), the operator's editor window,
  * which the operator closes. It leads its own session and keeps no pipe to

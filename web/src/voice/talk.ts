@@ -14,7 +14,7 @@ import { useEffect, useRef } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import type { DeskItem } from "../snapshot";
-import { closeTalkVoice, hookTalk, pressVoice, stopTalkTurn, useVoiceStore, type Said, type VoiceSession } from "./dictation";
+import { closeTalkVoice, hookTalk, pressVoice, resetLiveWords, stopTalkTurn, useVoiceStore, type Said, type VoiceSession } from "./dictation";
 import { isEcho } from "./echo";
 import { readAloud, speechParts, stopReading, voicesReady, type SpeechWords } from "./speech";
 
@@ -96,7 +96,7 @@ let holdTimer: number | undefined;
 export function talkPhase(talk: TalkState, session: VoiceSession | null, busy: boolean): TalkPhase {
   if (talk.reading !== null) return "reading";
   if (talk.converting || (session?.phase === "finishing" && session.phrases.some(Boolean))) return "converting";
-  if (session?.phrases.some(Boolean)) return "listening";
+  if (session?.phrases.some(Boolean) || Boolean(session?.live?.trim())) return "listening";
   return busy || talk.held > 0 || talk.awaiting ? "answering" : "listening";
 }
 
@@ -179,6 +179,7 @@ function heard(text: string, said: Said): boolean {
     queue = [];
     readingEnded();
     setTalk({ reading: null });
+    resetLiveWords();
   }
   return true;
 }
@@ -256,6 +257,7 @@ function readNext(): void {
       readingEnded();
       if (talkNow()?.reading !== next.id) return;
       setTalk({ reading: null });
+      resetLiveWords();
       readNext();
     },
     (language) => log(`no ${language} voice on this system: the default voice reads it`),
@@ -264,6 +266,7 @@ function readNext(): void {
 
 hookTalk({
   heard,
+  acceptsLive: () => talkNow()?.reading === null,
   paused: () => {
     if (talkNow() === null) return;
     setTalk({ converting: true });

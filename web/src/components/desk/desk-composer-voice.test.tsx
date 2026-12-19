@@ -18,7 +18,8 @@ vi.mock("../../voice/microphone", async (actual) => ({
   },
 }));
 
-import { configureVoice, receiveVoiceFrame, useVoiceStore } from "../../voice/dictation";
+import type { LiveSpeechBridge, LiveSpeechEvent } from "../../host";
+import { configureLiveSpeech, configureVoice, receiveVoiceFrame, useVoiceStore } from "../../voice/dictation";
 
 const sent: string[] = [];
 let session = "";
@@ -71,6 +72,7 @@ beforeEach(() => {
   });
   receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 574_041_195 } });
   onTestFinished(() => {
+    configureLiveSpeech(undefined);
     configureVoice(null);
     vi.unstubAllGlobals();
   });
@@ -188,4 +190,65 @@ it("keeps the box's own warning over the model's download line, and the download
   await act(async () => draw("Couldn't send: the bot is not running"));
   expect(container.querySelector("[data-desk-composer-notice]")!.textContent).toBe("Couldn't send: the bot is not running");
   expect(container.querySelector("[data-voice-line]")).toBeNull();
+});
+
+it("shows on-device live words in grey (subtle-foreground) in place of dots, turns them black on Whisper confirm, and fills Whisper's text", async () => {
+  let emit: ((event: LiveSpeechEvent) => void) | null = null;
+  const bridge: LiveSpeechBridge = {
+    start: () => undefined,
+    audio: () => undefined,
+    confirm: () => undefined,
+    reset: () => undefined,
+    stop: () => undefined,
+    onEvent: (listener) => {
+      emit = listener;
+      return () => { emit = null; };
+    },
+  };
+  configureLiveSpeech(bridge, () => "ko-KR");
+  const box = await mountBox("", 0);
+  await box.key(box.field, { code: "KeyS", key: "S", metaKey: true, shiftKey: true });
+  // Before any live word arrives, the breathing dots show.
+  expect(box.container.querySelector("[data-voice-speaking]")).not.toBeNull();
+
+  // Live partial arrives: grey text replaces dots.
+  await act(async () => emit!({ kind: "partial", session, text: "어제 머지된" }));
+  expect(box.container.querySelector("[data-voice-speaking]")).toBeNull();
+  const liveSpan = box.container.querySelector<HTMLElement>("[data-voice-live]")!;
+  expect(liveSpan.textContent).toBe("어제 머지된");
+  expect(liveSpan.className).toContain("text-subtle-foreground");
+
+  // Whisper confirms phrase 0, then live continues phrase 1 in grey beside confirmed black text.
+  await act(async () => receiveVoiceFrame({ type: "voice_phrase", payload: { session, index: 0, text: "어제 머지된 PR 중에", start_ms: 0, end_ms: 1200 } }));
+  expect(box.container.querySelector("[data-voice-live]")).toBeNull();
+  expect(box.container.querySelector("[data-voice-words]")!.textContent).toBe("어제 머지된 PR 중에");
+
+  await act(async () => emit!({ kind: "partial", session, text: "윈도우에서 아직 확인 안 된" }));
+  const words = box.container.querySelector<HTMLElement>("[data-voice-words]")!;
+  expect(words.textContent).toBe("어제 머지된 PR 중에 윈도우에서 아직 확인 안 된");
+  expect(words.querySelector("[data-voice-live]")!.textContent).toBe("윈도우에서 아직 확인 안 된");
+
+  // Enter fills with Whisper's final text only.
+  await box.key(box.frame(), { key: "Enter" });
+  await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session, text: "어제 머지된 PR 중에 윈도우에서 확인 안 된 거", capped: false } }));
+  expect(box.field.value).toBe("어제 머지된 PR 중에 윈도우에서 확인 안 된 거");
+});
+
+it("shows one quiet muted line (not warning) when macOS speech recognition is denied while Whisper keeps listening", async () => {
+  let emit: ((event: LiveSpeechEvent) => void) | null = null;
+  configureLiveSpeech({
+    start: () => undefined,
+    audio: () => undefined,
+    confirm: () => undefined,
+    reset: () => undefined,
+    stop: () => undefined,
+    onEvent: (listener) => ((emit = listener), () => { emit = null; }),
+  }, () => "ko-KR");
+  const box = await mountBox("", 0);
+  await box.key(box.field, { code: "KeyS", key: "S", metaKey: true, shiftKey: true });
+  await act(async () => emit!({ kind: "unavailable", session, reason: "permission_denied" }));
+  const line = box.container.querySelector<HTMLElement>("[data-voice-line='live_denied']")!;
+  expect(line.className).toContain("text-muted-foreground");
+  expect(line.className).not.toContain("text-warning");
+  expect(box.container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
 });
