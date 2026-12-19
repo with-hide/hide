@@ -1330,7 +1330,11 @@ pub(super) mod tests {
             json!({"item":2,"conversation":4,"asked_in":"thread","opened_by":"operator"});
         wire["threads"] = json!([started_elsewhere, row(3), unnamed]);
         let got = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
-        assert_eq!(got["items"][0]["automation_threads"], json!([9, 3]), "{got}");
+        assert_eq!(
+            got["items"][0]["automation_threads"],
+            json!([9, 3]),
+            "{got}"
+        );
         assert!(got["items"][1].get("automation_threads").is_none(), "{got}");
         let rows: Vec<u64> = got["threads"]
             .as_array()
@@ -1338,7 +1342,11 @@ pub(super) mod tests {
             .iter()
             .map(|row| row["number"].as_u64().unwrap())
             .collect();
-        assert_eq!(rows, [9, 3], "a row neither started nor named here stays off");
+        assert_eq!(
+            rows,
+            [9, 3],
+            "a row neither started nor named here stays off"
+        );
     }
 
     #[test]

@@ -3728,7 +3728,13 @@ mod tests {
             );
         }
         // In the interface language: Korean words, never English ones.
-        let korean = bot_prompt(&automation, 1, None, &TimeZone::UTC, InterfaceLanguage::Korean);
+        let korean = bot_prompt(
+            &automation,
+            1,
+            None,
+            &TimeZone::UTC,
+            InterfaceLanguage::Korean,
+        );
         assert!(
             korean.contains("1번째 회차")
                 && korean.contains("회차는 `hide automation report")
@@ -3737,7 +3743,13 @@ mod tests {
         );
         // A day's end is no condition either.
         automation.bot_run.until = Some(Until::Date(Day::parse("2026-12-31").unwrap()));
-        let text = bot_prompt(&automation, 1, None, &TimeZone::UTC, InterfaceLanguage::Korean);
+        let text = bot_prompt(
+            &automation,
+            1,
+            None,
+            &TimeZone::UTC,
+            InterfaceLanguage::Korean,
+        );
         assert!(
             text.contains("이날까지: 2026-12-31") && !text.contains("|done"),
             "{text}"
