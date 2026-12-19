@@ -220,7 +220,15 @@ export function mountGallery(root: Root) {
       return;
     }
     if (scene === "area-focus") {
-      root.render(<StrictMode><AreaFocusScene theme={params.get("theme") === "light" ? "light" : "dark"} /></StrictMode>);
+      root.render(
+        <StrictMode>
+          <AreaFocusScene
+            theme={params.get("theme") === "light" ? "light" : "dark"}
+            palette={params.get("palette") === "hide" ? "hide" : "neutral"}
+            state={params.get("state") ?? undefined}
+          />
+        </StrictMode>,
+      );
       return;
     }
     // A scene seeds the app's own stores, so it is one document per scene.

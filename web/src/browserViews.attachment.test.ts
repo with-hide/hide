@@ -283,7 +283,7 @@ describe("native browser attachment facts", () => {
 
   it("shows the existing badge only on the attached browser's own Workspace tab", () => {
     const display = { id: "d1", kind: "browser", path: "", label: "한글 브라우저 검증", url: "https://example.test/", state: "open", tab_id: null, preview: false } as ViewDisplaySnapshot;
-    const interaction = { selected: true, areaActive: true, fit: "titled" as const, dragging: false, press() {}, select() {} };
+    const interaction = { selected: true, fit: "titled" as const, dragging: false, press() {}, select() {} };
     act(() => root.render(createElement(Fragment, null,
       createElement(BrowserHost, { actions }),
       createElement(TooltipProvider, null,

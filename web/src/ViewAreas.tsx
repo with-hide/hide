@@ -275,7 +275,7 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
   const named = useCardTitle(sent.card ?? null, true);
   const full = useCardTitle(sent.card ?? null);
   const display = sent.kind === "card" ? { ...sent, label: named } : sent;
-  const { selected, areaActive } = interaction;
+  const { selected } = interaction;
   const fit = tabFit(selected, interaction.fit);
   const { t } = useInterfaceTranslation();
   const dirty = useShellStore((s) => editorTabFor(s.editor, display.tab_id)?.dirty ?? false);
@@ -329,8 +329,8 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
       data-unavailable={unavailable ? "true" : "false"}
       data-view-state={display.state}
       data-external={display.kind === "external" ? (elsewhere ? "elsewhere" : "held") : undefined}
-      className={`group relative flex min-w-0 flex-1 cursor-default select-none items-center gap-xs ${fit.tab} text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
-        selected ? `text-foreground ${areaActive ? "bg-background" : "bg-secondary"}` : "text-subtle-foreground hover:bg-accent"
+      className={`group relative my-xxs flex min-w-0 flex-1 cursor-default select-none items-center gap-xs rounded-md ${fit.tab} text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
+        selected ? "bg-secondary text-foreground" : "text-subtle-foreground hover:bg-accent"
       } ${interaction.dragging ? "opacity-[var(--opacity-dimmed)]" : ""}`}
       onPointerDown={fixed ? undefined : interaction.press}
       onClick={() => {
@@ -380,7 +380,6 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
           </Button>
         </Hint>
       )}
-      {selected && areaActive ? <span className="absolute inset-x-0 bottom-0 h-[var(--size-tab-indicator)] bg-primary" /> : null}
     </div>
     </Hint>
   );

@@ -175,8 +175,12 @@
   transition-duration: calc(var(--motion-status-change) * 1s);
   transition-timing-function: ease;
 }
+.pane-veil {
+  transition: opacity calc(var(--motion-pane-veil) * 1s) ease;
+}
 @media (prefers-reduced-motion: reduce) {
-  .status-mark-circle {
+  .status-mark-circle,
+  .pane-veil {
     transition: none;
   }
 }

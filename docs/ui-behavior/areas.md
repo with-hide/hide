@@ -60,7 +60,7 @@ This boundary is an Observer-approved, user-vetoable implementation assumption f
 
 Agent Views draws the selected group's area tree, separate from the documents' View tree.
 Each area keeps its own tab bar and New tab button, and draws its active draft or live pane canvas; dividers separate areas.
-Only the area holding the keyboard carries the user-accent selected-tab underline, across Agent Views and the lane.
+Keyboard ownership is shown by depth across Agent Views and the lane: only the pane or View area holding the keyboard stays unveiled, with no user-accent selected-tab underline.
 Clicking a tab or pane activates its area and sends the keyboard to that pane.
 All shown tabs of the selected group stay attached and awake, while only its active area's live tab receives read and sleep-visit updates.
 Hidden groups add no shown-tab attachments, polling or PTY restart; the existing recent-tab attachment policy still applies.
