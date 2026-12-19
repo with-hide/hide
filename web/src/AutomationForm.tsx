@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
 import { callAutomations, type SchedulePreview } from "./automationCall";
-import { addCall, botDraftFor, datePlus, draftOf, type Runner, draftSchedule, editCall, emptyField, exampleDraft, ONCE_QUICK_DAYS, refusalField, refusalKey, shownOwnFolder, type AutomationExample, type FormDraft, type ScheduleDraft, type ScheduleKind } from "./automationDraft";
+import { addCall, botDraftFor, datePlus, draftAddCall, draftFormOf, draftOf, draftRegistration, type DraftValues, type Runner, draftSchedule, editCall, emptyField, exampleDraft, ONCE_QUICK_DAYS, refusalField, refusalKey, shownOwnFolder, type AutomationExample, type FormDraft, type ScheduleDraft, type ScheduleKind } from "./automationDraft";
 import { onceText, scheduleText, untilText, wallDay, whenText, WEEKDAYS, weekdayText } from "./automationWords";
 import { BotRunnerFields } from "./AutomationBotFields";
 import { AgentPicker } from "./components/agent-picker";
@@ -24,7 +24,7 @@ import { botsOf } from "./deskBots";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
-import { listedWorkspaces, localDeviceId, type Automation, type AutomationSchedule, type AutomationsSection, type AutomationWeekday, type Workspace } from "./snapshot";
+import { listedWorkspaces, localDeviceId, type Automation, type AutomationOrigin, type AutomationSchedule, type AutomationsSection, type AutomationWeekday, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -40,7 +40,10 @@ import { useUiStore } from "./ui";
 // that bot, fixed; a make closes the dialog and the bot stays in front
 // (mission-132 three-asks 3). `편집` pressed inside the bot's room opens an
 // automation of that bot in the same dialog, and a save closes it
-// (mission-135 bot-side-automation).
+// (mission-135 bot-side-automation). A card's `고치기` opens the same dialog with
+// 지침 focused, an automation's edit, or a reply's draft as a new automation
+// filled with its lines, whose make registers that draft as the card's
+// `[등록]` does (round-3 decision 26).
 
 const OWN_FOLDER = "__own";
 const DEFAULT_EFFORT = "__default";
@@ -82,15 +85,20 @@ function useFolders(): Workspace[] {
   return useMemo(() => listedWorkspaces(workspaces ?? []).filter((workspace) => workspace.device_id === local && !workspace.temporary), [workspaces, local]);
 }
 
-/** The form opened in a dialog over a bot's screen: a new automation that writes to `bot`, or one of its own edited, which `close` puts away. */
-export type BotAutomationDialog = { bot: string; close: () => void };
+/**
+ * The form opened in a dialog over a bot's screen: a new automation that writes to `bot`, or one of its own edited, which
+ * `close` puts away. `task` opens it with 지침 focused (a card's `고치기`); `draft` is the reply's draft card its `고치기`
+ * opened it from, its lines filling the form and its make registering that card.
+ */
+export type BotAutomationDialog = { bot: string; close: () => void; task?: boolean; draft?: { values: DraftValues; origin: AutomationOrigin } };
 
 export function AutomationForm({ section, automation, example = null, dialog = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; /** A new automation, or an edit, opened inside a bot's room, drawn inside its `DialogContent`. */ dialog?: BotAutomationDialog | null; actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const [draft, setDraft] = useState<FormDraft>(() => (example && !automation
     ? exampleDraft(example, section.last_choice, { name: t(EXAMPLE_WORDS[example].name), task: t(EXAMPLE_WORDS[example].task) })
-    : dialog && !automation ? botDraftFor(dialog.bot, section.last_choice) : draftOf(automation, section.last_choice)));
+    : dialog?.draft && !automation ? draftFormOf(dialog.draft.values, section.last_choice)
+      : dialog && !automation ? botDraftFor(dialog.bot, section.last_choice) : draftOf(automation, section.last_choice)));
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [sending, setSending] = useState(false);
   const [touched, setTouched] = useState({ name: false, task: false });
@@ -168,7 +176,7 @@ export function AutomationForm({ section, automation, example = null, dialog = n
       useUiStore.getState().setAutomations({ form: null });
       return;
     }
-    const answer = await callAutomations(addCall(draft, git, runNow, example));
+    const answer = await callAutomations(dialog?.draft ? draftAddCall(draftRegistration(dialog.draft.values, draft, runNow), dialog.draft.origin) : addCall(draft, git, runNow, example));
     if (!open.current) return;
     setSending(false);
     if (!answer.ok) return setRefusal({ field: refusalField(answer.code), code: answer.code });
@@ -197,7 +205,7 @@ export function AutomationForm({ section, automation, example = null, dialog = n
       {/* The screen keeps the fields to a reading width; a dialog is that width already, its fields reaching its buttons' edge. */}
       <div className={cn("grid grid-cols-[max-content_minmax(0,1fr)] items-start gap-x-lg gap-y-md", dialog === null && "max-w-(--size-mission-panel-words)")}>
         <Field label={t("automationScreen.form.name")} htmlFor="automation-name">
-          <Input id="automation-name" autoFocus value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={leave("name")} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
+          <Input id="automation-name" autoFocus={!dialog?.task} value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={leave("name")} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
           {field("name")}
         </Field>
         {dialog ? (
@@ -222,7 +230,7 @@ export function AutomationForm({ section, automation, example = null, dialog = n
           </Field>
         ) : null}
         <Field label={draft.runner === "bot" ? t("automationScreen.form.botTask") : t("automationScreen.form.task")} htmlFor="automation-task">
-          <Textarea id="automation-task" rows={4} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={leave("task")} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
+          <Textarea id="automation-task" rows={4} autoFocus={dialog?.task === true} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={leave("task")} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
           {field("task")}
         </Field>
         {draft.runner === "agent" ? (<>

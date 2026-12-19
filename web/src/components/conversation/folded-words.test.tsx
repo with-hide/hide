@@ -8,7 +8,7 @@ import { FoldedWords } from "./folded-words";
 const LINE = 20;
 
 /** Draws `lines` lines of words as the browser would lay them out, at 20 px a line. */
-async function mount(lines: number, props: { found?: boolean } = {}) {
+async function mount(lines: number, props: { found?: boolean; lines?: { past: number; shown: number } } = {}) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -22,7 +22,7 @@ async function mount(lines: number, props: { found?: boolean } = {}) {
     height.mockRestore();
     vi.unstubAllGlobals();
   });
-  const draw = (next: { found?: boolean }) => root.render(<TooltipProvider><FoldedWords {...next}><p>words</p></FoldedWords></TooltipProvider>);
+  const draw = (next: { found?: boolean; lines?: { past: number; shown: number } }) => root.render(<TooltipProvider><FoldedWords {...next}><p>words</p></FoldedWords></TooltipProvider>);
   await act(async () => draw(props));
   const fold = () => container.querySelector<HTMLElement>("[data-folded-words]");
   const toggle = () => container.querySelector<HTMLElement>("[data-folded-words-toggle]");
@@ -53,4 +53,13 @@ it("unfolds a message a find lit until the find ends", async () => {
   expect(found.toggle()).toBeNull();
   await found.redraw({ found: false });
   expect(found.fold()?.dataset.foldedWords).toBe("folded");
+});
+
+// Decision 26: an automation card's 할 일 shows two lines with 더 보기 past them.
+it("folds a card line past two lines to two when asked", async () => {
+  const task = await mount(3, { lines: { past: 2, shown: 2 } });
+  expect(task.fold()?.dataset.foldedWords).toBe("folded");
+  expect(task.shown()).toBe(`${LINE * 2}px`);
+  const two = await mount(2, { lines: { past: 2, shown: 2 } });
+  expect(two.toggle()).toBeNull();
 });

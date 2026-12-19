@@ -7,7 +7,7 @@
 import type { AutomationCall } from "./automationCall";
 import { BUILT_IN_PROFILE } from "./agentProfiles";
 import { PROVIDER_KINDS, type ProviderKind } from "./agentPicker";
-import type { Automation, AutomationAgent, AutomationBot, AutomationSchedule, AutomationWeekday, DeskAgentId } from "./snapshot";
+import type { Automation, AutomationAgent, AutomationBot, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, AutomationWeekday, DeskAgentId } from "./snapshot";
 
 /** The kinds the form edits; a bot automation's wait is made in its conversation, not in the form. */
 export type ScheduleKind = Exclude<AutomationSchedule["kind"], "wait">;
@@ -108,6 +108,32 @@ export function draftOf(automation: Automation | null, lastChoice: AutomationAge
     worktree: folder?.worktree ?? false,
     schedule: scheduleDraft(automation.schedule),
   };
+}
+
+/** What registering a reply's draft card sends (round-3 카드): its lines as they stand now, and whether its first run goes at once. */
+export type DraftRegistration = { card: AutomationDraftCard; schedule: AutomationSchedule; notify: AutomationNotify; until: AutomationUntil | null; runNow: boolean };
+
+/** A draft's lines as they stand now, which its `고치기` fills the new automation's window with (decision 26); its 언제 null while still the blank. */
+export type DraftValues = { card: AutomationDraftCard; schedule: AutomationSchedule | null; notify: AutomationNotify; until: AutomationUntil | null };
+
+/** The one `add` that registers draft `origin`, from its card's `[등록]` and from the window its `고치기` opens alike; the same press again answers the same automation. */
+export function draftAddCall({ card, schedule, notify, until, runNow }: DraftRegistration, origin: AutomationOrigin): Extract<AutomationCall, { call: "add" }> {
+  return { call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, until, ...(card.method ? { method: card.method } : {}), run_now: runNow, card: origin };
+}
+
+/** The new automation's form a draft's `고치기` opens: the draft's name, task, bot and its 언제 (the form's own start while it is the blank). */
+export function draftFormOf(values: DraftValues, lastChoice: AutomationAgent | undefined): FormDraft {
+  return { ...draftOf(null, lastChoice), name: values.card.name, task: values.card.task, runner: "bot", bot: botFields(values.card.bot), schedule: values.schedule ? scheduleDraft(values.schedule) : NEW_SCHEDULE };
+}
+
+/**
+ * The draft registered from its window: the card with the window's name, task and bot, the schedule as the window says,
+ * or the card's own wait while the window's schedule is the one it opened on (the form makes no wait), its notify and end.
+ */
+export function draftRegistration(values: DraftValues, draft: FormDraft, runNow: boolean): DraftRegistration {
+  const kept = values.schedule?.kind === "wait" && JSON.stringify(draftSchedule(draft.schedule)) === JSON.stringify(draftSchedule(NEW_SCHEDULE));
+  const bot = draftBot(draft.bot) ?? values.card.bot;
+  return { card: { ...values.card, name: draft.name.trim(), task: draft.task.trim(), bot }, schedule: kept ? values.schedule! : draftSchedule(draft.schedule), notify: values.notify, until: values.until, runNow };
 }
 
 /** A new automation's form opened from a bot's 개요 (PRD bot-automation B6): 실행할 것 = 봇, that bot. */

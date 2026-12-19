@@ -249,7 +249,7 @@ it("opens over a bot with that bot fixed, keeps a refused make open with its lin
       useShellStore.setState({ connection: "live", rest: {}, desk } as never);
       root.render(
         <TooltipProvider>
-          <NextAutomationPart automations={[]} zone={undefined} onAll={vi.fn()} presses={{ onAction: vi.fn(), onChange: vi.fn(), onCompose: vi.fn() }} newForm={(close) => <AutomationForm section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close }} actions={actions} />} />
+          <NextAutomationPart automations={[]} zone={undefined} onAll={vi.fn()} presses={{ onAction: vi.fn(), onChange: vi.fn(), onEditTask: vi.fn(), onCompose: vi.fn() }} newForm={(close) => <AutomationForm section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close }} actions={actions} />} />
         </TooltipProvider>,
       );
     });
@@ -337,6 +337,55 @@ it("edits a bot's automation in the dialog over the bot, closing it on a save", 
     expect(calls.filter((call) => call.call === "edit")).toEqual([expect.objectContaining({ id: "a1", name: "아침 정리 2" })]);
     expect(close).toHaveBeenCalledTimes(1);
     expect(useUiStore.getState().automations).toBe(before);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});
+
+// Round-3 decision 26: a registered card's 고치기 opens the edit with its task focused; a draft's opens the new automation's
+// window filled with the draft, whose make registers that draft (the card's own `add` with `card`), its notify, end and
+// check method kept.
+it("opens a card's 고치기 with the task focused, and registers a draft from the window its 고치기 opened", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const saved = useShellStore.getState();
+  const desk = {
+    settings: { enabled: true },
+    selection: { agent: "claude", model: null, effort: null },
+    agents: [{ id: "claude", label: "Claude", models: [], efforts: [] }],
+    bots: [{ id: "b1", name: "크리에이터", agent: null, model: null, effort: null, project: null }],
+  };
+  const mine = { ...automation, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, bot: { id: "b1" } } as Automation;
+  const close = vi.fn();
+  const card = { name: "인프런 질문 확인", task: "답 안 한 질문을 찾아 알려 줘요", bot: { id: "b1" }, notify: "collect" as const, method: { line: "질문 게시판을 봐요", steps: ["미답변 탭을 열어요"], miss: "로그인 화면이면 못 봄" } };
+  try {
+    await act(async () => {
+      useShellStore.setState({ connection: "live", rest: {}, desk } as never);
+      root.render(<TooltipProvider><AutomationDialog open onClose={close}><AutomationForm section={{ items: [mine], unseen: 0 }} automation={mine} dialog={{ bot: "b1", close, task: true }} actions={createActions(() => true)} /></AutomationDialog></TooltipProvider>);
+    });
+    await answer();
+    expect(document.activeElement?.getAttribute("data-automation-field")).toBe("task");
+    await act(async () => root.render(
+      <TooltipProvider><AutomationDialog open onClose={close}><AutomationForm key="draft" section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close, draft: { values: { card, schedule: { kind: "weekdays", time: "09:00" }, notify: "collect", until: { date: "2026-12-31" } }, origin: { thread: 5, item: 41, draft: 0 } } }} actions={createActions(() => true)} /></AutomationDialog></TooltipProvider>,
+    ));
+    await answer();
+    expect(document.querySelector<HTMLInputElement>('[data-automation-field="name"]')?.value).toBe("인프런 질문 확인");
+    expect(document.querySelector<HTMLTextAreaElement>('[data-automation-field="task"]')?.value).toBe("답 안 한 질문을 찾아 알려 줘요");
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-automation-create-run]")!.click());
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+      await Promise.resolve();
+    });
+    expect(calls.filter((call) => call.call === "add")).toEqual([{
+      call: "add", name: "인프런 질문 확인", task: "답 안 한 질문을 찾아 알려 줘요", schedule: { kind: "weekdays", time: "09:00" }, bot: { id: "b1" },
+      notify: "collect", until: { date: "2026-12-31" }, method: card.method, run_now: true, card: { thread: 5, item: 41, draft: 0 },
+    }]);
+    expect(close).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
     useShellStore.setState(saved, true);

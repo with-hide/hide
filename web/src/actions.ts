@@ -2547,11 +2547,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /**
      * An automation's edit form, as its detail's `편집` opens it: on the automation screen, or, pressed inside the room of
      * the bot it writes to (its detail at the room's right, a 개요 row's `⋯`), in a dialog over the bot's screen, the
-     * form `＋ 새 자동화` opens there (mission-135 bot-side-automation), decided as `openAutomation` decides.
+     * form `＋ 새 자동화` opens there (mission-135 bot-side-automation), decided as `openAutomation` decides; a card's `고치기`
+     * opens it with 지침 focused (`task`, round-3 decision 26).
      */
-    editAutomation(id: string, from: AutomationPress = "app") {
+    editAutomation(id: string, from: AutomationPress = "app", task = false) {
       if (from === "bot" && inRoomOf(id)) {
-        ui().setDeskRoom((room) => editAutomationOver(room, id));
+        ui().setDeskRoom((room) => editAutomationOver(room, id, task));
         return;
       }
       this.openAutomation(id);

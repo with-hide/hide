@@ -614,16 +614,16 @@ function RoomPictureView({ picture, actions }: { picture: DeskPicture; actions: 
  * `편집` pressed inside the room (mission-135 bot-side-automation): the automation screen's form in the dialog `＋ 새
  * 자동화` opens over the bot; a save or a cancel puts it away, and so does the automation going, or leaving this bot.
  */
-function DeskAutomationEdit({ bot, editing, actions }: { bot: string; editing: string | null; actions: Actions }) {
+function DeskAutomationEdit({ bot, editing, actions }: { bot: string; editing: DeskRoomWindow["editing"]; actions: Actions }) {
   const section = useShellStore((s) => s.automations);
-  const automation = editing === null ? null : (section?.items.find((one) => one.id === editing) ?? null);
+  const automation = editing === null ? null : (section?.items.find((one) => one.id === editing.id) ?? null);
   const stays = automation !== null && automation.bot?.id === bot;
   useEffect(() => {
     if (editing !== null && section !== null && !stays) actions.closeAutomationEdit();
   }, [editing, section, stays, actions]);
   return (
     <AutomationDialog open={stays} onClose={() => actions.closeAutomationEdit()}>
-      {stays && section ? <AutomationForm key={automation.id} section={section} automation={automation} dialog={{ bot, close: () => actions.closeAutomationEdit() }} actions={actions} /> : null}
+      {stays && section ? <AutomationForm key={automation.id} section={section} automation={automation} dialog={{ bot, close: () => actions.closeAutomationEdit(), task: editing?.task === true }} actions={actions} /> : null}
     </AutomationDialog>
   );
 }

@@ -127,6 +127,9 @@ it("leaves a resting automation thread out of 끝남 and keeps a follow-up threa
   await section([row(1, 1, { opener: automation }), row(3, 3, { opener: automation })], { opened: { kind: "automation" } });
   await render();
   expect(listed()).toEqual([1, 3]);
+  // Its one group names what it lists (S17, Doop frame mN_3Rr61nf), not 끝남.
+  expect(groups()).toEqual([["Opened by automations", "2"]]);
+  expect(document.body.querySelector("[data-desk-threads-group='automation']")?.textContent).toContain("Opened by automations 2 · resting ones too");
   await act(async () => useShellStore.setState({ automations: null }));
 });
 

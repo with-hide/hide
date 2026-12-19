@@ -137,10 +137,27 @@ export const NOTIFY_HINTS = { found: "autoCard.notifyHint.found", collect: "auto
 export function endText(automation: Pick<AutoFacts, "until" | "schedule" | "notify">, t: Translate): string {
   const until = automation.until;
   if (until && "date" in until) return t("autoCard.end.date", { date: monthDay(until.date) });
-  if (until && "done" in until) return t("autoCard.end.done", { condition: until.done });
+  if (until && "done" in until) return t(conditionKey(until.done), { condition: until.done });
   // A once time, and a wait that wakes once, end with that run.
   if (autoKind(automation) === "clock") return t(autoNotify(automation) === "call" ? "autoCard.end.onceCall" : "autoCard.end.once");
   return t("autoCard.end.keep");
+}
+
+/**
+ * The words that make a condition an if (`<조건>이면`, decision 25): Korean takes `이면` after a closed last syllable and `면`
+ * after an open one, and nothing after a condition the bot already wrote as one (`#4139가 머지되면`).
+ */
+function conditionKey(condition: string): "autoCard.end.done" | "autoCard.end.doneOpen" | "autoCard.end.doneAsIs" {
+  if (condition.trimEnd().endsWith("면")) return "autoCard.end.doneAsIs";
+  return endsClosed(condition) ? "autoCard.end.done" : "autoCard.end.doneOpen";
+}
+
+/** Whether the last Hangul syllable of `words` ends in a consonant; words not ending in Hangul read as closed (`이면`). */
+function endsClosed(words: string): boolean {
+  const last = words.trimEnd().at(-1);
+  if (!last) return true;
+  const code = last.charCodeAt(0) - 0xac00;
+  return code < 0 || code > 11171 ? true : code % 28 !== 0;
 }
 
 /** What a run reported, in a word, for a report that left no line of its own. */
@@ -183,11 +200,13 @@ export function rowLine(automation: AutoFacts, words: Words): { text: string; tu
   }
   const outcomes = automation.outcomes;
   const last = outcomes?.last;
-  if (last && last.outcome === "found") return { text: t("autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) }), turn: false };
+  // What one that collects found stays in its thread: its line says it kept it there, not that it was told (S8).
+  const collects = autoNotify(automation) === "collect";
+  if (last && last.outcome === "found") return { text: t(collects ? "autoCard.line.collected" : "autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) }), turn: false };
   if ((outcomes?.unchecked ?? 0) > 0) return { text: t("autoCard.line.unchecked", { count: outcomes!.unchecked }), turn: false };
   if ((outcomes?.quiet ?? 0) > 0) {
     const found = outcomes!.found_at_unix_ms;
-    return { text: found != null ? t("autoCard.line.quiet", { count: outcomes!.quiet, when: dayText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
+    return { text: found != null ? t(collects ? "autoCard.line.collectQuiet" : "autoCard.line.quiet", { count: outcomes!.quiet, when: dayText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
   }
   if (last?.note) return { text: last.note, turn: false };
   if (autoNotify(automation) === "call") return { text: t("autoCard.notify.callName"), turn: false };
@@ -239,16 +258,45 @@ export function bottomAskHead(ask: BottomAsk, words: Words): string {
 }
 
 /**
- * The cards a bot's reply holds (decision 13, 정한 것 1, 19): each draft the bot put on it, drawn as the automation registered
- * from it once one is (its `origin` names this reply and that draft), then the automations made outright from this reply.
+ * The cards a bot's reply holds (decision 13, 정한 것 1, 3, 19): each draft the bot put on it, drawn as the automation registered
+ * from it once one is (its `origin` names this reply and that draft), then the automations made outright from this reply,
+ * then those it names (`@automation(<id> <name>)`), which a change the operator asked for in words names (S3). A card whose
+ * automation a newer reply holds too is `changed`: it folds to its head, `바뀜 · 새 카드 아래`, the newer card standing whole.
  */
-export type ReplyCard<A extends AutoFacts> = { draft: number; card: AutomationDraftCard; automation: A | null } | { draft: null; card: null; automation: A };
+export type ReplyCard<A extends AutoFacts> = { draft: number; card: AutomationDraftCard; automation: A | null; changed: boolean } | { draft: null; card: null; automation: A; changed: boolean };
 
-export function replyCards<A extends AutoFacts>(drafts: readonly AutomationDraftCard[] | undefined, automations: readonly A[], thread: number, item: number): ReplyCard<A>[] {
-  const here = automations.filter((automation) => automation.origin?.thread === thread && automation.origin.item === item);
-  const cards: ReplyCard<A>[] = (drafts ?? []).map((card, draft) => ({ draft, card, automation: here.find((automation) => automation.origin?.draft === draft) ?? null }));
-  for (const automation of here) if (automation.origin?.draft === undefined) cards.push({ draft: null, card: null, automation });
-  return cards;
+/** The automations a reply holds the card of, by `replyCards`' rule, in its order. */
+function heldAutomations<A extends AutoFacts>(reply: ReplyItem, automations: readonly A[], thread: number): { drafts: { draft: number; card: AutomationDraftCard; automation: A | null }[]; rest: A[] } {
+  const here = automations.filter((automation) => automation.origin?.thread === thread && automation.origin.item === reply.id);
+  const drafts = (reply.automation_drafts ?? []).map((card, draft) => ({ draft, card, automation: here.find((automation) => automation.origin?.draft === draft) ?? null }));
+  const rest = here.filter((automation) => automation.origin?.draft === undefined);
+  for (const mention of reply.automations ?? []) {
+    const named = automations.find((automation) => automation.id === mention.id);
+    if (named && !drafts.some((one) => one.automation === named) && !rest.includes(named)) rest.push(named);
+  }
+  return { drafts, rest };
+}
+
+type ReplyItem = Pick<Extract<DeskItem, { kind: "reply" }>, "id" | "automation_drafts" | "automations">;
+
+/** The newest reply among `items` that holds each automation's card: its card stands whole there, folded under every older one. */
+export function newestCards(items: readonly DeskItem[], automations: readonly AutoFacts[], thread: number): ReadonlyMap<string, number> {
+  const newest = new Map<string, number>();
+  for (const item of items) {
+    if (item.kind !== "reply") continue;
+    const { drafts, rest } = heldAutomations(item, automations, thread);
+    for (const automation of [...drafts.flatMap((one) => (one.automation ? [one.automation] : [])), ...rest]) newest.set(automation.id, Math.max(newest.get(automation.id) ?? 0, item.id));
+  }
+  return newest;
+}
+
+export function replyCards<A extends AutoFacts>(reply: ReplyItem, automations: readonly A[], thread: number, newest: ReadonlyMap<string, number>): ReplyCard<A>[] {
+  const { drafts, rest } = heldAutomations(reply, automations, thread);
+  const changed = (automation: A | null) => automation !== null && (newest.get(automation.id) ?? reply.id) > reply.id;
+  return [
+    ...drafts.map((one) => ({ ...one, changed: changed(one.automation) })),
+    ...rest.map((automation) => ({ draft: null, card: null, automation, changed: changed(automation) })),
+  ];
 }
 
 /** The 언제 picks a draft offers while its schedule is the blank (S2, 정한 것 2); other times are said in words (`직접`). */

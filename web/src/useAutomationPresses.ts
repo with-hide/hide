@@ -7,7 +7,8 @@ import { useShellStore } from "./store";
 
 /**
  * What an automation card's presses do inside the room: the automation screen's actions, its 알림 and 끝 changed through its
- * edit call (a refusal is the core's to log; the card draws what the section then says), and words put into the bot's box.
+ * edit call (a refusal is the core's to log; the card draws what the section then says), `고치기` as the edit window with
+ * 지침 focused, and words put into the bot's box.
  */
 export function useAutomationPresses(actions: Actions, bot: string): AutomationPresses {
   return useMemo(() => ({
@@ -17,6 +18,7 @@ export function useAutomationPresses(actions: Actions, bot: string): AutomationP
         if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation card change: ${answer.code}`);
       });
     },
+    onEditTask: (id: string) => actions.editAutomation(id, "bot", true),
     onCompose: (text: string) => actions.deskCompose(bot, text),
   }), [actions, bot]);
 }

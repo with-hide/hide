@@ -146,8 +146,8 @@ export type DeskRoomWindow = {
    * the room's side.
    */
   automation: string | null;
-  /** The automation whose form stands in a dialog over the bot's screen (`편집` inside the room); leaving the room closes it. */
-  editing: string | null;
+  /** The automation whose form stands in a dialog over the bot's screen (`편집` inside the room), with 지침 focused for a card's `고치기` (`task`); leaving the room closes it. */
+  editing: { id: string; task: boolean } | null;
   /**
    * The picture open large over the room where it was pressed (design.md, Where a press opens, rule 1), nothing at the
    * right or left moving; its ✕, Escape and leaving the room close it.
@@ -890,9 +890,10 @@ export function closeAutomation(room: DeskRoomWindow): DeskRoomWindow {
   return room.automation === null ? room : { ...room, automation: null };
 }
 
-/** `편집` inside the room: the automation's form in a dialog over the bot's screen, or that dialog put away (`null`). */
-export function editAutomationOver(room: DeskRoomWindow, automation: string | null): DeskRoomWindow {
-  return room.editing === automation ? room : { ...room, editing: automation };
+/** `편집` inside the room: the automation's form in a dialog over the bot's screen, 지침 focused for `고치기` (`task`), or that dialog put away (`null`). */
+export function editAutomationOver(room: DeskRoomWindow, automation: string | null, task = false): DeskRoomWindow {
+  if (automation === null) return room.editing === null ? room : { ...room, editing: null };
+  return room.editing?.id === automation && room.editing.task === task ? room : { ...room, editing: { id: automation, task } };
 }
 
 /**

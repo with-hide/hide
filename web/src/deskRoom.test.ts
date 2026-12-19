@@ -392,7 +392,10 @@ describe("a thread at the right", () => {
     for (const moved of [openBot(detail, "b2"), leaveRoom(detail), closeAutomation(detail)]) expect(moved.automation).toBeNull();
     // Its 편집 stands over the bot until it is put away or the room is left.
     const editing = editAutomationOver(detail, "a7");
-    expect(editing).toMatchObject({ automation: "a7", editing: "a7" });
+    expect(editing).toMatchObject({ automation: "a7", editing: { id: "a7", task: false } });
+    // A card's 고치기 opens it with 지침 focused.
+    expect(editAutomationOver(detail, "a7", true).editing).toEqual({ id: "a7", task: true });
+    expect(editAutomationOver(editing, "a7")).toBe(editing);
     expect(editAutomationOver(editing, null).editing).toBeNull();
     expect(leaveRoom(editing)).toMatchObject({ automation: null, editing: null });
   });

@@ -137,6 +137,11 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, pages, onLeave 
   };
   const goingName = t("desk.threads.going");
   const overName = t("desk.threads.over");
+  const byAutomation = opened?.kind === "automation";
+  const automationName = t("desk.threads.byAutomation");
+  const goingCount = counted(going, rows.going.length);
+  const overCount = counted(over, rows.over.length);
+  const automationCount = goingCount === null || overCount === null ? null : goingCount + overCount;
   return (
     <GlancePageFrame
       title={t("desk.roomPanel.tab.threads")}
@@ -150,8 +155,15 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, pages, onLeave 
         </div>
       )}
     >
-      {rows.going.length > 0 ? <GlanceGroup name={<GroupName name={goingName} count={counted(going, rows.going.length)} />} label={goingName} data-desk-threads-group="going">{rows.going.map(row)}</GlanceGroup> : null}
-      {rows.over.length > 0 ? <GlanceGroup name={<GroupName name={overName} count={counted(over, rows.over.length)} />} label={overName} data-desk-threads-group="over">{rows.over.map(row)}</GlanceGroup> : null}
+      {byAutomation ? (
+        // 거르기 › 자동화가 (S17, Doop frame mN_3Rr61nf): one group naming what it lists, the threads automations opened, resting ones included.
+        rows.going.length + rows.over.length > 0 ? <GlanceGroup name={<GroupName name={automationName} count={automationCount} after={t("desk.threads.byAutomationResting")} />} label={automationName} data-desk-threads-group="automation">{[...rows.going, ...rows.over].map(row)}</GlanceGroup> : null
+      ) : (
+        <>
+          {rows.going.length > 0 ? <GlanceGroup name={<GroupName name={goingName} count={counted(going, rows.going.length)} />} label={goingName} data-desk-threads-group="going">{rows.going.map(row)}</GlanceGroup> : null}
+          {rows.over.length > 0 ? <GlanceGroup name={<GroupName name={overName} count={counted(over, rows.over.length)} />} label={overName} data-desk-threads-group="over">{rows.over.map(row)}</GlanceGroup> : null}
+        </>
+      )}
       <ReadState pages={bothReads(going, over)} finding={words !== ""} empty={empty ? (
         <span className="flex min-w-0 flex-wrap items-center gap-sm" data-desk-threads-empty={words ? "find" : filtered ? "filter" : "none"}>
           {t(words ? "desk.threads.none" : filtered ? "desk.threads.filtered" : "desk.threads.empty")}
@@ -163,8 +175,8 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, pages, onLeave 
 }
 
 /** A group's name with how many it holds beside it (`진행 중 4`, frame 11), none while it is not known. */
-function GroupName({ name, count }: { name: string; count: number | null }) {
-  return <>{name}{count === null ? null : <>{" "}<span className="tabular-nums" data-desk-glance-group-count={count}>{count}</span></>}</>;
+function GroupName({ name, count, after }: { name: string; count: number | null; after?: string }) {
+  return <>{name}{count === null ? null : <>{" "}<span className="tabular-nums" data-desk-glance-group-count={count}>{count}</span></>}{after ? ` · ${after}` : null}</>;
 }
 
 /**

@@ -3713,7 +3713,7 @@ export type DeskItem =
    * `@session(<pane> <name>)`; `end` why a `stopped` reply ended short and how long it worked, the turn's end line,
    * absent on one that finished, failed (its notice says it), was cut at a size cap, or was kept before it.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; /** Automation drafts the agent put on the reply (`hide automation draft`, round-3 카드); absent from a core before them. */ automation_drafts?: AutomationDraftCard[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; /** Automation drafts the agent put on the reply (`hide automation draft`, round-3 카드); absent from a core before them. */ automation_drafts?: AutomationDraftCard[]; /** The bot automations' threads whose run results this reply of the main bot tells (round-3 decision 13), each drawn as its thread line under it; absent on any other reply and from a core before them. */ automation_threads?: number[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The room's new topic began here (`새 주제로 시작`, mission-163): the divider, and the boundary nothing before it is carried past. */
   | { kind: "topic"; id: number; at_ms: number }
@@ -3954,7 +3954,8 @@ export type AutomationOutcome = "found" | "nothing" | "unchecked" | "done";
 export type AutomationUntil = { date: string } | { done: string };
 
 /** How a bot automation's runs check what they look at, as the operator reads it: the card's 확인 line and its steps under 자세히. */
-export type AutomationMethod = { line: string; steps?: string[] };
+/** How a bot automation's run checks (`--method`, `--method-step`), and when a run reports it could not check (`--method-miss`, round-3 카드 `못 봄` rule). */
+export type AutomationMethod = { line: string; steps?: string[]; miss?: string };
 
 /** What a bot automation's runs reported so far (round-3 decision 12): the last report (마지막 확인), the quiet runs since one last found something, when that was, and the runs in a row that could not check. */
 export type AutomationOutcomes = {

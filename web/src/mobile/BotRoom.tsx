@@ -15,7 +15,7 @@ import { nowParts } from "../deskNow";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import type { DeskThreadRow, SessionPull } from "../snapshot";
-import { startedByItem } from "../talkLines";
+import { startedByItem, toldThreads } from "../talkLines";
 import { useConversationFoot } from "../useConversationFoot";
 import { BotBoxComposer, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
@@ -149,7 +149,10 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   useEffect(() => {
     if (cut && unlisted) readOlderRows(bot.id);
   }, [cut, unlisted, bot.id]);
-  const started = useMemo(() => startedByItem(room.rows.filter((row) => row.origin?.conversation === number).map(deskRowOf)), [room.rows, number]);
+  const held = useMemo(() => (page ? deskItemsOf(pageItems(page)).items : []), [page]);
+  // The automation threads its replies tell stand under those replies too (round-3 decision 13).
+  const told = useMemo(() => toldThreads(held), [held]);
+  const started = useMemo(() => startedByItem(room.rows.filter((row) => row.origin?.conversation === number || told.has(row.number)).map(deskRowOf), told), [room.rows, number, told]);
   // Which messages hold a new thread not sent yet, as one string, so a key in its box redraws its line alone.
   const written = usePhone((s) => [...Object.entries(s.botDrafts).flatMap(([key, draft]) => (draft.text.trim() === "" ? [] : [key])), ...s.files.map((file) => file.box)].flatMap((key) => {
     const start = boxStart(key);
@@ -157,7 +160,6 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   }).join(" "));
   const drafts = useMemo(() => new Set(written.split(" ").filter(Boolean).map(Number)), [written]);
   const onStart = useCallback((item: number) => openStart(bot.id, item), [bot.id]);
-  const held = useMemo(() => (page ? deskItemsOf(pageItems(page)).items : []), [page]);
   const cards = usePhoneAutomationCards(bot.id, number, held);
   const lines = useMemo<MessageLines>(() => {
     const draw = (item: number): ReactNode => {
