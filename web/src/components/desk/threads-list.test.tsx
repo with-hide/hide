@@ -112,6 +112,24 @@ it("lists what the section holds in what goes on and what is over, newest first,
   expect([opened, calls.made]).toEqual([[[3]], []]);
 });
 
+// round-3 (mission-169 S5, S15, S17; 정한 것 28, 41), as the core's `threads` read puts them: a thread an automation opened
+// and still wakes rests between its runs, in neither group, until the list asks for what automations opened; a work thread
+// a bot's follow-up wakes goes on with its next time; a thread whose automation is done is over.
+it("leaves a resting automation thread out of 끝남 and keeps a follow-up thread in 진행 중", async () => {
+  const automation = { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-15" };
+  const auto = (id: string, thread: number, done = false) => ({ id, name: id, done, schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, thread: { number: thread, bot: "b1", state: "done" } });
+  await act(async () => useShellStore.setState({ automations: { unseen: 0, items: [auto("watch", 1), auto("follow", 2), auto("over", 3, true)] } as never }));
+  await section([row(1, 1, { opener: automation }), row(2, 2), row(3, 3, { opener: automation }), row(4, 4)]);
+  await render();
+  expect(groups()).toEqual([["In progress", "1"], ["Done", "2"]]);
+  expect(listed()).toEqual([2, 3, 4]);
+  // 거르기 › 자동화가 lists the resting one too.
+  await section([row(1, 1, { opener: automation }), row(3, 3, { opener: automation })], { opened: { kind: "automation" } });
+  await render();
+  expect(listed()).toEqual([1, 3]);
+  await act(async () => useShellStore.setState({ automations: null }));
+});
+
 it("keeps working time live across midnight while a finished thread turns to yesterday", async () => {
   vi.setSystemTime(new Date(2026, 11, 15, 23, 59, 59));
   const moved_at_unix_ms = Date.now() - 119_000;

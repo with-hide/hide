@@ -7,7 +7,7 @@ import { rowSays, useActivityPages, type KeptPages, type PageRead, type ThreadPa
 import { botThreads, openedIn, passesFilter, rowBot } from "./deskBots";
 import { fromOutside } from "./deskNow";
 import { callDeskThreads, type CallAnswer } from "./deskThreadCall";
-import type { DeskBotFilter, DeskThreadRow, DeskThreadsOpened, DeskThreadSpot, DeskThreadsSection } from "./snapshot";
+import type { Automation, DeskBotFilter, DeskThreadRow, DeskThreadsOpened, DeskThreadSpot, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
 
 export type { ThreadPages } from "./activityPages";
@@ -23,6 +23,33 @@ const toRead = (): ReadonlySet<number> => new Set(useShellStore.getState().deskT
 /** The threads that go on, in 내 차례, 읽을 것 or 작업 중, as the core lists them in `section`: the 스레드 tab's `진행 중`. */
 export function goingOn(section: DeskThreadsSection | null): ReadonlySet<number> {
   return new Set([...(section?.asking ?? []), ...(section?.reads ?? []), ...(section?.active ?? [])]);
+}
+
+/** The threads an automation not yet done still wakes (the core's `automation_threads`). */
+export function wokenThreads(automations: readonly Pick<Automation, "done" | "thread">[] | undefined): ReadonlySet<number> {
+  return new Set((automations ?? []).flatMap((one) => (!one.done && one.thread ? [one.thread.number] : [])));
+}
+
+/**
+ * Where a thread stands in the 스레드 tab, as the core's `threads` read puts it (round-3, 정한 것 28, 41): `going` when it
+ * goes on (`goingOn`) or is a work thread a bot's follow-up wakes, `resting` when an automation opened it and still wakes
+ * it, which leaves 끝남 to `자동화가`, else `over`.
+ */
+export function threadStands(row: DeskThreadRow, going: ReadonlySet<number>, woken: ReadonlySet<number>): "going" | "resting" | "over" {
+  const byAutomation = row.opener.kind === "automation";
+  if (going.has(row.number) || (woken.has(row.number) && !byAutomation)) return "going";
+  return woken.has(row.number) && byAutomation ? "resting" : "over";
+}
+
+/** Whether a list that asks for threads going on (`ongoing`), or over, opened as `opened`, takes a thread standing as `stands`. */
+export function takesThread(stands: "going" | "resting" | "over", ongoing: boolean, opened: DeskThreadsOpened | null): boolean {
+  return ongoing ? stands === "going" : stands === "over" || (stands === "resting" && opened?.kind === "automation");
+}
+
+/** The threads a live automation wakes, the same set while the automations' list stands. */
+export function useWokenThreads(): ReadonlySet<number> {
+  const items = useShellStore((s) => s.automations?.items);
+  return useMemo(() => wokenThreads(items), [items]);
 }
 
 /** Whether a row the window holds has `words` in what it says itself: the whole of a find on an older core. */
@@ -64,10 +91,11 @@ export function useThreadPages({ bot, place = "room", filter = null, opened = nu
   const want = JSON.stringify([bot, place, filter, opened, ongoing, words, unread, legacy]);
   const reads = section?.reads;
   const waits = useMemo(() => (unread ? new Set(reads) : null), [unread, reads]);
+  const woken = useWokenThreads();
   const keep = useMemo(() => {
     const going = goingOn(section);
-    return (row: DeskThreadRow) => rowBot(row) === bot && inPlace(row, place) && openedIn(row, opened) && passesFilter(row, filter) && (waits === null || waits.has(row.number)) && (ongoing === null || going.has(row.number) === ongoing);
-  }, [section, want]);
+    return (row: DeskThreadRow) => rowBot(row) === bot && inPlace(row, place) && openedIn(row, opened) && passesFilter(row, filter) && (waits === null || waits.has(row.number)) && (ongoing === null || takesThread(threadStands(row, going, woken), ongoing, opened));
+  }, [section, want, woken]);
   // The hotkey's conversations stand in the section's `sources`, never among its rows.
   const held = useMemo(() => [...(section?.rows ?? NO_ROWS), ...(section?.live_rows ?? NO_ROWS), ...(place === "all" ? (section?.sources ?? NO_ROWS) : NO_ROWS)].filter(keep), [section, keep, place]);
   const [counted, setCounted] = useState<{ want: string; total: number } | null>(() => kept?.counted ?? null);
