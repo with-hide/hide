@@ -147,14 +147,20 @@ fn answer_to(
             .0
             .expect("the run's report is taken");
     }
-    runtime.test_seat_report(SeatReport::Text {
-        tag: send.tag,
-        text: "Two questions wait for an answer.".into(),
-    });
-    runtime.test_seat_report(SeatReport::TurnEnded {
-        tag: send.tag,
-        outcome: super::seat::TurnOutcome::Done,
-    });
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::Text {
+            tag: send.tag,
+            text: "Two questions wait for an answer.".into(),
+        },
+    ));
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ));
     runtime.snapshot_delta_payload(0);
     runtime.desk.threads.test_saved();
     // The lists are made again once the turn's file is on disk, which lets
