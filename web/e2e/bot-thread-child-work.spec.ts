@@ -37,12 +37,20 @@ test("a bot thread's line shows its sessions and mission at work under it, what 
     await expect(sessions.locator("[data-desk-thread-child-dot]")).toBeVisible();
     await expect(sessions.locator("[data-desk-thread-child-name]")).toHaveClass(/working-shimmer/);
     await expect(sessions.locator("[data-desk-thread-child-more]")).toHaveText("외 1개");
-    // They stand under the thread's title, as its own words do.
+    // They stand under the thread's line as its own words do: from its title under a bot's message, and at the right
+    // under the operator's own, where the line has no title (Doop frame 23 A).
     const box = async (selector: string) => (await bar(page).locator(selector).first().boundingBox())!;
-    const title = await box("[data-desk-line-title]");
+    const mark = await box("[data-desk-line-mark]");
     const start = await box('[data-desk-thread-child="sessions"] > *');
-    expect(Math.abs(start.x - title.x)).toBeLessThan(8);
-    expect(start.y).toBeGreaterThan(title.y);
+    if ((await bar(page).getAttribute("data-desk-line-side")) === "right") {
+      const line = await box('[data-desk-thread-child="sessions"]');
+      const whole = await box("[data-desk-line-open]");
+      expect(Math.abs(line.x + line.width - (whole.x + whole.width))).toBeLessThan(12);
+    } else {
+      const title = await box("[data-desk-line-title]");
+      expect(Math.abs(start.x - title.x)).toBeLessThan(8);
+    }
+    expect(start.y).toBeGreaterThan(mark.y);
     await screenshot(page, "bot-thread-child-sessions");
 
     // `외 1개` lists both; a row opens its session at the left, as its line inside the thread does.

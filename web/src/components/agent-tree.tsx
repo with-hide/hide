@@ -156,8 +156,6 @@ export function cappedPlaces(depths: readonly number[], limit: number): TreePlac
  * a straight rail that runs on below the last row. Position it with the rail's left and the elbow's height.
  */
 export const RAIL_ELBOW = "border-0 border-b-(length:--size-hairline) border-l-(length:--size-hairline) border-solid border-lineage-rail rounded-bl-md";
-/** The same corner turned the other way: a branch that comes down at a line's right and turns left to it (a thread's line under the operator's bubble). */
-export const RAIL_ELBOW_RIGHT = "border-0 border-b-(length:--size-hairline) border-r-(length:--size-hairline) border-solid border-lineage-rail rounded-br-md";
 
 /**
  * The rails left of a tree row (D-38): a rail down each level whose ancestor

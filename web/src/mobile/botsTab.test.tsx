@@ -617,7 +617,9 @@ it("keeps the post in the room, the AI title in the head, and Hide AI's turn lin
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-user-words]")?.textContent).toContain("and the notarization");
-    expect(q('[data-desk-line="12"] [data-desk-line-title]')?.textContent).toBe("서명 키 점검");
+    // Under the operator's own post the line draws no title (Doop 23 A); the title names the line.
+    expect(q('[data-desk-line="12"] [data-desk-line-title]')).toBeNull();
+    expect(q('[data-desk-line="12"] [data-desk-line-open]')?.getAttribute("aria-label")).toBe("#12 서명 키 점검");
     expect(q('[data-desk-line="12"] [data-working-line]')?.textContent).toContain("서명 키 비교하는 중");
     await click('[data-desk-line="12"] [data-desk-line-open]');
     await answer({ ok: true, value: { ...page(), row: working, items: [] } satisfies PhoneThreadPage });

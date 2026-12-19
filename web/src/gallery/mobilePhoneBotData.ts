@@ -33,7 +33,7 @@ export function phoneBotTalk(blocked = false) {
   const asking = row(ASKING, "첫 장면 정하기", 3, { ...from(3), state: "asking", mark: "turn" });
   const working = row(129, "지난 영상 댓글 분석", 2, { ...from(3), state: "thinking", mark: "going", working_line: "댓글 86개를 주제별로 나누는 중", replies: 0 });
   const mission = row(131, "예고편 만들기", 4, { ...from(9), state: "working", mark: "waiting", missions: ["mission-trailer"] });
-  // A thread the operator opened from their own message: its line hangs from the bubble's right (Doop 18).
+  // A thread the operator opened from their own message: its line stands right under the bubble at its right, no title, box or branch (Doop 23 A).
   const mine = row(132, "궁금한 질문 묶기", 9, { ...from(6, "operator"), unread: true, mark: "done", replies: 2, line: { kind: "text", text: "자주 나온 질문 다섯 개로 묶었어요" } });
   const rows: PhoneThreadRow[] = [
     row(124, "채널 소개 글 다듬기", 3 * 24 * 60, { line: { kind: "text", text: "짧은 버전으로 바꿈" } }),

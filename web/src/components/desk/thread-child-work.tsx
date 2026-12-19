@@ -46,11 +46,11 @@ const LINE = "pointer-events-none relative flex h-[calc(var(--size-sidebar-line-
  * The lines of a thread's row: its first mission's, then its sessions', each only while it has one; `asking` is the
  * row's missions that ask the operator now (`asking_missions`).
  */
-export function ThreadChildWork({ work, asking, onThread, actions }: { work: DeskThreadChildWork; asking: readonly string[]; onThread: () => void; actions: ChildWorkActions }) {
+export function ThreadChildWork({ work, asking, onThread, actions, mine = false }: { work: DeskThreadChildWork; asking: readonly string[]; onThread: () => void; actions: ChildWorkActions; /** Under the operator's bubble, where the line stands at the right (`ThreadFace` `mine`). */ mine?: boolean }) {
   const [mission] = work.missions ?? [];
   const sessions = work.sessions ?? [];
   return (
-    <div className={cn("flex min-w-0 flex-col", LINE_WORDS)} data-desk-thread-children="true">
+    <div className={cn("flex min-w-0 flex-col", mine ? "items-end" : LINE_WORDS)} data-desk-thread-children="true">
       {mission ? <StoredMissionLine id={mission} asks={asking.includes(mission)} onThread={onThread} actions={actions} /> : null}
       {sessions.length > 0 ? <SessionsLine sessions={sessions} onSession={actions.onSession} /> : null}
     </div>
