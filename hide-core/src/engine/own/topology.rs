@@ -163,9 +163,6 @@ pub(super) struct Pane {
     pub(super) live: PaneLive,
     /// Why no holder runs the pane, once a restore could not start one.
     pub(super) failed: Option<String>,
-    /// The last holder incarnation reserved or recovered for a failed pane,
-    /// so a later retry replaces that incarnation instead of conflicting.
-    pub(super) failed_incarnation: Option<u64>,
     /// A close owns this pane until termination is confirmed. In-memory
     /// only; no new split can publish behind an in-flight close.
     pub(super) closing: bool,

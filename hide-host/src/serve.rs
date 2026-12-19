@@ -2965,7 +2965,7 @@ mod tests {
         fn recovered(&self, _: Duration) -> Result<HolderRecovery, HolderError> {
             Ok(HolderRecovery::default())
         }
-        fn terminate(&self, _: &str) -> Result<(), HolderError> {
+        fn terminate(&self, _: &str) -> Result<Option<u64>, HolderError> {
             unreachable!()
         }
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {

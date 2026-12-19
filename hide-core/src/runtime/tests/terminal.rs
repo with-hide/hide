@@ -1668,8 +1668,21 @@ fn reconnect_pane_on_failed_pane_retries_engine_and_attaches_for_local_and_remot
         .unwrap()
     };
 
-    // Local failed pane: first click starts retry, second click while in-flight is deduplicated.
+    // Local failed pane: first click starts retry (setting snapshot retrying=true),
+    // second click while in-flight is deduplicated.
     assert!(shared.lock().unwrap().dispatch_json(&reconnect("w1:p1")));
+    {
+        let rt = shared.lock().unwrap();
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .expect("terminal pane snapshot created on retry");
+        assert!(snap.retrying, "retrying must be true while retry runs");
+        assert_eq!(snap.retry_error, None);
+    }
     assert!(
         !shared.lock().unwrap().dispatch_json(&reconnect("w1:p1")),
         "duplicate click while retry is in flight must be ignored"
@@ -1682,8 +1695,53 @@ fn reconnect_pane_on_failed_pane_retries_engine_and_attaches_for_local_and_remot
     wait(&shared, "local pane retry completion", |rt| {
         !rt.failed_pane_retries.contains("w1:p1")
     });
+    {
+        let rt = shared.lock().unwrap();
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .unwrap();
+        assert!(!snap.retrying);
+        assert_eq!(snap.retry_error, None);
+    }
     assert_eq!(terminals.attaches(), vec![("w1:p1".to_owned(), true)]);
     assert_eq!(local_fake.calls().len(), 1);
+
+    // Failed retry stores a pane-local retry_error on TerminalPaneSnapshot
+    // without setting a global status.last_error.
+    {
+        let mut rt = shared.lock().unwrap();
+        rt.snapshot.status.last_error = None;
+        rt.ingest_failed_pane_retry(
+            "w1:p1",
+            Err(crate::engine::EngineError::Refused {
+                code: "holder_start_failed".to_owned(),
+                message: "folder missing".to_owned(),
+            }),
+        );
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .unwrap();
+        assert!(!snap.retrying);
+        assert!(
+            snap.retry_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("folder missing")),
+            "retry_error must carry the pane-local failure reason: {:?}",
+            snap.retry_error
+        );
+        assert!(
+            rt.snapshot.status.last_error.is_none(),
+            "failed retry must not pollute global status.last_error"
+        );
+    }
 
     // Connected device failed pane: routes to device engine with un-scoped pane id and attaches.
     let remote_id = "remote:mini:pane:w9:p1";

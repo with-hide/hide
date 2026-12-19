@@ -203,10 +203,6 @@ impl Intent {
         self.state().accepted
     }
 
-    pub(super) fn reserved_incarnation(&self) -> Option<u64> {
-        self.reserved.get().map(|reserved| reserved.incarnation)
-    }
-
     pub fn publish<R>(
         &self,
         accepted: bool,

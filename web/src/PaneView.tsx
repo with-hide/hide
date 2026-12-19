@@ -612,9 +612,15 @@ export const PaneView = memo(function PaneView({
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
             <p className="text-subhead text-foreground" role="status">{t("panes.restore.failed")}</p>
             <p className="max-w-full break-all text-caption text-muted-foreground">{pane.cwd}</p>
-            <p className="max-w-full break-keep text-caption text-muted-foreground">{t("panes.restore.explanation")}</p>
+            {!transport?.retrying && transport?.retry_error ? (
+              <p className="max-w-full break-keep text-caption text-muted-foreground" role="alert" data-pane-restore-error="true">{transport.retry_error}</p>
+            ) : (
+              <p className="max-w-full break-keep text-caption text-muted-foreground">{t("panes.restore.explanation")}</p>
+            )}
             <div className="mt-xs flex flex-wrap items-center justify-center gap-sm">
-              <Button size="sm" variant="secondary" disabled={offline} data-pane-restore-retry={paneId} onClick={() => actions.reconnectPane(paneId)}>{t("panes.restore.retry")}</Button>
+              <Button size="sm" variant="secondary" aria-busy={Boolean(transport?.retrying)} disabled={offline || Boolean(transport?.retrying)} data-pane-restore-retry={paneId} onClick={() => actions.reconnectPane(paneId)}>
+                {transport?.retrying ? t("panes.restore.retrying") : t("common.retry")}
+              </Button>
               <Button size="sm" variant="outline" onClick={() => actions.closePane(paneId)}>{t("panes.restore.close")}</Button>
             </div>
           </div>

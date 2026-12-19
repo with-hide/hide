@@ -121,7 +121,7 @@ Sleep, restoration failure and a local stream that can be attached again draw bo
 A start or a close that passes by itself is a small caption over whatever the terminal shows.
 Connection and sleep recovery controls stay in the body, and limited integration stays a header icon.
 The engine's explicit restoration failure is a terminal fact, independent of a saved sleep record; the pane's agent runs no process, so its row reads stopped and at rest rather than unknown ([status-model.md](../status-model.md#where-each-axis-comes-from)).
-Its pane body says the terminal could not be restored, names its folder and offers Retry (disabled while the pane's device is offline) beside Close pane; raw details remain in diagnostics.
+Its pane body says the terminal could not be restored, names its folder and offers Retry (disabled while the pane's device is offline or while a retry is in flight, when the button reads `Retrying…`) beside Close pane; a failed retry updates the pane body with the failure reason instead of raising a global error banner, and raw details remain in diagnostics.
 Visiting this pane preserves a saved conversation and its title without waking it or attaching blindly; pressing Retry sends one `reconnect_pane` event, which settles any stale holder record, starts a fresh holder in the saved folder, attaches the terminal and resumes any saved agent conversation, on this machine and on a connected device alike.
 A missing folder alone never establishes restoration failure.
 An explicit close rereads the failed terminal's incarnation and failure before sending the close, and keeps the pane until the engine confirms removal.

@@ -1585,7 +1585,7 @@ fn end_holders(holders: &dyn PaneHolders, panes: &[String]) -> Result<(), Engine
     let mut first = None;
     for pane in panes {
         match holders.terminate(pane) {
-            Ok(()) | Err(HolderError::NoPane { .. }) => {}
+            Ok(_) | Err(HolderError::NoPane { .. }) => {}
             Err(error) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "own_engine",
@@ -3507,7 +3507,7 @@ mod tests {
                 .unwrap_or(Ok(HolderRenewal::Current))
         }
 
-        fn terminate(&self, pane: &str) -> Result<(), HolderError> {
+        fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError> {
             let hold = {
                 let mut hold = self.terminate_hold.lock().unwrap();
                 if hold.as_ref().is_some_and(|(target, _, _)| target == pane) {
@@ -3524,7 +3524,15 @@ mod tests {
             if !ended.iter().any(|held| held == pane) {
                 ended.push(pane.to_owned());
             }
-            Ok(())
+            let incarnation = self
+                .reserved
+                .lock()
+                .unwrap()
+                .iter()
+                .position(|held| held.pane == pane)
+                .map(|at| (at + 1) as u64)
+                .or(Some(1));
+            Ok(incarnation)
         }
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
             Ok(("rows".to_owned(), false))

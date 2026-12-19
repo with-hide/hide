@@ -166,6 +166,31 @@ it("offers Retry beside Close pane on a failed restored pane and dispatches one 
     });
     expect(events).toEqual([{ schema_version: 2, kind: "reconnect_pane", payload: { pane_id: "h1:p3" } }]);
 
+    // In-flight retry disables the button and shows Retrying… with aria-busy.
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: true }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const retrying = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(retrying?.disabled).toBe(true);
+    expect(retrying?.getAttribute("aria-busy")).toBe("true");
+    expect(retrying?.textContent).toBe("Retrying…");
+
+    // Failed retry shows the pane-local reason on the pane body and re-enables Retry.
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: false, retry_error: "folder missing" }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const failedAgain = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(failedAgain?.disabled).toBe(false);
+    expect(container.querySelector("[data-pane-restore-error='true']")?.textContent).toBe("folder missing");
+
     // Offline connected device disables Retry so it cannot be pressed while disconnected.
     const remotePane: PaneRow = { ...failedPane, id: "remote:mini:pane:h1:p3", device_id: "mini", device_pane_id: "h1:p3" };
     await act(async () =>

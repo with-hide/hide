@@ -535,8 +535,10 @@ pub trait PaneHolders: Send + Sync {
         None
     }
     /// Ends the pane, its program and everything it started, then its
-    /// holder.
-    fn terminate(&self, pane: &str) -> Result<(), HolderError>;
+    /// holder. Answers the settled record's incarnation, or `None` when an
+    /// older node settled it without naming the incarnation; `NoPane` when
+    /// no record existed.
+    fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError>;
     /// The pane's last `lines` rows as text, soft wraps joined, and whether
     /// rows were left out.
     fn read(&self, pane: &str, lines: u16) -> Result<(String, bool), HolderError>;
@@ -685,7 +687,8 @@ pub enum PaneCall {
     /// [`PaneHolders::shell_launch`]; answers an optional
     /// [`crate::protocol::ShellLaunch`].
     ShellLaunch,
-    /// [`PaneHolders::terminate`]; answers nothing.
+    /// [`PaneHolders::terminate`]; answers `Option<u64>` (the settled
+    /// record's incarnation, or `null` from an older node).
     Terminate {
         pane: String,
     },

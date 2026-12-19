@@ -678,7 +678,7 @@ fn end_now(owned: &Arc<dyn PaneHolders>, tap: &tap::TapHub) -> ! {
                     json!({"pane": pane, "error": format!("{error:?}")}),
                 );
             }
-            Ok((pane, Ok(()))) => {
+            Ok((pane, Ok(_))) => {
                 left -= 1;
                 running.retain(|live| *live != pane);
             }

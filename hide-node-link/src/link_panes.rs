@@ -341,8 +341,8 @@ impl PaneHolders for LinkPanes {
         }
     }
 
-    fn terminate(&self, pane: &str) -> Result<(), HolderError> {
-        self.done(
+    fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError> {
+        self.answer(
             PaneCall::Terminate {
                 pane: pane.to_owned(),
             },
@@ -663,5 +663,32 @@ mod tests {
         let linked = link(older);
         assert_eq!(linked.recovered(BUDGET).unwrap().last_request, 0);
         assert_eq!(linked.request().unwrap().number, 1);
+    }
+
+    struct TerminateAnswer(serde_json::Value);
+
+    impl NodeLink for TerminateAnswer {
+        fn call(&self, call: Call, _: Duration) -> Result<LinkAnswer, LinkError> {
+            match call {
+                Call::Pane {
+                    call: PaneCall::Terminate { .. },
+                } => Ok(self.0.clone().into()),
+                other => panic!("expected terminate, got {other:?}"),
+            }
+        }
+    }
+
+    /// A current node answers `PaneCall::Terminate` with the settled record's
+    /// incarnation; an older node answers `null`, which decodes as `Ok(None)`
+    /// (unknown incarnation) rather than `NoPane`.
+    #[test]
+    fn terminate_reads_settled_incarnation_and_keeps_older_null_wire() {
+        let link = |answer| LinkPanes::new(Arc::new(TerminateAnswer(answer)), Arc::new(drop));
+        assert_eq!(link(json!({ "Ok": 42 })).terminate("p1").unwrap(), Some(42));
+        assert_eq!(link(json!({ "Ok": null })).terminate("p1").unwrap(), None);
+        assert!(matches!(
+            link(json!({ "Err": { "NoPane": { "message": "gone" } } })).terminate("p1"),
+            Err(HolderError::NoPane { .. })
+        ));
     }
 }
