@@ -343,7 +343,7 @@ try {
     let destination = command;
     let expected = bundled("hide");
     if (process.platform === "win32") {
-      // The command is a copy of hide.exe that runs the program its
+      // The command is a hard link to hide.exe that runs the program its
       // hide.shim names, with no batch file (with-hide/hide#4149) and no
       // junction beside it, since an ssh session refuses a junction no
       // administrator made (with-hide/hide-private#596).

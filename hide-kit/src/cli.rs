@@ -1,6 +1,7 @@
 //! The `hide` command in the account's command folder: a Unix link, or on
-//! Windows a copy of `hide.exe` that runs the installation's own
-//! (`cli_windows.rs`), since Windows gives a standard account no symlink.
+//! Windows a hard link to the installation's `hide.exe` that runs it by the
+//! shim file beside it (`cli_windows.rs`), since Windows gives a standard
+//! account no symlink.
 //!
 //! The name is Hide's to replace only when it is absent or is already a link
 //! into a place only Hide puts it: an app bundle's `Contents/Resources`, or

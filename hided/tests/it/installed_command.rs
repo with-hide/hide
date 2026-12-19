@@ -1,7 +1,7 @@
 //! The `hide` command the kit puts in the account's command folder hands
 //! every argument to the installation's own `hide` exactly as the caller
-//! gave it (with-hide/hide#4149): on Windows a copy of `hide.exe` that runs
-//! the program its shim file names, where the `hide.cmd` an earlier build
+//! gave it (with-hide/hide#4149): on Windows a hard link to `hide.exe` that
+//! runs the program its shim file names, where the `hide.cmd` an earlier build
 //! wrote went through `cmd.exe`, which ended an argument at its first line
 //! break and expanded `%NAME%` in it; on macOS and Linux a link.
 
@@ -46,6 +46,9 @@ fn the_installed_command_passes_a_multi_line_argument_and_percent_names_whole() 
     let report = hide_kit::apply(&target, &hide_kit::Scope::automatic());
     let command = home.join(".local").join("bin").join(format!("hide{EXE}"));
     assert!(command.is_file(), "{report:?}");
+    // On Windows the command is the program itself under a second name.
+    #[cfg(windows)]
+    assert!(hide_platform::fs::identity::same_file(&command, &own).unwrap());
 
     let word = "line one\nline two %OS% %USERNAME% \"quoted\" & | ^ !";
     let direct = guide(&own, &home, word);

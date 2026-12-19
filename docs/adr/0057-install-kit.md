@@ -8,7 +8,7 @@
 
 ### The install kit
 
-`hide-kit` is the one list of what Hide puts on a machine: the `hide` command in its command folder (a Unix link, or on Windows a copy of `hide.exe` that hands every call, as given, to the program its `hide.shim` names), Hide's Claude Code and Codex hook entries through `hide-agent-hooks`, and one release of coordination retirement (`coordination_retirement`).
+`hide-kit` is the one list of what Hide puts on a machine: the `hide` command in its command folder (a Unix link, or on Windows a hard link to the installation's `hide.exe` that hands every call, as given, to the program its `hide.shim` names), Hide's Claude Code and Codex hook entries through `hide-agent-hooks`, and one release of coordination retirement (`coordination_retirement`).
 After the Codex hook part is in place, a pass also has Codex trust Hide's own entries, through `codex app-server` (`hide-kit/src/codex_trust.rs`; [agent-hooks.md](../agent-hooks.md#codex-trusts-hides-own-hooks) owns the target rule, what is recorded and how, the child's ownership and the failure line).
 That check runs once, between `agent_kit::apply` (which puts in the agents' pieces) and `agent_kit::reports`, so the Codex hook part carries its failure into the agents' rows and a first install is trusted in the pass that made it; `status` starts no process and repeats the last pass's finding.
 Each part answers `observe`, `install` and `remove` against a `KitTarget` naming the machine's home, kit and command folders and the programs it runs; a new part is one more entry in that list.

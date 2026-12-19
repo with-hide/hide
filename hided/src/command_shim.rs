@@ -1,8 +1,10 @@
 //! The `hide` command a Windows kit puts in the account's command folder
-//! (`hide_kit::stands_in_for`): a copy of `hide.exe` that hands every call to
-//! the installation's own `hide.exe`, which its shim file names, and runs
-//! nothing of its own. Its own path would otherwise decide its build, its
-//! daemon and its package, as `current_exe` does for every other `hide`. The
+//! (`hide_kit::stands_in_for`): a hard link to the installation's own
+//! `hide.exe` (a copy where Windows makes no link), which, started from the
+//! command folder, hands every call to the program its shim file names and
+//! runs nothing of its own. Its own path would otherwise decide its build,
+//! its daemon and its package, as `current_exe` does for every other `hide`,
+//! and a hard link is started under the command folder's path. The
 //! program takes the arguments as they were given, with no `cmd.exe` between
 //! that would end one at a line break or expand `%NAME%` in it
 //! (with-hide/hide#4149), and this process ends with the program's exit code.
@@ -26,10 +28,14 @@ pub fn run(arguments: &[OsString]) -> Option<i32> {
             return Some(NOT_STARTED);
         }
     };
-    if hide_platform::fs::identity::same_file(&program, &own).unwrap_or(false) {
+    // The program is the same file as this one when it is a hard link, so
+    // it is told apart by its place: one that would hand the call on again
+    // is another command, never the installation's program.
+    if hide_kit::stands_in_for(&program).is_some() {
         eprintln!(
-            "The hide command at {} names itself; open Hide to put it back",
-            own.display()
+            "The hide command at {} names another command, {}; open Hide to put it back",
+            own.display(),
+            program.display()
         );
         return Some(NOT_STARTED);
     }

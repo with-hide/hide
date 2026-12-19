@@ -1,19 +1,24 @@
-//! The `hide` command on Windows: `hide.exe` in the command folder, a copy
-//! of the installation's own `hide.exe`, with `hide.shim` beside it naming
-//! that program in Scoop's shim form (`path = "<program>"`). The copy reads
-//! the shim file before anything else and hands every call to the program
-//! it names, its arguments and exit code unchanged (`hided`'s
-//! `command_shim`), so it decides nothing itself: the build, the daemon and
-//! the package a call reaches are the named program's.
+//! The `hide` command on Windows: `hide.exe` in the command folder, a hard
+//! link to the installation's own `hide.exe`, with `hide.shim` beside it
+//! naming that program in Scoop's shim form (`path = "<program>"`). Started
+//! from the command folder, the program reads the shim file before anything
+//! else and hands every call to the program it names, its arguments and exit
+//! code unchanged (`hided`'s `command_shim`), so it decides nothing itself:
+//! the build, the daemon and the package a call reaches are the named
+//! program's.
 //!
 //! The command is a program, not a batch file: `cmd.exe`, which runs a
 //! `.cmd`, ends an argument at its first line break and expands `%NAME%`
-//! before the batch file sees it (with-hide/hide#4149). It is a copy, not a
-//! link: Windows gives a standard account no symlink, and Windows' OpenSSH
-//! turns the redirection guard on for `sshd.exe`, under which every process
-//! of an ssh session refuses a junction no administrator made
-//! (with-hide/hide-private#501, #596). A copy a call still runs is renamed
-//! aside for the new one (`replace_program`) and goes on a later pass.
+//! before the batch file sees it (with-hide/hide#4149). It is a hard link,
+//! which is the same file under a second name and costs no space, as
+//! rustup's proxies are; never a symbolic link or a junction: Windows gives a
+//! standard account no symlink, and Windows' OpenSSH turns the redirection
+//! guard on for `sshd.exe`, under which every process of an ssh session
+//! refuses a junction no administrator made (with-hide/hide-private#501,
+//! #596). Windows refuses a hard link to another volume or on a file system
+//! without them, and only there the command is a copy. A command a call
+//! still runs is renamed aside for the new one (`replace_program`) and goes
+//! on a later pass.
 //!
 //! An earlier build's form goes with the next pass of the installation that
 //! made it: the `hide.cmd` shim, which named its `hide.exe` relative to its
@@ -46,8 +51,7 @@ const EARLIER_END: &[u8] = b"\\hide.exe\" %*\r\nexit /b %errorlevel%\r\n";
 /// folder that batch file named.
 const JUNCTION: &str = ".hide-kit";
 
-/// The start of the name a copy is made under before it takes the
-/// command's name.
+/// The start of the name the command is made under before it takes its own.
 const STAGED: &str = ".hide.exe.staged-";
 
 fn shim_path(target: &KitTarget) -> PathBuf {
@@ -199,15 +203,44 @@ fn same_file(left: &Path, right: &Path) -> bool {
     matches!((file_id(left), file_id(right)), (Ok(left), Ok(right)) if left == right)
 }
 
-/// Whether `command` is a copy of `program` as this kit makes one: the same
-/// size and the same time of last change, which a copy keeps.
-fn is_copy(command: &Path, program: &Path) -> bool {
+/// Whether `command` is `program` as this kit places it: the same file,
+/// or, on another volume, where no hard link reaches, a copy of it with the
+/// same size and time of last change, which a copy keeps.
+fn places(command: &Path, program: &Path) -> bool {
+    use hide_platform::fs::identity::file_id;
+    let (Ok(command_id), Ok(program_id)) = (file_id(command), file_id(program)) else {
+        return false;
+    };
+    if command_id == program_id {
+        return true;
+    }
     let (Ok(command), Ok(program)) = (std::fs::metadata(command), std::fs::metadata(program))
     else {
         return false;
     };
-    command.len() == program.len()
+    command_id.volume() != program_id.volume()
+        && command.len() == program.len()
         && matches!((command.modified(), program.modified()), (Ok(left), Ok(right)) if left == right)
+}
+
+/// Whether `error`, from making a hard link, says Windows makes none there:
+/// `ERROR_NOT_SAME_DEVICE` for another volume, and `ERROR_INVALID_FUNCTION`
+/// or `ERROR_NOT_SUPPORTED` for a file system without hard links.
+fn no_link_there(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(1 | 17 | 50))
+}
+
+/// Makes `staged` the program at `program`: a hard link through `link`, or a
+/// copy where [`no_link_there`]. Any other refusal is the answer.
+fn stage(
+    program: &Path,
+    staged: &Path,
+    link: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    match link(program, staged) {
+        Err(error) if no_link_there(&error) => std::fs::copy(program, staged).map(|_| ()),
+        linked => linked,
+    }
 }
 
 /// Every name is Hide's or absent. `hide.exe` is Hide's only beside a shim
@@ -332,7 +365,7 @@ fn wanted_shim(target: &KitTarget) -> Result<String, crate::Reason> {
     })
 }
 
-/// Removes the copies a pass that ended before its rename left.
+/// Removes what a pass that ended before its rename left.
 fn remove_staged(target: &KitTarget) {
     let Ok(entries) = std::fs::read_dir(&target.cli_dir) else {
         return;
@@ -371,7 +404,7 @@ pub(crate) fn observe(target: &KitTarget) -> Observed {
         return Observed::Missing;
     }
     let current = std::fs::read(shim_path(target)).is_ok_and(|bytes| bytes == shim.as_bytes())
-        && is_copy(&command, &wanted(target))
+        && places(&command, &wanted(target))
         && !earlier.is_file()
         && !own_junction(target);
     if current {
@@ -401,21 +434,23 @@ pub(crate) fn install(target: &KitTarget) -> Result<(), String> {
         .map_err(|error| format!("Hide's command shim could not be written: {error}"))?;
     let command = link_path(target);
     remove_staged(target);
-    if !is_copy(&command, &wanted(target)) {
+    if !places(&command, &wanted(target)) {
         let staged = target
             .cli_dir
             .join(format!("{STAGED}{}", std::process::id()));
-        std::fs::copy(wanted(target), &staged)
-            .and_then(|_| atomic::replace_program(&staged, &command))
-            .map_err(|error| {
-                let _ = std::fs::remove_file(&staged);
-                format!(
-                    "Hide's command could not be put at {}: {error}",
-                    command.display()
-                )
-            })?;
+        stage(&wanted(target), &staged, |program, staged| {
+            std::fs::hard_link(program, staged)
+        })
+        .and_then(|()| atomic::replace_program(&staged, &command))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&staged);
+            format!(
+                "Hide's command could not be put at {}: {error}",
+                command.display()
+            )
+        })?;
     }
-    // A copy a call still ran when an earlier pass replaced it.
+    // A command a call still ran when an earlier pass replaced it.
     let _ = atomic::remove_set_aside(&command);
     // An earlier build's form: its batch file, which would otherwise stand
     // beside the command, and the junction it reached through.
@@ -453,8 +488,8 @@ pub(crate) fn remove(target: &KitTarget) -> RemoveOutcome {
         return RemoveOutcome::Kept { reason };
     }
     let mut removed = false;
-    // The command first, so it is never left without its shim file; a copy
-    // a call still runs is set aside and goes on a later pass.
+    // The command first, so it is never left without its shim file; a
+    // command a call still runs is set aside and goes on a later pass.
     let command = link_path(target);
     match atomic::remove_program(&command) {
         Ok(()) => removed = true,
@@ -517,12 +552,12 @@ mod tests {
         stands_in_for(&link_path(target)).unwrap().unwrap()
     }
 
-    /// The desktop app's command is a copy of its runtime copy's `hide.exe`
-    /// with a shim file naming that program, under a home whose name a code
-    /// page cannot spell; it follows the next build's copy, replaces the
-    /// batch file and the junction an earlier app left
+    /// The desktop app's command is a hard link to its runtime copy's
+    /// `hide.exe` with a shim file naming that program, under a home whose
+    /// name a code page cannot spell; it follows the next build's copy,
+    /// replaces the batch file and the junction an earlier app left
     /// (with-hide/hide-private#596, with-hide/hide#4149), and goes with
-    /// `remove`, which leaves the copy it named.
+    /// `remove`, which leaves the program it named.
     #[test]
     fn the_apps_command_installs_updates_and_removes_without_a_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -532,7 +567,7 @@ mod tests {
         assert!(matches!(observe(&first), Observed::Missing));
         install(&first).unwrap();
         assert!(same_file(&named(&first), &wanted(&first)));
-        assert!(is_copy(&link_path(&first), &wanted(&first)));
+        assert!(same_file(&link_path(&first), &wanted(&first)));
         assert!(!earlier_shim(&first).exists());
         assert!(std::fs::symlink_metadata(junction(&first)).is_err());
         assert_eq!(
@@ -547,6 +582,7 @@ mod tests {
         install(&second).unwrap();
         assert!(matches!(observe(&second), Observed::Current));
         assert!(same_file(&named(&second), &wanted(&second)));
+        assert!(same_file(&link_path(&second), &wanted(&second)));
 
         // What an earlier app left: its batch file and junction, into its copy.
         std::fs::remove_file(link_path(&second)).unwrap();
@@ -566,14 +602,14 @@ mod tests {
     }
 
     /// A call still running the command keeps running while the next
-    /// build's copy takes its name, and while `remove` frees the name.
+    /// build's program takes its name, and while `remove` frees the name.
     #[test]
     fn a_running_command_runs_on_while_it_is_replaced_and_removed() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = dir.path().join(".hide").join("runtime");
         let first = target(dir.path(), &runtime.join("1.2.2"));
         install(&first).unwrap();
-        // The copy waits on a `ping` it started, so its own image stays mapped.
+        // The command waits on a `ping` it started, so its image stays mapped.
         let mut running = hide_platform::process::OwnedChild::spawn(
             std::process::Command::new(link_path(&first))
                 .args(["/d", "/c", "ping -n 120 127.0.0.1 >nul"])
@@ -581,14 +617,6 @@ mod tests {
         )
         .unwrap();
         let second = target(dir.path(), &runtime.join("1.2.3"));
-        // A newer change time, so the two builds' programs differ as copies.
-        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-        std::fs::File::options()
-            .write(true)
-            .open(wanted(&second))
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
         assert!(matches!(observe(&second), Observed::Stale(_)));
         install(&second).unwrap();
         assert!(matches!(observe(&second), Observed::Current));
@@ -596,6 +624,57 @@ mod tests {
         assert!(!link_path(&second).exists());
         assert!(running.try_wait().unwrap().is_none(), "the call runs on");
         running.kill_tree().unwrap();
+    }
+
+    /// Where Windows makes no hard link (another volume, a file system
+    /// without them) the command is a copy; any other refusal is the pass's
+    /// failure, with nothing put in place.
+    #[test]
+    fn the_command_is_a_copy_only_where_windows_makes_no_hard_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("hide.exe");
+        std::fs::write(&program, b"the program").unwrap();
+        for refusal in [1, 17, 50] {
+            let staged = dir.path().join(format!("staged-{refusal}"));
+            stage(&program, &staged, |_, _| {
+                Err(io::Error::from_raw_os_error(refusal))
+            })
+            .unwrap();
+            assert_eq!(std::fs::read(&staged).unwrap(), b"the program");
+            assert!(!same_file(&staged, &program), "{refusal}");
+        }
+        let staged = dir.path().join("staged-linked");
+        stage(&program, &staged, |from, to| std::fs::hard_link(from, to)).unwrap();
+        assert!(same_file(&staged, &program));
+        let refused = dir.path().join("staged-refused");
+        let error = stage(&program, &refused, |_, _| {
+            Err(io::Error::from_raw_os_error(5))
+        })
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert!(!refused.exists());
+    }
+
+    /// The app's command where its runtime copy is on another volume than the
+    /// command folder: a copy, read current by its size and time of last
+    /// change, and not copied again by the next pass.
+    #[test]
+    #[ignore = "needs a second volume, named by HIDE_TEST_OTHER_VOLUME"]
+    fn the_command_is_a_copy_kept_across_passes_on_another_volume() {
+        let other = PathBuf::from(std::env::var_os("HIDE_TEST_OTHER_VOLUME").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let away = tempfile::tempdir_in(&other).unwrap();
+        let target = target(dir.path(), &away.path().join("package").join("resources"));
+        install(&target).unwrap();
+        assert!(!same_file(&link_path(&target), &wanted(&target)));
+        assert!(matches!(observe(&target), Observed::Current));
+        let placed = hide_platform::fs::identity::file_id(&link_path(&target)).unwrap();
+        install(&target).unwrap();
+        assert_eq!(
+            hide_platform::fs::identity::file_id(&link_path(&target)).unwrap(),
+            placed
+        );
+        assert!(matches!(remove(&target), RemoveOutcome::Removed));
     }
 
     #[test]
