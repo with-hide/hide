@@ -119,9 +119,9 @@ The new app starts its own daemon at its next launch and brings that Herdr's sav
 - First launch installs the `hide` command and, once the first-run wizard's agent choice is answered, each chosen agent's hook or extension and skill, as on macOS ([What the first launch installs](first-launch.md#what-the-first-launch-installs)).
   Settings > Devices shows their installation results on this computer's row.
 - Linux also installs `~/.local/bin/hide` as a link to the package's `resources/hide`, beside the package's own `/usr/bin/hide`.
-  Windows installs `%USERPROFILE%\.local\bin\hide.cmd`, which runs the runtime copy's `hide.exe` by a relative path and makes no link, because an ssh session refuses a junction no administrator made; neither Administrator access nor Developer Mode is needed.
-  A runtime copy the command folder cannot reach by a plain ASCII relative path, such as one on another drive, leaves the command part blocked with that reason.
-  A Windows device's helper makes no link: its `hide.cmd` names the helper's `current` folder, which holds copies of that build's `hide.exe` and `hide-agent-hooks.exe`, by a relative path, because an ssh session refuses a junction no administrator made ([ARCHITECTURE.md](../ARCHITECTURE.md#the-install-kit)).
+  Windows installs `%USERPROFILE%\.local\bin\hide.exe`, a copy of the runtime copy's `hide.exe` that hands every call, its arguments as given, to the program `hide.shim` beside it names, and makes no link, because an ssh session refuses a junction no administrator made; neither Administrator access nor Developer Mode is needed.
+  It replaces the `hide.cmd` an earlier build wrote there, whose `cmd.exe` cut a multi-line argument at its first line and expanded `%NAME%` in it (with-hide/hide#4149).
+  A Windows device's helper makes no link either: its `hide.exe` and `hide.shim` name the `hide.exe` in the helper's `current` folder, which holds copies of that build's `hide.exe` and `hide-agent-hooks.exe` ([ARCHITECTURE.md](../ARCHITECTURE.md#the-install-kit)).
 - Opening a newer package replaces a running daemon of another build and refreshes the command and hook paths, as on macOS.
   A development or standalone `hide` still refuses to replace a packaged daemon.
 - A package's `hided` is also the node it installs on a device of its own system, and the Mac and Windows apps also download release kits for Linux x64 and ARM64 devices: a Linux package installs its own on a Linux x64 device, and a Windows package its own `hided.exe` on a Windows PC, which then gives that PC's files, Git and terminals to the Windows app ([What each system supports](systems.md#what-each-system-supports)).
@@ -158,7 +158,7 @@ The script fetches `device-bundles.json` over HTTPS from the newest stable relea
 It installs into `~/.local/bin/hide` on macOS and Linux and `%LOCALAPPDATA%\hide\bin\hide.exe` on Windows, starts no app, daemon or service, and never modifies `PATH` (printing how to add the folder to `PATH` and the full path to run directly when it is missing).
 Any failed download, interrupted signal or checksum mismatch stops with an error and leaves nothing half-installed.
 
-If Hide is already installed on that computer, the script leaves Hide's own command untouched: on macOS and Linux an existing live symlink at `~/.local/bin/hide` stays in place with its path printed (a dangling symlink left after uninstalling Hide stops with a message to remove it first), and on Windows an existing `%USERPROFILE%\.local\bin\hide.cmd` stays in place with its path printed.
+If Hide is already installed on that computer, the script leaves Hide's own command untouched: on macOS and Linux an existing live symlink at `~/.local/bin/hide` stays in place with its path printed (a dangling symlink left after uninstalling Hide stops with a message to remove it first), and on Windows an existing `%USERPROFILE%\.local\bin\hide.exe` with its `hide.shim`, or the `hide.cmd` an earlier Hide wrote, stays in place with its path printed.
 Conversely, if you later install the full Hide app or connect that computer as a device on macOS or Linux, remove the standalone `~/.local/bin/hide` file first so Hide's install kit can place its managed symlink there.
 
 To update a CLI-only install, run the same install command again; it replaces the standalone `hide` file in place.

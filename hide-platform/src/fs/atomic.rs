@@ -577,6 +577,27 @@ pub fn replace_program(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Removes the program `to`, also while a process runs it: Windows refuses
+/// to delete a running program's image but lets it be renamed, so it is then
+/// renamed aside as [`replace_program`] does, and [`remove_set_aside`]
+/// removes it once its process has ended. Either way `to` names nothing
+/// after an `Ok`. An absent `to` is `NotFound`.
+pub fn remove_program(to: &Path) -> io::Result<()> {
+    let refused = match fs::remove_file(to) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    let running =
+        refused.kind() == io::ErrorKind::PermissionDenied || refused.raw_os_error() == Some(32);
+    if !cfg!(windows) || !running {
+        return Err(refused);
+    }
+    let name = to
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    fs::rename(to, to.with_file_name(super::temporary_name(name, SET_ASIDE)))
+}
+
 /// Removes every copy of the program `to` that [`replace_program`] set aside
 /// and no process runs any longer; a copy still running stays for a later
 /// call. Answers how many stay.

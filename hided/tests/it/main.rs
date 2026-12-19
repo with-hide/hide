@@ -21,6 +21,7 @@ mod device_own_engine;
 mod fixtures;
 mod guest_node;
 mod handshake;
+mod installed_command;
 mod mobile;
 mod mobile_relay;
 mod node_child_link;

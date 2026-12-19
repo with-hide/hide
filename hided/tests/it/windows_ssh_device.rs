@@ -851,10 +851,18 @@ fn a_windows_core_connects_a_windows_device_over_its_own_openssh() {
 /// `hide.exe` through the `.hide-kit` junction beside it.
 const EARLIER_APP_SHIM: &[u8] = b"@echo off\r\nrem Hide kit command. Managed by Hide.\r\nsetlocal DisableDelayedExpansion\r\n\"%~dp0.hide-kit\\hide.exe\" %*\r\nexit /b %errorlevel%\r\n";
 
-/// The bytes of the desktop app's `hide.cmd` now (`hide-kit/src/cli_windows.rs`)
-/// for a runtime copy at `~/app/resources`: the copy by a relative path, and
-/// no link.
-const APP_SHIM: &[u8] = b"@echo off\r\nrem Hide kit command. Managed by Hide.\r\nsetlocal DisableDelayedExpansion\r\n\"%~dp0..\\..\\app\\resources\\hide.exe\" %*\r\nexit /b %errorlevel%\r\n";
+/// The desktop app's command as its kit writes it now
+/// (`hide-kit/src/cli_windows.rs`) into the command folder `cli`, for a
+/// runtime copy at `resources`: a copy of its `hide.exe` and the shim file
+/// naming that program, and no link.
+fn app_command(cli: &Path, resources: &Path) {
+    std::fs::copy(resources.join("hide.exe"), cli.join("hide.exe")).unwrap();
+    std::fs::write(
+        cli.join("hide.shim"),
+        format!("path = \"{}\"\r\n", resources.join("hide.exe").display()),
+    )
+    .unwrap();
+}
 
 /// `FILE_ATTRIBUTE_REPARSE_POINT`: a junction, a symbolic link or any other
 /// entry the system redirects through.
@@ -945,10 +953,10 @@ fn hide_answer(output: &str) -> Option<String> {
 /// folder still runs the device's own `hide`, from the helper root's
 /// `current` folder; neither the helper root nor the command folder holds a
 /// reparse point of the device's. Once the app's command is gone, the
-/// device's kit takes the name, and its `hide.cmd` answers in a plain ssh
-/// shell there. The desktop app's command as its kit writes it now names its
-/// copy by a relative path, and it too answers in a plain ssh shell
-/// (with-hide/hide-private#596).
+/// device's kit takes the name, and its `hide.exe` answers in a plain ssh
+/// shell there. The desktop app's command as its kit writes it now, a copy
+/// of `hide.exe` that runs the program its shim file names, answers in a
+/// plain ssh shell too (with-hide/hide-private#596, with-hide/hide#4149).
 #[test]
 #[ignore = "the runner's OpenSSH Server, its redirection guard and a key it takes; the windows wsl lane sets them up"]
 fn a_windows_device_reaches_its_programs_through_no_link_under_the_redirection_guard() {
@@ -1043,13 +1051,13 @@ fn a_windows_device_reaches_its_programs_through_no_link_under_the_redirection_g
             .arg("-F")
             .arg(server.local.join(".ssh").join("config"))
             .args(["-o", "BatchMode=yes", "windows-device"])
-            .arg(format!("{} --version", cli.join("hide.cmd").display()))
+            .arg(format!("{} --version", cli.join("hide.exe").display()))
             .stdin(Stdio::null())
             .output()
             .unwrap();
         assert!(
             shell.status.success(),
-            "{whose} hide.cmd in a plain ssh shell: {}{}",
+            "{whose} hide.exe in a plain ssh shell: {}{}",
             String::from_utf8_lossy(&shell.stdout),
             String::from_utf8_lossy(&shell.stderr)
         );
@@ -1058,8 +1066,9 @@ fn a_windows_device_reaches_its_programs_through_no_link_under_the_redirection_g
 
     // The desktop app's command as its kit writes it now, on a PC whose
     // command folder it holds.
-    std::fs::remove_file(cli.join("hide.cmd")).unwrap();
-    std::fs::write(cli.join("hide.cmd"), APP_SHIM).unwrap();
+    std::fs::remove_file(cli.join("hide.exe")).unwrap();
+    std::fs::remove_file(cli.join("hide.shim")).unwrap();
+    app_command(&cli, &resources);
     assert_eq!(reparse_points(&cli), Vec::<PathBuf>::new());
     plain_shell("the desktop app's");
     walk.end();

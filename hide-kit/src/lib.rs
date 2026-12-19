@@ -58,6 +58,7 @@ use hide_platform::programs::Program;
 use serde::{Deserialize, Serialize};
 
 pub use agent_update::AgentUpdate;
+pub use cli::stands_in_for;
 pub use agents::{
     AgentAdapter, AgentReport, Availability, Feature, HookSupport, PieceReport, SkillDir,
 };

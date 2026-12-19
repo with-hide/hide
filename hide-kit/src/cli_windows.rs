@@ -1,17 +1,26 @@
-//! A user command using the same `.cmd` convention as npm's Windows shims.
-//! The shim is ASCII and names `hide.exe` relative to its own folder
-//! (`%~dp0`, which cmd expands without passing it through its code page),
-//! so a Unicode path never sits in the batch file's bytes.
+//! The `hide` command on Windows: `hide.exe` in the command folder, a copy
+//! of the installation's own `hide.exe`, with `hide.shim` beside it naming
+//! that program in Scoop's shim form (`path = "<program>"`). The copy reads
+//! the shim file before anything else and hands every call to the program
+//! it names, its arguments and exit code unchanged (`hided`'s
+//! `command_shim`), so it decides nothing itself: the build, the daemon and
+//! the package a call reaches are the named program's.
 //!
-//! Every installation's shim names the folder of its `hide.exe` by a path
-//! relative to its own and makes no link: the desktop app's its runtime copy
-//! (`~/.hide/runtime/<build>`), a helper root's the root's `current` folder.
-//! Windows' OpenSSH turns the redirection guard on for `sshd.exe`, and every
-//! process of an ssh session then refuses a junction no administrator made
-//! (with-hide/hide-private#501, #596). The `.hide-kit` junction an earlier
-//! desktop app made beside its shim goes with the next pass of the
-//! installation that made it.
+//! The command is a program, not a batch file: `cmd.exe`, which runs a
+//! `.cmd`, ends an argument at its first line break and expands `%NAME%`
+//! before the batch file sees it (with-hide/hide#4149). It is a copy, not a
+//! link: Windows gives a standard account no symlink, and Windows' OpenSSH
+//! turns the redirection guard on for `sshd.exe`, under which every process
+//! of an ssh session refuses a junction no administrator made
+//! (with-hide/hide-private#501, #596). A copy a call still runs is renamed
+//! aside for the new one (`replace_program`) and goes on a later pass.
+//!
+//! An earlier build's form goes with the next pass of the installation that
+//! made it: the `hide.cmd` shim, which named its `hide.exe` relative to its
+//! own folder, and the `.hide-kit` junction an earlier desktop app made
+//! beside that shim.
 
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use hide_platform::fs::{Access, atomic, link};
@@ -19,87 +28,85 @@ use hide_platform::fs::{Access, atomic, link};
 use super::{held_by_another, hides_own, link_path, other_install, wanted};
 use crate::{KitTarget, Observed, RemoveOutcome};
 
-/// The shim's bytes before and after the folder it names, relative to its
-/// own: Hide wrote a shim of exactly this form, whatever folder it names.
-const SHIM_START: &[u8] =
-    b"@echo off\r\nrem Hide kit command. Managed by Hide.\r\nsetlocal DisableDelayedExpansion\r\n\"%~dp0";
-const SHIM_END: &[u8] = b"\\hide.exe\" %*\r\nexit /b %errorlevel%\r\n";
+/// The file beside the command naming the program it runs.
+const SHIM: &str = "hide.shim";
 
-/// The junction an earlier desktop app made beside its shim, and the folder
-/// that shim named.
+/// How the shim file names the program, before and after its path.
+const SHIM_START: &str = "path = \"";
+const SHIM_END: &str = "\"\r\n";
+
+/// The batch file an earlier build wrote: exactly these bytes before and
+/// after the folder it named, relative to its own.
+const EARLIER_SHIM: &str = "hide.cmd";
+const EARLIER_START: &[u8] =
+    b"@echo off\r\nrem Hide kit command. Managed by Hide.\r\nsetlocal DisableDelayedExpansion\r\n\"%~dp0";
+const EARLIER_END: &[u8] = b"\\hide.exe\" %*\r\nexit /b %errorlevel%\r\n";
+
+/// The junction an earlier desktop app made beside its batch file, and the
+/// folder that batch file named.
 const JUNCTION: &str = ".hide-kit";
 
-/// The shim that runs the `hide.exe` in `folder`, relative to the shim's own.
-fn shim(folder: &str) -> Vec<u8> {
-    [SHIM_START, folder.as_bytes(), SHIM_END].concat()
+/// The start of the name a copy is made under before it takes the
+/// command's name.
+const STAGED: &str = ".hide.exe.staged-";
+
+fn shim_path(target: &KitTarget) -> PathBuf {
+    target.cli_dir.join(SHIM)
 }
 
-/// The folder a shim Hide wrote names; `None` for any other file.
-fn shim_folder(bytes: &[u8]) -> Option<String> {
-    let folder = bytes.strip_prefix(SHIM_START)?.strip_suffix(SHIM_END)?;
-    let folder = std::str::from_utf8(folder).ok()?;
-    spellable(folder).then(|| folder.to_owned())
-}
-
-/// Whether a shim can name `folder`: ASCII, so cmd's code page never changes
-/// it, and nothing cmd would expand inside the quotes.
-fn spellable(folder: &str) -> bool {
-    !folder.is_empty()
-        && folder.chars().all(|letter| {
-            (letter.is_ascii_graphic() || letter == ' ') && !matches!(letter, '%' | '"')
-        })
+fn earlier_shim(target: &KitTarget) -> PathBuf {
+    target.cli_dir.join(EARLIER_SHIM)
 }
 
 fn junction(target: &KitTarget) -> PathBuf {
     target.cli_dir.join(JUNCTION)
 }
 
-/// The folder this installation's shim names, relative to the shim's, or why
-/// it cannot name one.
-fn folder(target: &KitTarget) -> Result<String, crate::Reason> {
-    relative(&target.cli_dir, &target.kit_dir)
-        .ok_or_else(|| {
-            crate::Reason::with(
-                crate::PartCause::Unsupported,
-                target.kit_dir.display().to_string(),
-                format!(
-                    "a command in {} cannot name {}: they are on different drives, or the path between them is not plain ASCII",
-                    target.cli_dir.display(),
-                    target.kit_dir.display()
-                ),
-            )
-        })
+/// The shim file naming `program`, spelled with Windows' separators; `None`
+/// when its path is not Unicode, which the file cannot carry.
+fn shim(program: &Path) -> Option<String> {
+    let program: PathBuf = program.components().collect();
+    let program = program.to_str()?;
+    Some(format!("{SHIM_START}{program}{SHIM_END}"))
 }
 
-/// `to` as a shim in `from` names it: up out of `from` and down into `to`,
-/// comparing names as Windows does, without case. `None` when the two are
-/// on different drives or the way between them cannot be spelled.
-fn relative(from: &Path, to: &Path) -> Option<String> {
-    let names = |path: &Path| -> Option<Vec<String>> {
-        path.components()
-            .map(|part| match part {
-                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                    part.as_os_str().to_str().map(str::to_owned)
-                }
-                Component::CurDir | Component::ParentDir => None,
-            })
-            .collect()
+/// The program a shim file names; `None` for any other text.
+fn shim_program(text: &str) -> Option<PathBuf> {
+    let program = text.strip_prefix(SHIM_START)?.strip_suffix(SHIM_END)?;
+    let program = Path::new(program);
+    (program.is_absolute() && !program.as_os_str().to_string_lossy().contains('"'))
+        .then(|| program.to_path_buf())
+}
+
+/// [`super::stands_in_for`] on Windows: the program the shim file beside
+/// `own` names.
+pub(super) fn stands_in_for(own: &Path) -> Option<io::Result<PathBuf>> {
+    let shim = own.with_extension("shim");
+    let bytes = match std::fs::read(&shim) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => return Some(Err(error)),
     };
-    let (from, to) = (names(from)?, names(to)?);
-    let shared = from
-        .iter()
-        .zip(&to)
-        .take_while(|(left, right)| left.eq_ignore_ascii_case(right))
-        .count();
-    // Less in common than a drive and its root is two drives.
-    if shared < 2 {
-        return None;
-    }
-    let way: Vec<&str> = std::iter::repeat_n("..", from.len() - shared)
-        .chain(to[shared..].iter().map(String::as_str))
-        .collect();
-    let way = way.join("\\");
-    spellable(&way).then_some(way)
+    Some(
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(shim_program)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} names no program in Hide's form", shim.display()),
+                )
+            }),
+    )
+}
+
+/// The folder an earlier build's batch file named; `None` for any other file.
+fn earlier_folder(bytes: &[u8]) -> Option<String> {
+    let folder = bytes
+        .strip_prefix(EARLIER_START)?
+        .strip_suffix(EARLIER_END)?;
+    let folder = std::str::from_utf8(folder).ok()?;
+    (!folder.is_empty()).then(|| folder.to_owned())
 }
 
 /// `path` with every `..` taken back out of the folder before it.
@@ -117,13 +124,37 @@ fn lexical(path: &Path) -> PathBuf {
     plain
 }
 
+/// What the plain file at `path` holds: `None` when nothing is there, and
+/// why not for any other entry.
+fn plain_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            std::fs::read(path)
+                .map(Some)
+                .map_err(|error| format!("{} could not be read: {error}", path.display()))
+        }
+        Ok(_) => Err(format!(
+            "{} is another program's entry; Hide left it",
+            path.display()
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{} could not be inspected: {error}", path.display())),
+    }
+}
+
 /// The `hide.exe` the command folder's `hide` reaches now: the one its shim
-/// names, through the junction for an earlier desktop app's form, or the one
-/// a junction left without a shim leads to.
+/// file names, or, for an earlier build's form, the one its batch file
+/// names, through the junction for an earlier desktop app's.
 fn reached(target: &KitTarget) -> Option<PathBuf> {
-    let named = std::fs::read(link_path(target))
+    if let Some(program) = std::fs::read_to_string(shim_path(target))
         .ok()
-        .and_then(|bytes| shim_folder(&bytes));
+        .and_then(|text| shim_program(&text))
+    {
+        return Some(program);
+    }
+    let named = std::fs::read(earlier_shim(target))
+        .ok()
+        .and_then(|bytes| earlier_folder(&bytes));
     match named {
         Some(folder) if folder != JUNCTION => {
             Some(lexical(&target.cli_dir.join(folder)).join("hide.exe"))
@@ -132,24 +163,23 @@ fn reached(target: &KitTarget) -> Option<PathBuf> {
     }
 }
 
-/// The command another live installation on this account reaches through
-/// the shim, which that installation's own pass keeps. This installation's
-/// own command is known by the file it is, not by how the way to it is
-/// spelled: an installation is named by its root's spelling
-/// (`install_of_root`), which a path rebuilt from the shim, or read back
-/// from a junction, need not repeat.
+/// The command another live installation on this account reaches, which
+/// that installation's own pass keeps. This installation's own command is
+/// known by the file it is, not by how the way to it is spelled: an
+/// installation is named by its root's spelling (`install_of_root`), which a
+/// path read back from a shim or a junction need not repeat.
 fn another_installs(target: &KitTarget) -> Option<PathBuf> {
     reached(target).filter(|destination| {
         !same_file(destination, &wanted(target)) && held_by_another(target, destination)
     })
 }
 
-/// Whether the junction beside the shim is this installation's own: one an
-/// earlier build of it made, leading to its command by the file, by the
+/// Whether the junction beside the command is this installation's own: one
+/// an earlier build of it made, leading to its command by the file, by the
 /// installation its folder names, or by the command this installation's own
 /// record last installed, whose folder may be gone (a runtime copy the app
 /// pruned after an update). Another installation's junction, such as one the
-/// desktop app's pass left before it wrote its shim, is not.
+/// desktop app's pass left before it wrote its batch file, is not.
 fn own_junction(target: &KitTarget) -> bool {
     std::fs::read_link(junction(target)).is_ok_and(|destination| {
         let destination = destination.join("hide.exe");
@@ -166,10 +196,23 @@ fn same_file(left: &Path, right: &Path) -> bool {
     matches!((file_id(left), file_id(right)), (Ok(left), Ok(right)) if left == right)
 }
 
-/// Both names are ours or absent. An exact shim alone does not authorize
-/// replacing another tool's junction, and another executable may shadow it.
+/// Whether `command` is a copy of `program` as this kit makes one: the same
+/// size and the same time of last change, which a copy keeps.
+fn is_copy(command: &Path, program: &Path) -> bool {
+    let (Ok(command), Ok(program)) = (std::fs::metadata(command), std::fs::metadata(program))
+    else {
+        return false;
+    };
+    command.len() == program.len()
+        && matches!((command.modified(), program.modified()), (Ok(left), Ok(right)) if left == right)
+}
+
+/// Every name is Hide's or absent. `hide.exe` is Hide's only beside a shim
+/// file in Hide's form, and `hide.cmd` only in an earlier build's exact
+/// form; another executable that would shadow the command, or a junction
+/// that leads to no Hide, is another program's.
 fn owned_or_missing(target: &KitTarget) -> Result<(), String> {
-    for name in ["hide", "hide.exe", "hide.com", "hide.bat", "hide.ps1"] {
+    for name in ["hide", "hide.com", "hide.bat", "hide.ps1"] {
         let path = target.cli_dir.join(name);
         match std::fs::symlink_metadata(&path) {
             Ok(_) => {
@@ -178,7 +221,7 @@ fn owned_or_missing(target: &KitTarget) -> Result<(), String> {
                     path.display()
                 ));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(format!(
                     "{} could not be inspected: {error}",
@@ -187,33 +230,38 @@ fn owned_or_missing(target: &KitTarget) -> Result<(), String> {
             }
         }
     }
-    let shim = link_path(target);
-    match std::fs::symlink_metadata(&shim) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
-            match std::fs::read(&shim) {
-                Ok(bytes) if shim_folder(&bytes).is_some() => {}
-                Ok(_) => {
-                    return Err(format!(
-                        "{} is another program's file; Hide left it",
-                        shim.display()
-                    ));
-                }
-                Err(error) => return Err(format!("{} could not be read: {error}", shim.display())),
+    let shim = shim_path(target);
+    let shim_is_hides = match plain_file(&shim)? {
+        Some(bytes) => {
+            if std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(shim_program)
+                .is_none()
+            {
+                return Err(format!(
+                    "{} is another program's file; Hide left it",
+                    shim.display()
+                ));
             }
+            true
         }
-        Ok(_) => {
-            return Err(format!(
-                "{} is another program's entry; Hide left it",
-                shim.display()
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!(
-                "{} could not be inspected: {error}",
-                shim.display()
-            ));
-        }
+        None => false,
+    };
+    let command = link_path(target);
+    if plain_file_there(&command)? && !shim_is_hides {
+        return Err(format!(
+            "{} is another command; Hide left it",
+            command.display()
+        ));
+    }
+    let earlier = earlier_shim(target);
+    if let Some(bytes) = plain_file(&earlier)?
+        && earlier_folder(&bytes).is_none()
+    {
+        return Err(format!(
+            "{} is another program's file; Hide left it",
+            earlier.display()
+        ));
     }
     let pointer = junction(target);
     match std::fs::symlink_metadata(&pointer) {
@@ -237,7 +285,7 @@ fn owned_or_missing(target: &KitTarget) -> Result<(), String> {
                 pointer.display()
             ));
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(format!(
                 "{} could not be inspected: {error}",
@@ -246,6 +294,48 @@ fn owned_or_missing(target: &KitTarget) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether a plain file is at `path`, without reading it; why not for any
+/// other entry.
+fn plain_file_there(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(format!(
+            "{} is another program's entry; Hide left it",
+            path.display()
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("{} could not be inspected: {error}", path.display())),
+    }
+}
+
+/// The shim file this installation's command needs, or why it cannot have
+/// one.
+fn wanted_shim(target: &KitTarget) -> Result<String, crate::Reason> {
+    shim(&wanted(target)).ok_or_else(|| {
+        crate::Reason::with(
+            crate::PartCause::Unsupported,
+            wanted(target).display().to_string(),
+            format!(
+                "a command in {} cannot name {}: its path is not Unicode",
+                target.cli_dir.display(),
+                wanted(target).display()
+            ),
+        )
+    })
+}
+
+/// Removes the copies a pass that ended before its rename left.
+fn remove_staged(target: &KitTarget) {
+    let Ok(entries) = std::fs::read_dir(&target.cli_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(STAGED) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub(crate) fn observe(target: &KitTarget) -> Observed {
@@ -265,19 +355,25 @@ pub(crate) fn observe(target: &KitTarget) -> Observed {
     if let Err(reason) = owned_or_missing(target) {
         return Observed::Blocked(crate::Reason::new(crate::PartCause::OtherProgram, reason));
     }
-    let folder = match folder(target) {
-        Ok(folder) => folder,
+    let shim = match wanted_shim(target) {
+        Ok(shim) => shim,
         Err(reason) => return Observed::Blocked(reason),
     };
-    let Ok(bytes) = std::fs::read(link_path(target)) else {
+    let command = link_path(target);
+    let earlier = earlier_shim(target);
+    if !command.is_file() && !earlier.is_file() {
         return Observed::Missing;
-    };
-    if bytes == shim(&folder) && !own_junction(target) {
+    }
+    let current = std::fs::read(shim_path(target)).is_ok_and(|bytes| bytes == shim.as_bytes())
+        && is_copy(&command, &wanted(target))
+        && !earlier.is_file()
+        && !own_junction(target);
+    if current {
         Observed::Current
     } else {
         Observed::Stale(crate::Reason::new(
             crate::PartCause::OtherBuild,
-            "Hide's command leads to an older package or the way an older build reached it",
+            "Hide's command runs an older package, or is in the form an older build wrote",
         ))
     }
 }
@@ -290,13 +386,40 @@ pub(crate) fn install(target: &KitTarget) -> Result<(), String> {
         ));
     }
     owned_or_missing(target)?;
-    let folder = folder(target).map_err(|reason| reason.text)?;
+    let shim = wanted_shim(target).map_err(|reason| reason.text)?;
     std::fs::create_dir_all(&target.cli_dir)
         .map_err(|error| format!("{} could not be created: {error}", target.cli_dir.display()))?;
-    atomic::write_file(&link_path(target), &shim(&folder), Access::Private)
+    // The shim file goes first: a command found without it would run as an
+    // installation of its own, from the command folder.
+    atomic::write_file(&shim_path(target), shim.as_bytes(), Access::Private)
         .map_err(|error| format!("Hide's command shim could not be written: {error}"))?;
-    // The junction an earlier build of this installation made: the shim no
-    // longer passes it. Another installation's stays.
+    let command = link_path(target);
+    remove_staged(target);
+    if !is_copy(&command, &wanted(target)) {
+        let staged = target
+            .cli_dir
+            .join(format!("{STAGED}{}", std::process::id()));
+        std::fs::copy(wanted(target), &staged)
+            .and_then(|_| atomic::replace_program(&staged, &command))
+            .map_err(|error| {
+                let _ = std::fs::remove_file(&staged);
+                format!("Hide's command could not be put at {}: {error}", command.display())
+            })?;
+    }
+    // A copy a call still ran when an earlier pass replaced it.
+    let _ = atomic::remove_set_aside(&command);
+    // An earlier build's form: its batch file, which would otherwise stand
+    // beside the command, and the junction it reached through.
+    match std::fs::remove_file(earlier_shim(target)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "the command an earlier build left, {}, could not be removed: {error}",
+                earlier_shim(target).display()
+            ));
+        }
+    }
     if own_junction(target) {
         link::remove_link(&junction(target)).map_err(|error| {
             format!(
@@ -321,15 +444,29 @@ pub(crate) fn remove(target: &KitTarget) -> RemoveOutcome {
         return RemoveOutcome::Kept { reason };
     }
     let mut removed = false;
-    for path in [link_path(target), junction(target)] {
-        let result = if path == link_path(target) {
-            std::fs::remove_file(&path)
-        } else {
+    // The command first, so it is never left without its shim file; a copy
+    // a call still runs is set aside and goes on a later pass.
+    let command = link_path(target);
+    match atomic::remove_program(&command) {
+        Ok(()) => removed = true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return RemoveOutcome::Failed {
+                reason: format!("{} could not be removed: {error}", command.display()),
+            };
+        }
+    }
+    let _ = atomic::remove_set_aside(&command);
+    remove_staged(target);
+    for path in [shim_path(target), earlier_shim(target), junction(target)] {
+        let result = if path == junction(target) {
             link::remove_link(&path)
+        } else {
+            std::fs::remove_file(&path)
         };
         match result {
             Ok(()) => removed = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 return RemoveOutcome::Failed {
                     reason: format!("{} could not be removed: {error}", path.display()),
@@ -361,56 +498,95 @@ mod tests {
         crate::local_target(resources, home, Default::default())
     }
 
-    /// The desktop app's command names its runtime copy by a relative path
-    /// and makes no link, under a home whose name cmd's code page cannot
-    /// spell; it passes arguments and the exit code through, follows the
-    /// next build's copy, and replaces the junction form an earlier app left
-    /// (with-hide/hide-private#596).
+    /// The batch file an earlier build wrote, naming `folder`.
+    fn earlier(folder: &str) -> Vec<u8> {
+        [EARLIER_START, folder.as_bytes(), EARLIER_END].concat()
+    }
+
+    /// The program the installed command's shim file names.
+    fn named(target: &KitTarget) -> PathBuf {
+        stands_in_for(&link_path(target)).unwrap().unwrap()
+    }
+
+    /// The desktop app's command is a copy of its runtime copy's `hide.exe`
+    /// with a shim file naming that program, under a home whose name a code
+    /// page cannot spell; it follows the next build's copy, replaces the
+    /// batch file and the junction an earlier app left
+    /// (with-hide/hide-private#596, with-hide/hide#4149), and goes with
+    /// `remove`, which leaves the copy it named.
     #[test]
-    fn the_apps_command_runs_updates_and_removes_without_a_link() {
+    fn the_apps_command_installs_updates_and_removes_without_a_link() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("한글 홈");
         let runtime = home.join(".hide").join("runtime");
         let first = target(&home, &runtime.join("1.2.2"));
         assert!(matches!(observe(&first), Observed::Missing));
         install(&first).unwrap();
-        assert_eq!(
-            std::fs::read(link_path(&first)).unwrap(),
-            shim(r"..\..\.hide\runtime\1.2.2")
-        );
+        assert!(same_file(&named(&first), &wanted(&first)));
+        assert!(is_copy(&link_path(&first), &wanted(&first)));
+        assert!(!earlier_shim(&first).exists());
         assert!(std::fs::symlink_metadata(junction(&first)).is_err());
         assert_eq!(
             crate::apply(&first, &crate::Scope::automatic()).components[0].state,
             crate::ComponentState::Installed
         );
-        let status = std::process::Command::new("cmd.exe")
-            .args(["/d", "/c"])
-            .arg(link_path(&first))
-            .args(["/d", "/c", "exit", "/b", "23"])
-            .status()
-            .unwrap();
-        assert_eq!(
-            status.code(),
-            Some(23),
-            "the shim preserves arguments and the exit code"
-        );
+
         let second = target(&home, &runtime.join("1.2.3"));
         std::fs::remove_dir_all(&first.kit_dir).unwrap();
         assert!(matches!(observe(&second), Observed::Stale(_)));
         install(&second).unwrap();
         install(&second).unwrap();
         assert!(matches!(observe(&second), Observed::Current));
+        assert!(same_file(&named(&second), &wanted(&second)));
 
-        // What an earlier app left: the junction form, into its copy.
-        std::fs::write(link_path(&second), shim(JUNCTION)).unwrap();
+        // What an earlier app left: its batch file and junction, into its copy.
+        std::fs::remove_file(link_path(&second)).unwrap();
+        std::fs::remove_file(shim_path(&second)).unwrap();
+        std::fs::write(earlier_shim(&second), earlier(JUNCTION)).unwrap();
         link::create_link(&second.kit_dir, &junction(&second)).unwrap();
         assert!(matches!(observe(&second), Observed::Stale(_)));
         install(&second).unwrap();
         assert!(matches!(observe(&second), Observed::Current));
+        assert!(!earlier_shim(&second).exists());
         assert!(std::fs::symlink_metadata(junction(&second)).is_err());
+
         assert!(matches!(remove(&second), RemoveOutcome::Removed));
+        assert!(!link_path(&second).exists() && !shim_path(&second).exists());
         assert!(second.kit_dir.join("hide.exe").is_file());
         assert!(matches!(remove(&second), RemoveOutcome::Absent));
+    }
+
+    /// A call still running the command keeps running while the next
+    /// build's copy takes its name, and while `remove` frees the name.
+    #[test]
+    fn a_running_command_runs_on_while_it_is_replaced_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join(".hide").join("runtime");
+        let first = target(dir.path(), &runtime.join("1.2.2"));
+        install(&first).unwrap();
+        // The copy waits on a `ping` it started, so its own image stays mapped.
+        let mut running = hide_platform::process::OwnedChild::spawn(
+            std::process::Command::new(link_path(&first))
+                .args(["/d", "/c", "ping -n 120 127.0.0.1 >nul"])
+                .stdin(std::process::Stdio::null()),
+        )
+        .unwrap();
+        let second = target(dir.path(), &runtime.join("1.2.3"));
+        // A newer change time, so the two builds' programs differ as copies.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(wanted(&second))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(matches!(observe(&second), Observed::Stale(_)));
+        install(&second).unwrap();
+        assert!(matches!(observe(&second), Observed::Current));
+        assert!(matches!(remove(&second), RemoveOutcome::Removed));
+        assert!(!link_path(&second).exists());
+        assert!(running.try_wait().unwrap().is_none(), "the call runs on");
+        running.kill_tree().unwrap();
     }
 
     #[test]
@@ -418,16 +594,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = target(dir.path(), &dir.path().join("package/resources"));
         std::fs::create_dir_all(&target.cli_dir).unwrap();
-        for name in ["hide.cmd", "hide.exe", "hide.bat", "hide.ps1"] {
+        // `hide.exe` alone is another program's, as is a shim file or a
+        // batch file not in Hide's form.
+        for name in ["hide.exe", "hide.shim", "hide.cmd", "hide.bat", "hide.ps1"] {
             let foreign = target.cli_dir.join(name);
             std::fs::write(&foreign, b"foreign").unwrap();
-            assert!(matches!(observe(&target), Observed::Blocked(_)));
-            assert!(install(&target).is_err());
-            assert!(matches!(remove(&target), RemoveOutcome::Kept { .. }));
+            assert!(matches!(observe(&target), Observed::Blocked(_)), "{name}");
+            assert!(install(&target).is_err(), "{name}");
+            assert!(
+                matches!(remove(&target), RemoveOutcome::Kept { .. }),
+                "{name}"
+            );
             assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign");
             std::fs::remove_file(foreign).unwrap();
         }
-        std::fs::write(link_path(&target), shim(JUNCTION)).unwrap();
+        std::fs::write(earlier_shim(&target), earlier(JUNCTION)).unwrap();
         link::create_link(dir.path(), &junction(&target)).unwrap();
         assert!(matches!(observe(&target), Observed::Blocked(_)));
         assert!(matches!(remove(&target), RemoveOutcome::Kept { .. }));
@@ -446,7 +627,7 @@ mod tests {
         let old = target(&home, &runtime.join("1.2.1"));
         // What 1.2.1 left: the junction form, and its record of the command.
         std::fs::create_dir_all(&old.cli_dir).unwrap();
-        std::fs::write(link_path(&old), shim(JUNCTION)).unwrap();
+        std::fs::write(earlier_shim(&old), earlier(JUNCTION)).unwrap();
         link::create_link(&old.kit_dir, &junction(&old)).unwrap();
         let mut record = crate::record::load(&home, &old.install).unwrap();
         assert!(record.remember_cli(wanted(&old)));
@@ -460,12 +641,10 @@ mod tests {
                 crate::ComponentState::Installed
             );
             assert!(std::fs::symlink_metadata(junction(&new)).is_err());
+            assert!(!earlier_shim(&new).exists());
             assert!(matches!(observe(&new), Observed::Current));
         }
-        assert_eq!(
-            std::fs::read(link_path(&new)).unwrap(),
-            shim(r"..\..\.hide\runtime\1.2.2")
-        );
+        assert!(same_file(&named(&new), &wanted(&new)));
     }
 
     /// A device's helper root as `hided node serve` makes it under `home`:
@@ -490,10 +669,9 @@ mod tests {
         )
     }
 
-    /// A device's command names its `current` folder by a relative path and
-    /// makes no link, under a home whose name cmd's code page cannot spell;
-    /// it passes arguments and the exit code through, and a junction an
-    /// earlier build of the device made goes when it is installed.
+    /// A device's command names its `current` folder's `hide.exe` and makes
+    /// no link, and the batch file and junction an earlier build of the
+    /// device made go when it is installed.
     #[test]
     fn a_device_command_reaches_its_current_folder_without_a_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -504,19 +682,18 @@ mod tests {
         assert!(matches!(observe(&target), Observed::Current));
         assert!(std::fs::symlink_metadata(junction(&target)).is_err());
         assert_eq!(
-            std::fs::read(link_path(&target)).unwrap(),
-            shim(r"..\..\.hide\host-helper\current")
+            named(&target),
+            crate::layout::helper_root(&home)
+                .join(crate::CURRENT)
+                .join("hide.exe")
+                .components()
+                .collect::<PathBuf>()
         );
-        let status = std::process::Command::new("cmd.exe")
-            .args(["/d", "/c"])
-            .arg(link_path(&target))
-            .args(["/d", "/c", "exit", "/b", "23"])
-            .status()
-            .unwrap();
-        assert_eq!(status.code(), Some(23));
 
         // What an earlier build of the device left: the junction form.
-        std::fs::write(link_path(&target), shim(JUNCTION)).unwrap();
+        std::fs::remove_file(link_path(&target)).unwrap();
+        std::fs::remove_file(shim_path(&target)).unwrap();
+        std::fs::write(earlier_shim(&target), earlier(JUNCTION)).unwrap();
         link::create_link(&target.kit_dir, &junction(&target)).unwrap();
         assert!(matches!(observe(&target), Observed::Stale(_)));
         install(&target).unwrap();
@@ -538,10 +715,7 @@ mod tests {
         assert!(matches!(observe(&device), Observed::Absent(_)));
         assert!(install(&device).is_err());
         assert!(matches!(remove(&device), RemoveOutcome::Kept { .. }));
-        assert_eq!(
-            std::fs::read(link_path(&app)).unwrap(),
-            shim(r"..\..\package\resources")
-        );
+        assert!(same_file(&named(&app), &wanted(&app)));
 
         assert!(matches!(remove(&app), RemoveOutcome::Removed));
         install(&device).unwrap();
@@ -549,69 +723,39 @@ mod tests {
         assert!(install(&app).is_err());
         assert!(std::fs::symlink_metadata(junction(&app)).is_err());
 
+        // The batch file an earlier build of the device left holding the
+        // name: the app leaves it too.
+        assert!(matches!(remove(&device), RemoveOutcome::Removed));
+        std::fs::write(
+            earlier_shim(&device),
+            earlier(r"..\..\.hide\host-helper\current"),
+        )
+        .unwrap();
+        assert!(matches!(observe(&app), Observed::Absent(_)));
+
         // An earlier app's junction, left by a pass that ended before its
-        // shim, beside the device's shim: the device's pass leaves it.
+        // batch file, beside the device's command: the device's pass leaves it.
+        std::fs::remove_file(earlier_shim(&device)).unwrap();
+        install(&device).unwrap();
         link::create_link(&app.kit_dir, &junction(&app)).unwrap();
         assert!(matches!(observe(&device), Observed::Current));
         install(&device).unwrap();
         assert!(link::is_link_to(&junction(&app), &app.kit_dir));
     }
 
-    /// A shim can name a folder only by a relative way of plain ASCII on the
-    /// same drive.
+    /// The command stands in only for the program a shim file in Hide's form
+    /// names: none without one, and an error for any other text.
     #[test]
-    fn a_shim_names_a_folder_only_by_a_plain_relative_way() {
-        assert_eq!(
-            relative(
-                Path::new(r"C:\work\한글\.local\bin"),
-                Path::new(r"c:\WORK\한글\.hide\host-helper\current")
-            )
-            .as_deref(),
-            Some(r"..\..\.hide\host-helper\current")
-        );
-        assert_eq!(
-            relative(Path::new(r"C:\bin"), Path::new(r"D:\hide\current")),
-            None
-        );
-        // The desktop app's runtime copy as a connect notes it.
-        assert_eq!(
-            relative(
-                Path::new(r"C:\Users\me\.local\bin"),
-                Path::new(r"C:\Users\me\.hide\runtime\1.2.12-main.466419d1-dc4d220f9aeb")
-            )
-            .as_deref(),
-            Some(r"..\..\.hide\runtime\1.2.12-main.466419d1-dc4d220f9aeb")
-        );
-        assert_eq!(
-            relative(
-                Path::new(r"C:\work\me\bin"),
-                Path::new(r"C:\work\me\100%\current")
-            ),
-            None
-        );
-        assert_eq!(
-            relative(
-                Path::new(r"C:\work\me\bin"),
-                Path::new(r"C:\work\me\설치\current")
-            ),
-            None
-        );
-        assert_eq!(shim_folder(&shim(r"..\x")).as_deref(), Some(r"..\x"));
-        assert_eq!(shim_folder(b"@echo off\r\nfoo.exe %*\r\n"), None);
+    fn the_command_stands_in_for_the_program_its_shim_file_names() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let mut device = device(&home, "0123456789abcdef");
-        device.cli_dir = dir.path().join("100% bin");
-        // Climbing out of the command folder spells no name of it.
-        assert!(matches!(observe(&device), Observed::Missing));
-        device.kit_dir = dir.path().join("현재");
-        std::fs::create_dir_all(&device.kit_dir).unwrap();
-        std::fs::copy(
-            home.join(".hide/host-helper/current/hide.exe"),
-            device.kit_dir.join("hide.exe"),
-        )
-        .unwrap();
-        assert!(matches!(observe(&device), Observed::Blocked(_)));
-        assert!(install(&device).is_err());
+        let own = dir.path().join("hide.exe");
+        assert!(stands_in_for(&own).is_none());
+        let program = dir.path().join("설치 100%").join("hide.exe");
+        std::fs::write(dir.path().join(SHIM), shim(&program).unwrap()).unwrap();
+        assert_eq!(stands_in_for(&own).unwrap().unwrap(), program);
+        for text in ["path = \"hide.exe\"\r\n", "C:\\hide.exe", ""] {
+            std::fs::write(dir.path().join(SHIM), text).unwrap();
+            assert!(stands_in_for(&own).unwrap().is_err(), "{text:?}");
+        }
     }
 }

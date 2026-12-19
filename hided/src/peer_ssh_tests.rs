@@ -858,7 +858,7 @@ fn the_carrier_asks_nobody() {
     assert_eq!(
         pairing_ssh::carry_argv(&reach, "C:/Users/me", "windows"),
         [
-            "C:/Users/me/.local/bin/hide.cmd",
+            "C:/Users/me/.local/bin/hide.exe",
             "device",
             "carry",
             "--ssh"

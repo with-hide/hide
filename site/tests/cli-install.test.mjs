@@ -565,7 +565,7 @@ posixTest("site/public/cli refuses Intel Macs, unsupported architectures and mus
   }
 });
 
-winTest("site/public/cli.ps1 installs only hide.exe, updates a plain file, preserves hide.cmd and refuses bad digests or ARM64", () => {
+winTest("site/public/cli.ps1 installs only hide.exe, updates a plain file, preserves the kit's command and refuses bad digests or ARM64", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hide-cli-win-"));
   try {
     const profile = path.join(root, "profile");
@@ -633,28 +633,36 @@ winTest("site/public/cli.ps1 installs only hide.exe, updates a plain file, prese
     assert.equal(updRes.status, 0, updRes.stderr);
     assert.deepEqual(fs.readFileSync(installed), nextBytes);
 
-    // 4. Existing %USERPROFILE%\.local\bin\hide.cmd (Hide app kit) is preserved and nothing is installed.
-    const appProfile = path.join(root, "app-profile");
-    const appLocal = path.join(root, "app-local");
-    const kitDir = path.join(appProfile, ".local", "bin");
-    fs.mkdirSync(kitDir, { recursive: true });
-    fs.mkdirSync(appLocal, { recursive: true });
-    const kitShim = path.join(kitDir, "hide.cmd");
-    fs.writeFileSync(kitShim, "@echo off\r\nrem Hide kit command\r\n");
+    // 4. Hide's own command in %USERPROFILE%\.local\bin, hide.exe with its
+    // hide.shim or an earlier Hide's hide.cmd, is preserved and nothing is installed.
+    const kitForms = [
+      { name: "app", files: { "hide.exe": "kit copy of hide.exe", "hide.shim": 'path = "C:\\x\\hide.exe"\r\n' } },
+      { name: "earlier", files: { "hide.cmd": "@echo off\r\nrem Hide kit command\r\n" } },
+    ];
+    for (const form of kitForms) {
+      const appProfile = path.join(root, `${form.name}-profile`);
+      const appLocal = path.join(root, `${form.name}-local`);
+      const kitDir = path.join(appProfile, ".local", "bin");
+      fs.mkdirSync(kitDir, { recursive: true });
+      fs.mkdirSync(appLocal, { recursive: true });
+      for (const [name, text] of Object.entries(form.files)) fs.writeFileSync(path.join(kitDir, name), text);
 
-    const kitRes = runCliPs1({
-      USERPROFILE: appProfile,
-      LOCALAPPDATA: appLocal,
-      TEMP: tempDir,
-      TMP: tempDir,
-      HIDE_GET_BUNDLE_DIR: bundleDir,
-    });
-    assert.equal(kitRes.status, 0, kitRes.stderr);
-    assert.equal(fs.readFileSync(kitShim, "utf8"), "@echo off\r\nrem Hide kit command\r\n");
-    assert.equal(fs.existsSync(path.join(appLocal, "hide")), false, "nothing installed beside hide.cmd");
-    assert.match(kitRes.stdout, /already installed/);
-    assert.ok(kitRes.stdout.includes(kitShim));
-    assert.match(kitRes.stdout, /If Hide was removed/);
+      const kitRes = runCliPs1({
+        USERPROFILE: appProfile,
+        LOCALAPPDATA: appLocal,
+        TEMP: tempDir,
+        TMP: tempDir,
+        HIDE_GET_BUNDLE_DIR: bundleDir,
+      });
+      assert.equal(kitRes.status, 0, kitRes.stderr);
+      for (const [name, text] of Object.entries(form.files)) {
+        assert.equal(fs.readFileSync(path.join(kitDir, name), "utf8"), text, `${form.name}: ${name}`);
+      }
+      assert.equal(fs.existsSync(path.join(appLocal, "hide")), false, `${form.name}: nothing installed beside the kit's command`);
+      assert.match(kitRes.stdout, /already installed/);
+      assert.ok(kitRes.stdout.includes(path.join(kitDir, Object.keys(form.files)[0])), kitRes.stdout);
+      assert.match(kitRes.stdout, /If Hide was removed/);
+    }
 
     // 5. Unsupported Windows ARM64 architecture is refused cleanly.
     const armRes = runCliPs1({

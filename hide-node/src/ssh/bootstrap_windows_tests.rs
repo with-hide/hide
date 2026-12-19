@@ -1070,7 +1070,8 @@ fn attach_hands_the_pipes_to_the_core_program() {
     ));
 }
 
-/// The carry step starts the `hide.cmd` it names in the script's place,
+/// The carry step starts the program it names (a batch file standing in for
+/// the command folder's `hide.exe`) in the script's place,
 /// with fixed words, under every login shell a Windows sshd may have: from
 /// its answer on the connection's pipes are that program's.
 #[test]
