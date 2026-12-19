@@ -1079,6 +1079,154 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
     );
 }
 
+/// Round-3 정한 것 3 (S3): a change the bot makes in its conversation turn
+/// gives that turn's reply the automation's card, as it is now, and nothing
+/// else does: a turn that only names it, or a change from a work thread.
+#[test]
+fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let call = |runtime: &mut Runtime, caller: &str, call: Value| {
+        runtime
+            .automation_call_by(serde_json::from_value(call).unwrap(), Some(caller))
+            .0
+            .expect("taken")
+    };
+    let last_reply = |runtime: &Runtime| {
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .and_then(|body| {
+                body.conversation
+                    .items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        crate::model::DeskItem::Reply {
+                            id,
+                            changed_automations,
+                            ..
+                        } => Some((*id, changed_automations.clone())),
+                        _ => None,
+                    })
+            })
+            .expect("a reply")
+    };
+    let turn = |runtime: &mut Runtime, text: &str| {
+        thread_call(
+            runtime,
+            json!({"send": {"text": text, "source": "conversation"}}),
+        )
+        .unwrap();
+        let send = sent(&received);
+        let seat = runtime
+            .desk
+            .seats
+            .of(ROOM)
+            .expect("the conversation's seat");
+        let grant = opened_in(runtime, seat, send.adapter);
+        (send, crate::workspace_control::desk_caller_id(grant))
+    };
+    let (send, caller) = turn(&mut runtime, "remind me every morning");
+    let id = call(
+        &mut runtime,
+        &caller,
+        json!({"call": "add", "name": "Morning", "task": TASK, "schedule": {"kind": "daily", "time": later()}, "bot": {"id": "hide"}}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    let (made, changed) = last_reply(&runtime);
+    assert!(changed.is_empty(), "an add's card is its origin's");
+
+    let (send, caller) = turn(&mut runtime, "collect them instead");
+    call(
+        &mut runtime,
+        &caller,
+        json!({"call": "edit", "id": "Morning", "notify": "collect"}),
+    );
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    let (edited, changed) = last_reply(&runtime);
+    assert!(edited > made);
+    assert_eq!(
+        changed,
+        vec![id.clone()],
+        "named by id, though edited by its name"
+    );
+    let wire = serde_json::to_value(
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .find(|item| item.id() == edited)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wire["changed_automations"], json!([id]));
+
+    // A turn that edits nothing leaves its reply without one, and a reply
+    // without one writes no field an older reader would meet.
+    let (send, _) = turn(&mut runtime, "how is Morning doing?");
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    if let Some(reply) = runtime
+        .desk
+        .threads
+        .body(ROOM)
+        .unwrap()
+        .conversation
+        .items
+        .iter()
+        .rev()
+        .find(|item| matches!(item, crate::model::DeskItem::Reply { .. }) && item.id() > edited)
+    {
+        assert!(
+            serde_json::to_value(reply)
+                .unwrap()
+                .get("changed_automations")
+                .is_none()
+        );
+    }
+
+    // A change from a work thread carries no card into the conversation.
+    thread_call(
+        &mut runtime,
+        json!({"send": {"text": "watch EP03 tonight", "intent": "work"}}),
+    )
+    .unwrap();
+    let send = sent(&received);
+    let grant = opened(&mut runtime, send.adapter);
+    call(
+        &mut runtime,
+        &crate::workspace_control::desk_caller_id(grant),
+        json!({"call": "edit", "id": id, "notify": "found"}),
+    );
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    let work = runtime
+        .desk
+        .threads
+        .body(send.thread)
+        .expect("the work thread");
+    assert!(work.conversation.items.iter().all(|item| !matches!(item, crate::model::DeskItem::Reply { changed_automations, .. } if !changed_automations.is_empty())));
+}
+
 /// Review S1 (round-3 decision 21, `놓치지 않기`): a run's reply is no line
 /// to read, yet a question Hide AI reads in it after the run ended still
 /// stands in 내 차례, not among the read ones, and the automation's next

@@ -275,6 +275,10 @@ pub enum PhoneItem {
         /// before them, and a phone before them reads past it.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         automation_threads: Vec<u64>,
+        /// The bot automations its agent changed in its turn (round-3 정한
+        /// 것 3), whose cards stand under it; none from a Mac before them.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        changed_automations: Vec<String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         progress: Vec<PhoneProgress>,
         /// The oldest progress blocks were left out to fit the phone frame.
@@ -521,6 +525,8 @@ enum ItemIn {
         automation_drafts: Vec<crate::automations::DraftCard>,
         #[serde(default)]
         automation_threads: Vec<u64>,
+        #[serde(default)]
+        changed_automations: Vec<String>,
         #[serde(default)]
         lines: Vec<ReplyLineIn>,
         #[serde(default)]
@@ -972,6 +978,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             automations,
             automation_drafts,
             automation_threads,
+            changed_automations,
             lines,
             lines_cut,
             end,
@@ -1014,6 +1021,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 automations,
                 automation_drafts,
                 automation_threads,
+                changed_automations,
                 progress,
                 progress_cut: false,
                 command_finished,
@@ -1322,6 +1330,8 @@ pub(super) mod tests {
             reply
         };
         let mut wire = page(json!([reply(7, Some(json!([9, 3]))), reply(8, None)]));
+        // The automations a reply's turn changed come with it too (round-3 정한 것 3).
+        wire["items"][0]["changed_automations"] = json!(["u8o8o7"]);
         let mut started_elsewhere = row(9);
         started_elsewhere["origin"] =
             json!({"item":1,"conversation":4,"asked_in":"thread","opened_by":"automation"});
@@ -1336,6 +1346,11 @@ pub(super) mod tests {
             "{got}"
         );
         assert!(got["items"][1].get("automation_threads").is_none(), "{got}");
+        assert_eq!(got["items"][0]["changed_automations"], json!(["u8o8o7"]));
+        assert!(
+            got["items"][1].get("changed_automations").is_none(),
+            "{got}"
+        );
         let rows: Vec<u64> = got["threads"]
             .as_array()
             .unwrap()

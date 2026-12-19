@@ -167,19 +167,20 @@ describe("an older Mac's automations", () => {
     expect(replyCards({ id: 2, automation_drafts: [card, card] }, [made, outright], 1, new Map()).map((one) => [one.draft, one.automation?.id ?? null])).toEqual([[0, "made"], [1, null], [null, "outright"]]);
   });
 
-  // 정한 것 3 (S3): a change the operator asked for in words gives a new card under the bot's answer, which names the
-  // automation; the older card of the same automation folds to `바뀜 · 새 카드 아래`.
-  it("stands a named automation's card under the reply that names it, the older card of it folded", () => {
+  // 정한 것 3 (S3): a change the operator asked for in words gives a new card under the bot's answer, whose turn changed the
+  // automation; the older card of the same automation folds to `바뀜 · 새 카드 아래`. A reply that only names it changes nothing.
+  it("stands a changed automation's card under the reply whose turn changed it, the older card of it folded", () => {
     const made = { ...older, id: "made", origin: { thread: 1, item: 2 } };
     const other = { ...older, id: "other" };
     const reply = (id: number, extra: object = {}) => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], ...extra }) as DeskItem;
-    const items = [reply(2), { kind: "user", id: 3, text: "미답변 말고 안 본 것도", at_ms: 0 } as DeskItem, reply(4, { automations: [{ id: "made", name: "인프런 질문 확인" }, { id: "gone", name: "지운 것" }] })];
+    const items = [reply(2), { kind: "user", id: 3, text: "미답변 말고 안 본 것도", at_ms: 0 } as DeskItem, reply(4, { changed_automations: ["made", "gone"] }), reply(5, { automations: [{ id: "made", name: "인프런 질문 확인" }] })];
     const newest = newestCards(items, [made, other], 1);
     expect([...newest]).toEqual([["made", 4]]);
     expect(replyCards(items[0] as never, [made, other], 1, newest).map((one) => [one.automation?.id, one.changed])).toEqual([["made", true]]);
     expect(replyCards(items[2] as never, [made, other], 1, newest).map((one) => [one.automation?.id, one.changed])).toEqual([["made", false]]);
-    // The reply that made it and names it holds its card once.
-    const both = reply(2, { automations: [{ id: "made", name: "인프런 질문 확인" }] });
+    expect(replyCards(items[3] as never, [made, other], 1, newest), "a mention alone is its chip").toEqual([]);
+    // The reply that made it and changed it in the same turn holds its card once.
+    const both = reply(2, { changed_automations: ["made"] });
     expect(replyCards(both as never, [made], 1, new Map()).map((one) => one.automation?.id)).toEqual(["made"]);
   });
 });

@@ -193,6 +193,7 @@ impl Runtime {
             files: vec![],
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
+            changed_automations: Vec::new(),
         });
         self.desk.threads.save_body(room);
         Ok(anchor)

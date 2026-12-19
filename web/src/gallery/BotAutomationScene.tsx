@@ -123,7 +123,7 @@ function sceneCase(state: SceneState, now: number): Case {
       const edited = { ...made, task, method: { ...METHOD, line: "질문 게시판의 \"미답변\"과 \"새 글\" 표시를 봐요" } };
       return {
         ...base, tab: "automations",
-        items: [...talk, user(3, at(12), asked), reply(4, at(11), "이렇게 할게요. **몇 시에 볼지만** 골라 주세요.", { automation_drafts: [{ name: "인프런 질문 확인", task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", bot: { id: BOT }, method: METHOD }] }), user(5, at(1), "미답변 말고 내가 안 본 것도 같이 봐줘"), reply(6, at(0), "할 일을 고쳤어요. 내일부터 같이 볼게요.", { automations: [{ id: "inflearn", name: "인프런 질문 확인" }] })],
+        items: [...talk, user(3, at(12), asked), reply(4, at(11), "이렇게 할게요. **몇 시에 볼지만** 골라 주세요.", { automation_drafts: [{ name: "인프런 질문 확인", task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", bot: { id: BOT }, method: METHOD }] }), user(5, at(1), "미답변 말고 내가 안 본 것도 같이 봐줘"), reply(6, at(0), "할 일을 고쳤어요. 내일부터 같이 볼게요.", { changed_automations: ["inflearn"] })],
         rows: [...base.rows, threadRow({ replies: 2 })], automations: [edited, quiet, ads],
       };
     }

@@ -1522,8 +1522,8 @@ mod tests {
     use super::*;
 
     /// How a bot automation's run reports, what its brief and its method
-    /// hold (round-3 decision 26), naming the automation after a change the
-    /// operator asked for, asking before a change the operator did not ask
+    /// hold (round-3 decision 26), where a change the operator asked for
+    /// shows, asking before a change the operator did not ask
     /// for, pointing a repeated request at the
     /// automation that does it, and asking about one that found nothing for
     /// long, are one text for every agent, in a bot's thread (Hide Bot's

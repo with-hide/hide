@@ -2914,7 +2914,25 @@ impl Runtime {
         let answer = match call {
             Call::Add(draft) => self.add_automation(draft, caller, now),
             Call::Report { outcome, note } => self.report_run(caller, outcome, note, now),
-            Call::Edit { id, changes } => self.edit_automation(&id, changes, now),
+            Call::Edit { id, changes } => {
+                let edited = self
+                    .automations
+                    .book
+                    .position(&id)
+                    .map(|index| self.automations.book.automations[index].id.clone());
+                let answer = self.edit_automation(&id, changes, now);
+                // A change made in a bot's conversation turn gives its reply the
+                // automation's card (round-3 정한 것 3).
+                if answer.is_ok()
+                    && let (Some(edited), Some(thread)) = (
+                        edited,
+                        caller.and_then(|caller| self.desk_caller_thread(caller)),
+                    )
+                {
+                    self.desk_automation_changed(thread, &edited);
+                }
+                answer
+            }
             Call::Pause { id } => self.pause_automation(&id),
             Call::Resume { id } => self.resume_automation(&id, now),
             Call::Run { id } => self.run_now(&id, now),

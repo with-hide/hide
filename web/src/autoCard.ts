@@ -244,8 +244,10 @@ export function bottomAskHead(ask: BottomAsk, words: Words): string {
 /**
  * The cards a bot's reply holds (decision 13, 정한 것 1, 3, 19): each draft the bot put on it, drawn as the automation registered
  * from it once one is (its `origin` names this reply and that draft), then the automations made outright from this reply,
- * then those it names (`@automation(<id> <name>)`), which a change the operator asked for in words names (S3). A card whose
- * automation a newer reply holds too is `changed`: it folds to its head, `바뀜 · 새 카드 아래`, the newer card standing whole.
+ * then those the bot changed in the turn that wrote it (`changed_automations`, a change the operator asked for in words, S3).
+ * A card whose automation a newer reply holds too is `changed`: it folds to its head, `바뀜 · 새 카드 아래`, the newer card
+ * standing whole. Only naming one (`@automation(<id> <name>)`) draws its chip and no card, so a reply that points at an
+ * automation changes nothing.
  */
 export type ReplyCard<A extends AutoFacts> = { draft: number; card: AutomationDraftCard; automation: A | null; changed: boolean } | { draft: null; card: null; automation: A; changed: boolean };
 
@@ -254,14 +256,14 @@ function heldAutomations<A extends AutoFacts>(reply: ReplyItem, automations: rea
   const here = automations.filter((automation) => automation.origin?.thread === thread && automation.origin.item === reply.id);
   const drafts = (reply.automation_drafts ?? []).map((card, draft) => ({ draft, card, automation: here.find((automation) => automation.origin?.draft === draft) ?? null }));
   const rest = here.filter((automation) => automation.origin?.draft === undefined);
-  for (const mention of reply.automations ?? []) {
-    const named = automations.find((automation) => automation.id === mention.id);
-    if (named && !drafts.some((one) => one.automation === named) && !rest.includes(named)) rest.push(named);
+  for (const id of reply.changed_automations ?? []) {
+    const changed = automations.find((automation) => automation.id === id);
+    if (changed && !drafts.some((one) => one.automation === changed) && !rest.includes(changed)) rest.push(changed);
   }
   return { drafts, rest };
 }
 
-type ReplyItem = Pick<Extract<DeskItem, { kind: "reply" }>, "id" | "automation_drafts" | "automations">;
+type ReplyItem = Pick<Extract<DeskItem, { kind: "reply" }>, "id" | "automation_drafts" | "changed_automations">;
 
 /** The newest reply among `items` that holds each automation's card: its card stands whole there, folded under every older one. */
 export function newestCards(items: readonly DeskItem[], automations: readonly AutoFacts[], thread: number): ReadonlyMap<string, number> {
