@@ -11,6 +11,7 @@ type Speaking = { words: string; language: string; end: (how: "done" | "stopped"
 function plugin(languages: string[] = ["ko-KR", "en-US"]) {
   const spoken: Speaking[] = [];
   let stops = 0;
+  let asked = 0;
   const voice = {
     speak: (words: string, language: string) =>
       new Promise<"done" | "stopped">((resolve, reject) => {
@@ -20,9 +21,12 @@ function plugin(languages: string[] = ["ko-KR", "en-US"]) {
       stops += 1;
       spoken.at(-1)?.end("stopped");
     },
-    voices: async () => languages,
+    voices: async () => {
+      asked += 1;
+      return languages;
+    },
   };
-  return { voice, spoken, stops: () => stops };
+  return { voice, spoken, stops: () => stops, asked: () => asked };
 }
 
 const flush = () => new Promise((done) => setTimeout(done, 0));
@@ -59,6 +63,16 @@ it("stops the sentence being read and drops the rest when the person speaks, and
   spoken.at(-1)!.end("failed");
   await flush();
   expect(ends).toEqual([["failed", "synthesis-failed"]]);
+});
+
+it("asks the phone for its voices only once talk wants them, so a person who never talks binds no voice service", async () => {
+  const { voice, asked } = plugin();
+  configureSpeech(nativeVoice(voice));
+  await flush();
+  expect(asked()).toBe(0);
+  expect(await voicesReady()).toBe(true);
+  expect(await voicesReady()).toBe(true);
+  expect(asked()).toBe(1);
 });
 
 it("has no voice to read with on a phone that lists none", async () => {

@@ -154,6 +154,21 @@ describe("dictation with the phone's recognizer", () => {
     expect(line()).toEqual({ box: "room", kind: "offline" });
   });
 
+  it("says the next press goes to the system's service after the phone's own recognizer failed before a word, and keeps no line for a backgrounded app", async () => {
+    pressVoice("room");
+    await flush();
+    emit({ kind: "ended", session: session()!.id, reason: "left_device", text: "" });
+    expect(session()).toBeNull();
+    expect(useVoiceStore.getState().filled).toBeNull();
+    expect(line()).toEqual({ box: "room", kind: "off_device" });
+    pressVoice("room");
+    await flush();
+    heard("bye");
+    emit({ kind: "ended", session: session()!.id, reason: "background", text: "bye now" });
+    expect(useVoiceStore.getState().filled?.text).toBe("bye now");
+    expect(line()).toBeNull();
+  });
+
   it("stops at two minutes with what was heard", async () => {
     vi.useFakeTimers();
     pressVoice("room");
@@ -227,6 +242,17 @@ describe("talk mode with the phone's recognizer and voice", () => {
     expect(kinds()).toEqual(["start", "cancel"]);
     await vi.advanceTimersByTimeAsync(PAUSE_MS);
     expect(posted).toEqual([]);
+  });
+
+  it("ends with nothing sent when a call or a headset change interrupts the recognizer", async () => {
+    await talking();
+    heard("half a sentence");
+    emit({ kind: "ended", session: session()!.id, reason: "interrupted", text: "half a sentence" });
+    expect(useTalkStore.getState().talk).toBeNull();
+    expect(session()).toBeNull();
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(posted).toEqual([]);
+    expect(line()).toBeNull();
   });
 
   it("ends when the recognizer cannot start, saying why", async () => {

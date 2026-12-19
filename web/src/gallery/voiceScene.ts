@@ -145,6 +145,7 @@ export const PHONE_VOICE_SCENES = [
   { state: "phone-bot-voice-off-device", label: "폰 말로 쓰기: 기기 안에서 못 해 폰의 음성 인식이 소리를 들음, 한 줄" },
   { state: "phone-bot-voice-talk", label: "폰 대화모드: 듣는 중, 시트 · 앱을 닫거나 화면이 꺼지면 끝 · 대화 끝" },
   { state: "phone-bot-voice-reading", label: "폰 대화모드: 폰 목소리로 읽는 중, 말하면 멈춤" },
+  { state: "phone-bot-voice-talk-off-device", label: "폰 대화모드: 폰의 음성 인식 서비스가 소리를 들음, 시트 안 한 줄" },
   { state: "phone-bot-voice-answering", label: "폰 대화모드: 보냄, 답하는 중" },
 ] as const;
 
@@ -172,6 +173,8 @@ export function phoneVoiceSceneState(state: PhoneVoiceSceneState, box: string, n
       return { voice: { ...voice, session: listening("dictate", ["오늘 일정"]), levels: TALKING, line: { box, kind: "off_device" } }, talk: null };
     case "phone-bot-voice-talk":
       return { voice: { ...voice, session: listening("talk", ["지금 리뷰 기다리는"]), levels: TALKING }, talk: talk({}) };
+    case "phone-bot-voice-talk-off-device":
+      return { voice: { ...voice, session: listening("talk", []), levels: TALKING, line: { box, kind: "off_device" } }, talk: talk({}) };
     case "phone-bot-voice-reading":
       return { voice: { ...voice, session: listening("talk", []), levels: TALKING }, talk: talk({ reading: 2 }) };
     case "phone-bot-voice-answering":

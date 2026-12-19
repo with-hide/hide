@@ -281,9 +281,10 @@ const PHASE_ICONS = { listening: MicIcon, reading: Volume2Icon } as const;
  * The phone's talk mode (approved mockup section 4, panel 3): a sheet over the dimmed conversation with an orb, the state in
  * words, that speaking stops the reading and that the app leaving the screen ends the talk, and `대화 끝`. The orb's ring
  * breathes while it listens or reads, and a spinner stands in its core while it waits; a press on the dim ends the talk
- * too, as the sheet's own close does.
+ * too, as the sheet's own close does. The line the box would show under it (`line`, from `voiceLine`) stands under the
+ * note, since the sheet covers the box for the whole talk.
  */
-export function TalkSheet({ phase, onEnd }: { phase: TalkPhase; onEnd: () => void }) {
+export function TalkSheet({ phase, line = null, onEnd }: { phase: TalkPhase; line?: { words: ReactNode; warns: boolean } | null; onEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const waits = phase === "converting" || phase === "answering";
   const Icon = waits ? LoaderCircleIcon : PHASE_ICONS[phase];
@@ -302,6 +303,7 @@ export function TalkSheet({ phase, onEnd }: { phase: TalkPhase; onEnd: () => voi
           <br />
           {t("voice.talk.phoneNote")}
         </SheetDescription>
+        {line ? <p role="status" className={cn("break-keep text-center text-caption", line.warns ? "text-warning" : "text-muted-foreground")} data-talk-sheet-line="true">{line.words}</p> : null}
         <Button variant="outline" className="h-(--size-touch-target) w-full rounded-lg text-body" onClick={onEnd} data-talk-end="true">
           {t("voice.talk.end")}
         </Button>

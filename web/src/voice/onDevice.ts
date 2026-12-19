@@ -16,8 +16,7 @@ import { LEVELS, setOwnVoice, talkHooksNow, useVoiceStore, type VoiceLineKind, t
 export type RecognizerEvent =
   | { kind: "heard"; session: string; text: string }
   | { kind: "level"; session: string; level: number }
-  | { kind: "ended"; session: string; reason: string; text: string }
-  | { kind: "service"; session: string; onDevice: boolean };
+  | { kind: "ended"; session: string; reason: string; text: string };
 
 /** The device's recognizer (`HideSpeech` in the phone app, `appBridge.ts`); a test's stand-in. Rejections carry a code. */
 export type Recognizer = {
@@ -45,6 +44,8 @@ const LINES: Record<string, VoiceLineKind | null> = {
   recognition_denied: "speech_denied",
   unavailable: "recognizer_missing",
   offline: "offline",
+  // The phone's own recognizer failed before a first word: the next press goes to the system's service, which this says.
+  left_device: "off_device",
   microphone_missing: "mic_missing",
 };
 
@@ -151,9 +152,6 @@ function heardEvent(event: RecognizerEvent): void {
   switch (event.kind) {
     case "level":
       set({ levels: [...state().levels.slice(1), event.level] });
-      return;
-    case "service":
-      if (!event.onDevice) set({ line: { box: current.box, kind: "off_device" } });
       return;
     case "heard":
       return heard(current, event.text);

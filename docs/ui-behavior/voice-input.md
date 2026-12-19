@@ -143,10 +143,13 @@ The hosted site in a phone's browser, and an app built before this, draw no 🎤
 
 ### The plugin
 
-`HideSpeech` is the apps' own plugin, Swift in `HideShell` and Java in the Android app, with the same calls on both: `start` (asks for the permissions on the first press, then listens in the page's language), `stop` (answers the last words), `cancel`, `speak` and `stopSpeaking` (the phone's voice, one sentence at a time) and `voices`; it sends `heard` (the session's whole transcript each time the recognizer revises it), `level` (the loudness, ten times a second), `ended` (the recognizer stopped by itself, with why and what it heard) and `service` (recognition left the phone for the system's service).
+`HideSpeech` is the apps' own plugin, Swift in `HideShell` and Java in the Android app, with the same calls on both: `start` (asks for the permissions on the first press, then listens in the page's language), `stop` (answers the last words), `cancel`, `speak` and `stopSpeaking` (the phone's voice, one sentence at a time) and `voices`; it sends `heard` (the session's whole transcript each time the recognizer revises it), `level` (the loudness, ten times a second), and `ended` (the session stopped by itself, with why and what it heard).
 It is a local plugin and not an established one, for two reasons: the apps link no npm plugin and expose a fixed list of plugins to the page ([ADR 0060](../adr/0060-ios-app-host.md), [ADR 0061](../adr/0061-android-app-host.md), `mobile/scripts/check-versions.mjs`), and the established pair (`@capacitor-community/speech-recognition` with `@capacitor-community/text-to-speech`) cannot share iOS's one audio session: the voice plugin sets only the `ambient` or `playback` category, which cuts the microphone talk mode keeps open while it reads.
 One plugin owns both sides: on iOS one `playAndRecord` session (`defaultToSpeaker`), `SFSpeechRecognizer` with partial results and `AVSpeechSynthesizer`; on Android `SpeechRecognizer` with partial results and `TextToSpeech`, since Android's web view has no `speechSynthesis`.
-The recognizer ends a run by itself at a pause (Android) or at its own limit (iOS); the plugin starts the next run at once and keeps what the last one wrote, so a session lasts until the page ends it. Some Android recognizers sound a short tone as a run starts.
+The recognizer ends a run by itself at a pause (Android) or at its own limit (iOS); the plugin starts the next run at once and keeps what the last one wrote, so a session lasts until the page ends it (`SpeechRuns`, one per system, each with its unit tests). Some Android recognizers sound a short tone as a run starts.
+Five runs in a row that end within a second with nothing written end the session (`failed`, said in the log) rather than spin, and an Android recognizer still busy with the last run (`ERROR_RECOGNIZER_BUSY`, `ERROR_CLIENT`) gets one more try 0.3 seconds later.
+A headset or AirPods coming or going mid-session stops iOS's audio engine by itself, so the session ends as an interruption does; each session has its own engine.
+Once nothing listens or reads, iOS's audio session is released and its category goes back to the app's default; Android's voice is read as an assistant's speech with transient audio focus, so music is lowered under it and a call stops it, and its service is bound only on the first reading.
 The language is the interface's, in the phone's own region of it where the phone lists one (`en-GB`), else the language's usual one (`ko-KR`, `en-US`, `ja-JP`, `zh-CN`) (`recognitionLanguage`).
 In the page the plugin takes the engine's place in the one voice controller (`setOwnVoice`, `onDevice.ts`): the same store, the same lines and the same talk hooks, so talk's decisions (`talk.ts`), its echo test (`echo.ts`) and its reading (`readAloud`, over the plugin's voice as its `SpeechHost`) are the computer's, unchanged.
 
@@ -161,7 +164,8 @@ The app leaving the screen, the screen locking or a call taking the audio ends i
 ### Talk mode
 
 The waveform stands in send's place while the box holds nothing to send, and send comes back as soon as it does.
-Talk mode is a sheet over the dimmed conversation, as drawn: the lime orb, its ring breathing while it listens or reads and a spinner in its core while it waits, the state in the computer's four words (`듣는 중`, `글자로 바꾸는 중`, `답하는 중`, `읽는 중`), `말하면 멈추고 들어요`, `앱을 닫거나 화면이 꺼지면 대화도 끝나요` and `대화 끝` (`TalkSheet`); a press on the dim ends the talk too.
+Talk mode is a sheet over the dimmed conversation, as drawn: the lime orb, its ring breathing while it listens or reads and a spinner in its core while it waits, the state in the computer's four words (`듣는 중`, `글자로 바꾸는 중`, `답하는 중`, `읽는 중`), `말하면 멈추고 들어요`, `앱을 닫거나 화면이 꺼지면 대화도 끝나요` and `대화 끝` (`TalkSheet`), with the line the box would show under the note; a press on the dim ends the talk too.
+The waveform is offered only while the box can send (connected, an agent picked).
 The phone's recognizer says nothing at a pause, so a turn ends after 1.2 seconds with no new word (`PAUSE_MS`, the engine's end of utterance); its words go as the box's message alone, marked spoken to a computer whose hello says `spoken`, and the next turn listens.
 The answer is read with the phone's voice, as the computer reads with its own, and talk mode works only while the app is on the screen: the app going to the background or the screen locking ends it with nothing sent, since iOS and Android stop an app's microphone there.
 A turn waits while the phone's last send is still on its way, as the computer's does (`talkBot` answers `later`).
@@ -181,10 +185,11 @@ The line takes the place the box's notice takes, as on the computer, a warning i
 - Speech recognition refused (iOS): `Hide의 음성 인식이 꺼져 있어요. 설정 › Hide에서 음성 인식을 켜 주세요.`
 - No recognizer for the language on this phone, none at all, or one that failed before it wrote a first word: `이 폰은 이 언어의 말을 글자로 바꾸지 못해요.`
 - A recognizer that needs the network and has none: `이 폰의 받아쓰기는 인터넷이 필요해요. 연결한 뒤 다시 눌러 주세요.`
-- Only telling, in the muted colour, while it listens: a phone whose recognition does not run on the phone, `이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요. 컴퓨터로는 글자만 가요.` (Android: `폰의 음성 인식 서비스가`).
+- Only telling, in the muted colour, while it listens and after a session that left the phone (`left_device`), on the talk sheet too, which covers the box: a phone whose recognition does not run on the phone, `이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요. 컴퓨터로는 글자만 가요.` (Android: `폰의 음성 인식 서비스가`).
 
 Where the sound goes, plainly: the plugin asks for recognition on the phone (`requiresOnDeviceRecognition` on an iPhone that supports it for the language, Android 12's on-device recognizer where the phone has one).
-Where the phone cannot, or its own model for the language fails before it wrote a word (the plugin's `service` event), Apple's speech recognition (iOS) or the phone's recognition service, often Google's (Android), hears the sound over the network, and the line above says so; the computer never hears it either way.
+Where the phone cannot, Apple's speech recognition (iOS) or the phone's recognition service, often Google's (Android), hears the sound over the network, and the line above says so from the start of the session; the computer never hears it either way.
+A session never moves off the phone while the person speaks: when the phone's own recognition fails before it wrote a first word, the session ends (`left_device`) and says so, and that language goes to the system's service from the next press on, for as long as the app runs.
 A failure the person cannot act on goes to the log only (`voice: phone ...`).
 
 ### The phone's send

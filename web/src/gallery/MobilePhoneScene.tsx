@@ -234,6 +234,7 @@ function TalkScene({ state }: { state: PhoneTalkScene }) {
     case "phone-bot-voice-off-device":
     case "phone-bot-voice-talk":
     case "phone-bot-voice-reading":
+    case "phone-bot-voice-talk-off-device":
     case "phone-bot-voice-answering":
       return <VoiceRoom bot={bot} state={state} />;
     case "phone-bot-auto-list":

@@ -232,7 +232,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
           sendDisabled={!connected || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
           trail={dictation ? <VoiceButton size="phone" chord={null} on={false} downloading={null} onPress={dictation.press} /> : undefined}
-          sendPlace={dictation?.talks && !says && !stuck ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
+          sendPlace={dictation?.talks && !says && !stuck && connected && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{
             "aria-label": label,
             "aria-invalid": tooLong || undefined,
@@ -251,7 +251,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           </div>
         ) : null}
       </div>
-      {talking ? <TalkSheet phase={talkPhase(talking.state, talking.session, answering || sending)} onEnd={dictation!.endTalk} /> : null}
+      {talking ? <TalkSheet phase={talkPhase(talking.state, talking.session, answering || sending)} line={spoken} onEnd={dictation!.endTalk} /> : null}
       {notice ? (
         <p role="alert" className="-mt-sm pb-md text-body text-destructive" data-phone-bot-refusal={tooLong ? "too_long" : (refusal ?? undefined)}>
           {notice}

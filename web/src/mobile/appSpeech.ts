@@ -30,13 +30,19 @@ export function nativeVoice(voice: Pick<typeof speech, "speak" | "stopSpeaking" 
   const listeners = new Set<() => void>();
   let queue: Utterance[] = [];
   let reading: Utterance | null = null;
-  void voice.voices().then(
-    (languages) => {
-      voices = languages.map((lang) => ({ lang, name: lang, voiceURI: lang, default: false, localService: true }) as SpeechSynthesisVoice);
-      listeners.forEach((listener) => listener());
-    },
-    () => listeners.forEach((listener) => listener()),
-  );
+  // Asked once talk first wants them (`voicesReady`), so a person who never talks binds no voice service.
+  let asked = false;
+  const ask = () => {
+    if (asked) return;
+    asked = true;
+    void voice.voices().then(
+      (languages) => {
+        voices = languages.map((lang) => ({ lang, name: lang, voiceURI: lang, default: false, localService: true }) as SpeechSynthesisVoice);
+        listeners.forEach((listener) => listener());
+      },
+      () => listeners.forEach((listener) => listener()),
+    );
+  };
   const next = () => {
     const said = queue.shift() ?? null;
     reading = said;
@@ -67,7 +73,10 @@ export function nativeVoice(voice: Pick<typeof speech, "speak" | "stopSpeaking" 
       reading = null;
       if (was) void voice.stopSpeaking().catch(() => undefined);
     },
-    getVoices: () => voices,
+    getVoices: () => {
+      ask();
+      return voices;
+    },
     addEventListener: (_type, listener) => void listeners.add(listener),
     removeEventListener: (_type, listener) => void listeners.delete(listener),
   };

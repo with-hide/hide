@@ -161,9 +161,10 @@ export function onPushOpen(callback: () => void): () => void {
 }
 
 /** Why the phone's recognizer did not start, or ended by itself: the codes `HideSpeech` rejects and ends with. */
-export type SpeechRefusal = "microphone_denied" | "recognition_denied" | "unavailable" | "offline" | "microphone_missing" | "busy" | "cancelled" | "background" | "interrupted" | "failed";
+/** `left_device`: the phone's own recognizer failed before a first word, and the next session goes to the system's service. */
+export type SpeechRefusal = "microphone_denied" | "recognition_denied" | "unavailable" | "offline" | "left_device" | "microphone_missing" | "busy" | "cancelled" | "background" | "interrupted" | "failed";
 
-const SPEECH_REFUSALS: ReadonlySet<string> = new Set<SpeechRefusal>(["microphone_denied", "recognition_denied", "unavailable", "offline", "microphone_missing", "busy", "cancelled", "background", "interrupted", "failed"]);
+const SPEECH_REFUSALS: ReadonlySet<string> = new Set<SpeechRefusal>(["microphone_denied", "recognition_denied", "unavailable", "offline", "left_device", "microphone_missing", "busy", "cancelled", "background", "interrupted", "failed"]);
 
 /** A code from `HideSpeech` as one the page words, `failed` for any other. */
 export function speechRefusal(code: string): SpeechRefusal {
@@ -174,8 +175,7 @@ export function speechRefusal(code: string): SpeechRefusal {
 export type SpeechEvent =
   | { kind: "heard"; session: string; text: string }
   | { kind: "level"; session: string; level: number }
-  | { kind: "ended"; session: string; reason: SpeechRefusal; text: string }
-  | { kind: "service"; session: string; onDevice: boolean };
+  | { kind: "ended"; session: string; reason: SpeechRefusal; text: string };
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -224,10 +224,6 @@ export const speech = {
       bridge().addListener("HideSpeech", "ended", (data) => {
         const { session, reason, text: said } = (data ?? {}) as { session?: unknown; reason?: unknown; text?: unknown };
         if (typeof session === "string") callback({ kind: "ended", session, reason: speechRefusal(text(reason)), text: text(said) });
-      }),
-      bridge().addListener("HideSpeech", "service", (data) => {
-        const { session, onDevice } = (data ?? {}) as { session?: unknown; onDevice?: unknown };
-        if (typeof session === "string") callback({ kind: "service", session, onDevice: onDevice === true });
       }),
     ];
     return () => handles.forEach((handle) => handle.remove());

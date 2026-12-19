@@ -6,17 +6,17 @@ import os
 
 /// Dictation and talk mode's voice on the phone (docs/ui-behavior/voice-input.md, On the phone): the phone's own speech
 /// recognition turns the microphone into words as they are said, and the phone's own voice reads an answer aloud. No
-/// sound leaves the app for the computer: the page gets words and sends them as an ordinary message.
+/// sound reaches the page or the computer: the page gets words and sends them as an ordinary message.
 ///
 /// One plugin owns both, because they share the one audio session: talk mode keeps the microphone open while the phone
 /// reads, so the person can speak over it, and a voice that set its own playback category would cut the microphone.
 ///
 /// A session (`start`) listens until `stop` (its last words come back), `cancel`, or something ends it (`ended`): it
 /// sends the whole transcript so far as `heard` each time the recognizer revises it, and the sound's loudness as
-/// `level`. The recognizer ends a run by itself on a pause or a limit; the session then starts the next run and keeps
-/// what the last one wrote, so a session lasts until the page ends it. Recognition runs on the phone where the phone
-/// can (`requiresOnDeviceRecognition`); where it cannot, Apple's server recognition hears the sound, and a phone with no
-/// network says so (`offline`).
+/// `level`. What follows each run's end is `SpeechRuns`'. Recognition runs on the phone where the phone can
+/// (`requiresOnDeviceRecognition`); where it cannot, or where it failed before a first word (`left_device`, after which
+/// this language goes to Apple's server recognition for the app's life), Apple's servers hear the sound, and `start`
+/// answers `onDevice` false so the page says so before the person speaks.
 @objc(HideSpeechPlugin)
 open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDelegate {
     public let identifier = "HideSpeechPlugin"
@@ -39,25 +39,36 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     /// What one `speak` may read: talk mode cuts an answer far shorter (`speechParts`).
     static let maxSpeech = 4000
 
-    private let engine = AVAudioEngine()
+    /// The request the microphone's tap feeds, read on the audio thread while the main thread starts the next run.
+    private final class Feed {
+        private let lock = NSLock()
+        private var request: SFSpeechAudioBufferRecognitionRequest?
+        func set(_ next: SFSpeechAudioBufferRecognitionRequest?) { lock.lock(); request = next; lock.unlock() }
+        func append(_ buffer: AVAudioPCMBuffer) { lock.lock(); let current = request; lock.unlock(); current?.append(buffer) }
+    }
+
     private let synthesizer = AVSpeechSynthesizer()
+    /// Each session's own engine, so a format read after a route change is never a stale one's.
+    private var engine: AVAudioEngine?
+    private let feed = Feed()
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    private var runStarted = Date()
+    private var language = ""
     /// The session the microphone's sound goes to; nil while none listens.
     private var session: String?
-    /// What the runs that ended wrote, and what the current run has written so far.
-    private var committed = ""
-    private var latest = ""
-    /// The phone's own recognition failed before it wrote a word (its model for the language is missing): Apple's server
-    /// recognition takes over for the rest of the session, and the page is told (`service`).
-    private var leftDevice = false
+    private var runs = SpeechRuns()
+    /// The languages whose recognition on the phone failed before a first word: Apple's server recognition serves them.
+    private var offDevice = Set<String>()
     private var stopCall: CAPPluginCall?
     private var stopTimer: Timer?
     private var lastLevel = Date.distantPast
-    private var speakCall: CAPPluginCall?
+    /// The reading under way and the call it answers.
+    private var speaking: (utterance: AVSpeechUtterance, call: CAPPluginCall)?
     private var observers: [NSObjectProtocol] = []
-    private var fileSource: Timer?
+    /// The session's engine's own configuration change, which a route change sends.
+    private var routeObserver: NSObjectProtocol?
     /// What went wrong, by its kind and code only: never a word heard.
     private let log = Logger(subsystem: "me.grab.hide.ios", category: "speech")
 
@@ -76,6 +87,7 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
     }
 
     // MARK: Listening
@@ -124,28 +136,43 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     /// Opens the audio session and the microphone and starts the first run; the refusal's code when it cannot.
     private func begin(language: String, talk: Bool) -> String? {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)) else { return "unavailable" }
-        // Without recognition on the phone, Apple's servers do it, and they need the network.
-        if !recognizer.supportsOnDeviceRecognition && !recognizer.isAvailable { return "offline" }
+        if !onDevice(recognizer, language) && !recognizer.isAvailable { return "offline" }
         self.recognizer = recognizer
-        committed = ""
-        latest = ""
-        leftDevice = false
+        self.language = language
+        runs = SpeechRuns()
         do {
             try configureAudioSession()
         } catch {
             log.error("speech audio session: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             return "failed"
         }
-        if Self.fileStandIn != nil { return startRun() ? startFile() : "failed" }
+        let engine = AVAudioEngine()
+        self.engine = engine
         let input = engine.inputNode
-        // Talk mode reads aloud while it listens: the input's echo cancellation keeps the reading out of the microphone.
-        if talk { try? input.setVoiceProcessingEnabled(true) }
+        // Talk mode reads aloud while it listens: the input's echo cancellation keeps the reading out of the microphone,
+        // without lowering the reading itself.
+        if talk {
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                if #available(iOS 17.0, *) {
+                    input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+                }
+            } catch {
+                log.error("speech echo cancellation: \((error as NSError).code, privacy: .public)")
+            }
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { return "microphone_missing" }
         guard startRun() else { return "failed" }
+        let feed = self.feed
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            self?.request?.append(buffer)
+            feed.append(buffer)
             self?.measure(buffer)
+        }
+        // A headset coming or going stops the engine by itself: the session ends rather than listen to nothing.
+        routeObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            self?.log.info("speech route changed: the session ends")
+            self?.endAll(reason: "interrupted", reading: false)
         }
         engine.prepare()
         do {
@@ -154,6 +181,10 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             return "microphone_missing"
         }
         return nil
+    }
+
+    private func onDevice(_ recognizer: SFSpeechRecognizer, _ language: String) -> Bool {
+        recognizer.supportsOnDeviceRecognition && !offDevice.contains(language)
     }
 
     private func configureAudioSession() throws {
@@ -168,8 +199,10 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
-        if recognizer.supportsOnDeviceRecognition && !leftDevice { request.requiresOnDeviceRecognition = true }
+        if onDevice(recognizer, language) { request.requiresOnDeviceRecognition = true }
         self.request = request
+        feed.set(request)
+        runStarted = Date()
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async { self?.heard(id: id, request: request, result: result, error: error) }
         }
@@ -180,49 +213,34 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         // A run that ended, or a session that did: its late answers change nothing.
         guard session == id, self.request === request else { return }
         if let result {
-            latest = result.bestTranscription.formattedString
-            notifyListeners("heard", data: ["session": id, "text": transcript()])
+            runs.heard(result.bestTranscription.formattedString)
+            notifyListeners("heard", data: ["session": id, "text": runs.transcript])
         }
-        let ended = error != nil || (result?.isFinal ?? false)
-        guard ended else { return }
-        committed = transcript()
-        latest = ""
-        if stopCall != nil { finish(); return }
-        if let error {
-            log.info("speech run ended: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
-        }
-        if let error, !Self.quiet(error), request.requiresOnDeviceRecognition, committed.isEmpty, recognizer?.isAvailable == true {
-            leftDevice = true
-            notifyListeners("service", data: ["session": id, "onDevice": false])
-            if startRun() { return }
-        }
-        if let error, !Self.quiet(error) {
-            // The recognizer gave up: say why, with what it had written. One that could not write a first word cannot
-            // recognize this language here (the simulator's, whose model is a disk image it cannot open, is one).
-            let offline = recognizer.map { !$0.supportsOnDeviceRecognition && !$0.isAvailable } == true
-            let reason = offline ? "offline" : committed.isEmpty ? "unavailable" : "failed"
-            let text = committed
-            teardown()
-            notifyListeners("ended", data: ["session": id, "reason": reason, "text": text])
+        guard error != nil || (result?.isFinal ?? false) else { return }
+        if stopCall != nil {
+            runs.close()
+            finish()
             return
         }
-        // A pause or a run's limit: the next run goes on listening.
-        if !startRun() {
-            let text = committed
-            teardown()
-            notifyListeners("ended", data: ["session": id, "reason": "failed", "text": text])
+        let failure = error.map { (domain: ($0 as NSError).domain, code: ($0 as NSError).code) }
+        if let failure { log.info("speech run ended: \(failure.domain, privacy: .public) \(failure.code, privacy: .public)") }
+        let offline = recognizer.map { !onDevice($0, language) && !$0.isAvailable } == true
+        switch runs.runEnded(error: failure, onDevice: request.requiresOnDeviceRecognition, seconds: Date().timeIntervalSince(runStarted), offline: offline) {
+        case .listen:
+            if startRun() { return }
+            end(id: id, reason: "failed")
+        case .end(let reason):
+            if reason == "left_device" { offDevice.insert(language) }
+            log.error("speech session ended: \(reason, privacy: .public)")
+            end(id: id, reason: reason)
         }
     }
 
-    /// An end of a run that is no failure: no speech heard in it, or the run's own limit.
-    private static func quiet(_ error: Error) -> Bool {
-        let error = error as NSError
-        // kAFAssistantErrorDomain 1110: no speech detected; 216 and 301: the run was cancelled or ended by the recognizer.
-        return error.domain == "kAFAssistantErrorDomain" && [1110, 216, 301].contains(error.code)
-    }
-
-    private func transcript() -> String {
-        [committed, latest].filter { !$0.isEmpty }.joined(separator: " ")
+    /// The session ends by itself and says why, with what it had written.
+    private func end(id: String, reason: String) {
+        let text = runs.transcript
+        teardown()
+        notifyListeners("ended", data: ["session": id, "reason": reason, "text": text])
     }
 
     private func measure(_ buffer: AVAudioPCMBuffer) {
@@ -247,7 +265,7 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             self.request?.endAudio()
             // A recognizer that never answers still lets the page go on with what it heard.
             self.stopTimer = Timer.scheduledTimer(withTimeInterval: Self.finalWaitSeconds, repeats: false) { [weak self] _ in
-                self?.committed = self?.transcript() ?? ""
+                self?.runs.close()
                 self?.finish()
             }
         }
@@ -255,7 +273,7 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 
     private func finish() {
         let call = stopCall
-        let text = committed
+        let text = runs.committed
         teardown()
         call?.resolve(["text": text])
     }
@@ -268,13 +286,18 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         }
     }
 
-    /// The microphone stops; the run is left to write its last words.
+    /// The microphone stops and its engine goes; the run is left to write its last words.
     private func stopSound() {
-        fileSource?.invalidate()
-        fileSource = nil
+        feed.set(nil)
+        guard let engine else { return }
+        self.engine = nil
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
-        try? engine.inputNode.setVoiceProcessingEnabled(false)
+        if engine.inputNode.isVoiceProcessingEnabled {
+            do { try engine.inputNode.setVoiceProcessingEnabled(false) } catch { log.error("speech echo cancellation off: \((error as NSError).code, privacy: .public)") }
+        }
     }
 
     private func teardown() {
@@ -290,21 +313,30 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         deactivate()
     }
 
-    /// The audio session goes back to the phone once nothing listens or reads.
+    /// The audio session goes back to the phone once nothing listens or reads, its category back to the app's default.
     private func deactivate() {
-        guard session == nil, !synthesizer.isSpeaking, speakCall == nil else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        guard session == nil, !synthesizer.isSpeaking, speaking == nil else { return }
+        let audio = AVAudioSession.sharedInstance()
+        do {
+            try audio.setActive(false, options: .notifyOthersOnDeactivation)
+            try audio.setCategory(.soloAmbient)
+        } catch {
+            log.error("speech audio session release: \((error as NSError).code, privacy: .public)")
+        }
     }
 
-    private func endAll(reason: String) {
+    private func endAll(reason: String, reading: Bool = true) {
         if let id = session {
-            let text = transcript()
-            let call = stopCall
-            teardown()
-            call?.resolve(["text": text])
-            if call == nil { notifyListeners("ended", data: ["session": id, "reason": reason, "text": text]) }
+            if let call = stopCall {
+                runs.close()
+                let text = runs.committed
+                teardown()
+                call.resolve(["text": text])
+            } else {
+                end(id: id, reason: reason)
+            }
         }
-        if synthesizer.isSpeaking || speakCall != nil { synthesizer.stopSpeaking(at: .immediate) }
+        if reading, synthesizer.isSpeaking || speaking != nil { synthesizer.stopSpeaking(at: .immediate) }
     }
 
     // MARK: Reading aloud
@@ -317,9 +349,9 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             // One reading at a time: the page reads its sentences one after another.
-            if let earlier = self.speakCall {
-                self.speakCall = nil
-                earlier.resolve(["end": "stopped"])
+            if let earlier = self.speaking {
+                self.speaking = nil
+                earlier.call.resolve(["end": "stopped"])
                 self.synthesizer.stopSpeaking(at: .immediate)
             }
             do {
@@ -329,7 +361,7 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = AVSpeechSynthesisVoice(language: language)
-            self.speakCall = call
+            self.speaking = (utterance, call)
             self.synthesizer.speak(utterance)
         }
     }
@@ -338,9 +370,9 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if self.synthesizer.isSpeaking { self.synthesizer.stopSpeaking(at: .immediate) }
-            if let earlier = self.speakCall {
-                self.speakCall = nil
-                earlier.resolve(["end": "stopped"])
+            if let earlier = self.speaking {
+                self.speaking = nil
+                earlier.call.resolve(["end": "stopped"])
             }
             self.deactivate()
             call.resolve()
@@ -354,46 +386,18 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     }
 
     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let call = speakCall
-        speakCall = nil
-        call?.resolve(["end": "done"])
-        deactivate()
+        spoke(utterance, "done")
     }
 
     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        let call = speakCall
-        speakCall = nil
-        call?.resolve(["end": "stopped"])
+        spoke(utterance, "stopped")
+    }
+
+    /// The reading of `utterance` ended: its own call is answered, never a later one's.
+    private func spoke(_ utterance: AVSpeechUtterance, _ end: String) {
+        guard let current = speaking, current.utterance === utterance else { return }
+        speaking = nil
+        current.call.resolve(["end": end])
         deactivate()
-    }
-
-    // MARK: The simulator's stand-in
-
-    /// A simulator hears no microphone of its own: a debug build reads a recording placed in the app's Documents folder
-    /// (`speech-sample.wav`, or the path in `HIDE_SPEECH_FILE`) through the same recognizer, at the pace it was spoken.
-    static var fileStandIn: URL? {
-#if DEBUG && targetEnvironment(simulator)
-        let path = ProcessInfo.processInfo.environment["HIDE_SPEECH_FILE"]
-            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("speech-sample.wav").path
-        guard let path, FileManager.default.fileExists(atPath: path) else { return nil }
-        return URL(fileURLWithPath: path)
-#else
-        return nil
-#endif
-    }
-
-    private func startFile() -> String? {
-        guard let url = Self.fileStandIn, let file = try? AVAudioFile(forReading: url) else { return "microphone_missing" }
-        let format = file.processingFormat
-        let frames = AVAudioFrameCount(format.sampleRate * Self.levelInterval)
-        fileSource = Timer.scheduledTimer(withTimeInterval: Self.levelInterval, repeats: true) { [weak self] timer in
-            guard let self, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames), (try? file.read(into: buffer, frameCount: frames)) != nil, buffer.frameLength > 0 else {
-                timer.invalidate()
-                return
-            }
-            self.request?.append(buffer)
-            self.measure(buffer)
-        }
-        return nil
     }
 }
