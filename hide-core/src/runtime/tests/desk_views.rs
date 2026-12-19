@@ -2613,7 +2613,11 @@ fn focus_mode_shows_the_view_the_operator_last_had_in_front() {
     control_file(&mut runtime, "w-order:t1:p", &directory, "b.md", "b");
     control_file(&mut runtime, "w-order:t1:q", &directory, "c.md", "c");
     pair_event(&mut runtime, Some("w-order:t1:p"));
-    assert_eq!(fronts(&runtime, &directory), ["a.md"], "the one last in front");
+    assert_eq!(
+        fronts(&runtime, &directory),
+        ["a.md"],
+        "the one last in front"
+    );
 
     // The operator looks at the newer b.md, then back at a.md: both are
     // looked at, and a.md is the one they last had in front.
