@@ -426,6 +426,119 @@ fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_resu
     assert!(!runtime.tick_desk_results(u64::MAX), "told once");
 }
 
+/// Round-3 decision 13 (scenario S6, S16): the main bot's reply that tells
+/// the runs' results names their threads on the wire, so a screen draws
+/// each one's thread line under it; a reply of the main bot to anything
+/// else names none, and the field is left out.
+#[test]
+fn a_main_bot_reply_that_tells_runs_names_their_threads() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (due, [(one, found), (two, quiet), (three, last)]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, (one, &found), None, due + 10_000);
+    answer_to(
+        &mut runtime,
+        (two, &quiet),
+        Some(crate::automations::Outcome::Nothing),
+        due + 20_000,
+    );
+    answer_to(&mut runtime, (three, &last), None, due + 30_000);
+    assert!(runtime.tick_desk_results(u64::MAX));
+    let next = || loop {
+        match received.try_recv().expect("no Send order") {
+            super::worker::Order::Seat(seat, super::seat::SeatOrder::Send(send)) => {
+                return (seat, *send);
+            }
+            _ => continue,
+        }
+    };
+    let (seat, told) = next();
+    assert_eq!(told.thread, ROOM);
+    for report in [
+        SeatReport::Text {
+            tag: told.tag,
+            text: "Two new questions and one ad report.".into(),
+        },
+        SeatReport::TurnEnded {
+            tag: told.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ] {
+        runtime.desk_report(super::Report::Seat(seat, report));
+    }
+    let reply = |runtime: &Runtime| {
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .rev()
+            .find(|item| matches!(item, crate::model::DeskItem::Reply { .. }))
+            .map(|item| serde_json::to_value(item).unwrap())
+            .expect("the main bot replied")
+    };
+    let wire = reply(&runtime);
+    let threads: Vec<u64> = serde_json::from_value(wire["automation_threads"].clone())
+        .unwrap_or_else(|_| panic!("{wire}"));
+    // In the order Hide took their results in.
+    let taken: Vec<u64> = runtime
+        .desk
+        .threads
+        .body(ROOM)
+        .unwrap()
+        .conversation
+        .results
+        .iter()
+        .map(|receipt| receipt.thread)
+        .filter(|thread| [found.thread, last.thread].contains(thread))
+        .collect();
+    assert_eq!(taken.len(), 2, "{taken:?}");
+    assert_eq!(threads, taken, "not the quiet run #{}", quiet.thread);
+    // The runs' threads started in no message of the conversation, and
+    // their rows come with the page that holds the reply.
+    let page = thread_call(
+        &mut runtime,
+        json!({"read": {"thread": ROOM, "before": null}}),
+    )
+    .unwrap();
+    let rows: Vec<u64> = page["threads"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{page}"))
+        .iter()
+        .map(|row| row["number"].as_u64().unwrap())
+        .collect();
+    for thread in &taken {
+        assert!(rows.contains(thread), "#{thread} in {rows:?}");
+    }
+    assert!(!rows.contains(&quiet.thread), "{rows:?}");
+
+    thread_call(
+        &mut runtime,
+        json!({"send": {"thread": ROOM, "text": "anything else?"}}),
+    )
+    .unwrap();
+    let (seat, asked) = next();
+    assert_eq!(asked.thread, ROOM);
+    for report in [
+        SeatReport::Text {
+            tag: asked.tag,
+            text: "Nothing else.".into(),
+        },
+        SeatReport::TurnEnded {
+            tag: asked.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ] {
+        runtime.desk_report(super::Report::Seat(seat, report));
+    }
+    let wire = reply(&runtime);
+    assert_eq!(wire["text"], "Nothing else.", "{wire}");
+    assert!(wire.get("automation_threads").is_none(), "{wire}");
+}
+
 /// Round-3 decision 9: the first result of a time waits ten minutes at
 /// most, and a run of that time that ends after them comes on its own.
 #[test]
@@ -1346,6 +1459,51 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
         .unwrap();
     assert_eq!(run["state"], "succeeded", "{shown}");
     assert!(shown["thread"].get("ask").is_none(), "{shown}");
+}
+
+/// Round-3 불러 주기 in a Korean interface (scenario S7): the call's two
+/// answers read `했어` and `30분 뒤에 다시`, and `했어` ends the run as
+/// Hide's own answer.
+#[test]
+fn a_call_words_its_answers_in_the_interface_language() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    runtime.set_system_language(Some(crate::model::InterfaceLanguage::Korean));
+    let added = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "name": "Papers", "task": TASK, "bot": {"id": "hide"},
+            "schedule": {"kind": "daily", "time": later()}, "notify": "call",
+        }),
+    )
+    .unwrap();
+    let id = added["id"].as_str().unwrap().to_owned();
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    let now = super::super::unix_milliseconds();
+    settle(&mut runtime, now);
+    answer(&mut runtime, &received, None, now + 2_000);
+    runtime.snapshot_delta_payload(0);
+    let ask = show(&mut runtime, &id)["thread"]["ask"].clone();
+    assert_eq!(ask["choices"], json!(["했어", "30분 뒤에 다시"]), "{ask}");
+    thread_call(
+        &mut runtime,
+        json!({"send": {"thread": 1, "text": "했어", "ask": ask["item"], "way": "choice"}}),
+    )
+    .unwrap();
+    assert!(
+        received.try_iter().all(|order| !matches!(
+            order,
+            super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
+        )),
+        "no agent wakes"
+    );
+    let shown = show(&mut runtime, &id);
+    assert!(shown["thread"].get("ask").is_none(), "{shown}");
+    assert_eq!(
+        records(&mut runtime, &id)[0]["state"],
+        "succeeded",
+        "{shown}"
+    );
 }
 
 /// Review S4, rounds 2 and 3: folding a call (×) ends its run as `했어`
