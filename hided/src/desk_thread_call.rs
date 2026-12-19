@@ -939,6 +939,7 @@ mod tests {
                 "pick",
                 "picked",
                 "source",
+                "spoken",
                 "stages",
                 "start",
                 "text",

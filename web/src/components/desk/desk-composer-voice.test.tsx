@@ -109,6 +109,24 @@ it("listens on ⇧⌘S, shows each phrase, and on ↵ puts the words at the care
   expect(box.onSend).not.toHaveBeenCalled();
 });
 
+// keyboard.ts runs no chord while an input method composes, and the box's chord follows the same rule: the key is the
+// input method's, so a Hangul syllable being composed is left whole, and the chord after the composition listens.
+it("leaves ⇧⌘S to the input method while it composes a syllable, Safari's keyCode 229 too, and listens on the chord after", async () => {
+  const box = await mountBox("한", 1);
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+    const press = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "KeyS", key: "S", metaKey: true, shiftKey: true, ...composing });
+    await act(async () => void box.field.dispatchEvent(press));
+    expect(press.keyCode === 229 || press.isComposing, "the press reads as composing").toBe(true);
+    expect(press.defaultPrevented, "the input method keeps the key").toBe(false);
+  }
+  expect(sent).toEqual([]);
+  expect(useVoiceStore.getState().session).toBeNull();
+  expect(box.field.value).toBe("한");
+  expect(box.field.closest(".hidden")).toBeNull();
+  await box.key(box.field, { code: "KeyS", key: "S", metaKey: true, shiftKey: true });
+  expect(sent).toEqual(["voice_start"]);
+});
+
 it("cancels on esc and leaves the box as it was", async () => {
   const box = await mountBox("그대로", 3);
   await act(async () => box.container.querySelector<HTMLElement>("[data-voice-button]")!.click());

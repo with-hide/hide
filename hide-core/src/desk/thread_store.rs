@@ -383,6 +383,12 @@ pub(crate) struct ThreadLine {
     /// The item the operator read the replies through (D-16).
     #[serde(default)]
     pub seen: u64,
+    /// The last reply a bot automation's run ended its turn with (round-3
+    /// decision 21): the main bot tells what a run found, so that reply is
+    /// no line to read; the operator never read it, so a question Hide AI
+    /// reads in it still stands in 내 차례 (`question_read` reads `seen`).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub run_read: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
     /// Hide AI's short title of the thread, its conversation's goal, renamed
@@ -714,6 +720,7 @@ impl ThreadLine {
             last_reply_at_ms: None,
             last_reply_cut: false,
             seen: 0,
+            run_read: 0,
             verdict: None,
             ai_title: None,
             line_since_ms: None,
@@ -1124,11 +1131,12 @@ impl ThreadLine {
         self.reply_unread() || !self.ended_missions.is_empty()
     }
 
-    /// Whether its last reply stands unread, apart from a mission's end.
+    /// Whether its last reply stands unread, apart from a mission's end; a
+    /// reply a bot automation's run ended with (`run_read`) does not.
     pub(crate) fn reply_unread(&self) -> bool {
         self.last_reply_to_read
             .or(self.last_reply)
-            .is_some_and(|reply| reply > self.seen)
+            .is_some_and(|reply| reply > self.seen.max(self.run_read))
     }
 
     /// Whether the operator read the reply `reply` that a question Hide AI
@@ -2096,6 +2104,7 @@ impl ThreadBody {
             attachments: head.attachments.clone(),
             author: line.opener.clone(),
             intent: line.intent.clone(),
+            spoken: false,
         });
         id
     }

@@ -739,6 +739,7 @@ mod tests {
             },
             lane: DeskLane::default(),
             bots,
+            spoken_posts: true,
         }
     }
 

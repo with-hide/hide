@@ -3,6 +3,7 @@
 
 import { useLayoutEffect } from "react";
 import { LEVELS, useVoiceStore, type VoiceState } from "../voice/dictation";
+import { useTalkStore, type TalkState } from "../voice/talk";
 
 export const VOICE_SCENES = [
   { state: "voice-idle", label: "말로 쓰기: 평소, 📎 옆 🎤 (mission-167)" },
@@ -25,6 +26,12 @@ export const VOICE_SCENES = [
   { state: "voice-capped", label: "말로 쓰기: 2분이 지나 거기까지 채움" },
   { state: "voice-busy", label: "말로 쓰기: 다른 창에서 듣는 중" },
   { state: "voice-ask", label: "Hide & Peek 작은 창: 🎤, 듣는 중, 채움 (mission-167)" },
+  { state: "talk-listening", label: "대화모드: 듣는 중, 말하는 중인 글이 대화 끝에 · 대화 끝 esc (mission-167)" },
+  { state: "talk-converting", label: "대화모드: 말이 멈춰 글자로 바꾸는 중" },
+  { state: "talk-answering", label: "대화모드: 보냄, 🎤 말로 표시 · 답하는 중" },
+  { state: "talk-reading", label: "대화모드: 답을 읽는 중, 답 밑 🔊 읽는 중" },
+  { state: "talk-no-voice", label: "대화모드: 읽어 줄 목소리가 없음 (Linux), 답은 화면에만" },
+  { state: "talk-ask", label: "Hide & Peek 작은 창: 대화모드 읽는 중 · 말하면 멈춰요 · 끝 (mission-167)" },
 ] as const;
 
 export type VoiceSceneState = (typeof VOICE_SCENES)[number]["state"];
@@ -36,7 +43,7 @@ const PHRASES = ["어제 머지된 PR 중에", "윈도우에서 아직 확인 �
 
 /** The store as the scene `state` draws the box `box`. */
 export function voiceSceneState(state: VoiceSceneState, box: string, now: number): Partial<VoiceState> {
-  const session = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, phase, phrases, startedAt: now - 7_000 });
+  const session = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, mode: "dictate" as const, phase, phrases, startedAt: now - 7_000 });
   switch (state) {
     case "voice-listening":
       return { model: MODEL, session: session("listening", PHRASES), levels: TALKING };
@@ -93,5 +100,37 @@ export function standInDesktop(state: VoiceSceneState): void {
 export function useVoiceScene(state: VoiceSceneState, box: string, now: number): void {
   useLayoutEffect(() => {
     useVoiceStore.setState(voiceSceneState(state, box, now));
+  }, [state, box, now]);
+}
+
+/** A talk scene's state: what the window's dictation and talk stores hold for the box `box` that talks. */
+export function talkSceneState(state: VoiceSceneState, box: string, now: number): { voice: Partial<VoiceState>; talk: TalkState | null } {
+  const talk = (over: Partial<TalkState>): TalkState => ({ box, since: now - 60_000, converting: false, held: 0, awaiting: false, reading: null, voice: true, ...over });
+  const turn = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, mode: "talk" as const, phase, phrases, startedAt: now - 4_000 });
+  switch (state) {
+    case "talk-listening":
+      return { voice: { model: MODEL, session: turn("listening", ["163 CI 끝나면"]), levels: TALKING }, talk: talk({}) };
+    case "talk-converting":
+      return { voice: { model: MODEL, session: turn("finishing", ["163 CI 끝나면", "알려 줘"]), levels: TALKING }, talk: talk({ converting: true }) };
+    case "talk-answering":
+      return { voice: { model: MODEL, session: turn("listening", []), levels: QUIET_LEVELS }, talk: talk({}) };
+    case "talk-reading":
+    case "talk-ask":
+      return { voice: { model: MODEL, session: turn("listening", []), levels: TALKING }, talk: talk({ reading: 2 }) };
+    case "talk-no-voice":
+      return { voice: { model: MODEL, session: turn("listening", []), levels: QUIET_LEVELS }, talk: talk({ voice: false }) };
+    default:
+      return { voice: { model: MODEL }, talk: null };
+  }
+}
+
+const QUIET_LEVELS: number[] = Array.from({ length: LEVELS }, () => 0);
+
+/** Seeds the window's dictation and talk stores for a talk scene, before the box it shows reads them. */
+export function useTalkScene(state: VoiceSceneState, box: string, now: number): void {
+  useLayoutEffect(() => {
+    const { voice, talk } = talkSceneState(state, box, now);
+    useVoiceStore.setState(voice);
+    useTalkStore.setState({ talk });
   }, [state, box, now]);
 }

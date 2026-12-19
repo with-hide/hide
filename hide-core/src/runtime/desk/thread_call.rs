@@ -560,6 +560,7 @@ impl Runtime {
                         intent: send.intent,
                         context: send.context,
                         pick: pick.clone(),
+                        spoken: send.spoken,
                     },
                 )?;
                 (thread, Some(item))
@@ -590,6 +591,7 @@ impl Runtime {
                         surface,
                         context: send.context.as_deref(),
                         pick: pick.clone(),
+                        spoken: send.spoken,
                     },
                 )?;
                 let item = self
@@ -2789,6 +2791,72 @@ pub(super) mod tests {
         assert!(page["queued"].as_array().unwrap().is_empty());
     }
 
+    /// Talk mode's 🎤 (docs/ui-behavior/voice-input.md, Talk mode) is the
+    /// post's: a spoken message keeps it while it waits in the line and on
+    /// its post once its turn starts, and a typed one, as a post an older
+    /// Hide wrote, has none.
+    #[test]
+    fn a_spoken_message_keeps_its_mark_from_the_line_to_its_post_and_a_typed_one_has_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let first = json!({"send":{"text":"오늘 미션 어디까지 왔어","source":"conversation","intent":"a","spoken":true}});
+        let room = call(&mut runtime, first).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        let taken = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        call(
+            &mut runtime,
+            json!({"send":{"thread":room,"text":"PR은?","intent":"b","spoken":true}}),
+        )
+        .unwrap();
+        call(
+            &mut runtime,
+            json!({"send":{"thread":room,"text":"typed","intent":"c"}}),
+        )
+        .unwrap();
+        let page = call(&mut runtime, json!({"read":{"thread":room}})).unwrap();
+        assert_eq!(page["items"][0]["spoken"], true, "{page}");
+        assert_eq!(page["queued"][0]["spoken"], true, "{page}");
+        assert!(page["queued"][1].get("spoken").is_none(), "{page}");
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: taken.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(sent(&received).text, "PR은?");
+        let page = call(&mut runtime, json!({"read":{"thread":room}})).unwrap();
+        let posts: Vec<_> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "user")
+            .map(|item| (item["text"].clone(), item.get("spoken").cloned()))
+            .collect();
+        assert_eq!(
+            posts,
+            [
+                (json!("오늘 미션 어디까지 왔어"), Some(json!(true))),
+                (json!("PR은?"), Some(json!(true)))
+            ]
+        );
+        // A post kept before the field, or by an older Hide, reads as typed.
+        let older: crate::model::DeskItem = serde_json::from_value(
+            json!({"kind":"user","id":1,"text":"x","at_ms":0,"mentions":[]}),
+        )
+        .unwrap();
+        assert!(matches!(
+            older,
+            crate::model::DeskItem::User { spoken: false, .. }
+        ));
+        assert!(
+            runtime
+                .snapshot
+                .desk
+                .as_ref()
+                .is_some_and(|desk| desk.spoken_posts)
+        );
+    }
+
     #[test]
     fn only_an_explicit_choice_after_a_login_failure_requeues_the_waiting_room_message_once() {
         let root = tempfile::tempdir().unwrap();
@@ -3977,6 +4045,7 @@ pub(super) mod tests {
                 attachments: Vec::new(),
                 author: Default::default(),
                 intent: None,
+                spoken: false,
             }));
         body.conversation.next_id = first + 3599;
         body.conversation.trim();
@@ -4027,6 +4096,7 @@ pub(super) mod tests {
                 attachments: Vec::new(),
                 author: Default::default(),
                 intent: None,
+                spoken: false,
             });
             ids.push(id);
         }
@@ -4077,6 +4147,7 @@ pub(super) mod tests {
                 attachments: Vec::new(),
                 author: Default::default(),
                 intent: None,
+                spoken: false,
             });
             ids.push(id);
         }

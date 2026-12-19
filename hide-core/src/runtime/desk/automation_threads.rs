@@ -8,7 +8,7 @@
 
 use super::{AutomationPost, DeskPosts};
 use crate::desk::thread_store::ThreadStopped;
-use crate::model::{DeskAgentState, DeskItem, DeskQueuedMessage, DeskThreadState};
+use crate::model::{DeskItem, DeskQueuedMessage, DeskThreadState};
 use crate::runtime::Runtime;
 
 /// How far a run's turn in its thread has come.
@@ -22,6 +22,9 @@ pub(in crate::runtime) enum AutomationTurn {
     Asking,
     /// Its turn ended with a reply after its message.
     Answered,
+    /// Its message left the thread unsent: the operator took it out of the
+    /// line.
+    Withdrawn,
     /// The thread stopped (its process ended, its agent refused the
     /// sign-in, a turn failed, or ■ stopped its line).
     Stopped(Option<ThreadStopped>),
@@ -42,7 +45,9 @@ impl Runtime {
         let Some(line) = self.desk.threads.line(thread) else {
             return (None, None);
         };
-        if self.desk.bots.owner(line.bot.as_deref()) != bot || (line.lasting() && !line.is_conversation()) {
+        if self.desk.bots.owner(line.bot.as_deref()) != bot
+            || (line.lasting() && !line.is_conversation())
+        {
             return (None, None);
         }
         let follows = !line.is_conversation();
@@ -84,14 +89,17 @@ impl Runtime {
         index: u32,
     ) -> Option<crate::automations::DraftCard> {
         let body = self.desk.threads.body(thread)?;
-        body.conversation.items.iter().find_map(|placed| match placed {
-            DeskItem::Reply {
-                id,
-                automation_drafts,
-                ..
-            } if *id == item => automation_drafts.get(usize::try_from(index).ok()?).cloned(),
-            _ => None,
-        })
+        body.conversation
+            .items
+            .iter()
+            .find_map(|placed| match placed {
+                DeskItem::Reply {
+                    id,
+                    automation_drafts,
+                    ..
+                } if *id == item => automation_drafts.get(usize::try_from(index).ok()?).cloned(),
+                _ => None,
+            })
     }
 
     /// Bot `bot`'s conversation's number, where an automation's thread
@@ -112,7 +120,11 @@ impl Runtime {
         let item = self
             .desk_work_anchor(thread)
             .map_err(|_| "automation_draft_no_turn")?;
-        let seat = self.desk.seats.of(thread).ok_or("automation_draft_no_turn")?;
+        let seat = self
+            .desk
+            .seats
+            .of(thread)
+            .ok_or("automation_draft_no_turn")?;
         let turn = self
             .desk
             .seats
@@ -164,20 +176,9 @@ impl Runtime {
         if let Some(item) = self.desk_automation_message(thread, &post.intent) {
             return Ok(Some((thread, item)));
         }
-        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
-        let selection = self.desk_post_selection(&bot, post.selection);
+        let (_, selection) = self.desk_automation_runner(&post)?;
         let agent = selection.agent.ok_or("desk_agent_missing")?;
-        if !matches!(
-            self.desk_agent_state(agent),
-            DeskAgentState::Ready
-                | DeskAgentState::Checking
-                | DeskAgentState::NotFetched
-                | DeskAgentState::Preparing
-        ) {
-            return Err("desk_agent_missing");
-        }
-        let stopped =
-            self.desk_message_agent(agent, selection.profile.as_deref(), true, true)?;
+        let stopped = self.desk_message_agent(agent, selection.profile.as_deref(), true, true)?;
         let profile_name = selection
             .profile
             .as_deref()
@@ -213,6 +214,7 @@ impl Runtime {
             intent: Some(post.intent),
             hotkey: None,
             turn: None,
+            spoken: false,
         });
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
@@ -250,16 +252,32 @@ impl Runtime {
         let line = self.desk.threads.line(thread)?;
         // Its turn ended: a reply after its message, or its message placed
         // in the conversation (a turn that ended with no words leaves no
-        // reply), no longer waiting.
-        let placed = self.desk.threads.body(thread).is_some_and(|body| {
-            !body.queued.iter().any(|message| message.id == item)
-                && body.conversation.items.iter().any(|placed| placed.id() == item)
-        });
-        let answered = placed || line.last_reply.is_some_and(|reply| reply > item);
+        // reply), no longer waiting. The body is kept while a run goes
+        // (`automation_wakes`); until it is read in, the run waits.
+        let (queued, placed) = self
+            .desk
+            .threads
+            .body(thread)
+            .map_or((true, false), |body| {
+                (
+                    body.queued.iter().any(|message| message.id == item),
+                    body.conversation
+                        .items
+                        .iter()
+                        .any(|placed| placed.id() == item),
+                )
+            });
+        let answered = (placed && !queued) || line.last_reply.is_some_and(|reply| reply > item);
+        // A line its process or its sign-in holds goes nowhere until the
+        // operator acts, whatever the lists read last.
+        if line.held() {
+            return Some(AutomationTurn::Stopped(line.stopped));
+        }
         Some(match self.desk_thread_state_of(thread) {
             Some(DeskThreadState::Asking) => AutomationTurn::Asking,
             Some(DeskThreadState::Stopped) => AutomationTurn::Stopped(line.stopped),
             Some(DeskThreadState::Done) if answered => AutomationTurn::Answered,
+            Some(DeskThreadState::Done) if !queued && !placed => AutomationTurn::Withdrawn,
             _ => match line.line_since_ms.filter(|_| !answered) {
                 Some(since_ms) => AutomationTurn::Waiting { since_ms },
                 None => AutomationTurn::Working,
@@ -278,16 +296,52 @@ impl Runtime {
         }
     }
 
+    /// The agent and the profile thread `thread` runs on, which a run's
+    /// message set (`desk_automation_run`).
+    pub(in crate::runtime) fn desk_automation_ran_on(
+        &self,
+        thread: u64,
+    ) -> Option<(Option<crate::desk::AdapterId>, Option<String>)> {
+        let line = self.desk.threads.line(thread)?;
+        Some((line.agent, line.profile.clone()))
+    }
+
+    /// Whether thread `thread` holds automation `id`'s call for the run
+    /// whose message is `item`, open or folded (불러 주기): its line keeps
+    /// the call until it is answered, and a call belongs to the run that
+    /// placed it, after that run's message.
+    pub(in crate::runtime) fn desk_automation_call_stands(
+        &self,
+        thread: u64,
+        item: u64,
+        id: &str,
+    ) -> bool {
+        self.desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.ask.as_ref())
+            .is_some_and(|ask| ask.call.as_deref() == Some(id) && ask.item > item)
+    }
+
+    /// Whether thread `thread` puts a question to the operator: its
+    /// agent's, Hide AI's read of its last reply, or an automation's call;
+    /// a time comes to nothing while one stands (round-3 decision 8).
+    pub(in crate::runtime) fn desk_automation_asks(&self, thread: u64) -> bool {
+        self.desk_thread_state_of(thread) == Some(DeskThreadState::Asking)
+    }
+
     /// A run's turn in thread `thread` ended: its reply is no line of 읽을
     /// 것, since the main bot tells what a run found and a quiet run reaches
-    /// nothing (round-3 decision 21); a question the thread asks stays.
+    /// nothing (round-3 decision 21). The operator's own read (`seen`) is
+    /// left alone, so a question Hide AI reads in the reply later still
+    /// stands in 내 차례.
     pub(in crate::runtime) fn desk_automation_read(&mut self, thread: u64) {
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return;
         };
         let through = line.last_reply_to_read.max(line.last_reply).unwrap_or(0);
-        if through > line.seen {
-            line.seen = through;
+        if through > line.run_read {
+            line.run_read = through;
             self.desk.threads.changed(thread);
             // The lists the thread stood on as one to read are made again.
             self.desk_changed();
@@ -304,17 +358,20 @@ impl Runtime {
         mark: crate::automations::RunMark,
     ) {
         let marked = self.desk.threads.body_mut(thread).and_then(|body| {
-            body.conversation.items.iter_mut().find_map(|placed| match placed {
-                DeskItem::User {
-                    id,
-                    author: crate::model::DeskThreadOpener::Automation { run, .. },
-                    ..
-                } if *id == item => {
-                    *run = Some(mark.clone());
-                    Some(())
-                }
-                _ => None,
-            })
+            body.conversation
+                .items
+                .iter_mut()
+                .find_map(|placed| match placed {
+                    DeskItem::User {
+                        id,
+                        author: crate::model::DeskThreadOpener::Automation { run, .. },
+                        ..
+                    } if *id == item => {
+                        *run = Some(mark.clone());
+                        Some(())
+                    }
+                    _ => None,
+                })
         });
         match marked {
             Some(()) => self.desk.threads.changed(thread),
@@ -371,8 +428,12 @@ impl Runtime {
     /// 내 차례, the desktop notice, the phone and at the bottom of the bot's
     /// conversation as every thread question does: the run's last words,
     /// else the automation's name, with `했어` and `30분 뒤에 다시`, whose
-    /// answers are Hide's (`desk_answer_call`).
-    pub(in crate::runtime) fn desk_automation_call(&mut self, thread: u64, (id, name): (String, String)) {
+    /// answers are Hide's (`desk_call_answer`). Whether it stands.
+    pub(in crate::runtime) fn desk_automation_call(
+        &mut self,
+        thread: u64,
+        (id, name): (String, String),
+    ) -> bool {
         let question = self
             .desk
             .threads
@@ -389,11 +450,15 @@ impl Runtime {
             .unwrap_or(name);
         let (done, again) = call_words(self.interface_language());
         let choices = [done.to_owned(), again.to_owned()];
-        if let Err(code) = self.desk_place_ask(thread, &question, &choices, None, None, Some(id.clone())) {
-            crate::diagnostic!(serde_json::json!({
-                "component": "automations", "kind": "automation.call_refused",
-                "automation": id, "thread": thread, "code": code,
-            }));
+        match self.desk_place_ask(thread, &question, &choices, None, None, Some(id.clone())) {
+            Ok(_) => true,
+            Err(code) => {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "automations", "kind": "automation.call_refused",
+                    "automation": id, "thread": thread, "code": code,
+                }));
+                false
+            }
         }
     }
 

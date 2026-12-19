@@ -391,11 +391,14 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                     })
                 }
                 None if draft => {
-                    return Err("hide automation draft needs --bot, the bot whose reply holds it".to_owned());
+                    return Err(
+                        "hide automation draft needs --bot, the bot whose reply holds it"
+                            .to_owned(),
+                    );
                 }
                 None if !keeps.is_empty() => {
                     return Err(
-                        "--notify, --until, --until-done and --method go with --bot".to_owned(),
+                        "--notify, --until, --until-done and --method go with --bot".to_owned()
                     );
                 }
                 None => {
@@ -784,7 +787,7 @@ pub fn next_action(code: &str) -> &'static str {
             "That day has already passed on the machine that runs Hide; give today or a later day as YYYY-MM-DD"
         }
         "automation_until_invalid" => {
-            "Give --until-done one line of at most 200 characters that says when it is done, such as \"#4139 is merged\""
+            "Give --until a day as YYYY-MM-DD, such as 2026-12-31, or --until-done one line of at most 200 characters that says when it is done, such as \"#4139 is merged\""
         }
         "automation_method_invalid" => {
             "Give --method one line of at most 200 characters, and at most 8 --method-step lines of the same length"
@@ -802,7 +805,7 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "automation_card_unknown" => {
             "That card is not on a thread of this bot any more; make the automation again from the bot's conversation"
-        },
+        }
         "automation_report_no_run" => {
             "Only an automation's run reports, from the bot thread it woke while that run goes; nothing here is an automation's run"
         }
@@ -867,12 +870,17 @@ fn bot_json(bot: &Bot) -> Result<Value, &'static str> {
 
 /// A bot automation's notify, end and check method as the core reads them
 /// (`hide_core::automations::{Notify, Until, Method}`), added to `call`.
-fn keeps_json(keeps: &Keeps, call: &mut Value) {
+/// A day that is no `YYYY-MM-DD` is refused here with the core's own
+/// reason, since the core reads the call's shape before its lines.
+fn keeps_json(keeps: &Keeps, call: &mut Value) -> Result<(), &'static str> {
     if let Some(notify) = &keeps.notify {
         call["notify"] = json!(notify);
     }
     match &keeps.until {
-        Some(Some(Until::Date(date))) => call["until"] = json!({"date": date}),
+        Some(Some(Until::Date(date))) => {
+            hide_core::automations::Day::parse(date).map_err(|_| "automation_until_invalid")?;
+            call["until"] = json!({"date": date});
+        }
         Some(Some(Until::Done(condition))) => call["until"] = json!({"done": condition}),
         Some(None) => call["until"] = Value::Null,
         None => {}
@@ -882,6 +890,7 @@ fn keeps_json(keeps: &Keeps, call: &mut Value) {
         Some(None) => call["method"] = Value::Null,
         None => {}
     }
+    Ok(())
 }
 
 /// The core's call for a parsed command, or the reason it is not one.
@@ -922,7 +931,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
                 }
                 Runs::Bot(bot) => call["bot"] = bot_json(bot)?,
             }
-            keeps_json(keeps, &mut call);
+            keeps_json(keeps, &mut call)?;
             call
         }
         Request::Edit {
@@ -937,7 +946,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
             keeps,
         } => {
             let mut call = json!({"call": "edit", "id": id});
-            keeps_json(keeps, &mut call);
+            keeps_json(keeps, &mut call)?;
             match bot {
                 Some(Some(bot)) => call["bot"] = bot_json(bot)?,
                 Some(None) => call["bot"] = Value::Null,
@@ -1248,9 +1257,9 @@ pub fn answer(
             }}))
         }
         // A draft is on the bot's reply, not in the book.
-        Call::Add(draft) if draft.draft => {
-            core.automation_by(Call::Add(draft), caller).map_err(refusal)
-        }
+        Call::Add(draft) if draft.draft => core
+            .automation_by(Call::Add(draft), caller)
+            .map_err(refusal),
         change => {
             let changed = core.automation_by(change, caller).map_err(refusal)?;
             let Some(id) = changed["id"].as_str() else {
@@ -1564,6 +1573,12 @@ mod tests {
             call_json(&request(&base)).unwrap()["bot"],
             json!({"id": "triage"})
         );
+        // A day that is no day is refused with the core's reason, which
+        // says how to write one.
+        let mut dated = base.to_vec();
+        dated.extend(["--until", "2026-13-40"]);
+        assert_eq!(call_json(&request(&dated)), Err("automation_until_invalid"));
+        assert!(next_action("automation_until_invalid").contains("YYYY-MM-DD"));
         // Which kinds Hide Bot talks with is the core's to say, since a
         // definition file adds one while Hide runs (mission-164): any kind
         // of the right shape is sent, one a file adds among them, and only
@@ -1764,8 +1779,7 @@ mod tests {
         for reason in reasons {
             match reason {
                 Operator | LoginExpired | FolderMissing | AgentMissing | FolderDetached
-                | MachineChanged | FolderInRepository | BotDeleted | ThreadDeleted
-                | Unchecked => {}
+                | MachineChanged | FolderInRepository | BotDeleted | ThreadDeleted | Unchecked => {}
             }
         }
         let codes = reasons.iter().map(|reason| reason.code()).chain(

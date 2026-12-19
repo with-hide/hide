@@ -1,6 +1,6 @@
 import { receiveAgentNotice } from "./agentNotices";
 import { configureAttachments, receiveAttachmentRefusal } from "./attachments";
-import { loseVoiceConnection, receiveVoiceFrame, stopVoice } from "./voice/dictation";
+import { hideVoice, loseVoiceConnection, receiveVoiceFrame } from "./voice/dictation";
 import type { AgentNotice } from "./generated/hided-ws";
 import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff } from "./connection";
 import { clearPending, receiveBytes, receiveBytesError, receiveBytesRefusal } from "./fileBytes";
@@ -409,8 +409,8 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   bridge?.onVisible((visible) => {
     hidden = !visible;
     // A page of another machine's screen is never hidden to itself; its tile going away stops a dictation, which fills
-    // its box (`voice/dictation.ts`).
-    if (!visible) stopVoice();
+    // its box, and ends a talk (`voice/dictation.ts`, `hideVoice`).
+    if (!visible) hideVoice();
     if (!visible || closed) return;
     if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) return;
     if (reconnectTimer) window.clearTimeout(reconnectTimer);

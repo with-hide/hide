@@ -468,9 +468,10 @@ pub fn row(kind: NoticeKind) -> Row {
             desk_hide: None,
             peek_tray: None,
         },
-        // A bot automation's results are the bot's: its post is a thread
-        // (PRD bot-automation D-18, B14), whose reply is that thread's line
-        // (`BotThreadUnreadReply`), never an automation's.
+        // A bot automation's results are the bot's: each run wakes its one
+        // thread (ADR 0070), whose reply is no line to read; what a run
+        // found reaches the operator as the main bot's reply (round-3
+        // decision 21), never as an automation's.
         BotAutomationPosted => Row {
             sidebar: None,
             tasks: None,

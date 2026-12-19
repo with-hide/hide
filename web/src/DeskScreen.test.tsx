@@ -981,7 +981,8 @@ describe("Hide Bot's room", () => {
       // The press started one session and sent nothing else of it.
       expect(sent.filter((kind) => kind !== "voice_model_read")).toEqual(["voice_start"]);
     } finally {
-      configureVoice(before);
+      // Handing the window's events back ends the box's session, which the still-drawn room shows.
+      await act(async () => void configureVoice(before));
     }
   });
 

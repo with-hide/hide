@@ -39,6 +39,7 @@ The HTTPS client is the one the device kit cache downloads with (`hide_kit::http
 A small energy detector (`hide-voice/src/vad.rs`) splits the stream: each 20 ms frame is speech when it stands about 10 dB above the room's floor, the quietest frame of the last two seconds, and above a fixed minimum.
 A pause of 500 ms ends a phrase (`PHRASE_PAUSE_MS`), which goes to the engine at once, so its text follows the pause by about half a second plus the time to transcribe it.
 Silence of 1.2 s after speech is the end of an utterance (`UTTERANCE_PAUSE_MS`), sent after the phrase before it, for talk mode to send on.
+Talk mode ends each turn's session there (`voice_stop`) and starts the next at its final, on the window's open microphone, so the two-minute cap counts one turn of a talk that goes on ([voice-input.md, Talk mode](../ui-behavior/voice-input.md#talk-mode)).
 A phrase is cut at 25 seconds even while the person goes on, inside Whisper's 30-second window, and a sound shorter than 160 ms of speech is no phrase.
 whisper.cpp's own voice detector was not used: it needs a second model file and reads a whole recording at once.
 

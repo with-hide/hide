@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::tests::{opened, opened_in, sent};
+use super::tests::{event, opened, opened_in, sent};
 use super::thread_call::tests::{call as thread_call, rows, started};
 use super::{OpenError, SeatReport};
 use crate::desk::AdapterId;
@@ -145,8 +145,23 @@ fn answer(
     });
     runtime.snapshot_delta_payload(0);
     runtime.desk.threads.test_saved();
+    // The lists are made again once the turn's file is on disk, which lets
+    // go of every body nothing holds, before the clock follows the run.
+    runtime.compose_desk_threads();
     runtime.tick_automations(at);
     send
+}
+
+/// The 스레드 tab's rows for `read`, by number, and its count.
+fn listed(runtime: &mut Runtime, read: Value) -> (Vec<u64>, Value) {
+    let page = thread_call(runtime, json!({"threads": read})).unwrap();
+    let numbers = page["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["number"].as_u64().unwrap())
+        .collect();
+    (numbers, page["total"].clone())
 }
 
 /// Round-3 decisions 2, 3, 4, 11, 12, A12: a bot automation's first time
@@ -191,7 +206,11 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
         Some(crate::automations::Outcome::Nothing),
         due + 2_000,
     );
-    assert!(quiet.text.starts_with(TASK), "the task first: {}", quiet.text);
+    assert!(
+        quiet.text.starts_with(TASK),
+        "the task first: {}",
+        quiet.text
+    );
     assert!(
         quiet.text.contains("[Automation \"Issues\" · run 1]")
             && quiet.text.contains("hide automation report"),
@@ -226,7 +245,10 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
     );
     let found = answer(&mut runtime, &received, None, due + 4_000);
     assert!(
-        found.text.contains("run 2") && found.text.contains("Quiet runs since one last found something: 1"),
+        found.text.contains("run 2")
+            && found
+                .text
+                .contains("Quiet runs since one last found something: 1"),
         "{}",
         found.text
     );
@@ -240,7 +262,13 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
     runtime.tick_desk_results(u64::MAX);
     let told = runtime.desk.threads.body(ROOM).is_some_and(|body| {
         body.conversation.items.iter().any(|item| {
-            matches!(item, crate::model::DeskItem::Letter { thread: Some(1), .. })
+            matches!(
+                item,
+                crate::model::DeskItem::Letter {
+                    thread: Some(1),
+                    ..
+                }
+            )
         })
     });
     assert!(told, "a found run returns to the main bot with its thread");
@@ -276,6 +304,106 @@ fn a_time_while_its_run_still_works_is_skipped_and_counted() {
         "{records:?}"
     );
     assert_eq!(records[1]["state"], "running");
+}
+
+/// Two bot automations at the same time with one seat for Hide Bot's
+/// threads: the one whose run holds the seat, the one whose run's message
+/// waits in the seat line, that run's thread, and the time.
+fn two_at_one_seat(
+    runtime: &mut Runtime,
+    received: &std::sync::mpsc::Receiver<super::worker::Order>,
+) -> (String, String, u64, u64) {
+    runtime.desk.stored.settings.threads_cap = Some(1);
+    let time = later();
+    let mut add = |name: &str| {
+        let added = automations(
+            runtime,
+            json!({
+                "call": "add", "name": name, "task": TASK,
+                "schedule": {"kind": "daily", "time": time}, "bot": {"id": "hide"},
+            }),
+        )
+        .expect("the automation is made");
+        (
+            added["id"].as_str().unwrap().to_owned(),
+            added["next_run_at_unix_ms"].as_u64().unwrap(),
+        )
+    };
+    let (first, due) = add("Issues");
+    let (second, _) = add("Releases");
+    assert!(runtime.tick_automations(due));
+    settle(runtime, due);
+    let working = sent(received);
+    let thread_of =
+        |runtime: &mut Runtime, id: &str| show(runtime, id)["thread"]["number"].as_u64().unwrap();
+    let (seated, waiting) = if working.thread == thread_of(runtime, &first) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let thread = thread_of(runtime, &waiting);
+    (seated, waiting, thread, due)
+}
+
+/// Round-3 decisions 8, 17: a run whose message waits for a seat at the
+/// bot's cap longer than five minutes is taken back unsent and the time is
+/// skipped, while the run holding the seat goes on.
+#[test]
+fn a_run_left_waiting_for_a_seat_is_taken_back_and_its_time_skipped() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (seated, waiting, thread, due) = two_at_one_seat(&mut runtime, &received);
+    runtime.tick_automations(due + 4 * MINUTE_MS);
+    assert_eq!(records(&mut runtime, &waiting)[0]["state"], "running");
+    runtime.tick_automations(due + 6 * MINUTE_MS);
+    let skipped = records(&mut runtime, &waiting);
+    assert_eq!(
+        (&skipped[0]["kind"], &skipped[0]["reason"]["kind"]),
+        (&json!("skipped"), &json!("seats_full")),
+        "{skipped:?}"
+    );
+    assert!(
+        runtime
+            .desk
+            .threads
+            .body(thread)
+            .is_some_and(|body| body.queued.is_empty()),
+        "its message is taken back unsent"
+    );
+    assert_eq!(records(&mut runtime, &seated)[0]["state"], "running");
+    assert!(
+        std::iter::from_fn(|| received.try_recv().ok()).all(|order| !matches!(
+            order,
+            super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
+        )),
+        "the message taken back never reaches an agent"
+    );
+}
+
+/// Review S2: a run whose message the operator takes out of the line ends
+/// stopped, by a person's hand, rather than wait for a turn that never
+/// comes; the automation goes on.
+#[test]
+fn a_run_whose_message_the_operator_takes_out_ends_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (_, waiting, thread, due) = two_at_one_seat(&mut runtime, &received);
+    let item = runtime
+        .desk
+        .threads
+        .body(thread)
+        .and_then(|body| body.queued.first().map(|message| message.id))
+        .expect("its message waits");
+    assert!(event(
+        &mut runtime,
+        "desk_queued_remove",
+        json!({"thread": thread, "id": item})
+    ));
+    runtime.snapshot_delta_payload(0);
+    runtime.tick_automations(due + 10_000);
+    let shown = show(&mut runtime, &waiting);
+    assert_eq!(shown["records"][0]["state"], "stopped", "{shown}");
+    assert!(shown["paused"].is_null(), "{shown}");
 }
 
 /// Round-3 decisions 7, 22: deleting the automation's thread stops it, a run
@@ -335,6 +463,25 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
         runtime.snapshot.navigator.agent_scope.automation_asks,
         std::slice::from_ref(&id)
     );
+    // Turned on again, its count starts again: one more run that could not
+    // check does not stop it.
+    automations(&mut runtime, json!({"call": "resume", "id": id})).unwrap();
+    assert!(
+        show(&mut runtime, &id)["outcomes"]
+            .get("unchecked")
+            .is_none()
+    );
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, due);
+    answer(
+        &mut runtime,
+        &received,
+        Some(crate::automations::Outcome::Unchecked),
+        due + 40_000,
+    );
+    let shown = show(&mut runtime, &id);
+    assert!(shown["paused"].is_null(), "{shown}");
+    assert_eq!(shown["outcomes"]["unchecked"], 1);
 }
 
 /// Round-3 decision 4: only the run a thread was woken for reports, and
@@ -396,15 +543,20 @@ fn a_report_is_taken_only_from_a_thread_its_run_woke() {
     assert_eq!(taken["outcome"], "done");
     // The run's message in its thread carries how it ended, which the thread
     // folds a quiet run by.
-    let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
+    let thread = show(&mut runtime, &id)["thread"]["number"]
+        .as_u64()
+        .unwrap();
     let mark = runtime.desk.threads.body(thread).and_then(|body| {
-        body.conversation.items.iter().find_map(|placed| match placed {
-            crate::model::DeskItem::User {
-                author: crate::model::DeskThreadOpener::Automation { run, .. },
-                ..
-            } => run.clone(),
-            _ => None,
-        })
+        body.conversation
+            .items
+            .iter()
+            .find_map(|placed| match placed {
+                crate::model::DeskItem::User {
+                    author: crate::model::DeskThreadOpener::Automation { run, .. },
+                    ..
+                } => run.clone(),
+                _ => None,
+            })
     });
     assert_eq!(
         mark,
@@ -454,6 +606,16 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
         tag: send.tag,
         outcome: super::seat::TurnOutcome::Done,
     });
+    // Resting, the work thread it follows up is not over: it stands in 진행
+    // 중, opened in the room, never in `자동화가`, which holds what an
+    // automation opened (round-3 S17, 정한 것 28).
+    runtime.snapshot_delta_payload(0);
+    let going = json!({"bot": "hide", "place": "all", "ongoing": true});
+    assert!(listed(&mut runtime, going).0.contains(&send.thread));
+    let over = json!({"bot": "hide", "place": "all", "ongoing": false});
+    assert!(!listed(&mut runtime, over).0.contains(&send.thread));
+    let automated = json!({"bot": "hide", "place": "all", "opened": {"kind": "automation"}});
+    assert!(listed(&mut runtime, automated).0.is_empty());
 
     thread_call(
         &mut runtime,
@@ -462,7 +624,11 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
     .unwrap();
     let send = sent(&received);
     assert_eq!(send.thread, ROOM);
-    let seat = runtime.desk.seats.of(ROOM).expect("the conversation's seat");
+    let seat = runtime
+        .desk
+        .seats
+        .of(ROOM)
+        .expect("the conversation's seat");
     let grant = opened_in(&mut runtime, seat, send.adapter);
     let own = add(
         &mut runtime,
@@ -472,7 +638,9 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
     assert!(show(&mut runtime, &own).get("thread").is_none());
     automations(&mut runtime, json!({"call": "run", "id": own})).unwrap();
     settle(&mut runtime, super::super::unix_milliseconds());
-    let thread = show(&mut runtime, &own)["thread"]["number"].as_u64().unwrap();
+    let thread = show(&mut runtime, &own)["thread"]["number"]
+        .as_u64()
+        .unwrap();
     let origin = runtime.desk.threads.line(thread).unwrap().origin.unwrap();
     assert_eq!(origin.conversation, ROOM);
     assert_eq!(
@@ -492,7 +660,100 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
                 .map(crate::model::DeskItem::id)
         })
         .expect("the reply under way");
-    assert_eq!(origin.item, anchor, "the thread starts from the card's reply");
+    assert_eq!(
+        origin.item, anchor,
+        "the thread starts from the card's reply"
+    );
+}
+
+/// Review S1 (round-3 decision 21, `놓치지 않기`): a run's reply is no line
+/// to read, yet a question Hide AI reads in it after the run ended still
+/// stands in 내 차례, not among the read ones, and the automation's next
+/// time is skipped while it does.
+#[test]
+fn a_question_hide_ai_reads_in_a_run_s_reply_stands_for_the_operator() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    answer(
+        &mut runtime,
+        &received,
+        Some(crate::automations::Outcome::Nothing),
+        due + 2_000,
+    );
+    runtime.compose_desk_threads();
+    let section = runtime.snapshot.desk_threads.clone().unwrap();
+    assert!(!section.reads.contains(&1), "{:?}", section.reads);
+    let reply = runtime.desk.threads.line(1).unwrap().last_reply.unwrap();
+    assert!(
+        runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+            number: 1,
+            reply: Some(reply),
+            verdict: Some(("Which board first?".into(), true)),
+            ..Default::default()
+        }])
+    );
+    let section = runtime.snapshot.desk_threads.clone().unwrap();
+    assert!(section.asking.contains(&1), "{:?}", section.asking);
+    assert!(section.resting.is_empty(), "{:?}", section.resting);
+    assert!(runtime.tick_automations(due + DAY_MS));
+    assert_eq!(
+        records(&mut runtime, &id)[0]["reason"]["kind"],
+        "previous_running"
+    );
+}
+
+/// Round-3 decisions 15, 16: a thread a live automation wakes stays out of
+/// the main bot's thread changes, which still tell another thread's, and
+/// the sweep at the thread cap keeps it, however old, while its automation
+/// lives.
+#[test]
+fn a_live_automation_thread_stays_out_of_the_changes_and_outlives_the_sweep() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (_, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    answer(
+        &mut runtime,
+        &received,
+        Some(crate::automations::Outcome::Nothing),
+        due + 2_000,
+    );
+    thread_call(
+        &mut runtime,
+        json!({"send": {"text": "watch EP03 tonight", "intent": "work"}}),
+    )
+    .unwrap();
+    let work = sent(&received);
+    opened(&mut runtime, work.adapter);
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: work.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    let changes = runtime.desk_with_changes(ROOM, "hi".into(), true);
+    assert!(changes.contains(&format!("#{} ", work.thread)), "{changes}");
+    assert!(!changes.contains("#1 "), "{changes}");
+
+    let before = runtime.desk.threads.lines().count();
+    for _ in 0..crate::desk::thread_store::MAX_THREADS {
+        let line = crate::desk::thread_store::ThreadLine::new(0, None, "other work", &[]);
+        let mut body = crate::desk::thread_store::ThreadBody::centre(&line);
+        body.head.text.clone_from(&line.text);
+        let number = runtime.desk.threads.insert(line, body);
+        runtime.desk.threads.save_body(number);
+    }
+    runtime.desk_threads_sweep();
+    assert!(
+        runtime.desk.threads.lines().count() < before + crate::desk::thread_store::MAX_THREADS,
+        "the sweep let older threads go"
+    );
+    assert!(
+        runtime.desk.threads.line(1).is_some(),
+        "the automation's thread stays"
+    );
 }
 
 /// Round-3, scenarios 정한 것 28 and 41: a thread a live automation wakes
@@ -513,16 +774,7 @@ fn a_resting_automation_thread_is_not_over_until_its_automation_ends() {
     );
     runtime.tick_desk_results(u64::MAX);
     runtime.snapshot_delta_payload(0);
-    let list = |runtime: &mut Runtime, read: Value| {
-        let page = thread_call(runtime, json!({"threads": read})).unwrap();
-        let numbers: Vec<u64> = page["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["number"].as_u64().unwrap())
-            .collect();
-        (numbers, page["total"].clone())
-    };
+    let list = listed;
     let going = json!({"bot": "hide", "place": "all", "ongoing": true});
     assert_eq!(list(&mut runtime, going), (vec![], json!(0)), "it rests");
     let over = json!({"bot": "hide", "place": "all", "ongoing": false});
@@ -578,6 +830,7 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         let mut base = json!({
             "name": "인프런 질문 확인", "task": TASK, "bot": {"id": "hide"},
             "method": {"line": "질문 게시판의 미답변을 봐요", "steps": ["로그인 화면이면 못 봄"]},
+            "notify": "collect", "until": {"done": "미답변이 0개"},
         });
         base.as_object_mut()
             .unwrap()
@@ -599,7 +852,11 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
     )
     .unwrap();
     let send = sent(&received);
-    let seat = runtime.desk.seats.of(ROOM).expect("the conversation's seat");
+    let seat = runtime
+        .desk
+        .seats
+        .of(ROOM)
+        .expect("the conversation's seat");
     let grant = opened_in(&mut runtime, seat, send.adapter);
     let caller = crate::workspace_control::desk_caller_id(grant);
     let put = runtime
@@ -611,7 +868,10 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         .expect("the draft is put on the reply");
     let card = &put["draft"];
     assert_eq!((&card["thread"], &card["index"]), (&json!(ROOM), &json!(0)));
-    assert!(runtime.automation_book().is_empty(), "a draft makes nothing");
+    assert!(
+        runtime.automation_book().is_empty(),
+        "a draft makes nothing"
+    );
     runtime.desk_report(super::Report::Seat(
         seat,
         SeatReport::TurnEnded {
@@ -625,14 +885,17 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         .threads
         .body(ROOM)
         .and_then(|body| {
-            body.conversation.items.iter().find_map(|placed| match placed {
-                crate::model::DeskItem::Reply {
-                    id,
-                    automation_drafts,
-                    ..
-                } if *id == item => automation_drafts.first().cloned(),
-                _ => None,
-            })
+            body.conversation
+                .items
+                .iter()
+                .find_map(|placed| match placed {
+                    crate::model::DeskItem::Reply {
+                        id,
+                        automation_drafts,
+                        ..
+                    } if *id == item => automation_drafts.first().cloned(),
+                    _ => None,
+                })
         })
         .expect("the reply carries the draft");
     assert_eq!(drafted.schedule, None, "언제 is the blank");
@@ -653,16 +916,22 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
             .to_owned()
     };
     // The phone sends only what the operator picked; the rest is the card's.
+    // Picked back to the defaults, its notify and end are the operator's.
     let picked = automations(
         &mut runtime,
         json!({
             "call": "add", "schedule": {"kind": "daily", "time": later()},
             "card": {"thread": ROOM, "item": item, "draft": 0},
+            "notify": "found", "until": null,
         }),
     )
     .expect("registered from the phone");
     let id = picked["id"].as_str().unwrap().to_owned();
     let made = show(&mut runtime, &id);
+    assert!(
+        made.get("until").is_none() && made.get("notify").is_none_or(|n| n == "found"),
+        "{made}"
+    );
     assert_eq!(
         (&made["name"], &made["task"], &made["method"]["line"]),
         (
@@ -672,7 +941,11 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         ),
         "{made}"
     );
-    assert_eq!(register(&mut runtime), id, "the same card answers the same one");
+    assert_eq!(
+        register(&mut runtime),
+        id,
+        "the same card answers the same one"
+    );
     assert_eq!(runtime.automation_book().len(), 1);
     let shown = show(&mut runtime, &id);
     assert_eq!(
@@ -682,7 +955,9 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
     );
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, super::super::unix_milliseconds());
-    let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
+    let thread = show(&mut runtime, &id)["thread"]["number"]
+        .as_u64()
+        .unwrap();
     let origin = runtime.desk.threads.line(thread).unwrap().origin.unwrap();
     assert_eq!((origin.conversation, origin.item), (ROOM, item));
 }
@@ -690,6 +965,8 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
 /// Round-3 불러 주기: a calling automation's run ends with Hide's own
 /// question in its thread, which the section names whole; `30분 뒤에 다시`
 /// is Hide's to act on, waking no agent, and calls once more 30 minutes on.
+/// The run goes on until `했어`, so a time of its own meanwhile is skipped
+/// (review S4).
 #[test]
 fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     let root = tempfile::tempdir().unwrap();
@@ -722,14 +999,111 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     )
     .unwrap();
     assert!(
-        received
-            .try_iter()
-            .all(|order| !matches!(order, super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_)))),
+        received.try_iter().all(|order| !matches!(
+            order,
+            super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
+        )),
         "no agent wakes"
     );
-    let again = show(&mut runtime, &id)["again_at_unix_ms"].as_u64().unwrap();
+    let again = show(&mut runtime, &id)["again_at_unix_ms"]
+        .as_u64()
+        .unwrap();
     assert!(again >= now + 29 * MINUTE_MS, "{again}");
     assert!(show(&mut runtime, &id)["thread"].get("ask").is_none());
+    assert_eq!(records(&mut runtime, &id)[0]["state"], "running");
+
+    runtime.tick_automations(again + 1_000);
+    runtime.tick_automations(again + 2_000);
+    runtime.snapshot_delta_payload(0);
+    let ask = show(&mut runtime, &id)["thread"]["ask"].clone();
+    assert_eq!(ask["call"], true, "the call stands again");
+    assert!(
+        received.try_iter().all(|order| !matches!(
+            order,
+            super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
+        )),
+        "calling again wakes no agent"
+    );
+    let due = added["next_run_at_unix_ms"].as_u64().unwrap();
+    assert!(runtime.tick_automations(due));
+    assert_eq!(
+        records(&mut runtime, &id)[0]["reason"]["kind"],
+        "previous_running"
+    );
+    thread_call(
+        &mut runtime,
+        json!({"send": {"thread": 1, "text": "Done", "ask": ask["item"], "way": "choice"}}),
+    )
+    .unwrap();
+    runtime.snapshot_delta_payload(0);
+    let shown = show(&mut runtime, &id);
+    let run = shown["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["kind"] == "run")
+        .cloned()
+        .unwrap();
+    assert_eq!(run["state"], "succeeded", "{shown}");
+    assert!(shown["thread"].get("ask").is_none(), "{shown}");
+}
+
+/// Review S4, rounds 2 and 3: folding a call (×) ends its run as `했어`
+/// would, and no call stands or rings again over the folded one; the next
+/// run's call is its own and rings.
+#[test]
+fn a_folded_call_ends_its_run_and_rings_no_more() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let added = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "name": "Papers", "task": TASK, "bot": {"id": "hide"},
+            "schedule": {"kind": "daily", "time": later()}, "notify": "call",
+        }),
+    )
+    .unwrap();
+    let id = added["id"].as_str().unwrap().to_owned();
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    let now = super::super::unix_milliseconds();
+    settle(&mut runtime, now);
+    answer(&mut runtime, &received, None, now + 2_000);
+    runtime.compose_desk_threads();
+    let asked = runtime
+        .snapshot
+        .desk_threads
+        .as_deref()
+        .and_then(|section| section.asks.iter().find(|ask| ask.thread == 1))
+        .map(|ask| ask.id.clone())
+        .expect("the call stands in 내 차례");
+    assert!(event(
+        &mut runtime,
+        "desk_ask_fold",
+        json!({"id": asked, "status": "dismissed"}),
+    ));
+    runtime.snapshot_delta_payload(0);
+    runtime.tick_automations(now + 10_000);
+    runtime.tick_automations(now + 20_000);
+    runtime.compose_desk_threads();
+    let section = runtime.snapshot.desk_threads.clone().unwrap();
+    assert!(
+        section.asks.iter().all(|ask| ask.thread != 1),
+        "no call rings again: {:?}",
+        section.asks
+    );
+    let run = &records(&mut runtime, &id)[0];
+    assert_eq!(run["state"], "succeeded", "{run}");
+
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, now + 30_000);
+    answer(&mut runtime, &received, None, now + 40_000);
+    runtime.compose_desk_threads();
+    let section = runtime.snapshot.desk_threads.clone().unwrap();
+    assert!(
+        section.asks.iter().any(|ask| ask.thread == 1),
+        "the next run's call rings: {:?}",
+        section.asks
+    );
 }
 
 /// Round-3 S20: a bot automation from before one thread per automation
@@ -767,7 +1141,10 @@ fn a_bot_automation_from_before_keeps_its_runs_threads_and_makes_its_one() {
     settle(&mut runtime, due);
     let records = records(&mut runtime, &id);
     assert_eq!(
-        (&records[0]["thread"]["number"], &records[1]["thread"]["number"]),
+        (
+            &records[0]["thread"]["number"],
+            &records[1]["thread"]["number"]
+        ),
         (&json!(2), &json!(1))
     );
     assert_eq!(show(&mut runtime, &id)["thread"]["number"], 2);
@@ -807,7 +1184,10 @@ fn a_time_missed_across_a_restart_after_its_post_posts_once() {
         (&run["trigger"], &run["thread"]["number"]),
         (&json!("missed"), &json!(1))
     );
-    assert!(runtime.desk.threads.line(2).is_none(), "one thread for the one time");
+    assert!(
+        runtime.desk.threads.line(2).is_none(),
+        "one thread for the one time"
+    );
 }
 
 /// letter-56062 1: a stop that saved the book before its thread's files
@@ -1221,7 +1601,27 @@ fn a_usage_limit_skips_nothing_and_a_sign_in_refused_stops_it() {
         error: OpenError::Login,
         turn: send.tag,
     });
-    assert_eq!(show(&mut runtime, &id)["paused"]["reason"], "login_expired");
+    // The run reads its thread's refusal when the clock follows it, the
+    // one place that does, after the lists took the thread's new state.
+    runtime.snapshot_delta_payload(0);
+    runtime.tick_automations(due + 10_000);
+    let line = runtime
+        .desk
+        .threads
+        .line(1)
+        .map(|line| (line.stopped, line.agent, line.profile.clone()));
+    assert_eq!(
+        show(&mut runtime, &id)["paused"]["reason"],
+        "login_expired",
+        "{line:?} {:?}",
+        records(&mut runtime, &id)
+    );
+    let run = &records(&mut runtime, &id)[0];
+    assert_eq!(
+        (&run["state"], &run["reason"]),
+        (&json!("failed"), &json!("automation_login_expired")),
+        "{run}"
+    );
 }
 
 /// An agent, a folder or a worktree beside a bot names a second runner,

@@ -50,6 +50,7 @@ import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
 import { usePostMenu } from "./usePostMenu";
 import { conversationRow } from "./talkLines";
 import { botBox, EMPTY_BOX, startBox, threadBox, type ThreadStart } from "./deskBoxes";
+import { useTalkStore } from "./voice/talk";
 import { OpeningWords, OriginQuote, useStartMessage } from "./components/desk/origin-quote";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -195,6 +196,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const blocked = useShellStore((s) => `${conversationRow(s.deskThreads, botId)?.blocked && !goesOn.centre ? "centre" : ""}${place.thread !== null && threadRow(place.thread, s.deskThreads)?.blocked && !goesOn.side ? "side" : ""}`);
   const active = activeBox(place, narrow, { centre: blocked.startsWith("centre"), side: blocked.endsWith("side") }, folded);
   const hasConversation = useShellStore((s) => conversationRow(s.deskThreads, botId) !== null);
+  // The room's own box talks (its conversation's, `targetBox`).
+  const talking = useTalkStore((s) => s.talk?.box === botBox(botId));
 
   if (!desk) return null;
   const head = (
@@ -207,6 +210,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       onTopic={hasConversation ? () => actions.deskNewTopic(botId) : null}
       onNow={() => actions.deskGlanceTop()}
       onUnfold={folded ? () => actions.deskPanelFold(false) : null}
+      talking={talking}
     />
   );
   return (
@@ -455,11 +459,15 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
   // the operator works, so it covers nothing for the close chords, and ⌘W closes a tab (B6). 파일 is a tab, which Escape
   // never steps back from (B17).
   useEscapeLayer(floating && session === null, () => actions.deskHideDesk(), false, true);
-  // The keyboard goes back to the card or chip that opened a thread's desk.
+  // The keyboard goes back to the card or chip in the thread that opened its desk, when the desk folds with the thread
+  // still standing (Escape, ⌘E, ✕). Only what is inside the thread is kept: a panel tab, the head or the conversation
+  // holding the keyboard as the left opened is not its opener, and a tab switch or the settings take the thread and
+  // so the chip away, leaving the keyboard where that press put it (mission-168 scenario S13).
   const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (floating) {
-      if (!opener.current) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const held = document.activeElement;
+      if (!opener.current) opener.current = held instanceof HTMLElement && held.closest("[data-hide-bot-thread]") ? held : null;
       return;
     }
     const back = opener.current;

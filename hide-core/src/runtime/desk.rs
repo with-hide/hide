@@ -96,6 +96,8 @@ struct Post<'a> {
     source: Option<crate::model::DeskThreadSource>,
     /// Where the operator posted it from; none for an automation's.
     surface: Option<crate::product_analytics::ActiveSurface>,
+    /// Spoken in talk mode (`DeskThreadSend::spoken`).
+    spoken: bool,
 }
 
 /// Whether Hide Bot takes posts on this machine (`Runtime::desk_posts`).
@@ -464,7 +466,7 @@ struct Turn {
     /// The files it opened for the operator, which its reply carries.
     files: Vec<crate::model::DeskReplyFile>,
     /// The automation drafts its agent put on its reply (`hide automation
-    /// add --draft`, round-3 카드), which its reply carries.
+    /// draft`, round-3 카드), which its reply carries.
     drafts: Vec<crate::automations::DraftCard>,
     /// ■ gave its message back to the box (`desk_stop`), so a second ■
     /// before the turn ends gives nothing more.
@@ -838,6 +840,8 @@ pub(super) struct Answering {
     /// profile it is admitted on, which its conversation moves to when its
     /// turn starts; none for every other reply, which goes on its thread's.
     pub pick: Option<crate::model::DeskSelection>,
+    /// Spoken in talk mode (`DeskThreadSend::spoken`).
+    pub spoken: bool,
 }
 
 /// Who a window's or a connection's post is from and where it was asked
@@ -853,6 +857,8 @@ pub(super) struct PostFrom<'a> {
     pub context: Option<&'a str>,
     /// The pick a hotkey message was sent with (`DeskThreadSend::pick`).
     pub pick: Option<crate::model::DeskSelection>,
+    /// Spoken in talk mode (`DeskThreadSend::spoken`).
+    pub spoken: bool,
 }
 
 /// What reaches a source message's agent (mission-156, E2; round 2 A5): its
@@ -1587,6 +1593,7 @@ impl Runtime {
             source,
             context,
             pick,
+            spoken,
         } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
         // A source conversation runs on the bot's own settings and leaves
@@ -1610,6 +1617,7 @@ impl Runtime {
             to_agent: context.map(|context| with_context(text, context)),
             source,
             surface,
+            spoken,
         })?;
         // The box's pick was for this post alone: the next one starts from
         // the bot's own agent, model and effort again (D-10, B8).
@@ -1639,20 +1647,7 @@ impl Runtime {
         if let Some(made) = self.desk.threads.by_intent(&post.intent, None) {
             return Ok(made);
         }
-        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
-        let selection = self.desk_post_selection(&bot, post.selection);
-        let agent = selection.agent.ok_or("desk_agent_missing")?;
-        // A message waits in the seat line while its agent is still read or
-        // set up; one the machine cannot run is a person's to fix.
-        if !matches!(
-            self.desk_agent_state(agent),
-            DeskAgentState::Ready
-                | DeskAgentState::Checking
-                | DeskAgentState::NotFetched
-                | DeskAgentState::Preparing
-        ) {
-            return Err("desk_agent_missing");
-        }
+        let (bot, selection) = self.desk_automation_runner(&post)?;
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
             // The thread starts from the reply holding the automation's
@@ -1673,6 +1668,7 @@ impl Runtime {
             to_agent: Some(post.to_agent),
             source: None,
             surface: None,
+            spoken: false,
         })?;
         if let Some(line) = self.desk.threads.line_mut(thread) {
             line.reporting = post.reporting;
@@ -1681,6 +1677,30 @@ impl Runtime {
         // As a window's post does: the room shows it and its seat line moves.
         self.desk_changed();
         Ok(thread)
+    }
+
+    /// The bot automation `post` writes to and the agent and profile its
+    /// run takes (`desk_post_selection`): refused `desk_bot_unknown` for a
+    /// bot that is gone and `desk_agent_missing` for an agent the machine
+    /// cannot run, a person's to fix; a message waits in the seat line while
+    /// its agent is still read or set up.
+    pub(in crate::runtime) fn desk_automation_runner(
+        &self,
+        post: &AutomationPost,
+    ) -> Result<(String, crate::model::DeskSelection), &'static str> {
+        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
+        let selection = self.desk_post_selection(&bot, post.selection.clone());
+        let agent = selection.agent.ok_or("desk_agent_missing")?;
+        if !matches!(
+            self.desk_agent_state(agent),
+            DeskAgentState::Ready
+                | DeskAgentState::Checking
+                | DeskAgentState::NotFetched
+                | DeskAgentState::Preparing
+        ) {
+            return Err("desk_agent_missing");
+        }
+        Ok((bot, selection))
     }
 
     /// The agent a post to `bot` takes: `picked`, else the bot's own, else
@@ -1752,6 +1772,7 @@ impl Runtime {
             to_agent,
             source,
             surface,
+            spoken,
         } = post;
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -1865,6 +1886,7 @@ impl Runtime {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken,
         });
         if centre {
             line.number = conversation::number(line.bot.as_deref())?;
@@ -1938,6 +1960,7 @@ impl Runtime {
             intent,
             context,
             pick,
+            spoken,
         } = answering;
         let selected = self.desk.stored.selection.agent;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -2045,6 +2068,7 @@ impl Runtime {
                 attachments: files,
                 author,
                 intent,
+                spoken,
             });
             self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
             return Ok(id);
@@ -2059,6 +2083,7 @@ impl Runtime {
                 attachments: files,
                 author,
                 intent,
+                spoken,
             });
             self.push_notice(thread, DeskNotice::RestartInRoom, Some(agent), None);
             return Ok(id);
@@ -2096,6 +2121,7 @@ impl Runtime {
                 attachments: files,
                 author,
                 intent,
+                spoken,
             });
             self.desk.threads.changed(thread);
             self.automation_call_answered(&automation, again);
@@ -2122,6 +2148,7 @@ impl Runtime {
             intent,
             hotkey: None,
             turn: None,
+            spoken,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -2283,6 +2310,7 @@ impl Runtime {
             attachments,
             author,
             intent,
+            spoken,
             ..
         }) = body
             .conversation
@@ -2309,6 +2337,7 @@ impl Runtime {
                 intent,
                 hotkey,
                 turn: order,
+                spoken,
             },
         );
     }
@@ -2617,6 +2646,7 @@ impl Runtime {
                 attachments,
                 author: message.author,
                 intent: message.intent,
+                spoken: message.spoken,
             });
             id
         });
@@ -4262,25 +4292,17 @@ impl Runtime {
                 // thread on its agent and session, held (mission-163 switch).
                 let switched =
                     thread.is_some_and(|thread| self.desk_switch_failed(thread, adapter));
-                let mut opened_by = None;
-                if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
-                    if !switched {
-                        line.stopped = Some(if error == OpenError::Login {
-                            ThreadStopped::SignIn
-                        } else {
-                            ThreadStopped::Process
-                        });
-                    }
-                    opened_by = line.opener.automation().map(|automation| {
-                        (
-                            automation.to_owned(),
-                            self.desk.bots.owner(line.bot.as_deref()).to_owned(),
-                        )
+                // A bot automation's run reads its thread's sign-in refusal
+                // when it follows the thread (`follow_bot_run`, B15).
+                if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread))
+                    && !switched
+                {
+                    line.stopped = Some(if error == OpenError::Login {
+                        ThreadStopped::SignIn
+                    } else {
+                        ThreadStopped::Process
                     });
                 }
-                // An automation's post its agent refused for the sign-in
-                // stops that automation (PRD bot-automation B15), when it
-                // still writes to that bot with that agent.
                 // The account that refused: the seat's process opened in its
                 // thread's profile (mission-132).
                 let profile = self
@@ -4288,11 +4310,6 @@ impl Runtime {
                     .seats
                     .get(seat)
                     .and_then(|held| held.profile.clone());
-                if error == OpenError::Login
-                    && let Some((automation, bot)) = opened_by
-                {
-                    self.automation_post_signed_out(&automation, &bot, adapter, profile.as_deref());
-                }
                 if error == OpenError::Login {
                     self.desk.sign_in.insert((adapter, profile.clone()), false);
                 }
@@ -4937,6 +4954,7 @@ impl Runtime {
             },
             lane: self.desk.stored.lane.clone(),
             bots,
+            spoken_posts: true,
         }));
         self.compose_desk_threads();
         // The section is composed once the worker stands.
@@ -9503,6 +9521,7 @@ mod tests {
                 intent: None,
                 hotkey: None,
                 turn: None,
+                spoken: false,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

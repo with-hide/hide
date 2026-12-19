@@ -206,12 +206,16 @@ impl Runtime {
             (wanted, going)
         });
         let opened = read.opened.as_ref();
-        // A thread a live automation still wakes rests between its runs: it
-        // is not over, so 끝남 leaves it to `자동화가` (round-3, scenarios
-        // 정한 것 28, 41).
-        let resting = (read.ongoing == Some(false)
-            && !matches!(opened, Some(crate::model::DeskThreadsOpened::Automation)))
-        .then(|| self.automation_threads());
+        // A thread a live automation still wakes rests between its runs and
+        // is not over (round-3, scenarios 정한 것 28, 41): one an automation
+        // opened leaves 끝남 to `자동화가`; a work thread a bot's follow-up
+        // wakes was opened in the room, so it stands in 진행 중 with its
+        // next time, the work it was given not done.
+        let automated = self.automation_threads();
+        let by_automation = |line: &ThreadLine| line.opener.automation().is_some();
+        let followed = |line: &ThreadLine| automated.contains(&line.number) && !by_automation(line);
+        let resting = read.ongoing == Some(false)
+            && !matches!(opened, Some(crate::model::DeskThreadsOpened::Automation));
         let mut lines: Vec<&ThreadLine> = self
             .desk
             .threads
@@ -237,15 +241,11 @@ impl Runtime {
                     .is_none_or(|unread| unread.contains(&line.number))
             })
             .filter(|line| {
-                ongoing
-                    .as_ref()
-                    .is_none_or(|(wanted, going)| going.contains(&line.number) == *wanted)
+                ongoing.as_ref().is_none_or(|(wanted, going)| {
+                    (going.contains(&line.number) || followed(line)) == *wanted
+                })
             })
-            .filter(|line| {
-                resting
-                    .as_ref()
-                    .is_none_or(|resting| !resting.contains(&line.number))
-            })
+            .filter(|line| !resting || !(automated.contains(&line.number) && by_automation(line)))
             .collect();
         let total = needle
             .is_empty()
@@ -767,6 +767,7 @@ mod tests {
                     attachments: Vec::new(),
                     author: Default::default(),
                     intent: None,
+                    spoken: false,
                 });
                 id
             })

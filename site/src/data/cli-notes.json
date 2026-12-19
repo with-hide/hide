@@ -410,6 +410,10 @@
     "line": "Tells how one run of a bot automation ended, from the bot thread it woke: found, nothing, unchecked when it could not check, or done when its --until-done condition holds; a run that reports nothing counts as found.",
     "example": "hide automation report nothing --note 'No unanswered questions'"
   },
+  "automation draft": {
+    "line": "Puts an automation as a draft card on the reply a Hide Bot bot is writing, from its thread, with --schedule left out when the time is the operator's to choose; nothing is made until the operator registers the card with one press.",
+    "example": "hide automation draft --name 'Course questions' --brief 'Find unanswered course questions' --bot Creator"
+  },
   "pane read": {
     "line": "Prints the last lines of a pane, unwrapped, so you can see what its program last showed.",
     "example": "hide pane read w1:p2 --lines 20"

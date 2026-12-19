@@ -186,6 +186,7 @@ mod tests {
             attachments: Vec::new(),
             author: DeskThreadOpener::default(),
             intent: None,
+            spoken: false,
         }
     }
 

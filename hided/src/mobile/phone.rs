@@ -2745,7 +2745,8 @@ fn automation_event(message: &Value, listed: &PhoneAutomations) -> Result<Vec<u8
 fn draft_registered(message: &Value) -> Result<Value, &'static str> {
     let card = message.get("card").ok_or("invalid_request")?;
     let number = |key: &str| card.get(key).and_then(Value::as_u64);
-    let (Some(thread), Some(item), Some(draft)) = (number("thread"), number("item"), number("draft"))
+    let (Some(thread), Some(item), Some(draft)) =
+        (number("thread"), number("item"), number("draft"))
     else {
         return Err("invalid_request");
     };
