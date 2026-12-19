@@ -121,18 +121,19 @@ pub(super) fn answer(
     at: u64,
 ) -> super::seat::Send {
     let send = sent(received);
-    answer_to(runtime, &send, report, at);
+    answer_to(runtime, (0, &send), report, at);
     send
 }
 
-/// The turn of run message `send` in its thread, as `answer` takes it.
+/// The turn of run message `send` in its thread, in seat `seat`, as
+/// `answer` takes it.
 fn answer_to(
     runtime: &mut Runtime,
-    send: &super::seat::Send,
+    (seat, send): (usize, &super::seat::Send),
     report: Option<crate::automations::Outcome>,
     at: u64,
 ) {
-    let grant = opened(runtime, send.adapter);
+    let grant = opened_in(runtime, seat, send.adapter);
     if let Some(outcome) = report {
         let caller = crate::workspace_control::desk_caller_id(grant);
         runtime
@@ -335,7 +336,7 @@ fn room_turn_ends(runtime: &mut Runtime, send: &super::seat::Send) {
 fn three_at_once(
     runtime: &mut Runtime,
     received: &std::sync::mpsc::Receiver<super::worker::Order>,
-) -> (u64, [super::seat::Send; 3]) {
+) -> (u64, [(usize, super::seat::Send); 3]) {
     runtime.desk.stored.settings.threads_cap = Some(4);
     let time = later();
     let (_, due) = add_named(runtime, "Questions", &time);
@@ -343,7 +344,15 @@ fn three_at_once(
     add_named(runtime, "Comments", &time);
     assert!(runtime.tick_automations(due));
     settle(runtime, due);
-    (due, [(); 3].map(|()| sent(received)))
+    let next = || loop {
+        match received.try_recv().expect("no Send order") {
+            super::worker::Order::Seat(seat, super::seat::SeatOrder::Send(send)) => {
+                return (seat, *send);
+            }
+            _ => continue,
+        }
+    };
+    (due, [(); 3].map(|()| next()))
 }
 
 /// When run `send`'s reply came, which its result is told from.
@@ -366,8 +375,8 @@ fn replied_at(runtime: &Runtime, send: &super::seat::Send) -> u64 {
 fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_result() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let (due, [found, quiet, last]) = three_at_once(&mut runtime, &received);
-    answer_to(&mut runtime, &found, None, due + 10_000);
+    let (due, [(one, found), (two, quiet), (three, last)]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, (one, &found), None, due + 10_000);
     let first = replied_at(&runtime, &found);
     assert!(
         !runtime.tick_desk_results(first + 60_000),
@@ -375,12 +384,12 @@ fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_resu
     );
     answer_to(
         &mut runtime,
-        &quiet,
+        (two, &quiet),
         Some(crate::automations::Outcome::Nothing),
         due + 20_000,
     );
     assert!(!runtime.tick_desk_results(first + 6 * MINUTE_MS));
-    answer_to(&mut runtime, &last, None, due + 30_000);
+    answer_to(&mut runtime, (three, &last), None, due + 30_000);
     assert!(runtime.tick_desk_results(first + 8 * MINUTE_MS));
     let told = sent(&received);
     assert_eq!(told.thread, ROOM);
@@ -403,8 +412,8 @@ fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_resu
 fn a_run_that_ends_past_ten_minutes_of_the_first_result_comes_on_its_own() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let (due, [early, quiet, late]) = three_at_once(&mut runtime, &received);
-    answer_to(&mut runtime, &early, None, due + 10_000);
+    let (due, [(one, early), (two, quiet), (three, late)]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, (one, &early), None, due + 10_000);
     let first = replied_at(&runtime, &early);
     let bundle = super::results::BUNDLE_MS;
     assert!(!runtime.tick_desk_results(first + bundle - 1));
@@ -414,11 +423,11 @@ fn a_run_that_ends_past_ten_minutes_of_the_first_result_comes_on_its_own() {
     room_turn_ends(&mut runtime, &told);
     answer_to(
         &mut runtime,
-        &quiet,
+        (two, &quiet),
         Some(crate::automations::Outcome::Nothing),
         due + 20_000,
     );
-    answer_to(&mut runtime, &late, None, due + 30_000);
+    answer_to(&mut runtime, (three, &late), None, due + 30_000);
     assert!(runtime.tick_desk_results(u64::MAX));
     let told = sent(&received);
     assert_eq!(results_in(&told), [late.thread], "on its own");
