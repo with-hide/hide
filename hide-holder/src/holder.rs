@@ -702,9 +702,10 @@ impl Holder {
             let _ = child.kill();
             return Err(format!("the program's session: {error}"));
         }
-        // Started: from here a failure ends the session it started.
+        // Started: from here a failure ends and reaps the session it started.
         let started = Started {
             session: Some(session),
+            child: Some(child),
             log: log.clone(),
         };
         // The program and `running` in one write of the record: the window
@@ -733,7 +734,7 @@ impl Holder {
             .take_writer()
             .map_err(|error| format!("the PTY's input: {error}"))?;
         let master = PtyMaster(Arc::new(Mutex::new(Some(master))));
-        let session = started.keep();
+        let (session, mut child) = started.keep();
 
         let (sender, events) = mpsc::channel();
         let pane = Arc::new(Mutex::new(pane));
@@ -1501,23 +1502,40 @@ impl Holder {
 }
 
 /// A session started but not yet handed to the holder: dropped on a failed
-/// start, it ends what it started.
+/// start, it ends what it started and reaps the direct child so Unix does not
+/// leave it as a zombie through the whole `TREE_END_LIMIT` wait.
 struct Started {
     session: Option<Session>,
+    child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
     log: Log,
 }
 
 impl Started {
-    fn keep(mut self) -> Session {
-        self.session.take().expect("a started session is kept once")
+    fn keep(mut self) -> (Session, Box<dyn portable_pty::Child + Send + Sync>) {
+        (
+            self.session.take().expect("a started session is kept once"),
+            self.child.take().expect("a started child is kept once"),
+        )
     }
 }
 
 impl Drop for Started {
     fn drop(&mut self) {
+        let reaper = self.child.take().and_then(|mut child| {
+            thread::Builder::new()
+                .name("start-cleanup-reaper".to_owned())
+                .spawn(move || {
+                    let _ = child.wait();
+                })
+                .ok()
+        });
         if let Some(mut session) = self.session.take() {
             let ended = session.end(TREE_END_LIMIT);
-            if !matches!(ended, Ok(SessionEnd::Ended)) {
+            if matches!(ended, Ok(SessionEnd::Ended)) {
+                if let Some(reaper) = reaper {
+                    let _ = reaper.join();
+                }
+            } else {
                 self.log.event(
                     "holder.start_cleanup_unconfirmed",
                     &[("end", format!("{ended:?}").into())],

@@ -464,6 +464,10 @@ fn a_holder_that_fails_after_claim_reports_before_waiting_on_the_records_lock() 
     assert_eq!(end_reason(&ended), EndReason::StartFailed, "{ended:?}");
     let log = std::fs::read_to_string(&log_path).unwrap();
     assert!(
+        !log.contains("holder.start_cleanup_unconfirmed"),
+        "Started::drop reaped its child session instead of waiting out TREE_END_LIMIT: {log}"
+    );
+    assert!(
         !log.contains("holder.record_unwritten"),
         "claim.end ran after report() and succeeded once the lock cleared: {log}"
     );
