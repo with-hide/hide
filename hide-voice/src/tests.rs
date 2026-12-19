@@ -423,9 +423,10 @@ fn model_load_and_phrase_notes_report_latency() {
     let (entered, release) = gate_in(&rig.gate);
     let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
-    // 740 ms of speech + 200 ms tail = 940 ms, distinct from every other unit
-    // test so parallel tests sharing the process-wide reporter cannot match it.
-    send(&mut session, &speech(740));
+    // 1400 ms of speech + 200 ms tail = 1600 ms, loud at its end (1400 % 400 = 200)
+    // and distinct from every other unit test so parallel tests sharing the
+    // process-wide reporter cannot match it.
+    send(&mut session, &speech(1_400));
     send(&mut session, &hush(600));
     entered.recv_timeout(Duration::from_secs(10)).unwrap();
     // Wait until the monotonic clock advances at least 5 ms while the phrase
@@ -444,7 +445,7 @@ fn model_load_and_phrase_notes_report_latency() {
         match note {
             Note::ModelLoaded { .. } => saw_load = true,
             Note::Phrase {
-                millis: 940,
+                millis: 1_600,
                 words,
                 transcribe_ms,
                 wait_ms,
@@ -462,7 +463,7 @@ fn model_load_and_phrase_notes_report_latency() {
         }
     }
     assert!(saw_load, "expected Note::ModelLoaded");
-    assert!(saw_phrase, "expected Note::Phrase for the 940 ms phrase");
+    assert!(saw_phrase, "expected Note::Phrase for the 1600 ms phrase");
 }
 
 #[test]
