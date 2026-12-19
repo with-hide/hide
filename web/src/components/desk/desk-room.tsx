@@ -15,8 +15,6 @@ import type { NowPart } from "../../deskNow";
 import { NowButton } from "./glance-now";
 import { FileDropZone } from "./file-drop";
 import { ESCAPE_PLACE } from "../../escapeStops";
-import { useDeskFocusSide } from "../../viewFocus";
-import { FocusVeil } from "../focus-veil";
 import { EntryDropdown, type MenuEntry } from "../entry-menu";
 
 /** One arrow key on a focused edge moves it this many pixels, as the lane's divider does. */
@@ -252,16 +250,9 @@ export function DeskRoom({ head = null, chat, side = null, panel = null, strip =
   const { t } = useInterfaceTranslation();
   const [room, available, reach] = useRoomWidth();
   const [guide, setGuide] = useState<number | null>(null);
-  const focusSide = useDeskFocusSide();
   const placed = roomWidths(available, reach, widths, side !== null, panel !== null, strip !== null ? DESK_WIDTHS.strip : null);
   const narrow = available > 0 && roomWidths(available, reach, widths, true).sessionFloats;
   const cover = wide && side !== null && !placed.stripped;
-  // Soft veil applies only when both the main conversation and right panel sit
-  // side by side; folded, widened, narrow floating, or left-card-scrimmed rooms
-  // leave one side active with no veil (`docs/ui-behavior/hide-bot/room.md`).
-  const bothShown = side !== null && panel === null && !cover && !(available > 0 && placed.sessionFloats) && !placed.stripped;
-  const chatVeiled = bothShown && focusSide === "side";
-  const sideVeiled = bothShown && focusSide === "centre";
   // The left covers the room from its left: no edge drags its width there.
   const leftCovers = placed.panelCovers || expanded;
   useLayoutEffect(() => {
@@ -277,10 +268,7 @@ export function DeskRoom({ head = null, chat, side = null, panel = null, strip =
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     {head}
     <div ref={room} className="relative flex min-h-0 min-w-0 flex-1" data-desk-room={state}>
-      <main className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col" data-desk-chat-column="true">
-        {chat}
-        {bothShown ? <FocusVeil soft veiled={chatVeiled} className="z-20" data-desk-veil={chatVeiled ? "true" : "false"} /> : null}
-      </main>
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-chat-column="true">{chat}</main>
       {side !== null ? (
         <aside
           aria-label={t("desk.room.side")}
@@ -298,7 +286,6 @@ export function DeskRoom({ head = null, chat, side = null, panel = null, strip =
           {/* The side stays mounted under its strip, hidden: it owns what the left draws of it (a thread's list), which
               must keep following the core while only its strip shows. */}
           <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", placed.stripped && "hidden")} data-desk-side-body={placed.stripped ? "hidden" : "shown"}>{side}</div>
-          {bothShown ? <FocusVeil soft veiled={sideVeiled} className="z-20" data-desk-veil={sideVeiled ? "true" : "false"} /> : null}
         </aside>
       ) : null}
       {panel !== null ? (

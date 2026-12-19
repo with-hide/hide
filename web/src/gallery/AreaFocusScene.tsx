@@ -6,13 +6,14 @@ import { AgentAreas } from "../AgentAreas";
 import { createAreaTree, type AreaAdapter } from "../AreaTree";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { RemotePaneCanvas } from "../PaneGrid";
+import { PairLayer } from "../PairLayer";
 import type { RemoteView } from "../remote";
 import type { AgentLayout } from "../agentLayout";
-import type { AgentRow, Checkout, PaneLayout, PaneRow, SnapshotRest, Tab, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { AgentRow, Checkout, EditorDocumentSnapshot, EditorTabSnapshot, PaneLayout, PaneRow, SnapshotRest, Tab, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { useShellStore } from "../store";
 import { applyTerminalTheme, feedChunks, focusTerminal } from "../terminals";
 import { useUiStore } from "../ui";
-import { DisplayTab } from "../ViewAreas";
+import { DisplayTab, ViewAreas } from "../ViewAreas";
 import { installKeyboardOwner, noteKeyboardOwner, useKeyboardOwner } from "../viewFocus";
 import { VIEW_WORDS } from "../viewLayout";
 import { emptyScope, legacyRest } from "../../test/legacyAgentScope";
@@ -114,12 +115,13 @@ function ViewAreasPanel({ workspaceId, owner, actions, kind = "file" }: { worksp
   return <Tree layout={layout} adapter={adapter} />;
 }
 
-function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" }) {
+function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" | "focus-mode" | "focus-mode-view-focused" }) {
   const owner = useKeyboardOwner();
   const actions = useMemo(() => createActions(() => true), []);
   const zoomed = state === "zoomed";
-  const withView = state === "beside-view" || state === "beside-view-focused" || state === "beside-page";
-  const viewFocused = state === "beside-view-focused";
+  const focusMode = state === "focus-mode" || state === "focus-mode-view-focused";
+  const withView = state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || focusMode;
+  const viewFocused = state === "beside-view-focused" || state === "focus-mode-view-focused";
   const isDevice = state === "device";
 
   const p1 = useMemo(() => makePane("focus-p1", "Claude Code", "포커스 테두리 손보기", isDevice ? "mac-mini" : "local"), [isDevice]);
@@ -231,12 +233,32 @@ function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-vie
         headers: {},
       },
       workspace_view: {
-        device_id: "local", path: "/fixture/hide", open: withView, tray: { tab_id: tabId, shown: withView, count: 2 },
+        device_id: "local", path: "/fixture/hide", open: withView,
+        tray: { tab_id: tabId, shown: withView, count: 2, ...(focusMode ? { pair: { tab_id: tabId, pane_id: p1.id, alone: false, folded: [] } } : {}) },
+        ...(focusMode ? {
+          pair_mode: { on: true, ratio: 0.5 },
+          layout: {
+            root: { area: { id: "v1", active: "d1", displays: [
+              { id: "d1", label: "한글 노트.md", kind: "file", state: "open", tab_id: "et1", preview: false, committed: null, reason: null, path: "/fixture/hide/한글 노트.md" },
+              { id: "d2", label: "검증 결과.md", kind: "file", state: "open", tab_id: "et2", preview: false, committed: null, reason: null, path: "/fixture/hide/검증 결과.md" },
+            ] } },
+            active_area: "v1",
+            display_count: 2,
+            limits: { areas: 6, depth: 3, displays: 32 },
+          },
+        } : {}),
         tool: null, document_width: null, explorer: false, panel_width: null,
         lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: agentLayout,
       },
     }, [claudeAgent]);
-    useShellStore.setState({ agents: [claudeAgent], focusedPaneId: p1.id, rest: rest as unknown as SnapshotRest });
+    const editorTabs: EditorTabSnapshot[] = focusMode ? [
+      { id: "et1", device_id: "local", workspace_id: "ws-focus", checkout_id: checkout.id, path: "/fixture/hide/한글 노트.md", label: "한글 노트.md", kind: "file", diff_committed: null, markdown_live: false, wrap: true, dirty: false, preview: false },
+      { id: "et2", device_id: "local", workspace_id: "ws-focus", checkout_id: checkout.id, path: "/fixture/hide/검증 결과.md", label: "검증 결과.md", kind: "file", diff_committed: null, markdown_live: false, wrap: true, dirty: false, preview: false },
+    ] : [];
+    const editorDocs: Record<string, EditorDocumentSnapshot> = focusMode ? {
+      et1: { path: "/fixture/hide/한글 노트.md", language: "markdown", document_kind: "markdown", contents_utf8: CONTENT, revision: "sha256:0", dirty: false, readonly_reason: null, conflict: null, save: null },
+    } : {};
+    useShellStore.setState({ agents: [claudeAgent], focusedPaneId: p1.id, rest: rest as unknown as SnapshotRest, ...(focusMode ? { editor: { tabs: editorTabs, active_tab_id: "et1" }, documents: editorDocs } : {}) });
     useUiStore.setState({ screen: { kind: "workspace" } as never, overviewOpen: false, paneConversation: null });
 
     const frame = requestAnimationFrame(() => {
@@ -254,7 +276,18 @@ function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-vie
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [checkout, tab, paneLayout, agentLayout, p1, p2, p3, withView, viewFocused, isDevice]);
+  }, [checkout, tab, paneLayout, agentLayout, p1, p2, p3, withView, viewFocused, isDevice, focusMode]);
+
+  if (focusMode) {
+    return (
+      <div data-gallery-scene="area-focus" data-gallery-state={state} data-workspace-screen={checkout.id} className="relative flex h-full min-h-0 min-w-0 bg-pane-canvas text-foreground">
+        <PairLayer checkout={checkout} paneId={p1.id} alone={false} paneWidth={640} covered={false} actions={actions} />
+        <div className="absolute bottom-0 right-0 top-(--size-tab-strip) z-20 flex min-h-0 w-1/2 flex-col border-l border-border bg-pane-canvas">
+          <ViewAreas actions={actions} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div data-gallery-scene="area-focus" data-gallery-state={state} data-workspace-screen={checkout.id} className="flex h-full min-h-0 min-w-0 bg-pane-canvas text-foreground">
@@ -282,7 +315,7 @@ export function AreaFocusScene({ theme, palette = "neutral", state }: { theme: "
     return remove;
   }, [theme, palette, state]);
 
-  if (state === "split" || state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || state === "zoomed" || state === "device") {
+  if (state === "split" || state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || state === "zoomed" || state === "device" || state === "focus-mode" || state === "focus-mode-view-focused") {
     return <TooltipProvider><PaneFocusDemo state={state} /></TooltipProvider>;
   }
   return (

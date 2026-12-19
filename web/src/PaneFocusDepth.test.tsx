@@ -523,6 +523,53 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     expect(container.querySelector("[data-pane-veil]")).toBeNull();
     expect(container.querySelector("[data-view-veil]")).toBeNull();
 
+    // A connected-device pane in focus mode also draws no veil while keyboard is on a View area.
+    const rp1 = makePane("remote:d1:p1", "Remote Claude", "d1");
+    const remoteTab: Tab = {
+      id: "rt1", workspace_id: "rws1", checkout_id: "rc1", label: "Remote", empty: false, delegated: false,
+      panes: [rp1], sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: rp1.id },
+    };
+    const remoteCheckout: Checkout = {
+      id: "rc1", workspace_id: "rws1", label: "srv", path: "/srv/app", branch: "main", purpose: null,
+      is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "rt1",
+      strip: [], next_tab_label: "2", tabs: [remoteTab], agent_scope: emptyScope(),
+    };
+    await act(async () => {
+      useShellStore.setState({
+        focusedPaneId: rp1.id,
+        rest: {
+          ...baseRest,
+          navigator: {
+            ...baseRest.navigator,
+            focused_device_id: "d1",
+            focused_checkout_id: "rc1",
+            devices: [
+              ...(baseRest.navigator?.devices ?? []),
+              { id: "d1", kind: "ssh", label: "srv", state: "connected", message: null, ssh_alias: "srv", agent_count: 1, test: null, agent_scope: emptyScope() },
+            ],
+          },
+          status: {
+            ...baseRest.status,
+            remote: [{ target_id: "d1", state: "connected", session: { workspaces: [{ id: "rws1", checkouts: [remoteCheckout] }], agents: [], tabs: [remoteTab], layouts: [], focused_pane_id: rp1.id } }],
+          },
+          workspace_view: {
+            ...workspaceView,
+            device_id: "d1",
+            path: "/srv/app",
+            tray: { tab_id: "rt1", shown: true, count: 2, pair: { tab_id: "rt1", pane_id: rp1.id, alone: false, folded: [] } },
+          },
+        } as unknown as SnapshotRest,
+      });
+      noteKeyboardOwner({ kind: "view", workspace: "rc1", areaId: "v1" });
+      root.render(
+        <TooltipProvider>
+          <PairLayer checkout={remoteCheckout} paneId={rp1.id} alone={false} paneWidth={450} covered={false} actions={actions} />
+        </TooltipProvider>,
+      );
+    });
+    expect(container.querySelector(`[data-pair-pane="${rp1.id}"] [data-pane-view="${rp1.id}"]`)).not.toBeNull();
+    expect(container.querySelector("[data-pane-veil]")).toBeNull();
+
     // Leaving focus mode restores the depth veil on split panes and split View areas.
     await act(async () => {
       useShellStore.setState({

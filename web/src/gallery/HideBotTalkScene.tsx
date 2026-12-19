@@ -16,7 +16,6 @@ import { NOTHING_UNDER_WAY } from "../pairing";
 import type { Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskLiveTurn, DeskOutsidePlace, DeskSection, DeskThreadAsk, DeskThreadChildSession, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskTurnLine, Mission } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
-import { installKeyboardOwner } from "../viewFocus";
 import { AGENTS, OUTPUTS, storyJobs } from "./deskSceneData";
 import { missionFixture } from "./MissionScene";
 
@@ -468,7 +467,6 @@ export function HideBotTalkScene({ params }: { params: URLSearchParams }) {
   if (!HIDE_BOT_TALK_SCENES.some((scene) => scene.state === state)) throw new Error(`Unknown Hide Bot conversation scene ${state}`);
   const now = useMemo(() => Date.now(), []);
   const actions = useMemo(() => createActions(() => true), []);
-  useLayoutEffect(() => installKeyboardOwner(), []);
   useLayoutEffect(() => {
     const at = clockOf(state, now);
     const shown = drawn(state, now);

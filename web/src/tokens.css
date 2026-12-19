@@ -43,7 +43,6 @@
   --color-background: var(--background);
   --color-pane-canvas: var(--pane-canvas);
   --color-pane-veil: var(--pane-veil);
-  --color-pane-veil-soft: var(--pane-veil-soft);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -622,7 +621,6 @@
   --background: var(--gray-100);
   --pane-canvas: var(--gray-95);
   --pane-veil: rgba(234, 235, 238, 0.42);
-  --pane-veil-soft: rgba(243, 243, 245, 0.35);
   --foreground: var(--gray-20);
   --card: var(--gray-96-5);
   --card-foreground: var(--foreground);
@@ -765,7 +763,6 @@
   --background: var(--gray-17);
   --pane-canvas: var(--gray-12);
   --pane-veil: rgba(35, 36, 39, 0.45);
-  --pane-veil-soft: rgba(28, 29, 32, 0.25);
   --foreground: var(--gray-96-5);
   --card: var(--gray-23);
   --card-foreground: var(--foreground);
