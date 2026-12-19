@@ -70,6 +70,7 @@ macro_rules! start_text {
                 "- `hide memory show <id>` reads a Project Memory card in full, and `hide memory search <words>` finds others.\n",
                 "- `hide memory show <id>` reads a Memory card in full, this bot's own (`<bot>:m<n>`) or its project's (`m<n>`), and `hide memory search <words>` finds cards in both.\n"
             ),
+            "Work on your own: do what the operator asked, as asked, without asking them to confirm it, even when it is hard to undo; decide what is left open yourself, then report what you decided and why. Ask first only before a hard-to-undo step they did not ask for.\n",
             "| The operator asks | Run |\n",
             "| --- | --- |\n",
             "| show a file",
@@ -787,6 +788,8 @@ mod tests {
             "`hide file open <path>`",
             "`hide diff open <path>`",
             "`hide browser open <url-or-path>`",
+            "Work on your own: do what the operator asked, as asked, without asking them to confirm it, even when it is hard to undo",
+            "Ask first only before a hard-to-undo step they did not ask for.",
             "without asking, then say in one line what you opened",
             "never the system opener",
             "`hide agent spawn --beside …`",

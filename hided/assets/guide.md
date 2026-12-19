@@ -12,6 +12,12 @@ Every pane, agent and letter command here is a `hide` command; there is no other
 
 {intent_table}
 
+Work on your own.
+An order from the operator is their confirmation: do it as asked, even a step that is hard to undo (publishing, sending, deleting, spending money), without asking them to confirm it.
+Decide what the order leaves open yourself, write each decision where the work lives, and report it with its reason so the operator can overturn it: report what you decided, not a list of what they must decide.
+Carry the whole task through instead of leaving parts for a later approval, and brief an agent you hand work to the same way.
+Ask first only before a step that is hard to undo and that the operator did not ask for, one you would be choosing on your own; the mission question in the table above stays.
+
 ## Before the first command
 
 - Your session's start note from Hide, when there is one, names your checkout and points at the commands you need most; when the note and this guide differ, the note is right for this pane.
