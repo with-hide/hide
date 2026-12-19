@@ -3900,7 +3900,15 @@ export type AutomationSchedule =
   | { kind: "every_hours"; hours: number; time: string }
   | { kind: "cron"; expr: string }
   /** Once, at `date` (`YYYY-MM-DD`) and `time` on the machine's wall clock (mission-104): it runs one time and is then done. */
-  | { kind: "once"; date: string; time: string };
+  | { kind: "once"; date: string; time: string }
+  /**
+   * A bot automation's wait (mission-169): no time, but a pull request merged, its CI ended, a branch in its default branch,
+   * a mission or node done, or a check command exiting 0, which wakes its thread; once unless `repeat` (CI or a command).
+   */
+  | { kind: "wait"; target: MissionWaitTarget; repeat?: boolean };
+
+/** When a bot automation's wait last woke its thread, and how the wait ended (`wait_outcome`); a CI end names its head. */
+export type AutomationWoke = { at_unix_ms: number; outcome: string; checks?: string[]; head?: string };
 
 /** The agent, profile, model and effort every run starts with (D-07), as the agent start names them. */
 export type AutomationAgent = { kind: string; profile?: string; model?: string; effort?: string };
@@ -4060,6 +4068,8 @@ export type Automation = {
   ended_at_unix_ms?: number;
   /** A call asked again later runs then. */
   again_at_unix_ms?: number;
+  /** When its wait last woke its thread (`마지막으로 깨운 때`); absent before the first wake and for a schedule. */
+  woke?: AutomationWoke;
 };
 
 /**

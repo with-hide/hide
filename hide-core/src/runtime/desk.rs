@@ -6007,6 +6007,9 @@ fn refused(reason: &str) -> bool {
 mod automation_posts;
 
 #[cfg(test)]
+mod automation_waits;
+
+#[cfg(test)]
 mod tests {
     use std::sync::mpsc::{self, Receiver};
 

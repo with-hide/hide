@@ -6,12 +6,12 @@ A wait or a check inside this conversation (watch CI every ten minutes until it 
 
 ```
 hide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]
-hide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]
-hide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when>] [the options add takes with --bot]
+hide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]
+hide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] [the options add takes with --bot]
 hide automation list        hide automation show <id|name>        hide automation preview --schedule <when>
 hide automation run <id|name>        hide automation pause <id|name>        hide automation resume <id|name>
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]
-hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
+hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
 hide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]
 hide automation remove <id|name>
 hide automation report found|nothing|unchecked|done [--note <text>]
@@ -48,6 +48,16 @@ hide automation report found|nothing|unchecked|done [--note <text>]
   `--notify` is where a run's finding goes: `found` (the default) has the bot say it in its conversation when a run found something, `collect` keeps every run in its thread and only a question reaches the operator, and `call` calls the operator at each run, with done and again in 30 minutes as its answers.
   `--until <YYYY-MM-DD>` ends it after that day, and `--until-done <condition>` once a run reports `done`; without either it runs until it is paused.
   `--method <line>` and `--method-step <step>` say how a run checks, as the operator reads it on the automation's card.
+- A bot automation's when can be a wait in place of `--schedule`, when the operator names a moment rather than a time ("when #4139 merges, add a line to the release notes"): Hide waits on it as `hide wait` does and wakes the automation's thread when it ends, with what it saw in the run's first lines.
+  - `--wait-pr <n>`: the pull request merges (or closes without a merge, which wakes it with that reason).
+  - `--wait-pr <n> --ci`: the checks on its newest push end, passed or failed; with `--repeat` it wakes again for each newer push's checks, and ends once the pull request merges or closes.
+  - `--wait-branch <name>`: the branch's own work reaches its default branch.
+  - `--wait-mission <id>`, `--wait-mission <id> --node <key>`: the mission closes as done, or the node is done.
+  - `--wait-run <command> [--every <span>] [--timeout <span>]`: a check of your own, run every `--every` (10s to 1h, default 1m), which wakes the thread when it exits 0; with `--repeat` it is checked again `--every` after each wake. Anything a command can see is such a check, a branch's CI included ("when main's CI fails": a command that exits 0 when the newest run on main failed, with `--repeat`).
+  The command runs on the machine that runs Hide through `/bin/sh -c` on macOS and Linux and PowerShell on Windows, so write it for that machine; it runs in the project `--repo` names, else the bot's default project, else the folder the bot's thread works in.
+  A wait wakes once and the automation ends with that run, unless `--repeat`, which only CI and a command take (`automation_wait_once`). It has no deadline of its own: it waits while the automation is on, and turning it off, removing it, its `--until` day passing or `--until-done` reported, or the operator deleting its thread let go of the wait; while a run goes or its thread asks the operator, nothing waits.
+  A pull request, CI or branch is read in the automation's project, so give `--repo` when the bot has no default project (`wait_project_unknown`). An agent automation takes no wait (`automation_wait_bot_only`).
+  The operator's approval mode for the bot asks before an `add` or `edit` with `--wait-run` runs, as it does for `hide wait run`.
   `hide automation draft`, from a bot's thread while its turn goes, makes nothing: it puts the automation as a draft card on the reply the bot is writing, `--schedule` left out when the time is the operator's to choose, and their press on the card registers it; the answer names the reply (`draft.thread`, `draft.item`) and the draft's place there (`draft.index`).
   A bot automation's run lasts while its thread works or waits for the operator, and a time that comes meanwhile is skipped and counted; its record carries the thread's number (`thread`) and what it reported (`outcome`, `note`); read what the bot did with `hide thread read <n>`.
   Three runs in a row that report `unchecked` stop it for the operator (`automation_unchecked`), and the operator deleting its thread stops it (`automation_thread_deleted`); resumed, its next run makes a new thread.
@@ -71,7 +81,7 @@ Each command prints one line, `{"ok":true,"value":…}` or `{"ok":false,"error":
 - `pause` stops the next times and lets a run going finish; `resume` turns it on again from its next time and clears its line in the operator's Needs You.
   A once automation paused past its time runs once as soon as it is resumed; one whose time came cannot be paused (`automation_done`).
 - `run` starts a manual run now, refused while one goes (`automation_running`); on a done once automation it runs once more and it stays done.
-- `edit --schedule` with a new once time or a repeating schedule sets a done once automation going again from that time.
+- `edit --schedule` with a new once time or a repeating schedule sets a done once automation going again from that time; `edit` with a `--wait-…` option puts a wait in its schedule's place, and `--schedule` a schedule in its wait's.
 - `remove` only when the operator asked for it: it ends a run going, closes its terminals and forgets its records; its folder and the files in it stay.
 - Ask the operator in the conversation before you change, pause or remove an automation they did not ask you to; what they asked in words is their confirmation, `hide automation pause` turns one off, and `hide automation remove` is only for when they say to delete it.
 - A bot automation's run ends with `hide automation report found|nothing|unchecked|done --note "<one line>"` from the thread it woke: `found` when the operator should see what it found, `nothing` when there is nothing, `unchecked` when it could not check (a sign-in page, an address that did not open), and `done` only when its `--until-done` condition holds; a run that reports nothing counts as `found`.

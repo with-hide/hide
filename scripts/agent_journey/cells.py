@@ -439,8 +439,11 @@ def turn_verdict(observed, events, token, after=0):
     detection misses a turn shorter than its reading."""
     answer = answer_of(events, token, after)
     if answer is None:
-        return Verdict(FAIL, "Hide's reader found no answer to the prompt",
-                       NO_ANSWER if unanswered(events, token, after) else None)
+        # An answer in other words is the agent's, as Grok's refusal of the
+        # token was (with-hide/hide#4176), not a session Hide failed to read.
+        if unanswered(events, token, after):
+            return Verdict(FAIL, "Hide's reader found no answer to the prompt", NO_ANSWER)
+        return FAIL, "the agent answered without " + token
     prompt_at, answer_at = answer
     if not answer_at:
         return FAIL, "the answer has no session time"

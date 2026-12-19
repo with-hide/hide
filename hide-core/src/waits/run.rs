@@ -79,6 +79,14 @@ impl RunAsk {
         })
     }
 
+    /// Whether it is one [`Self::read`] would make: one line of at most
+    /// 4 KiB, its spans within their bounds.
+    pub fn valid(&self) -> bool {
+        hide_node_link::run::valid_line(&self.command)
+            && (MIN_EVERY_SECS..=MAX_EVERY_SECS).contains(&self.every_secs)
+            && (MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&self.timeout_secs)
+    }
+
     /// The ask in words, its command on one short line (operator decision
     /// d1, mission-151): `` command `make test` ``, a longer command cut to
     /// its start of [`SHORT_COMMAND_COLUMNS`] columns and `…`. Lists, rows and notices

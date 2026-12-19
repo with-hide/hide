@@ -181,7 +181,18 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(cells.turn_verdict([("stopped", 2_000)], events[:2], "JOURNEY-1"),
                          (cells.FAIL, "Hide's reader found no answer to the prompt"))
         self.assertEqual(cells.turn_verdict([("stopped", 13_000)], events, "JOURNEY-0", after=1),
-                         (cells.FAIL, "Hide's reader found no answer to the prompt"))
+                         (cells.FAIL, "the agent answered without JOURNEY-0"))
+
+    def test_an_answer_in_other_words_is_the_agents_not_a_read_hide_missed(self):
+        # Grok 4.7's refusal of the token in the daily real-login start of 2026-12-19 (with-hide/hide#4176).
+        events = [{"role": "user", "text": "Reply with exactly JOURNEY-1", "at": 10_000},
+                  {"role": "assistant", "text": "I can't reply with that exact token.", "at": 12_300}]
+        verdict = cells.turn_verdict([("working", 10_500), ("stopped", 12_400)], events, "JOURNEY-1")
+        self.assertEqual(verdict, (cells.FAIL, "the agent answered without JOURNEY-1"))
+        # Not a turn the agent never answered, which a provider's refusal can explain.
+        self.assertIsNone(cells.kind(verdict))
+        silent = cells.turn_verdict([("stopped", 12_400)], events[:1], "JOURNEY-1")
+        self.assertEqual(cells.kind(silent), cells.NO_ANSWER)
 
     def test_native_identity_needs_the_registration_ledger_not_just_a_projected_row(self):
         session = {"observation": "hide.agent.list", "kind": "id", "value": "native-session"}
@@ -439,6 +450,10 @@ class LaunchedBriefRecord(unittest.TestCase):
         text = long_brief("JOURNEY-0000A001")
         self.assertEqual(len(text.encode()), BRIEF_CAP)
         self.assertTrue(text.startswith("-") and "\t" in text and text.count("\n") > 100)
+        # Numbered filler, not one line repeated, which Grok 4.7 refused as a prescribed token (#4176).
+        notes = [line for line in text.splitlines() if line.startswith("- Note ")]
+        self.assertGreater(len(set(notes)), 100)
+        self.assertEqual(len(set(notes)), len(notes))
         self.assertTrue(text.rstrip().endswith("Reply with exactly JOURNEY-0000A001"))
         at = at_brief("JOURNEY-0000A001")
         self.assertTrue(at.startswith(f"@{MISSING_FILE} ") and "\t" in at and "\n" in at)

@@ -40,6 +40,8 @@ use crate::latest_file::{LatestFile, read_capped};
 use crate::model::InterfaceLanguage;
 use crate::view_layout::{DisplayKind, KeptView};
 
+mod waits;
+
 /// Hide's own identity the runs start under (D-22).
 pub(crate) const AUTOMATION_ROLE: &str = "automation";
 /// A gap between two ticks past this means the machine slept (D-15).
@@ -219,6 +221,12 @@ pub(crate) struct AutomationsRuntime {
     /// Whether any automation is on: hided reads it, never the book, to
     /// skip its idle exit (D-19).
     on: Arc<AtomicBool>,
+    /// The automations whose wait ended, with what it saw, until the clock's
+    /// next pass wakes their threads (`wake_met_automations`).
+    waits_met: Vec<(String, crate::automations::Woke)>,
+    /// Why each automation's wait could not be held on the last pass, so a
+    /// refusal is logged when it changes.
+    wait_refused: HashMap<String, &'static str>,
 }
 
 /// The book's file, read before the runtime lock is taken, and the zone the
@@ -589,7 +597,7 @@ impl Runtime {
             self.read_zone(now);
         }
         let zone = self.zone();
-        let mut changed = false;
+        let mut changed = self.wake_met_automations(now);
         for index in 0..self.automations.book.automations.len() {
             if let Some(noted) = self.hold_once_bot(index, now) {
                 changed |= noted;
@@ -606,6 +614,7 @@ impl Runtime {
             self.automations.next_drive_unix_ms = now.saturating_add(DRIVE_INTERVAL_MS);
             changed |= self.drive_runs(now);
             self.drive_cleanups(now);
+            changed |= self.sync_automation_waits(now);
         }
         if changed {
             self.automations_changed(true);
@@ -856,6 +865,14 @@ impl Runtime {
             && automation.last_run()
             && automation.active_run().is_none()
         {
+            automation.end(now);
+            return true;
+        }
+        // A wait has no time of its own that is its last: past its day, it
+        // ends once no run goes.
+        let zone = self.zone();
+        let automation = &mut self.automations.book.automations[index];
+        if automation.wait_past_until(now, &zone) && automation.active_run().is_none() {
             automation.end(now);
             return true;
         }
@@ -1203,6 +1220,8 @@ impl Runtime {
         for key in &keys {
             self.thread_gone(key, now);
         }
+        // The wait it held goes with it now (decision 24).
+        self.sync_automation_waits(now);
         self.automations_changed(true);
     }
 
@@ -1323,6 +1342,7 @@ impl Runtime {
                 "component": "automations", "kind": "automation.bot_deleted",
                 "bot": bot, "automations": stopped,
             }));
+            self.sync_automation_waits(now);
             self.automations_changed(true);
         }
     }
@@ -2855,6 +2875,9 @@ impl Runtime {
         };
         match answer {
             Ok(value) => {
+                // A make, an edit, a pause, a resume or a removal holds or
+                // lets go of its wait at once (decision 24).
+                self.sync_automation_waits(now);
                 self.automations_changed(true);
                 (Ok(value), true)
             }
@@ -3330,6 +3353,7 @@ impl Runtime {
             .as_ref()
             .map(|bot| self.checked_bot(bot))
             .transpose()?;
+        self.checked_automation_wait(&schedule, bot.as_ref(), None)?;
         let bot_run = match &bot {
             Some(bot) => self.new_bot_run(
                 (
@@ -3519,13 +3543,17 @@ impl Runtime {
         }
         let zone = self.zone();
         let bot = self.checked_bot(draft.bot.as_ref().ok_or("automation_draft_no_bot")?)?;
+        let schedule = draft
+            .schedule
+            .map(|schedule| schedule.checked(now, &zone))
+            .transpose()?;
+        if let Some(schedule) = &schedule {
+            self.checked_automation_wait(schedule, Some(&bot), None)?;
+        }
         let card = crate::automations::DraftCard {
             name: crate::automations::checked_name(&draft.name)?,
             task: crate::automations::checked_task(&draft.task)?,
-            schedule: draft
-                .schedule
-                .map(|schedule| schedule.checked(now, &zone))
-                .transpose()?,
+            schedule,
             notify: draft.notify.unwrap_or_default(),
             until: draft
                 .until
@@ -3685,6 +3713,16 @@ impl Runtime {
             .transpose()?;
         let own_name = name.clone().unwrap_or_else(|| current.name.clone());
         let runner = self.edited_runner(&current, &own_name, &changes, agent.clone())?;
+        let bot_after = match &runner {
+            Some(crate::automations::Runner::Bot(bot)) => Some(bot),
+            Some(crate::automations::Runner::Agent { .. }) => None,
+            None => current.bot(),
+        };
+        self.checked_automation_wait(
+            schedule.as_ref().unwrap_or(&current.schedule),
+            bot_after,
+            Some(&current.id),
+        )?;
         let runs_bot = match &runner {
             Some(runner) => matches!(runner, crate::automations::Runner::Bot(_)),
             None => current.bot().is_some(),
@@ -3760,10 +3798,19 @@ impl Runtime {
             automation.bot_run.until = until;
         }
         if let Some(schedule) = schedule {
+            // What an earlier wait saw says nothing of a new 언제.
+            if schedule != automation.schedule {
+                automation.bot_run.woke = None;
+            }
             automation.schedule = schedule;
         }
         if timed {
             automation.bot_run.ended_at_unix_ms = None;
+            // A wait whose one wake was spent waits again once given a new
+            // end or a new 언제.
+            if automation.bot_run.woke.is_some() && !automation.waits_again() {
+                automation.bot_run.woke = None;
+            }
             if automation.on() {
                 automation.next_due_unix_ms = automation.next_due_from(now, &zone);
                 if automation.next_due_unix_ms.is_some() {

@@ -77,14 +77,14 @@ export function BotAutomationScene({ at }: SceneProps) {
         </div>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance-automations={automations.length}>
-        <GlancePanel week={null} automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} newForm={null} />} />
+        <GlancePanel week={null} automation={<NextAutomationPart automations={automations} zone={undefined} presses={NO_PRESSES} onAll={noop} newForm={null} />} />
       </div>
     </div>
   );
 }
 
 const noop = () => undefined;
-const NO_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
+const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onCompose: noop };
 /** The automation's words and its thread's line rise in at the foot. */
 const ROOM_CSS = `[data-whats-new-scene="bot-automation"] [data-scroll-anchor="3"] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }`;
 

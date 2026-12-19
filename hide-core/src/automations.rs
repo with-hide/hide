@@ -808,6 +808,22 @@ pub struct BotRunState {
     /// A call asked again later (`30분 뒤에 다시`): one run then, whatever
     /// its schedule.
     pub again_at_unix_ms: Option<u64>,
+    /// When its wait last woke its thread, and how the wait ended then
+    /// (`Schedule::Wait`): the card's `마지막으로 깨운 때`, the run's
+    /// handover line, and the start of a repeating wait's rest.
+    pub woke: Option<Woke>,
+}
+
+/// When a bot automation's wait woke its thread, how the wait ended, and
+/// for a pull request's CI the head whose checks ended, which a repeating
+/// one passes over when it waits again.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Woke {
+    pub at_unix_ms: u64,
+    #[serde(flatten)]
+    pub outcome: crate::waits::WaitOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 /// An automation as the book's file holds it: `agent` and `folder` for an
@@ -854,6 +870,8 @@ struct StoredAutomation {
     ended_at_unix_ms: Option<u64>,
     #[serde(default)]
     again_at_unix_ms: Option<u64>,
+    #[serde(default)]
+    woke: Option<Woke>,
 }
 
 impl TryFrom<StoredAutomation> for Automation {
@@ -887,6 +905,7 @@ impl TryFrom<StoredAutomation> for Automation {
                 outcomes: stored.outcomes,
                 ended_at_unix_ms: stored.ended_at_unix_ms,
                 again_at_unix_ms: stored.again_at_unix_ms,
+                woke: stored.woke,
             },
         })
     }
@@ -932,6 +951,8 @@ struct WrittenAutomation<'a> {
     ended_at_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     again_at_unix_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    woke: Option<&'a Woke>,
 }
 
 impl Serialize for Automation {
@@ -963,6 +984,7 @@ impl Serialize for Automation {
             outcomes: &self.bot_run.outcomes,
             ended_at_unix_ms: self.bot_run.ended_at_unix_ms,
             again_at_unix_ms: self.bot_run.again_at_unix_ms,
+            woke: self.bot_run.woke.as_ref(),
         }
         .serialize(serializer)
     }
@@ -1110,9 +1132,37 @@ impl Automation {
     /// made by hand after its end ends nothing).
     pub fn last_run(&self) -> bool {
         matches!(self.bot_run.until, Some(Until::Date(_)))
+            && self.schedule.wait().is_none()
             && self.bot_run.ended_at_unix_ms.is_none()
             && self.next_due_unix_ms.is_none()
             && self.bot_run.again_at_unix_ms.is_none()
+    }
+
+    /// Whether its wait is one to wait on again after its last wake: a
+    /// repeating wait that woke for a CI end or a check command's exit 0. A
+    /// pull request merged or closed, which ends its CI for good, ends it.
+    pub fn waits_again(&self) -> bool {
+        use crate::waits::WaitOutcome;
+        self.schedule.wait().is_some_and(|(_, repeat)| repeat)
+            && self.bot_run.woke.as_ref().is_none_or(|woke| {
+                matches!(
+                    woke.outcome,
+                    WaitOutcome::CiPassed
+                        | WaitOutcome::CiFailed { .. }
+                        | WaitOutcome::RunSucceeded
+                )
+            })
+    }
+
+    /// Whether a wait automation runs until a day now past on `zone`'s wall
+    /// clock: it ends then, since no time of its own says it was the last.
+    pub fn wait_past_until(&self, now: u64, zone: &TimeZone) -> bool {
+        let Some(Until::Date(day)) = &self.bot_run.until else {
+            return false;
+        };
+        self.schedule.wait().is_some()
+            && self.bot_run.ended_at_unix_ms.is_none()
+            && local_date(now, zone).is_some_and(|today| today > day.date())
     }
 
     /// Ends it by itself (round-3 `언제까지`): no time is left, and it is
@@ -1135,7 +1185,11 @@ impl Automation {
         };
         let outcome = run.outcome.unwrap_or(Outcome::Found);
         let note = run.note.clone();
-        let last = self.last_run();
+        // A wait that wakes once has had its one wake once that run ended; a
+        // run made by hand leaves it waiting.
+        let woken_once =
+            run.trigger != Trigger::Manual && self.schedule.wait().is_some() && !self.waits_again();
+        let last = self.last_run() || woken_once;
         let tally = &mut self.bot_run.outcomes;
         tally.last = Some(Report {
             at_unix_ms: now,
@@ -1496,6 +1550,14 @@ pub fn bot_prompt(
         .unwrap_or_default();
     let mut lines = vec![(words.head)(name, run) + &project + "]"];
     let state = &automation.bot_run;
+    // A run its wait woke is told what the wait saw: `#4139 merged`.
+    if let (Some((target, _)), Some(woke)) = (automation.schedule.wait(), &state.woke)
+        && automation
+            .runs()
+            .any(|woken| woken.number == run && woken.trigger != Trigger::Manual)
+    {
+        lines.push(format!("{}: {}", words.woke, woke.outcome.sentence(target)));
+    }
     if let Some(method) = &state.method {
         lines.push(format!("{}: {}", words.method, method.line));
         lines.extend(method.steps.iter().map(|step| format!("- {step}")));
@@ -1557,6 +1619,7 @@ fn outcome_word(outcome: Outcome) -> &'static str {
 /// Hide's words of a run's handover, in one language.
 struct HandoverWords {
     head: fn(&str, u64) -> String,
+    woke: &'static str,
     method: &'static str,
     until_done: &'static str,
     until_date: &'static str,
@@ -1570,6 +1633,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
     match language {
         InterfaceLanguage::English => HandoverWords {
             head: |name, run| format!("[Automation \"{name}\" · run {run}"),
+            woke: "It woke because",
             method: "How it checks",
             until_done: "It ends when",
             until_date: "It runs through",
@@ -1580,6 +1644,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
         },
         InterfaceLanguage::Korean => HandoverWords {
             head: |name, run| format!("[자동화 \"{name}\" · {run}번째 회차"),
+            woke: "깨운 까닭",
             method: "확인 방법",
             until_done: "끝나는 때",
             until_date: "이날까지",
@@ -1590,6 +1655,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
         },
         InterfaceLanguage::Japanese => HandoverWords {
             head: |name, run| format!("[自動化「{name}」· {run}回目"),
+            woke: "起こした理由",
             method: "確認のしかた",
             until_done: "終わるとき",
             until_date: "この日まで",
@@ -1600,6 +1666,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
         },
         InterfaceLanguage::SimplifiedChinese => HandoverWords {
             head: |name, run| format!("[自动化“{name}”· 第 {run} 次运行"),
+            woke: "唤醒原因",
             method: "检查方式",
             until_done: "结束条件",
             until_date: "运行到这一天",
@@ -2076,6 +2143,9 @@ pub struct AutomationSnapshot {
     /// A call asked again later runs then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again_at_unix_ms: Option<u64>,
+    /// When its wait last woke its thread, and how the wait ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub woke: Option<Woke>,
 }
 
 /// The thread a bot automation wakes, as the snapshot names it.
@@ -2369,6 +2439,7 @@ impl AutomationsSnapshot {
                 outcomes: automation.bot_run.outcomes.clone(),
                 ended_at_unix_ms: automation.bot_run.ended_at_unix_ms,
                 again_at_unix_ms: automation.bot_run.again_at_unix_ms,
+                woke: automation.bot_run.woke.clone(),
             })
             .collect();
         Self {
@@ -3455,6 +3526,7 @@ mod tests {
             "outcomes",
             "ended_at_unix_ms",
             "again_at_unix_ms",
+            "woke",
         ] {
             assert!(written.get(key).is_none(), "{key} written unset");
         }
@@ -3484,8 +3556,17 @@ mod tests {
             },
             ended_at_unix_ms: None,
             again_at_unix_ms: Some(now + HOUR),
+            woke: Some(Woke {
+                at_unix_ms: now,
+                outcome: crate::waits::WaitOutcome::CiPassed,
+                head: Some("b2".into()),
+            }),
         };
         let written = serde_json::to_value(&set).unwrap();
+        assert_eq!(
+            written["woke"],
+            serde_json::json!({"at_unix_ms": now, "outcome": "ci_passed", "head": "b2"})
+        );
         assert_eq!(written["notify"], "collect");
         assert_eq!(written["until"], serde_json::json!({"date": "2026-12-31"}));
         assert_eq!(written["outcomes"]["quiet"], 2);
@@ -3495,6 +3576,38 @@ mod tests {
         let done: Until =
             serde_json::from_value(serde_json::json!({"done": "#4139가 머지되면"})).unwrap();
         assert_eq!(done, Until::Done("#4139가 머지되면".into()));
+    }
+
+    /// mission-169: a repeating wait waits again after a CI end or a check
+    /// command's exit 0, and a merge or a close ends a repeating CI wait for
+    /// good; a wait that wakes once never waits again once it woke.
+    #[test]
+    fn a_wait_waits_again_only_when_it_repeats_and_its_target_can_end_again() {
+        use crate::waits::{WaitOutcome, WaitTarget};
+        let made = at("2026-12-18T21:40");
+        let mut ci = bot_automation(made);
+        ci.schedule = Schedule::Wait {
+            target: WaitTarget::Ci(12),
+            repeat: true,
+        };
+        let woke = |outcome| {
+            Some(Woke {
+                at_unix_ms: made,
+                outcome,
+                head: None,
+            })
+        };
+        assert!(ci.waits_again(), "before its first wake");
+        ci.bot_run.woke = woke(WaitOutcome::CiFailed { checks: Vec::new() });
+        assert!(ci.waits_again());
+        ci.bot_run.woke = woke(WaitOutcome::Merged);
+        assert!(!ci.waits_again(), "a merged pull request has no more CI");
+        let mut once = bot_automation(made);
+        once.schedule = Schedule::Wait {
+            target: WaitTarget::Pr(12),
+            repeat: false,
+        };
+        assert!(!once.waits_again());
     }
 
     /// Round-3 decisions 4, 11, 12: a run that reported nothing counts as

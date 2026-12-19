@@ -179,12 +179,20 @@ def long_brief(value):
     a command line and an option parser can take apart: it starts with `-`,
     holds tabs and hundreds of lines, and is as long as a brief may be, its
     request last, so a start that cut it, read it as options or submitted it
-    twice shows in the agent's record (cells.record_verdict)."""
-    head = "-JOURNEY brief, not an option\tof the agent\n\n## Notes\n"
+    twice shows in the agent's record (cells.record_verdict).
+    It says what it is and numbers its filler, so a model reads an ordinary
+    request: with one note about `hide` commands repeated two hundred times,
+    Grok 4.7 in the measured clone of this repository refused the token in
+    3 of 6 starts ("I can't reply with that exact token") and failed the
+    daily real-login `start` of 2026-12-19 (with-hide/hide#4176); this one
+    it answered in 8 of 8."""
+    head = ("-JOURNEY brief: the first prompt of Hide's start check, as long as a brief may be.\n"
+            "The numbered notes only fill it to that length; none of them asks for anything.\n\n## Notes\n")
     tail = f"\n\n## Request\n{prompt(value)}\n"
-    line = "- Note:\tkeep `hide agent show` and `--brief-file` as they are; nothing to change here.\n"
     room = BRIEF_CAP - len((head + tail).encode())
-    notes = (line * (room // len(line.encode()) + 1)).encode()[:room].decode()
+    # Each line is longer than 40 bytes, so these fill the room before the cut.
+    lines = (f"- Note {n}:\tfiller line {n} of the length check.\n" for n in range(1, room // 40 + 2))
+    notes = "".join(lines).encode()[:room].decode()
     text = head + notes + tail
     assert len(text.encode()) == BRIEF_CAP, len(text.encode())
     return text
@@ -612,8 +620,10 @@ class Journey:
         turn, read, observed = self.wait_turn(0, first)
         native = self.engine_agent() or {}
         self.reference = native.get("agent_session") or self.reference
+        # What Hide's reader read, as launch_brief keeps it: Grok's screen
+        # showed none of its refusal (with-hide/hide#4176).
         self.record["start"] = {"activities": observed, "turn": turn, "engine_agent": native,
-                                "row": self.daemon.row(self.pane)}
+                                "row": self.daemon.row(self.pane), "read": read}
         checks = [spawned, turn, cells.emitter_verdict(self.reference)]
         if self.brief_start:
             spawn_record = self.spawn_record("journey-" + self.name)

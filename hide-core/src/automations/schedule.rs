@@ -194,6 +194,19 @@ pub enum Schedule {
         date: Day,
         time: Clock,
     },
+    /// A bot automation's wait (mission-169, round-3 구조 결정 1): no time,
+    /// but a pull request merged, its CI ended, a branch in its default
+    /// branch, a mission or a node done, or a check command that exits 0,
+    /// judged by Hide's own waits (`runtime/waits.rs`), which wake the
+    /// automation's thread when it ends. Once, it ends the automation with
+    /// that run; `repeat`, a pull request's CI or a check command alone,
+    /// waits again: CI for a newer push's checks, a check command `every`
+    /// after it woke (ADR 0030, Waits).
+    Wait {
+        target: crate::waits::WaitTarget,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        repeat: bool,
+    },
 }
 
 /// A schedule as a call names it (mission-104 O-1): any schedule, or one
@@ -355,6 +368,8 @@ impl Schedule {
             Self::Cron { expr } => parse_cron(expr)?,
             // One time has no cron form: its own arm answers it.
             Self::Once { .. } => return Err("schedule_once_not_repeating"),
+            // A wait has no time at all.
+            Self::Wait { .. } => return Err("schedule_wait_not_timed"),
         };
         if too_often(&cron) {
             return Err("schedule_too_often");
@@ -366,6 +381,9 @@ impl Schedule {
     /// why (B7, B10): the check the form, the CLI and a preview make. One
     /// time must be after `now` and within [`ONCE_HORIZON_DAYS`].
     pub fn validate(&self, now: u64, zone: &TimeZone) -> Result<(), &'static str> {
+        if let Self::Wait { target, repeat } = self {
+            return validate_wait(target, *repeat);
+        }
         if self.is_once() {
             let at = self.once_at(zone).ok_or("schedule_date_invalid")?;
             if at <= now {
@@ -396,6 +414,14 @@ impl Schedule {
         matches!(self, Self::Once { .. })
     }
 
+    /// A wait's target and whether it waits again, for a wait.
+    pub fn wait(&self) -> Option<(&crate::waits::WaitTarget, bool)> {
+        match self {
+            Self::Wait { target, repeat } => Some((target, *repeat)),
+            _ => None,
+        }
+    }
+
     /// One time's instant in `zone`, past or not; none for a repeating
     /// schedule.
     pub fn once_at(&self, zone: &TimeZone) -> Option<u64> {
@@ -422,6 +448,30 @@ impl Schedule {
         };
         Meaning { reads_as }
     }
+}
+
+/// Refuses a wait an automation cannot hold, with why: free memory, which
+/// says nothing of a moment the thread should wake for, a target this build
+/// would refuse from `hide wait` (an ask a window sent as written), and
+/// `repeat` on anything but a pull request's CI or a check command, since a
+/// merge, a branch in its default branch or a mission done stays so and
+/// would wake it again at once. A wait Hide could not hold on this machine now (a mission it does
+/// not keep, a folder it cannot read) is the runtime's to refuse.
+fn validate_wait(target: &crate::waits::WaitTarget, repeat: bool) -> Result<(), &'static str> {
+    use crate::waits::WaitTarget;
+    if matches!(target, WaitTarget::Memory(_)) {
+        return Err("automation_wait_memory");
+    }
+    if !target.valid() {
+        return Err(match target {
+            WaitTarget::Run(_) => "wait_run_invalid",
+            _ => "wait_target_invalid",
+        });
+    }
+    if repeat && !matches!(target, WaitTarget::Run(_) | WaitTarget::Ci(_)) {
+        return Err("automation_wait_once");
+    }
+    Ok(())
 }
 
 /// Whether two runs could come closer than `SHORTEST_PERIOD_MINUTES`

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import type { AutomationCall } from "./automationCall";
 import { AutomationForm } from "./AutomationForm";
-import { AutomationDialog, AutomationsTab } from "./components/desk/glance-automations";
+import { AutomationDialog, NextAutomationPart } from "./components/desk/glance-automations";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { Automation, AutomationsSection } from "./snapshot";
 import { useShellStore } from "./store";
@@ -249,7 +249,7 @@ it("opens over a bot with that bot fixed, keeps a refused make open with its lin
       useShellStore.setState({ connection: "live", rest: {}, desk } as never);
       root.render(
         <TooltipProvider>
-          <AutomationsTab automations={[]} desk={null} presses={{ onOpen: vi.fn(), onAction: vi.fn(), onThread: vi.fn() }} newForm={(close) => <AutomationForm section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close }} actions={actions} />} />
+          <NextAutomationPart automations={[]} zone={undefined} onAll={vi.fn()} presses={{ onAction: vi.fn(), onChange: vi.fn(), onCompose: vi.fn() }} newForm={(close) => <AutomationForm section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close }} actions={actions} />} />
         </TooltipProvider>,
       );
     });

@@ -144,6 +144,7 @@ fn automations_of(count: usize, asking: usize, paused: Option<u64>) -> OwnAsks {
             outcomes: Default::default(),
             ended_at_unix_ms: None,
             again_at_unix_ms: None,
+            woke: None,
         })
         .collect();
     let section = AutomationsSnapshot {

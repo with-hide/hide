@@ -9,7 +9,8 @@ import { BUILT_IN_PROFILE } from "./agentProfiles";
 import { PROVIDER_KINDS, type ProviderKind } from "./agentPicker";
 import type { Automation, AutomationAgent, AutomationBot, AutomationSchedule, AutomationWeekday, DeskAgentId } from "./snapshot";
 
-export type ScheduleKind = AutomationSchedule["kind"];
+/** The kinds the form edits; a bot automation's wait is made in its conversation, not in the form. */
+export type ScheduleKind = Exclude<AutomationSchedule["kind"], "wait">;
 
 /** Every schedule field the form keeps, so switching the kind back finds what was typed (B6); `date` is a once schedule's (`YYYY-MM-DD`), empty until one is picked. */
 export type ScheduleDraft = { kind: ScheduleKind; time: string; days: AutomationWeekday[]; minutes: number; hours: number; expr: string; date: string };
@@ -52,6 +53,8 @@ function scheduleDraft(schedule: AutomationSchedule): ScheduleDraft {
       return { ...NEW_SCHEDULE, kind: "cron", expr: schedule.expr };
     case "once":
       return { ...NEW_SCHEDULE, kind: "once", date: schedule.date, time: schedule.time };
+    case "wait":
+      return NEW_SCHEDULE;
   }
 }
 

@@ -490,6 +490,31 @@ impl Runtime {
         Some((bot.id.clone(), bot.own_memory().cloned()))
     }
 
+    /// The folder of bot `bot`'s default project while it is a registered
+    /// project of this machine: where its threads work when nothing else
+    /// names a project.
+    pub(in crate::runtime) fn desk_bot_project_path(&self, bot: &str) -> Option<String> {
+        self.desk_bot_registered_project(bot)
+            .map(|workspace| workspace.path.clone())
+    }
+
+    /// The folder a thread of bot `bot` works in when no project is named:
+    /// a made bot's own folder under Desk's, the default bot's Desk's working
+    /// folder, as its seat opens there. Named, not read: the seat makes it
+    /// when it first opens. None while Desk has no folder.
+    pub(in crate::runtime) fn desk_bot_work_path(&self, bot: &str) -> Option<String> {
+        let desk = self
+            .desk
+            .bots
+            .canonical
+            .as_ref()
+            .or(self.desk.bots.folder.as_ref())?
+            .clone();
+        let bot = self.desk.bots.owner(Some(bot)).to_owned();
+        let path = crate::desk::bots::WorkFolder::new(desk, bot).path()?;
+        hide_platform::path::to_wire(&path).ok()
+    }
+
     /// Bot `bot`'s default project while it is a registered project of this
     /// machine.
     fn desk_bot_registered_project(&self, bot: &str) -> Option<&crate::model::WorkspaceSnapshot> {

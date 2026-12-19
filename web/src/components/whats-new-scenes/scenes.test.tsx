@@ -155,10 +155,12 @@ describe("the Hide Bot scene", () => {
     ]);
   });
 
-  it("lists the automation in 개요 with yesterday's post as its last, and once its post is answered names that post", async () => {
-    const lastOf = async (at: number) => (await draw("hide-bots", at)).querySelector('[data-desk-glance-automation="market-briefing"]')?.textContent?.match(/#\d+/)?.[0] ?? null;
-    expect(await lastOf(0)).toBe("#7");
-    expect(await lastOf(SCENES["hide-bots"].stillAt)).toBe("#10");
+  // Since round-3 개요's 다음 자동화 is the automation's card folded, which names no run's thread: the card stands from the
+  // first frame to the last.
+  it("lists the automation in 개요 as its folded card from the first frame to the last", async () => {
+    const cardOf = async (at: number) => (await draw("hide-bots", at)).querySelector('[data-desk-glance-automation="market-briefing"] [data-auto-card-look="fold"]');
+    expect(await cardOf(0)).not.toBeNull();
+    expect(await cardOf(SCENES["hide-bots"].stillAt)).not.toBeNull();
   });
 
   it("opens the box's agent menu on Claude Code, then the bar reads Codex and the post runs on it", async () => {

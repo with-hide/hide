@@ -1956,7 +1956,7 @@ mod tests {
     /// store's counts and the rest of the core state still load (mission-151).
     #[test]
     fn a_stored_wait_this_build_cannot_read_is_left_out_and_the_rest_loads() {
-        use crate::waits::{AgentWait, WaitTarget};
+        use crate::waits::{OwnedWait, WaitOwner, WaitTarget};
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("state.json");
         let mut state = UiStateSnapshot {
@@ -1968,15 +1968,17 @@ mod tests {
             WaitTarget::Memory(crate::waits::MemoryAsk::default()),
         ] {
             let id = state.waits.allocate();
-            state.waits.waits.push(AgentWait {
+            state.waits.waits.push(OwnedWait {
                 id,
-                agent_id: "agent-1".into(),
-                actor: crate::delivery::Actor {
-                    pane_id: "w1:p1".into(),
-                    name: "a".into(),
-                    kind: "claude".into(),
-                    device_id: "here".into(),
-                    session: None,
+                owner: WaitOwner::Agent {
+                    agent_id: "agent-1".into(),
+                    actor: crate::delivery::Actor {
+                        pane_id: "w1:p1".into(),
+                        name: "a".into(),
+                        kind: "claude".into(),
+                        device_id: "here".into(),
+                        session: None,
+                    },
                 },
                 device: "here".into(),
                 project: None,
@@ -1985,9 +1987,27 @@ mod tests {
                 created_at_unix_ms: 1,
                 until_unix_ms: 2,
                 branch_ahead: None,
+                passed_head: None,
                 ended: None,
             });
         }
+        // A wait an automation holds keeps its owner across a restart.
+        let id = state.waits.allocate();
+        state.waits.waits.push(OwnedWait {
+            id,
+            owner: WaitOwner::Automation {
+                automation: "auto-1".into(),
+            },
+            device: "here".into(),
+            project: None,
+            folder: Some("/work".into()),
+            target: WaitTarget::Run(crate::waits::RunAsk::read("true", None, None).unwrap()),
+            created_at_unix_ms: 1,
+            until_unix_ms: crate::waits::NO_DEADLINE,
+            branch_ahead: None,
+            passed_head: None,
+            ended: None,
+        });
         save(&path, &state, &PaneTerminalSizes::new()).expect("persist the waits");
         let (restored, _sizes, disposition) = load(&path);
         assert_eq!(disposition, LoadDisposition::Loaded);
@@ -2007,9 +2027,9 @@ mod tests {
             .iter()
             .map(|wait| wait.id.as_str())
             .collect();
-        assert_eq!(ids, ["wait-1"]);
+        assert_eq!(ids, ["wait-1", "wait-3"]);
         assert_eq!(
-            partial.waits.next, 2,
+            partial.waits.next, 3,
             "a later wait never takes the left-out id"
         );
         assert_eq!(partial.task_view, TaskView::Project);

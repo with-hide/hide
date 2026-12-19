@@ -1,8 +1,8 @@
 // An automation pressed inside a bot keeps the operator in that bot (mission-135 bot-side-automation, operator
 // 2026-12-07): on a real core, a bot with an automation that writes to it, and a thread of it whose reply names that
-// automation, written as the core keeps them. A 개요 row and the reply's automation chip each stand the automation
-// screen's own detail at the room's right under `‹ 개요 › 자동화`, the room staying in front; its 편집 opens the
-// form in a dialog over the bot, and `‹ 개요` goes back. The same automation pressed from the sidebar still opens the
+// automation, written as the core keeps them. A row of the 자동화 tab opens its card in place, and the reply's
+// automation chip stands the automation screen's own detail at the room's right under `‹ 자동화`, the room staying in
+// front; 편집, from the card's `⋯` or the detail, opens the form in a dialog over the bot, and `‹ 자동화` goes back. The same automation pressed from the sidebar still opens the
 // automation screen. The decision is `openAutomation`'s unit tests; only a real room shows the presses land there.
 
 import { expect, test } from "@playwright/test";
@@ -54,42 +54,43 @@ test("an automation pressed in a bot's 개요 or in its reply opens at the bot's
     await enterWorkspace(page, "fixture");
     await look(page, "light");
 
-    // A card in the 자동화 tab: the detail in that tab, the room and its conversation in front, no automation screen.
+    // A row in the 자동화 tab opens its card in place (round-3 S16; mission-169 gate 1), the room and its conversation in
+    // front, no automation screen; its `⋯` 편집 opens the form in the dialog over the bot, its bot fixed, and 취소 leaves
+    // the card standing.
     await page.locator('[data-sidebar-bot="b1"]').click();
     await page.locator('[data-room-panel-tab="automations"]').click();
-    await page.locator(`[data-desk-glance-automation="${id}"] button`).first().click();
-    const side = page.locator(`[data-desk-automation-side="${id}"]`);
-    await expect(side.locator("[data-automation-detail] [data-automation-bot]")).toContainText(BOT);
-    await expect(side.locator("[data-desk-glance-crumb]")).toContainText("자동화");
+    await page.locator(`[data-auto-row="${id}"]`).click();
+    const card = page.locator(`[data-auto-card="${id}"]`);
+    await expect(card).toBeVisible();
     await expect(page.locator(`[data-desk-line="${THREAD}"]`)).toBeVisible();
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
     await screenshot(page, "bot-automation-side-light");
-
-    // Its 편집: the form in the dialog over the bot, its bot fixed; 취소 leaves the detail standing.
     const editing = page.locator('[data-desk-glance-automation-dialog] [data-automation-form="edit"]');
-    await side.locator("[data-automation-edit]").click();
+    await card.locator(`[data-auto-card-more="${id}"]`).click();
+    await page.getByRole("menuitem", { name: "편집" }).click();
     await expect(editing).toHaveAttribute("data-automation-dialog", "b1");
     await expect(editing.locator("[data-automation-runner-fixed]")).toHaveText(BOT);
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
     await editing.locator("[data-automation-cancel]").click();
     await expect(editing).toHaveCount(0);
-    await expect(side).toBeVisible();
+    await expect(card).toBeVisible();
 
-    // `‹ 자동화` goes back to the cards; a card's `⋯` 편집 opens the same dialog.
-    await side.locator("[data-desk-glance-back]").click();
-    await expect(side).toHaveCount(0);
-    await page.locator(`[data-desk-glance-automation-more="${id}"]`).click();
-    await page.getByRole("menuitem", { name: "편집" }).click();
-    await expect(editing).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(editing).toHaveCount(0);
-
-    // The reply's automation chip, pressed in its thread: the same detail where the thread stood.
+    // The reply's automation chip, pressed in its thread: the automation screen's detail where the thread stood, under
+    // `‹ 자동화`; its 편집 is the same dialog, and `‹ 자동화` goes back to the rows.
     await page.locator(`[data-desk-line="${THREAD}"] [data-desk-line-open]`).click();
     await page.locator(`[data-desk-automation-chip="${id}"]`).first().click();
-    await expect(side).toBeVisible();
+    const side = page.locator(`[data-desk-automation-side="${id}"]`);
+    await expect(side.locator("[data-automation-detail] [data-automation-bot]")).toContainText(BOT);
+    await expect(side.locator("[data-desk-glance-crumb]")).toContainText("자동화");
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
     await screenshot(page, "bot-automation-side-chip-light");
+    await side.locator("[data-automation-edit]").click();
+    await expect(editing).toHaveAttribute("data-automation-dialog", "b1");
+    await page.keyboard.press("Escape");
+    await expect(editing).toHaveCount(0);
+    await side.locator("[data-desk-glance-back]").click();
+    await expect(side).toHaveCount(0);
+    await expect(page.locator(`[data-auto-row="${id}"]`)).toBeVisible();
 
     // From the sidebar the same automation opens on the automation screen.
     await page.locator("[data-sidebar-automations]").click();

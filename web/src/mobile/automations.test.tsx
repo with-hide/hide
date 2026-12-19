@@ -119,7 +119,7 @@ async function connect(automations: PhoneAutomation[] | null) {
   };
   /** A tapped notification of the automation, one of the ways its page opens now that the phone lists no automations (mission-131). */
   const openPage = (id: string) => act(async () => connection.openNoticed({ device_id: "hide:automation", pane_id: id }));
-  return { container, serve, list, q, click, sent, lose, reconnect, openPage, unmount: () => act(async () => {
+  return { container, connection, serve, list, q, click, sent, lose, reconnect, openPage, unmount: () => act(async () => {
     root.unmount();
     // Its retry timer would open a socket in the next test.
     connection.stop();
@@ -405,6 +405,28 @@ it("names the bot a bot automation writes to on its page, and opens a run's thre
     expect(container.querySelector('[data-phone-automation-page="a"] [data-phone-automation-bot="b1"]')?.textContent).toContain("Morning");
     await click('[data-phone-automation-record] [data-slot="row-overlay-button"]');
     expect(container.querySelector('[data-phone-bot-thread="57"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// round-3 (mission-169 S18; review round 1): a draft card registered on the phone is one `add` naming the card, its 끝
+// `계속` sent as `until: null` so the core does not keep the draft's own end; hided's answer settles it, and a call the
+// connection lost on the way is refused, never left waiting.
+it("registers a draft card in one request carrying its end, settled by hided's answer or refused when the connection drops", async () => {
+  const { connection, serve, sent, lose, unmount } = await connect([]);
+  try {
+    let answered: boolean | null = null;
+    void connection.phoneAutomationCall({ action: "add", card: { thread: 7, item: 3, draft: 0 }, schedule: { kind: "daily", time: "09:00" }, notify: "found", until: null, run_now: true }).then((ok) => { answered = ok; });
+    const [add] = sent();
+    expect(add).toMatchObject({ type: "automation", action: "add", card: { thread: 7, item: 3, draft: 0 }, until: null, run_now: true });
+    expect("until" in add!).toBe(true);
+    await serve({ type: "automation_result", request_id: add!.request_id as string, action: "add", id: "a9", ok: true, reason: null });
+    expect(answered).toBe(true);
+    let lost: boolean | null = null;
+    void connection.phoneAutomationCall({ action: "edit", id: "a9", notify: "call" }).then((ok) => { lost = ok; });
+    await lose();
+    expect(lost).toBe(false);
   } finally {
     await unmount();
   }

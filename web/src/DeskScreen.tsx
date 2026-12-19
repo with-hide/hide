@@ -69,7 +69,8 @@ import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
 import { NowList } from "./components/desk/glance-now";
 import { AutomationForm } from "./AutomationForm";
-import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type AutomationPresses, type AutomationRowAction, type NewAutomationForm } from "./components/desk/glance-automations";
+import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type NewAutomationForm } from "./components/desk/glance-automations";
+import { useAutomationPresses } from "./useAutomationPresses";
 import { AutomationDetail } from "./AutomationScreen";
 import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
 import { StartFolder } from "./components/desk/start-folder";
@@ -964,15 +965,6 @@ function useDeskJobs(): Readonly<Record<string, DeskJob>> {
   return useMemo(() => Object.fromEntries((section?.jobs ?? NO_JOBS).map((job) => [job.id, job])), [section]);
 }
 
-/** What an automation card's presses do inside the room: its detail in 자동화, the automation screen's actions, and a run's thread in 스레드. */
-function useAutomationPresses(actions: Actions): AutomationPresses {
-  return useMemo(() => ({
-    onOpen: (id: string) => actions.openAutomation(id, null, "bot"),
-    onAction: (id: string, action: AutomationRowAction) => (action === "edit" ? actions.editAutomation(id, "bot") : actions.automation(action, id)),
-    onThread: (thread: number, bot: string) => actions.openDeskThread(thread, bot),
-  }), [actions]);
-}
-
 /**
  * 개요, the panel's first tab (PRD Hide Bot 2 D-28; contract B19; mission-168 frame 17), or its `최근 7일` page
  * (`deskRoom.page`) until its `‹`: the bot's threads that go on now as one list under `지금 n`, each pressed open in 스레드;
@@ -1007,7 +999,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   const reads = sections.find((one) => one.group === "done")?.lines.length ?? 0;
   useEffect(() => { if (reads < asked && unread.more && unread.state === "ready") unread.onMore(); }, [reads, asked, unread]);
   const { presses, dialog } = useRoomThreadPresses(actions, bot);
-  const automationPresses = useAutomationPresses(actions);
+  const automationPresses = useAutomationPresses(actions, bot);
   const own = named ? botOf(desk, bot) : null;
   const week = workedWeek(read);
   if (page === "week" && week) {
@@ -1030,7 +1022,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
       <GlancePanel
         top={top}
         now={<NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
-        automation={<NextAutomationPart automations={automations} desk={desk} presses={automationPresses} onAll={() => actions.deskSelectTab("automations")} newForm={newAutomationForm(automationSection, bot, actions)} />}
+        automation={<NextAutomationPart automations={automations} zone={automationSection?.zone} presses={automationPresses} onAll={() => actions.deskSelectTab("automations")} newForm={newAutomationForm(automationSection, bot, actions)} />}
         outside={own ? <OutsideSources bot={{ id: bot, face: own }} rows={outside} connections={reach.connections} invites={reach.invites} own={ownWindowOnly} connectable={access !== null && access !== undefined} actions={actions} onOpen={(opened) => actions.deskOpenOutside(bot, opened)} /> : null}
         week={<BotWeekLine read={read} onOpen={() => actions.deskOpenPage("week")} />}
       />
@@ -1140,9 +1132,9 @@ function newAutomationForm(section: import("./snapshot").AutomationsSection | nu
 function DeskAutomations({ bot, automation: id, actions }: { bot: string; automation: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const section = useShellStore((s) => s.automations);
-  const desk = useShellStore((s) => s.desk);
   const automations = useMemo(() => botAutomations(section?.items, bot), [section?.items, bot]);
-  const presses = useAutomationPresses(actions);
+  const presses = useAutomationPresses(actions, bot);
+  const botName = useShellStore((s) => botOf(s.desk, bot)?.name ?? "");
   const automation = id === null ? null : (section?.items.find((one) => one.id === id) ?? null);
   const gone = id !== null && section !== null && automation === null;
   useEffect(() => {
@@ -1151,7 +1143,7 @@ function DeskAutomations({ bot, automation: id, actions }: { bot: string; automa
   // Removed here, the cards stand again once the section no longer holds it (above).
   const place = useMemo(() => ({ onBack: null, onEdit: () => (id === null ? undefined : actions.editAutomation(id, "bot")), onRemoved: () => undefined }), [actions, id]);
   if (id === null) {
-    return <AutomationsTab automations={automations} desk={desk} presses={presses} newForm={newAutomationForm(section, bot, actions)} />;
+    return <AutomationsTab automations={automations} bot={botName} zone={section?.zone} presses={presses} />;
   }
   // The way back stands whatever the section holds, so a detail whose automation has not come yet still leads back.
   return (

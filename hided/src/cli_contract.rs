@@ -442,7 +442,53 @@ pub(crate) const AUTOMATION_DRAFT_REFUSALS: &[&str] = &[
     "automation_draft_no_turn",
     "automation_draft_no_bot",
     "automation_drafts_full",
+    "automation_wait_bot_only",
+    "automation_wait_once",
+    "wait_target_invalid",
+    "wait_run_invalid",
+    "wait_project_unknown",
+    "wait_run_folder_unknown",
+    "wait_mission_unknown",
+    "wait_unsupported",
+    "wait_full",
 ];
+
+/// A bot automation's 언제 as a wait (mission-169), in place of
+/// `--schedule`: one target, `hide wait`'s own (`--wait-pr <n> [--ci]`,
+/// `--wait-branch`, `--wait-mission [--node]`, `--wait-run [--every]
+/// [--timeout]`), and `--repeat` to wait again, which the core refuses for
+/// anything but CI and a command (`automation_wait_once`).
+const fn wait_target(name: &'static str, value: Input, conflicts: &'static [&'static str]) -> Opt {
+    Opt {
+        name,
+        value: Some(value),
+        values: 1,
+        required: false,
+        requires: &[],
+        conflicts,
+        repeats: None,
+    }
+}
+
+/// What goes beside one wait target only (`--ci` beside `--wait-pr`), ruling
+/// out the schedule and the other targets; listed after the targets, so a
+/// line that names a target names it first.
+const fn wait_beside(
+    name: &'static str,
+    value: Option<Input>,
+    target: &'static [&'static str],
+    conflicts: &'static [&'static str],
+) -> Opt {
+    Opt {
+        name,
+        value,
+        values: if value.is_some() { 1 } else { 0 },
+        required: false,
+        requires: target,
+        conflicts,
+        repeats: None,
+    }
+}
 
 /// A bot automation's notify, end and check method (round-3), each only
 /// beside `--bot` on `automation add`, and on any `automation edit`, where
@@ -3060,7 +3106,73 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             required("--name", Text),
             required("--brief", Body),
-            required("--schedule", Text),
+            // A wait (`--wait-…`) takes its place; the command refuses
+            // neither.
+            cleared(
+                "--schedule",
+                Text,
+                &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--ci",
+                None,
+                &["--wait-pr"],
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_beside(
+                "--node",
+                Some(Key),
+                &["--wait-mission"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_beside(
+                "--every",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--timeout",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--repeat",
+                None,
+                &[],
+                &["--schedule", "--wait-branch", "--wait-mission"],
+            ),
             optional("--kind", Text),
             Opt {
                 name: "--bot",
@@ -3149,7 +3261,71 @@ pub const COMMANDS: &[Spec] = &[
             required("--name", Text),
             required("--brief", Body),
             required("--bot", Text),
-            optional("--schedule", Text),
+            cleared(
+                "--schedule",
+                Text,
+                &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--ci",
+                None,
+                &["--wait-pr"],
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_beside(
+                "--node",
+                Some(Key),
+                &["--wait-mission"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_beside(
+                "--every",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--timeout",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--repeat",
+                None,
+                &[],
+                &["--schedule", "--wait-branch", "--wait-mission"],
+            ),
             optional("--kind", Text),
             bot_keep("--profile", &["--kind"]),
             bot_keep("--model", &["--kind"]),
@@ -3220,11 +3396,79 @@ pub const COMMANDS: &[Spec] = &[
             "--no-until",
             "--method",
             "--no-method",
+            "--wait-pr",
+            "--wait-branch",
+            "--wait-mission",
+            "--wait-run",
         ],
         options: &[
             optional("--name", Text),
             optional("--brief", Body),
-            optional("--schedule", Text),
+            cleared(
+                "--schedule",
+                Text,
+                &["--wait-pr", "--wait-branch", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-pr",
+                Unsigned,
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_target(
+                "--wait-branch",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-mission", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-mission",
+                Key,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_target(
+                "--wait-run",
+                Text,
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--ci",
+                None,
+                &["--wait-pr"],
+                &[
+                    "--schedule",
+                    "--wait-branch",
+                    "--wait-mission",
+                    "--wait-run",
+                ],
+            ),
+            wait_beside(
+                "--node",
+                Some(Key),
+                &["--wait-mission"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-run"],
+            ),
+            wait_beside(
+                "--every",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--timeout",
+                Some(RunSpan),
+                &["--wait-run"],
+                &["--schedule", "--wait-pr", "--wait-branch", "--wait-mission"],
+            ),
+            wait_beside(
+                "--repeat",
+                None,
+                &[],
+                &["--schedule", "--wait-branch", "--wait-mission"],
+            ),
             optional("--kind", Text),
             Opt {
                 name: "--bot",
