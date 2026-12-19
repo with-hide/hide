@@ -56,19 +56,19 @@ describe('what the app links', () => {
 
   it('refuses a plugin class the gate does not list, and a name the gate lists that no class has', async () => {
     await edit('ios/App/HideShell/Sources/HideShell/HideScannerPlugin.swift', 'public let jsName = "HideScanner"', 'public let jsName = "HideScanner2"');
-    expect((await check(copy)).join('\n')).toContain('BridgeGate.appPlugins is Console, HideApp, HideKeychain, HidePush, HideScanner;');
+    expect((await check(copy)).join('\n')).toContain('BridgeGate.appPlugins is Console, HideApp, HideKeychain, HidePush, HideScanner, HideSpeech;');
     await edit('ios/App/HideShell/Sources/HideShell/HideScannerPlugin.swift', 'public let jsName = "HideScanner2"', 'public let jsName = "HideScanner"');
-    await edit('ios/App/HideShell/Sources/HideShell/BridgeGate.swift', '"HidePush"]', '"HidePush", "HideAnything"]');
+    await edit('ios/App/HideShell/Sources/HideShell/BridgeGate.swift', '"HideSpeech"]', '"HideSpeech", "HideAnything"]');
     expect((await check(copy)).join('\n')).toContain('HideAnything');
   });
 
   it('refuses an Android plugin class the gate does not list, and a name the gate lists that no class has', async () => {
     const scanner = 'android/app/src/main/java/me/grab/hide/android/HideScannerPlugin.java';
     await edit(scanner, '@CapacitorPlugin(name = "HideScanner")', '@CapacitorPlugin(name = "HideScanner2")');
-    expect(await check(copy)).toEqual(['BridgeGate.APP_PLUGINS is HideApp, HideKeychain, HidePush, HideScanner; the plugin classes of the Android app are HideApp, HideKeychain, HidePush, HideScanner2']);
+    expect(await check(copy)).toEqual(['BridgeGate.APP_PLUGINS is HideApp, HideKeychain, HidePush, HideScanner, HideSpeech; the plugin classes of the Android app are HideApp, HideKeychain, HidePush, HideScanner2, HideSpeech']);
     await edit(scanner, '@CapacitorPlugin(name = "HideScanner2")', '@CapacitorPlugin(name = "HideScanner")');
-    await edit('android/app/src/main/java/me/grab/hide/android/BridgeGate.java', '"HideApp", "HidePush")', '"HideApp", "HidePush", "HideAnything")');
-    expect(await check(copy)).toEqual([expect.stringContaining('BridgeGate.APP_PLUGINS is HideAnything, HideApp, HideKeychain, HidePush, HideScanner;')]);
+    await edit('android/app/src/main/java/me/grab/hide/android/BridgeGate.java', '"HidePush", "HideSpeech")', '"HidePush", "HideSpeech", "HideAnything")');
+    expect(await check(copy)).toEqual([expect.stringContaining('BridgeGate.APP_PLUGINS is HideAnything, HideApp, HideKeychain, HidePush, HideScanner, HideSpeech;')]);
   });
 
   it('refuses an npm plugin that cap sync would link into the Android app', async () => {

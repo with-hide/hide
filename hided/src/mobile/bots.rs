@@ -100,6 +100,11 @@ struct Send {
     /// The files the phone uploaded for the box, by their stages.
     #[serde(default)]
     stages: Vec<String>,
+    /// Talk mode's turn (mission-167): the post keeps its 🎤
+    /// (`DeskThreadSend::spoken`). A phone sends it only to a computer
+    /// whose hello says `spoken`, since one before it refuses the field.
+    #[serde(default)]
+    spoken: bool,
 }
 
 /// What a phone's call asks the core: the call, or a send with the files
@@ -164,6 +169,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
                 "source": send.source, "start":send.start,"continue_with":send.continue_with,
                 "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
+                "spoken": send.spoken,
             }})
         }
     };
@@ -506,6 +512,31 @@ mod tests {
             core_call(&way, &bots(&["hide"])).err(),
             Some("invalid_request")
         );
+    }
+
+    /// Talk mode's turn from a phone keeps its 🎤 (mission-167): `spoken`
+    /// reaches the core's send, to the bot's conversation and to a thread,
+    /// and a typed message carries none.
+    #[test]
+    fn a_phone_s_spoken_turn_reaches_the_core_marked() {
+        let sent = |send: Value| match core_call(
+            &call(json!({ "send": send })).unwrap(),
+            &bots(&["hide"]),
+        )
+        .unwrap()
+        {
+            CoreCall::Call(call) => match *call {
+                hide_core::DeskThreadCall::Send(send) => send.spoken,
+                _ => panic!("a send"),
+            },
+            CoreCall::Files(send) => send["spoken"] == json!(true),
+        };
+        assert!(sent(
+            json!({"bot": "hide", "source": "conversation", "text": "들려?", "intent": "k1", "spoken": true})
+        ));
+        assert!(sent(json!({"thread": 3, "text": "들려?", "spoken": true})));
+        assert!(!sent(json!({"thread": 3, "text": "typed"})));
+        assert!(call(json!({"send": {"thread": 3, "text": "x", "spoken": "yes"}})).is_err());
     }
 
     /// What a phone finds its bot's threads by (bot contract B17, B20): the

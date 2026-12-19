@@ -12,6 +12,9 @@
 // the next turn's session starts on the microphone that stayed open (`receiveVoiceFrame`), so each turn keeps the
 // engine's two-minute cap. Talk's own decisions (what is echo, what is sent, what is read) reach this controller
 // through `TalkHooks`.
+//
+// The phone app has no daemon of its own: its own speech recognition takes the engine's place (`OwnVoice`, `onDevice.ts`),
+// on the same store and with the same talk hooks, and each way in below hands over to it.
 
 import { create } from "zustand";
 import type { VoiceError, VoiceFinal, VoiceModel, VoicePhrase } from "../snapshot";
@@ -39,7 +42,14 @@ export type VoiceLink = {
  * in time (`unfinished`), a processor the engine cannot run on, another window already listening, and a recording the
  * two-minute cap ended; `talking`, another box of this window holds a talk.
  */
-export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "stalled" | "unfinished" | "cpu_unsupported" | "busy" | "talking" | "capped";
+export type VoiceLineKind = "model" | "mic_denied" | "mic_missing" | "stalled" | "unfinished" | "cpu_unsupported" | "busy" | "talking" | "capped" | PhoneLineKind;
+
+/**
+ * The phone's own lines (`onDevice.ts`): speech recognition refused (iOS asks for it beside the microphone), no recognizer for
+ * the language on this phone, a recognizer that needs the network and has none, and, as a quiet hint, a phone whose
+ * recognition runs on its maker's service rather than on the phone, which then hears the sound.
+ */
+export type PhoneLineKind = "speech_denied" | "recognizer_missing" | "offline" | "off_device";
 
 /** Whose session it is: dictation's, which fills its box, or talk mode's, which sends each turn. */
 export type VoiceMode = "dictate" | "talk";
@@ -54,6 +64,11 @@ export type VoiceSession = {
   phrases: string[];
   /** When the microphone opened, for the elapsed time. */
   startedAt: number;
+  /**
+   * The phone's recognizer writes word by word and may still change the last word it wrote: drawn muted at the end of the
+   * words (`VoiceWords`). The engine's phrases are final once sent, so its sessions never set it.
+   */
+  tentative?: boolean;
 };
 
 /** The text a finished session leaves for its box, which the box inserts at its caret once; `id` tells two apart. */
@@ -98,8 +113,22 @@ export type TalkHooks = {
   ended(box: string): void;
 };
 
+/**
+ * A recognizer on this device in the engine's place (the phone app's, `onDevice.ts`): each way in of this controller hands
+ * over to it, and it keeps the same store and tells talk through the same hooks (`talkHooksNow`).
+ */
+export type OwnVoice = {
+  press(box: string, mode: VoiceMode): void;
+  stop(): void;
+  stopTurn(): void;
+  cancel(): void;
+  closeTalk(): void;
+  hide(): void;
+};
+
 let link: VoiceLink | null = null;
 let talkHooks: TalkHooks | null = null;
+let own: OwnVoice | null = null;
 let microphone: Microphone | null = null;
 /** The engine session the microphone's sound goes to now; none while a turn's words are finished or before a start. */
 let engine: string | null = null;
@@ -132,9 +161,27 @@ export function configureVoice(next: VoiceLink | null): VoiceLink | null {
   return before;
 }
 
+/** Puts this device's own recognizer in the engine's place, or takes it back (`null`); answers the one it replaces. */
+export function setOwnVoice(next: OwnVoice | null): OwnVoice | null {
+  const before = own;
+  if (before !== next) before?.cancel();
+  own = next;
+  return before;
+}
+
+/** Whether this device's own recognizer listens here, in the engine's place. */
+export function hasOwnVoice(): boolean {
+  return own !== null;
+}
+
+/** Talk's decisions, for this device's own recognizer. */
+export function talkHooksNow(): TalkHooks | null {
+  return talkHooks;
+}
+
 /** Asks where the model stands, once per connection: a box that can dictate does as it shows. */
 export function readVoiceModel(): void {
-  if (state().model !== null) return;
+  if (own || state().model !== null) return;
   modelWanted = !link?.events.voiceModelRead();
 }
 
@@ -149,6 +196,7 @@ export function hookTalk(hooks: TalkHooks | null): void {
  * two presses, becomes the talk's first turn in place. Whatever keeps a talk from starting ends it (`TalkHooks.ended`).
  */
 export function pressVoice(box: string, mode: VoiceMode = "dictate"): void {
+  if (own) return own.press(box, mode);
   const current = state().session;
   if (current) {
     if (mode === "talk" && current.mode === "dictate" && current.box === box && current.phase !== "finishing") {
@@ -213,6 +261,7 @@ export function cancelVoiceModelDownload(): void {
 
 /** `다 말했어요`, ↵, or 🎤 again: the last phrase is transcribed, and the text goes to the box. */
 export function stopVoice(): void {
+  if (own) return own.stop();
   const current = state().session;
   if (!current || current.phase === "finishing" || current.mode === "talk") return;
   if (current.phase === "opening") {
@@ -239,6 +288,7 @@ export function stopVoice(): void {
  * just stopped speaking.
  */
 export function stopTalkTurn(): void {
+  if (own) return own.stopTurn();
   const current = state().session;
   if (!current || current.mode !== "talk" || current.phase !== "listening") return;
   set({ session: { ...current, phase: "finishing" } });
@@ -266,6 +316,7 @@ function waitForFinal(id: string): void {
 
 /** esc: the session ends, nothing is inserted, and the box stays as it was. */
 export function cancelVoice(): void {
+  if (own) return own.cancel();
   const current = state().session;
   if (!current) return;
   // A session still opening its microphone was never started on the engine.
@@ -275,6 +326,7 @@ export function cancelVoice(): void {
 
 /** Talk mode ended by its own controls (`대화 끝`, esc): the session, the microphone and a press waiting all end, silently. */
 export function closeTalkVoice(): void {
+  if (own) return own.closeTalk();
   if (waiting?.mode === "talk") waiting = null;
   const current = state().session;
   if (current?.mode !== "talk") return;
@@ -522,6 +574,7 @@ function end(tell = true): void {
  * discard (operator decision 2026-12-18). A talk ends with nothing sent: no turn goes from a screen no one sees.
  */
 export function hideVoice(): void {
+  if (own) return own.hide();
   if (waiting?.mode === "talk") {
     const was = waiting;
     waiting = null;

@@ -3,6 +3,7 @@
 
 import { useLayoutEffect } from "react";
 import { LEVELS, useVoiceStore, type VoiceState } from "../voice/dictation";
+import { installOwnVoice } from "../voice/onDevice";
 import { useTalkStore, type TalkState } from "../voice/talk";
 
 export const VOICE_SCENES = [
@@ -132,5 +133,67 @@ export function useTalkScene(state: VoiceSceneState, box: string, now: number): 
     const { voice, talk } = talkSceneState(state, box, now);
     useVoiceStore.setState(voice);
     useTalkStore.setState({ talk });
+  }, [state, box, now]);
+}
+
+/** The phone's bot box with its own recognizer and voice (mockup section 4): the phone gallery's `phone-bot-voice*` scenes. */
+export const PHONE_VOICE_SCENES = [
+  { state: "phone-bot-voice", label: "폰 말로 쓰기: 평소, 입력창 안 🎤 · 비었을 때 보내기 자리에 대화모드 (mission-167)" },
+  { state: "phone-bot-voice-listening", label: "폰 말로 쓰기: 듣는 중, 한 단어씩 · 고치는 중인 끝 단어는 회색 · ✕ · 파형 · 시간 · ✓" },
+  { state: "phone-bot-voice-filled", label: "폰 말로 쓰기: ✓ 뒤 입력창에 채움, 보내기는 사람이" },
+  { state: "phone-bot-voice-denied", label: "폰 말로 쓰기: 마이크가 꺼짐, 켜는 곳 한 줄 (iPhone)" },
+  { state: "phone-bot-voice-off-device", label: "폰 말로 쓰기: 기기 안에서 못 해 폰의 음성 인식이 소리를 들음, 한 줄" },
+  { state: "phone-bot-voice-talk", label: "폰 대화모드: 듣는 중, 시트 · 앱을 닫거나 화면이 꺼지면 끝 · 대화 끝" },
+  { state: "phone-bot-voice-reading", label: "폰 대화모드: 폰 목소리로 읽는 중, 말하면 멈춤" },
+  { state: "phone-bot-voice-talk-off-device", label: "폰 대화모드: 폰의 음성 인식 서비스가 소리를 들음, 시트 안 한 줄" },
+  { state: "phone-bot-voice-answering", label: "폰 대화모드: 보냄, 답하는 중" },
+] as const;
+
+export type PhoneVoiceSceneState = (typeof PHONE_VOICE_SCENES)[number]["state"];
+
+/** The words a phone scene's box was filled with. */
+export const PHONE_FILLED = "지금 리뷰 기다리는 PR 몇 개인지 알려 줘";
+
+/** A stand-in for the phone app's recognizer that hears nothing, so a box draws 🎤 as in an app with `HideSpeech`; answers the way to take it back. */
+export function phoneVoiceStandIn(): () => void {
+  return installOwnVoice({ system: "ios", start: async () => ({ onDevice: true }), stop: async () => "", cancel: async () => undefined, listen: () => () => undefined }, () => "ko-KR");
+}
+
+/** The phone's dictation and talk stores as the scene `state` draws the box `box`. */
+export function phoneVoiceSceneState(state: PhoneVoiceSceneState, box: string, now: number): { voice: Partial<VoiceState>; talk: TalkState | null } {
+  const talk = (over: Partial<TalkState>): TalkState => ({ box, since: now - 60_000, converting: false, held: 0, awaiting: false, reading: null, voice: true, ...over });
+  const listening = (mode: "dictate" | "talk", phrases: string[]) => ({ id: "scene", box, mode, phase: "listening" as const, phrases, startedAt: now - 5_000, tentative: true });
+  const voice: Partial<VoiceState> = { model: null, line: null, filled: null, session: null, levels: QUIET_LEVELS };
+  switch (state) {
+    case "phone-bot-voice-listening":
+      return { voice: { ...voice, session: listening("dictate", ["지금 리뷰 기다리는 PR 몇"]), levels: TALKING }, talk: null };
+    case "phone-bot-voice-denied":
+      return { voice: { ...voice, line: { box, kind: "mic_denied" } }, talk: null };
+    case "phone-bot-voice-off-device":
+      return { voice: { ...voice, session: listening("dictate", ["오늘 일정"]), levels: TALKING, line: { box, kind: "off_device" } }, talk: null };
+    case "phone-bot-voice-talk":
+      return { voice: { ...voice, session: listening("talk", ["지금 리뷰 기다리는"]), levels: TALKING }, talk: talk({}) };
+    case "phone-bot-voice-talk-off-device":
+      return { voice: { ...voice, session: listening("talk", []), levels: TALKING, line: { box, kind: "off_device" } }, talk: talk({}) };
+    case "phone-bot-voice-reading":
+      return { voice: { ...voice, session: listening("talk", []), levels: TALKING }, talk: talk({ reading: 2 }) };
+    case "phone-bot-voice-answering":
+      return { voice: { ...voice, session: listening("talk", []) }, talk: talk({ awaiting: true }) };
+    default:
+      return { voice, talk: null };
+  }
+}
+
+/** Seeds the phone's voice stores for a scene, mounted with the box it shows so it seeds again after that box's first effects. */
+export function usePhoneVoiceScene(state: PhoneVoiceSceneState | null, box: string, now: number): void {
+  useLayoutEffect(() => {
+    if (state === null) return;
+    const { voice, talk } = phoneVoiceSceneState(state, box, now);
+    useVoiceStore.setState(voice);
+    useTalkStore.setState({ talk });
+    return () => {
+      useTalkStore.setState({ talk: null });
+      useVoiceStore.setState({ session: null, line: null, filled: null });
+    };
   }, [state, box, now]);
 }

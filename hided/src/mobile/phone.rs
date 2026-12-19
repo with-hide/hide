@@ -1422,6 +1422,10 @@ async fn run(
     // `새 주제로 시작` (`bot_thread` `topic`) only on a computer that takes
     // them; an older bundle ignores the field.
     hello["switch"] = json!(true);
+    // An addition (mission-167): a bundle marks talk mode's turn spoken
+    // (`bot_thread` `send.spoken`) only for a computer that keeps the mark;
+    // to one before it the turn goes unmarked, since it refuses the field.
+    hello["spoken"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build

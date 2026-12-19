@@ -227,11 +227,12 @@ final class ShellViewControllerTests: XCTestCase {
     }
 
     /// The page turns the app's notifications on only where Capacitor reports a `HidePush` plugin (`appPushAvailable` in
-    /// web/src/mobile/appHost.ts), which the Android app does not have yet: the iOS app's real web view must report it,
+    /// web/src/mobile/appHost.ts), and draws 🎤 only where it reports `HideSpeech` (`appSpeechAvailable`), which an
+    /// app built before them does not have: the iOS app's real web view must report both,
     /// and must not report a plugin the app does not register. Each name is asked both ways the page can ask: the
     /// native bridge's `isPluginAvailable` (the plugin's object) and the plugin header that `@capacitor/core`'s
-    /// `isPluginAvailable` reads once the page's own Capacitor is loaded. Drop `HidePushPlugin` from `appPlugins()` and
-    /// this fails.
+    /// `isPluginAvailable` reads once the page's own Capacitor is loaded. Drop `HidePushPlugin` or `HideSpeechPlugin` from
+    /// `appPlugins()` and this fails.
     func testThePageSeesTheAppsNotificationPlugin() throws {
         try "<!doctype html><body>plugins</body>".write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         let shell = AppPluginShell()
@@ -244,7 +245,7 @@ final class ShellViewControllerTests: XCTestCase {
         var seen: [Bool]?
         let question = """
         document.readyState === 'complete' && typeof Capacitor === 'object'
-          ? ['HidePush', 'HideKeychain', 'NoSuchPlugin'].flatMap((name) => [
+          ? ['HidePush', 'HideSpeech', 'HideKeychain', 'NoSuchPlugin'].flatMap((name) => [
               Capacitor.isPluginAvailable(name),
               (Capacitor.PluginHeaders || []).some((header) => header.name === name),
             ])
@@ -260,7 +261,7 @@ final class ShellViewControllerTests: XCTestCase {
         }
         ask()
         wait(for: [answered], timeout: 30)
-        XCTAssertEqual(seen, [true, true, true, true, false, false])
+        XCTAssertEqual(seen, [true, true, true, true, true, true, false, false])
     }
 
     /// WKWebView's default form accessory bar (`^ v ✓`) has no use on a single-composer phone screen and takes a row

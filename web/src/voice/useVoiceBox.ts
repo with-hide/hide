@@ -9,7 +9,7 @@ import { screenShortcuts } from "../shortcutLabels";
 import { chordEquals, chordFromEvent, displayChord, hostChord, resolvedRegistry, storedBindings, type Chord } from "../shortcuts";
 import { useShellStore } from "../store";
 import type { VoiceModel } from "../snapshot";
-import { cancelVoice, cancelVoiceModelDownload, downloadVoiceModel, pressVoice, readVoiceModel, releaseVoiceBox, stopVoice, takeVoiceText, useVoiceStore, type VoiceLineKind, type VoiceSession } from "./dictation";
+import { cancelVoice, cancelVoiceModelDownload, downloadVoiceModel, hasOwnVoice, pressVoice, readVoiceModel, releaseVoiceBox, stopVoice, takeVoiceText, useVoiceStore, type VoiceLineKind, type VoiceSession } from "./dictation";
 import { microphoneSupported } from "./microphone";
 import { endTalk, startTalk, useTalkPort, useTalkStore, type TalkSend, type TalkState } from "./talk";
 
@@ -62,10 +62,10 @@ let lastChord: { box: string; at: number; ended: boolean } | null = null;
 
 /**
  * The box `key`'s dictation, and its talk mode when it sends turns (`send`, the box's send of spoken words), or null where
- * the page cannot record (no key, or no microphone interface).
+ * the page cannot record (no key, or no microphone interface and no recognizer of the device's own).
  */
 export function useVoiceBox(key: string | null | undefined, fill: (text: string) => void, send?: TalkSend): VoiceBox | null {
-  const can = Boolean(key) && microphoneSupported();
+  const can = Boolean(key) && (hasOwnVoice() || microphoneSupported());
   const box = key ?? "";
   useTalkPort(can ? box : null, send);
   const talkState = useTalkStore((s) => (s.talk?.box === box ? s.talk : null));

@@ -341,6 +341,11 @@ type PhoneState = QuestionFolds & {
   switches: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
+  /**
+   * Whether the open computer keeps a Hide Bot message's 🎤 (`spoken` in its hello on this page, mission-167); false until it says
+   * so, so talk mode's turns go to a computer before it unmarked, since it refuses a send field it does not know.
+   */
+  spokenPosts: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
@@ -491,6 +496,7 @@ const initial: PhoneState = {
   takesFiles: false,
   sentFiles: false,
   switches: false,
+  spokenPosts: false,
   queues: false,
   terminalKeys: false,
   files: [],
@@ -600,6 +606,7 @@ export function applyFrame(frame: ServerFrame): void {
         takesFiles: frame.attachments === true,
         sentFiles: frame.sent_files === true,
         switches: frame.switch === true,
+        spokenPosts: frame.spoken === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
       });

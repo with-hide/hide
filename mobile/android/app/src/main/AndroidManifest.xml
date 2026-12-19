@@ -5,6 +5,20 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Asked only when the person turns notifications on (HidePushPlugin), on Android 13 and later. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Asked only on the first 🎤 or talk press in a bot's box (HideSpeechPlugin): only the words reach the computer; the
+         phone's own recognizer hears the sound, or the phone's recognition service where it has none. A phone without a
+         microphone still installs the app, whose box then says it cannot dictate. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Android 11 and later show an app only the services it names: the phone's speech recognition and its voice. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <!-- No library may add the advertising id permission: the app shows no ads and tracks no one. -->
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
 

@@ -260,7 +260,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean } = {}) {
+async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -2059,6 +2059,124 @@ it("opens the conversation for a question or a notice that names it", async () =
     await serve(talking({ asks: [{ ...ASK, id: `desk:${TALK}:5`, thread: TALK }] }));
     expect(store.usePhone.getState()).toMatchObject({ botOpen: "deploy", threadOpen: null });
   } finally {
+    await unmount();
+  }
+});
+
+/**
+ * The phone app's own recognizer (docs/ui-behavior/voice-input.md, On the phone), put in place as `followAppSpeech` puts
+ * `HideSpeech`: the test speaks through it word by word, and reads what the page asked of it.
+ */
+async function ownVoice(starts: { onDevice: boolean } | { refuse: string } = { onDevice: true }) {
+  const { installOwnVoice } = await import("../voice/onDevice");
+  const asked: string[] = [];
+  let emit: (event: import("../voice/onDevice").RecognizerEvent) => void = () => undefined;
+  let last = "";
+  let current = "";
+  const uninstall = installOwnVoice({
+    system: "ios",
+    start: async (session, _language, talk) => {
+      asked.push(talk ? "start talk" : "start");
+      current = session;
+      if ("refuse" in starts) throw Object.assign(new Error(starts.refuse), { code: starts.refuse });
+      return starts;
+    },
+    stop: async () => (asked.push("stop"), last),
+    cancel: async () => void asked.push("cancel"),
+    listen: (callback) => {
+      emit = callback;
+      return () => undefined;
+    },
+  }, () => "en-US");
+  return {
+    asked,
+    heard: (text: string) => act(async () => emit({ kind: "heard", session: current, text })),
+    finalWords: (text: string) => void (last = text),
+    uninstall,
+  };
+}
+
+it("dictates in a bot's box with the phone's own recognizer: word by word, the last word open, ✓ fills the box and sends nothing", async () => {
+  const { q, serve, click, calls, type, unmount } = await connect();
+  const voice = await ownVoice();
+  try {
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    const box = '[data-phone-bot-box="bot:notes"]';
+    // 🎤 after the field, and talk mode in send's place while the box holds nothing to send.
+    expect(q(`${box} [data-voice-button]`)).not.toBeNull();
+    expect(q(`${box} [data-talk-button]`)).not.toBeNull();
+    expect(q(`${box} [data-phone-bot-send]`)).toBeNull();
+    await click(`${box} [data-voice-button]`);
+    expect(voice.asked).toEqual(["start"]);
+    expect(q(`${box} [data-phone-voice-box="listening"]`)).not.toBeNull();
+    await voice.heard("Sum up today's");
+    expect(q(`${box} [data-voice-words]`)!.textContent).toBe("Sum up today's");
+    expect(q(`${box} [data-voice-tentative]`)!.textContent).toBe("today's");
+    voice.finalWords("Sum up today's PRs");
+    await click(`${box} [data-voice-stop]`);
+    expect(voice.asked).toEqual(["start", "stop"]);
+    expect((q('[data-phone-bot-input="bot:notes"]') as HTMLTextAreaElement).value).toBe("Sum up today's PRs");
+    // Sending stays the person's: nothing went, and send is back in its place.
+    expect(calls()).toEqual([]);
+    expect(q(`${box} [data-phone-bot-send]`)).not.toBeNull();
+    expect(q(`${box} [data-talk-button]`)).toBeNull();
+    await type('[data-phone-bot-input="bot:notes"]', "Sum up today's PRs, please");
+    await click(`${box} [data-voice-button]`);
+    voice.finalWords("and the issues");
+    await click(`${box} [data-voice-stop]`);
+    expect((q('[data-phone-bot-input="bot:notes"]') as HTMLTextAreaElement).value).toBe("Sum up today's PRs, please and the issues");
+  } finally {
+    voice.uninstall();
+    await unmount();
+  }
+});
+
+it("says under a bot's box where to allow the microphone the phone refused", async () => {
+  const { q, serve, click, unmount } = await connect();
+  const voice = await ownVoice({ refuse: "microphone_denied" });
+  try {
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    await click('[data-phone-bot-box="bot:notes"] [data-voice-button]');
+    const line = q('[data-phone-bot-box="bot:notes"] [data-phone-voice-line]')!;
+    expect(line.getAttribute("data-phone-voice-line")).toBe("mic_denied");
+    expect(line.textContent).toBe("The microphone is off for Hide. Turn it on in Settings › Hide.");
+  } finally {
+    voice.uninstall();
+    await unmount();
+  }
+});
+
+it.each([true, false])("talks in a bot's room on a sheet, sending each turn at the pause, marked spoken to a computer that keeps it (%s)", async (keeps) => {
+  const { q, serve, click, calls, answer, unmount } = await connect(true, { spoken: keeps });
+  const voice = await ownVoice();
+  const sheet = () => document.querySelector<HTMLElement>("[data-talk-sheet]");
+  try {
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    await click('[data-phone-bot-box="bot:notes"] [data-talk-button]');
+    expect(voice.asked).toEqual(["start talk"]);
+    expect(sheet()!.getAttribute("data-talk-sheet")).toBe("listening");
+    expect(sheet()!.textContent).toContain("Closing the app or locking the screen ends the talk");
+    await voice.heard("How many PRs wait for review");
+    voice.finalWords("How many PRs wait for review");
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    const sent = calls().at(-1)!.call as { send: { bot: string; text: string; spoken?: boolean } };
+    expect([sent.send.bot, sent.send.text]).toEqual(["notes", "How many PRs wait for review"]);
+    expect(sent.send.spoken).toBe(keeps ? true : undefined);
+    await answer({ ok: true, value: { thread: 12 } });
+    // The next turn listens; the box kept nothing of the spoken turn.
+    expect(voice.asked).toEqual(["start talk", "stop", "start talk"]);
+    expect((q('[data-phone-bot-input="bot:notes"]') as HTMLTextAreaElement).value).toBe("");
+    await act(async () => sheet()!.querySelector<HTMLElement>("[data-talk-end]")!.click());
+    expect(sheet()).toBeNull();
+    expect(voice.asked.at(-1)).toBe("cancel");
+  } finally {
+    voice.uninstall();
     await unmount();
   }
 });
