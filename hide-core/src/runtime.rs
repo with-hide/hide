@@ -2141,6 +2141,12 @@ pub struct Runtime {
     /// leaves, or stops showing a connection chip (B29). One entry per pane,
     /// so a second press while one runs starts nothing.
     pane_reopens: HashMap<String, crate::model::PaneReopenSnapshot>,
+    /// Failed panes whose operator-requested Retry is currently running on a
+    /// worker thread, so a duplicate click starts nothing twice.
+    failed_pane_retries: HashSet<String>,
+    /// Pane-local error from the last failed operator Retry, shown on the pane
+    /// body instead of a global banner.
+    failed_pane_retry_errors: HashMap<String, String>,
     /// Each machine's sessions that wear, or wore, the update badge, until
     /// they connect or end (`sidebar::update_badged_sessions`): one entry per
     /// open pane at most.
@@ -2953,6 +2959,8 @@ impl Runtime {
             seen_agents: Default::default(),
             status_cells: Default::default(),
             pane_reopens: HashMap::new(),
+            failed_pane_retries: HashSet::new(),
+            failed_pane_retry_errors: HashMap::new(),
             update_badges: HashMap::new(),
             fork_sequence: 0,
             listening_ports: crate::model::ListeningPortsSnapshot::default(),

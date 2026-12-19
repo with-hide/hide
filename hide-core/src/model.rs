@@ -4547,6 +4547,13 @@ pub struct TerminalPaneSnapshot {
     pub transport_last_attempt_at_unix_ms: Option<u64>,
     pub transport_exit_category: Option<String>,
     pub transport_retry_decision: String,
+    /// True while an operator-requested Retry on a failed pane is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retrying: bool,
+    /// Reason the last operator-requested Retry on a failed pane failed,
+    /// shown on the pane itself instead of a global error banner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

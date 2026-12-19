@@ -1325,6 +1325,10 @@ export type TerminalPane = {
   transport_message: string | null;
   /** Core transport identity; absent in older snapshots and fixtures. */
   transport_generation?: number;
+  /** True while an operator-requested Retry on a failed pane is running. */
+  retrying?: boolean;
+  /** Pane-local error from the last failed Retry, when any. */
+  retry_error?: string | null;
 };
 
 /** Where keys sent against a creation request go (PRD instant-pane-topology D-11). */
