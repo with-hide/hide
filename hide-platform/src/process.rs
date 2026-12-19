@@ -326,6 +326,46 @@ pub const LOGIN_CHILD_VARIABLES: &[&str] = if cfg!(windows) {
     &["HOME", "PATH", "USER", "LOGNAME", "TMPDIR"]
 };
 
+/// One word of a Windows command line, as a program's C runtime reads it
+/// back: quoted, with each quote and the backslashes before it or before the
+/// closing quote doubled. Hide writes a command line as text for a Task
+/// Scheduler task and for a program asked to run as an administrator.
+pub(crate) fn windows_word(word: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for character in word.chars() {
+        match character {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            other => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes));
+                quoted.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
+#[cfg(test)]
+mod windows_word_tests {
+    use super::windows_word;
+
+    #[test]
+    fn a_word_is_quoted_as_a_windows_program_reads_it_back() {
+        assert_eq!(windows_word("C:\\a b\\hided.exe"), "\"C:\\a b\\hided.exe\"");
+        assert_eq!(windows_word("C:\\dir\\"), "\"C:\\dir\\\\\"");
+        assert_eq!(windows_word("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(windows_word("a\\\"b"), "\"a\\\\\\\"b\"");
+    }
+}
+
 /// Gives `command` exactly [`LOGIN_CHILD_VARIABLES`], each copied from this
 /// process when it is set, and removes every other inherited variable. A
 /// variable the caller sets on `command` afterwards is added to those.

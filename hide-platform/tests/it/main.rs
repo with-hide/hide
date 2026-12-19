@@ -3,6 +3,8 @@
 //! crate and all its dependencies again; docs/BUILD.md, "One integration
 //! test binary per crate", owns the rule.
 
+#[cfg(windows)]
+mod firewall;
 mod fs;
 mod host;
 mod ipc;
