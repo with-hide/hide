@@ -3175,7 +3175,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * Words put into bot `bot`'s conversation box from elsewhere in its room, not sent (round-3: an automation card's
-     * `고치기` and `될 때까지…`, an empty 자동화 tab's example): after what the box held, on a line of their own, and the box
+     * `조건이면…` and `직접`, the phone card's `고치기`, an empty 자동화 tab's example): after what the box held, on a line of their own, and the box
      * takes the cursor at their end.
      */
     deskCompose(bot: string, text: string) {

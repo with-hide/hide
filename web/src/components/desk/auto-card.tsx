@@ -106,7 +106,7 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
           task={automation.task ?? null}
           method={automation.method ?? null}
           notify={autoNotify(automation)}
-          end={endText(automation, t)}
+          end={endText(automation, t, words.language)}
           until={automation.until ?? null}
           words={words}
           onTask={state === "ended" ? null : presses.onEditTask ? () => presses.onEditTask!(automation.id) : () => presses.onCompose(t("autoCard.prompt.task", { name, task: automation.task ?? "" }))}
@@ -381,7 +381,7 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onEdit, o
         task={card.task}
         method={card.method ?? null}
         notify={notify}
-        end={endText({ until: until ?? undefined, schedule: schedule ?? { kind: "daily", time: "" }, notify }, t)}
+        end={endText({ until: until ?? undefined, schedule: schedule ?? { kind: "daily", time: "" }, notify }, t, language)}
         until={until}
         words={words}
         onTask={onEdit ? () => onEdit({ card, schedule, notify, until }) : () => onCompose(t("autoCard.prompt.task", { name: card.name, task: card.task }))}

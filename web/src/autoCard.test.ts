@@ -56,13 +56,13 @@ describe("groups and dots", () => {
 
 describe("the card's lines", () => {
   it("words 언제까지 as 끌 때까지, a day, the bot's condition as an if, or one run (decision 25)", () => {
-    expect(endText(facts(), t)).toBe("끌 때까지");
-    expect(endText(facts({ until: { date: "2026-12-31" } }), t)).toBe("12-31까지");
-    expect(endText(facts({ until: { done: "#4139가 머지되면" } }), t)).toBe("#4139가 머지되면");
-    expect(endText(facts({ until: { done: "모든 질문이 답변완료 상태" } }), t)).toBe("모든 질문이 답변완료 상태면");
-    expect(endText(facts({ until: { done: "#4139 머지됨" } }), t)).toBe("#4139 머지됨이면");
-    expect(endText(facts({ until: { done: "#4139 merged" } }), t)).toBe("#4139 merged이면");
-    expect(endText(facts({ schedule: { kind: "once", date: "2026-12-20", time: "09:00" }, notify: "call" }), t)).toBe("한 번 부르면 끝");
+    expect(endText(facts(), t, "ko")).toBe("끌 때까지");
+    expect(endText(facts({ until: { date: "2026-12-31" } }), t, "ko")).toBe("12-31까지");
+    expect(endText(facts({ until: { done: "#4139가 머지되면" } }), t, "ko")).toBe("#4139가 머지되면");
+    expect(endText(facts({ until: { done: "모든 질문이 답변완료 상태" } }), t, "ko")).toBe("모든 질문이 답변완료 상태면");
+    expect(endText(facts({ until: { done: "#4139 머지됨" } }), t, "ko")).toBe("#4139 머지됨이면");
+    expect(endText(facts({ until: { done: "#4139 merged" } }), t, "ko")).toBe("#4139 merged면");
+    expect(endText(facts({ schedule: { kind: "once", date: "2026-12-20", time: "09:00" }, notify: "call" }), t, "ko")).toBe("한 번 부르면 끝");
   });
 
   it("says the call standing now, the time a call comes again, the last report, or that it has not run", () => {
@@ -140,8 +140,8 @@ describe("an automation's one thread", () => {
     expect(whenLine(wait(false), words)).toBe("#4139 머지되면 · 한 번");
     expect(whenLine(wait(true, { running: true }), words)).toBe("#4139 머지되면 · 매번 · 도는 중");
     expect([autoKind(wait(false)), autoKind(wait(true))]).toEqual(["clock", "repeat"]);
-    expect(endText(wait(false), t)).toBe("한 번 하면 끝");
-    expect(endText(wait(true), t)).toBe("끌 때까지");
+    expect(endText(wait(false), t, "ko")).toBe("한 번 하면 끝");
+    expect(endText(wait(true), t, "ko")).toBe("끌 때까지");
     expect(lastText(wait(true, { woke: { at_unix_ms: NOW - 3_600_000, outcome: "met" } }), words)).toBe("어제 23:00에 깨웠어요");
   });
 });
@@ -154,7 +154,7 @@ describe("an older Mac's automations", () => {
   it("reads as a watched row since the update, with no card, no question and no thread mark", () => {
     expect([autoGroup(older), autoMark(older)]).toEqual(["watch", "rest"]);
     expect(lastText(older, words)).toBe("업데이트 뒤 아직 안 돌았어요");
-    expect(endText(older, t)).toBe("끌 때까지");
+    expect(endText(older, t, "ko")).toBe("끌 때까지");
     expect(replyCards({ id: 2 }, [older], 1, new Map())).toEqual([]);
     expect(bottomAsks([older], "creator", t)).toEqual([]);
     expect(threadAuto(128, [older])).toBeNull();

@@ -134,30 +134,14 @@ export const NOTIFY_NAMES = { found: "autoCard.notify.found", collect: "autoCard
 export const NOTIFY_HINTS = { found: "autoCard.notifyHint.found", collect: "autoCard.notifyHint.collect", call: "autoCard.notifyHint.call" } as const;
 
 /** The 끝 line: on until turned off, through a day, until a run reports it done, or a once time's one run. */
-export function endText(automation: Pick<AutoFacts, "until" | "schedule" | "notify">, t: Translate): string {
+export function endText(automation: Pick<AutoFacts, "until" | "schedule" | "notify">, t: Translate, language: InterfaceLanguage): string {
   const until = automation.until;
   if (until && "date" in until) return t("autoCard.end.date", { date: monthDay(until.date) });
-  if (until && "done" in until) return t(conditionKey(until.done), { condition: until.done });
+  // `<조건>이면` (decision 25): the particle turns on the condition's last sound.
+  if (until && "done" in until) return t("autoCard.end.done", { condition: withParticle(until.done, "if", language) });
   // A once time, and a wait that wakes once, end with that run.
   if (autoKind(automation) === "clock") return t(autoNotify(automation) === "call" ? "autoCard.end.onceCall" : "autoCard.end.once");
   return t("autoCard.end.keep");
-}
-
-/**
- * The words that make a condition an if (`<조건>이면`, decision 25): Korean takes `이면` after a closed last syllable and `면`
- * after an open one, and nothing after a condition the bot already wrote as one (`#4139가 머지되면`).
- */
-function conditionKey(condition: string): "autoCard.end.done" | "autoCard.end.doneOpen" | "autoCard.end.doneAsIs" {
-  if (condition.trimEnd().endsWith("면")) return "autoCard.end.doneAsIs";
-  return endsClosed(condition) ? "autoCard.end.done" : "autoCard.end.doneOpen";
-}
-
-/** Whether the last Hangul syllable of `words` ends in a consonant; words not ending in Hangul read as closed (`이면`). */
-function endsClosed(words: string): boolean {
-  const last = words.trimEnd().at(-1);
-  if (!last) return true;
-  const code = last.charCodeAt(0) - 0xac00;
-  return code < 0 || code > 11171 ? true : code % 28 !== 0;
 }
 
 /** What a run reported, in a word, for a report that left no line of its own. */

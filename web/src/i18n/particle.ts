@@ -17,12 +17,14 @@ function endsInL(name: string): boolean {
   return code >= 0 && code < 11_172 ? code % 28 === 8 : /[178l]/iu.test(last);
 }
 
-const PARTICLE = { subject: ["이", "가"], with: ["과", "와"], toward: ["으로", "로"] } as const;
+const PARTICLE = { subject: ["이", "가"], with: ["과", "와"], toward: ["으로", "로"], if: ["이면", "면"] } as const;
 
 /** `name` with the particle `role` takes after it in Korean; the name alone in any other language. */
 export function withParticle(name: string, role: keyof typeof PARTICLE, language: string): string {
   if (!language.startsWith("ko")) return name;
   const [after, open] = PARTICLE[role];
+  // A condition already written as an if (`PR이 머지되면`) takes none.
+  if (role === "if" && name.trimEnd().endsWith(open)) return name;
   // `로` follows a final ㄹ too (`서울로`, `Pixel로`).
   return `${name}${closed(name) && !(role === "toward" && endsInL(name)) ? after : open}`;
 }
