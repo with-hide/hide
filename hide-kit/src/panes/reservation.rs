@@ -1074,8 +1074,7 @@ mod tests {
     fn second_lock_timeout_in_start_reserved_ends_reserved_record_or_stays_uncertain() {
         for release_on_timeout in [true, false] {
             let home = tempfile::tempdir().unwrap();
-            let mut panes =
-                Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
+            let mut panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
             panes.lock_wait = Duration::from_millis(20);
             let owner = panes.acquire(Duration::ZERO).unwrap();
             let cwd = hide_platform::path::to_wire(home.path()).unwrap();
@@ -1083,12 +1082,9 @@ mod tests {
             let reserved = panes.reserve(&request, "p1", DIGEST, &cwd, None).unwrap();
             assert_eq!(reserved.phase, Phase::Reserved);
 
-            let held = record::lock(
-                &layout::pane_records_lock(&panes.state_dir),
-                Duration::ZERO,
-            )
-            .unwrap()
-            .expect("the test holds the records lock");
+            let held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+                .unwrap()
+                .expect("the test holds the records lock");
             let held = std::rc::Rc::new(std::cell::RefCell::new(Some(held)));
             if release_on_timeout {
                 let held = std::rc::Rc::clone(&held);

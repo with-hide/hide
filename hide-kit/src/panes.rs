@@ -1019,12 +1019,14 @@ impl Panes {
             let mut current = match record::read(&path) {
                 Ok(Some(current)) => current,
                 Ok(None) => {
-                    return Ok(match holder.filter(|holder| {
-                        self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone
-                    }) {
-                        None => FailedStart::Gone,
-                        Some(holder) => FailedStart::Unconfirmed(holder),
-                    });
+                    return Ok(
+                        match holder.filter(|holder| {
+                            self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone
+                        }) {
+                            None => FailedStart::Gone,
+                            Some(holder) => FailedStart::Unconfirmed(holder),
+                        },
+                    );
                 }
                 Err(error) => return Err(error.to_string()),
             };

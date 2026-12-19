@@ -4581,9 +4581,10 @@ mod tests {
                 starting.wait().expect("pane started cleanly");
             }
         }
-        settles("only the STARTS_AT_ONCE unresolved creations stay pending", || {
-            engine.shared.pending.lock().unwrap().len() == starts::STARTS_AT_ONCE
-        });
+        settles(
+            "only the STARTS_AT_ONCE unresolved creations stay pending",
+            || engine.shared.pending.lock().unwrap().len() == starts::STARTS_AT_ONCE,
+        );
         let held: Vec<String> = engine
             .shared
             .pending

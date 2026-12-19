@@ -519,7 +519,9 @@ impl hide_node_link::link::NodeLink for TimeoutDeviceLink {
                 ok(serde_json::Value::Null)
             }
             PaneCall::ShellLaunch => ok(serde_json::Value::Null),
-            other => Err(LinkError::Unknown(format!("unexpected pane call {other:?}"))),
+            other => Err(LinkError::Unknown(format!(
+                "unexpected pane call {other:?}"
+            ))),
         }
     }
 }
