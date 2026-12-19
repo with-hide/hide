@@ -19,7 +19,7 @@ import type { DeskJob, DeskLiveTurn, DeskThreadRow, SessionPull } from "../../sn
 import { sameData, useSteady } from "../../steady";
 import { useUiStore } from "../../ui";
 import type { LineFailure } from "../../useThreadPresses";
-import { RAIL_ELBOW, RAIL_ELBOW_RIGHT } from "../agent-tree";
+import { RAIL_ELBOW } from "../agent-tree";
 import { FoundWash } from "../conversation/found-wash";
 import { MessageSide } from "../conversation/thread-message";
 import type { RailSize } from "../conversation/rail";
@@ -27,6 +27,7 @@ import { EntryContextMenu } from "../entry-menu";
 import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
+import { Hint } from "../ui/tooltip";
 import { ThreadChildWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
 import { ThreadFace, useFaceAction, useThreadFacts } from "./thread-face";
 import { ThreadMark } from "./thread-mark";
@@ -91,25 +92,26 @@ const OUT_OF_WORDS = "[mask-image:linear-gradient(to_bottom,transparent,currentC
  * 2026-12-18, a turn stopping short of the mark read as broken). Then
  * the line itself, pressed whole behind what it holds; the one open at the right stands on a hovered line's fill inside
  * an edge, with no colour, since lime there read as a second focus in the conversation (operator 2026-12-18).
+ * Under the operator's own bubble a line has no branch and no edge (Doop frame 23 section 3, A): it stands right under
+ * the bubble at the right, the one open at the right on the fill alone, its title (my words) in its name and its hint.
  */
 function LineFrame({ first, last, selected, label, onOpen, arrived = false, children, ...data }: { first: boolean; last: boolean; selected: boolean; label: string; onOpen: () => void; arrived?: boolean; children: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
   const [lit, setLit] = useState(arrived);
   const phone = useContext(ThreadLineReads).size === "phone";
-  // Under the operator's bubble the branch comes down a step in from its right edge, clear of its round corner, and turns
-  // left to the line's end (Doop 18, `BranchLine side=right`); the line itself still reads from the left.
   const right = useContext(MessageSide) === "right";
   const turn = first ? "h-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]";
+  const press = <RowOverlayButton hover={false} aria-label={label} aria-current={selected ? "true" : undefined} className="rounded-sm" onClick={onOpen} data-desk-line-open="true" />;
   return (
-    <div className={cn("group/line flex min-w-0", right && "flex-row-reverse", arrived && "motion-safe:animate-line-arrive")} data-desk-line-side={right ? "right" : undefined} {...data}>
-      <span aria-hidden="true" className={cn("pointer-events-none relative z-1 w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-[calc(var(--spacing-sm)+var(--spacing-xxs))]")}>
-        {last ? null : <span className={cn("absolute inset-y-0 w-(--size-hairline) bg-lineage-rail", right ? "right-md" : "left-0", first && OUT_OF_WORDS)} />}
-        {right
-          ? <span className={cn("absolute top-0 right-md w-sm", turn, RAIL_ELBOW_RIGHT, first && OUT_OF_WORDS)} />
-          : <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", turn, RAIL_ELBOW, first && OUT_OF_WORDS)} />}
-      </span>
-      <div className={cn("relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? "bg-accent ring-1 ring-border ring-inset" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
+    <div className={cn("group/line flex min-w-0", arrived && "motion-safe:animate-line-arrive")} data-desk-line-side={right ? "right" : undefined} {...data}>
+      {right ? null : (
+        <span aria-hidden="true" className={cn("pointer-events-none relative z-1 w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-[calc(var(--spacing-sm)+var(--spacing-xxs))]")} data-desk-line-branch="true">
+          {last ? null : <span className={cn("absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail", first && OUT_OF_WORDS)} />}
+          <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", turn, RAIL_ELBOW, first && OUT_OF_WORDS)} />
+        </span>
+      )}
+      <div className={cn("relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? cn("bg-accent", !right && "ring-1 ring-border ring-inset") : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
         {lit ? <span className="motion-reduce:hidden"><FoundWash press={1} onEnd={() => setLit(false)} /></span> : null}
-        <RowOverlayButton hover={false} aria-label={label} aria-current={selected ? "true" : undefined} className="rounded-sm" onClick={onOpen} data-desk-line-open="true" />
+        {right ? <Hint label={label}>{press}</Hint> : press}
         <div className="pointer-events-none relative flex min-w-0 flex-col">{children}</div>
       </div>
     </div>
@@ -118,7 +120,7 @@ function LineFrame({ first, last, selected, label, onOpen, arrived = false, chil
 
 /**
  * The way on at a line's end: shown while the line is hovered or open at the right, and always on the phone, which has
- * no pointer to hover with.
+ * no pointer to hover with, and under the operator's bubble, where it ends the line in place of a title (Doop frame 23 A).
  */
 function On({ shown }: { shown: boolean }) {
   return <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0 text-muted-foreground", !shown && "opacity-0 group-hover/line:opacity-100")} />;
@@ -162,6 +164,7 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const work = row.child_work && !(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session")) ? row.child_work : null;
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
   const strong = words.tone === "ask" || words.tone === "read";
+  const mine = useContext(MessageSide) === "right";
   const back = !strong && words.tone !== "stop" && words.turn === null && row.state === "done" && !row.child_work;
   return (
     <LineFrame first={first} last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
@@ -170,9 +173,9 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
         logo={logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null}
         number={number} row={row} ask={ask}
         beside={pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
-        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} action={action} end={<On shown={selected || phone} />}
+        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} action={action} end={<On shown={selected || phone || mine} />} mine={mine}
       />
-      {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={() => actions.onOpen(number)} actions={lines} /> : null}
+      {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={() => actions.onOpen(number)} actions={lines} mine={mine} /> : null}
     </LineFrame>
   );
 }
@@ -229,7 +232,7 @@ export function ThreadLines({ rows, draft, open, openDraft, arrived, jobs, failu
       ))}
       {draft ? <DraftLine start={draft} first={shown.length === 0} last selected={openDraft} onOpen={() => onDraft(draft)} onClear={() => onClearDraft(draft)} /> : null}
       {more ? (
-        <Button variant="text" size="inline" className={cn("mt-xxs text-caption text-subtle-foreground", right ? "self-end pr-lg" : "self-start pl-lg")} aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} data-desk-lines-more={folded}>
+        <Button variant="text" size="inline" className={cn("mt-xxs text-caption text-subtle-foreground", right ? "self-end pr-sm" : "self-start pl-lg")} aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} data-desk-lines-more={folded}>
           {unfolded ? t("desk.list.postLess") : t("desk.line.more", { count: folded })}
         </Button>
       ) : null}

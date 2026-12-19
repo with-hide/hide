@@ -258,6 +258,17 @@ describe("a bot's lasting conversation", () => {
     const line = find("[data-desk-line='9']")!;
     expect(line.closest("[data-desk-message-mine]")).toBe(mine[1]);
     expect(line.dataset.deskLineSide).toBe("right");
+    // Doop 23 A: my words are its title, so the line draws none, nor a branch; its title stays in its name. It reads
+    // 답글 n, then #n, then the time.
+    expect(line.querySelector("[data-desk-line-title], [data-desk-line-branch]")).toBeNull();
+    expect(line.querySelector("[data-desk-line-open]")?.getAttribute("aria-label")).toBe("#9 썸네일 문구 후보");
+    const facts = [...line.querySelectorAll<HTMLElement>("[data-desk-line-replies], [data-desk-line-number], [data-desk-line-end]")].map((one) => Object.keys(one.dataset)[0]);
+    expect(facts).toEqual(["deskLineReplies", "deskLineNumber", "deskLineEnd"]);
+    // Open at the right, it stands on the fill alone, never in a ring's box.
+    await press("[data-desk-line='9'] [data-desk-line-open]");
+    const lit = find("[data-desk-line='9'] [data-desk-line-selected]")!;
+    expect(lit.className).toContain("bg-accent");
+    expect(lit.className).not.toContain("ring");
     // The bot's lines keep their branch at the left.
     const answers = [...document.body.querySelectorAll<HTMLElement>(`${CENTRE} [data-desk-message='bot']`)].filter((one) => one.textContent?.includes("버전") || one.textContent?.includes("30초"));
     expect(answers.map((one) => [one.dataset.deskMessageGrouped ?? "head", one.querySelector("[data-message-face='column']") !== null])).toEqual([["head", true], ["true", false]]);

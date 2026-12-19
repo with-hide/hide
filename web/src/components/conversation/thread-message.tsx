@@ -103,8 +103,8 @@ const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--sp
 const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
 
 /**
- * The side of the message the lines of the threads started from it hang on (`ThreadLines`): the left of the words, and the
- * right under the operator's bubble (Doop 18, `BranchLine side=right`), which `ThreadMessage` `mine` provides.
+ * The side of the message the lines of the threads started from it stand on (`ThreadLines`): the left of the words, and the
+ * right under the operator's bubble, with no title or branch (Doop frame 23 section 3, A), which `ThreadMessage` `mine` provides.
  */
 export const MessageSide = createContext<"left" | "right">("left");
 
@@ -166,8 +166,11 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
     );
   }
   if (mine) {
+    // Its hover tools stand in its own room above the bubble, the tools' height, so they never cover what the message
+    // before it ends with, such as the right end of the lines under my last bubble (operator, mission-168 fix-2 A); with
+    // no tools (the phone) the room is a message's.
     return (
-      <div className={cn("group/message relative", MINE, grouped ? room : "pt-sm", ends && "pb-sm")} onPointerEnter={onHover ? () => onHover(true) : undefined} onPointerLeave={onHover ? () => onHover(false) : undefined} data-desk-message-grouped={grouped ? "true" : undefined} data-desk-message-mine="true" {...data}>
+      <div className={cn("group/message relative", MINE, tools ? "pt-(--size-control)" : grouped ? room : "pt-sm", ends && "pb-sm")} onPointerEnter={onHover ? () => onHover(true) : undefined} onPointerLeave={onHover ? () => onHover(false) : undefined} data-desk-message-grouped={grouped ? "true" : undefined} data-desk-message-mine="true" {...data}>
         {grouped || name === null ? null : <span className="max-w-full truncate pb-xxs text-caption text-muted-foreground" data-desk-message-head="true">{name}</span>}
         <MessageSide.Provider value="right">{children}</MessageSide.Provider>
         {tools}

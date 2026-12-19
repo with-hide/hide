@@ -72,3 +72,19 @@ export function projectCrumbs(project: string, root: string, path: string): stri
   const names = wire.slice(base.length + 1).split("/").filter(Boolean);
   return [project, ...names].join(" › ");
 }
+
+/** The longest ending read as a file's extension: a short run of letters and digits, never words or an address. */
+const EXTENSION = /^\.[\p{L}\p{N}]{1,8}$/u;
+
+/**
+ * A made file's name cut before its last eight characters and its extension, when it has one, so a line can shorten the
+ * middle and keep the end that tells names apart (`CleanShot…at 04.12.png`); counted in characters, so a cut never splits
+ * one. A title or an address with no extension keeps its last eight characters.
+ */
+export function nameParts(name: string): { head: string; tail: string } {
+  const chars = [...name];
+  const dot = chars.lastIndexOf(".");
+  const extension = dot > 0 && EXTENSION.test(chars.slice(dot).join(""));
+  const cut = Math.max(0, (extension ? dot : chars.length) - 8);
+  return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
+}

@@ -88,7 +88,7 @@ function NextWake({ auto, small }: { auto: ThreadAuto; small: string }) {
   );
 }
 
-export function ThreadFace({ name, place, mark, logo = null, title, weight = "plain", number, beside, says = null, row, ask = null, found = null, failure = null, lead = null, action = null, end = null }: {
+export function ThreadFace({ name, place, mark, logo = null, title, weight = "plain", number, beside, says = null, row, ask = null, found = null, failure = null, lead = null, action = null, end = null, mine = false }: {
   /** What its parts are named by: `data-<name>-title`, `-words`, `-failed` and `-action`. */
   name: "desk-line" | "desk-thread-row";
   place: FacePlace;
@@ -112,6 +112,11 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
   lead?: ReactNode;
   action?: FaceAction | null;
   end?: ReactNode;
+  /**
+   * A line under the operator's own bubble (Doop frame 23 section 3, A): my words are its title, so it draws none and
+   * stands at the right, `답글 n · #n · time` after its mark and logo, what it says under them at the right too.
+   */
+  mine?: boolean;
 }) {
   const { t } = useInterfaceTranslation();
   const look = PLACE[place];
@@ -119,32 +124,34 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
   const at = row ? lineAt(row, says, ask) : ask?.since_unix_ms;
   const running = !!says?.turn || (row?.state === "working" && !ask);
   const part = (of: string, value: string) => ({ [`data-${name}-${of}`]: value });
-  const under = logo && look.logoUnder ? look.logoUnder : look.under;
+  const under = mine ? "text-right" : logo && look.logoUnder ? look.logoUnder : look.under;
   // A turn counts its time; at rest a line says how long ago, so a reply from three days ago does not read as today's.
   const time = at === undefined ? null : (
     <span className={cn("shrink-0 whitespace-nowrap tabular-nums", look.small)} {...part("end", running ? "worked" : "ago")}>{look.inline && !running ? <AgoWords at={at} /> : <ThreadTime at={at} running={running} />}</span>
   );
   const replies = look.inline && row && row.replies > 0 ? (
-    <><span aria-hidden="true">·</span><span className="shrink-0 font-semibold text-subtle-foreground" {...part("replies", String(row.replies))}>{t("desk.list.replies", { count: row.replies })}</span></>
+    <span className="shrink-0 font-semibold text-subtle-foreground" {...part("replies", String(row.replies))}>{t("desk.list.replies", { count: row.replies })}</span>
   ) : null;
+  const dot = <span aria-hidden="true">·</span>;
+  const numbered = number !== undefined && row?.source !== "hotkey" && row?.source !== "conversation" ? <span className={cn("shrink-0 tabular-nums text-muted-foreground", look.small)} {...part("number", "true")}>#{number}</span> : null;
   return (
     <>
-      <div className={cn("flex min-w-0", look.title, look.head)}>
+      <div className={cn("flex min-w-0", look.title, look.head, mine && "justify-end")}>
         {mark}
         {logo}
         {/* ↻ before the title; ◷ stands after the number with its next time (NextWake), before the title only once it has none. */}
         {auto && (auto.kind === "repeat" || auto.next === null) ? <AutoKindIcon kind={auto.kind} className={cn("-mr-xxs text-subtle-foreground", look.inline ? "" : "self-center")} /> : null}
-        <span className={cn("min-w-0 truncate", (look.weights ?? WEIGHT)[weight])} {...part("title", "true")}>{title}</span>
-        {number !== undefined && row?.source !== "hotkey" && row?.source !== "conversation" ? <span className={cn("shrink-0 tabular-nums text-muted-foreground", look.small)} {...part("number", "true")}>#{number}</span> : null}
-        {auto ? <NextWake auto={auto} small={look.small} /> : null}
-        {beside}
-        {look.inline && (replies || time) ? (
+        {mine ? null : <span className={cn("min-w-0 truncate", (look.weights ?? WEIGHT)[weight])} {...part("title", "true")}>{title}</span>}
+        {mine ? null : numbered}
+        {auto && !mine ? <NextWake auto={auto} small={look.small} /> : null}
+        {mine ? null : beside}
+        {look.inline && (replies || time || mine) ? (
           <span className={cn("flex shrink-0 items-center gap-xs text-muted-foreground", look.small)}>
-            {replies}
-            {time ? <><span aria-hidden="true">·</span>{time}</> : null}
+            {mine ? <>{replies}{replies && numbered ? dot : null}{numbered}{auto ? <NextWake auto={auto} small={look.small} /> : null}{beside}</> : replies ? <>{dot}{replies}</> : null}
+            {time ? <>{mine && !replies && !numbered ? null : dot}{time}</> : null}
           </span>
         ) : null}
-        <span className={cn("ml-auto flex shrink-0 items-center text-muted-foreground", look.end)}>
+        <span className={cn("flex shrink-0 items-center text-muted-foreground", !mine && "ml-auto", look.end)}>
           {failure ? <span className={cn("truncate text-warning", look.small)} role="status" {...part("failed", "true")}>{failure}</span> : null}
           {lead}
           {action ? <Button variant="text-link" size="inline" className={cn("pointer-events-auto relative shrink-0 text-subtle-foreground", look.small, look.press)} onClick={action.onPress} {...part("action", action.name)}>{action.label}</Button> : null}
@@ -153,7 +160,7 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
         </span>
       </div>
       {found ? <span className={cn("truncate text-muted-foreground", look.small, under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
-        : says?.turn ? <span className={cn("flex min-w-0", under)} {...part("words", "turn")}><WorkingLine dense className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
+        : says?.turn ? <span className={cn("flex min-w-0", under, mine && "justify-end")} {...part("words", "turn")}><WorkingLine dense className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
           : says?.text ? <span className={cn("min-w-0 truncate", look.small, under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
     </>
   );

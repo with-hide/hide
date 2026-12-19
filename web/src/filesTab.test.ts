@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeskJob } from "./desk";
-import { fileOpener, madeFiles, madeMarks, projectCrumbs } from "./filesTab";
+import { fileOpener, madeFiles, madeMarks, nameParts, projectCrumbs } from "./filesTab";
 import { wireKey } from "./terminalLinks";
 import type { DeskGlanceFile, DeskJobsSection } from "./snapshot";
 
@@ -61,5 +61,19 @@ describe("the 파일 tab's record of what threads opened", () => {
     expect(projectCrumbs("hide-app", "C:/Users/me/hide-app", "c:\\Users\\me\\hide-app\\docs\\plan.md")).toBe("hide-app › docs › plan.md");
     expect(projectCrumbs("hide-app", "C:\\Users\\me\\hide-app", "C:/Users/me/hide-app/docs/plan.md")).toBe("hide-app › docs › plan.md");
     expect(projectCrumbs("video-studio", "/work/video-studio", "/work/video-studio-2/a.md")).toBe("/work/video-studio-2/a.md");
+  });
+});
+
+describe("a made file's name cut in the middle", () => {
+  it("keeps an extension and the eight characters before it, so four screenshots of one day read apart", () => {
+    expect(nameParts("CleanShot 2026-12-18 at 04.12.png")).toEqual({ head: "CleanShot 2026-12-18 ", tail: "at 04.12.png" });
+    expect(nameParts("a.md")).toEqual({ head: "", tail: "a.md" });
+  });
+
+  it("keeps the last eight characters of a title or an address, whose dots are no extension", () => {
+    expect(nameParts("1. 출시 전 점검 체크리스트")).toEqual({ head: "1. 출시 전 ", tail: "점검 체크리스트" });
+    expect(nameParts("v2.1 배포 가이드 전체 정리")).toEqual({ head: "v2.1 배포 가", tail: "이드 전체 정리" });
+    expect(nameParts("docs.withhide.dev/guide/bot-rooms")).toEqual({ head: "docs.withhide.dev/guide/b", tail: "ot-rooms" });
+    expect(nameParts("README")).toEqual({ head: "", tail: "README" });
   });
 });

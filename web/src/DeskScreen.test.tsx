@@ -3652,8 +3652,9 @@ describe("Hide Bot's room", () => {
   });
 
   // mission-168, frame 22 (P1) and design.md 파일 tab: one tree of every project of the bot, its start folder first and
-  // unfolded, the others folded with their threads, then what its threads opened with their `#n`; with no project, the
-  // start folder's pick and what its threads opened alone.
+  // unfolded, the others folded with the number of their threads (frame 23: the number alone, its words on hover; a gone
+  // folder says so), then what its threads opened with their `#n`; with no project, the start folder's pick and what its
+  // threads opened alone.
   it("lists every project of the bot in 파일's one tree, the start folder unfolded, and what its threads opened with their #n", async () => {
     const bot = { id: "hide", name: "Hide", default: true, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null }, project: { id: "w-repo", name: "repo", gone: false }, words: "", memory: true, threads: 0, running: 0 };
     const app = { id: "w-app", label: "hide-app", path: "/work/hide-app", device_id: "local", agent_scope: emptyScope(), checkouts: [{ id: "c-app", workspace_id: "w-app", path: "/work/hide-app", label: "main", is_primary: true, tabs: [], active_tab_id: null, strip: [] }] };
@@ -3663,21 +3664,26 @@ describe("Hide Bot's room", () => {
     await render({ ...desk(), bots: [bot] } as DeskSection, undefined, thread());
     await act(async () => useShellStore.setState({
       rest: listed,
-      deskThreads: { ...threadsOf(thread(), 1), bots: [{ ...threadsOf(thread(), 1).bots![0]!, parts: [{ project: { id: "w-repo", label: "repo" }, start: true, threads: 38, recent: [] }, { project: { id: "w-app", label: "hide-app" }, start: false, threads: 3, recent: [] }] }] },
+      deskThreads: { ...threadsOf(thread(), 1), bots: [{ ...threadsOf(thread(), 1).bots![0]!, parts: [{ project: { id: "w-repo", label: "repo" }, start: true, threads: 38, recent: [] }, { project: { id: "w-app", label: "hide-app" }, start: false, threads: 3, recent: [] }, { project: { id: "w-old", label: "old-site", gone: true }, start: false, threads: 2, recent: [] }] }] },
       deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [made("v1", "/work/repo-home/기획/구성안.md", 31), made("v2", "/work/repo-home/썸네일.html", 27), made("v3", "/work/repo-home/대화.md", TALK)] } },
     }));
     await pressTab("files");
     const column = () => document.body.querySelector("aside [data-room-panel='files'] [data-desk-files-explorer]")!;
     const rows = () => [...column().querySelectorAll("[data-desk-files-project]")].map((row) => [row.getAttribute("data-desk-files-project"), row.textContent, row.getAttribute("data-desk-files-open")]);
-    expect(column().querySelector("[data-desk-list-head='projects']")?.textContent).toBe("Projects 2");
-    expect(rows()).toEqual([["w-repo", "repoStart folder", "true"], ["w-app", "hide-app3 threads", null]]);
+    expect(column().querySelector("[data-desk-list-head='projects']")?.textContent).toBe("Projects 3");
+    expect(rows()).toEqual([["w-repo", "repoStart folder", "true"], ["w-app", "hide-app3", null], ["w-old", "old-siteFolder missing", null]]);
+    expect(column().querySelector("[data-desk-files-threads='3']")?.getAttribute("aria-label")).toBe("3 threads");
+    expect(column().querySelector<HTMLButtonElement>("[data-desk-files-project='w-old']")?.disabled).toBe(true);
     expect(column().querySelector("[data-desk-files-open] + [data-explorer-inline]")?.getAttribute("data-explorer")).toBe("/work/repo-home");
     expect(column().querySelector("[data-desk-files-add]")).not.toBeNull();
     // What the bot's threads opened, each with its thread, the conversation's own left out.
     expect([...column().querySelectorAll("[data-desk-files-made-row]")].map((row) => row.textContent)).toEqual(["구성안.md#31", "썸네일.html#27"]);
+    // Each with its file's mark, and its name cut in the middle with its end kept (frame 23).
+    expect([...column().querySelectorAll<HTMLElement>("[data-desk-files-made-mark]")].map((mark) => mark.dataset.deskFilesMadeMark)).toEqual(["file", "file"]);
+    expect([...column().querySelectorAll<HTMLElement>("[data-desk-files-made-name]")].map((name) => name.dataset.deskFilesMadeName)).toEqual(["구성안.md", "썸네일.html"]);
     // Another project's row unfolds it, the start folder folding.
     await press("[data-desk-files-project='w-app']");
-    expect(rows().map((row) => row[2])).toEqual([null, "true"]);
+    expect(rows().map((row) => row[2])).toEqual([null, "true", null]);
     expect(column().querySelector("[data-explorer-inline]")?.getAttribute("data-explorer")).toBe("/work/hide-app");
     // A made row opens in 파일 itself, its tab in front.
     await press("[data-desk-files-made-row='v1']");
@@ -3691,12 +3697,16 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({
       desk: { ...desk(), bots: [{ ...bot, project: null }] } as DeskSection,
       deskThreads: threadsOf(thread(), 1),
-      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [outside("v4", "/tmp/a.html", 31), outside("v5", "/tmp/b.html", 27)] } },
+      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [outside("v4", "/tmp/a.html", 31), outside("v5", "/tmp/b.html", 27), { ...outside("v6", "/tmp/c", 27), kind: "page" as const, label: "withhide.dev/guide/bot-rooms", path: null, url: "https://withhide.dev/guide/bot-rooms" }] } },
     }));
     expect(rows()).toEqual([]);
     expect(column().querySelector("[data-desk-glance-start-folder='pick']")).not.toBeNull();
     expect(column().querySelector("[data-desk-files-add]")).toBeNull();
-    expect(column().querySelectorAll("[data-desk-files-made-row]")).toHaveLength(2);
+    expect(column().querySelectorAll("[data-desk-files-made-row]")).toHaveLength(3);
+    // A web page is the globe a page's View is, its address cut in the middle with its end kept.
+    const page = column().querySelector<HTMLElement>("[data-desk-files-made-row='v6']")!;
+    expect(page.querySelector<HTMLElement>("[data-desk-files-made-mark]")?.dataset.deskFilesMadeMark).toBe("page");
+    expect(page.querySelector<HTMLElement>("[data-desk-files-made-name]")?.dataset.deskFilesMadeName).toBe("ot-rooms");
   });
 
   // design.md, Where a press opens (frame 13): a picture pressed in the conversation opens large where it is, nothing
