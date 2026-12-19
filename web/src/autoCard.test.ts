@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoMark, bottomAsks, endText, lastText, replyCards, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoKind, autoMark, bottomAsks, endText, lastText, replyCards, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -118,6 +118,21 @@ describe("an automation's one thread", () => {
     expect(threadAuto(132, [later])).toEqual({ kind: "clock", next: NOW + 30 * 60_000 });
     expect(rowWhen(later, words)).toBe("오늘 00:30");
     expect(whenLine(later, words)).toBe("오늘 00:30에 다시 불러요");
+  });
+
+  // #4177 (waits): a wait reads as its condition, with no next time; once it is ◷ and ends with its run, each time ↻; the
+  // card's 마지막 확인 names when it last woke the thread, unless a report came after.
+  it("words a wait's 언제, its mark, its end and when it last woke", () => {
+    const wait = (repeat: boolean, extra: Partial<AutoFacts> = {}) => {
+      const schedule = { kind: "wait", target: { pr: 4139 }, ...(repeat ? { repeat } : {}) } as AutoFacts["schedule"];
+      return facts({ schedule, reads_as: schedule, next_run_at_unix_ms: null, ...extra });
+    };
+    expect(whenLine(wait(false), words)).toBe("#4139 머지되면 · 한 번");
+    expect(whenLine(wait(true, { running: true }), words)).toBe("#4139 머지되면 · 매번 · 도는 중");
+    expect([autoKind(wait(false)), autoKind(wait(true))]).toEqual(["clock", "repeat"]);
+    expect(endText(wait(false), t)).toBe("한 번 하면 끝");
+    expect(endText(wait(true), t)).toBe("계속 · 끌 때까지");
+    expect(lastText(wait(true, { woke: { at_unix_ms: NOW - 3_600_000, outcome: "met" } }), words)).toBe("어제 23:00에 깨웠어요");
   });
 });
 

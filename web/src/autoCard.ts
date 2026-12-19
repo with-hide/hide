@@ -12,7 +12,7 @@ import type { Automation, AutomationDraftCard, AutomationRunMark, DeskItem, Auto
 type Translate = TFunction<"translation">;
 
 /** What a card, a row and the room's lines read an automation from: the phone's projection carries these too. */
-export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "next_run_at_unix_ms" | "paused" | "running" | "thread" | "origin" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> &
+export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "next_run_at_unix_ms" | "paused" | "running" | "thread" | "origin" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms" | "woke"> &
   Partial<Pick<Automation, "reads_as" | "done" | "task" | "method">> & { records?: readonly { kind: string }[] };
 
 /** The choice its schedule reads as: the core's `reads_as`, which the phone gets as `schedule` itself. */
@@ -32,7 +32,9 @@ export type AutoMark = "ask" | "read" | "rest" | "off" | "end";
 export type AutoState = "made" | "off" | "ended";
 
 export function autoKind(automation: Pick<Automation, "schedule">): AutoKind {
-  return automation.schedule.kind === "once" ? "clock" : "repeat";
+  // A wait that wakes once is a follow-up's ◷ as a once time is; one that wakes each time repeats.
+  const schedule = automation.schedule;
+  return schedule.kind === "once" || (schedule.kind === "wait" && !schedule.repeat) ? "clock" : "repeat";
 }
 
 /** It ended by itself (its day passed, a run reported done) or, once, its one time ran and is over. */
@@ -114,6 +116,8 @@ export function whenLine(automation: AutoFacts, words: Words): string {
   }
   const often = scheduleText(readsAs(automation), language, t);
   if (autoEnded(automation)) return often;
+  // A wait has no next time: its condition is its 언제 (`<PR> 머지되면 · 한 번`).
+  if (schedule.kind === "wait") return automation.running ? t("autoCard.when.running", { schedule: often }) : automation.paused ? t("autoCard.when.paused", { schedule: often }) : often;
   if (automation.running) return t("autoCard.when.running", { schedule: often });
   if (automation.paused || automation.next_run_at_unix_ms == null) return t("autoCard.when.paused", { schedule: often });
   return t("autoCard.when.next", { schedule: often, next: whenText(automation.next_run_at_unix_ms, now, zone, language, t) });
@@ -134,7 +138,8 @@ export function endText(automation: Pick<AutoFacts, "until" | "schedule" | "noti
   const until = automation.until;
   if (until && "date" in until) return t("autoCard.end.date", { date: monthDay(until.date) });
   if (until && "done" in until) return t("autoCard.end.done", { condition: until.done });
-  if (automation.schedule.kind === "once") return t(autoNotify(automation) === "call" ? "autoCard.end.onceCall" : "autoCard.end.once");
+  // A once time, and a wait that wakes once, end with that run.
+  if (autoKind(automation) === "clock") return t(autoNotify(automation) === "call" ? "autoCard.end.onceCall" : "autoCard.end.once");
   return t("autoCard.end.keep");
 }
 
@@ -153,6 +158,9 @@ export function lastText(automation: AutoFacts, words: Words): string {
   if (automation.again_at_unix_ms != null) return t("autoCard.last.again", { when: whenText(automation.again_at_unix_ms, now, zone, language, t) });
   if (automation.running && !automation.outcomes?.last) return t("automation.next.running");
   const last = automation.outcomes?.last;
+  // `마지막으로 깨운 때`: a wait's wake newer than the last report the run made.
+  const woke = automation.woke;
+  if (woke && (!last || woke.at_unix_ms > last.at_unix_ms)) return t("autoCard.last.woke", { when: whenText(woke.at_unix_ms, now, zone, language, t) });
   if (last) return t("autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) });
   if (ranBefore(automation)) return t("autoCard.last.update");
   if (automation.next_run_at_unix_ms != null && !automation.paused) return t("autoCard.last.first", { when: whenText(automation.next_run_at_unix_ms, now, zone, language, t) });
