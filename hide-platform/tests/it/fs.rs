@@ -1361,6 +1361,145 @@ fn a_lock_held_by_another_process_ends_with_that_process() {
     }
 }
 
+/// with-hide/hide#4197: waiting threads on the same lock file or folder are
+/// served in FIFO arrival order so a fresh contender or tight re-acquirer
+/// cannot starve an older waiter.
+#[test]
+fn queued_lock_waiters_are_served_in_fifo_order_without_starvation() {
+    use std::sync::Mutex;
+
+    let outer = folder();
+    let file_path = outer.path().join(".fifo.lock");
+    let open_file = || {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&file_path)
+            .unwrap()
+    };
+
+    for use_dir in [false, true] {
+        let acquire = |wait: Duration, cancelled: &dyn Fn() -> bool| {
+            if use_dir {
+                lock::lock_dir(&open_dir(outer.path()), Mode::Exclusive, wait, cancelled)
+            } else {
+                lock::lock_file(open_file(), Mode::Exclusive, wait, cancelled)
+            }
+            .unwrap()
+        };
+
+        let held = locked(acquire(Duration::ZERO, &never));
+        let order = Mutex::new(Vec::new());
+        let (first_holds, first_holding) = std::sync::mpsc::channel();
+        let (allow_first_drop, first_can_drop) = std::sync::mpsc::channel();
+
+        thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for id in 0..5usize {
+                let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+                let first_holds = first_holds.clone();
+                let first_can_drop = if id == 0 { Some(&first_can_drop) } else { None };
+                let order = &order;
+                handles.push(scope.spawn(move || {
+                    let guard = locked(acquire(Duration::from_secs(20), &|| {
+                        let _ = entered_tx.send(());
+                        false
+                    }));
+                    order.lock().unwrap().push(id);
+                    if let Some(release) = first_can_drop {
+                        let _ = first_holds.send(());
+                        release
+                            .recv_timeout(Duration::from_secs(20))
+                            .expect("main thread releases first waiter");
+                    }
+                    drop(guard);
+                }));
+                entered_rx
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("waiter entered the FIFO queue");
+            }
+
+            // Release the initial holder so waiter 0 acquires next while
+            // waiters 1..5 remain queued in FIFO order.
+            drop(held);
+            first_holding
+                .recv_timeout(Duration::from_secs(20))
+                .expect("waiter 0 acquired the lock");
+
+            // While waiter 0 holds the lock and waiters 1..5 are queued:
+            // 1) a zero-wait newcomer must not cut in;
+            // 2) a fresh waiter joining now must run AFTER waiters 1..5.
+            assert!(matches!(
+                acquire(Duration::ZERO, &never),
+                Waited::TimedOut
+            ));
+            let (newcomer_entered_tx, newcomer_entered_rx) = std::sync::mpsc::channel();
+            let order_ref = &order;
+            let newcomer = scope.spawn(move || {
+                let guard = locked(acquire(Duration::from_secs(20), &|| {
+                    let _ = newcomer_entered_tx.send(());
+                    false
+                }));
+                order_ref.lock().unwrap().push(99);
+                drop(guard);
+            });
+            newcomer_entered_rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("newcomer entered the FIFO queue");
+
+            allow_first_drop.send(()).unwrap();
+            for handle in handles {
+                handle.join().unwrap();
+            }
+            newcomer.join().unwrap();
+        });
+
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec![0, 1, 2, 3, 4, 99],
+            "use_dir={use_dir}"
+        );
+    }
+}
+
+/// with-hide/hide#4197: once an exclusive waiter is queued behind an active
+/// shared lock, a new shared lock must wait behind it instead of starving
+/// writers indefinitely.
+#[test]
+fn a_new_shared_lock_does_not_starve_a_queued_exclusive_waiter() {
+    let outer = folder();
+    let path = outer.path().join(".rw.lock");
+    let open = || {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap()
+    };
+    let shared = locked(lock::lock_file(open(), Mode::Shared, Duration::ZERO, &never).unwrap());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            lock::lock_file(open(), Mode::Exclusive, Duration::from_secs(20), &|| {
+                let _ = entered_tx.send(());
+                false
+            })
+            .unwrap()
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("exclusive waiter queued");
+        assert!(matches!(
+            lock::lock_file(open(), Mode::Shared, Duration::ZERO, &never).unwrap(),
+            Waited::TimedOut
+        ));
+        drop(shared);
+        locked(writer.join().unwrap());
+    });
+}
+
 // ---- atomic -------------------------------------------------------------
 
 #[test]

@@ -89,6 +89,11 @@ const POWERSHELL_COMMAND: &str = concat!(
 #[cfg(unix)]
 const UNUSED_FOR: Duration = Duration::from_secs(60 * 60);
 
+/// How long a cold install waits for another concurrent start to finish
+/// writing this build's shell integration folder.
+#[cfg(unix)]
+const INSTALL_LOCK_WAIT: Duration = Duration::from_secs(30);
+
 /// The account's shell, which a pane Hide makes runs, and the user's own
 /// `ZDOTDIR`, which Hide's value replaces, `None` where unset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -333,6 +338,52 @@ fn version_folder(home: &Path) -> io::Result<PathBuf> {
         )));
     }
     if folder.is_dir() {
+        // Fast path: once this build's folder is installed and intact, warm
+        // starts verify it without taking the directory lock. If a concurrent
+        // repair removed an entry while we checked, fall through to the
+        // serialized path below.
+        match holds(&folder, files()) {
+            Ok(true) => {
+                // Started with now: another build's sweep keeps it.
+                std::fs::File::open(&folder)?.set_modified(SystemTime::now())?;
+                remove_unused(&root, &folder);
+                return Ok(folder);
+            }
+            Ok(false) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    // Serialize cold creation and repair across threads and processes on the
+    // root directory itself (`lock_dir`), leaving no lock file inside `root`
+    // and keeping concurrent starts from running redundant staging writes and
+    // `F_FULLFSYNC` bursts (with-hide/hide#4197).
+    let root_dir = std::fs::File::open(&root)?;
+    let _lock = match hide_platform::fs::lock::lock_dir(
+        &root_dir,
+        hide_platform::fs::lock::Mode::Exclusive,
+        INSTALL_LOCK_WAIT,
+        &|| false,
+    )? {
+        hide_platform::fs::lock::Waited::Locked(lock) => lock,
+        hide_platform::fs::lock::Waited::TimedOut | hide_platform::fs::lock::Waited::Cancelled => {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "another start held {} for {} s",
+                    root.display(),
+                    INSTALL_LOCK_WAIT.as_secs()
+                ),
+            ));
+        }
+    };
+    if !owned_and_closed(&root)? {
+        return Err(io::Error::other(format!(
+            "{} can be changed by another account",
+            root.display()
+        )));
+    }
+    if folder.is_dir() {
         // A folder whose files are not exactly this build's, or that another
         // account could change, is never run: it is written again.
         if holds(&folder, files())? {
@@ -346,6 +397,8 @@ fn version_folder(home: &Path) -> io::Result<PathBuf> {
     // Written beside its name and moved there in one rename, so a shell never
     // reads a folder half written; another writer that got there first wrote
     // the same text.
+    #[cfg(test)]
+    tests::note_cold_write();
     let staging = tempfile::Builder::new()
         .prefix(".staging-")
         .tempdir_in(&root)?;
@@ -753,5 +806,45 @@ mod tests {
             .duration_since(std::fs::metadata(&ours).unwrap().modified().unwrap())
             .unwrap();
         assert!(age < UNUSED_FOR, "{age:?}");
+    }
+
+    static COLD_WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    pub(super) fn note_cold_write() {
+        COLD_WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// with-hide/hide#4197: 8 concurrent cold `shell_integration::install`
+    /// calls must serialize `version_folder` creation via `lock_dir` so only
+    /// one staging write + `F_FULLFSYNC` pass runs and no extra lock file is
+    /// left inside the shell-integration root.
+    #[test]
+    fn concurrent_cold_installs_write_the_version_folder_once_with_no_extra_files() {
+        let home = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Barrier::new(8);
+        let before = COLD_WRITES.load(std::sync::atomic::Ordering::Relaxed);
+
+        let zdotdirs: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        launch(home.path(), "/bin/zsh").env["ZDOTDIR"].clone()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+
+        let writes = COLD_WRITES.load(std::sync::atomic::Ordering::Relaxed) - before;
+        assert_eq!(writes, 1, "expected exactly one cold staging write");
+        assert!(zdotdirs.iter().all(|dir| dir == &zdotdirs[0]));
+        let entries = std::fs::read_dir(hide_kit::layout::shell_integration(home.path()))
+            .unwrap()
+            .count();
+        assert_eq!(
+            entries, 1,
+            "only the version folder itself may exist under shell_integration"
+        );
     }
 }

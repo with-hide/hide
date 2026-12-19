@@ -6,10 +6,13 @@ use std::time::Instant;
 
 use hide_holder_protocol::PROTOCOL_VERSION;
 use hide_holder_protocol::record::{
-    self, End, EndReason, Liveness, PaneRecord, Phase, RECORD_FORMAT, Reservation,
+    self, End, EndReason, PaneRecord, Phase, RECORD_FORMAT, Reservation,
 };
 
-use super::{HOLDER_CAP, Panes, StartRefusal, StartRequest, StartStages, Started, spec_of};
+use super::{
+    ENDED_KEPT, EarlierStop, HOLDER_CAP, Panes, StartRefusal, StartRequest, StartStages, Started,
+    spec_of,
+};
 use crate::{holders, layout};
 
 impl Panes {
@@ -26,80 +29,205 @@ impl Panes {
         let owner = request_guard.owner();
         self.check_owner(owner).map_err(StartRefusal::Failed)?;
         validate(pane, request, cwd)?;
-        let _lock = self.lock().map_err(StartRefusal::Failed)?;
-        if request_guard.cancelled() {
-            return Err(StartRefusal::Cancelled);
-        }
         let path = layout::pane_record(&self.state_dir, pane);
-        let existing = record::read(&path).map_err(StartRefusal::RecordUnreadable)?;
-        let replaces_live = existing.as_ref().is_some_and(|record| {
-            record.phase != Phase::Ended
-                || record.reservation.as_ref().is_some_and(|intent| {
-                    intent.owner == owner.incarnation() && owner.request_pending(intent.number)
-                })
-        });
-        if let Some(existing) = existing {
-            if existing.owner != self.owner {
-                return Err(StartRefusal::OtherOwner(Box::new(existing)));
-            }
-            if existing.phase != Phase::Ended
-                && self.matches_intent(&existing, request_guard, request)
-            {
-                return Ok(existing);
-            }
-            if previous != Some(existing.incarnation) {
-                return Err(StartRefusal::Conflict(Box::new(existing)));
-            }
-            if existing.reservation.as_ref().is_some_and(|intent| {
-                intent.owner == owner.incarnation() && owner.request_pending(intent.number)
-            }) {
-                return Err(StartRefusal::Uncertain(
-                    "the earlier reservation still has an unresolved request".to_owned(),
-                ));
-            }
-            // Replacing an unclaimed attempt fences a late holder's Claim.
-            // A named holder must be established dead, not merely unreadable;
-            // nothing of another boot runs in this one.
-            if let Some(holder) = existing.holder
-                && !self.of_another_boot(&existing)
-            {
-                match self.holder_liveness(pane, holder) {
-                    Liveness::Gone => {}
-                    Liveness::Runs => return Err(StartRefusal::EarlierRuns(vec![holder.pid])),
-                    Liveness::Unknown(why) => return Err(StartRefusal::HolderUnconfirmed(why)),
+
+        // Pre-check any replaced record's liveness and pre-scan records above
+        // `HOLDER_CAP` outside `records/.lock`. Nothing read without the lock
+        // decides a write or refusal on its own: the locked pass verifies
+        // cancellation, ownership, intent matching, exact record equality and
+        // each pre-scanned record's `(FileId, Stamp)`.
+        let mut checked_existing = if previous.is_some()
+            && let Ok(Some(existing)) = record::read(&path)
+            && existing.owner == self.owner
+            && previous == Some(existing.incarnation)
+            && self.needs_liveness_check(&existing)
+        {
+            let outcome = self.check_earlier_stopped(pane, &existing);
+            Some((existing, outcome))
+        } else {
+            None
+        };
+        let mut prescan = match self.record_paths() {
+            Ok(paths) if paths.len() >= HOLDER_CAP => Some(self.prescan_stamped(&paths)),
+            _ => None,
+        };
+
+        enum Step {
+            Reserved {
+                record: PaneRecord,
+                replaced_missing: bool,
+                needs_prune: bool,
+            },
+            Existing(PaneRecord),
+            Cap {
+                count: usize,
+                replaced_missing: bool,
+                needs_prune: bool,
+            },
+            CheckEarlier(PaneRecord),
+            Prescan(Vec<(String, std::path::PathBuf)>),
+        }
+
+        let outcome = loop {
+            let step = {
+                let _lock = self.lock().map_err(StartRefusal::Failed)?;
+                if request_guard.cancelled() {
+                    return Err(StartRefusal::Cancelled);
                 }
+                let existing = record::read(&path).map_err(StartRefusal::RecordUnreadable)?;
+                let replaces_live = existing.as_ref().is_some_and(|record| {
+                    record.phase != Phase::Ended || self.is_pending_for(owner, record)
+                });
+                let mut replaced_missing = false;
+                let mut need_earlier_check = None;
+                if let Some(existing) = existing {
+                    if existing.owner != self.owner {
+                        return Err(StartRefusal::OtherOwner(Box::new(existing)));
+                    }
+                    if existing.phase != Phase::Ended
+                        && self.matches_intent(&existing, request_guard, request)
+                    {
+                        break Step::Existing(existing);
+                    }
+                    if previous != Some(existing.incarnation) {
+                        return Err(StartRefusal::Conflict(Box::new(existing)));
+                    }
+                    if self.is_pending_for(owner, &existing) {
+                        return Err(StartRefusal::Uncertain(
+                            "the earlier reservation still has an unresolved request".to_owned(),
+                        ));
+                    }
+                    // Replacing an unclaimed attempt fences a late holder's Claim.
+                    // A named holder must be established dead, not merely unreadable;
+                    // nothing of another boot runs in this one.
+                    if self.needs_liveness_check(&existing) {
+                        match &checked_existing {
+                            Some((checked, EarlierStop::Stopped)) if *checked == existing => {}
+                            Some((checked, EarlierStop::EarlierRuns(left)))
+                                if *checked == existing =>
+                            {
+                                return Err(StartRefusal::EarlierRuns(left.clone()));
+                            }
+                            Some((checked, EarlierStop::HolderUnconfirmed(why)))
+                                if *checked == existing =>
+                            {
+                                return Err(StartRefusal::HolderUnconfirmed(why.clone()));
+                            }
+                            _ => need_earlier_check = Some(existing),
+                        }
+                    }
+                } else if previous.is_some() {
+                    // The ended-record cap and `forget` remove a record only once
+                    // nothing it names runs (its holder, its program's session, the
+                    // pids its end left), so a replaced incarnation whose record is
+                    // gone holds nothing: the pane starts afresh under a new
+                    // incarnation. Refusing it left a rebooted pane closed for good
+                    // once the cap dropped its record. A record a person deleted by
+                    // hand is the one exception, as for any start (ARCHITECTURE.md).
+                    replaced_missing = true;
+                }
+                if let Some(existing) = need_earlier_check {
+                    Step::CheckEarlier(existing)
+                } else {
+                    let paths = self.record_paths().map_err(StartRefusal::Failed)?;
+                    // Each record names at most one live or ended pane (#2021):
+                    // below both bounds even treating every file as live proves
+                    // admission and no ended record can need pruning, so no
+                    // unrelated record is read or parsed.
+                    let admission = if replaces_live {
+                        Some((0, paths.len() > ENDED_KEPT))
+                    } else if paths.len() < HOLDER_CAP && paths.len() <= ENDED_KEPT {
+                        Some((paths.len(), false))
+                    } else if paths.len() < HOLDER_CAP {
+                        Some((paths.len(), true))
+                    } else if let Some(scanned) = &prescan {
+                        let count = self.count_live_under_lock(owner, &paths, scanned);
+                        let prescan_ended = scanned
+                            .values()
+                            .filter(|entry| entry.is_ended_for(owner))
+                            .count();
+                        let needs_prune = prescan_ended > ENDED_KEPT
+                            || paths.len() > scanned.len().max(ENDED_KEPT);
+                        Some((count, needs_prune))
+                    } else {
+                        None
+                    };
+                    match admission {
+                        None => Step::Prescan(paths),
+                        // A replacement already has its place in the record bound.
+                        Some((count, needs_prune)) if !replaces_live && count >= HOLDER_CAP => {
+                            Step::Cap {
+                                count,
+                                replaced_missing,
+                                needs_prune,
+                            }
+                        }
+                        Some((_, needs_prune)) => {
+                            let reserved =
+                                self.new_reservation(request_guard, pane, request, cwd)?;
+                            self.write_record(&reserved)
+                                .map_err(StartRefusal::unwritten)?;
+                            Step::Reserved {
+                                record: reserved,
+                                replaced_missing,
+                                needs_prune,
+                            }
+                        }
+                    }
+                }
+            };
+            match step {
+                Step::CheckEarlier(existing) => {
+                    let outcome = self.check_earlier_stopped(pane, &existing);
+                    checked_existing = Some((existing, outcome));
+                }
+                Step::Prescan(paths) => {
+                    prescan = Some(self.prescan_stamped(&paths));
+                }
+                done => break done,
             }
-            let left = self.still_running(&existing);
-            if !left.is_empty() {
-                return Err(StartRefusal::EarlierRuns(left));
+        };
+
+        match outcome {
+            Step::Existing(record) => Ok(record),
+            Step::Cap {
+                count,
+                replaced_missing,
+                needs_prune,
+            } => {
+                if replaced_missing && let Some(previous) = previous {
+                    self.emit(
+                        "pane_holder.replaced_record_missing",
+                        serde_json::json!({ "pane": pane, "incarnation": previous }),
+                    );
+                }
+                if needs_prune {
+                    self.prune_ended(owner);
+                }
+                self.emit(
+                    "pane_holder.start_refused",
+                    serde_json::json!({ "pane": pane, "reason": "holder_cap", "count": count, "cap": HOLDER_CAP }),
+                );
+                Err(StartRefusal::Cap { count })
             }
-        } else if let Some(previous) = previous {
-            // The ended-record cap and `forget` remove a record only once
-            // nothing it names runs (its holder, its program's session, the
-            // pids its end left), so a replaced incarnation whose record is
-            // gone holds nothing: the pane starts afresh under a new
-            // incarnation. Refusing it left a rebooted pane closed for good
-            // once the cap dropped its record. A record a person deleted by
-            // hand is the one exception, as for any start (ARCHITECTURE.md).
-            self.emit(
-                "pane_holder.replaced_record_missing",
-                serde_json::json!({ "pane": pane, "incarnation": previous }),
-            );
+            Step::Reserved {
+                record,
+                replaced_missing,
+                needs_prune,
+            } => {
+                if replaced_missing && let Some(previous) = previous {
+                    self.emit(
+                        "pane_holder.replaced_record_missing",
+                        serde_json::json!({ "pane": pane, "incarnation": previous }),
+                    );
+                }
+                if needs_prune {
+                    self.prune_ended(owner);
+                }
+                Ok(record)
+            }
+            Step::CheckEarlier(_) | Step::Prescan(_) => unreachable!(),
         }
-        let count = self.count_live_for(owner, &self.scan().map_err(StartRefusal::Failed)?);
-        // A replacement already has its place in the record bound.
-        if !replaces_live && count >= HOLDER_CAP {
-            drop(_lock);
-            self.emit(
-                "pane_holder.start_refused",
-                serde_json::json!({ "pane": pane, "reason": "holder_cap", "count": count, "cap": HOLDER_CAP }),
-            );
-            return Err(StartRefusal::Cap { count });
-        }
-        let reserved = self.new_reservation(request_guard, pane, request, cwd)?;
-        self.write_record(&reserved)
-            .map_err(StartRefusal::unwritten)?;
-        Ok(reserved)
     }
 
     // Caller holds the records lock; allocation and installation are one
@@ -1234,5 +1362,321 @@ mod tests {
             .reserve(&retry, "p1", DIGEST, &cwd, Some(reserved.incarnation))
             .unwrap();
         assert!(next.incarnation > reserved.incarnation);
+    }
+
+    /// with-hide/hide#4197 (c1): with 135 ended records and the oldest 6
+    /// holding `<pane>.sock.lock` exclusively, `reserve()` must not wait out
+    /// `LOCK_RELEASE` (2 s per socket) or hold `records/.lock` across socket
+    /// cleanup, process walks or a full record scan, finishing well under
+    /// 200 ms while still pruning the excess ended records and leaving held
+    /// socket locks untouched.
+    #[test]
+    fn reserve_with_135_ended_records_and_held_socket_lock_finishes_under_200ms() {
+        use hide_platform::fs::lock::{Mode, Waited, lock_file};
+        use hide_platform::fs::private::open_own_file;
+
+        let home = crate::short_tempdir();
+        let panes = Panes::open(home.path(), &home.path().join("s"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let holders_dir = layout::holder_panes(&panes.state_dir);
+        std::fs::create_dir_all(&holders_dir).unwrap();
+
+        let mut held_sockets = Vec::new();
+        for i in 0..135usize {
+            let pane = format!("e{i:03}");
+            let mut rec = PaneRecord {
+                format: RECORD_FORMAT,
+                pane: pane.clone(),
+                owner: panes.owner().to_owned(),
+                incarnation: (i + 1) as u64,
+                phase: Phase::Ended,
+                protocol: PROTOCOL_VERSION,
+                version_folder: "v1-0000000000000000".to_owned(),
+                spec: DIGEST.to_owned(),
+                reservation: None,
+                reserved_at_unix_ms: 1_000 + i as u64,
+                boot: panes.boot.clone(),
+                holder: None,
+                program: None,
+                end: Some(End {
+                    reason: EndReason::ProgramExited,
+                    exit_code: Some(0),
+                    left: Vec::new(),
+                    detail: "ended".to_owned(),
+                    at_unix_ms: 2_000 + i as u64,
+                }),
+            };
+            // Ensure timestamps increase strictly with `i` so `e000..e006` are
+            // the 7 oldest ended records selected for pruning.
+            rec.end.as_mut().unwrap().at_unix_ms = 2_000 + i as u64;
+            record::write(&layout::pane_record(&panes.state_dir, &pane), &rec).unwrap();
+            if i < 6 {
+                let mut sock_lock = layout::holder_socket(&panes.state_dir, &pane).into_os_string();
+                sock_lock.push(".lock");
+                let sock_lock = std::path::PathBuf::from(sock_lock);
+                let file = open_own_file(&sock_lock, true).unwrap();
+                let Waited::Locked(guard) =
+                    lock_file(file, Mode::Exclusive, Duration::ZERO, &|| false).unwrap()
+                else {
+                    panic!("test could not lock {}", sock_lock.display());
+                };
+                held_sockets.push((sock_lock, guard));
+            }
+        }
+
+        let request = owner.issue("fresh", DIGEST).unwrap();
+        let started = Instant::now();
+        let reserved = panes
+            .reserve(&request, "fresh", DIGEST, &cwd, None)
+            .expect("reserve succeeds with 135 ended records");
+        let elapsed = started.elapsed();
+
+        assert_eq!(reserved.phase, Phase::Reserved);
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "reserve() with 135 ended records and 6 held socket locks took {elapsed:?} (>= 200 ms)"
+        );
+        for i in 0..7usize {
+            assert!(
+                panes.record(&format!("e{i:03}")).unwrap().is_none(),
+                "oldest ended record e{i:03} should be pruned"
+            );
+        }
+        for i in 7..135usize {
+            assert!(
+                panes.record(&format!("e{i:03}")).unwrap().is_some(),
+                "newest 128 ended records stay retained (e{i:03})"
+            );
+        }
+        assert_eq!(panes.scan().unwrap().len(), super::super::ENDED_KEPT + 1);
+        for (sock_lock, _guard) in &held_sockets {
+            assert!(
+                sock_lock.exists(),
+                "held socket lock {} must not be removed",
+                sock_lock.display()
+            );
+        }
+        drop(held_sockets);
+    }
+
+    /// with-hide/hide#4197 (c2): `Panes::live_ids` / `Panes::live` (used by
+    /// `hided`'s `watch_idle` and `guest_node`'s `watch_life`) must read the
+    /// atomically replaced records without taking `records/.lock`, counting
+    /// non-ended, format-1 legacy and unreadable records alike while skipping
+    /// ended ones.
+    #[test]
+    fn live_ids_reads_records_without_taking_the_records_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let mut panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        panes.lock_wait = Duration::from_millis(50);
+
+        let write_rec = |pane: &str, format: u64, phase: Phase| {
+            let rec = PaneRecord {
+                format,
+                pane: pane.to_owned(),
+                owner: panes.owner().to_owned(),
+                incarnation: 1,
+                phase,
+                protocol: PROTOCOL_VERSION,
+                version_folder: "v1-0000000000000000".to_owned(),
+                spec: DIGEST.to_owned(),
+                reservation: None,
+                reserved_at_unix_ms: 1,
+                boot: panes.boot.clone(),
+                holder: None,
+                program: None,
+                end: (phase == Phase::Ended).then(|| End::new(EndReason::ProgramExited, "done")),
+            };
+            record::write(&layout::pane_record(&panes.state_dir, pane), &rec).unwrap();
+        };
+        write_rec("p1", RECORD_FORMAT, Phase::Running);
+        std::fs::write(layout::pane_record(&panes.state_dir, "p2"), b"{corrupt").unwrap();
+        write_rec("p3", RECORD_FORMAT, Phase::Ended);
+        write_rec("p4", record::LEGACY_RECORD_FORMAT, Phase::Running);
+
+        let _held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+            .unwrap()
+            .expect("the test holds the global records lock");
+
+        let live_ids = panes
+            .live_ids()
+            .expect("live_ids must not wait on records/.lock");
+        assert_eq!(live_ids, vec!["p1", "p2", "p4"]);
+        assert_eq!(panes.live().unwrap(), 3);
+    }
+
+    /// with-hide/hide#4197: `forget()` checks process liveness outside
+    /// `records/.lock` so a leftover-process refusal never blocks behind or
+    /// holds `records/.lock`.
+    #[test]
+    fn forget_checks_leftover_processes_outside_the_records_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let mut panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        panes.lock_wait = Duration::from_millis(50);
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+
+        #[cfg(unix)]
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        #[cfg(windows)]
+        let mut child = std::process::Command::new(
+            std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()),
+        )
+        .args(["/d", "/c", "ping -n 60 127.0.0.1 >NUL"])
+        .spawn()
+        .unwrap();
+        let pid = child.id();
+
+        let mut end = End::new(EndReason::HolderFailed, "leftover");
+        end.left.push(pid);
+        let rec = PaneRecord {
+            format: RECORD_FORMAT,
+            pane: "p1".to_owned(),
+            owner: panes.owner().to_owned(),
+            incarnation: 1,
+            phase: Phase::Ended,
+            protocol: PROTOCOL_VERSION,
+            version_folder: String::new(),
+            spec: DIGEST.to_owned(),
+            reservation: None,
+            reserved_at_unix_ms: 1,
+            boot: panes.boot.clone(),
+            holder: None,
+            program: None,
+            end: Some(end),
+        };
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &rec).unwrap();
+
+        let _held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+            .unwrap()
+            .expect("test holds records/.lock");
+
+        let refused = panes.forget(&owner, "p1").unwrap_err();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            matches!(refused, super::super::ForgetRefusal::ProcessesRun(ref pids) if pids == &[pid]),
+            "expected ProcessesRun outside records/.lock, got {refused:?}"
+        );
+    }
+
+    /// with-hide/hide#4197 (c2): a holder from a previous version folder uses
+    /// the global `records/.lock` and may write format-1 records; new
+    /// `reserve()` calls still synchronize on that exact lock so an old
+    /// holder and a new start never mutate the same record concurrently.
+    #[test]
+    fn previous_version_holder_remains_mutually_excluded_by_the_global_records_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+
+        let mut legacy = PaneRecord {
+            format: record::LEGACY_RECORD_FORMAT,
+            pane: "p1".to_owned(),
+            owner: panes.owner().to_owned(),
+            incarnation: 10,
+            phase: Phase::Ended,
+            protocol: PROTOCOL_VERSION,
+            version_folder: "v1-oldbuild00000000".to_owned(),
+            spec: DIGEST.to_owned(),
+            reservation: None,
+            reserved_at_unix_ms: 1,
+            boot: panes.boot.clone(),
+            holder: None,
+            program: None,
+            end: Some(End::new(EndReason::ProgramExited, "done")),
+        };
+        let path = layout::pane_record(&panes.state_dir, "p1");
+        record::write(&path, &legacy).unwrap();
+
+        // Previous-version holder takes global records/.lock before updating.
+        let lock_path = layout::pane_records_lock(&panes.state_dir);
+        let old_holder_lock = record::lock(&lock_path, Duration::ZERO)
+            .unwrap()
+            .expect("previous-version holder takes global lock");
+
+        let request = owner.issue("p1", DIGEST).unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let outcome = std::thread::scope(|scope| {
+            let reserver = scope.spawn(|| {
+                started_tx.send(()).unwrap();
+                panes.reserve(&request, "p1", DIGEST, &cwd, Some(10))
+            });
+            started_rx.recv().unwrap();
+            // While holding global records/.lock, the old holder advances the
+            // record to incarnation 11 (simulating an in-flight update); once
+            // it releases the lock, `reserve()` must see incarnation 11 and
+            // refuse `Conflict` instead of overwriting it.
+            legacy.incarnation = 11;
+            legacy.phase = Phase::Running;
+            legacy.end = None;
+            record::write(&path, &legacy).unwrap();
+            drop(old_holder_lock);
+            reserver.join().unwrap()
+        });
+        assert!(
+            matches!(outcome, Err(StartRefusal::Conflict(ref found)) if found.incarnation == 11),
+            "expected Conflict seeing the old holder's update, got {outcome:?}"
+        );
+        assert_eq!(panes.record("p1").unwrap(), Some(legacy));
+    }
+
+    /// with-hide/hide#4197: if a pre-scanned ended record changes to live
+    /// before `records/.lock` is acquired, `(FileId, Stamp)` verification
+    /// catches the replacement and still enforces `HOLDER_CAP`.
+    #[test]
+    fn prescan_stamp_verification_catches_a_record_changed_to_live_before_the_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+
+        let make_rec = |pane: &str, phase: Phase| PaneRecord {
+            format: RECORD_FORMAT,
+            pane: pane.to_owned(),
+            owner: panes.owner().to_owned(),
+            incarnation: 1,
+            phase,
+            protocol: PROTOCOL_VERSION,
+            version_folder: "v1-0000000000000000".to_owned(),
+            spec: DIGEST.to_owned(),
+            reservation: None,
+            reserved_at_unix_ms: 1,
+            boot: panes.boot.clone(),
+            holder: None,
+            program: None,
+            end: (phase == Phase::Ended).then(|| End::new(EndReason::ProgramExited, "done")),
+        };
+        for i in 0..(HOLDER_CAP - 1) {
+            let pane = format!("live{i:03}");
+            record::write(
+                &layout::pane_record(&panes.state_dir, &pane),
+                &make_rec(&pane, Phase::Running),
+            )
+            .unwrap();
+        }
+        record::write(
+            &layout::pane_record(&panes.state_dir, "flip"),
+            &make_rec("flip", Phase::Ended),
+        )
+        .unwrap();
+
+        let paths = panes.record_paths().unwrap();
+        let prescan = panes.prescan_stamped(&paths);
+        // Before acquiring `records/.lock`, `flip` is replaced atomically
+        // with a live record (128 live total).
+        let mut flipped = make_rec("flip", Phase::Running);
+        flipped.incarnation = 2;
+        record::write(&layout::pane_record(&panes.state_dir, "flip"), &flipped).unwrap();
+
+        let _lock = panes.lock().unwrap();
+        let paths = panes.record_paths().unwrap();
+        assert_eq!(
+            panes.count_live_under_lock(&owner, &paths, &prescan),
+            HOLDER_CAP
+        );
     }
 }
