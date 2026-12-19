@@ -112,9 +112,9 @@ fn restore_retry_delay(pane: &str, attempt: usize) -> Duration {
         1 => 150,
         _ => 350,
     };
-    let hash = pane
-        .bytes()
-        .fold(attempt as u64, |acc, byte| acc.wrapping_mul(31).wrapping_add(u64::from(byte)));
+    let hash = pane.bytes().fold(attempt as u64, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(u64::from(byte))
+    });
     let jitter_ms = hash % 150;
     Duration::from_millis(base_ms + jitter_ms)
 }
@@ -629,10 +629,8 @@ impl OwnEngine<'_> {
         );
         let closed: Vec<String> = {
             let mut topology = self.topology();
-            let failed: BTreeSet<&str> = failures
-                .iter()
-                .map(|(pane, _, _)| pane.as_str())
-                .collect();
+            let failed: BTreeSet<&str> =
+                failures.iter().map(|(pane, _, _)| pane.as_str()).collect();
             // A pane closed while its shell started has nowhere to be.
             let closed = restarts
                 .iter()
@@ -1466,7 +1464,10 @@ impl OwnEngine<'_> {
         };
         if closed {
             let _ = self.end_panes(&[pane.to_owned()]);
-            return Err(refused("pane_not_found", format!("pane {pane} does not exist")));
+            return Err(refused(
+                "pane_not_found",
+                format!("pane {pane} does not exist"),
+            ));
         }
 
         crate::diagnostic!(serde_json::json!({
@@ -1675,12 +1676,7 @@ mod tests {
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
             Ok(("$ ".to_owned(), false))
         }
-        fn read_with_screen(
-            &self,
-            _: &str,
-            _: u16,
-            _: Duration,
-        ) -> Result<PaneRead, HolderError> {
+        fn read_with_screen(&self, _: &str, _: u16, _: Duration) -> Result<PaneRead, HolderError> {
             Ok(PaneRead {
                 body: PaneText {
                     text: "$ ".to_owned(),
@@ -1711,7 +1707,12 @@ mod tests {
                 }),
             })
         }
-        fn process(&self, _: &str, _: u32, _: Duration) -> Result<Option<HolderProcess>, HolderError> {
+        fn process(
+            &self,
+            _: &str,
+            _: u32,
+            _: Duration,
+        ) -> Result<Option<HolderProcess>, HolderError> {
             Ok(None)
         }
         fn proof(&self, _: &str) -> Result<HolderProof, HolderError> {
@@ -1723,7 +1724,9 @@ mod tests {
         }
         fn input(&self, pane: &str, input: PaneInput) -> Result<(), HolderError> {
             let text = match input {
-                PaneInput::Bytes(b) | PaneInput::Paste(b) => String::from_utf8_lossy(&b).into_owned(),
+                PaneInput::Bytes(b) | PaneInput::Paste(b) => {
+                    String::from_utf8_lossy(&b).into_owned()
+                }
                 PaneInput::Keys(_) => String::new(),
             };
             self.typed.0.lock().unwrap().push((pane.to_owned(), text));
@@ -1837,7 +1840,10 @@ mod tests {
         );
         let holders = RetryHolders::new(HolderRecovery::default(), 100);
         // p1: fails twice transiently, succeeds on 3rd attempt -> recovered!
-        holders.script_reserve("h1:p1", vec![Err(lock_timeout()), Err(lock_timeout()), Ok(())]);
+        holders.script_reserve(
+            "h1:p1",
+            vec![Err(lock_timeout()), Err(lock_timeout()), Ok(())],
+        );
         // p2: fails persistently with transient error -> stops at RESTORE_START_ATTEMPTS (3).
         holders.script_reserve(
             "h1:p2",
@@ -1880,7 +1886,10 @@ mod tests {
         assert!(!failed("h1:p1"), "p1 must recover on attempt 3");
         assert!(failed("h1:p2"), "p2 must fail after bounded retries");
         assert!(failed("h1:p3"), "p3 unanswered must fail without retry");
-        assert!(failed("h1:p4"), "p4 permanent refusal must fail without retry");
+        assert!(
+            failed("h1:p4"),
+            "p4 permanent refusal must fail without retry"
+        );
 
         assert_eq!(holders.reserve_count("h1:p1"), 3);
         assert_eq!(holders.reserve_count("h1:p2"), RESTORE_START_ATTEMPTS);
@@ -1911,7 +1920,11 @@ mod tests {
         // and fail at start_reserved, leaving h1:p1 failed with incarnation 3603.
         holders.script_start(
             "h1:p1",
-            vec![Err(lock_timeout()), Err(lock_timeout()), Err(lock_timeout())],
+            vec![
+                Err(lock_timeout()),
+                Err(lock_timeout()),
+                Err(lock_timeout()),
+            ],
         );
 
         let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
