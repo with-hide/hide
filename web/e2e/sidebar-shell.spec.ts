@@ -313,3 +313,51 @@ test("the Help menu opens the shortcut sheet, copies the diagnostics, opens the 
     await expect(page.locator("[data-shortcut-sheet]")).toBeVisible();
   });
 });
+
+// Protects the real web <-> hided <-> core-state persistence loop for sidebar section
+// ordering, folding, hiding, and Settings restore (a unit test cannot observe reload
+// survival against a live hided snapshot).
+test("sidebar section menus reorder, fold, hide, survive reload, and restore from Settings", async ({ page }) => {
+  await withShell(page, "sidebar-sections-persist", async () => {
+    const order = () => page.locator("[data-sidebar-section]").evaluateAll((els) => els.map((el) => el.getAttribute("data-sidebar-section")));
+    await expect.poll(order).toEqual(["shortcuts", "bots", "list"]);
+
+    // Move Shortcuts below Bots via ⋯ menu.
+    await page.locator('[data-sidebar-section-head="shortcuts"]').hover();
+    await page.locator('[data-sidebar-section-menu-trigger="shortcuts"]').click();
+    await page.locator('[data-sidebar-section-action="move-down"]').click();
+    await expect.poll(order).toEqual(["bots", "shortcuts", "list"]);
+
+    // Fold List to head only and confirm List cannot be hidden.
+    await page.locator('[data-sidebar-section-head="list"]').hover();
+    await page.locator('[data-sidebar-section-menu-trigger="list"]').click();
+    await expect(page.locator('[data-sidebar-section-action="hide"]')).toHaveAttribute("aria-disabled", "true");
+    await page.locator('[data-sidebar-section-action="fold"]').click();
+    await expect(page.locator('[data-sidebar-section="list"]')).toHaveAttribute("data-sidebar-section-folded", "true");
+    await expect(page.locator("[data-sidebar-lens]")).toHaveCount(0);
+
+    // Hide Shortcuts via ⋯ menu.
+    await page.locator('[data-sidebar-section-head="shortcuts"]').hover();
+    await page.locator('[data-sidebar-section-menu-trigger="shortcuts"]').click();
+    await page.locator('[data-sidebar-section-action="hide"]').click();
+    await expect.poll(order).toEqual(["bots", "list"]);
+
+    // Reloading the page reads the persisted core state back from hided.
+    await page.reload();
+    await expect(page.locator("nav[data-sidebar]")).toHaveAttribute("data-sidebar", "projects");
+    await expect.poll(order).toEqual(["bots", "list"]);
+    await expect(page.locator('[data-sidebar-section="list"]')).toHaveAttribute("data-sidebar-section-folded", "true");
+
+    // Restore Shortcuts from Settings › General › Sidebar (no switch for List).
+    await page.locator("[data-open-settings]").click();
+    const group = page.locator('[data-settings-group="sidebar"]');
+    await expect(group).toBeVisible();
+    await expect(group.locator('[data-sidebar-section-switch="list"]')).toHaveCount(0);
+    const shortcutsSwitch = group.locator('[data-sidebar-section-switch="shortcuts"]');
+    await expect(shortcutsSwitch).toHaveAttribute("aria-checked", "false");
+    await shortcutsSwitch.click();
+    await expect(shortcutsSwitch).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect.poll(order).toEqual(["bots", "shortcuts", "list"]);
+  });
+});

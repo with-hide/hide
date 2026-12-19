@@ -312,7 +312,7 @@ fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
     assert!(event(
         &mut runtime,
         "sidebar_sections_set",
-        serde_json::json!({"order": ["bots", "list", "shortcuts"]})
+        serde_json::json!({"change": "order", "order": ["bots", "list", "shortcuts"]})
     ));
     assert_eq!(
         runtime.snapshot.ui_state.sidebar_sections.order,
@@ -326,14 +326,14 @@ fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
     assert!(!event(
         &mut runtime,
         "sidebar_sections_set",
-        serde_json::json!({"order": ["bots", "list", "shortcuts"]})
+        serde_json::json!({"change": "order", "order": ["bots", "list", "shortcuts"]})
     ));
 
     // Fold and unfold one section without touching others.
     assert!(event(
         &mut runtime,
         "sidebar_sections_set",
-        serde_json::json!({"fold": {"section": "shortcuts", "folded": true}})
+        serde_json::json!({"change": "fold", "section": "shortcuts", "folded": true})
     ));
     assert_eq!(
         runtime.snapshot.ui_state.sidebar_sections.folded,
@@ -342,14 +342,14 @@ fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
     assert!(!event(
         &mut runtime,
         "sidebar_sections_set",
-        serde_json::json!({"fold": {"section": "shortcuts", "folded": true}})
+        serde_json::json!({"change": "fold", "section": "shortcuts", "folded": true})
     ));
 
     // Hide a hideable section and verify a generic ui_state_update preserves it.
     assert!(event(
         &mut runtime,
         "sidebar_sections_set",
-        serde_json::json!({"hide": {"section": "bots", "hidden": true}})
+        serde_json::json!({"change": "hide", "section": "bots", "hidden": true})
     ));
     assert_eq!(
         runtime.snapshot.ui_state.sidebar_sections.hidden,
@@ -374,7 +374,7 @@ fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
     assert!(event(
         &mut runtime,
         "sidebar_sections_set",
-        serde_json::json!({"hide": {"section": "list", "hidden": true}})
+        serde_json::json!({"change": "hide", "section": "list", "hidden": true})
     ));
     assert_eq!(
         runtime
@@ -396,17 +396,16 @@ fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
 
     // Invalid order (duplicate or missing) and unknown section names are refused.
     for (payload, expected_kind) in [
-        (serde_json::json!({}), "sidebar_sections.empty"),
         (
-            serde_json::json!({"order": ["shortcuts", "bots"]}),
+            serde_json::json!({"change": "order", "order": ["shortcuts", "bots"]}),
             "sidebar_sections.invalid_order",
         ),
         (
-            serde_json::json!({"order": ["shortcuts", "shortcuts", "list"]}),
+            serde_json::json!({"change": "order", "order": ["shortcuts", "shortcuts", "list"]}),
             "sidebar_sections.invalid_order",
         ),
         (
-            serde_json::json!({"fold": {"section": "unknown", "folded": true}}),
+            serde_json::json!({"change": "fold", "section": "unknown", "folded": true}),
             "sidebar_sections.unknown",
         ),
     ] {
@@ -427,9 +426,48 @@ fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
     assert!(event(
         &mut runtime,
         "sidebar_sections_set",
-        serde_json::json!({"hide": {"section": "bots", "hidden": false}})
+        serde_json::json!({"change": "hide", "section": "bots", "hidden": false})
     ));
     assert!(runtime.snapshot.ui_state.sidebar_sections.hidden.is_empty());
+}
+
+#[test]
+fn a_stored_bots_folded_migrates_once_into_sidebar_sections_and_is_dropped_from_desk() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_path = dir.path().join("state.json");
+    let desk_path = hide_kit::layout::desk_store(dir.path());
+    std::fs::create_dir_all(desk_path.parent().unwrap()).unwrap();
+    let legacy_desk = serde_json::json!({
+        "schema_version": 1,
+        "lane": { "bots_folded": true }
+    });
+    std::fs::write(&desk_path, serde_json::to_vec(&legacy_desk).unwrap()).unwrap();
+    let mut runtime = super::appearance::runtime_at(&state_path);
+    let restored = crate::desk::restore(dir.path());
+    assert!(restored.stored.lane.bots_folded);
+    runtime.install_desk_store(restored);
+
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.folded,
+        vec![crate::model::SidebarSection::Bots]
+    );
+    assert!(!runtime.desk.stored.lane.bots_folded);
+    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    let saved_json: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert!(
+        saved_json["lane"].get("bots_folded").is_none(),
+        "bots_folded is never written back to desk.json after migration"
+    );
+
+    // Unfolding bots after migration persists and stays unfolded on reload.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "fold", "section": "bots", "folded": false})
+    ));
+    assert!(runtime.snapshot.ui_state.sidebar_sections.folded.is_empty());
+    let reopened = super::appearance::runtime_at(&state_path);
+    assert!(reopened.snapshot.ui_state.sidebar_sections.folded.is_empty());
 }
 
 #[test]

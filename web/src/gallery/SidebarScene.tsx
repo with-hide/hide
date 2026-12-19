@@ -15,13 +15,12 @@ import { SettingsGate } from "../SettingsSheet";
 import { NOTHING_UNDER_WAY } from "../pairing";
 import type { AgentScope } from "../agentScope";
 import type { DisplayPreferences } from "../displayPreferences";
-import { applySidebarSectionsEvent } from "../sidebarSections";
 import { sidebarSectionsOf, type AgentRow, type DeskSection, type SidebarSections, type SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { OVERVIEW_ENTRY, useUiStore } from "../ui";
 import { SCENE_TILES } from "./botFixtures";
 import { withMissionAsk } from "./MissionScene";
-import { applyEvent, OFFLINE_DEVICE, REFERENCE_FOLDS, sidebarScene, sidebarStatusAxisScene, type SceneContent, type SceneDevices, type SceneFolds, type SceneFront } from "./sceneData";
+import { applyEvent, applySidebarSectionsEvent, OFFLINE_DEVICE, REFERENCE_FOLDS, sidebarScene, sidebarStatusAxisScene, type SceneContent, type SceneDevices, type SceneFolds, type SceneFront } from "./sceneData";
 
 /** What one scene document shows; every value comes from its query string. */
 export type SceneParams = {

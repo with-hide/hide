@@ -43,11 +43,11 @@ it("offers one switch per hideable section (not list), waits for a live connecti
     // Once connected, turning shortcuts back on sends sidebar_sections_set with hidden: false.
     await act(async () => useShellStore.setState({ connection: "live" } as never));
     await act(async () => toggle("shortcuts")!.click());
-    expect(sent).toEqual([{ schema_version: 2, kind: "sidebar_sections_set", payload: { hide: { section: "shortcuts", hidden: false } } }]);
+    expect(sent).toEqual([{ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "hide", section: "shortcuts", hidden: false } }]);
 
     // Turning bots off sends hidden: true.
     await act(async () => toggle("bots")!.click());
-    expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_sections_set", payload: { hide: { section: "bots", hidden: true } } });
+    expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "hide", section: "bots", hidden: true } });
 
     // Reflects core snapshot updates.
     await act(async () => useShellStore.setState({

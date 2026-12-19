@@ -1943,11 +1943,6 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     make(&mut runtime, json!({"name": "Ops"})).unwrap();
     let filter = |bot: &str, filter: Value| json!({"bot_filter": {"bot": bot, "filter": filter}});
     let app = json!({"kind": "project", "id": "ws-app"});
-    assert!(event(
-        &mut runtime,
-        "desk_lane",
-        json!({"bots_folded": true})
-    ));
     assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
     assert!(event(
         &mut runtime,
@@ -1992,7 +1987,6 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     let lane = |runtime: &Runtime| {
         serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
     };
-    assert_eq!(lane(&runtime)["bots_folded"], true);
     assert_eq!(
         lane(&runtime)["bot_filters"],
         json!({"b1": app, "hide": {"kind": "no_project"}})

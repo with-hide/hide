@@ -41,32 +41,15 @@ pub(super) struct TaskPrOnlyPayload {
     pub(super) only_prs: bool,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SidebarSectionFoldPayload {
-    pub(super) section: String,
-    pub(super) folded: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SidebarSectionHidePayload {
-    pub(super) section: String,
-    pub(super) hidden: bool,
-}
-
 /// One sidebar section layout change (`sidebar_sections_set`, mission-170):
 /// reorder all three sections, fold/unfold one section, or hide/show one
 /// hideable section.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SidebarSectionsPayload {
-    #[serde(default)]
-    pub(super) order: Option<Vec<String>>,
-    #[serde(default)]
-    pub(super) fold: Option<SidebarSectionFoldPayload>,
-    #[serde(default)]
-    pub(super) hide: Option<SidebarSectionHidePayload>,
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum SidebarSectionsPayload {
+    Order { order: Vec<String> },
+    Fold { section: String, folded: bool },
+    Hide { section: String, hidden: bool },
 }
 
 /// The project the sidebar's 태스크 list shows, or every project for none.
@@ -197,17 +180,8 @@ impl Runtime {
     }
 
     pub(super) fn set_sidebar_sections(&mut self, payload: SidebarSectionsPayload) -> bool {
-        if payload.order.is_none() && payload.fold.is_none() && payload.hide.is_none() {
-            self.set_error(
-                "sidebar_sections.empty",
-                "Expected order, fold or hide for sidebar_sections_set",
-                false,
-            );
-            return true;
-        }
-        let parsed_order = match payload.order {
-            None => None,
-            Some(items) => {
+        let changed = match payload {
+            SidebarSectionsPayload::Order { order: items } => {
                 let mut order = Vec::with_capacity(SidebarSection::ALL.len());
                 for name in &items {
                     let Some(section) = SidebarSection::parse(name) else {
@@ -238,67 +212,55 @@ impl Runtime {
                     );
                     return true;
                 }
-                Some(order)
+                let sections = &mut self.snapshot.ui_state.sidebar_sections;
+                if sections.order == order {
+                    false
+                } else {
+                    sections.order = order;
+                    true
+                }
+            }
+            SidebarSectionsPayload::Fold { section, folded } => {
+                let Some(parsed) = SidebarSection::parse(&section) else {
+                    self.set_error(
+                        "sidebar_sections.unknown",
+                        format!(
+                            "{section} is not a sidebar section; expected shortcuts, bots or list"
+                        ),
+                        false,
+                    );
+                    return true;
+                };
+                self.snapshot
+                    .ui_state
+                    .sidebar_sections
+                    .set_folded(parsed, folded)
+            }
+            SidebarSectionsPayload::Hide { section, hidden } => {
+                let Some(parsed) = SidebarSection::parse(&section) else {
+                    self.set_error(
+                        "sidebar_sections.unknown",
+                        format!(
+                            "{section} is not a sidebar section; expected shortcuts, bots or list"
+                        ),
+                        false,
+                    );
+                    return true;
+                };
+                if hidden && !parsed.can_hide() {
+                    self.set_error(
+                        "sidebar_sections.cannot_hide_list",
+                        "The sidebar list section cannot be hidden",
+                        false,
+                    );
+                    return true;
+                }
+                self.snapshot
+                    .ui_state
+                    .sidebar_sections
+                    .set_hidden(parsed, hidden)
             }
         };
-        let parsed_fold = match payload.fold {
-            None => None,
-            Some(fold) => match SidebarSection::parse(&fold.section) {
-                Some(section) => Some((section, fold.folded)),
-                None => {
-                    self.set_error(
-                        "sidebar_sections.unknown",
-                        format!(
-                            "{} is not a sidebar section; expected shortcuts, bots or list",
-                            fold.section
-                        ),
-                        false,
-                    );
-                    return true;
-                }
-            },
-        };
-        let parsed_hide = match payload.hide {
-            None => None,
-            Some(hide) => match SidebarSection::parse(&hide.section) {
-                Some(section) => {
-                    if hide.hidden && !section.can_hide() {
-                        self.set_error(
-                            "sidebar_sections.cannot_hide_list",
-                            "The sidebar list section cannot be hidden",
-                            false,
-                        );
-                        return true;
-                    }
-                    Some((section, hide.hidden))
-                }
-                None => {
-                    self.set_error(
-                        "sidebar_sections.unknown",
-                        format!(
-                            "{} is not a sidebar section; expected shortcuts, bots or list",
-                            hide.section
-                        ),
-                        false,
-                    );
-                    return true;
-                }
-            },
-        };
-        let sections = &mut self.snapshot.ui_state.sidebar_sections;
-        let mut changed = false;
-        if let Some(order) = parsed_order
-            && sections.order != order
-        {
-            sections.order = order;
-            changed = true;
-        }
-        if let Some((section, folded)) = parsed_fold {
-            changed |= sections.set_folded(section, folded);
-        }
-        if let Some((section, hidden)) = parsed_hide {
-            changed |= sections.set_hidden(section, hidden);
-        }
         if !changed {
             return false;
         }

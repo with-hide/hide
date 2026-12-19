@@ -2805,17 +2805,17 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /** Reorders the sidebar's top-level sections (`바로가기`, `봇`, `목록`) for this device. */
     setSidebarSectionOrder(order: readonly import("./snapshot").SidebarSection[]) {
-      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { order: [...order] } });
+      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "order", order: [...order] } });
     },
 
     /** Folds or unfolds one sidebar section to its head row. */
     setSidebarSectionFolded(section: import("./snapshot").SidebarSection, folded: boolean) {
-      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { fold: { section, folded } } });
+      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "fold", section, folded } });
     },
 
     /** Hides or restores one hideable sidebar section (`바로가기` or `봇`). */
     setSidebarSectionHidden(section: import("./snapshot").SidebarSection, hidden: boolean) {
-      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { hide: { section, hidden } } });
+      dispatch({ schema_version: 2, kind: "sidebar_sections_set", payload: { change: "hide", section, hidden } });
     },
 
     /**
@@ -3198,11 +3198,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       ui().setDeskRoom((room) => comeToBot(room, bot));
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
-    },
-
-    /** The sidebar's bot section folded to its head, or unfolded (B3): the core keeps it, the same in every window. */
-    deskBotsFold(folded: boolean) {
-      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bots_folded: folded } });
     },
 
     /** A room's project filter (B11), or none; kept per bot by the core. */

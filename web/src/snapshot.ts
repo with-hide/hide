@@ -1497,26 +1497,15 @@ export type SidebarSections = {
   hidden: SidebarSection[];
 };
 
-/** Normalizes `ui_state.sidebar_sections`, repairing missing/duplicate entries and never hiding `list`. */
-export function sidebarSectionsOf(raw?: Partial<SidebarSections> | null): SidebarSections {
-  const valid = (value: unknown): value is SidebarSection =>
-    value === "shortcuts" || value === "bots" || value === "list";
-  const order: SidebarSection[] = [];
-  for (const item of raw?.order ?? []) {
-    if (valid(item) && !order.includes(item)) order.push(item);
-  }
-  for (const section of SIDEBAR_SECTIONS) {
-    if (!order.includes(section)) order.push(section);
-  }
-  const folded: SidebarSection[] = [];
-  for (const item of raw?.folded ?? []) {
-    if (valid(item) && !folded.includes(item)) folded.push(item);
-  }
-  const hidden: SidebarSection[] = [];
-  for (const item of raw?.hidden ?? []) {
-    if (valid(item) && item !== "list" && !hidden.includes(item)) hidden.push(item);
-  }
-  return { order, folded, hidden };
+const DEFAULT_SIDEBAR_SECTIONS: SidebarSections = {
+  order: [...SIDEBAR_SECTIONS],
+  folded: [],
+  hidden: [],
+};
+
+/** Returns the core's validated `ui_state.sidebar_sections`, or the default layout when absent. */
+export function sidebarSectionsOf(raw?: SidebarSections | null): SidebarSections {
+  return raw ?? DEFAULT_SIDEBAR_SECTIONS;
 }
 
 /** The sidebar's lists in ⇧⌘B's order: 프로젝트 and 태스크. */
@@ -3827,8 +3816,6 @@ export type DeskLane = {
    * group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47).
    */
   bot_sides?: Record<string, DeskBotSide>;
-  /** The sidebar's bot section folded to its head (PRD Hide Bot 2 B3); absent while unfolded. */
-  bots_folded?: boolean;
   /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
   bot_filters?: Record<string, DeskBotFilter>;
   /** Where each bot room's 스레드 tab takes its threads from (mission-168 T1, `거르기 › 어디서 연 스레드`), by bot id; a bot with none lists every one. */

@@ -1,26 +1,32 @@
-import { SIDEBAR_SECTIONS, sidebarSectionsOf, type SidebarSection, type SidebarSections } from "./snapshot";
+import type { TFunction } from "i18next";
+import { SIDEBAR_SECTIONS, type SidebarSection, type SidebarSections } from "./snapshot";
 
 /** Sections that can be hidden from the sidebar and restored in Settings (`목록` is always shown). */
 export type HideableSidebarSection = Exclude<SidebarSection, "list">;
-
-export const HIDEABLE_SIDEBAR_SECTIONS: readonly HideableSidebarSection[] = ["shortcuts", "bots"];
 
 export function canHideSidebarSection(section: SidebarSection): section is HideableSidebarSection {
   return section !== "list";
 }
 
+export const HIDEABLE_SIDEBAR_SECTIONS: readonly HideableSidebarSection[] = SIDEBAR_SECTIONS.filter(canHideSidebarSection);
+
+/** One localized display name per sidebar section, reusing `deskBots.section` for `bots`. */
+export function sidebarSectionLabel(section: SidebarSection, t: TFunction<"translation">): string {
+  return section === "bots" ? t("deskBots.section") : t(`sidebar.section.${section}`);
+}
+
 /**
  * Sections currently rendered in the sidebar, in display order.
- * Excludes hidden sections (except `list`, which can never be hidden) and sections
- * unavailable in the current sidebar state (for example `bots` when Hide Bot is off
- * or the focused device is disconnected).
+ * Excludes hidden sections (validated by the core) and sections unavailable in
+ * the current sidebar state (for example `bots` when Hide Bot is off or the
+ * focused device is disconnected).
  */
 export function visibleSidebarSections(
   sections: SidebarSections,
   available: ReadonlySet<SidebarSection>,
 ): SidebarSection[] {
   const hidden = new Set(sections.hidden);
-  return sections.order.filter((section) => available.has(section) && (!hidden.has(section) || section === "list"));
+  return sections.order.filter((section) => available.has(section) && !hidden.has(section));
 }
 
 /** The visible neighbor directly above or below `section`, or null when `section` is already at that edge. */
@@ -54,39 +60,4 @@ export function moveSidebarSection(
   const insertAt = direction === "up" ? targetIndex : targetIndex + 1;
   next.splice(insertAt, 0, section);
   return next;
-}
-
-/** Pure core-equivalent reducer for gallery and unit-test fixtures handling `sidebar_sections_set`. */
-export function applySidebarSectionsEvent(
-  current: SidebarSections,
-  payload: Record<string, unknown>,
-): SidebarSections {
-  const next: SidebarSections = {
-    order: [...current.order],
-    folded: [...current.folded],
-    hidden: [...current.hidden],
-  };
-  if (Array.isArray(payload.order)) {
-    const valid = payload.order.filter((item): item is SidebarSection => SIDEBAR_SECTIONS.includes(item as SidebarSection));
-    if (valid.length === SIDEBAR_SECTIONS.length && new Set(valid).size === SIDEBAR_SECTIONS.length) {
-      next.order = valid;
-    }
-  }
-  const fold = payload.fold as { section?: unknown; folded?: unknown } | undefined;
-  if (fold && SIDEBAR_SECTIONS.includes(fold.section as SidebarSection) && typeof fold.folded === "boolean") {
-    const section = fold.section as SidebarSection;
-    next.folded = fold.folded
-      ? next.folded.includes(section) ? next.folded : [...next.folded, section]
-      : next.folded.filter((entry) => entry !== section);
-  }
-  const hide = payload.hide as { section?: unknown; hidden?: unknown } | undefined;
-  if (hide && SIDEBAR_SECTIONS.includes(hide.section as SidebarSection) && typeof hide.hidden === "boolean") {
-    const section = hide.section as SidebarSection;
-    if (!(hide.hidden && !canHideSidebarSection(section))) {
-      next.hidden = hide.hidden
-        ? next.hidden.includes(section) ? next.hidden : [...next.hidden, section]
-        : next.hidden.filter((entry) => entry !== section);
-    }
-  }
-  return sidebarSectionsOf(next);
 }

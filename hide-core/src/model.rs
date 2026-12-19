@@ -5602,12 +5602,9 @@ fn serialize_interface_language<S: serde::Serializer>(
 /// - `Shortcuts`: `바로가기` (Overview, Missions, Automations)
 /// - `Bots`: `봇` (Hide Bot tiles)
 /// - `List`: `목록` (Projects | Tasks switch and its list; cannot be hidden)
-#[derive(
-    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
-)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarSection {
-    #[default]
     Shortcuts,
     Bots,
     List,
@@ -5622,14 +5619,6 @@ impl SidebarSection {
             "bots" => Some(Self::Bots),
             "list" => Some(Self::List),
             _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Shortcuts => "shortcuts",
-            Self::Bots => "bots",
-            Self::List => "list",
         }
     }
 

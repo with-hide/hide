@@ -129,7 +129,6 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const deskSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "desk");
   const rawSections = useShellStore((s) => s.rest?.ui_state?.sidebar_sections);
   const sections = useMemo(() => sidebarSectionsOf(rawSections), [rawSections]);
-  const legacyBotsFolded = useShellStore((s) => s.desk?.lane.bots_folded ?? false);
   // The runs no one has looked at yet (B1).
   const automationsCount = useShellStore((s) => s.automations?.unseen ?? 0);
   // What a device reached over SSH or WSL alone has no part in is dimmed with its reason; a row whose screen is in front stays the way out of it.
@@ -173,8 +172,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const botsAvailable = deskShown && body !== "disconnected" && deskHasBots;
   const availableSections = new Set<SidebarSection>(botsAvailable ? ["shortcuts", "bots", "list"] : ["shortcuts", "list"]);
   const visibleSections = visibleSidebarSections(sections, availableSections);
-  const isSectionFolded = (section: SidebarSection) =>
-    section === "bots" && rawSections === undefined ? legacyBotsFolded : sections.folded.includes(section);
+  const isSectionFolded = (section: SidebarSection) => sections.folded.includes(section);
   const menuFor = (section: SidebarSection): SidebarSectionMenuProps => ({
     section,
     folded: isSectionFolded(section),
@@ -211,7 +209,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
           {status ? (
             <div className="border-b border-border px-md py-sm text-caption text-muted-foreground">{status}</div>
           ) : null}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-content="true">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto" data-sidebar-content="true">
             {visibleSections.map((section, index) => {
               if (section === "shortcuts") {
                 return (
@@ -248,7 +246,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
                   data-sidebar-section-folded={listFolded ? "true" : undefined}
                   className={cn(
                     "flex min-w-0 flex-col",
-                    listFolded ? "shrink-0" : "min-h-0 flex-1",
+                    listFolded ? "shrink-0" : "min-h-(--size-list-min) flex-1 overflow-hidden",
                     index > 0 && "border-t border-border",
                   )}
                 >

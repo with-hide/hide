@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import tokensText from "../../../design/tokens.json?raw";
 import { createActions } from "../actions";
 import { SCENE_TILES } from "../gallery/botFixtures";
-import { applySidebarSectionsEvent } from "../sidebarSections";
+import { applySidebarSectionsEvent } from "../gallery/sceneData";
 import { Sidebar } from "../sidebar";
 import { sidebarSectionsOf, type DeskSection, type SidebarSections } from "../snapshot";
 import { useShellStore } from "../store";
@@ -127,9 +127,6 @@ describe("sidebar section heads and ⋯ menus (mission-170)", () => {
       expect(trigger).not.toBeNull();
       expect(trigger.dataset.size).toBe("icon-xs");
       expect(trigger.getAttribute("aria-label")).toContain("section menu");
-      // Kept at opacity-0 rather than display:none so keyboard Tab reaches it.
-      expect(trigger.className).toContain("opacity-0");
-      expect(trigger.className).toContain("focus-visible:opacity-100");
     }
 
     // Open shortcuts menu via keyboard Enter and wait for Radix's initial item focus.
@@ -177,7 +174,7 @@ describe("sidebar section heads and ⋯ menus (mission-170)", () => {
     let menu = await openSectionMenu("shortcuts");
     await act(async () => { menu.querySelector<HTMLElement>('[data-sidebar-section-action="move-down"]')!.click(); });
     expect([...container.querySelectorAll<HTMLElement>("[data-sidebar-section]")].map((el) => el.dataset.sidebarSection)).toEqual(["bots", "shortcuts", "list"]);
-    expect(sent.at(-1)).toEqual({ kind: "sidebar_sections_set", payload: { order: ["bots", "shortcuts", "list"] } });
+    expect(sent.at(-1)).toEqual({ kind: "sidebar_sections_set", payload: { change: "order", order: ["bots", "shortcuts", "list"] } });
 
     // Fold shortcuts to head only: overview/missions/automations leave the DOM, head stays.
     menu = await openSectionMenu("shortcuts");
@@ -185,7 +182,7 @@ describe("sidebar section heads and ⋯ menus (mission-170)", () => {
     expect(container.querySelector('[data-sidebar-section="shortcuts"]')?.getAttribute("data-sidebar-section-folded")).toBe("true");
     expect(container.querySelector("[data-sidebar-overview]")).toBeNull();
     expect(container.querySelector('[data-sidebar-section-head="shortcuts"]')).not.toBeNull();
-    expect(sent.at(-1)).toEqual({ kind: "sidebar_sections_set", payload: { fold: { section: "shortcuts", folded: true } } });
+    expect(sent.at(-1)).toEqual({ kind: "sidebar_sections_set", payload: { change: "fold", section: "shortcuts", folded: true } });
 
     // Fold list to head only: lens switch and list body leave the DOM, head stays.
     menu = await openSectionMenu("list");
@@ -200,15 +197,15 @@ describe("sidebar section heads and ⋯ menus (mission-170)", () => {
     await act(async () => { menu.querySelector<HTMLElement>('[data-sidebar-section-action="hide"]')!.click(); });
     expect(container.querySelector('[data-sidebar-section="bots"]')).toBeNull();
     expect([...container.querySelectorAll<HTMLElement>("[data-sidebar-section]")].map((el) => el.dataset.sidebarSection)).toEqual(["shortcuts", "list"]);
-    expect(sent.at(-1)).toEqual({ kind: "sidebar_sections_set", payload: { hide: { section: "bots", hidden: true } } });
+    expect(sent.at(-1)).toEqual({ kind: "sidebar_sections_set", payload: { change: "hide", section: "bots", hidden: true } });
   });
 
   it("restores persisted order, fold, and hidden state on a fresh mount", async () => {
-    const persisted = sidebarSectionsOf({
+    const persisted: SidebarSections = {
       order: ["list", "shortcuts", "bots"],
       folded: ["shortcuts"],
       hidden: ["bots"],
-    });
+    };
     const { actions } = seedSidebar(persisted);
     await act(async () => root.render(<TooltipProvider><Sidebar actions={actions} /></TooltipProvider>));
 

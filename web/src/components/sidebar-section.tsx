@@ -1,13 +1,12 @@
-import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { canHideSidebarSection } from "../sidebarSections";
+import { sidebarSectionLabel } from "../sidebarSections";
 import type { SidebarSection } from "../snapshot";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { useReturnFocus } from "./ui/layer";
-import { menuTrailing } from "./ui/menu-styles";
 import { Hint } from "./ui/tooltip";
 
 /**
@@ -27,7 +26,7 @@ export type SidebarSectionMenuProps = {
   below: SidebarSection | null;
   onMove: (direction: "up" | "down") => void;
   onFold: (folded: boolean) => void;
-  /** Called to hide a hideable section; `list` cannot be hidden. */
+  /** Provided when the section can be hidden; undefined disables `숨기기` as `항상 표시`. */
   onHide?: () => void;
 };
 
@@ -41,9 +40,9 @@ export function SidebarSectionMenu({ section, folded, above, below, onMove, onFo
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const returnFocus = useReturnFocus(open);
-  const name = t(`sidebar.section.${section}`);
+  const name = sidebarSectionLabel(section, t);
   const menuLabel = t("sidebar.section.menu", { name });
-  const hideable = canHideSidebarSection(section) && onHide !== undefined;
+  const hideable = onHide !== undefined;
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <Hint label={menuLabel}>
@@ -71,42 +70,34 @@ export function SidebarSectionMenu({ section, folded, above, below, onMove, onFo
         <DropdownMenuItem
           disabled={above === null}
           data-sidebar-section-action="move-up"
+          trailing={above ? t("sidebar.section.above", { name: sidebarSectionLabel(above, t) }) : t("sidebar.section.atTop")}
           onSelect={() => onMove("up")}
         >
           <span>{t("sidebar.section.moveUp")}</span>
-          <span className={menuTrailing}>
-            {above ? t("sidebar.section.above", { name: t(`sidebar.section.${above}`) }) : t("sidebar.section.atTop")}
-          </span>
         </DropdownMenuItem>
         <DropdownMenuItem
           disabled={below === null}
           data-sidebar-section-action="move-down"
+          trailing={below ? t("sidebar.section.below", { name: sidebarSectionLabel(below, t) }) : t("sidebar.section.atBottom")}
           onSelect={() => onMove("down")}
         >
           <span>{t("sidebar.section.moveDown")}</span>
-          <span className={menuTrailing}>
-            {below ? t("sidebar.section.below", { name: t(`sidebar.section.${below}`) }) : t("sidebar.section.atBottom")}
-          </span>
         </DropdownMenuItem>
         <DropdownMenuItem
           data-sidebar-section-action="fold"
+          trailing={folded ? undefined : t("sidebar.section.foldNote")}
           onSelect={() => onFold(!folded)}
         >
           <span>{folded ? t("sidebar.section.expand") : t("sidebar.section.fold")}</span>
-          {folded ? null : <span className={menuTrailing}>{t("sidebar.section.foldNote")}</span>}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           disabled={!hideable}
           data-sidebar-section-action="hide"
-          onSelect={() => {
-            if (hideable) onHide();
-          }}
+          trailing={hideable ? t("sidebar.section.hideNote") : t("sidebar.section.alwaysShown")}
+          onSelect={() => onHide?.()}
         >
           <span>{t("sidebar.section.hide")}</span>
-          <span className={menuTrailing}>
-            {hideable ? t("sidebar.section.hideNote") : t("sidebar.section.alwaysShown")}
-          </span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -135,31 +126,27 @@ export function SidebarSectionHead({
   className?: string;
 }) {
   const { t } = useInterfaceTranslation();
-  const label = t(`sidebar.section.${section}`);
+  const label = sidebarSectionLabel(section, t);
   const foldHint = folded ? t("sidebar.section.expand") : t("sidebar.section.fold");
   return (
     <div
       data-sidebar-section-head={section}
-      className={cn("group/section-head flex h-(--size-control) shrink-0 items-center justify-between gap-xs px-sm", className)}
+      className={cn("group/section-head flex h-(--size-sidebar-section-header) shrink-0 items-center justify-between gap-xs px-sm", className)}
     >
       {lead ?? (
-        menu ? (
-          <Hint label={foldHint}>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-expanded={!folded}
-              data-sidebar-section-fold={section}
-              onClick={() => menu.onFold(!folded)}
-              className="h-(--size-control-sm) gap-xxs px-xs text-micro font-medium text-muted-foreground"
-            >
-              <span>{label}</span>
-              {folded ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : null}
-            </Button>
-          </Hint>
-        ) : (
-          <span className="px-xs text-micro font-medium text-muted-foreground">{label}</span>
-        )
+        <Hint label={foldHint}>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={!folded}
+            data-sidebar-section-fold={section}
+            onClick={() => menu?.onFold(!folded)}
+            className="h-(--size-control-sm) gap-xxs px-xs text-micro font-medium text-muted-foreground"
+          >
+            <span>{label}</span>
+            {folded ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
+          </Button>
+        </Hint>
       )}
       <div className="flex shrink-0 items-center gap-xxs">
         {end}

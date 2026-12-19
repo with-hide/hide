@@ -641,9 +641,6 @@ pub(super) struct LanePayload {
     /// One of 한눈에's session groups folded or unfolded from its head.
     #[serde(default)]
     glance_group: Option<GlanceGroupPayload>,
-    /// The sidebar's bot section folded or unfolded (PRD Hide Bot 2 B3).
-    #[serde(default)]
-    bots_folded: Option<bool>,
     /// A bot room's project filter picked, or cleared with `null` (B11).
     #[serde(default)]
     bot_filter: Option<BotFilterPayload>,
@@ -883,6 +880,19 @@ impl Runtime {
     pub(crate) fn install_desk_store(&mut self, desk: crate::desk::Restored) {
         self.desk.store = Some(desk.store);
         self.desk.stored = desk.stored;
+        // One-time migration from pre-mission-170 `desk.lane.bots_folded` into
+        // `ui_state.sidebar_sections.folded` (the single owner).
+        if std::mem::take(&mut self.desk.stored.lane.bots_folded) {
+            if self
+                .snapshot
+                .ui_state
+                .sidebar_sections
+                .set_folded(crate::model::SidebarSection::Bots, true)
+            {
+                self.persist_ui_state();
+            }
+            self.save_desk();
+        }
         self.desk
             .threads
             .install(desk.threads, desk.threads_restored);
@@ -1434,7 +1444,6 @@ impl Runtime {
             && payload.glance_fold.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
-            && payload.bots_folded.is_none()
             && payload.bot_filter.is_none()
             && payload.bot_opened.is_none()
             || !valid(payload.view_width)
@@ -1487,7 +1496,6 @@ impl Runtime {
         if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {
             lane.glance_groups.set(group, folded);
         }
-        lane.bots_folded = payload.bots_folded.unwrap_or(lane.bots_folded);
         if let Some(BotFilterPayload { bot, filter }) = payload.bot_filter {
             match filter {
                 Some(filter) => lane.bot_filters.insert(bot, filter),

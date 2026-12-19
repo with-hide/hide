@@ -192,35 +192,6 @@ export function SidebarShortcuts({
   );
 }
 
-/**
- * The top of the sidebar under the window's top row (PRD
- * sidebar-titlebar-refresh D-08): top line (`SidebarTopLine`) plus optional
- * shortcuts (`SidebarShortcuts`). Kept as one composite for tests and gallery
- * scenes that render them together.
- */
-export function SidebarHeader({
-  overview,
-  missions,
-  automations,
-  start,
-  compact = false,
-  searchChord,
-  onSearch,
-}: SidebarShortcutsProps & {
-  start?: { chord: string | null; onOpen: () => void };
-  searchChord: string | null;
-  onSearch: () => void;
-}) {
-  return (
-    <>
-      <SidebarTopLine start={start} searchChord={searchChord} onSearch={onSearch} />
-      {overview || missions || automations ? (
-        <SidebarShortcuts overview={overview} missions={missions} automations={automations} compact={compact} className="border-b border-border" />
-      ) : null}
-    </>
-  );
-}
-
 /** The device name as a menu while the rail is hidden: every device, Add device, and the way to show the rail again. */
 export function HiddenRailMenu({ title, menu }: { title: FrontTitle; menu: DeviceMenu }) {
   const { t } = useInterfaceTranslation();

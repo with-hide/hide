@@ -6,7 +6,7 @@ import { coreErrorText } from "../coreError";
 import { deskOn } from "../desk";
 import { useErrorSince } from "../errorSince";
 import { useInterfaceTranslation } from "../i18n/client";
-import { HIDEABLE_SIDEBAR_SECTIONS, type HideableSidebarSection } from "../sidebarSections";
+import { HIDEABLE_SIDEBAR_SECTIONS, sidebarSectionLabel, type HideableSidebarSection } from "../sidebarSections";
 import { sidebarSectionsOf } from "../snapshot";
 import { useShellStore } from "../store";
 
@@ -32,7 +32,7 @@ export function SidebarGroup({ actions }: { actions: Actions }) {
   return (
     <Group title={t("settings.sidebar")} data-settings-group="sidebar">
       {HIDEABLE_SIDEBAR_SECTIONS.map((section, index) => {
-        const label = t(`sidebar.section.${section}`);
+        const label = sidebarSectionLabel(section, t);
         const shown = !sections.hidden.includes(section);
         const noteText = section === "shortcuts"
           ? t("settings.sidebar.shortcutsDetail")
