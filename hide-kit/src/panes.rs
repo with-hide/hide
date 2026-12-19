@@ -84,6 +84,11 @@ fn written_before(path: &Path, booted: std::time::SystemTime) -> bool {
         .is_ok_and(|written| written < booted)
 }
 
+/// How many times `reserve` or `forget` re-checks outside `records/.lock` if
+/// the same pane's record keeps changing between the unlocked check and the
+/// locked compare before giving up with a diagnostic.
+pub(super) const RECHECK_ROUNDS: usize = 8;
+
 /// How many incarnations a process takes from the folder's file at once
 /// ([`Panes::next_incarnation`]).
 const INCARNATIONS_TAKEN: u64 = 64;
@@ -1264,6 +1269,7 @@ impl Panes {
             }
             _ => None,
         };
+        let mut rounds = 0usize;
         loop {
             let current = {
                 let _lock = self.lock().map_err(ForgetRefusal::Failed)?;
@@ -1288,6 +1294,16 @@ impl Panes {
                 }
                 current
             };
+            rounds += 1;
+            if rounds >= RECHECK_ROUNDS {
+                self.emit(
+                    "pane_holder.forget_unstable",
+                    json!({ "pane": pane, "rounds": rounds }),
+                );
+                return Err(ForgetRefusal::Failed(
+                    "the pane's record kept changing while forgetting it".to_owned(),
+                ));
+            }
             self.check_forgettable(pane, &current)?;
             self.remove_stale_socket_if_present(pane, LOCK_RELEASE);
             checked = Some(current);
@@ -1428,11 +1444,14 @@ impl Panes {
     }
 
     /// Counts live records under `records/.lock` using a lock-free pre-scan.
-    /// Short-circuits as soon as enough pre-scanned ended records are proven
-    /// unchanged by `(FileId, Stamp)` to guarantee `live < HOLDER_CAP`, so
-    /// admission never runs a full JSON scan under `records/.lock`. Only a
-    /// record whose `(FileId, Stamp)` changed since the pre-scan (or that is
-    /// new) is read under `records/.lock`.
+    /// Short-circuits in Pass 1 as soon as enough pre-scanned ended records are
+    /// proven unchanged by `(FileId, Stamp)` to guarantee `live < HOLDER_CAP`,
+    /// so normal admission never runs a full JSON scan under `records/.lock`.
+    /// Pass 2 runs only near or at `HOLDER_CAP` when fewer than `needed_ended`
+    /// unchanged ended records remain; it performs up to [`MAX_RECORD_FILES`]
+    /// `id_and_stamp` metadata checks under `records/.lock` (one metadata-only
+    /// `CreateFileW` per file on Windows), reading and parsing only files whose
+    /// `(FileId, Stamp)` changed since the pre-scan or that are newly added.
     pub(super) fn count_live_under_lock(
         &self,
         owner: &Owner,
@@ -1490,13 +1509,24 @@ impl Panes {
     /// Drops ended records past [`ENDED_KEPT`], oldest first, without holding
     /// `records/.lock` across record scans, process walks or socket cleanup.
     /// Only the final compare-and-unlink of proven-idle records takes
-    /// `records/.lock`.
+    /// `records/.lock`. Any failure (`scan`, `lock`, or `remove`) is logged as
+    /// `pane_holder.prune_failed` instead of being swallowed silently, and a
+    /// poisoned pruning mutex is recovered rather than disabling future prunes.
     pub(super) fn prune_ended(&self, owner: &Owner) {
-        let Ok(_pruning) = self.pruning.try_lock() else {
-            return;
+        let _pruning = match self.pruning.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        let Ok(scan) = self.scan_unlocked() else {
-            return;
+        let scan = match self.scan_unlocked() {
+            Ok(scan) => scan,
+            Err(error) => {
+                self.emit(
+                    "pane_holder.prune_failed",
+                    json!({ "stage": "scan", "error": error }),
+                );
+                return;
+            }
         };
         let mut ended = Vec::new();
         for (pane, read) in scan {
@@ -1549,10 +1579,20 @@ impl Panes {
         if removable.is_empty() {
             return;
         }
+        #[cfg(test)]
+        tests::on_before_prune_lock();
         let mut dropped = Vec::new();
+        let mut failed_removes = Vec::new();
         {
-            let Ok(_lock) = self.lock() else {
-                return;
+            let _lock = match self.lock() {
+                Ok(lock) => lock,
+                Err(error) => {
+                    self.emit(
+                        "pane_holder.prune_failed",
+                        json!({ "stage": "lock", "error": error }),
+                    );
+                    return;
+                }
             };
             for (pane, expected) in removable {
                 let path = layout::pane_record(&self.state_dir, &pane);
@@ -1562,9 +1602,13 @@ impl Panes {
                 if now != expected || self.is_pending_for(owner, &now) {
                     continue;
                 }
-                if std::fs::remove_file(&path).is_ok() {
-                    self.remove_pane_logs(&pane);
-                    dropped.push(pane);
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {
+                        self.remove_pane_logs(&pane);
+                        dropped.push(pane);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => failed_removes.push((pane, error.to_string())),
                 }
             }
         }
@@ -1572,6 +1616,12 @@ impl Panes {
             self.emit(
                 "pane_holder.ended_dropped",
                 json!({ "pane": pane, "kept": ENDED_KEPT }),
+            );
+        }
+        for (pane, error) in failed_removes {
+            self.emit(
+                "pane_holder.prune_failed",
+                json!({ "stage": "remove", "pane": pane, "error": error }),
             );
         }
     }
@@ -2594,6 +2644,8 @@ mod tests {
     thread_local! {
         static ON_LOCK_TIMEOUT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
             const { std::cell::RefCell::new(None) };
+        static BEFORE_PRUNE_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
     }
 
     pub(super) fn set_on_lock_timeout(hook: Option<Box<dyn FnOnce()>>) {
@@ -2602,6 +2654,16 @@ mod tests {
 
     pub(super) fn on_lock_timeout() {
         if let Some(hook) = ON_LOCK_TIMEOUT.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+
+    pub(super) fn set_before_prune_lock(hook: Option<Box<dyn FnOnce()>>) {
+        BEFORE_PRUNE_LOCK.with(|slot| *slot.borrow_mut() = hook);
+    }
+
+    pub(super) fn on_before_prune_lock() {
+        if let Some(hook) = BEFORE_PRUNE_LOCK.with(|slot| slot.borrow_mut().take()) {
             hook();
         }
     }

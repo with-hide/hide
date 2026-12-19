@@ -10,8 +10,8 @@ use hide_holder_protocol::record::{
 };
 
 use super::{
-    ENDED_KEPT, EarlierStop, HOLDER_CAP, Panes, StartRefusal, StartRequest, StartStages, Started,
-    spec_of,
+    ENDED_KEPT, EarlierStop, HOLDER_CAP, Panes, RECHECK_ROUNDS, StartRefusal, StartRequest,
+    StartStages, Started, spec_of,
 };
 use crate::{holders, layout};
 
@@ -68,6 +68,7 @@ impl Panes {
             Prescan(Vec<(String, std::path::PathBuf)>),
         }
 
+        let mut rounds = 0usize;
         let outcome = loop {
             let step = {
                 let _lock = self.lock().map_err(StartRefusal::Failed)?;
@@ -178,10 +179,30 @@ impl Panes {
             };
             match step {
                 Step::CheckEarlier(existing) => {
+                    rounds += 1;
+                    if rounds >= RECHECK_ROUNDS {
+                        self.emit(
+                            "pane_holder.reserve_unstable",
+                            serde_json::json!({ "pane": pane, "rounds": rounds }),
+                        );
+                        return Err(StartRefusal::Uncertain(
+                            "the pane's record kept changing while reserving it".to_owned(),
+                        ));
+                    }
                     let outcome = self.check_earlier_stopped(pane, &existing);
                     checked_existing = Some((existing, outcome));
                 }
                 Step::Prescan(paths) => {
+                    rounds += 1;
+                    if rounds >= RECHECK_ROUNDS {
+                        self.emit(
+                            "pane_holder.reserve_unstable",
+                            serde_json::json!({ "pane": pane, "rounds": rounds }),
+                        );
+                        return Err(StartRefusal::Uncertain(
+                            "the records kept changing while reserving the pane".to_owned(),
+                        ));
+                    }
                     prescan = Some(self.prescan_stamped(&paths));
                 }
                 done => break done,
@@ -1564,9 +1585,11 @@ mod tests {
     }
 
     /// with-hide/hide#4197 (c2): a holder from a previous version folder uses
-    /// the global `records/.lock` and may write format-1 records; new
-    /// `reserve()` calls still synchronize on that exact lock so an old
-    /// holder and a new start never mutate the same record concurrently.
+    /// the global `records/.lock` and may write format-1 records; this guards
+    /// against splitting `records/.lock` by verifying `reserve()` still
+    /// synchronizes on that same global lock file (cross-process
+    /// `flock`/`LockFileEx` exclusion is covered by `hide-platform/tests/it/fs.rs`,
+    /// `a_lock_held_by_another_process_ends_with_that_process`).
     #[test]
     fn previous_version_holder_remains_mutually_excluded_by_the_global_records_lock() {
         let home = tempfile::tempdir().unwrap();
@@ -1734,5 +1757,138 @@ mod tests {
             .reserve(&replace, "p000", DIGEST, &cwd, Some(1))
             .unwrap();
         assert!(replaced.incarnation > 1);
+    }
+
+    /// with-hide/hide#4197: if an ended record selected by `prune_ended`'s
+    /// unlocked scan is rewritten before `prune_ended` acquires
+    /// `records/.lock`, the locked compare-and-unlink leaves that record intact
+    /// while still dropping unchanged excess ended records.
+    #[test]
+    fn prune_ended_keeps_a_record_that_changed_before_the_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+
+        for i in 0..131usize {
+            let pane = format!("e{i:03}");
+            let mut end = End::new(EndReason::ProgramExited, "done");
+            end.at_unix_ms = 1_000 + i as u64;
+            let rec = PaneRecord {
+                format: RECORD_FORMAT,
+                pane: pane.clone(),
+                owner: panes.owner().to_owned(),
+                incarnation: (i + 1) as u64,
+                phase: Phase::Ended,
+                protocol: PROTOCOL_VERSION,
+                version_folder: "v1-0000000000000000".to_owned(),
+                spec: DIGEST.to_owned(),
+                reservation: None,
+                reserved_at_unix_ms: 1,
+                boot: panes.boot.clone(),
+                holder: None,
+                program: None,
+                end: Some(end),
+            };
+            record::write(&layout::pane_record(&panes.state_dir, &pane), &rec).unwrap();
+        }
+
+        let target_path = layout::pane_record(&panes.state_dir, "e000");
+        let replacement = PaneRecord {
+            format: RECORD_FORMAT,
+            pane: "e000".to_owned(),
+            owner: panes.owner().to_owned(),
+            incarnation: 999,
+            phase: Phase::Running,
+            protocol: PROTOCOL_VERSION,
+            version_folder: "v1-0000000000000000".to_owned(),
+            spec: DIGEST.to_owned(),
+            reservation: None,
+            reserved_at_unix_ms: 2,
+            boot: panes.boot.clone(),
+            holder: None,
+            program: None,
+            end: None,
+        };
+        let replacement_for_hook = replacement.clone();
+        super::super::tests::set_before_prune_lock(Some(Box::new(move || {
+            record::write(&target_path, &replacement_for_hook).unwrap();
+        })));
+
+        panes.prune_ended(&owner);
+        super::super::tests::set_before_prune_lock(None);
+
+        assert_eq!(
+            panes.record("e000").unwrap(),
+            Some(replacement),
+            "record rewritten before the lock must not be unlinked"
+        );
+        assert!(
+            panes.record("e001").unwrap().is_none(),
+            "unchanged excess ended record e001 should still be pruned"
+        );
+        assert!(
+            panes.record("e002").unwrap().is_none(),
+            "unchanged excess ended record e002 should still be pruned"
+        );
+        assert!(panes.record("e003").unwrap().is_some());
+    }
+
+    /// with-hide/hide#4197: `prune_ended` must log `pane_holder.prune_failed`
+    /// when `records/.lock` times out instead of returning silently, and must
+    /// recover from a poisoned pruning mutex rather than disabling pruning for
+    /// the rest of the process.
+    #[test]
+    fn prune_ended_logs_failure_on_lock_timeout_and_recovers_after_poison() {
+        let home = tempfile::tempdir().unwrap();
+        let mut panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
+        panes.lock_wait = Duration::ZERO;
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+
+        for i in 0..130usize {
+            let pane = format!("e{i:03}");
+            let mut end = End::new(EndReason::ProgramExited, "done");
+            end.at_unix_ms = 1_000 + i as u64;
+            let rec = PaneRecord {
+                format: RECORD_FORMAT,
+                pane: pane.clone(),
+                owner: panes.owner().to_owned(),
+                incarnation: (i + 1) as u64,
+                phase: Phase::Ended,
+                protocol: PROTOCOL_VERSION,
+                version_folder: "v1-0000000000000000".to_owned(),
+                spec: DIGEST.to_owned(),
+                reservation: None,
+                reserved_at_unix_ms: 1,
+                boot: panes.boot.clone(),
+                holder: None,
+                program: None,
+                end: Some(end),
+            };
+            record::write(&layout::pane_record(&panes.state_dir, &pane), &rec).unwrap();
+        }
+
+        // 1) Lock timeout inside `prune_ended` emits `pane_holder.prune_failed`.
+        EVENTS.with(|events| events.borrow_mut().clear());
+        let held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+            .unwrap()
+            .expect("test holds records/.lock");
+        panes.prune_ended(&owner);
+        drop(held);
+        let logged = EVENTS.with(|events| events.borrow().clone());
+        let failed = named(&logged, "pane_holder.prune_failed");
+        assert_eq!(failed.len(), 1, "expected prune_failed in {logged:?}");
+        assert_eq!(failed[0]["stage"], "lock");
+        assert!(panes.record("e000").unwrap().is_some());
+
+        // 2) Poison `panes.pruning`; subsequent `prune_ended` must recover the
+        //    poisoned guard and prune `e000` and `e001` instead of skipping forever.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = panes.pruning.lock().unwrap();
+            panic!("simulated panic inside prune");
+        }));
+        panes.prune_ended(&owner);
+        assert!(panes.record("e000").unwrap().is_none());
+        assert!(panes.record("e001").unwrap().is_none());
+        assert!(panes.record("e002").unwrap().is_some());
     }
 }

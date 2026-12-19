@@ -9,7 +9,11 @@
 //! 820). Dropping a [`Lock`] therefore releases it before it closes the
 //! descriptor, and it is free at once. It orders cooperating
 //! programs and stops nobody else from opening the file. A shared lock admits
-//! other shared locks; an exclusive lock admits none.
+//! other shared locks; an exclusive lock admits none. Because the in-process
+//! queue is writer-fair (a new shared request waits behind any already-queued
+//! exclusive waiter), shared locks are not re-entrant on the same thread: a
+//! thread that already holds a shared lock must not request a second shared
+//! lock on the same file identity.
 //!
 //! A folder can be locked as well as a file ([`lock_dir`]), through a
 //! descriptor the system can lock, which is not always the one a caller
@@ -79,7 +83,10 @@ pub enum Waited {
 /// it, and polling across processes starting at [`FIRST_POLL`] up to [`POLL`]
 /// until `within` has passed or `cancelled` says to stop. A `within` of zero
 /// is one try. The lock is held on the descriptor, so the file is kept open
-/// for as long as the lock is.
+/// for as long as the lock is. Shared locks are not re-entrant on the same
+/// thread: because a queued exclusive waiter blocks subsequent shared
+/// requests, taking a second shared lock on the same file identity from a
+/// thread already holding one can deadlock.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 pub fn lock_file(
     file: File,
@@ -270,6 +277,7 @@ pub fn held_exclusively(file: &File) -> io::Result<bool> {
 /// Takes a blocking lock for an existing serialization boundary. The guard
 /// explicitly releases it on drop, like the bounded acquisition above, and
 /// participates in the same in-process FIFO queue so waiters wake immediately.
+/// As with [`lock_file`], shared locks are not re-entrant on the same thread.
 pub fn lock_file_blocking(file: File, mode: Mode) -> io::Result<Lock> {
     let Ok(id) = identity::file_id_of(&file) else {
         match mode {
