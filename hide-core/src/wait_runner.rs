@@ -467,7 +467,7 @@ mod tests {
 
     fn job(token: u64, line: &str) -> RunJob {
         RunJob {
-            owner: RunOwner::Agent(format!("wait-{token}")),
+            owner: RunOwner::Wait(format!("wait-{token}")),
             token,
             line: line.into(),
             folder: "/repo".into(),

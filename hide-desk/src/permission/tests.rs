@@ -464,6 +464,69 @@ fn a_hide_wait_run_line_is_asked_with_its_command_whole() {
     assert!(!answered);
 }
 
+/// Round-3 decision 5 (mission-169): a bot automation made or edited with a
+/// check command (`--wait-run`) is asked as a `hide wait run` is, with the
+/// command whole, in each shell's quoting the system may run; one with a
+/// schedule or another wait, and a draft, which makes nothing, are answered.
+#[test]
+fn an_automation_with_a_check_command_is_asked_as_a_wait_run_is() {
+    for (line, check) in [
+        (
+            "hide automation add --name q --brief 'look' --bot creator --wait-run 'node check-inflearn.js' --every 30m --repeat",
+            "node check-inflearn.js",
+        ),
+        (
+            "hide automation edit q --wait-run \"test -f done && make check\"",
+            "test -f done && make check",
+        ),
+        (
+            "hide automation add --name q --brief b --bot hobot --wait-run 'if (Test-Path done) { exit 0 } else { exit 1 }'",
+            "if (Test-Path done) { exit 0 } else { exit 1 }",
+        ),
+    ] {
+        let (card, answered) = ask(&command(line, None), &place());
+        assert!(!answered, "{line}");
+        assert_eq!(card.runs, [check], "{line}");
+        assert_eq!(card.folder.as_deref(), Some(WORK));
+    }
+    // A `--wait-run` that is another option's value only asks more.
+    let (card, answered) = ask(
+        &command(
+            "hide automation add --name q --brief --wait-run --bot hobot --wait-run true",
+            None,
+        ),
+        &place(),
+    );
+    assert!(
+        !answered && card.runs.contains(&"true".to_owned()),
+        "{card:?}"
+    );
+    // Windows reads the line in both shells' syntax on every system here: a
+    // check command PowerShell quotes with its backtick is read whole.
+    let windows = hide_runs_in(
+        "hide automation edit q --wait-run \"if (Test-Path done) { Write-Output `\"ok`\" }\"",
+        WORK,
+        &place(),
+        WINDOWS,
+    )
+    .unwrap();
+    assert!(
+        windows
+            .here
+            .contains(&"if (Test-Path done) { Write-Output \"ok\" }".to_owned()),
+        "{windows:?}"
+    );
+    for line in [
+        "hide automation add --name q --brief b --bot hobot --schedule 'daily 09:00'",
+        "hide automation add --name q --brief b --bot hobot --wait-pr 4139 --ci --repeat",
+        "hide automation edit q --wait-mission mission-170 --node core",
+        "hide automation draft --name q --brief b --bot hobot --wait-run 'node check.js'",
+    ] {
+        let (card, answered) = ask(&command(line, None), &place());
+        assert!(answered && card.runs.is_empty(), "{line}");
+    }
+}
+
 /// D3: a `hide mission plan` whose plan holds a run wait is asked, with each
 /// run command whole, whether the plan is inline or a file read from the
 /// line's folder; a plan with no run wait is answered; a plan that cannot be

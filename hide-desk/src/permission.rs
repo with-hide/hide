@@ -105,7 +105,8 @@ pub struct Card {
     pub command: String,
     pub folder: Option<String>,
     pub reason: Option<String>,
-    /// The command lines the line's `hide wait run` would have Hide run in
+    /// The command lines the line's `hide wait run`, or the check command
+    /// of its `hide automation add|edit --wait-run`, would have Hide run in
     /// `folder`, each whole ([`hide_runs`]); empty for any other line.
     pub runs: Vec<String>,
     /// The command lines the plan a `hide mission plan` reads would have
@@ -217,7 +218,10 @@ const PLAN_FILE_MAX_BYTES: u64 = 1024 * 1024;
 /// What a line's `hide` commands would have Hide run ([`hide_runs`]).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Runs {
-    /// A `hide wait run`'s command, run in the line's folder.
+    /// A `hide wait run`'s command, run in the line's folder, and a bot
+    /// automation's check command (`--wait-run`), run in the folder its
+    /// thread works in, which is the line's own unless the line names
+    /// `--repo`.
     pub here: Vec<String>,
     /// A plan's run waits, run in the mission's checkout.
     pub mission: Vec<String>,
@@ -244,15 +248,27 @@ pub enum RunsUnread {
 
 /// The command lines a line's `hide` commands would have Hide run on the
 /// machine (operator decisions D2 and D3, mission-151): the command of each
-/// `hide wait run "<command>"`, and the `run` of each waiting node of a plan
+/// `hide wait run "<command>"`, the check command of each `hide automation
+/// add|edit --wait-run "<command>"` (round-3 decision 5, mission-169), and
+/// the `run` of each waiting node of a plan
 /// `hide mission plan` reads from its `--inline` text or its `--file`, a
 /// path read from `folder` (the line's own). Each command is whole, as
 /// written. A plan that cannot be read or parsed is [`RunsUnread::Plan`],
 /// which a card asks, never answers. On Windows the line is read in both
 /// shells' syntax, as [`hide_line`] reads it.
 pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Runs, RunsUnread> {
+    hide_runs_in(line, folder, place, Syntax::ON_THIS_SYSTEM)
+}
+
+/// [`hide_runs`] read in each of `syntaxes`, as [`hide_line_in`] reads a line.
+fn hide_runs_in(
+    line: &str,
+    folder: &str,
+    place: &Place<'_>,
+    syntaxes: &[Syntax],
+) -> Result<Runs, RunsUnread> {
     let mut runs = Runs::default();
-    for syntax in Syntax::ON_THIS_SYSTEM {
+    for syntax in syntaxes {
         for words in hide_shell::shell_line(line, *syntax).commands {
             let Some((program, rest)) = words.split_first() else {
                 continue;
@@ -294,6 +310,17 @@ fn command_runs(rest: &[String], folder: &str) -> Result<Runs, RunsUnread> {
             }
             Ok(Runs::default())
         }
+        // A bot automation's check command: every word after a
+        // `--wait-run`, so a `--wait-run` that is another option's value
+        // only asks more, never less.
+        ["automation", "add" | "edit", args @ ..] => Ok(Runs {
+            here: args
+                .windows(2)
+                .filter(|pair| pair[0] == "--wait-run")
+                .map(|pair| pair[1].to_owned())
+                .collect(),
+            mission: Vec::new(),
+        }),
         ["mission", "plan", args @ ..] => {
             let mut plans = Vec::new();
             let mut at = 0;
