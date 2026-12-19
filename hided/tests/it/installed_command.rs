@@ -33,6 +33,7 @@ fn guide(program: &Path, home: &Path, word: &str) -> Output {
 fn the_installed_command_passes_a_multi_line_argument_and_percent_names_whole() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
     // A desktop package's resources, which the kit takes as its own.
     let package = dir.path().join("package");
     let resources = package.join("resources");
