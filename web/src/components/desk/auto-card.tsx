@@ -1,8 +1,8 @@
-import { ChevronDownIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
 import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
 import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
 import type { DraftRegistration, DraftValues } from "../../automationDraft";
-import { onceText, scheduleText } from "../../automationWords";
+import { onceText, scheduleText, whenText } from "../../automationWords";
 import { useWordsIn } from "../../automationMarks";
 import { cn } from "../../lib/utils";
 import { FoldedWords } from "../conversation/folded-words";
@@ -462,5 +462,41 @@ export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: Bott
         )) : ask.thread !== null ? <Button variant="secondary" size="sm" className={touch} onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
       </span>
     </section>
+  );
+}
+
+/**
+ * 자동화 → 스레드 (round-3, one automation = one thread; the operator's 자동화 ⇄ 스레드 mockup, 9): the line at the top of an
+ * automation's screen, `↻ 이 자동화의 스레드 #n · 답글 N · <time> · 스레드 열기 ›`, which opens its thread. Its replies and time
+ * come with the thread's row where the screen holds it, and stay out where it does not.
+ */
+export function AutomationThreadLine({ thread, row, zone, size = "desk", onOpen }: { thread: number; row: { replies: number; last_at_unix_ms: number } | null; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
+  const words = useWordsIn(zone);
+  const { t, language, now } = words;
+  const parts = [t("autoCard.threadLine", { thread }), ...(row ? [t("autoCard.threadReplies", { count: row.replies }), whenText(row.last_at_unix_ms, now, zone, language, t)] : [])];
+  return (
+    <RowButton className={cn("gap-xs rounded-md border border-border px-md text-body", size === "phone" ? "min-h-(--size-touch-target)" : "min-h-(--size-control)")} aria-label={`${parts.join(" · ")} · ${t("autoCard.threadOpen")}`} onClick={onOpen} data-auto-thread-line={thread}>
+      <AutoKindIcon kind="repeat" className="text-subtle-foreground" />
+      <span className="min-w-0 flex-1 truncate text-foreground">{parts.join(" · ")}</span>
+      <span className="flex shrink-0 items-center gap-xxs text-caption font-medium text-subtle-foreground">{t("autoCard.threadOpen")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+    </RowButton>
+  );
+}
+
+/**
+ * 스레드 → 자동화 (the same mockup, 10): the band under an automation's thread's head, `↻ 자동화 · <언제> · <알림> · <state> ·
+ * 자동화 보기 ›`, which opens the automation; its state is said only while it is off or ended.
+ */
+export function AutomationThreadBand({ automation, zone, size = "desk", onOpen }: { automation: AutoFacts; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
+  const words = useWordsIn(zone);
+  const { t } = words;
+  const state = autoState(automation);
+  const parts = [t("autoCard.automation"), rowWhen(automation, words), notifyText(autoNotify(automation), t), ...(state === "off" ? [t("autoCard.stateOff")] : state === "ended" ? [t("autoCard.ended")] : [])];
+  return (
+    <RowButton className={cn("shrink-0 gap-xs rounded-none border-b border-border px-md text-caption", size === "phone" ? "min-h-(--size-touch-target)" : "min-h-(--size-control)")} aria-label={`${parts.join(" · ")} · ${t("autoCard.automationOpen")}`} onClick={onOpen} data-auto-thread-band={automation.id}>
+      <AutoKindIcon kind={autoKind(automation)} className="text-subtle-foreground" />
+      <span className="min-w-0 flex-1 truncate text-subtle-foreground">{parts.join(" · ")}</span>
+      <span className="flex shrink-0 items-center gap-xxs font-medium text-foreground">{t("autoCard.automationOpen")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+    </RowButton>
   );
 }

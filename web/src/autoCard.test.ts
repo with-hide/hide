@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoKind, autoMark, bottomAsks, endText, lastText, newestCards, replyCards, rowLine, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoKind, automationOfThread, autoMark, bottomAsks, endText, lastText, newestCards, replyCards, rowLine, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -158,6 +158,12 @@ describe("an older Mac's automations", () => {
     expect(replyCards({ id: 2 }, [older], 1, new Map())).toEqual([]);
     expect(bottomAsks([older], "creator", t)).toEqual([]);
     expect(threadAuto(128, [older])).toBeNull();
+  });
+
+  it("finds the automation whose one thread a thread is, none for another", () => {
+    const own = { ...older, id: "own", thread: { number: 170, bot: "creator", state: "done" as const } };
+    expect(automationOfThread(170, [older, own])?.id).toBe("own");
+    expect(automationOfThread(171, [older, own])).toBeNull();
   });
 
   it("pairs a draft with the automation registered from it, and an outright one with its reply", () => {

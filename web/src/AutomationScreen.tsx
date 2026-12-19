@@ -29,6 +29,7 @@ import { hostBridge } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
+import { AutomationThreadLine } from "./components/desk/auto-card";
 import { agentProps } from "./PaneGrid";
 import { PaneView } from "./PaneView";
 import { ViewAreas } from "./ViewAreas";
@@ -579,6 +580,7 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
               <StateBadge automation={automation} />
             </h1>
             {automation.recent_spend ? <p className="text-caption tabular-nums text-muted-foreground" data-automation-recent-spend={automation.recent_spend.runs}>{recentSpendText(automation.recent_spend, words.language, t)}</p> : null}
+            {automation.bot && automation.thread ? <ThreadLineOf automation={automation} thread={automation.thread} actions={actions} /> : null}
           </div>
         </div>
         <div className="flex min-w-0 shrink-0 flex-col gap-lg missions-split:col-start-2 missions-split:row-span-2 missions-split:row-start-1 missions-split:min-h-0 missions-split:shrink missions-split:overflow-hidden" data-automation-detail-side="true">
@@ -700,6 +702,17 @@ function Runs({ automation, actions, words }: { automation: Automation; actions:
   );
 }
 
+/** A bot automation's line to its one thread (round-3, automation and thread both ways), its replies and time from the row the window holds. */
+function ThreadLineOf({ automation, thread, actions }: { automation: Automation; thread: NonNullable<Automation["thread"]>; actions: Actions }) {
+  const zone = useShellStore((s) => s.automations?.zone);
+  const row = useShellStore((s) => s.deskThreads?.rows.find((one) => one.number === thread.number) ?? s.deskThreads?.live_rows.find((one) => one.number === thread.number) ?? null);
+  return (
+    <div className="min-w-0 pt-xs" data-automation-thread-line={automation.id}>
+      <AutomationThreadLine thread={thread.number} row={row} zone={zone} onOpen={() => actions.openDeskThread(thread.number, thread.bot)} />
+    </div>
+  );
+}
+
 function recordWhen(record: AutomationRecord): number | null {
   if (record.kind === "run") return record.due_unix_ms ?? record.started_at_unix_ms;
   return lineTime(record);
@@ -729,7 +742,8 @@ function RunRow({ automation, record, actions, words }: { automation: Automation
   const thread = automation.bot ? shown.thread : undefined;
   if (record.kind !== "run" || (automation.bot && thread === undefined)) return <div className={cn("flex min-w-0 items-center gap-md px-md py-sm", shown.gone && "opacity-(--opacity-dimmed)")} {...data}>{body}</div>;
   // The run's view opens a finished run's conversation again as it arrives (B17).
-  const open = () => (thread !== undefined ? actions.openDeskThread(thread, shown.bot) : actions.openAutomation(automation.id, record.number));
+  // A run opens its thread at its own message (round-3, automation and thread both ways).
+  const open = () => (thread !== undefined ? actions.openDeskThread(thread, shown.bot, shown.item !== undefined ? { item: shown.item, exact: true } : {}) : actions.openAutomation(automation.id, record.number));
   const label = thread !== undefined ? t("automationScreen.run.openThread", { thread }) : t("automationScreen.run.open", { when: whenWords ?? "" });
   return (
     <div className="relative flex min-w-0" {...data}>

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Automation } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
 import type { AutoChange } from "./auto-card";
+import { AutomationThreadBand, AutomationThreadLine } from "./auto-card";
 import { AutomationsTab, NextAutomationPart, type AutomationPresses } from "./glance-automations";
 
 // round-3 (mission-169 S1-S4, S16, S17): the 자동화 tab lists a bot's automations as rows in 할 말 있음, 지켜보는 중, 예정
@@ -174,4 +175,22 @@ it("names the soonest automation that runs on its own in 개요 as its folded ca
   await render(<NextAutomationPart automations={[automation({ paused: { reason: "operator", at_unix_ms: 0 } })]} zone="UTC" presses={presses()} onAll={onAll} newForm={made} />);
   await click(document.querySelector("[data-desk-glance-automation-new]")!);
   expect(document.querySelector("[data-desk-glance-automation-dialog] [data-test-form]")).not.toBeNull();
+});
+
+// The operator's 자동화 ⇄ 스레드 mockup (9, 10): one automation is one thread, so each opens the other in one press.
+it("draws the automation's line to its thread and its thread's band to it, each opening the other", async () => {
+  const opened: string[] = [];
+  await render(<AutomationThreadLine thread={170} row={{ replies: 12, last_at_unix_ms: Date.now() - 60_000 }} zone="UTC" onOpen={() => opened.push("thread")} />);
+  const line = document.querySelector<HTMLElement>("[data-auto-thread-line='170']")!;
+  expect(line.textContent).toMatch(/^This automation's thread #170 · 12 replies · .+Open thread$/);
+  await click(line);
+  document.body.innerHTML = "";
+  await render(<AutomationThreadLine thread={170} row={null} zone="UTC" onOpen={() => undefined} />);
+  expect(document.querySelector("[data-auto-thread-line='170']")?.textContent, "no replies or time the window does not hold").toBe("This automation's thread #170Open thread");
+  document.body.innerHTML = "";
+  await render(<AutomationThreadBand automation={automation({ schedule: { kind: "every_hours", hours: 1, time: "09:00" }, reads_as: { kind: "every_hours", hours: 1, time: "09:00" }, paused: { reason: "operator", at_unix_ms: 0 }, thread: { number: 170, bot: "b1", state: "done" } })} zone="UTC" onOpen={() => opened.push("automation")} />);
+  const band = document.querySelector<HTMLElement>("[data-auto-thread-band='a1']")!;
+  expect(band.textContent).toMatch(/^Automation · .+ · Only when there is something to see · PausedOpen automation$/);
+  await click(band);
+  expect(opened).toEqual(["thread", "automation"]);
 });

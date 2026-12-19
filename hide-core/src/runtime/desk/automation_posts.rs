@@ -849,6 +849,19 @@ fn deleting_its_thread_stops_it_quietly_and_on_again_it_makes_a_new_thread() {
     settle(&mut runtime, due);
     assert_eq!(records(&mut runtime, &id)[0]["thread"]["number"], 2);
     assert_eq!(show(&mut runtime, &id)["thread"]["number"], 2);
+    // The run names its own message in the thread, which a press on it opens
+    // (the operator's 자동화 ⇄ 스레드 mockup, 9).
+    let item = records(&mut runtime, &id)[0]["thread"]["item"]
+        .as_u64()
+        .expect("the run's message");
+    assert!(
+        runtime.desk.threads.body(2).is_some_and(|body| body
+            .conversation
+            .items
+            .iter()
+            .any(|one| one.id() == item)),
+        "its message stands in its thread"
+    );
 }
 
 /// Round-3 `놓치지 않기`: three runs in a row that could not check stop the

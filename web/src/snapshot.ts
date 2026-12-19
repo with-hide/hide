@@ -4001,7 +4001,7 @@ export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; m
 
 /** A bot automation's run's thread and its state now (PRD bot-automation B13); `state` null once the thread is gone. */
 /** A bot run's post: its thread, the bot whose room holds it (the run's own, whatever the automation writes to since), and its state now. */
-export type AutomationRunThread = { number: number; bot: string; state: DeskThreadState | null };
+export type AutomationRunThread = { number: number; bot: string; state: DeskThreadState | null; /** The run's own message in the thread, which a press on the run opens; absent for a run before one thread per automation. */ item?: number };
 
 export type AutomationRunState = "starting" | "running" | "succeeded" | "failed" | "stopped";
 

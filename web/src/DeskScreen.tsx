@@ -69,6 +69,8 @@ import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
 import { NowList } from "./components/desk/glance-now";
 import { AutomationForm } from "./AutomationForm";
+import { automationOfThread } from "./autoCard";
+import { AutomationThreadBand } from "./components/desk/auto-card";
 import { AutomationDialog, AutomationsTab, botAutomations, NextAutomationPart, type NewAutomationForm } from "./components/desk/glance-automations";
 import { useAutomationPresses } from "./useAutomationPresses";
 import { AutomationDetail } from "./AutomationScreen";
@@ -697,6 +699,7 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
           />
         )}
       </ThreadMade>
+      <ThreadAutomationBand thread={thread} actions={actions} />
       <DeskTalk
         target={{ kind: "thread", thread }}
         side="side"
@@ -878,8 +881,23 @@ function ThreadMade({ made, row, folders, actions, room, children }: { made: Des
   );
   // `⋯` holds the thread's `파일` and its row's menu (design.md settled 2).
   const { finds: { onMenu }, dialog } = useRoomThreadPresses(actions, row ? rowBot(row) : DEFAULT_BOT);
-  const more = <>{dialog}<ThreadMoreMenu row={row} folders={folders} chord={files.chord} picking={picking} onPicking={onPicking} onFiles={() => { if (files.press()) onPicking(true); }} onPick={files.pick} onMenu={(action) => row && onMenu(row, action)} /></>;
+  // An automation's thread offers its automation first (round-3, automation and thread both ways).
+  const automation = useThreadAutomation(row?.number ?? null);
+  const more = <>{dialog}<ThreadMoreMenu row={row} folders={folders} chord={files.chord} picking={picking} onPicking={onPicking} onFiles={() => { if (files.press()) onPicking(true); }} onPick={files.pick} onMenu={(action) => row && onMenu(row, action)} onAutomation={automation ? () => actions.openAutomation(automation.id, null, "bot") : null} /></>;
   return children(chips, more);
+}
+
+/** The automation whose one thread `thread` is (`automationOfThread`), none for any other thread. */
+function useThreadAutomation(thread: number | null) {
+  const items = useShellStore((s) => s.automations?.items);
+  return useMemo(() => (thread === null || !items ? null : automationOfThread(thread, items)), [thread, items]);
+}
+
+/** The band under an automation's thread's head, to its automation (round-3, automation and thread both ways). */
+function ThreadAutomationBand({ thread, actions }: { thread: number; actions: Actions }) {
+  const automation = useThreadAutomation(thread);
+  const zone = useShellStore((s) => s.automations?.zone);
+  return automation ? <AutomationThreadBand automation={automation} zone={zone} onOpen={() => actions.openAutomation(automation.id, null, "bot")} /> : null;
 }
 
 /** A project the catalog still lists, of those a thread's sessions went to, as its `파일` offers it: its folder is its home checkout's. */

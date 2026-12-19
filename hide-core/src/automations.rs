@@ -2383,6 +2383,11 @@ pub struct RunThread {
     pub number: u64,
     pub bot: String,
     pub state: Option<crate::model::DeskThreadState>,
+    /// The run's own message in the thread, where a press on the run opens
+    /// it (round-3, automation and thread both ways); none for a run before
+    /// one thread per automation, whose thread is its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
 
 /// One row of a run's 결과: the View's kind and name, and the `key` a press
@@ -2509,6 +2514,7 @@ impl AutomationsSnapshot {
                                 number: post.number,
                                 bot: post.bot.clone(),
                                 state: thread_state(post.number),
+                                item: post.item,
                             }),
                             outcome: run.outcome,
                             note: run.note.clone(),

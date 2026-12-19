@@ -312,6 +312,17 @@ export function threadAuto(thread: number, automations: readonly AutoFacts[]): T
 }
 
 /**
+ * The automation whose one thread `thread` is (round-3 decision 2; the operator's 자동화 ⇄ 스레드 mockup): its thread's head
+ * shows a band to it and its `⋯` a `자동화 보기`, and its screen a line back to the thread. None for a thread no automation
+ * wakes; the newest of several (an older one's runs before one thread per automation) wins.
+ */
+export function automationOfThread<A extends AutoFacts>(thread: number, automations: readonly A[]): A | null {
+  let found: A | null = null;
+  for (const automation of automations) if (automation.thread?.number === thread) found = automation;
+  return found;
+}
+
+/**
  * How an automation's one thread shows its runs (S5, S13, 정한 것 6, 14, 30): each run's message, the task as Hide sent it,
  * stands as the day it ran (`head` `day`, only where the day changes, and the first run's time); a run that reported
  * nothing folds with the quiet runs next to it into one line (`quiet`), its messages hidden; under a run that could not check,

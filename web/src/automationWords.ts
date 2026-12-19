@@ -197,6 +197,8 @@ export type RecordText = {
   thread?: number;
   /** The bot whose room holds that thread. */
   bot?: string;
+  /** The run's own message in that thread, where its press opens it (round-3, automation and thread both ways). */
+  item?: number;
   gone?: boolean;
 };
 
@@ -316,19 +318,20 @@ function postRefusalText(code: string, t: Translate): string {
  */
 export function threadRunText(thread: NonNullable<AutomationRun["thread"]>, t: Translate): RecordText {
   const number = { thread: thread.number };
+  const at = { thread: thread.number, bot: thread.bot, ...(thread.item !== undefined ? { item: thread.item } : {}) };
   switch (thread.state) {
     case null:
       return { tone: "skipped", text: t("automation.record.threadGone", number), gone: true };
     case "asking":
-      return { tone: "asking", text: t("automation.record.threadAsking", number), thread: thread.number, bot: thread.bot };
+      return { tone: "asking", text: t("automation.record.threadAsking", number), ...at };
     case "done":
-      return { tone: "ok", text: t("automation.record.threadDone", number), thread: thread.number, bot: thread.bot };
+      return { tone: "ok", text: t("automation.record.threadDone", number), ...at };
     case "stopped":
-      return { tone: "failed", text: t("automation.record.threadStopped", number), thread: thread.number, bot: thread.bot };
+      return { tone: "failed", text: t("automation.record.threadStopped", number), ...at };
     case "thinking":
     case "waiting":
     case "working":
-      return { tone: "running", text: t("automation.record.threadWorking", number), thread: thread.number, bot: thread.bot };
+      return { tone: "running", text: t("automation.record.threadWorking", number), ...at };
   }
 }
 

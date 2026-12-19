@@ -392,14 +392,15 @@ export function StartHead({ onBack }: { onBack: () => void }) {
 }
 
 /** What a thread's `⋯` picks: its `파일`, one project's when it worked in several, or an action of its menu. */
-export type ThreadMoreId = "files" | `files:${string}` | Exclude<ThreadRowAction, "open">;
+export type ThreadMoreId = "files" | `files:${string}` | "automation" | Exclude<ThreadRowAction, "open">;
 
 /**
  * A thread's `⋯` (design.md settled 2): its `파일`, the file tree of the project it worked in at the left (⇧⌘E, one rule
  * with the left's explorer, `threadFilesPress`), one item per project when it worked in several, dimmed with its reason
  * when in none; then its menu as its row's (`threadRowMenu`), but `열기`. ⇧⌘E asking which project opens it (`picking`).
+ * An automation's thread starts it with `자동화 보기` (`onAutomation`, the operator's 자동화 ⇄ 스레드 mockup), before `↻ 반복하기`.
  */
-export function ThreadMoreMenu({ row, folders, chord, picking, onPicking, onFiles, onPick, onMenu }: { row: DeskThreadRow | null; folders: readonly ThreadFolder[]; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onFiles: () => void; onPick: (project: string) => void; onMenu: (action: Exclude<ThreadRowAction, "open">) => void }) {
+export function ThreadMoreMenu({ row, folders, chord, picking, onPicking, onFiles, onPick, onMenu, onAutomation = null }: { row: DeskThreadRow | null; folders: readonly ThreadFolder[]; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onFiles: () => void; onPick: (project: string) => void; onMenu: (action: Exclude<ThreadRowAction, "open">) => void; onAutomation?: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const files: MenuEntry<ThreadMoreId>[] = folders.length > 1
@@ -409,7 +410,8 @@ export function ThreadMoreMenu({ row, folders, chord, picking, onPicking, onFile
   // `↻ 반복하기` heads the menu over `파일` (round-3 정한 것 4).
   const repeat = menu.filter((entry) => entry.id === "repeat");
   const rest = menu.filter((entry) => entry.id !== "repeat");
-  const items: MenuEntry<ThreadMoreId>[] = [...repeat, ...files.map((entry, index) => (index === 0 && repeat.length > 0 ? { ...entry, separated: true } : entry)), ...rest.map((entry, index) => (index === 0 ? { ...entry, separated: true } : entry))];
+  const automation: MenuEntry<ThreadMoreId>[] = onAutomation ? [{ id: "automation", label: t("autoCard.automationOpen"), icon: "repeat", unavailable: null }] : [];
+  const items: MenuEntry<ThreadMoreId>[] = [...automation, ...repeat, ...files.map((entry, index) => (index === 0 && repeat.length + automation.length > 0 ? { ...entry, separated: true } : entry)), ...rest.map((entry, index) => (index === 0 ? { ...entry, separated: true } : entry))];
   const label = t("desk.panel.menu");
   return (
     <EntryDropdown
@@ -417,7 +419,7 @@ export function ThreadMoreMenu({ row, folders, chord, picking, onPicking, onFile
       items={items}
       open={open || picking}
       onOpenChange={(next) => { setOpen(next); if (!next) onPicking(false); }}
-      onSelect={(id) => (id === "files" ? onFiles() : id.startsWith("files:") ? onPick(id.slice("files:".length)) : onMenu(id as Exclude<ThreadRowAction, "open">))}
+      onSelect={(id) => (id === "automation" ? onAutomation?.() : id === "files" ? onFiles() : id.startsWith("files:") ? onPick(id.slice("files:".length)) : onMenu(id as Exclude<ThreadRowAction, "open">))}
       data-desk-thread-more-menu={String(row?.number ?? "")}
       trigger={<Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={label} data-desk-thread-more="true" data-desk-thread-files={String(folders.length)}><EllipsisIcon /></Button>}
     />
