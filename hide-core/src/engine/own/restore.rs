@@ -1997,6 +1997,11 @@ mod tests {
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
         engine.wait_restored(Duration::from_secs(10)).unwrap();
 
+        let (changed_tx, changed_rx) = std::sync::mpsc::channel::<()>();
+        *engine.shared.wake.lock().unwrap() = Some(Arc::new(move || {
+            let _ = changed_tx.send(());
+        }));
+
         let (_, pane_id) = engine
             .create_tab(
                 Wait::Each(Duration::from_secs(5)),
@@ -2009,7 +2014,7 @@ mod tests {
             .unwrap();
         assert_eq!(pane_id, "h1:p2");
 
-        // Wait for the async start_after_answer worker to mark h1:p2 failed.
+        // Wait on the engine's change notification for start_after_answer to mark h1:p2 failed.
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let session = engine.session(Wait::Each(Duration::from_secs(5))).unwrap();
@@ -2021,12 +2026,10 @@ mod tests {
             {
                 break;
             }
-            assert!(
-                Instant::now() < deadline,
-                "new tab pane did not fail in time"
-            );
-            #[allow(clippy::disallowed_methods)]
-            std::thread::sleep(Duration::from_millis(10));
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .expect("new tab pane did not fail in time");
+            let _ = changed_rx.recv_timeout(left);
         }
 
         // Retry settles the existing record via terminate() -> Ok(Some(402)) and
