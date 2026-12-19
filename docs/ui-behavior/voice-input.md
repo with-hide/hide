@@ -171,7 +171,7 @@ A turn waits while the phone's last send is still on its way, as the computer's 
 The recognizer keeps listening while the phone reads, on both systems.
 Until the person speaks, what it hears is judged by talk's own echo test; the reading heard back is dropped and its words are cut from the front of the turn (`echoWords`), and the first words that are not the reading stop it and make the turn the person's.
 On iOS the session turns the input's echo cancellation on for talk mode (`setVoiceProcessingEnabled`), so the reading mostly does not reach the recognizer; on Android the echo test alone keeps the reading out.
-If a system stopped the recognizer while its voice speaks, the recognizer's `ended` ends the talk and says why; no such stop was seen on the iOS simulator, and neither system was tried on a real phone's speakers.
+If a system stopped the recognizer while its voice speaks, the recognizer's `ended` ends the talk and says why; neither system was tried on a real phone's speakers, and the iOS 26 simulator cannot run Apple's recognizer at all (its speech model is a disk image the simulator does not open), so barge-in is held by the web tests alone.
 
 ### The lines under the box
 
