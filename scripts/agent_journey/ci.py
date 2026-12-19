@@ -20,7 +20,7 @@ from agent_live_check.protection import ProtectionError, private_directory, writ
 from agent_live_check.system import WINDOWS, home_env, launcher, temp_env
 
 from . import cells
-from .local import PROFILE_ROOT, QUIET, agy_onboarded
+from .local import PROFILE_ROOT, QUIET, agy_used
 
 # The folders each agent is named in the disposable HOME, relative to it.
 AGENT_ENV = {
@@ -143,8 +143,8 @@ def share_with_daemon(runtime, environment):
 
 def agy_set_up(home):
     """What a set-up agy 1.4.2 keeps in its HOME: Gemini as its provider,
-    and its first-run onboarding finished (agy_onboarded)."""
-    agy_onboarded(home)
+    and what a used agy keeps (agy_used)."""
+    agy_used(home)
     write_private(home / ".gemini/antigravity-cli/settings.json", json.dumps({"modelProvider": "gemini"}).encode())
 
 
