@@ -2,6 +2,7 @@ import { ChevronDownIcon, EllipsisIcon, PlusIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "./components/entry-menu";
+import { FocusVeil } from "./components/focus-veil";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { holdShellDrag } from "./shellDrag";
@@ -90,6 +91,8 @@ export type AreaAdapter<I extends AreaItem> = {
   words: AreaWords;
   /** The page's keyboard owner, independent of each layout's committed active area. */
   keyboardArea?: string | null;
+  /** False in focus mode, where neither the pane nor its View areas wear a focus veil (`docs/ui-behavior/areas.md`). */
+  veil?: boolean;
   barAttributes?: Record<string, string>;
   barStart?: (area: Area<I>) => React.ReactNode;
   barEnd?: (area: Area<I>) => React.ReactNode;
@@ -489,9 +492,10 @@ function AreaView({ area, index, count, switcher, edges }: { area: Area<I>; inde
   const active = tree.layout.active_area === area.id;
   const keyboard = tree.adapter.keyboardArea === area.id;
   // Veil inactive View areas only while a canvas surface (pane or View area)
-  // holds the keyboard; menus, search, tools and an inactive window leave all
-  // surfaces unveiled with no emphasis.
-  const veiled = (owner.kind === "pane" || owner.kind === "view") && !keyboard;
+  // holds the keyboard; menus, search, tools, an inactive window, and focus
+  // mode (`veil === false`) leave surfaces unveiled with no emphasis.
+  const showVeil = tree.adapter.veil !== false;
+  const veiled = showVeil && (owner.kind === "pane" || owner.kind === "view") && !keyboard;
   const viewPadding = column === "view"
     ? `pt-(--size-pane-gap) ${edges.right ? "pr-(--size-pane-gap)" : ""} ${edges.bottom ? "pb-(--size-pane-gap)" : ""} ${edges.left ? "pl-(--size-pane-gap)" : ""}`
     : "";
@@ -521,11 +525,7 @@ function AreaView({ area, index, count, switcher, edges }: { area: Area<I>; inde
         {column === "view" ? (
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-background">
             {display ? tree.adapter.body(display, area, edges) : tree.adapter.empty(area)}
-            <div
-              aria-hidden="true"
-              data-view-veil={veiled ? "true" : "false"}
-              className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${veiled ? "opacity-100" : "opacity-0"}`}
-            />
+            {showVeil ? <FocusVeil veiled={veiled} data-view-veil={veiled ? "true" : "false"} /> : null}
           </div>
         ) : (
           display ? tree.adapter.body(display, area, edges) : tree.adapter.empty(area)

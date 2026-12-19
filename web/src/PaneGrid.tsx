@@ -119,7 +119,7 @@ export function PairPaneCanvas({ paneId, actions }: { paneId: string; actions: A
     <div className="relative h-full w-full min-h-0 min-w-0 bg-pane-canvas p-(--size-pane-gap)" data-layout-pane={paneId} data-pair-pane={paneId}>
       {/* Keyed by pane, so another pane taking the left mounts its own view and the keys follow it (B25), as on the tab's canvas. */}
       {pane ? (
-        <PaneView key={paneId} pane={pane} transport={transport} focused={focused} scale={scale} actions={actions} {...agentProps(agents.get(paneId))} paneCount={1} zoomed={false} local={local} canvas keysStayOnDesk={entered.current !== paneId} entryInput={moved.current ? null : entry?.input ?? null} entryKeys={moved.current ? "pane" : entry?.keys ?? "pane"} />
+        <PaneView key={paneId} pane={pane} transport={transport} focused={focused} scale={scale} actions={actions} {...agentProps(agents.get(paneId))} paneCount={1} zoomed={false} local={local} canvas veil={false} keysStayOnDesk={entered.current !== paneId} entryInput={moved.current ? null : entry?.input ?? null} entryKeys={moved.current ? "pane" : entry?.keys ?? "pane"} />
       ) : (
         <div className="h-full rounded-lg bg-background" data-pane-missing={paneId} />
       )}

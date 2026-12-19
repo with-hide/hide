@@ -31,6 +31,7 @@ import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { ConversationToggle, PaneHeadBar } from "./PaneHead";
+import { FocusVeil } from "./components/focus-veil";
 import { MadeParts } from "./components/made-parts";
 import { PaneViews, usePaneViewRows } from "./ViewComments";
 import { PaneConnectionChip } from "./PaneConnection";
@@ -140,6 +141,7 @@ export const PaneView = memo(function PaneView({
   offline = false,
   owned = false,
   canvas = false,
+  veil = true,
   beside = null,
 }: {
   pane: PaneRow;
@@ -177,6 +179,8 @@ export const PaneView = memo(function PaneView({
   owned?: boolean;
   /** True when drawn as a card on a workspace pane canvas (`PaneGrid.tsx`): rounded corners, seamless head surface, and depth veil when another canvas surface holds the keyboard. */
   canvas?: boolean;
+  /** False in focus mode (`PairPaneCanvas`), where neither the pane nor its View areas wear a focus veil (`docs/ui-behavior/areas.md`). */
+  veil?: boolean;
   /**
    * The pane drawn as a session's tab on a desk, beside the session it was opened from (`SessionPaneCard.tsx`): the keyboard in
    * it chooses no pane, its head carries what reads and answers the session and ↗ to its own tab, and what acts on its
@@ -200,10 +204,10 @@ export const PaneView = memo(function PaneView({
   const besideKeys = useShellStore((s) => beside !== null && keyboardSession(s.rest, owner) === paneId);
   const input = beside ? besideKeys : owner.kind === "pane" && owner.paneId === paneId;
   // Veil inactive canvas panes only while a canvas surface (pane or View area)
-  // holds the keyboard; menus, search, tools and an inactive window leave all
-  // surfaces unveiled with no emphasis.
+  // holds the keyboard; menus, search, tools, an inactive window, and focus
+  // mode (`veil === false`) leave surfaces unveiled with no emphasis.
   const canvasFocused = owner.kind === "pane" || owner.kind === "view";
-  const veiled = canvas && canvasFocused && !input;
+  const veiled = canvas && veil && canvasFocused && !input;
   // ⌘F's bar stands in one pane: the session's tab it was opened in, else the pane that holds the keyboard.
   const finds = useUiStore((s) => (beside ? s.findBeside === paneId : focused && s.findBeside === null));
   // The grip, ◧ and the zoom show on the pane that holds the keyboard, and on any other while it is pointed at.
@@ -631,13 +635,7 @@ export const PaneView = memo(function PaneView({
           <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}
       </div>
-      {canvas ? (
-        <div
-          aria-hidden="true"
-          data-pane-veil={veiled ? "true" : "false"}
-          className={`pane-veil pointer-events-none absolute inset-0 z-10 bg-pane-veil ${veiled ? "opacity-100" : "opacity-0"}`}
-        />
-      ) : null}
+      {canvas && veil ? <FocusVeil veiled={veiled} data-pane-veil={veiled ? "true" : "false"} /> : null}
     </section>
   );
 });
