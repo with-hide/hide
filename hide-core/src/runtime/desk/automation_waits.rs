@@ -21,8 +21,11 @@ fn check(repeat: bool) -> Value {
     })
 }
 
-/// A bot automation of Hide Bot's default bot whose 언제 is `schedule`.
-fn add_wait(runtime: &mut Runtime, schedule: Value) -> String {
+/// A bot automation of Hide Bot's default bot whose 언제 is `schedule`, and
+/// the test's clock from then on: the make holds its wait on the core's own
+/// clock, read inside the call, so every time the test hands in starts at a
+/// reading taken after it, and a check held then is due by it.
+fn add_wait(runtime: &mut Runtime, schedule: Value) -> (String, u64) {
     let added = automations(
         runtime,
         json!({"call": "add", "name": "Check", "task": "Look at the board", "schedule": schedule, "bot": {"id": "hide"}}),
@@ -33,7 +36,10 @@ fn add_wait(runtime: &mut Runtime, schedule: Value) -> String {
         Value::Null,
         "a wait has no time"
     );
-    added["id"].as_str().unwrap().to_owned()
+    (
+        added["id"].as_str().unwrap().to_owned(),
+        crate::runtime::unix_milliseconds(),
+    )
 }
 
 /// Whether automation `id` holds an open wait now.
@@ -65,8 +71,7 @@ fn check_ends(runtime: &mut Runtime, at: u64, code: i32) {
 fn a_check_command_wakes_its_thread_on_exit_zero_and_checks_again_a_period_later() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let now = crate::runtime::unix_milliseconds();
-    let id = add_wait(&mut runtime, check(true));
+    let (id, now) = add_wait(&mut runtime, check(true));
     runtime.tick_automations(now);
     let held = runtime.snapshot.ui_state.waits.of_automation(&id).cloned();
     let held = held.expect("it waits once made");
@@ -127,8 +132,7 @@ fn a_check_command_wakes_its_thread_on_exit_zero_and_checks_again_a_period_later
 fn a_wait_that_wakes_once_ends_the_automation_with_its_run() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let now = crate::runtime::unix_milliseconds();
-    let id = add_wait(&mut runtime, check(false));
+    let (id, now) = add_wait(&mut runtime, check(false));
     runtime.tick_automations(now);
     check_ends(&mut runtime, now, 0);
     assert!(runtime.tick_automations(now + 2_000));
@@ -153,8 +157,7 @@ fn a_wait_that_wakes_once_ends_the_automation_with_its_run() {
 fn turning_it_off_or_removing_it_lets_go_of_its_wait() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = core(root.path());
-    let now = crate::runtime::unix_milliseconds();
-    let id = add_wait(&mut runtime, check(true));
+    let (id, now) = add_wait(&mut runtime, check(true));
     runtime.tick_automations(now);
     assert!(waits(&runtime, &id));
     automations(&mut runtime, json!({"call": "pause", "id": id})).unwrap();
@@ -221,8 +224,7 @@ fn a_wait_it_cannot_hold_is_refused_when_made() {
 fn a_once_wait_whose_run_is_stopped_ends_and_never_wakes_again() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = core(root.path());
-    let now = crate::runtime::unix_milliseconds();
-    let id = add_wait(&mut runtime, check(false));
+    let (id, now) = add_wait(&mut runtime, check(false));
     runtime.tick_automations(now);
     check_ends(&mut runtime, now, 0);
     assert!(runtime.tick_automations(now + 2_000));
@@ -254,8 +256,7 @@ fn a_once_wait_whose_run_is_stopped_ends_and_never_wakes_again() {
 fn a_met_wait_is_not_held_twice_and_a_skipped_wake_keeps_the_last_one() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = core(root.path());
-    let now = crate::runtime::unix_milliseconds();
-    let id = add_wait(&mut runtime, check(true));
+    let (id, now) = add_wait(&mut runtime, check(true));
     runtime.tick_automations(now);
     check_ends(&mut runtime, now, 0);
     automations(&mut runtime, json!({"call": "seen", "id": id})).unwrap();
