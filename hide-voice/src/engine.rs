@@ -281,11 +281,13 @@ pub(crate) fn run(body: Body) {
                     shared.freed.notify_all();
                 }
                 slot = match wait_for {
-                    Some(remaining) => shared
-                        .wake
-                        .wait_timeout(slot, remaining)
-                        .unwrap_or_else(|poison| poison.into_inner())
-                        .0,
+                    Some(remaining) => {
+                        shared
+                            .wake
+                            .wait_timeout(slot, remaining)
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .0
+                    }
                     None => shared
                         .wake
                         .wait(slot)
