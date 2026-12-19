@@ -1,10 +1,11 @@
 // Dictation's parts in a message box (`DeskComposer`, docs/ui-behavior/voice-input.md): 🎤 with the model's download
 // under it, the words heard so far, the listening row (its dot, the sound's waveform, the time, `취소 esc` and `다 말했어요
 // ↵`), the finishing row, and the one line under the box; and talk mode's: the waveform button before send, the talk
-// bar in the box's place, the turn being spoken in the conversation and `읽는 중` under the answer read. They take plain
+// bar in the box's place, the turn being spoken in the conversation and `읽는 중` under the answer read; and the phone's
+// forms of them at its size (`size="phone"`), its talk being a sheet over the conversation (`TalkSheet`). They take plain
 // values, so the gallery draws each state.
 
-import { AudioLinesIcon, CheckIcon, DownloadIcon, LoaderCircleIcon, MicIcon, Volume1Icon, XIcon } from "lucide-react";
+import { AudioLinesIcon, CheckIcon, DownloadIcon, LoaderCircleIcon, MicIcon, Volume1Icon, Volume2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { hostBridge, hostPlatform } from "../../host";
 import { remoteBridge } from "../../remoteView";
@@ -16,9 +17,11 @@ import type { MessageKey } from "../../i18n/catalogs";
 import { cn } from "../../lib/utils";
 import type { VoiceModel } from "../../snapshot";
 import type { VoiceLineKind, VoiceSession } from "../../voice/dictation";
+import { ownVoiceSystem } from "../../voice/onDevice";
 import type { TalkPhase } from "../../voice/talk";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../ui/sheet";
 import { Hint } from "../ui/tooltip";
 
 /**
@@ -26,8 +29,15 @@ import { Hint } from "../ui/tooltip";
  * with the model's download as a thin band under the icon. In a box that talks its hint adds that the chord twice is talk
  * mode (`twice`).
  */
-export function VoiceButton({ chord, on, downloading, twice = false, onPress }: { chord: string | null; on: boolean; downloading: number | null; twice?: boolean; onPress: () => void }) {
+export function VoiceButton({ chord, on, downloading, twice = false, size = "desktop", onPress }: { chord: string | null; on: boolean; downloading: number | null; twice?: boolean; /** The phone's: a round touch target with no hover hint. */ size?: "desktop" | "phone"; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
+  if (size === "phone") {
+    return (
+      <Button variant="ghost" size="icon" type="button" className="size-(--size-touch-target) shrink-0 rounded-full text-muted-foreground" aria-label={t("voice.button")} onClick={onPress} data-voice-button="true">
+        <MicIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+      </Button>
+    );
+  }
   return (
     <Hint label={t("voice.button")} shortcut={chord ? (twice ? `${chord} · ${t("voice.twice")}` : chord) : undefined}>
       <Button variant="ghost" size="icon-sm" className={cn("relative", on ? "bg-secondary text-foreground" : "text-muted-foreground")} aria-label={t("voice.button")} aria-pressed={on} onClick={onPress} data-voice-button={on ? "on" : "true"}>
@@ -53,14 +63,20 @@ function Speaking() {
   );
 }
 
-/** The words heard so far, each finished phrase solid, then the one being spoken. */
+/**
+ * The words heard so far, each finished phrase solid, then the one being spoken; a phone's recognizer writes word by word,
+ * and the last word it may still correct stands muted at the end in the dots' place (`tentative`).
+ */
 export function VoiceWords({ session, className }: { session: VoiceSession; className?: string }) {
   const { t } = useInterfaceTranslation();
   const said = session.phrases.filter(Boolean).join(" ");
+  const cut = session.tentative ? said.search(/\S+$/u) : -1;
+  const firm = cut > 0 ? said.slice(0, cut) : cut === 0 ? "" : said;
+  const soft = cut >= 0 ? said.slice(cut) : "";
   return (
     <p className={cn("break-keep text-foreground", className)} aria-live="polite" aria-label={said || t("voice.listening")} data-voice-words={session.phrases.length}>
-      {said ? <span>{said}</span> : null}
-      <Speaking />
+      {firm ? <span>{firm}</span> : null}
+      {soft ? <span className="text-muted-foreground" data-voice-tentative="true">{soft}</span> : <Speaking />}
     </p>
   );
 }
@@ -106,8 +122,23 @@ export function VoiceStop({ compact = false, onStop }: { compact?: boolean; onSt
 }
 
 /** The box's bar while it dictates: listening, its dot, waveform, time, `취소 esc` and the stop; finishing, the spinner and its words. */
-export function VoiceBar({ session, wave, onStop }: { session: VoiceSession; /** The waveform, `Waveform` with the levels heard. */ wave: ReactNode; onStop: () => void }) {
+export function VoiceBar({ session, wave, size = "desktop", onStop, onCancel }: { session: VoiceSession; /** The waveform, `Waveform` with the levels heard. */ wave: ReactNode; /** The phone's: ✕ first, then the dot, the waveform and the time, and a round lime ✓ at the end. */ size?: "desktop" | "phone"; onStop: () => void; /** ✕, the phone's way to cancel, which has no esc. */ onCancel?: () => void }) {
   const { t } = useInterfaceTranslation();
+  if (size === "phone" && session.phase !== "finishing") {
+    return (
+      <div className="flex min-w-0 flex-1 items-center gap-sm" data-voice-bar={session.phase}>
+        <Button variant="ghost" size="icon" type="button" className="-ml-xs size-(--size-touch-target) shrink-0 rounded-full text-muted-foreground" aria-label={t("voice.cancel")} onClick={onCancel} data-voice-cancel="true">
+          <XIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+        </Button>
+        <ListeningDot />
+        {wave}
+        <Clock since={session.startedAt} />
+        <Button variant="default" size="icon" type="button" className="ml-auto size-(--size-touch-target) shrink-0 rounded-full" aria-label={t("voice.stop")} onClick={onStop} data-voice-stop="true">
+          <CheckIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+        </Button>
+      </div>
+    );
+  }
   if (session.phase === "finishing") {
     return (
       <div role="status" className="flex h-(--size-control-compact) min-w-0 items-center gap-xs text-caption text-muted-foreground" data-voice-bar="finishing">
@@ -133,6 +164,9 @@ export function VoiceBar({ session, wave, onStop }: { session: VoiceSession; /**
 
 /** Which system's settings the microphone's refusal names. */
 function deniedKey(): MessageKey {
+  // The phone app's own recognizer: its settings.
+  const phone = ownVoiceSystem();
+  if (phone) return phone === "ios" ? "voice.mic.deniedIos" : "voice.mic.deniedAndroid";
   // The desktop app's pages: its window, another machine's screen in it, and the small window of Hide & Peek.
   const desktop = hostBridge() !== null || remoteBridge() !== null || askPage();
   if (!desktop) return "voice.mic.deniedBrowser";
@@ -142,7 +176,10 @@ function deniedKey(): MessageKey {
   return "voice.mic.deniedLinux";
 }
 
-const LINE_WORDS: Record<Exclude<VoiceLineKind, "model" | "mic_denied">, MessageKey> = {
+const LINE_WORDS: Record<Exclude<VoiceLineKind, "model" | "mic_denied" | "off_device">, MessageKey> = {
+  speech_denied: "voice.phone.speechDenied",
+  recognizer_missing: "voice.phone.missing",
+  offline: "voice.phone.offline",
   mic_missing: "voice.mic.missing",
   unfinished: "voice.unfinished",
   stalled: "voice.stalled",
@@ -155,6 +192,8 @@ const LINE_WORDS: Record<Exclude<VoiceLineKind, "model" | "mic_denied">, Message
 /** The line under the box: what it says and whether it warns (`notice`) or only tells (`hint`). */
 export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, actions: { onDownload: () => void; onCancelDownload: () => void }, t: ReturnType<typeof useInterfaceTranslation>["t"], language: string): { words: ReactNode; warns: boolean } | null {
   if (kind === "mic_denied") return { words: t(deniedKey()), warns: true };
+  // Only tells: the phone's own service hears the sound, never the computer.
+  if (kind === "off_device") return { words: t(ownVoiceSystem() === "ios" ? "voice.phone.offDeviceIos" : "voice.phone.offDeviceAndroid"), warns: false };
   if (kind !== "model") return { words: t(LINE_WORDS[kind]), warns: kind !== "capped" };
   if (model === null) return null;
   if (model.state === "downloading") {
@@ -189,8 +228,15 @@ export function voiceLine(kind: VoiceLineKind, model: VoiceModel | null, actions
 }
 
 /** The waveform, talk mode's button, just before send: the chord pressed twice does the same. */
-export function TalkButton({ chord, onPress }: { chord: string | null; onPress: () => void }) {
+export function TalkButton({ chord, size = "desktop", onPress }: { chord: string | null; /** The phone's: a round touch target in send's place while the box is empty. */ size?: "desktop" | "phone"; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
+  if (size === "phone") {
+    return (
+      <Button variant="secondary" size="icon" type="button" className="size-(--size-touch-target) shrink-0 rounded-full" aria-label={t("voice.talk.button")} onClick={onPress} data-talk-button="true">
+        <AudioLinesIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+      </Button>
+    );
+  }
   return (
     <Hint label={t("voice.talk.button")} shortcut={chord ? t("voice.talk.chordTwice", { chord }) : undefined}>
       <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("voice.talk.button")} onClick={onPress} data-talk-button="true">
@@ -226,6 +272,41 @@ export function TalkBar({ phase, wave, compact = false, onEnd }: { phase: TalkPh
         {compact ? null : <Kbd aria-hidden="true" className="text-micro">esc</Kbd>}
       </Button>
     </div>
+  );
+}
+
+const PHASE_ICONS = { listening: MicIcon, reading: Volume2Icon } as const;
+
+/**
+ * The phone's talk mode (approved mockup section 4, panel 3): a sheet over the dimmed conversation with an orb, the state in
+ * words, that speaking stops the reading and that the app leaving the screen ends the talk, and `대화 끝`. The orb's ring
+ * breathes while it listens or reads, and a spinner stands in its core while it waits; a press on the dim ends the talk
+ * too, as the sheet's own close does.
+ */
+export function TalkSheet({ phase, onEnd }: { phase: TalkPhase; onEnd: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const waits = phase === "converting" || phase === "answering";
+  const Icon = waits ? LoaderCircleIcon : PHASE_ICONS[phase];
+  return (
+    <Sheet open onOpenChange={(open) => { if (!open) onEnd(); }}>
+      <SheetContent side="bottom" className="phone-safe-bottom items-center gap-md rounded-t-xl px-lg pt-xl" data-talk-sheet={phase} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
+        <span aria-hidden="true" className="relative flex size-(--size-talk-orb) items-center justify-center">
+          <span className={cn("absolute inset-0 rounded-full bg-primary opacity-(--opacity-dictated-fill)", !waits && "motion-safe:animate-working-pulse")} />
+          <span className="relative flex size-(--size-talk-orb-core) items-center justify-center rounded-full bg-primary text-primary-foreground">
+            <Icon className={cn("size-(--size-icon-lg)", waits && "motion-safe:animate-spin")} />
+          </span>
+        </span>
+        <SheetTitle aria-live="polite" className="text-title font-semibold text-foreground" data-talk-phase={phase}>{t(PHASE_WORDS[phase])}</SheetTitle>
+        <SheetDescription className="break-keep text-center text-caption text-muted-foreground">
+          {t("voice.talk.phoneHint")}
+          <br />
+          {t("voice.talk.phoneNote")}
+        </SheetDescription>
+        <Button variant="outline" className="h-(--size-touch-target) w-full rounded-lg text-body" onClick={onEnd} data-talk-end="true">
+          {t("voice.talk.end")}
+        </Button>
+      </SheetContent>
+    </Sheet>
   );
 }
 

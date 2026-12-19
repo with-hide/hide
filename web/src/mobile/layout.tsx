@@ -150,7 +150,7 @@ const COMPOSER_LINES = 4;
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, trail, input, send, onStop, stopping = false }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -164,6 +164,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   lead?: ReactNode;
   /** What stands after the field, before stop and send, such as a Hide Bot thread's context share. */
   trail?: ReactNode;
+  /** What stands in send's place instead, such as a bot box's talk mode while it holds nothing to send. */
+  sendPlace?: ReactNode;
   input?: Omit<ComponentProps<typeof Input>, "value" | "onChange" | "placeholder" | "disabled"> & DataProps;
   send?: DataProps & { "aria-label"?: string };
   /** ■ beside send while the agent works (PRD desk-queue B33); send then puts the words in the waiting line (B32). */
@@ -212,9 +214,11 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
             <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
           </Button>
         ) : null}
-        <Button variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} {...send} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
-          <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-        </Button>
+        {sendPlace ?? (
+          <Button variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} {...send} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
+            <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+          </Button>
+        )}
       </div>
     </form>
   );

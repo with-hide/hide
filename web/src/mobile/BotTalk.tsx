@@ -7,7 +7,7 @@
 import { foldQuestion, questionFoldsFull } from "../deskBoxes";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { contextShown } from "../components/desk/context-meter";
-import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
+import { DeskChat, DeskUserMessage, ReplyChips, TalkSpeakingTurn, type DeskChatActions, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
 import type { MentionedAutomation } from "../components/desk/glance-automations";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import { AuthorFace, authorKey, authorMine, postName } from "../components/desk/post-author";
@@ -26,7 +26,8 @@ import { missionListed } from "../notices";
 import { useThreadEdges } from "../threadHistory";
 import { answerLineSent } from "../threadMission";
 import { useConversationFoot } from "../useConversationFoot";
-import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
+import { BotBoxComposer, botRefusalText, phoneVoiceKey, useBotBar } from "./BotBox";
+import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, firstPostOf, openerOf } from "./botDesk";
 import { answerBot, boxKey, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
@@ -188,6 +189,10 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   // A computer whose bots keep a list of posts holds no message for a blocked agent and takes no other agent for one, so its box
   // says a refusal as it comes (contract B25).
   const blocked = bot.conversation === undefined ? null : (row?.blocked ?? null);
+  // Talk mode reads the answers that land while it is on, and says 답하는 중 while the conversation answers.
+  const voiceKey = phoneVoiceKey(box);
+  useTalkAnswers(voiceKey, desk.items);
+  const answering = row?.state === "working" || row?.state === "thinking" || (held?.queued.length ?? 0) > 0;
   const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
@@ -203,6 +208,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
             {lead}
             <Messages bot={bot} thread={thread} row={row ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
             {foot}
+            {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>
         )}
       </div>
@@ -210,7 +216,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       <BotBoxComposer
         tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
         box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
-        context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0}
+        context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
       />
       <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />
     </>

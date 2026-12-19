@@ -12,6 +12,7 @@ import { currentHost, openAddress, openNoticed, start } from "./connection";
 import { PhoneLanguageBoundary } from "./language";
 import { openKey } from "./protocol";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
+import { followAppSpeech } from "./appSpeech";
 import { followNativeLinks } from "./nativeLink";
 import { followPushOpens, pushOpenAddress } from "./pushOpen";
 import { followPhoneTheme } from "./settings";
@@ -20,6 +21,8 @@ import { patch, usePhone } from "./store";
 import { PALETTE_HIDE_CLASS, readColorTheme } from "../theme";
 
 markAppHost();
+// Dictation and talk mode in a bot's box hear and speak with the app's own recognizer and voice (`HideSpeech`).
+followAppSpeech();
 followPhoneTheme();
 followVisualViewport();
 // A pairing link that opens the app while a computer is connected goes to the start page, which asks before connecting.
