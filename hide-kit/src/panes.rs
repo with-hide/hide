@@ -379,6 +379,9 @@ pub struct Panes {
     /// Incarnations this process took from the folder's file and has not
     /// given yet ([`Panes::next_incarnation`]).
     incarnations: Mutex<std::ops::Range<u64>>,
+    /// How long [`Self::lock`] waits for `records/.lock`. Always
+    /// [`record::LOCK_WAIT`] in production; tests inject a shorter bound.
+    lock_wait: Duration,
 }
 
 impl Panes {
@@ -402,6 +405,7 @@ impl Panes {
             sink,
             names: holders::VersionNames::default(),
             incarnations: Mutex::new(0..0),
+            lock_wait: record::LOCK_WAIT,
         };
         Ok(panes)
     }
@@ -584,14 +588,18 @@ impl Panes {
 
     fn lock(&self) -> Result<hide_platform::fs::lock::Lock, String> {
         let path = layout::pane_records_lock(&self.state_dir);
-        record::lock(&path, record::LOCK_WAIT)
-            .map_err(|error| format!("the records' lock could not be taken: {error}"))?
-            .ok_or_else(|| {
-                format!(
+        match record::lock(&path, self.lock_wait) {
+            Ok(Some(lock)) => Ok(lock),
+            Ok(None) => {
+                #[cfg(test)]
+                tests::on_lock_timeout();
+                Err(format!(
                     "the records' lock was held for {} s",
-                    record::LOCK_WAIT.as_secs()
-                )
-            })
+                    self.lock_wait.as_secs()
+                ))
+            }
+            Err(error) => Err(format!("the records' lock could not be taken: {error}")),
+        }
     }
 
     /// Starts `request`'s pane from `source`'s version folder, or answers
@@ -858,7 +866,7 @@ impl Panes {
         reservation: &holders::Reservation,
         reserved: &PaneRecord,
         stages: &StartStages,
-    ) -> Result<PaneRecord, String> {
+    ) -> Result<PaneRecord, StartRefusal> {
         let pane = &request.pane;
         let mut command = ResidentCommand::new(&reservation.program);
         command.current_dir(&reservation.dir);
@@ -895,8 +903,13 @@ impl Panes {
         for (key, value) in &request.env {
             command.env(key, value);
         }
-        let (reader, writer) =
-            std::io::pipe().map_err(|error| format!("the report pipe: {error}"))?;
+        let (reader, writer) = match std::io::pipe() {
+            Ok(pipe) => pipe,
+            Err(error) => {
+                let reason = format!("the report pipe: {error}");
+                return self.settle_failed_start(reserved, None, reason);
+            }
+        };
         #[cfg(unix)]
         let lent = [std::os::fd::AsFd::as_fd(&writer)];
         #[cfg(windows)]
@@ -954,9 +967,9 @@ impl Panes {
                         );
                         Ok(written)
                     }
-                    other => Err(format!(
+                    other => Err(StartRefusal::Uncertain(format!(
                         "the holder said it was ready but the record reads {other:?}"
-                    )),
+                    ))),
                 }
             }
             Report::Line(line) => {
@@ -986,48 +999,56 @@ impl Panes {
 
     /// After a start that did not say it was ready: a holder that wrote
     /// itself running meanwhile (a late `ready`) is taken as started; a
-    /// reservation whose holder is gone, or never ran, is removed, so the same
-    /// start may be asked again; one whose holder still runs is ended
+    /// reservation whose holder is gone, or never ran, is ended (or removed
+    /// for a legacy record) and answered as a definite failure so the same
+    /// pane can start again; one whose holder still runs is ended
     /// `start_unconfirmed` under the lock and its holder ended whole outside
-    /// it.
+    /// it, staying [`StartRefusal::Uncertain`]. When settlement cannot lock
+    /// or write the record, any confirmed-orphan live holder or stale socket
+    /// is still cleaned up outside the lock while the refusal stays
+    /// [`StartRefusal::Uncertain`].
     fn settle_failed_start(
         &self,
         reserved: &PaneRecord,
         holder: Option<Identity>,
         reason: String,
-    ) -> Result<PaneRecord, String> {
+    ) -> Result<PaneRecord, StartRefusal> {
         let path = layout::pane_record(&self.state_dir, &reserved.pane);
         let decided = (|| -> Result<FailedStart, String> {
             let _lock = self.lock()?;
             let mut current = match record::read(&path) {
                 Ok(Some(current)) => current,
-                Ok(None) => return Ok(FailedStart::Gone),
+                Ok(None) => {
+                    return Ok(
+                        match holder.filter(|holder| {
+                            self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone
+                        }) {
+                            None => FailedStart::Gone,
+                            Some(holder) => FailedStart::Unconfirmed(holder),
+                        },
+                    );
+                }
                 Err(error) => return Err(error.to_string()),
             };
             if current.incarnation != reserved.incarnation {
                 return Ok(FailedStart::MovedOn);
             }
-            let written_in = current
-                .holder
-                .is_some_and(|named| holder.is_none_or(|holder| holder == named));
-            let took_place = match current.phase {
-                Phase::Reserved | Phase::Preparing => false,
-                Phase::Running | Phase::Closing => true,
-                Phase::Ended => !matches!(
-                    current.end.as_ref().map(|end| end.reason),
-                    Some(EndReason::StartFailed | EndReason::StartUnconfirmed)
-                ),
-            };
-            if written_in && took_place {
+            if start_took_place(&current, holder) {
                 return Ok(FailedStart::Started(Box::new(current)));
             }
-            if current.phase == Phase::Ended {
-                return Ok(FailedStart::MovedOn);
-            }
             let holder = current.holder.or(holder);
-            match holder
-                .filter(|holder| self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone)
-            {
+            let live = holder
+                .filter(|holder| self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone);
+            if current.phase == Phase::Ended {
+                // The holder itself (or an earlier cancel/settlement) already
+                // ended this incarnation. Only once no holder runs is the
+                // failure definite.
+                return Ok(match live {
+                    None => FailedStart::Recorded,
+                    Some(holder) => FailedStart::Unconfirmed(holder),
+                });
+            }
+            match live {
                 None => {
                     if current.reservation.is_some() {
                         current.phase = Phase::Ended;
@@ -1061,6 +1082,11 @@ impl Panes {
                 self.remove_stale_socket(&reserved.pane, LOCK_RELEASE);
                 None
             }
+            // Settlement could not acquire or write the record (e.g. a lock
+            // timeout): still clean up a confirmed-orphan holder or stale
+            // socket if the atomically replaced record did not advance to a
+            // live start.
+            Err(_) => self.cleanup_unsettled_start(reserved, holder),
             _ => None,
         };
         self.emit(
@@ -1076,7 +1102,49 @@ impl Panes {
         );
         match decided {
             Ok(FailedStart::Started(record)) => Ok(*record),
-            _ => Err(reason),
+            Ok(FailedStart::Recorded | FailedStart::Removed | FailedStart::Gone) => {
+                Err(StartRefusal::Failed(reason))
+            }
+            Ok(FailedStart::MovedOn | FailedStart::Unconfirmed(_)) | Err(_) => {
+                Err(StartRefusal::Uncertain(reason))
+            }
+        }
+    }
+
+    /// Best-effort orphan cleanup when `settle_failed_start` could not lock or
+    /// write the pane's record. Reads the atomically replaced record lock-free
+    /// first so a holder that already wrote itself `running` is not killed.
+    /// Note: a holder that acquires the records' lock between this lock-free
+    /// read and `end_holder_tree` could write `running` right before being
+    /// ended, leaving a `Running` record for a dead holder until the next
+    /// reconcile reads it `Gone`; no second holder can start because the
+    /// unresolved request and incarnation fence stay in place.
+    fn cleanup_unsettled_start(
+        &self,
+        reserved: &PaneRecord,
+        holder: Option<Identity>,
+    ) -> Option<Vec<u32>> {
+        let path = layout::pane_record(&self.state_dir, &reserved.pane);
+        let current = match record::read(&path) {
+            Ok(Some(current)) => Some(current),
+            Ok(None) => None,
+            Err(_) => return None,
+        };
+        if let Some(current) = &current
+            && (current.incarnation != reserved.incarnation || start_took_place(current, holder))
+        {
+            return None;
+        }
+        let holder = current.as_ref().and_then(|record| record.holder).or(holder);
+        match holder.map(|holder| (holder, self.holder_liveness(&reserved.pane, holder))) {
+            Some((holder, Liveness::Runs)) => {
+                end_holder_tree(holder, &self.socket(&reserved.pane)).err()
+            }
+            Some((_, Liveness::Gone)) | None => {
+                self.remove_stale_socket(&reserved.pane, LOCK_RELEASE);
+                None
+            }
+            Some((_, Liveness::Unknown(_))) => None,
         }
     }
 
@@ -1973,6 +2041,23 @@ enum Earlier {
     Unconfirmed(String),
 }
 
+/// Whether `current` records that `holder` wrote itself in and moved past
+/// reservation/preparation (including exiting on its own after running).
+fn start_took_place(current: &PaneRecord, holder: Option<Identity>) -> bool {
+    let written_in = current
+        .holder
+        .is_some_and(|named| holder.is_none_or(|holder| holder == named));
+    let took_place = match current.phase {
+        Phase::Reserved | Phase::Preparing => false,
+        Phase::Running | Phase::Closing => true,
+        Phase::Ended => !matches!(
+            current.end.as_ref().map(|end| end.reason),
+            Some(EndReason::StartFailed | EndReason::StartUnconfirmed)
+        ),
+    };
+    written_in && took_place
+}
+
 /// What a start that did not say it was ready left in its record.
 enum FailedStart {
     Recorded,
@@ -2233,6 +2318,21 @@ mod tests {
         );
     }
 
+    thread_local! {
+        static ON_LOCK_TIMEOUT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn set_on_lock_timeout(hook: Option<Box<dyn FnOnce()>>) {
+        ON_LOCK_TIMEOUT.with(|slot| *slot.borrow_mut() = hook);
+    }
+
+    pub(super) fn on_lock_timeout() {
+        if let Some(hook) = ON_LOCK_TIMEOUT.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+
     fn reserved(panes: &Panes, holder: Option<Identity>, phase: Phase) -> PaneRecord {
         PaneRecord {
             format: RECORD_FORMAT,
@@ -2308,9 +2408,8 @@ mod tests {
             Some(holder),
             "the holder said nothing".to_owned(),
         );
-        assert_eq!(
-            answer.as_ref().map(|record| record.phase),
-            Ok(Phase::Running),
+        assert!(
+            matches!(&answer, Ok(record) if record.phase == Phase::Running),
             "{answer:?}"
         );
         assert_eq!(panes.record("p1").unwrap(), Some(running));
@@ -2599,7 +2698,10 @@ mod tests {
             Some(holder),
             "the holder said nothing".to_owned(),
         );
-        assert!(answer.is_err(), "{answer:?}");
+        assert!(
+            matches!(answer, Err(StartRefusal::Uncertain(_))),
+            "{answer:?}"
+        );
         let ended = panes.record("p1").unwrap().unwrap();
         assert_eq!(ended.phase, Phase::Ended);
         assert_eq!(
@@ -2607,6 +2709,102 @@ mod tests {
             Some(EndReason::StartUnconfirmed)
         );
         // Ended, so its parent can collect it at once.
+        let status = stand_in.0.wait().unwrap();
+        assert!(!status.success(), "{status:?}");
+    }
+
+    #[test]
+    fn confirmed_failed_start_outcomes_are_definite_failures() {
+        let home = crate::short_tempdir();
+        let panes = Panes::open(home.path(), &home.path().join("s"), quiet).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let digest = "a".repeat(64);
+        let gone_holder = {
+            let mut stand_in = StandIn::start();
+            let id = stand_in.identity();
+            let _ = stand_in.0.kill();
+            let _ = stand_in.0.wait();
+            id
+        };
+
+        // 1) Format-2 reservation in Preparing with gone holder -> Recorded -> definite Failed.
+        let mut preparing = reserved(&panes, Some(gone_holder), Phase::Preparing);
+        preparing.reservation = Some(record::Reservation {
+            owner: 1,
+            request: digest.clone(),
+            cwd: cwd.clone(),
+            cancelled: false,
+            number: 1,
+        });
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &preparing).unwrap();
+        let err = panes
+            .settle_failed_start(&preparing, Some(gone_holder), "holder failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+        let on_disk = panes.record("p1").unwrap().unwrap();
+        assert_eq!(on_disk.phase, Phase::Ended);
+        assert_eq!(
+            on_disk.end.as_ref().map(|end| end.reason),
+            Some(EndReason::StartFailed)
+        );
+
+        // 2) Format-2 reservation already written Ended(StartFailed) by the holder itself,
+        //    with the holder gone -> Recorded -> definite Failed (not MovedOn/Uncertain).
+        let err = panes
+            .settle_failed_start(&preparing, Some(gone_holder), "holder failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+
+        // 3) Legacy record (reservation: None) with gone holder -> Removed -> definite Failed.
+        let legacy = reserved(&panes, Some(gone_holder), Phase::Preparing);
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &legacy).unwrap();
+        let err = panes
+            .settle_failed_start(&legacy, Some(gone_holder), "legacy failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+        assert!(panes.record("p1").unwrap().is_none());
+
+        // 4) Record already gone and holder gone -> Gone -> definite Failed.
+        let err = panes
+            .settle_failed_start(&preparing, Some(gone_holder), "gone failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+
+        // 5) Record gone while holder still runs -> Uncertain and ends the holder.
+        let mut live = StandIn::start();
+        let live_id = live.identity();
+        let err = panes
+            .settle_failed_start(&preparing, Some(live_id), "live while gone".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Uncertain(_)), "{err:?}");
+        let status = live.0.wait().unwrap();
+        assert!(!status.success(), "{status:?}");
+    }
+
+    #[test]
+    fn settle_failed_start_lock_timeout_still_ends_an_orphan_holder() {
+        let home = crate::short_tempdir();
+        let mut panes = Panes::open(home.path(), &home.path().join("s"), quiet).unwrap();
+        panes.lock_wait = Duration::from_millis(20);
+        let mut stand_in = StandIn::start();
+        let holder = stand_in.identity();
+        let preparing = reserved(&panes, Some(holder), Phase::Preparing);
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &preparing).unwrap();
+
+        let held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+            .unwrap()
+            .expect("the test holds the records lock");
+        let answer = panes.settle_failed_start(
+            &preparing,
+            Some(holder),
+            "the holder said nothing".to_owned(),
+        );
+        drop(held);
+        assert!(
+            matches!(answer, Err(StartRefusal::Uncertain(_))),
+            "{answer:?}"
+        );
+        // Even though the lock timed out, the orphan holder was still ended.
         let status = stand_in.0.wait().unwrap();
         assert!(!status.success(), "{status:?}");
     }

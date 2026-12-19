@@ -43,11 +43,7 @@ impl Panes {
                 return Err(StartRefusal::OtherOwner(Box::new(existing)));
             }
             if existing.phase != Phase::Ended
-                && existing.reservation.as_ref().is_some_and(|intent| {
-                    intent.owner == owner.incarnation()
-                        && intent.request == request
-                        && intent.number == request_guard.number()
-                })
+                && self.matches_intent(&existing, request_guard, request)
             {
                 return Ok(existing);
             }
@@ -159,14 +155,7 @@ impl Panes {
             let _lock = self.lock().map_err(StartRefusal::Failed)?;
             request_guard.cancel();
             match self.record(pane) {
-                Ok(Some(mut current))
-                    if current.owner == self.owner
-                        && current.reservation.as_ref().is_some_and(|intent| {
-                            intent.owner == owner.incarnation()
-                                && intent.request == digest
-                                && intent.number == request_guard.number()
-                        }) =>
-                {
+                Ok(Some(mut current)) if self.matches_intent(&current, request_guard, digest) => {
                     self.prepare_close(&mut current);
                     // Not cancelled until it lands, whatever the write did:
                     // the caller resolves the cancel again.
@@ -223,7 +212,13 @@ impl Panes {
         self.check_owner(owner).map_err(StartRefusal::Failed)?;
         let begun = Instant::now();
         let mut current = {
-            let _lock = self.lock().map_err(StartRefusal::Failed)?;
+            let _lock = match self.lock() {
+                Ok(lock) => lock,
+                Err(why) => {
+                    self.fail_reserved(request_guard, pane, incarnation, digest, &why)?;
+                    return Err(StartRefusal::Failed(why));
+                }
+            };
             let mut current = self.exact_reservation(request_guard, pane, incarnation, digest)?;
             match current.phase {
                 Phase::Running => return Ok(Started::Existing(current)),
@@ -235,9 +230,16 @@ impl Panes {
                 Phase::Reserved => {}
                 _ => return Err(StartRefusal::Conflict(Box::new(current))),
             }
+            let before_preparing = current.clone();
             current.phase = Phase::Preparing;
-            self.write_record(&current)
-                .map_err(StartRefusal::unwritten)?;
+            if let Err(error) = self.write_record(&current) {
+                let refusal = StartRefusal::unwritten(error);
+                if matches!(refusal, StartRefusal::Failed(_)) {
+                    drop(_lock);
+                    self.fail_reservation(&before_preparing, &refusal.to_string())?;
+                }
+                return Err(refusal);
+            }
             current
         };
         let prepared = (|| {
@@ -271,6 +273,7 @@ impl Panes {
         })();
         let (request, version) = match prepared {
             Ok(prepared) => prepared,
+            Err(error @ StartRefusal::Conflict(_)) => return Err(error),
             Err(error) => {
                 self.fail_reservation(&current, &error.to_string())?;
                 return Err(error);
@@ -283,7 +286,20 @@ impl Panes {
         };
         self.start_holder(&request, &version, &current, &stages)
             .map(Started::Started)
-            .map_err(StartRefusal::Uncertain)
+    }
+
+    fn matches_intent(
+        &self,
+        record: &PaneRecord,
+        request_guard: &super::Request<'_>,
+        digest: &str,
+    ) -> bool {
+        record.owner == self.owner
+            && record.reservation.as_ref().is_some_and(|intent| {
+                intent.owner == request_guard.owner().incarnation()
+                    && intent.request == digest
+                    && intent.number == request_guard.number()
+            })
     }
 
     fn exact_reservation(
@@ -293,22 +309,57 @@ impl Panes {
         incarnation: u64,
         digest: &str,
     ) -> Result<PaneRecord, StartRefusal> {
-        let owner = request_guard.owner();
         let current = self
             .record(pane)
             .map_err(StartRefusal::RecordUnreadable)?
             .ok_or_else(|| StartRefusal::Failed("the reservation is missing".to_owned()))?;
-        if current.owner != self.owner
-            || current.incarnation != incarnation
-            || !current.reservation.as_ref().is_some_and(|intent| {
-                intent.owner == owner.incarnation()
-                    && intent.request == digest
-                    && intent.number == request_guard.number()
-            })
+        if current.incarnation != incarnation
+            || !self.matches_intent(&current, request_guard, digest)
         {
             return Err(StartRefusal::Conflict(Box::new(current)));
         }
         Ok(current)
+    }
+
+    fn fail_reserved(
+        &self,
+        request_guard: &super::Request<'_>,
+        pane: &str,
+        incarnation: u64,
+        digest: &str,
+        reason: &str,
+    ) -> Result<(), StartRefusal> {
+        let settled = (|| -> Result<(), String> {
+            let _lock = self.lock()?;
+            let mut current = match self.exact_reservation(request_guard, pane, incarnation, digest)
+            {
+                Ok(current) => current,
+                // Already gone or replaced by another start: no stuck Reserved
+                // record of this attempt remains.
+                Err(StartRefusal::Conflict(_) | StartRefusal::Failed(_)) => return Ok(()),
+                Err(other) => return Err(other.to_string()),
+            };
+            match current.phase {
+                Phase::Ended => Ok(()),
+                Phase::Reserved => {
+                    current.phase = Phase::Ended;
+                    current.end = Some(End::new(EndReason::StartFailed, reason));
+                    self.write_record(&current)
+                        .map_err(|error| error.to_string())
+                }
+                _ => Err("the record changed while it was settled".to_owned()),
+            }
+        })();
+        if let Err(why) = settled {
+            self.emit(
+                "pane_holder.reservation_failure_unwritten",
+                serde_json::json!({
+                    "pane": pane, "incarnation": incarnation, "error": why,
+                }),
+            );
+            return Err(StartRefusal::Uncertain(why));
+        }
+        Ok(())
     }
 
     fn fail_reservation(&self, current: &PaneRecord, reason: &str) -> Result<(), StartRefusal> {
@@ -986,5 +1037,202 @@ mod tests {
         assert!(panes.record("p1").unwrap().is_none());
         assert!(owner.admit(owner.incarnation(), 1, "p1", DIGEST).is_err());
         assert_eq!(panes.scan().unwrap().len(), super::super::ENDED_KEPT + 1);
+    }
+
+    fn dummy_start_request(pane: &str, home: &std::path::Path) -> StartRequest {
+        StartRequest {
+            pane: pane.to_owned(),
+            program: vec!["never-started".into()],
+            cwd: home.to_owned(),
+            env: Vec::new(),
+            size: hide_holder_protocol::Size::checked(24, 80).unwrap(),
+            theme: hide_holder_protocol::Theme {
+                foreground: None,
+                background: None,
+                cursor: None,
+                palette: Vec::new(),
+                appearance: hide_holder_protocol::Appearance::Unknown,
+            },
+        }
+    }
+
+    /// with-hide/hide#4197: a Lock #2 timeout in `start_reserved` must end
+    /// the `Phase::Reserved` record as `StartFailed` (when the lock clears) so
+    /// the same pane can start again; if the lock stays held and the end
+    /// cannot be written, it returns `Uncertain` instead of falsely retiring
+    /// a stuck `Reserved` record.
+    #[test]
+    fn second_lock_timeout_in_start_reserved_ends_reserved_record_or_stays_uncertain() {
+        for release_on_timeout in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let mut panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
+            panes.lock_wait = Duration::from_millis(20);
+            let owner = panes.acquire(Duration::ZERO).unwrap();
+            let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+            let request = owner.issue("p1", DIGEST).unwrap();
+            let reserved = panes.reserve(&request, "p1", DIGEST, &cwd, None).unwrap();
+            assert_eq!(reserved.phase, Phase::Reserved);
+
+            let held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+                .unwrap()
+                .expect("the test holds the records lock");
+            let held = std::rc::Rc::new(std::cell::RefCell::new(Some(held)));
+            if release_on_timeout {
+                let held = std::rc::Rc::clone(&held);
+                super::super::tests::set_on_lock_timeout(Some(Box::new(move || {
+                    held.borrow_mut().take();
+                })));
+            }
+            let source = holders::Source {
+                program: home.path().join("must-not-run"),
+                conpty: None,
+                identity: None,
+            };
+            let refused = panes
+                .start_reserved(
+                    &request,
+                    "p1",
+                    reserved.incarnation,
+                    DIGEST,
+                    &source,
+                    || panic!("must not expand after Lock #2 failure"),
+                )
+                .unwrap_err();
+            super::super::tests::set_on_lock_timeout(None);
+            held.borrow_mut().take();
+
+            let on_disk = panes.record("p1").unwrap().unwrap();
+            if release_on_timeout {
+                assert!(matches!(refused, StartRefusal::Failed(_)), "{refused:?}");
+                assert_eq!(on_disk.phase, Phase::Ended);
+                assert_eq!(
+                    on_disk.end.as_ref().map(|end| end.reason),
+                    Some(EndReason::StartFailed)
+                );
+                let number = request.number();
+                drop(request);
+                assert!(owner.retire(owner.incarnation(), number).unwrap());
+                // Same pane can immediately reserve and start again.
+                let retry = owner.issue("p1", DIGEST).unwrap();
+                let next = panes
+                    .reserve(&retry, "p1", DIGEST, &cwd, Some(reserved.incarnation))
+                    .unwrap();
+                assert!(next.incarnation > reserved.incarnation);
+            } else {
+                assert!(matches!(refused, StartRefusal::Uncertain(_)), "{refused:?}");
+                assert_eq!(on_disk.phase, Phase::Reserved);
+            }
+        }
+    }
+
+    /// with-hide/hide#4197: a Lock #3 timeout in `start_reserved` ends the
+    /// `Phase::Preparing` record as `StartFailed` once the lock clears so the
+    /// same pane can start again.
+    #[test]
+    fn third_lock_timeout_in_start_reserved_ends_preparing_record() {
+        let home = tempfile::tempdir().unwrap();
+        let mut panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
+        panes.lock_wait = Duration::from_millis(20);
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let program = home.path().join("holder-program");
+        std::fs::write(&program, b"not run").unwrap();
+        let source = holders::Source {
+            program,
+            conpty: None,
+            identity: None,
+        };
+        let request = owner.issue("p1", DIGEST).unwrap();
+        let reserved = panes.reserve(&request, "p1", DIGEST, &cwd, None).unwrap();
+
+        let lock_path = layout::pane_records_lock(&panes.state_dir);
+        let held: std::rc::Rc<std::cell::RefCell<Option<hide_platform::fs::lock::Lock>>> =
+            Default::default();
+        let refused = panes
+            .start_reserved(
+                &request,
+                "p1",
+                reserved.incarnation,
+                DIGEST,
+                &source,
+                || {
+                    let lock = record::lock(&lock_path, Duration::ZERO)
+                        .unwrap()
+                        .expect("the test holds the records lock for Lock #3");
+                    *held.borrow_mut() = Some(lock);
+                    let held = std::rc::Rc::clone(&held);
+                    super::super::tests::set_on_lock_timeout(Some(Box::new(move || {
+                        held.borrow_mut().take();
+                    })));
+                    Ok(dummy_start_request("p1", home.path()))
+                },
+            )
+            .unwrap_err();
+        super::super::tests::set_on_lock_timeout(None);
+        held.borrow_mut().take();
+
+        assert!(matches!(refused, StartRefusal::Failed(_)), "{refused:?}");
+        let on_disk = panes.record("p1").unwrap().unwrap();
+        assert_eq!(on_disk.phase, Phase::Ended);
+        assert_eq!(
+            on_disk.end.as_ref().map(|end| end.reason),
+            Some(EndReason::StartFailed)
+        );
+        let number = request.number();
+        drop(request);
+        assert!(owner.retire(owner.incarnation(), number).unwrap());
+        let retry = owner.issue("p1", DIGEST).unwrap();
+        let next = panes
+            .reserve(&retry, "p1", DIGEST, &cwd, Some(reserved.incarnation))
+            .unwrap();
+        assert!(next.incarnation > reserved.incarnation);
+    }
+
+    /// with-hide/hide#4197: when `start_holder` fails to spawn the holder
+    /// process and `settle_failed_start` confirms the record ended,
+    /// `start_reserved` returns definite `StartRefusal::Failed` (not
+    /// `Uncertain`) and leaves no `Preparing` record behind.
+    #[test]
+    fn start_holder_spawn_failure_is_a_definite_failure_with_no_preparing_record() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        // A non-executable/unrunnable file passes version-folder preparation
+        // and fails `start_resident` inside `start_holder`.
+        let program = home.path().join("not-a-holder");
+        std::fs::write(&program, b"not executable").unwrap();
+        let source = holders::Source {
+            program,
+            conpty: None,
+            identity: None,
+        };
+        let request = owner.issue("p1", DIGEST).unwrap();
+        let reserved = panes.reserve(&request, "p1", DIGEST, &cwd, None).unwrap();
+        let refused = panes
+            .start_reserved(
+                &request,
+                "p1",
+                reserved.incarnation,
+                DIGEST,
+                &source,
+                || Ok(dummy_start_request("p1", home.path())),
+            )
+            .unwrap_err();
+        assert!(matches!(refused, StartRefusal::Failed(_)), "{refused:?}");
+        let on_disk = panes.record("p1").unwrap().unwrap();
+        assert_eq!(on_disk.phase, Phase::Ended);
+        assert_eq!(
+            on_disk.end.as_ref().map(|end| end.reason),
+            Some(EndReason::StartFailed)
+        );
+        let number = request.number();
+        drop(request);
+        assert!(owner.retire(owner.incarnation(), number).unwrap());
+        let retry = owner.issue("p1", DIGEST).unwrap();
+        let next = panes
+            .reserve(&retry, "p1", DIGEST, &cwd, Some(reserved.incarnation))
+            .unwrap();
+        assert!(next.incarnation > reserved.incarnation);
     }
 }
