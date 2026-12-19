@@ -595,37 +595,17 @@ describe("on-device live words alongside Whisper (macOS)", () => {
     cancelVoice();
   });
 
-  it("warms the engine on focus only when the model is ready, defers while unread, and skips missing/loading/active/phone states", async () => {
-    // Missing, downloading, failed, or loading: never sends voice_model_warm.
-    for (const payload of [
-      { state: "missing", percent: null, reason: null, size_bytes: 574_041_195 },
-      { state: "downloading", percent: 25, reason: null, size_bytes: 574_041_195 },
-      { state: "failed", percent: null, reason: "network", size_bytes: 574_041_195 },
-      { state: "loading", percent: null, reason: null, size_bytes: 574_041_195 },
-    ]) {
-      receiveVoiceFrame({ type: "voice_model", payload });
-      prewarmVoice();
-    }
-    expect(kinds(sent)).toEqual([]);
-
-    // Unread model (null, e.g. auto-focused on mount before voice_model arrives): warms once ready arrives.
-    loseVoiceConnection();
+  it("forwards focus warm-up to the engine without duplicating engine checks, and skips on phone own voice", () => {
+    const live = fakeLiveBridge();
+    configureLiveSpeech(live.bridge, () => "ko-KR");
+    // Unread, missing, loading, or ready: the page sends voice_model_warm and lets the engine decide.
     prewarmVoice();
-    expect(kinds(sent)).toEqual([]);
+    receiveVoiceFrame({ type: "voice_model", payload: { state: "missing", percent: null, reason: null, size_bytes: 574_041_195 } });
+    prewarmVoice();
     receiveVoiceFrame(ready);
-    expect(kinds(sent)).toEqual(["voice_model_warm"]);
-
-    // Ready and idle: each entry sends one warm message so the engine restarts its idle clock or loads if unloaded.
     prewarmVoice();
-    expect(kinds(sent)).toEqual(["voice_model_warm", "voice_model_warm"]);
-
-    // Active session: does not send voice_model_warm.
-    pressVoice("room");
-    await flush();
-    const before = sent.length;
-    prewarmVoice();
-    expect(sent.length).toBe(before);
-    cancelVoice();
+    expect(kinds(sent)).toEqual(["voice_model_warm", "voice_model_warm", "voice_model_warm"]);
+    expect(live.calls).toEqual([{ op: "prewarm", language: "ko-KR" }]);
 
     // Phone app own recognizer: skips engine warm-up entirely.
     const beforePhone = sent.length;

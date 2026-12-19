@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use hide_voice::{Event, Failure, ModelState, StartRefusal, Voice};
 use serde::Deserialize;
@@ -53,14 +53,8 @@ impl Dictation {
     /// The service with its model in `hide_kit::layout::voice_models` under
     /// `home`.
     /// A test's own model file (`HIDE_TEST_VOICE_MODEL`, with its size)
-    /// takes the pinned model's place, ready as it is; `test_idle`
-    /// (`HIDE_TEST_VOICE_IDLE_MS`) overrides [`hide_voice::IDLE_UNLOAD`] for
-    /// isolated candidates.
-    pub fn new(
-        home: &Path,
-        test_model: Option<(PathBuf, u64)>,
-        test_idle: Option<Duration>,
-    ) -> Arc<Self> {
+    /// takes the pinned model's place, ready as it is.
+    pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>) -> Arc<Self> {
         // The engine's notes, never what was said: the backend it started on,
         // model load/unload lifecycle, and each phrase's audio length, word count and latency.
         hide_voice::report_to(|note| hide_core::diagnostic!(note_record(note)));
@@ -70,7 +64,7 @@ impl Dictation {
             log_model(state);
             told.send_replace(state);
         };
-        let mut voice = match test_model {
+        let voice = match test_model {
             Some((path, size)) => {
                 // The SHA-256 pin is off: said once, for whoever reads why a
                 // daemon dictated with another model.
@@ -82,9 +76,6 @@ impl Dictation {
             }
             None => Voice::new(hide_kit::layout::voice_models(home), listener),
         };
-        if let Some(idle) = test_idle {
-            voice = voice.unloading_after(idle);
-        }
         Self::around(voice, model)
     }
 
@@ -157,12 +148,9 @@ impl Connection {
                 vec![self.dictation.model_frame()]
             }
             "voice_model_warm" => {
-                // Silent best-effort pre-load on composer focus: never errors
-                // on unsupported CPUs and never downloads a missing model.
-                if self.dictation.voice.runs_here() {
-                    self.follow_model();
-                    self.dictation.voice.warm();
-                }
+                // Silent best-effort pre-load on composer focus; the engine skips
+                // missing models, unsupported CPUs, active sessions and duplicates.
+                self.dictation.voice.warm();
                 Vec::new()
             }
             "voice_start" => self.start(payload).err().into_iter().collect(),
@@ -501,6 +489,9 @@ fn note_record(note: hide_voice::Note) -> Value {
         }),
         hide_voice::Note::ModelLoaded { load_ms } => json!({
             "component": "voice", "kind": "voice.model_loaded", "load_ms": load_ms,
+        }),
+        hide_voice::Note::ModelLoadFailed { load_ms } => json!({
+            "component": "voice", "kind": "voice.model_load_failed", "load_ms": load_ms,
         }),
         hide_voice::Note::ModelUnloaded { idle_ms } => json!({
             "component": "voice", "kind": "voice.model_unloaded", "idle_ms": idle_ms,

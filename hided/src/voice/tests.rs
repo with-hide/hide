@@ -385,7 +385,7 @@ fn a_test_s_own_model_reads_ready_and_is_never_downloaded() {
     let home = tempfile::tempdir().unwrap();
     let model = home.path().join("tiny.bin");
     std::fs::write(&model, b"ggml").unwrap();
-    let dictation = Dictation::new(home.path(), Some((model, 4)), None);
+    let dictation = Dictation::new(home.path(), Some((model, 4)));
     let mut window = dictation.connection();
     for kind in ["voice_model_read", "voice_model_download"] {
         let frame = assert_frame(&window.event(kind, &json!({}))[0], "voiceModel");
@@ -500,6 +500,11 @@ async fn voice_model_warm_loads_once_and_does_nothing_when_missing_or_unsupporte
     });
     let dictation = Dictation::around(Voice::with(models, loader, true), model);
     let mut window = dictation.connection();
+    let ready = assert_frame(
+        &window.event("voice_model_read", &json!({}))[0],
+        "voiceModel",
+    );
+    assert_eq!(ready["payload"]["state"], "ready");
     assert!(window.event("voice_model_warm", &json!({})).is_empty());
     // Wait until the warm-up load transitions back to ready.
     let mut saw_ready = false;
@@ -552,6 +557,10 @@ fn latency_diagnostic_records_carry_timings_and_never_spoken_words() {
     assert_eq!(
         note_record(hide_voice::Note::ModelLoaded { load_ms: 412 }),
         json!({"component": "voice", "kind": "voice.model_loaded", "load_ms": 412})
+    );
+    assert_eq!(
+        note_record(hide_voice::Note::ModelLoadFailed { load_ms: 85 }),
+        json!({"component": "voice", "kind": "voice.model_load_failed", "load_ms": 85})
     );
     assert_eq!(
         note_record(hide_voice::Note::ModelUnloaded { idle_ms: 2_700_000 }),

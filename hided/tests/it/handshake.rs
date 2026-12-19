@@ -39,7 +39,6 @@ pub(crate) fn test_env(keep_alive: bool) -> (tempfile::TempDir, Env) {
         peer_relay_only: false,
         screen_net_hosts: Default::default(),
         voice_test_model: None,
-        voice_test_idle: None,
         search_path: None,
     };
     (dir, env)

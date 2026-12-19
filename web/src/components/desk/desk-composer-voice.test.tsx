@@ -148,14 +148,14 @@ it("says how to get the model under the box on a press before it is there, and s
   const line = box.container.querySelector<HTMLElement>("[data-voice-line='model']")!;
   expect(line.textContent).toBe("To dictate, download the speech model (about 550 MB) to this computer.Download");
   await act(async () => line.querySelector<HTMLElement>("[data-voice-download-press]")!.click());
-  expect(sent).toEqual(["voice_model_download"]);
+  expect(sent).toEqual(["voice_model_warm", "voice_model_download"]);
   await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "downloading", percent: 42, reason: null, size_bytes: 574_041_195 } }));
   expect(box.container.querySelector("[data-voice-line='model']")!.textContent).toBe("Downloading the speech model 42%·Cancel");
   expect(box.container.querySelector("[data-voice-download]")!.getAttribute("aria-valuenow")).toBe("42");
   // The box stays usable while it downloads, and `취소` beside the percent stops the download.
   expect(box.field.closest(".hidden")).toBeNull();
   await act(async () => box.container.querySelector<HTMLElement>("[data-voice-download-cancel]")!.click());
-  expect(sent).toEqual(["voice_model_download", "voice_model_download_cancel"]);
+  expect(sent).toEqual(["voice_model_warm", "voice_model_download", "voice_model_download_cancel"]);
   // A cancelled download is missing again: the first press's line comes back.
   await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "missing", percent: null, reason: null, size_bytes: 574_041_195 } }));
   expect(box.container.querySelector("[data-voice-line='model'] [data-voice-download-press]")).not.toBeNull();
@@ -276,10 +276,10 @@ it("prewarms macOS live speech and the engine when a voice-capable box takes foc
   await act(async () => field.focus());
   expect(prewarms).toEqual(["ko-KR"]);
   expect(sent).toEqual(["voice_model_warm"]);
-  // Moving focus between controls inside the same composer does not send another warm message.
+  // Moving focus between controls inside the same composer (including textarea <-> frame) does not re-send warm.
   await act(async () => mic.focus());
   expect(sent).toEqual(["voice_model_warm"]);
-  // Leaving and re-entering the box sends one warm message so the engine restarts its idle clock or loads if unloaded.
+  // Leaving and re-entering the box sends another warm message so the engine restarts its idle clock or loads if unloaded.
   await act(async () => {
     mic.blur();
     field.focus();

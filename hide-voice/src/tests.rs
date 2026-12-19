@@ -23,12 +23,11 @@ struct Gate {
     release: mpsc::Receiver<()>,
 }
 
-/// Deterministic test clock: `advance` moves `now` and wakes the parked engine
-/// thread under its slot lock without sleeping.
+/// Deterministic test clock: `Rig::advance` moves `now` and wakes the parked
+/// engine thread under its slot lock without sleeping.
 struct ManualClock {
     origin: Instant,
     elapsed_ns: AtomicU64,
-    wakers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl ManualClock {
@@ -36,41 +35,18 @@ impl ManualClock {
         Arc::new(Self {
             origin: Instant::now(),
             elapsed_ns: AtomicU64::new(0),
-            wakers: Mutex::new(Vec::new()),
         })
     }
 
     fn advance(&self, by: Duration) {
         let delta = u64::try_from(by.as_nanos()).expect("test duration fits in u64 ns");
         self.elapsed_ns.fetch_add(delta, Ordering::SeqCst);
-        let wakers = self.wakers.lock().unwrap();
-        for wake in wakers.iter() {
-            wake();
-        }
     }
 }
 
 impl engine::Clock for ManualClock {
     fn now(&self) -> Instant {
         self.origin + Duration::from_nanos(self.elapsed_ns.load(Ordering::SeqCst))
-    }
-
-    fn wait_until<'a>(
-        &self,
-        condvar: &Condvar,
-        guard: std::sync::MutexGuard<'a, engine::Slot>,
-        deadline: Instant,
-    ) -> std::sync::MutexGuard<'a, engine::Slot> {
-        if self.now() >= deadline {
-            return guard;
-        }
-        condvar
-            .wait(guard)
-            .unwrap_or_else(|poison| poison.into_inner())
-    }
-
-    fn on_advance(&self, wake: Box<dyn Fn() + Send + Sync>) {
-        self.wakers.lock().unwrap().push(wake);
     }
 }
 
@@ -126,6 +102,7 @@ struct Rig {
     gate: Arc<Mutex<Option<Gate>>>,
     load_gate: Arc<Mutex<Option<Gate>>>,
     drop_gate: Arc<Mutex<Option<Gate>>>,
+    load_fails: Arc<AtomicBool>,
     unloaded: Receiver<()>,
     panics: Arc<AtomicBool>,
     /// The most models alive at once.
@@ -135,6 +112,12 @@ struct Rig {
 }
 
 impl Rig {
+    fn advance(&self, clock: &ManualClock, by: Duration) {
+        clock.advance(by);
+        let _slot = engine::lock(&self.voice.shared);
+        self.voice.shared.wake.notify_all();
+    }
+
     fn wait_cycles(&self) -> u64 {
         engine::lock(&self.voice.shared).wait_cycles
     }
@@ -188,16 +171,18 @@ fn rig_with_clock(
     let gate = Arc::new(Mutex::new(None::<Gate>));
     let load_gate = Arc::new(Mutex::new(None::<Gate>));
     let drop_gate = Arc::new(Mutex::new(None::<Gate>));
+    let load_fails = Arc::new(AtomicBool::new(load_fails));
     let (unloaded_tx, unloaded) = mpsc::channel();
     let panics = Arc::new(AtomicBool::new(false));
     let most = Arc::new(AtomicUsize::new(0));
     let loader: Loader = {
-        let (loads, alive, gate, load_gate, drop_gate, panics, most) = (
+        let (loads, alive, gate, load_gate, drop_gate, load_fails, panics, most) = (
             Arc::clone(&loads),
             Arc::clone(&alive),
             Arc::clone(&gate),
             Arc::clone(&load_gate),
             Arc::clone(&drop_gate),
+            Arc::clone(&load_fails),
             Arc::clone(&panics),
             Arc::clone(&most),
         );
@@ -207,7 +192,7 @@ fn rig_with_clock(
                 let _ = gate.release.recv();
             }
             loads.fetch_add(1, Ordering::SeqCst);
-            if load_fails {
+            if load_fails.load(Ordering::SeqCst) {
                 return Err(EngineFailed);
             }
             let now = alive.fetch_add(1, Ordering::SeqCst) + 1;
@@ -230,6 +215,7 @@ fn rig_with_clock(
         gate,
         load_gate,
         drop_gate,
+        load_fails,
         unloaded,
         panics,
         most,
@@ -552,6 +538,11 @@ fn model_load_and_phrase_notes_report_latency() {
     // reporter cannot produce the same Note::ModelUnloaded idle_ms.
     const DISTINCT_IDLE: Duration = Duration::from_millis(77_777);
     rig.voice = rig.voice.unloading_after(DISTINCT_IDLE);
+    // Exercise Note::ModelLoadFailed on a failing warm-up before the real load.
+    rig.load_fails.store(true, Ordering::SeqCst);
+    rig.voice.warm();
+    rig.wait_parked_after(0);
+    rig.load_fails.store(false, Ordering::SeqCst);
     let (entered, release) = gate_in(&rig.gate);
     let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
@@ -569,22 +560,25 @@ fn model_load_and_phrase_notes_report_latency() {
     }
     release.send(()).unwrap();
     assert!(matches!(next(&events), Event::Phrase { .. }));
+    let before_session_park = rig.wait_cycles();
     session.stop().unwrap();
     assert!(matches!(next(&events), Event::Final { .. }));
-    rig.wait_parked_after(0);
+    rig.wait_parked_after(before_session_park);
     let before_unload = rig.wait_cycles();
-    clock.advance(DISTINCT_IDLE);
+    rig.advance(&clock, DISTINCT_IDLE);
     rig.unloaded
         .recv_timeout(Duration::from_secs(10))
         .expect("model unloaded after idle");
     // Wait until the engine parked again so Note::ModelUnloaded has been emitted.
     rig.wait_parked_after(before_unload);
     let mut saw_load = false;
+    let mut saw_load_failed = false;
     let mut saw_phrase = false;
     let mut saw_unload = false;
     while let Ok(note) = notes.try_recv() {
         match note {
             Note::ModelLoaded { .. } => saw_load = true,
+            Note::ModelLoadFailed { .. } => saw_load_failed = true,
             Note::ModelUnloaded { idle_ms } if idle_ms == DISTINCT_IDLE.as_millis() as u64 => {
                 saw_unload = true;
             }
@@ -606,6 +600,7 @@ fn model_load_and_phrase_notes_report_latency() {
             Note::ModelUnloaded { .. } | Note::Phrase { .. } | Note::Backend { .. } => {}
         }
     }
+    assert!(saw_load_failed, "expected Note::ModelLoadFailed");
     assert!(saw_load, "expected Note::ModelLoaded");
     assert!(saw_phrase, "expected Note::Phrase for the 1600 ms phrase");
     assert!(saw_unload, "expected Note::ModelUnloaded");
@@ -709,7 +704,7 @@ fn model_unloads_after_idle_timeout_and_restarts_clock_on_session() {
 
     // One millisecond before the idle timeout: still loaded.
     let before = rig.wait_cycles();
-    clock.advance(IDLE_UNLOAD - Duration::from_millis(1));
+    rig.advance(&clock, IDLE_UNLOAD - Duration::from_millis(1));
     rig.wait_parked_after(before);
     assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
 
@@ -726,12 +721,12 @@ fn model_unloads_after_idle_timeout_and_restarts_clock_on_session() {
 
     // Almost a full IDLE_UNLOAD after session 2: still loaded.
     let before = rig.wait_cycles();
-    clock.advance(IDLE_UNLOAD - Duration::from_millis(1));
+    rig.advance(&clock, IDLE_UNLOAD - Duration::from_millis(1));
     rig.wait_parked_after(before);
     assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
 
     // Crossing IDLE_UNLOAD drops the model.
-    clock.advance(Duration::from_millis(1));
+    rig.advance(&clock, Duration::from_millis(1));
     rig.unloaded
         .recv_timeout(Duration::from_secs(10))
         .expect("model unloaded");
@@ -785,7 +780,7 @@ fn warm_up_loads_once_converges_repeated_calls_restarts_idle_clock_and_skips_whe
 
     // A warm-up near the deadline restarts the idle clock without reloading.
     let before = rig.wait_cycles();
-    clock.advance(IDLE_UNLOAD - Duration::from_secs(10));
+    rig.advance(&clock, IDLE_UNLOAD - Duration::from_secs(10));
     rig.wait_parked_after(before);
     assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
 
@@ -795,12 +790,12 @@ fn warm_up_loads_once_converges_repeated_calls_restarts_idle_clock_and_skips_whe
     assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
 
     let before = rig.wait_cycles();
-    clock.advance(IDLE_UNLOAD - Duration::from_secs(10));
+    rig.advance(&clock, IDLE_UNLOAD - Duration::from_secs(10));
     rig.wait_parked_after(before);
     assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
 
     // Ten seconds later the restarted clock expires and unloads the model.
-    clock.advance(Duration::from_secs(10));
+    rig.advance(&clock, Duration::from_secs(10));
     rig.unloaded
         .recv_timeout(Duration::from_secs(10))
         .expect("model unloaded after restarted idle clock");
@@ -879,7 +874,7 @@ fn session_starting_during_unload_waits_for_drop_reloads_and_loses_no_audio() {
     rig.wait_parked_after(0);
 
     let (drop_entered, drop_release) = gate_in(&rig.drop_gate);
-    clock.advance(IDLE_UNLOAD);
+    rig.advance(&clock, IDLE_UNLOAD);
     drop_entered
         .recv_timeout(Duration::from_secs(10))
         .expect("engine paused mid-unload");
@@ -931,7 +926,7 @@ fn active_session_is_never_unloaded_while_running() {
     assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
 
     // Advancing past the idle window while active keeps the model loaded.
-    clock.advance(Duration::from_secs(15));
+    rig.advance(&clock, Duration::from_secs(15));
     send(&mut session, &speech(600));
     send(&mut session, &hush(600));
     assert!(matches!(next(&events), Event::Phrase { .. }));
@@ -943,7 +938,7 @@ fn active_session_is_never_unloaded_while_running() {
     rig.wait_parked_after(0);
 
     // Once ended, the idle window applies and unloads the model.
-    clock.advance(Duration::from_secs(10));
+    rig.advance(&clock, Duration::from_secs(10));
     rig.unloaded
         .recv_timeout(Duration::from_secs(10))
         .expect("model unloaded once idle after session");
@@ -961,7 +956,7 @@ fn session_cancelled_during_unload_frees_machine_without_reloading() {
     rig.wait_parked_after(0);
 
     let (drop_entered, drop_release) = gate_in(&rig.drop_gate);
-    clock.advance(IDLE_UNLOAD);
+    rig.advance(&clock, IDLE_UNLOAD);
     drop_entered
         .recv_timeout(Duration::from_secs(10))
         .expect("engine paused mid-unload");
@@ -979,6 +974,90 @@ fn session_cancelled_during_unload_frees_machine_without_reloading() {
     rig.wait_parked_after(before);
     assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
     assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn failed_warm_up_does_not_retry_until_a_press_succeeds() {
+    let (rig, clock) = rig_clock();
+    rig.load_fails.store(true, Ordering::SeqCst);
+
+    // First warm-up tries loading once and fails while the model file stays Ready.
+    rig.voice.warm();
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Loading
+    );
+    assert_eq!(
+        rig.states.recv_timeout(Duration::from_secs(10)).unwrap(),
+        ModelState::Ready
+    );
+    rig.wait_parked_after(0);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
+
+    // Subsequent focus warm-ups do not retry the broken load.
+    for _ in 0..5 {
+        let before = rig.wait_cycles();
+        rig.voice.warm();
+        rig.wait_parked_after(before);
+    }
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+    assert!(rig.states.try_recv().is_err());
+
+    // Even once loading would succeed, warm stays quiet until an explicit press runs.
+    rig.load_fails.store(false, Ordering::SeqCst);
+    let before = rig.wait_cycles();
+    rig.voice.warm();
+    rig.wait_parked_after(before);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 1);
+
+    // A press loads, succeeds, and re-enables future warm-ups after an idle unload.
+    let before = rig.wait_cycles();
+    let (mut session, events) = start_when_free(&rig.voice);
+    send(&mut session, &speech(600));
+    session.stop().unwrap();
+    assert!(matches!(next(&events), Event::Phrase { .. }));
+    assert!(matches!(next(&events), Event::Final { .. }));
+    rig.wait_parked_after(before);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    let before = rig.wait_cycles();
+    rig.advance(&clock, IDLE_UNLOAD);
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("model unloaded");
+    rig.wait_parked_after(before);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 0);
+
+    let before = rig.wait_cycles();
+    rig.voice.warm();
+    rig.wait_parked_after(before);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 3);
+    assert_eq!(rig.alive.load(Ordering::SeqCst), 1);
+
+    // A failed press also suppresses follow-up warm retries until a press succeeds.
+    let before = rig.wait_cycles();
+    rig.advance(&clock, IDLE_UNLOAD);
+    rig.unloaded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("model unloaded again");
+    rig.wait_parked_after(before);
+    rig.load_fails.store(true, Ordering::SeqCst);
+    let before_press = rig.wait_cycles();
+    let (sink, events) = events_sink();
+    let failed = rig.voice.start(None, sink).unwrap();
+    assert_eq!(next(&events), Event::Failed(Failure::ModelFailed));
+    assert!(rig.voice.wait_free(Duration::from_secs(10)));
+    drop(failed);
+    rig.wait_parked_after(before_press);
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 4);
+    for _ in 0..3 {
+        let before = rig.wait_cycles();
+        rig.voice.warm();
+        rig.wait_parked_after(before);
+    }
+    assert_eq!(rig.loads.load(Ordering::SeqCst), 4);
 }
 
 /// The engine's C++ build puts only the folders that hold a library on the

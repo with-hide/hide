@@ -22,8 +22,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub use engine::{
-    AUDIO_STALL, EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, TEST_IDLE_MS_VARIABLE,
-    Transcriber, Whisper, cpu_supported, language,
+    AUDIO_STALL, EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper,
+    cpu_supported, language,
 };
 pub use model::{DICTATION, DownloadFailure, ModelSpec, ModelState, ModelStore};
 pub use vad::{MAX_PHRASE_MS, PHRASE_PAUSE_MS, RATE, UTTERANCE_PAUSE_MS};
@@ -42,6 +42,8 @@ pub enum Note {
     Backend { lines: Vec<String> },
     /// The model finished loading (SHA-256 verification and backend initialization), in milliseconds.
     ModelLoaded { load_ms: u32 },
+    /// Loading the model failed (checksum mismatch or backend init), in milliseconds.
+    ModelLoadFailed { load_ms: u32 },
     /// The model was dropped after `idle_ms` without a session or warm-up to release its memory.
     ModelUnloaded { idle_ms: u64 },
     /// One phrase of session `session`: its audio's length, word count, pure
@@ -153,7 +155,6 @@ impl Voice {
                 ended: None,
                 jobs: VecDeque::new(),
                 warm_queued: false,
-                warm_at: None,
                 quitting: false,
                 live: None,
                 next: 0,
@@ -166,13 +167,6 @@ impl Voice {
             wake: Condvar::new(),
             freed: Condvar::new(),
         });
-        let weak = Arc::downgrade(&shared);
-        clock.on_advance(Box::new(move || {
-            if let Some(shared) = weak.upgrade() {
-                let _slot = lock(&shared);
-                shared.wake.notify_all();
-            }
-        }));
         if let Ok(mut slots) = engine::SLOTS.lock() {
             slots.retain(|slot| slot.strong_count() > 0);
             slots.push(Arc::downgrade(&shared));
@@ -220,23 +214,14 @@ impl Voice {
     /// running, or a warm-up is already queued (repeated calls converge to one
     /// load and refresh the idle clock).
     pub fn warm(&self) {
-        if !self.cpu {
-            return;
-        }
-        if !matches!(self.models.state(), ModelState::Ready | ModelState::Loading) {
+        if !self.cpu || !matches!(self.models.state(), ModelState::Ready | ModelState::Loading) {
             return;
         }
         let mut slot = lock(&self.shared);
-        if slot.quitting || slot.live.is_some() {
-            return;
-        }
-        let now = self.clock.now();
-        slot.warm_at = Some(now);
-        if slot.warm_queued {
+        if slot.quitting || slot.live.is_some() || slot.warm_queued {
             return;
         }
         if self.ensure_engine(&mut slot).is_err() {
-            slot.warm_at = None;
             return;
         }
         slot.warm_queued = true;
@@ -363,7 +348,6 @@ impl Drop for ClearOnExit {
             slot.ended = None;
             slot.jobs.clear();
             slot.warm_queued = false;
-            slot.warm_at = None;
             slot.quitting = false;
             slot.live = None;
             #[cfg(test)]

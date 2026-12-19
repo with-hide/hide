@@ -36,30 +36,9 @@ use std::time::{Duration, Instant};
 /// meeting, break, or shift away from dictation.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(45 * 60);
 
-/// Test-only environment variable (`hided::env`, read only under a fixture
-/// HOME) that overrides [`IDLE_UNLOAD`] in milliseconds for isolated
-/// candidates measuring model unload without waiting 45 minutes.
-pub const TEST_IDLE_MS_VARIABLE: &str = "HIDE_TEST_VOICE_IDLE_MS";
-
-/// Monotonic time source for engine deadlines ([`IDLE_UNLOAD`],
-/// [`AUDIO_STALL`], `RECORDING_GRACE`). Production uses [`SystemClock`]; unit
-/// tests inject a fake clock whose advance wakes the engine deterministically
-/// without sleeping.
+/// Monotonic time source for engine deadlines; tests inject a fake clock.
 pub(crate) trait Clock: Send + Sync {
     fn now(&self) -> Instant;
-
-    /// Waits on `condvar` until `deadline` or a notification, returning the
-    /// re-acquired slot guard. Callers always re-check `self.now() >= deadline`.
-    fn wait_until<'a>(
-        &self,
-        condvar: &Condvar,
-        guard: MutexGuard<'a, Slot>,
-        deadline: Instant,
-    ) -> MutexGuard<'a, Slot>;
-
-    /// Registers a callback invoked when a test clock advances, waking the
-    /// parked engine immediately. No-op on [`SystemClock`].
-    fn on_advance(&self, _wake: Box<dyn Fn() + Send + Sync>) {}
 }
 
 /// The system monotonic clock.
@@ -68,21 +47,6 @@ pub(crate) struct SystemClock;
 impl Clock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
-    }
-
-    fn wait_until<'a>(
-        &self,
-        condvar: &Condvar,
-        guard: MutexGuard<'a, Slot>,
-        deadline: Instant,
-    ) -> MutexGuard<'a, Slot> {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return guard;
-        };
-        let (guard, _) = condvar
-            .wait_timeout(guard, remaining)
-            .unwrap_or_else(|poison| poison.into_inner());
-        guard
     }
 }
 
@@ -187,8 +151,6 @@ pub(crate) struct Slot {
     /// Whether a [`Job::Warm`] is already queued, coalescing repeated focus
     /// changes into one load or idle-clock refresh.
     pub warm_queued: bool,
-    /// Clock time of the latest coalesced warm-up request.
-    pub warm_at: Option<Instant>,
     /// Set by [`stop`] so the engine drops its model and exits immediately.
     pub quitting: bool,
     /// The session this machine runs and its cancel flag, until the engine
@@ -239,7 +201,7 @@ pub(crate) struct Body {
 
 enum Next {
     Quit,
-    Job(Job, Option<Instant>),
+    Job(Job),
     SessionTick,
     IdleTimeout,
 }
@@ -259,7 +221,10 @@ fn load_model(
             crate::note(crate::Note::ModelLoaded { load_ms });
             Ok(loaded)
         }
-        Err(EngineFailed) => Err(EngineFailed),
+        Err(EngineFailed) => {
+            crate::note(crate::Note::ModelLoadFailed { load_ms });
+            Err(EngineFailed)
+        }
     }
 }
 
@@ -277,17 +242,10 @@ pub(crate) fn run(body: Body) {
     } = body;
     let mut model: Option<Box<dyn Transcriber>> = None;
     let mut current: Option<(Run, Vec<String>)> = None;
-    let mut idle_since: Option<Instant> = None;
     let mut idle_until: Option<Instant> = None;
-    let arm_idle = |model: &Option<Box<dyn Transcriber>>,
-                    idle_since: &mut Option<Instant>,
-                    idle_until: &mut Option<Instant>| {
-        if model.is_some() {
-            let now = clock.now();
-            *idle_since = Some(now);
-            *idle_until = Some(now + idle);
-        }
-    };
+    // Stops further warm-up retries after a failed load on an intact model
+    // until a press loads successfully.
+    let mut warm_failed = false;
     loop {
         let session_deadline = current.is_some().then(|| clock.now() + TICK.min(stall));
         let next = {
@@ -297,53 +255,49 @@ pub(crate) fn run(body: Body) {
                     break Next::Quit;
                 }
                 if let Some(job) = slot.jobs.pop_front() {
-                    let warm_at = if matches!(job, Job::Warm) {
+                    if matches!(job, Job::Warm) {
                         slot.warm_queued = false;
-                        slot.warm_at.take()
-                    } else {
-                        None
-                    };
-                    break Next::Job(job, warm_at);
+                    }
+                    break Next::Job(job);
                 }
-                if let Some(deadline) = session_deadline {
-                    if clock.now() >= deadline {
-                        break Next::SessionTick;
+                let wait_for = match session_deadline.or(idle_until) {
+                    Some(deadline) => {
+                        let remaining = deadline.saturating_duration_since(clock.now());
+                        if remaining.is_zero() {
+                            break if session_deadline.is_some() {
+                                Next::SessionTick
+                            } else {
+                                Next::IdleTimeout
+                            };
+                        }
+                        Some(remaining)
                     }
-                    slot = clock.wait_until(&shared.wake, slot, deadline);
-                } else if let Some(deadline) = idle_until {
-                    if clock.now() >= deadline && slot.live.is_none() {
-                        break Next::IdleTimeout;
-                    }
-                    #[cfg(test)]
-                    {
-                        slot.parked = true;
-                        slot.wait_cycles += 1;
-                        shared.freed.notify_all();
-                    }
-                    slot = clock.wait_until(&shared.wake, slot, deadline);
-                    #[cfg(test)]
-                    {
-                        slot.parked = false;
-                    }
-                } else {
-                    #[cfg(test)]
-                    {
-                        slot.parked = true;
-                        slot.wait_cycles += 1;
-                        shared.freed.notify_all();
-                    }
-                    slot = shared
+                    None => None,
+                };
+                #[cfg(test)]
+                if session_deadline.is_none() {
+                    slot.parked = true;
+                    slot.wait_cycles += 1;
+                    shared.freed.notify_all();
+                }
+                slot = match wait_for {
+                    Some(remaining) => shared
+                        .wake
+                        .wait_timeout(slot, remaining)
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .0,
+                    None => shared
                         .wake
                         .wait(slot)
-                        .unwrap_or_else(|poison| poison.into_inner());
-                    #[cfg(test)]
-                    {
-                        slot.parked = false;
-                    }
+                        .unwrap_or_else(|poison| poison.into_inner()),
+                };
+                #[cfg(test)]
+                {
+                    slot.parked = false;
                 }
             }
         };
-        let (job, warm_at) = match next {
+        let job = match next {
             Next::Quit => return,
             Next::SessionTick => {
                 if let Some((run, texts)) = current.as_mut() {
@@ -367,26 +321,23 @@ pub(crate) fn run(body: Body) {
                         end(&shared, session);
                         (run.sink)(event);
                         current = None;
-                        arm_idle(&model, &mut idle_since, &mut idle_until);
+                        idle_until = Some(clock.now() + idle);
                     }
                 }
                 continue;
             }
             Next::IdleTimeout => {
-                let idle_ms = idle_since
-                    .map_or(idle, |since| clock.now().saturating_duration_since(since))
-                    .as_millis()
-                    .min(u64::MAX as u128) as u64;
                 // Drop outside the slot lock: a session or warm-up starting
                 // during unload queues immediately without blocking, takes
                 // audio all the while, and runs right after the drop finishes.
                 drop(model.take());
-                idle_since = None;
                 idle_until = None;
-                crate::note(crate::Note::ModelUnloaded { idle_ms });
+                crate::note(crate::Note::ModelUnloaded {
+                    idle_ms: idle.as_millis().min(u64::MAX as u128) as u64,
+                });
                 continue;
             }
-            Next::Job(job, warm_at) => (job, warm_at),
+            Next::Job(job) => job,
         };
         match job {
             Job::Warm => {
@@ -394,28 +345,35 @@ pub(crate) fn run(body: Body) {
                     continue;
                 }
                 if model.is_none() {
-                    if let Ok(loaded) = load_model(&loader, &models) {
-                        model = Some(loaded);
-                        arm_idle(&model, &mut idle_since, &mut idle_until);
+                    if warm_failed {
+                        continue;
+                    }
+                    match load_model(&loader, &models) {
+                        Ok(loaded) => {
+                            model = Some(loaded);
+                            idle_until = Some(clock.now() + idle);
+                        }
+                        Err(EngineFailed) => {
+                            warm_failed = models.state() == crate::ModelState::Ready;
+                        }
                     }
                 } else {
-                    let base = warm_at.unwrap_or_else(|| clock.now());
-                    idle_since = Some(idle_since.map_or(base, |old| old.max(base)));
-                    idle_until = Some(idle_until.map_or(base + idle, |old| old.max(base + idle)));
+                    idle_until = Some(clock.now() + idle);
                 }
             }
             Job::Begin(begun) => {
                 if begun.cancelled.load(Ordering::Acquire) {
                     end(&shared, begun.session);
-                    if idle_until.is_none() {
-                        arm_idle(&model, &mut idle_since, &mut idle_until);
-                    }
                     continue;
                 }
                 if model.is_none() {
                     match load_model(&loader, &models) {
-                        Ok(loaded) => model = Some(loaded),
+                        Ok(loaded) => {
+                            model = Some(loaded);
+                            warm_failed = false;
+                        }
                         Err(EngineFailed) => {
+                            warm_failed = models.state() == crate::ModelState::Ready;
                             let mut begun = begun;
                             end(&shared, begun.session);
                             (begun.sink)(Event::Failed(Failure::ModelFailed));
@@ -423,7 +381,6 @@ pub(crate) fn run(body: Body) {
                         }
                     }
                 }
-                idle_since = None;
                 idle_until = None;
                 current = Some((begun, Vec::new()));
             }
@@ -491,7 +448,7 @@ pub(crate) fn run(body: Body) {
                 if ended {
                     current = None;
                     end(&shared, session);
-                    arm_idle(&model, &mut idle_since, &mut idle_until);
+                    idle_until = Some(clock.now() + idle);
                 }
             }
             Job::UtteranceEnd { session } => {
@@ -501,7 +458,7 @@ pub(crate) fn run(body: Body) {
                 {
                     current = None;
                     end(&shared, session);
-                    arm_idle(&model, &mut idle_since, &mut idle_until);
+                    idle_until = Some(clock.now() + idle);
                 }
             }
             Job::Finish { session, capped } => {
@@ -513,13 +470,13 @@ pub(crate) fn run(body: Body) {
                             capped,
                         });
                     }
-                    arm_idle(&model, &mut idle_since, &mut idle_until);
+                    idle_until = Some(clock.now() + idle);
                 }
             }
             Job::Cancel { session } => {
                 if take(&mut current, session).is_some() {
                     end(&shared, session);
-                    arm_idle(&model, &mut idle_since, &mut idle_until);
+                    idle_until = Some(clock.now() + idle);
                 }
             }
         }
@@ -537,7 +494,6 @@ pub(crate) fn stop(shared: &Shared, within: Duration) {
         slot.quitting = true;
         slot.jobs.clear();
         slot.warm_queued = false;
-        slot.warm_at = None;
         shared.wake.notify_all();
         slot.ended.take()
     };

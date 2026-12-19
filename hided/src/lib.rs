@@ -876,7 +876,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
             "core_instance": core_instance(),
         })),
         mobile: Arc::clone(&mobile),
-        voice: voice::Dictation::new(&env.home, env.voice_test_model.clone(), env.voice_test_idle),
+        voice: voice::Dictation::new(&env.home, env.voice_test_model.clone()),
         peers: Arc::clone(&peers),
         pairing: Arc::clone(&pairing),
         guests: Arc::clone(&guests),

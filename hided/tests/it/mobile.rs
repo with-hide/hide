@@ -59,7 +59,6 @@ fn env(dir: &Path, tailscale: &Path, relay_port: u16) -> Env {
         peer_relay_only: false,
         screen_net_hosts: Default::default(),
         voice_test_model: None,
-        voice_test_idle: None,
         search_path: None,
         install: None,
         access: None,

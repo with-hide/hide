@@ -1244,8 +1244,7 @@ it("dictates in its box as the room's does: the desktop's chord listens, ↵ fil
   await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 1 } }));
   expect(document.querySelector("[data-voice-button]")).not.toBeNull();
   const voice = () => (calls.dispatched as { kind: string }[]).map((event) => event.kind).filter((kind) => kind.startsWith("voice_"));
-  // Opening the auto-focused box warms the engine once the model reads ready.
-  expect(voice()).toEqual(["voice_model_read", "voice_model_warm"]);
+  expect(voice()).toEqual(["voice_model_read"]);
   await type("이 에러");
   await press("KeyS", { code: "KeyS", metaKey: true, shiftKey: true });
   await act(async () => new Promise((done) => setTimeout(done, 0)));
@@ -1271,5 +1270,5 @@ it("dictates in its box as the room's does: the desktop's chord listens, ↵ fil
   expect(useVoiceStore.getState().session).toBeNull();
   expect(box().value).toBe("이 에러 무슨 뜻이야");
   expect(bridge.close).not.toHaveBeenCalled();
-  expect(voice()).toEqual(["voice_model_read", "voice_model_warm", "voice_start", "voice_stop", "voice_start", "voice_cancel"]);
+  expect(voice()).toEqual(["voice_model_read", "voice_start", "voice_stop", "voice_start", "voice_cancel"]);
 });

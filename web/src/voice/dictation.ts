@@ -170,8 +170,6 @@ let finalDue: string | null = null;
 let filledCount = 0;
 /** A box asked where the model stands before the window had its link: asked once the link comes. */
 let modelWanted = false;
-/** A voice-capable box took focus before the model's state arrived: warm once ready. */
-let warmWanted = false;
 /** Test override for the host's live-speech bridge; `undefined` reads `liveSpeechBridge()`. */
 let liveBridgeOverride: LiveSpeechBridge | null | undefined;
 /** Test override for the live-speech BCP 47 language tag; `undefined` follows the active interface language. */
@@ -252,25 +250,13 @@ export function prewarmLiveSpeech(): void {
 
 /**
  * Warms dictation when a voice-capable box takes focus (never at app start):
- * prewarms the macOS live-speech helper and asks this machine's engine to load
- * the speech model when it is downloaded on disk (or restart its idle clock
- * when already loaded). Convergence and load-join live in the engine.
+ * prewarms the macOS live-speech helper and asks this machine's engine to warm
+ * its model; the engine ignores missing models, unsupported processors, active
+ * sessions and repeated calls.
  */
 export function prewarmVoice(): void {
   prewarmLiveSpeech();
-  warmVoiceEngine();
-}
-
-function warmVoiceEngine(): void {
-  if (own) return;
-  if (state().session !== null) return;
-  const model = state().model;
-  if (model === null) {
-    warmWanted = true;
-    return;
-  }
-  if (model.state !== "ready") return;
-  warmWanted = !link?.events.voiceModelWarm();
+  if (!own) link?.events.voiceModelWarm();
 }
 
 function startLive(sessionId: string): void {
@@ -343,10 +329,8 @@ function receiveLiveEvent(event: LiveSpeechEvent): void {
 /** Gives the controller the window's actions and socket, or takes them back (`null`); answers the link it replaces. */
 export function configureVoice(next: VoiceLink | null): VoiceLink | null {
   const before = link;
-  const wantedWarm = before === null && next !== null && warmWanted;
   if (before !== next) loseVoiceConnection();
   link = next;
-  if (wantedWarm) warmWanted = true;
   // A box drawn in the same render as the window's connection asked before the link was set.
   if (next && modelWanted) readVoiceModel();
   return before;
@@ -557,7 +541,6 @@ export function clearVoiceLine(box: string): void {
 export function loseVoiceConnection(): void {
   const was = waiting;
   waiting = null;
-  warmWanted = false;
   window.clearTimeout(waitTimer);
   if (was?.mode === "talk") talkHooks?.ended(was.box);
   end();
@@ -664,8 +647,6 @@ export function voiceModelUnread(): boolean {
 }
 
 function heardModel(model: VoiceModel): void {
-  const wantedWarm = warmWanted;
-  warmWanted = false;
   set({ model });
   if (finalDue !== null && model.state !== "loading") waitForFinal(finalDue);
   if (model.state === "failed") log(`model failed: ${model.reason ?? "unknown"}`);
@@ -675,7 +656,6 @@ function heardModel(model: VoiceModel): void {
   if (asked === null) {
     const line = state().line;
     if (line?.kind === "model" && modelPresent(model)) set({ line: null });
-    if (wantedWarm && model.state === "ready" && state().session === null) warmVoiceEngine();
     return;
   }
   if (modelPresent(model)) void start(asked.box, asked.mode);
