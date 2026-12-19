@@ -329,42 +329,56 @@ fn room_turn_ends(runtime: &mut Runtime, send: &super::seat::Send) {
     ));
 }
 
-/// Round-3 decision 9 (아침 묶음, S16 가): runs of one bot that started for
-/// the same time and found something within ten minutes of the first one's
-/// result are told by the main bot once; a quiet one is not waited for and
-/// not in it (decision 16), and a run that ends past the ten minutes comes on
-/// its own. The clock is the one handed to each tick.
+/// Three automations of the default bot at one time, each run's message
+/// sent in its thread: the run turns, in the order they were sent.
+fn three_at_once(
+    runtime: &mut Runtime,
+    received: &std::sync::mpsc::Receiver<super::worker::Order>,
+) -> (u64, [super::seat::Send; 3]) {
+    let time = later();
+    let (_, due) = add_named(runtime, "Questions", &time);
+    add_named(runtime, "Ads", &time);
+    add_named(runtime, "Comments", &time);
+    assert!(runtime.tick_automations(due));
+    settle(runtime, due);
+    (due, [(); 3].map(|()| sent(received)))
+}
+
+/// When run `send`'s reply came, which its result is told from.
+fn replied_at(runtime: &Runtime, send: &super::seat::Send) -> u64 {
+    runtime
+        .desk
+        .threads
+        .line(send.thread)
+        .unwrap()
+        .last_reply_at_ms
+        .unwrap()
+}
+
+/// Round-3 decision 9 (아침 묶음, S16 가; manage c1): runs of one bot that
+/// started for the same time and found something within ten minutes of the
+/// first one's result are told by the main bot once; a quiet one is not
+/// waited for and not in it (decision 16). The clock is the one handed to
+/// each tick.
 #[test]
 fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_result() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let time = later();
-    let (_, due) = add_named(&mut runtime, "Questions", &time);
-    add_named(&mut runtime, "Ads", &time);
-    add_named(&mut runtime, "Comments", &time);
-    assert!(runtime.tick_automations(due));
-    settle(&mut runtime, due);
-
-    let found = answer(&mut runtime, &received, None, due + 10_000);
-    let first = runtime
-        .desk
-        .threads
-        .line(found.thread)
-        .unwrap()
-        .last_reply_at_ms
-        .unwrap();
+    let (due, [found, quiet, last]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, &found, None, due + 10_000);
+    let first = replied_at(&runtime, &found);
     assert!(
         !runtime.tick_desk_results(first + 60_000),
         "the others of its time still run"
     );
-    let quiet = answer(
+    answer_to(
         &mut runtime,
-        &received,
+        &quiet,
         Some(crate::automations::Outcome::Nothing),
         due + 20_000,
     );
     assert!(!runtime.tick_desk_results(first + 6 * MINUTE_MS));
-    let last = answer(&mut runtime, &received, None, due + 30_000);
+    answer_to(&mut runtime, &last, None, due + 30_000);
     assert!(runtime.tick_desk_results(first + 8 * MINUTE_MS));
     let told = sent(&received);
     assert_eq!(told.thread, ROOM);
@@ -379,21 +393,17 @@ fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_resu
     );
     room_turn_ends(&mut runtime, &told);
     assert!(!runtime.tick_desk_results(u64::MAX), "told once");
+}
 
-    // The next day the first result waits ten minutes at most; the run that
-    // ends after them comes on its own.
-    let next = due + DAY_MS;
-    assert!(runtime.tick_automations(next));
-    settle(&mut runtime, next);
-    let [early, quiet, late] = [(); 3].map(|()| sent(&received));
-    answer_to(&mut runtime, &early, None, next + 10_000);
-    let first = runtime
-        .desk
-        .threads
-        .line(early.thread)
-        .unwrap()
-        .last_reply_at_ms
-        .unwrap();
+/// Round-3 decision 9: the first result of a time waits ten minutes at
+/// most, and a run of that time that ends after them comes on its own.
+#[test]
+fn a_run_that_ends_past_ten_minutes_of_the_first_result_comes_on_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (due, [early, quiet, late]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, &early, None, due + 10_000);
+    let first = replied_at(&runtime, &early);
     let bundle = super::results::BUNDLE_MS;
     assert!(!runtime.tick_desk_results(first + bundle - 1));
     assert!(runtime.tick_desk_results(first + bundle));
@@ -404,12 +414,39 @@ fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_resu
         &mut runtime,
         &quiet,
         Some(crate::automations::Outcome::Nothing),
-        next + 20_000,
+        due + 20_000,
     );
-    answer_to(&mut runtime, &late, None, next + 30_000);
+    answer_to(&mut runtime, &late, None, due + 30_000);
     assert!(runtime.tick_desk_results(u64::MAX));
     let told = sent(&received);
     assert_eq!(results_in(&told), [late.thread], "on its own");
+}
+
+/// ADR 0070 `RunMark`: the first run, whose message is the head of the
+/// thread it made, marks the head's author with how it ended, so the thread
+/// folds a quiet first run as it folds a later one.
+#[test]
+fn a_quiet_first_run_marks_the_head_of_the_thread_it_made() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    let send = answer(
+        &mut runtime,
+        &received,
+        Some(crate::automations::Outcome::Nothing),
+        due + 10_000,
+    );
+    assert_eq!(show(&mut runtime, &id)["outcomes"]["quiet"], 1);
+    let page = thread_call(&mut runtime, json!({"read": {"thread": send.thread}})).unwrap();
+    let run = &page["head"]["author"]["run"];
+    assert_eq!(
+        (&run["number"], &run["outcome"]),
+        (&json!(1), &json!("nothing")),
+        "{}",
+        page["head"]
+    );
 }
 
 /// Round-3 `정리 묻기` (S16 다): the quiet run that makes an automation one

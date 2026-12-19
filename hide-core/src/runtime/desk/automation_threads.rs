@@ -349,30 +349,46 @@ impl Runtime {
     }
 
     /// Run message `item` of thread `thread` carries how its run ended
-    /// (`RunMark`), which the thread folds a quiet run by; the turn under
-    /// way holds the thread's body.
+    /// (`RunMark`), which the thread folds a quiet run by: a message in its
+    /// conversation, or the thread's head, whose author is the line's
+    /// opener, for the first run, which made the thread. The turn under way
+    /// holds the thread's body.
     pub(in crate::runtime) fn desk_automation_mark(
         &mut self,
         thread: u64,
         item: u64,
         mark: crate::automations::RunMark,
     ) {
-        let marked = self.desk.threads.body_mut(thread).and_then(|body| {
-            body.conversation
-                .items
-                .iter_mut()
-                .find_map(|placed| match placed {
-                    DeskItem::User {
-                        id,
-                        author: crate::model::DeskThreadOpener::Automation { run, .. },
-                        ..
-                    } if *id == item => {
-                        *run = Some(mark.clone());
-                        Some(())
-                    }
-                    _ => None,
-                })
-        });
+        let marked = self
+            .desk
+            .threads
+            .parts_mut(thread)
+            .and_then(|(line, body)| {
+                let head = line.head_item == Some(item)
+                    && match &mut line.opener {
+                        crate::model::DeskThreadOpener::Automation { run, .. } => {
+                            *run = Some(mark.clone());
+                            true
+                        }
+                        _ => false,
+                    };
+                let placed = body
+                    .conversation
+                    .items
+                    .iter_mut()
+                    .find_map(|placed| match placed {
+                        DeskItem::User {
+                            id,
+                            author: crate::model::DeskThreadOpener::Automation { run, .. },
+                            ..
+                        } if *id == item => {
+                            *run = Some(mark.clone());
+                            Some(())
+                        }
+                        _ => None,
+                    });
+                (head || placed.is_some()).then_some(())
+            });
         match marked {
             Some(()) => self.desk.threads.changed(thread),
             None => crate::diagnostic!(serde_json::json!({
