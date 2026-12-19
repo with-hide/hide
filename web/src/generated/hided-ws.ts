@@ -1549,12 +1549,14 @@ export interface VoiceModel {
   size_bytes: number;
 }
 /**
- * Payload of a voice_phrase frame: one phrase's text, `index` counting the session's phrases from 0. A pause with no words in it sends nothing.
+ * Payload of a voice_phrase frame: one phrase's text, `index` counting the session's phrases from 0. A pause with no words in it sends nothing. `start_ms` and `end_ms` are its audio's span, in milliseconds of the session's audio from the first sample the session took (from 300 ms before its first sound to 200 ms after its last): when it was said, however late the engine writes it down, which talk mode's echo test judges by. A daemon from before them sends neither, and its phrase is taken as said when it arrives.
  */
 export interface VoicePhrase {
   session: string;
   index: number;
   text: string;
+  start_ms?: number;
+  end_ms?: number;
 }
 /**
  * Payload of a voice_utterance_end frame: the person stopped talking for a while after speech, so a window in talk mode may send what it has. The session goes on listening.

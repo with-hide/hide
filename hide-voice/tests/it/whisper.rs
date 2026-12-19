@@ -131,11 +131,13 @@ fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
             Event::Phrase {
                 index: 0,
                 text: first,
+                ..
             },
             Event::UtteranceEnd,
             Event::Phrase {
                 index: 1,
                 text: second,
+                ..
             },
             Event::Final {
                 text,
@@ -185,22 +187,35 @@ fn a_spoken_recording_splits_where_its_speaker_paused() {
         true,
     );
     let events = dictate(&voice, Some("ko"));
+    let [
+        Event::Phrase {
+            index: 0,
+            text: first,
+            start_ms: first_start,
+            end_ms: first_end,
+        },
+        Event::UtteranceEnd,
+        Event::Phrase {
+            index: 1,
+            text: second,
+            start_ms: second_start,
+            end_ms: second_end,
+        },
+        Event::Final {
+            text: whole,
+            capped: false,
+        },
+    ] = events.as_slice()
+    else {
+        panic!("{events:?}");
+    };
     assert_eq!(
-        events,
-        [
-            Event::Phrase {
-                index: 0,
-                text: "phrase 1".to_owned()
-            },
-            Event::UtteranceEnd,
-            Event::Phrase {
-                index: 1,
-                text: "phrase 2".to_owned()
-            },
-            Event::Final {
-                text: "phrase 1 phrase 2".to_owned(),
-                capped: false
-            },
-        ]
+        (first.as_str(), second.as_str(), whole.as_str()),
+        ("phrase 1", "phrase 2", "phrase 1 phrase 2")
     );
+    // Each phrase's span says when it was said: the second starts after
+    // the pause, less the 200 ms kept after the first and the 300 ms
+    // before the second.
+    assert!(first_start < first_end && first_end < second_start && second_start < second_end);
+    assert!(second_start - first_end >= 500, "{events:?}");
 }

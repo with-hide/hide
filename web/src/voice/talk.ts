@@ -14,24 +14,21 @@ import { useEffect, useRef } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import type { DeskItem } from "../snapshot";
-import { closeTalkVoice, hookTalk, pressVoice, stopTalkTurn, useVoiceStore, type VoiceSession } from "./dictation";
+import { closeTalkVoice, hookTalk, pressVoice, stopTalkTurn, useVoiceStore, type Said, type VoiceSession } from "./dictation";
 import { isEcho } from "./echo";
 import { readAloud, speechParts, stopReading, voicesReady, type SpeechWords } from "./speech";
 
 /**
- * How long after a reading ends a phrase is still compared with it: about twice what this machine's engine took to write
- * a phrase down in this talk (from a turn's stop to its final) plus a second, at least `ECHO_GRACE_MIN_MS` (a Mac's GPU
- * writes one in under a second) and at most `ECHO_GRACE_MAX_MS` (a processor without a GPU takes several), and the least
- * until a turn was measured. It is short where it can be, since it is when the person answers.
+ * How soon after a reading ends a phrase that starts is still compared with it, by when it was said (`Said`), however late
+ * the engine writes it down: the voice's end may come before the speakers fall silent and the room's echo, and the
+ * window's clock for a session's audio is a frame's length off at most. It is short, since it is when the person answers.
  */
-export const ECHO_GRACE_MIN_MS = 3000;
-export const ECHO_GRACE_MAX_MS = 10_000;
-
-/** The grace after a reading for a phrase that took `phraseMs` to write down, or the least before one was measured. */
-export function echoGrace(phraseMs: number | null): number {
-  if (phraseMs === null) return ECHO_GRACE_MIN_MS;
-  return Math.min(ECHO_GRACE_MAX_MS, Math.max(ECHO_GRACE_MIN_MS, 2 * phraseMs + 1000));
-}
+export const ECHO_GRACE_MS = 3000;
+/**
+ * The readings kept for the echo test, the newest last: a phrase said during one of them may come long after the next one
+ * started, on a processor without a GPU twenty seconds and more behind.
+ */
+export const READINGS_KEPT = 4;
 
 /** What the talk bar says. */
 export type TalkPhase = "listening" | "converting" | "answering" | "reading";
@@ -50,8 +47,8 @@ export const HELD_TURNS = 8;
 
 export type TalkState = {
   box: string;
-  /** When talk started: an answer older than this is not the talk's to read. */
-  since: number;
+  /** This talk, numbered in the window: the answers it reads are counted from its start (`useTalkAnswers`). */
+  id: number;
   /** A turn's words are being finished (the person paused, the engine writes the last phrase). */
   converting: boolean;
   /** Turns waiting for the box to send them (`TalkSend`'s `later`). */
@@ -79,13 +76,13 @@ const ports = new Map<string, TalkSend>();
 /** The words said in a skipped code block's or table's place, in the interface's language, put by the box. */
 let skipWords: SpeechWords = { code: "", table: "", rest: "" };
 /**
- * The answers read lately for the echo test: every sentence of the one being read and of the one before it, each with
- * when its reading ended (null while it reads), kept until the grace after that end; the engine may join several read
- * sentences into one phrase, or write one down long after it was said.
+ * The answers read lately for the echo test, the newest last, at most `READINGS_KEPT`: every sentence of each, with when
+ * its reading started and ended (null while it reads), on this window's clock as a phrase's `Said` is; the engine may join
+ * several read sentences into one phrase, or write one down long after it was said.
  */
-let lately: { parts: string[]; ended: number | null }[] = [];
-/** What this machine's engine took to write down this talk's last measured phrase, for the grace (`echoGrace`). */
-let phraseMs: number | null = null;
+let lately: { parts: string[]; started: number; ended: number | null }[] = [];
+/** Talks started in this window, which number them. */
+let talks = 0;
 /** Answers waiting to be read after the one being read. */
 let queue: { id: number; text: string }[] = [];
 /** Turns the box could not send yet, oldest first, offered again every `HOLD_RETRY_MS`. */
@@ -117,8 +114,8 @@ export function startTalk(box: string): void {
   }
   lately = [];
   queue = [];
-  phraseMs = null;
-  useTalkStore.setState({ talk: { box, since: Date.now(), converting: false, held: 0, awaiting: false, reading: null, voice: null } });
+  talks += 1;
+  useTalkStore.setState({ talk: { box, id: talks, converting: false, held: 0, awaiting: false, reading: null, voice: null } });
   void voicesReady().then((voice) => {
     if (talkNow()?.box !== box) return;
     if (!voice) log("no voice to read with: answers only show");
@@ -147,10 +144,13 @@ function over(): void {
   useTalkStore.setState({ talk: null });
 }
 
-/** The sentences of the answers being read now or within the grace after their reading ended. */
-function readingNow(at: number): string[] {
-  lately = lately.filter((one) => one.ended === null || at - one.ended <= echoGrace(phraseMs));
-  return lately.flatMap((one) => one.parts);
+/**
+ * The readings a phrase said at `said` may have heard back: those it overlaps, or that ended at most `ECHO_GRACE_MS` before
+ * it started; `during` when it overlaps one, said while the voice read.
+ */
+function readAround(said: Said): { parts: string[]; during: boolean } {
+  const near = lately.filter((one) => said.to >= one.started && (one.ended === null || said.from <= one.ended + ECHO_GRACE_MS));
+  return { parts: near.flatMap((one) => one.parts), during: near.some((one) => one.ended === null || said.from <= one.ended) };
 }
 
 /** The answer being read ends now (read through, stopped or failed): its grace starts. */
@@ -159,12 +159,15 @@ function readingEnded(): void {
   lately = lately.map((one) => (one.ended === null ? { ...one, ended: at } : one));
 }
 
-/** A phrase heard: the reading heard back is dropped; the person's words stop the reading and are kept. */
-function heard(text: string): boolean {
+/**
+ * A phrase heard, said at `said`: the reading heard back is dropped, judged by when it was said rather than when its text
+ * came; the person's words stop the reading and are kept.
+ */
+function heard(text: string, said: Said): boolean {
   const talk = talkNow();
   if (talk === null) return false;
-  const reading = readingNow(Date.now());
-  if (reading.length > 0 && isEcho(text, reading, talk.reading !== null)) {
+  const reading = readAround(said);
+  if (reading.parts.length > 0 && isEcho(text, reading.parts, reading.during)) {
     // Said in the log, never the words: a person who finds a reply ignored can read that it was taken for the reading.
     log(`a phrase of ${[...text].length} characters was taken for the reading heard back and dropped`);
     return false;
@@ -181,10 +184,9 @@ function heard(text: string): boolean {
 }
 
 /** The turn's words go: the core takes them as a message marked spoken, and the next turn listens meanwhile. */
-function finished(text: string, capped: boolean, took: number | null): void {
+function finished(text: string, capped: boolean): void {
   const talk = talkNow();
   if (talk === null) return;
-  if (took !== null) phraseMs = took;
   setTalk({ converting: false });
   if (!text) return;
   if (capped) log("a turn reached the two-minute cap: what was heard goes");
@@ -244,9 +246,9 @@ function readNext(): void {
   if (!next || talk === null) return;
   const parts = speechParts(next.text, skipWords);
   setTalk({ reading: next.id });
-  // Every sentence of this answer is compared from its first word on, with the answer before it.
+  // Every sentence of this answer is compared from its first word on, with the answers read before it.
   readingEnded();
-  lately = [...lately.slice(-1), { parts, ended: null }];
+  lately = [...lately.slice(1 - READINGS_KEPT), { parts, started: Date.now(), ended: null }];
   readAloud(
     parts,
     (end, why) => {
@@ -309,27 +311,40 @@ export function useTalkPort(box: string | null | undefined, send: TalkSend | und
   }, [code, table, rest]);
 }
 
+/** The newest time among `items`, on the clock of the core that keeps them; null when none has one. */
+function newest(items: readonly DeskItem[]): number | null {
+  let at: number | null = null;
+  for (const item of items) if ("at_ms" in item && (at === null || item.at_ms > at)) at = item.at_ms;
+  return at;
+}
+
 /**
- * The answers of the conversation box `box` sends to, as they land: each reply written since the talk started and not
- * seen before goes to talk once (`talkAnswered`). An older page drawn during the talk (이전 대화 보기, a find) and a page
- * that arrived after the start hold only older replies, so nothing of them is read.
+ * The answers of the conversation box `box` sends to, as they land: each reply that came after the talk started goes to
+ * talk once (`talkAnswered`). What the conversation held when the talk started, or when it first drew a timed post during
+ * it, is not an answer, and neither is a reply older than the newest of those (`floor`): an older page drawn during the
+ * talk (이전 대화 보기, a find) holds only those. Times are compared on one clock, the core's that wrote the posts
+ * (`at_ms`), never with this window's: a device's conversation drawn here carries its own machine's clock, which may be
+ * minutes off this one's.
  */
 export function useTalkAnswers(box: string | null | undefined, items: readonly DeskItem[]): void {
-  const talk = useTalkStore((s) => (box && s.talk?.box === box ? s.talk.since : null));
-  const seen = useRef<Set<number> | null>(null);
+  const talk = useTalkStore((s) => (box && s.talk?.box === box ? s.talk.id : null));
+  const start = useRef<{ talk: number; seen: Set<number>; floor: number | null } | null>(null);
   useEffect(() => {
     if (talk === null || !box) {
-      seen.current = null;
+      start.current = null;
       return;
     }
-    // What stood when talk started, or when this conversation first drew during it, is not an answer to it.
-    if (seen.current === null) {
-      seen.current = new Set(items.filter((item) => item.kind !== "reply" || item.at_ms < talk).map((item) => item.id));
+    if (start.current?.talk !== talk) start.current = { talk, seen: new Set(), floor: null };
+    const { seen, floor } = start.current;
+    if (floor === null) {
+      for (const item of items) seen.add(item.id);
+      start.current.floor = newest(items);
+      return;
     }
     for (const item of items) {
-      if (item.kind !== "reply" || item.at_ms < talk || seen.current.has(item.id)) continue;
-      seen.current.add(item.id);
-      talkAnswered(box, { id: item.id, text: item.text.trim() });
+      if (item.kind !== "reply" || seen.has(item.id)) continue;
+      seen.add(item.id);
+      if (item.at_ms >= floor) talkAnswered(box, { id: item.id, text: item.text.trim() });
     }
   }, [box, talk, items]);
 }

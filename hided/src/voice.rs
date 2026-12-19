@@ -308,9 +308,14 @@ impl Connection {
             self.let_go();
         }
         Some(match event {
-            Event::Phrase { index, text } => frame(
+            Event::Phrase {
+                index,
+                text,
+                start_ms,
+                end_ms,
+            } => frame(
                 "voice_phrase",
-                json!({"session": session, "index": index, "text": text}),
+                json!({"session": session, "index": index, "text": text, "start_ms": start_ms, "end_ms": end_ms}),
             ),
             Event::UtteranceEnd => frame("voice_utterance_end", json!({"session": session})),
             Event::Final { text, capped } => {

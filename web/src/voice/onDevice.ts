@@ -173,7 +173,9 @@ function heard(current: VoiceSession, text: string): void {
   // stop the reading (`talk.ts`). After that the turn is theirs.
   if (!turn.person) {
     const hooks = talkHooksNow();
-    if (hooks && !hooks.heard(kept)) {
+    // The recognizer writes words as they are said: they were said now.
+    const now = Date.now();
+    if (hooks && !hooks.heard(kept, { from: now, to: now })) {
       turn.echoWords = all.length;
       return;
     }
@@ -235,7 +237,6 @@ function stopTurn(): void {
 async function finishTurn(current: VoiceSession, cap: boolean): Promise<void> {
   set({ session: { ...current, phase: "finishing" } });
   clearTimers();
-  const stopped = Date.now();
   let text: string;
   try {
     text = await recognizer!.stop(current.id);
@@ -246,7 +247,7 @@ async function finishTurn(current: VoiceSession, cap: boolean): Promise<void> {
   if (state().session?.id !== current.id) return;
   // What the recognizer heard of the reading is not the person's; a turn that was only that sends nothing.
   const kept = turn.person ? words(text).slice(turn.echoWords).join(" ") : "";
-  talkHooksNow()?.finished(kept, cap, cap ? null : Date.now() - stopped);
+  talkHooksNow()?.finished(kept, cap);
   // Talk ended while it took the words: nothing more listens.
   if (state().session?.id !== current.id) return;
   await start(current.box, "talk", true);

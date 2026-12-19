@@ -351,9 +351,9 @@ impl Session {
         self.heard += samples.len();
         for heard in segmenter.feed(&samples) {
             let job = match heard {
-                Segment::Phrase(samples) => Job::Phrase {
+                Segment::Phrase(phrase) => Job::Phrase {
                     session: self.session,
-                    samples,
+                    phrase,
                 },
                 Segment::UtteranceEnd => Job::UtteranceEnd {
                     session: self.session,
@@ -387,11 +387,11 @@ impl Session {
         let Some(segmenter) = self.segmenter.take() else {
             return Ok(());
         };
-        if let Some(samples) = segmenter.finish() {
+        if let Some(phrase) = segmenter.finish() {
             self.jobs
                 .send(Job::Phrase {
                     session: self.session,
-                    samples,
+                    phrase,
                 })
                 .map_err(|_| AudioError::EngineGone)?;
         }

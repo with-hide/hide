@@ -45,17 +45,30 @@ const MIN_LEVEL: f32 = 0.006;
 /// What the detector heard in the samples it was given.
 #[derive(Debug, PartialEq)]
 pub enum Heard {
-    /// A finished phrase's samples, from just before its first sound to a
-    /// little after its last.
-    Phrase(Vec<i16>),
+    /// A finished phrase.
+    Phrase(Phrase),
     /// The person has been quiet for [`UTTERANCE_PAUSE_MS`] after speech.
     UtteranceEnd,
+}
+
+/// A phrase's samples, from just before its first sound to a little after
+/// its last, and where the first of them stands in the recording, counted
+/// in samples from its start: what says when it was said, however late its
+/// text is written.
+#[derive(Debug, PartialEq)]
+pub struct Phrase {
+    pub samples: Vec<i16>,
+    pub start: usize,
 }
 
 /// The detector's state across the chunks of one recording.
 #[derive(Debug)]
 pub struct Segmenter {
     partial: Vec<i16>,
+    /// The samples taken in whole frames so far.
+    seen: usize,
+    /// Where the phrase under way starts in the recording.
+    start: usize,
     levels: VecDeque<f32>,
     pre: VecDeque<i16>,
     phrase: Vec<i16>,
@@ -71,6 +84,8 @@ impl Default for Segmenter {
     fn default() -> Self {
         Self {
             partial: Vec::with_capacity(FRAME),
+            seen: 0,
+            start: 0,
             levels: VecDeque::with_capacity(frames(FLOOR_WINDOW_MS)),
             pre: VecDeque::with_capacity(PRE_ROLL_MS * RATE / 1000),
             phrase: Vec::new(),
@@ -104,15 +119,22 @@ impl Segmenter {
 
     /// Ends the recording: the phrase under way, if it holds speech, with
     /// the samples not yet a whole frame.
-    pub fn finish(mut self) -> Option<Vec<i16>> {
+    pub fn finish(mut self) -> Option<Phrase> {
         if !self.in_phrase {
             return None;
         }
         self.phrase.extend_from_slice(&self.partial);
-        (self.speech_frames >= frames(MIN_SPEECH_MS)).then_some(self.phrase)
+        (self.speech_frames >= frames(MIN_SPEECH_MS)).then_some(Phrase {
+            samples: self.phrase,
+            start: self.start,
+        })
     }
 
     fn frame(&mut self, frame: &[i16], heard: &mut Vec<Heard>) {
+        // What comes before a phrase is always the samples just before this
+        // frame, so a phrase starts that many samples before it.
+        let at = self.seen;
+        self.seen += frame.len();
         let level = level(frame);
         let speech = level > MIN_LEVEL && level > self.floor() * OVER_FLOOR;
         if self.levels.len() == frames(FLOOR_WINDOW_MS) {
@@ -122,6 +144,7 @@ impl Segmenter {
         if !self.in_phrase {
             if speech {
                 self.in_phrase = true;
+                self.start = at - self.pre.len();
                 self.phrase = self.pre.drain(..).collect();
                 self.phrase.extend_from_slice(frame);
                 self.speech_frames = 1;
@@ -160,7 +183,10 @@ impl Segmenter {
         let phrase = std::mem::take(&mut self.phrase);
         self.in_phrase = false;
         if self.speech_frames >= frames(MIN_SPEECH_MS) {
-            heard.push(Heard::Phrase(phrase));
+            heard.push(Heard::Phrase(Phrase {
+                samples: phrase,
+                start: self.start,
+            }));
             self.utterance_open = true;
             self.quiet_frames = self.silent_frames;
         }
@@ -217,7 +243,7 @@ mod tests {
         heard
             .iter()
             .map(|heard| match heard {
-                Heard::Phrase(samples) => Some(samples.len() * 1000 / RATE),
+                Heard::Phrase(phrase) => Some(phrase.samples.len() * 1000 / RATE),
                 Heard::UtteranceEnd => None,
             })
             .collect()
@@ -234,6 +260,26 @@ mod tests {
         let heard = feed_in_chunks(&mut segmenter, &audio);
         // Each phrase keeps 300 ms before it and 200 ms after it.
         assert_eq!(lengths(&heard), vec![Some(1_500), Some(1_300), None]);
+    }
+
+    #[test]
+    fn each_phrase_says_where_it_starts_in_the_recording() {
+        let mut segmenter = Segmenter::default();
+        let mut audio = hush(500);
+        audio.extend(speech(1_000));
+        audio.extend(hush(2_000));
+        audio.extend(speech(800));
+        audio.extend(hush(700));
+        let starts: Vec<usize> = feed_in_chunks(&mut segmenter, &audio)
+            .iter()
+            .filter_map(|heard| match heard {
+                Heard::Phrase(phrase) => Some(phrase.start * 1000 / RATE),
+                Heard::UtteranceEnd => None,
+            })
+            .collect();
+        // Each from 300 ms before its first sound: 500 - 300, and
+        // 500 + 1,000 + 2,000 - 300.
+        assert_eq!(starts, vec![200, 3_200]);
     }
 
     #[test]
@@ -277,7 +323,8 @@ mod tests {
         // The rest is the phrase under way, which the end of the recording
         // hands over.
         let rest = segmenter.finish().expect("the speech after the cut");
-        assert_eq!(rest.len() * 1000 / RATE, 5_000);
+        assert_eq!(rest.samples.len() * 1000 / RATE, 5_000);
+        assert_eq!(rest.start * 1000 / RATE, MAX_PHRASE_MS);
     }
 
     #[test]
@@ -289,7 +336,7 @@ mod tests {
         let fan = tone(4_000, 0.02);
         let first = feed_in_chunks(&mut segmenter, &fan);
         assert!(
-            matches!(first.as_slice(), [Heard::Phrase(_), Heard::UtteranceEnd]),
+            matches!(first.as_slice(), [Heard::Phrase { .. }, Heard::UtteranceEnd]),
             "{first:?}"
         );
         assert!(feed_in_chunks(&mut segmenter, &tone(4_000, 0.02)).is_empty());
@@ -306,7 +353,10 @@ mod tests {
     fn finishing_mid_phrase_hands_over_its_samples_and_silence_hands_none() {
         let mut segmenter = Segmenter::default();
         assert!(feed_in_chunks(&mut segmenter, &speech(700)).is_empty());
-        assert_eq!(segmenter.finish().map(|s| s.len() * 1000 / RATE), Some(700));
+        assert_eq!(
+            segmenter.finish().map(|s| (s.start, s.samples.len() * 1000 / RATE)),
+            Some((0, 700))
+        );
         let mut quiet = Segmenter::default();
         feed_in_chunks(&mut quiet, &hush(1_000));
         assert_eq!(quiet.finish(), None);
