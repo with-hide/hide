@@ -441,7 +441,7 @@ fn a_stored_bots_folded_migrates_once_into_sidebar_sections_and_is_dropped_from_
         &crate::desk::Stored::default(),
     ))
     .unwrap();
-    legacy_desk["lane"]["bots_folded"] = serde_json::json!(true);
+    legacy_desk["panel_widths"] = serde_json::json!({ "bots_folded": true });
     std::fs::write(&desk_path, serde_json::to_vec(&legacy_desk).unwrap()).unwrap();
     let mut runtime = super::appearance::runtime_at(&state_path);
     let restored = crate::desk::restore(dir.path());
@@ -460,7 +460,7 @@ fn a_stored_bots_folded_migrates_once_into_sidebar_sections_and_is_dropped_from_
     let saved = std::fs::read(&desk_path).unwrap();
     let saved_json: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     assert!(
-        saved_json["lane"].get("bots_folded").is_none(),
+        saved_json["panel_widths"].get("bots_folded").is_none(),
         "bots_folded is never written back to desk.json after migration"
     );
 
