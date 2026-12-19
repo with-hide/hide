@@ -2,6 +2,7 @@ import AVFoundation
 import Capacitor
 import Speech
 import UIKit
+import os
 
 /// Dictation and talk mode's voice on the phone (docs/ui-behavior/voice-input.md, On the phone): the phone's own speech
 /// recognition turns the microphone into words as they are said, and the phone's own voice reads an answer aloud. No
@@ -48,12 +49,17 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     /// What the runs that ended wrote, and what the current run has written so far.
     private var committed = ""
     private var latest = ""
+    /// The phone's own recognition failed before it wrote a word (its model for the language is missing): Apple's server
+    /// recognition takes over for the rest of the session, and the page is told (`service`).
+    private var leftDevice = false
     private var stopCall: CAPPluginCall?
     private var stopTimer: Timer?
     private var lastLevel = Date.distantPast
     private var speakCall: CAPPluginCall?
     private var observers: [NSObjectProtocol] = []
     private var fileSource: Timer?
+    /// What went wrong, by its kind and code only: never a word heard.
+    private let log = Logger(subsystem: "me.grab.hide.ios", category: "speech")
 
     open override func load() {
         synthesizer.delegate = self
@@ -93,6 +99,7 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                 }
                 guard self.session == id else { call.reject("cancelled", "cancelled"); return }
                 if let refusal = self.begin(language: language, talk: talk) {
+                    self.log.error("speech start refused: \(refusal, privacy: .public)")
                     self.teardown()
                     call.reject(refusal, refusal)
                     return
@@ -122,9 +129,11 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         self.recognizer = recognizer
         committed = ""
         latest = ""
+        leftDevice = false
         do {
             try configureAudioSession()
         } catch {
+            log.error("speech audio session: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             return "failed"
         }
         if Self.fileStandIn != nil { return startRun() ? startFile() : "failed" }
@@ -159,7 +168,7 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
-        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        if recognizer.supportsOnDeviceRecognition && !leftDevice { request.requiresOnDeviceRecognition = true }
         self.request = request
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async { self?.heard(id: id, request: request, result: result, error: error) }
@@ -179,6 +188,14 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         committed = transcript()
         latest = ""
         if stopCall != nil { finish(); return }
+        if let error {
+            log.info("speech run ended: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
+        }
+        if let error, !Self.quiet(error), request.requiresOnDeviceRecognition, committed.isEmpty, recognizer?.isAvailable == true {
+            leftDevice = true
+            notifyListeners("service", data: ["session": id, "onDevice": false])
+            if startRun() { return }
+        }
         if let error, !Self.quiet(error) {
             // The recognizer gave up: say why, with what it had written.
             let reason = recognizer.map { !$0.supportsOnDeviceRecognition && !$0.isAvailable } == true ? "offline" : "failed"
