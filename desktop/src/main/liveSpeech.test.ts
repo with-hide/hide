@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { LiveSpeechEvent } from "../../../web/src/host";
 import type { LogFields } from "./log";
@@ -64,9 +65,11 @@ describe("live-speech framing and parsing", () => {
   });
 
   it("locates the helper in Contents/MacOS when packaged and dist/ when unpackaged", () => {
-    const present = new Set(["/app/Contents/MacOS/hide-live-speech", "/repo/desktop/dist/hide-live-speech"]);
-    expect(locateLiveSpeechHelper({ packaged: true, executableDir: "/app/Contents/MacOS", distDir: "/repo/desktop/dist", exists: (f) => present.has(f) })).toBe("/app/Contents/MacOS/hide-live-speech");
-    expect(locateLiveSpeechHelper({ packaged: false, executableDir: "/electron", distDir: "/repo/desktop/dist", exists: (f) => present.has(f) })).toBe("/repo/desktop/dist/hide-live-speech");
+    const packagedPath = path.join("/app/Contents/MacOS", "hide-live-speech");
+    const devPath = path.join("/repo/desktop/dist", "hide-live-speech");
+    const present = new Set([packagedPath, devPath]);
+    expect(locateLiveSpeechHelper({ packaged: true, executableDir: "/app/Contents/MacOS", distDir: "/repo/desktop/dist", exists: (f) => present.has(f) })).toBe(packagedPath);
+    expect(locateLiveSpeechHelper({ packaged: false, executableDir: "/electron", distDir: "/repo/desktop/dist", exists: (f) => present.has(f) })).toBe(devPath);
     expect(locateLiveSpeechHelper({ packaged: true, executableDir: "/missing", distDir: "/missing", exists: (f) => present.has(f) })).toBeNull();
   });
 });

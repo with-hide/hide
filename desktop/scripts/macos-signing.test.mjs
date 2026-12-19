@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { developerIdOptions, staple } from "./macos-signing.mjs";
 import { LIVE_SPEECH_HELPER } from "./live-speech.mjs";
@@ -46,11 +47,11 @@ describe("developerIdOptions", () => {
       { hided: APP_IDENTITY.identifier },
     );
     expect(options.osxSign.optionsForFile(`/out/hide.app/Contents/MacOS/${LIVE_SPEECH_HELPER}`)).toEqual({
-      entitlements: "/entitlements/executable.plist",
+      entitlements: path.join("/entitlements", "executable.plist"),
       additionalArguments: ["--identifier", APP_IDENTITY.identifier],
     });
     expect(options.osxSign.optionsForFile("/out/hide.app/Contents/MacOS/hide-notification-status")).toEqual({
-      entitlements: "/entitlements/executable.plist",
+      entitlements: path.join("/entitlements", "executable.plist"),
       additionalArguments: ["--identifier", APP_IDENTITY.identifier],
     });
   });
