@@ -522,9 +522,18 @@ async fn voice_model_warm_loads_once_and_does_nothing_when_missing_or_unsupporte
             .is_empty()
     );
     let mut models_seen = Vec::new();
-    let _phrase = assert_frame(&next_result(&mut window, &mut models_seen).await, "voicePhrase");
-    let _final = assert_frame(&next_result(&mut window, &mut models_seen).await, "voiceFinal");
-    assert!(models_seen.is_empty(), "no reload on start: {models_seen:?}");
+    let _phrase = assert_frame(
+        &next_result(&mut window, &mut models_seen).await,
+        "voicePhrase",
+    );
+    let _final = assert_frame(
+        &next_result(&mut window, &mut models_seen).await,
+        "voiceFinal",
+    );
+    assert!(
+        models_seen.is_empty(),
+        "no reload on start: {models_seen:?}"
+    );
     assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
 
     // Missing model or unsupported CPU: silent no-op (no error, no download).

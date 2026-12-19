@@ -348,8 +348,9 @@ pub(crate) fn run(body: Body) {
             Next::SessionTick => {
                 if let Some((run, texts)) = current.as_mut() {
                     let elapsed = clock.now().saturating_duration_since(run.started);
-                    let quiet = elapsed
-                        .saturating_sub(Duration::from_millis(run.heard_at.load(Ordering::Acquire)));
+                    let quiet = elapsed.saturating_sub(Duration::from_millis(
+                        run.heard_at.load(Ordering::Acquire),
+                    ));
                     let over = elapsed
                         > Duration::from_millis(crate::MAX_RECORDING_MS as u64) + RECORDING_GRACE;
                     if quiet >= stall || over {

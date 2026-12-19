@@ -1126,8 +1126,7 @@ mod tests {
             );
         }
         // Under any other HOME it reads as unset, as every test-only key.
-        let env =
-            from_map(&[(HOME, "/Users/example"), (HIDE_TEST_VOICE_IDLE_MS, "5000")]).unwrap();
+        let env = from_map(&[(HOME, "/Users/example"), (HIDE_TEST_VOICE_IDLE_MS, "5000")]).unwrap();
         assert_eq!(env.voice_test_idle, None);
     }
 

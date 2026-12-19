@@ -238,7 +238,12 @@ fn rig_with_clock(
 }
 
 fn rig_with(cpu: bool, model_on_disk: bool, load_fails: bool) -> Rig {
-    rig_with_clock(cpu, model_on_disk, load_fails, Arc::new(engine::SystemClock))
+    rig_with_clock(
+        cpu,
+        model_on_disk,
+        load_fails,
+        Arc::new(engine::SystemClock),
+    )
 }
 
 fn rig() -> Rig {
@@ -247,7 +252,12 @@ fn rig() -> Rig {
 
 fn rig_clock() -> (Rig, Arc<ManualClock>) {
     let clock = ManualClock::new();
-    let rig = rig_with_clock(true, true, false, Arc::clone(&clock) as Arc<dyn engine::Clock>);
+    let rig = rig_with_clock(
+        true,
+        true,
+        false,
+        Arc::clone(&clock) as Arc<dyn engine::Clock>,
+    );
     (rig, clock)
 }
 
