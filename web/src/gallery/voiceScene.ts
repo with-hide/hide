@@ -106,7 +106,7 @@ export function useVoiceScene(state: VoiceSceneState, box: string, now: number):
 
 /** A talk scene's state: what the window's dictation and talk stores hold for the box `box` that talks. */
 export function talkSceneState(state: VoiceSceneState, box: string, now: number): { voice: Partial<VoiceState>; talk: TalkState | null } {
-  const talk = (over: Partial<TalkState>): TalkState => ({ box, since: now - 60_000, converting: false, held: 0, awaiting: false, reading: null, voice: true, ...over });
+  const talk = (over: Partial<TalkState>): TalkState => ({ box, id: 1, converting: false, held: 0, awaiting: false, reading: null, voice: true, ...over });
   const turn = (phase: "listening" | "finishing", phrases: string[]) => ({ id: "scene", box, mode: "talk" as const, phase, phrases, startedAt: now - 4_000 });
   switch (state) {
     case "talk-listening":
@@ -161,7 +161,7 @@ export function phoneVoiceStandIn(): () => void {
 
 /** The phone's dictation and talk stores as the scene `state` draws the box `box`. */
 export function phoneVoiceSceneState(state: PhoneVoiceSceneState, box: string, now: number): { voice: Partial<VoiceState>; talk: TalkState | null } {
-  const talk = (over: Partial<TalkState>): TalkState => ({ box, since: now - 60_000, converting: false, held: 0, awaiting: false, reading: null, voice: true, ...over });
+  const talk = (over: Partial<TalkState>): TalkState => ({ box, id: 1, converting: false, held: 0, awaiting: false, reading: null, voice: true, ...over });
   const listening = (mode: "dictate" | "talk", phrases: string[]) => ({ id: "scene", box, mode, phase: "listening" as const, phrases, startedAt: now - 5_000, tentative: true });
   const voice: Partial<VoiceState> = { model: null, line: null, filled: null, session: null, levels: QUIET_LEVELS };
   switch (state) {

@@ -3,14 +3,15 @@
 // the window's events written down, and a stand-in system voice the test reads through, so a whole talk runs here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mic = vi.hoisted(() => ({ opened: 0, closed: 0 }));
+const mic = vi.hoisted(() => ({ opened: 0, closed: 0, onFrame: null as ((frame: Int16Array, level: number) => void) | null }));
 vi.mock("./microphone", async (actual) => {
   const real = await actual<typeof import("./microphone")>();
   return {
     ...real,
     microphoneSupported: () => true,
-    openMicrophone: async () => {
+    openMicrophone: async (onFrame: (frame: Int16Array, level: number) => void) => {
       mic.opened += 1;
+      mic.onFrame = onFrame;
       return { finish: async () => undefined, close: () => void (mic.closed += 1) };
     },
   };
@@ -22,7 +23,7 @@ import type { DeskItem } from "../snapshot";
 import { useShellStore } from "../store";
 import { configureVoice, hideVoice, loseVoiceConnection, pressVoice, receiveVoiceFrame, releaseVoiceBox, useVoiceStore, type VoiceLink } from "./dictation";
 import { configureSpeech, VOICES_WAIT_MS, type SpeechHost } from "./speech";
-import { echoGrace, endTalk, HOLD_RETRY_MS, openTalkPort, startTalk, talkAnswered, talkBusy, talkPhase, useTalkAnswers, useTalkStore } from "./talk";
+import { ECHO_GRACE_MS, endTalk, HOLD_RETRY_MS, openTalkPort, startTalk, talkAnswered, talkBusy, talkPhase, useTalkAnswers, useTalkStore } from "./talk";
 
 type Sent = { kind: string; session?: string };
 let sent: Sent[];
@@ -79,7 +80,22 @@ const phase = () => {
   const talk = useTalkStore.getState().talk;
   return talk ? talkPhase(talk, session(), busy) : null;
 };
-const phrase = (index: number, text: string) => receiveVoiceFrame({ type: "voice_phrase", payload: { session: session()!.id, index, text } });
+/** When the session listening now began to get sound: the microphone's first frame for it, 0.1 s of audio, went out then. */
+let audio: { id: string; at: number } | null = null;
+/** The microphone's next frame, the first of the session listening now. */
+function frame() {
+  mic.onFrame!(new Int16Array(1600), 0);
+  audio = { id: session()!.id, at: Date.now() - 100 };
+}
+/**
+ * The engine's phrase, said at `said` on the window's clock (by default the second before now): its span in the session's
+ * audio, as the engine counts it, however late it comes.
+ */
+function phrase(index: number, text: string, said = { from: Date.now() - 1000, to: Date.now() }) {
+  if (audio?.id !== session()!.id) frame();
+  const at = audio!.at;
+  receiveVoiceFrame({ type: "voice_phrase", payload: { session: session()!.id, index, text, start_ms: Math.max(0, said.from - at), end_ms: Math.max(0, said.to - at) } });
+}
 const pause = () => receiveVoiceFrame({ type: "voice_utterance_end", payload: { session: session()!.id } });
 /** The engine's final for the turn, and the box's answer to the turn it sent. */
 const final = async (capped = false) => {
@@ -100,7 +116,8 @@ beforeEach(() => {
   posted = [];
   answer = "taken";
   busy = false;
-  Object.assign(mic, { opened: 0, closed: 0 });
+  Object.assign(mic, { opened: 0, closed: 0, onFrame: null });
+  audio = null;
   Object.assign(voice, { queue: [], spoken: [], cancelled: 0, voices: [{ lang: "ko-KR", name: "Yuna" }] });
   configureVoice(link());
   configureSpeech({ host, utterance: (text) => ({ text, lang: "", voice: null }) as unknown as SpeechSynthesisUtterance });
@@ -363,53 +380,115 @@ describe("talk mode", () => {
   });
 });
 
-describe("the grace after a reading", () => {
+describe("the echo test, by when a phrase was said", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("follows this machine's time for a phrase, between three and ten seconds", () => {
-    expect([echoGrace(null), echoGrace(300), echoGrace(2500), echoGrace(4500)]).toEqual([3000, 3000, 6000, 10_000]);
-  });
-
-  /** One turn whose phrase the engine wrote down in `took` ms, its answer read through. */
-  async function turnRead(took: number, text: string) {
+  /** One turn, its answer read sentence by sentence, each `each` ms long; answers when the reading started and ended. */
+  async function turnRead(text: string, each = 1000) {
     await talking();
     phrase(0, "질문");
     pause();
-    vi.setSystemTime(Date.now() + took);
     await final();
+    // The next turn's session gets its first sound as it starts.
+    frame();
     busy = false;
     talkAnswered("room", { id: 9, text });
-    while (voice.queue.length > 0) readOn();
+    const started = Date.now();
+    while (voice.queue.length > 0) {
+      vi.setSystemTime(Date.now() + each);
+      readOn();
+    }
     expect(phase()).toBe("listening");
+    return { started, ended: Date.now() };
   }
 
-  it("takes a reply that reuses the answer's words as the person's once a fast machine's grace has passed", async () => {
+  it("takes a reply that reuses the answer's words as the person's when it was said after the grace", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    await turnRead(300, "CI 결과를 기다리는 중이에요.");
-    vi.setSystemTime(Date.now() + 3500);
-    phrase(0, "CI 결과 기다리는 중이야?");
+    const { ended } = await turnRead("CI 결과를 기다리는 중이에요.");
+    vi.setSystemTime(ended + ECHO_GRACE_MS + 2000);
+    phrase(0, "CI 결과 기다리는 중이야?", { from: ended + ECHO_GRACE_MS + 500, to: Date.now() });
     expect(session()!.phrases).toEqual(["CI 결과 기다리는 중이야?"]);
   });
 
-  it("sends nothing when the answer's short end is written down after the voice stopped", async () => {
+  it("sends nothing when the answer's short end, said as the voice stopped, is written down after it", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    await turnRead(300, "완료했어요.");
-    vi.setSystemTime(Date.now() + 1000);
-    phrase(0, "완료했어요");
+    const { ended } = await turnRead("완료했어요.");
+    vi.setSystemTime(ended + 1000);
+    phrase(0, "완료했어요", { from: ended - 900, to: ended + 200 });
     expect(session()!.phrases).toEqual([]);
     pause();
     expect(kinds().filter((one) => one === "voice_stop")).toHaveLength(1);
     expect(posted).toEqual(["질문"]);
   });
 
-  it("drops the first sentence's late echo inside a slow machine's grace", async () => {
+  it("drops a slow machine's backlog of the reading 12 to 20 seconds late, and sends the reply said after it", async () => {
+    // A processor without a GPU, from a run's log: each phrase took 4.5 to 9 s to write down, and they queued.
     vi.useFakeTimers({ toFake: ["Date"] });
-    await turnRead(4500, "mission-166은 7단계 중 7단계 끝났어요. 리뷰어는 두 명이에요. 내일 아침에 돌아요. 남은 일은 하나예요.");
-    vi.setSystemTime(Date.now() + 8000);
-    phrase(0, "미션 166은 7단계 중 7단계 끝났어요");
-    expect(session()!.phrases).toEqual([]);
+    const { started, ended } = await turnRead("mission-166은 7단계 중 7단계 끝났어요. 리뷰어는 두 명이에요. 내일 아침에 돌아요.", 3000);
+    const notes: string[] = [];
+    const before = useShellStore.getState().noteDiagnostic;
+    useShellStore.setState({ noteDiagnostic: (message: string) => void notes.push(message) });
+    try {
+      // Each sentence as the microphone heard it while the voice read, written down 12, 16 and 20 s after the reading ended;
+      // the last one runs past the voice's end by the engine's 200 ms tail.
+      vi.setSystemTime(ended + 12_000);
+      phrase(0, "미션 166은 7단계 중 7단계 끝났어요", { from: started - 300, to: started + 3200 });
+      vi.setSystemTime(ended + 16_000);
+      phrase(1, "리뷰어는 두 명이에요", { from: started + 2700, to: started + 6200 });
+      vi.setSystemTime(ended + 20_000);
+      phrase(2, "내일 아침에 돌아요", { from: started + 5700, to: ended + 200 });
+      expect(session()!.phrases.filter(Boolean)).toEqual([]);
+      expect(notes.filter((note) => note.includes("taken for the reading heard back"))).toHaveLength(3);
+      // The person's answer, said 4 s after the reading and reusing its words, comes after the backlog: it is theirs.
+      vi.setSystemTime(ended + 24_000);
+      phrase(3, "리뷰어 두 명이면 내일 아침에 알려 줘", { from: ended + 4000, to: ended + 6500 });
+      pause();
+      await final();
+      expect(posted).toEqual(["질문", "리뷰어 두 명이면 내일 아침에 알려 줘"]);
+    } finally {
+      useShellStore.setState({ noteDiagnostic: before });
+    }
+  });
+
+  it("does not compare a late phrase said before a reading started with that reading", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await talking();
+    frame();
+    const asked = Date.now();
+    vi.setSystemTime(asked + 2000);
+    busy = false;
+    // The answer is read while the person's words are still being written down.
+    talkAnswered("room", { id: 9, text: "배포는 끝났어요. 남은 일은 없어요." });
+    readOn(false);
+    vi.setSystemTime(asked + 9000);
+    phrase(0, "배포 끝났어?", { from: asked - 1500, to: asked });
+    expect(session()!.phrases).toEqual(["배포 끝났어?"]);
+  });
+
+  it("takes a phrase from a daemon before the span as said when it comes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { ended } = await turnRead("세 개예요. 4130번이 제일 오래됐어요.");
+    const older = (index: number, text: string) => receiveVoiceFrame({ type: "voice_phrase", payload: { session: session()!.id, index, text } });
+    vi.setSystemTime(ended + ECHO_GRACE_MS - 500);
+    older(0, "제일 오래됐어요");
+    expect(session()!.phrases.filter(Boolean)).toEqual([]);
+    vi.setSystemTime(ended + ECHO_GRACE_MS + 500);
+    older(1, "제일 오래됐어요");
+    expect(session()!.phrases.filter(Boolean)).toEqual(["제일 오래됐어요"]);
+  });
+
+  it("judges the phone's words, which come as they are said, as before: the reading's while it reads, the person's after the grace", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { ended } = await turnRead("세 개예요. 4130번이 제일 오래됐어요.");
+    // Within the grace a short phrase that ends a sentence read is the echo; past it, the same words are the person's.
+    vi.setSystemTime(ended + ECHO_GRACE_MS - 500);
+    phrase(0, "제일 오래됐어요", { from: Date.now(), to: Date.now() });
+    expect(session()!.phrases.filter(Boolean)).toEqual([]);
+    vi.setSystemTime(ended + ECHO_GRACE_MS + 500);
+    phrase(1, "제일 오래됐어요", { from: Date.now(), to: Date.now() });
+    expect(session()!.phrases.filter(Boolean)).toEqual(["제일 오래됐어요"]);
   });
 });
 
@@ -429,19 +508,45 @@ describe("the answers a talk reads", () => {
   }
   const reply = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [] });
 
-  it("never reads an older page drawn during the talk, nor one that arrived after it started, and reads a new answer", async () => {
+  const user = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
+
+  // A device's conversation drawn here carries that machine's clock: minutes behind this window's, or ahead of it.
+  it.each([
+    ["the same as this window's", 0],
+    ["ten minutes behind this window's", -600_000],
+    ["ten minutes ahead of this window's", 600_000],
+  ])("never reads an older page drawn during the talk, nor one that arrived after it started, and reads a new answer, the core's clock %s", async (_, skew) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const view = await conversation();
     try {
       await talking();
-      const since = useTalkStore.getState().talk!.since;
+      const core = Date.now() + skew;
       // The page arrives after the start, with what was there before it.
-      await view.show([reply(3, since - 60_000, "예전 답이에요.")]);
+      await view.show([reply(3, core - 60_000, "예전 답이에요.")]);
       // 이전 대화 보기 prepends older answers.
-      await view.show([reply(1, since - 600_000, "아주 예전 답이에요."), reply(2, since - 300_000, "또 예전 답이에요."), reply(3, since - 60_000, "예전 답이에요.")]);
+      await view.show([reply(1, core - 600_000, "아주 예전 답이에요."), reply(2, core - 300_000, "또 예전 답이에요."), reply(3, core - 60_000, "예전 답이에요.")]);
       expect(voice.queue).toEqual([]);
-      await view.show([reply(1, since - 600_000, "아주 예전 답이에요."), reply(3, since - 60_000, "예전 답이에요."), reply(9, since + 5_000, "새 답이에요.")]);
+      await view.show([reply(1, core - 600_000, "아주 예전 답이에요."), reply(3, core - 60_000, "예전 답이에요."), user(8, core + 2_000, "질문"), reply(9, core + 5_000, "새 답이에요.")]);
       expect(readOn()).toBe("새 답이에요.");
+    } finally {
+      await view.close();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reads the first answer in a conversation that was empty when the talk started, and nothing of a page drawn into it later", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const view = await conversation();
+    try {
+      await talking();
+      const core = Date.now() - 600_000;
+      await view.show([]);
+      // The page arrives late, with only older answers.
+      await view.show([reply(2, core - 60_000, "예전 답이에요.")]);
+      await view.show([reply(2, core - 60_000, "예전 답이에요."), user(5, core, "질문")]);
+      expect(voice.queue).toEqual([]);
+      await view.show([reply(2, core - 60_000, "예전 답이에요."), user(5, core, "질문"), reply(6, core + 4_000, "첫 답이에요.")]);
+      expect(readOn()).toBe("첫 답이에요.");
     } finally {
       await view.close();
       vi.unstubAllGlobals();

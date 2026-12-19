@@ -241,7 +241,8 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
     let phrase = assert_frame(&next_result(&mut window, &mut models).await, "voicePhrase");
     assert_eq!(
         phrase["payload"],
-        json!({"session": "s1", "index": 0, "text": "말 1 words"})
+        // Its span, from 0 to 200 ms after its last sound, says when it was said.
+        json!({"session": "s1", "index": 0, "text": "말 1 words", "start_ms": 0, "end_ms": 1_200})
     );
     let end = assert_frame(
         &next_result(&mut window, &mut models).await,

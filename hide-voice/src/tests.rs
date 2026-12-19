@@ -190,10 +190,13 @@ fn next(events: &Receiver<Event>) -> Event {
         .expect("an event")
 }
 
-fn phrase(index: u32, text: &str) -> Event {
+/// A phrase's event, with its audio's span in the session in milliseconds.
+fn phrase(index: u32, text: &str, (start_ms, end_ms): (u32, u32)) -> Event {
     Event::Phrase {
         index,
         text: text.to_owned(),
+        start_ms,
+        end_ms,
     }
 }
 
@@ -214,11 +217,12 @@ fn each_phrase_comes_out_as_its_pause_is_heard_and_stop_sends_the_joined_text() 
     assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
     send(&mut session, &hush(600));
     // 300 ms before the phrase, 200 ms after it.
-    assert_eq!(next(&events), phrase(0, "phrase 1 1500"));
+    assert_eq!(next(&events), phrase(0, "phrase 1 1500", (0, 1_500)));
     send(&mut session, &speech(800));
     session.stop().unwrap();
     // The phrase under way at the stop is transcribed with what was heard.
-    assert_eq!(next(&events), phrase(1, "phrase 2 1100"));
+    // Its span says when it was said: 300 ms before its first sound at 1.9 s.
+    assert_eq!(next(&events), phrase(1, "phrase 2 1100", (1_600, 2_700)));
     assert_eq!(
         next(&events),
         Event::Final {
@@ -236,12 +240,12 @@ fn a_long_silence_after_speech_ends_the_utterance_after_its_phrase() {
     let mut session = rig.voice.start(None, sink).unwrap();
     send(&mut session, &speech(600));
     send(&mut session, &hush(UTTERANCE_PAUSE_MS + 100));
-    assert_eq!(next(&events), phrase(0, "phrase 1 800"));
+    assert_eq!(next(&events), phrase(0, "phrase 1 800", (0, 800)));
     assert_eq!(next(&events), Event::UtteranceEnd);
     // The session goes on listening.
     send(&mut session, &speech(600));
     send(&mut session, &hush(600));
-    assert_eq!(next(&events), phrase(1, "phrase 2 1100"));
+    assert_eq!(next(&events), phrase(1, "phrase 2 1100", (1_600, 2_700)));
 }
 
 #[test]
@@ -308,7 +312,14 @@ fn two_minutes_of_audio_end_the_session_with_what_was_heard() {
         assert_eq!(session.audio(chunk), Ok(Heard::Listening));
     }
     assert_eq!(send(&mut session, &speech(1_000)), Heard::Capped);
-    assert_eq!(next(&events), phrase(0, "phrase 1 700"));
+    assert_eq!(
+        next(&events),
+        phrase(
+            0,
+            "phrase 1 700",
+            (MAX_RECORDING_MS as u32 - 700, MAX_RECORDING_MS as u32)
+        )
+    );
     assert_eq!(
         next(&events),
         Event::Final {

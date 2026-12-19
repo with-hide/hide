@@ -20,8 +20,16 @@ pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
 /// What a session's sink is told, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// One phrase's text, `index` counting the session's phrases from 0.
-    Phrase { index: u32, text: String },
+    /// One phrase's text, `index` counting the session's phrases from 0, and
+    /// its audio's span in milliseconds of the session's audio from its
+    /// first sample, which says when it was said however late the text
+    /// comes (a processor without a GPU writes one several seconds late).
+    Phrase {
+        index: u32,
+        text: String,
+        start_ms: u32,
+        end_ms: u32,
+    },
     /// The person stopped talking for a while after speech.
     UtteranceEnd,
     /// The session ended by a stop or the cap: every phrase's text joined.
@@ -70,7 +78,7 @@ pub(crate) enum Job {
     Begin(Run),
     Phrase {
         session: u64,
-        samples: Vec<i16>,
+        phrase: crate::vad::Phrase,
     },
     UtteranceEnd {
         session: u64,
@@ -239,7 +247,7 @@ pub(crate) fn run(body: Body) {
                 }
                 current = Some((begun, Vec::new()));
             }
-            Job::Phrase { session, samples } => {
+            Job::Phrase { session, phrase } => {
                 let Some((run, texts)) = current.as_mut().filter(|(run, _)| run.session == session)
                 else {
                     continue;
@@ -247,7 +255,11 @@ pub(crate) fn run(body: Body) {
                 if run.cancelled.load(Ordering::Acquire) {
                     continue;
                 }
-                let samples: Vec<f32> = samples
+                let ms = |samples: usize| (samples * 1000 / crate::vad::RATE) as u32;
+                let start_ms = ms(phrase.start);
+                let end_ms = ms(phrase.start + phrase.samples.len());
+                let samples: Vec<f32> = phrase
+                    .samples
                     .iter()
                     .map(|&sample| f32::from(sample) / 32_768.0)
                     .collect();
@@ -255,20 +267,25 @@ pub(crate) fn run(body: Body) {
                 let read = model.transcribe(&samples, run.language, &run.cancelled);
                 crate::note(crate::Note::Phrase {
                     session,
-                    millis: (samples.len() * 1000 / crate::vad::RATE) as u32,
+                    millis: end_ms - start_ms,
                     words: read
                         .as_ref()
                         .map_or(0, |text| text.split_whitespace().count()),
                 });
                 // The phrase's audio is dropped here, once transcribed.
-                drop(samples);
+                drop((samples, phrase));
                 let ended = match read {
                     _ if run.cancelled.load(Ordering::Acquire) => false,
                     Ok(text) if text.is_empty() => false,
                     Ok(text) => {
                         let index = texts.len() as u32;
                         texts.push(text.clone());
-                        !(run.sink)(Event::Phrase { index, text })
+                        !(run.sink)(Event::Phrase {
+                            index,
+                            text,
+                            start_ms,
+                            end_ms,
+                        })
                     }
                     Err(EngineFailed) => {
                         // Free the machine before saying so, so a window

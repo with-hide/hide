@@ -20,7 +20,7 @@ import { create } from "zustand";
 import type { VoiceError, VoiceFinal, VoiceModel, VoicePhrase } from "../snapshot";
 import { useShellStore } from "../store";
 import { MicrophoneError, openMicrophone, type Microphone } from "./microphone";
-import { audioFrame } from "./pcm16";
+import { audioFrame, VOICE_RATE } from "./pcm16";
 
 /** The events a session sends, through the window's actions (`actions.ts`), and the socket its audio rides. */
 export type VoiceLink = {
@@ -98,17 +98,22 @@ const QUIET: number[] = Array.from({ length: LEVELS }, () => 0);
 
 export const useVoiceStore = create<VoiceState>(() => ({ model: null, session: null, line: null, filled: null, levels: QUIET }));
 
+/**
+ * When a phrase was said, on this window's clock: from its first sound to its last. The engine says where a phrase stands
+ * in its session's audio (`VoicePhrase`'s span), and this window knows when it sent that audio's first frame, so a phrase
+ * the engine writes down late, a processor without a GPU several seconds behind, still says when it was spoken. The
+ * phone's recognizer writes its words as they are said, so they were said when they come.
+ */
+export type Said = { from: number; to: number };
+
 /** What talk mode decides for its sessions (`talk.ts`): this controller only carries the sound and the engine's words. */
 export type TalkHooks = {
-  /** A phrase of a talk turn: whether it is the person's, kept for the turn, or the reading heard back, dropped. */
-  heard(text: string): boolean;
+  /** A phrase of a talk turn, said at `said`: whether it is the person's, kept for the turn, or the reading heard back, dropped. */
+  heard(text: string, said: Said): boolean;
   /** The person stopped talking after speech (the engine's end of utterance). */
   paused(): void;
-  /**
-   * The turn ended with these words (the kept phrases), at the cap when `capped`; `took` is what the engine took from the
-   * turn's stop to its final, this machine's time for a phrase, none for a turn the cap ended. The next turn listens after.
-   */
-  finished(text: string, capped: boolean, took: number | null): void;
+  /** The turn ended with these words (the kept phrases), at the cap when `capped`. The next turn listens after. */
+  finished(text: string, capped: boolean): void;
   /** The talk of box `box` ended by itself (a refusal, the microphone, the engine, the box or the window gone): it is over. */
   ended(box: string): void;
 };
@@ -135,8 +140,11 @@ let engine: string | null = null;
 /** Each microphone opened is numbered; `heldMic` is the one the session holds, whose sound and end count (0: none). */
 let opened = 0;
 let heldMic = 0;
-/** When the talk turn `id` was stopped, for the engine's time to write its last phrase down. */
-let turnStopped: { id: string; at: number } | null = null;
+/**
+ * When the engine session `id`'s audio began on this window's clock: its first frame went out at `at` plus that frame's
+ * length. A phrase's span in that audio (`VoicePhrase`) is when it was said from there (`Said`).
+ */
+let audioFrom: { id: string; at: number } | null = null;
 /** The box whose press waits for the model's first state, started at once if it reads ready, in its mode. */
 let waiting: { box: string; mode: VoiceMode } | null = null;
 let finalTimer: number | undefined;
@@ -293,7 +301,6 @@ export function stopTalkTurn(): void {
   if (!current || current.mode !== "talk" || current.phase !== "listening") return;
   set({ session: { ...current, phase: "finishing" } });
   engine = null;
-  turnStopped = { id: current.id, at: Date.now() };
   link?.events.voiceStop(current.id);
   if (state().model?.state === "loading") finalDue = current.id;
   else waitForFinal(current.id);
@@ -379,7 +386,7 @@ export function receiveVoiceFrame(frame: { type: string; payload?: unknown }): v
       const current = state().session;
       if (current?.id !== phrase.session) return;
       // Talk keeps only the person's words; the reading heard back is dropped where it stood.
-      if (current.mode === "talk" && !(talkHooks?.heard(phrase.text) ?? true)) return;
+      if (current.mode === "talk" && !(talkHooks?.heard(phrase.text, saidAt(phrase)) ?? true)) return;
       const phrases = [...current.phrases];
       phrases[phrase.index] = phrase.text;
       set({ session: { ...current, phrases } });
@@ -417,9 +424,7 @@ function finishTurn(current: VoiceSession, capped: boolean): void {
   finalDue = null;
   engine = null;
   set({ session: { ...current, phase: "finishing" } });
-  const took = turnStopped?.id === current.id && !capped ? Date.now() - turnStopped.at : null;
-  turnStopped = null;
-  talkHooks?.finished(current.phrases.filter(Boolean).join(" "), capped, took);
+  talkHooks?.finished(current.phrases.filter(Boolean).join(" "), capped);
   // Talk ended while it took the words: nothing more listens.
   if (state().session?.id !== current.id) return;
   const id = crypto.randomUUID();
@@ -430,6 +435,18 @@ function finishTurn(current: VoiceSession, capped: boolean): void {
   }
   engine = id;
   set({ session: { id, box: current.box, mode: "talk", phase: "listening", phrases: [], startedAt: Date.now() } });
+}
+
+/** When `phrase` was said, from its span in its session's audio; a daemon from before the span sends none, said as it comes. */
+function saidAt(phrase: VoicePhrase): Said {
+  if (phrase.start_ms === undefined || phrase.end_ms === undefined) return { from: Date.now(), to: Date.now() };
+  // A phrase is made of the audio this window sent its session, so its first frame's time is known; a session that got
+  // none here would be the engine's mistake, said in the log and taken as said now.
+  if (audioFrom?.id !== phrase.session) {
+    log(`phrase ${phrase.index} of ${phrase.session} with no audio sent to it`);
+    return { from: Date.now(), to: Date.now() };
+  }
+  return { from: audioFrom.at + phrase.start_ms, to: audioFrom.at + phrase.end_ms };
 }
 
 /** Whether the window should ask for the model's state now: a dictating box shows on a live connection that has not. */
@@ -505,6 +522,8 @@ async function start(box: string, mode: VoiceMode): Promise<void> {
     mic = await openMicrophone(
       (frame, level) => {
         if (engine === null || number !== heldMic) return;
+        // The frame just captured is the newest audio: a session's first one began its length ago.
+        if (audioFrom?.id !== engine) audioFrom = { id: engine, at: Date.now() - (frame.length * 1000) / VOICE_RATE };
         send(audioFrame(engine, frame));
         set({ levels: [...state().levels.slice(1), level] });
       },
