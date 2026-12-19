@@ -1417,6 +1417,12 @@ pub enum DeskItem {
         /// other reply, and a reader from before it reads past it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         automation_threads: Vec<u64>,
+        /// The bot automations its agent changed in its turn (`hide
+        /// automation edit` from its seat, round-3 정한 것 3): each one's card
+        /// stands under it as it is now, and the older card of it folds. None
+        /// on any other reply, and a reader from before it reads past it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changed_automations: Vec<String>,
     },
     /// A letter Desk sent a session that already runs (B16): work it
     /// handed (`kind` `request`) or word it passed on. It changes no state

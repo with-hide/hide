@@ -19,7 +19,9 @@ export const BOT_AUTOMATION_SCENES = [
   { state: "made", label: "S1 · 말로 다 말한 부탁: 답 아래 완성 카드, 개요의 다음 자동화가 같은 카드를 접은 모양" },
   { state: "draft", label: "S2 ① · 빈칸이 있는 부탁: 초안 카드, 언제 줄만 강조, 등록 단추 흐림; 오른쪽 자동화 탭" },
   { state: "registered", label: "S2 ② · 등록하고 지금 한 번: 그 자리의 완성 카드와 ↻ 스레드 줄, 오른쪽에 스레드 170 (첫 회차)" },
+  { state: "edited", label: "S3 ② · 말로 고치기: 봇의 답 아래 새 카드(긴 할 일은 두 줄과 더 보기, 자세히의 못 봄 기준), 앞 카드는 바뀜 · 새 카드 아래" },
   { state: "empty", label: "S4 ① · 자동화가 하나도 없는 봇: 예시 셋" },
+  { state: "told", label: "S6 ① · 볼 게 있는 회차: 메인 봇의 글 아래 그 자동화의 ↻ 스레드 줄" },
   { state: "quiet", label: "S5 · 조용한 회차: 스레드 170 안에서 날짜 줄과 접힌 한 줄" },
   { state: "call", label: "S7 ② · 불러 주기: 메인 맨 아래 ◷ 부름 카드, [했어] [30분 뒤에 다시]" },
   { state: "asks", label: "S12 ① · 로그인 풀림: 메인 맨 아래 ↻ 물음, 스레드 170 안의 같은 물음" },
@@ -45,7 +47,7 @@ const AGENTS: DeskAgent[] = [
 const CREATOR: DeskBot = { id: BOT, name: "크리에이터", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 14, running: 0 };
 const DESK: DeskSection = { selection: { agent: "claude", model: null, effort: null }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [CREATOR] } as DeskSection;
 
-const METHOD = { line: "내 브라우저(Aside)로 질문 게시판의 \"미답변\"을 봐요", steps: ["내 브라우저(Aside)로 인프런 강의 관리의 질문 게시판을 열어요.", "\"미답변\"만 골라요.", "제목, 올린 날, 링크를 모아 어제 목록과 견줘요."] };
+const METHOD = { line: "내 브라우저(Aside)로 질문 게시판의 \"미답변\"을 봐요", steps: ["내 브라우저(Aside)로 인프런 강의 관리의 질문 게시판을 열어요.", "\"미답변\"만 골라요.", "제목, 올린 날, 링크를 모아 어제 목록과 견줘요."], miss: "로그인 화면이 나오거나 게시판이 안 열리면 못 봄으로 남겨요." };
 const daily = (time: string) => ({ kind: "daily", time }) as const;
 
 function automation(id: string, name: string, extra: Partial<Automation>): Automation {
@@ -116,6 +118,21 @@ function sceneCase(state: SceneState, now: number): Case {
         asks: asking ? [{ id: `desk:${THREAD}:7`, thread: THREAD, bot: BOT, title: "인프런 질문 확인", since_unix_ms: at(1), ask: { kind: "question", line: "인프런 로그인이 풀려서 오늘은 못 봤어요" } }] : [],
       };
     }
+    case "edited": {
+      const task = "하네스 강의 질문 중 아직 답 안 한 것과 내가 아직 안 본 새 글을 찾아, 새로 생긴 것만 골라 제목과 올린 날을 한두 줄로 알려 줘요. 어제 알린 것은 다시 말하지 않아요.";
+      const edited = { ...made, task, method: { ...METHOD, line: "질문 게시판의 \"미답변\"과 \"새 글\" 표시를 봐요" } };
+      return {
+        ...base, tab: "automations",
+        items: [...talk, user(3, at(12), asked), reply(4, at(11), "이렇게 할게요. **몇 시에 볼지만** 골라 주세요.", { automation_drafts: [{ name: "인프런 질문 확인", task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", bot: { id: BOT }, method: METHOD }] }), user(5, at(1), "미답변 말고 내가 안 본 것도 같이 봐줘"), reply(6, at(0), "할 일을 고쳤어요. 내일부터 같이 볼게요.", { changed_automations: ["inflearn"] })],
+        rows: [...base.rows, threadRow({ replies: 2 })], automations: [edited, quiet, ads],
+      };
+    }
+    case "told":
+      return {
+        ...base, tab: "overview",
+        items: [...talk, user(3, at(3 * DAY / MINUTE), asked), reply(4, at(3 * DAY / MINUTE - 1), "매일 09:00에 볼게요."), reply(8, at(0), "답 안 한 질문 4개예요. 새로 1개: \"서브에이전트 쓰면 비용이 얼마나 늘어요?\"", { automation_threads: [THREAD] })],
+        rows: [...base.rows, threadRow({ replies: 2, summary: "답 안 한 질문 4개 · 새로 1개" })], automations: [made, quiet, ads],
+      };
     case "empty":
       return { ...base, automations: [] };
     case "call": {

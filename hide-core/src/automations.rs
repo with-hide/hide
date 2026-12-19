@@ -539,6 +539,11 @@ pub struct Method {
     pub line: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
+    /// When a run counts as not able to check (`--method-miss`, the card's
+    /// 못 봄 rule under its steps); written only where given (round-3
+    /// decision 18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub miss: Option<String>,
 }
 
 /// How one run of a bot automation ended, as its agent reported it with
@@ -1624,6 +1629,9 @@ pub fn bot_prompt(
     if let Some(method) = &state.method {
         lines.push(format!("{}: {}", words.method, method.line));
         lines.extend(method.steps.iter().map(|step| format!("- {step}")));
+        if let Some(miss) = &method.miss {
+            lines.push(format!("{}: {miss}", words.miss));
+        }
     }
     match &state.until {
         Some(Until::Done(condition)) => lines.push(format!("{}: {condition}", words.until_done)),
@@ -1688,6 +1696,8 @@ struct HandoverWords {
     head: fn(&str, u64) -> String,
     woke: &'static str,
     method: &'static str,
+    /// The line before a method's miss rule (`--method-miss`).
+    miss: &'static str,
     until_done: &'static str,
     until_date: &'static str,
     last_run: &'static str,
@@ -1707,6 +1717,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             head: |name, run| format!("[Automation \"{name}\" · run {run}"),
             woke: "It woke because",
             method: "How it checks",
+            miss: "It counts as unchecked when",
             until_done: "It ends when",
             until_date: "It runs through",
             last_run: "This is its last run; say that it ends today",
@@ -1725,6 +1736,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             head: |name, run| format!("[자동화 \"{name}\" · {run}번째 회차"),
             woke: "깨운 까닭",
             method: "확인 방법",
+            miss: "못 봄(unchecked)으로 남길 때",
             until_done: "끝나는 때",
             until_date: "이날까지",
             last_run: "이번이 마지막 회차예요. 오늘로 끝난다고 말해 주세요",
@@ -1743,6 +1755,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             head: |name, run| format!("[自動化「{name}」· {run}回目"),
             woke: "起こした理由",
             method: "確認のしかた",
+            miss: "確認できなかった(unchecked)とするとき",
             until_done: "終わるとき",
             until_date: "この日まで",
             last_run: "今回が最後の回です。今日で終わると伝えてください",
@@ -1761,6 +1774,7 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             head: |name, run| format!("[自动化“{name}”· 第 {run} 次运行"),
             woke: "唤醒原因",
             method: "检查方式",
+            miss: "记为无法检查(unchecked)的情况",
             until_done: "结束条件",
             until_date: "运行到这一天",
             last_run: "这是最后一次运行,请说明今天结束",
@@ -1826,13 +1840,14 @@ pub struct Draft {
     /// A bot automation's notify, end and check (round-3); an agent
     /// automation takes none of them. Left out, a draft card's own are
     /// taken, else the defaults (`found`, until it is turned off); `until:
-    /// null` is until it is turned off over the card's end.
+    /// null` is until it is turned off over the card's end, and `method:
+    /// null` no check method over the card's.
     #[serde(default)]
     pub notify: Option<Notify>,
     #[serde(default, with = "double_option")]
     pub until: Option<Option<Until>>,
-    #[serde(default)]
-    pub method: Option<Method>,
+    #[serde(default, with = "double_option")]
+    pub method: Option<Option<Method>>,
     /// Put it on the reply under way as a draft card instead of making it
     /// (`hide automation draft`, round-3 카드): only a bot's seat does.
     #[serde(default)]
@@ -2369,6 +2384,11 @@ pub struct RunThread {
     pub number: u64,
     pub bot: String,
     pub state: Option<crate::model::DeskThreadState>,
+    /// The run's own message in the thread, where a press on the run opens
+    /// it (round-3, automation and thread both ways); none for a run before
+    /// one thread per automation, whose thread is its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
 
 /// One row of a run's 결과: the View's kind and name, and the `key` a press
@@ -2495,6 +2515,7 @@ impl AutomationsSnapshot {
                                 number: post.number,
                                 bot: post.bot.clone(),
                                 state: thread_state(post.number),
+                                item: post.item,
                             }),
                             outcome: run.outcome,
                             note: run.note.clone(),
@@ -2617,8 +2638,8 @@ pub fn checked_note(note: Option<&str>) -> Result<Option<String>, &'static str> 
         .transpose()
 }
 
-/// A check method as the bot wrote it: its line and at most
-/// [`METHOD_STEPS_CAP`] steps, each one line.
+/// A check method as the bot wrote it: its line, at most
+/// [`METHOD_STEPS_CAP`] steps and its miss rule, each one line.
 pub fn checked_method(method: &Method) -> Result<Method, &'static str> {
     const INVALID: &str = "automation_method_invalid";
     if method.steps.len() > METHOD_STEPS_CAP {
@@ -2631,6 +2652,11 @@ pub fn checked_method(method: &Method) -> Result<Method, &'static str> {
             .iter()
             .map(|step| checked_line(step, NOTE_CAP, INVALID))
             .collect::<Result<_, _>>()?,
+        miss: method
+            .miss
+            .as_deref()
+            .map(|miss| checked_line(miss, NOTE_CAP, INVALID))
+            .transpose()?,
     })
 }
 
@@ -3642,7 +3668,8 @@ mod tests {
             until: Some(Until::Date(Day::parse("2026-12-31").unwrap())),
             method: Some(Method {
                 line: "질문 게시판의 미답변을 봐요".into(),
-                steps: vec!["로그인 화면이면 못 봄".into()],
+                steps: vec!["게시판의 미답변 탭을 열어요".into()],
+                miss: Some("로그인 화면이 나오면 못 봄으로 남겨요".into()),
             }),
             outcomes: Outcomes {
                 last: Some(Report {
@@ -3671,6 +3698,10 @@ mod tests {
         );
         assert_eq!(written["notify"], "collect");
         assert_eq!(written["until"], serde_json::json!({"date": "2026-12-31"}));
+        assert_eq!(
+            written["method"]["miss"],
+            "로그인 화면이 나오면 못 봄으로 남겨요"
+        );
         assert_eq!(written["outcomes"]["quiet"], 2);
         assert!(written["outcomes"].get("unchecked").is_none());
         let read: Automation = serde_json::from_value(written).unwrap();
@@ -3753,6 +3784,31 @@ mod tests {
         assert!(
             text.contains("이날까지: 2026-12-31") && !text.contains("|done"),
             "{text}"
+        );
+        // The run is handed the method's miss rule, so it knows when to report unchecked.
+        automation.bot_run.method = Some(Method {
+            line: "Reads the board".into(),
+            steps: vec!["Open the unanswered tab".into()],
+            miss: Some("A sign-in page counts as not checked".into()),
+        });
+        let text = bot_prompt(
+            &automation,
+            1,
+            None,
+            &TimeZone::UTC,
+            InterfaceLanguage::English,
+        );
+        assert!(
+            text.contains("How it checks: Reads the board\n- Open the unanswered tab\nIt counts as unchecked when: A sign-in page counts as not checked"),
+            "{text}"
+        );
+        assert_eq!(
+            checked_method(&Method {
+                line: "a".into(),
+                steps: vec![],
+                miss: Some("x".repeat(NOTE_CAP + 1))
+            }),
+            Err("automation_method_invalid")
         );
         automation.bot_run.until = Some(Until::Done("#4139 is merged".into()));
         let text = bot_prompt(

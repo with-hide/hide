@@ -3244,6 +3244,10 @@ pub const COMMANDS: &[Spec] = &[
                 conflicts: &["--worktree"],
                 ..bot_keep("--method-step", &["--method", "--bot"])
             },
+            Opt {
+                conflicts: &["--worktree"],
+                ..bot_keep("--method-miss", &["--method", "--bot"])
+            },
         ],
         rest: None,
         answers: &["automation"],
@@ -3348,6 +3352,7 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
                 ..bot_keep("--method-step", &["--method"])
             },
+            bot_keep("--method-miss", &["--method"]),
         ],
         rest: None,
         answers: &["automation_draft"],
@@ -3532,7 +3537,11 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: Some(hide_core::automations::METHOD_STEPS_CAP),
                 ..bot_keep("--method-step", &["--method"])
             },
-            clearing("--no-method", &["--method", "--method-step"]),
+            bot_keep("--method-miss", &["--method"]),
+            clearing(
+                "--no-method",
+                &["--method", "--method-step", "--method-miss"],
+            ),
         ],
         rest: None,
         answers: &["automation"],

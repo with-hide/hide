@@ -10,13 +10,15 @@ import { Button } from "../components/ui/button";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { AutomationThreadLine } from "../components/desk/auto-card";
 import { ScheduleLine } from "./AutomationRows";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { PageHead, TwoLineRow } from "./layout";
 import { goBack, pressAutomation } from "./connection";
 import { OfflineText } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
-import { automationOf, closeAutomation, openThread, usePhone } from "./store";
+import { automationOf, closeAutomation, heldRow, openThread, usePhone } from "./store";
+import { autoKind } from "../autoCard";
 
 export function AutomationDetail() {
   const automation = usePhone((s) => automationOf(s.automations, s.automationOpen));
@@ -47,6 +49,7 @@ function Page({ automation }: { automation: PhoneAutomation }) {
         </div>
       ) : null}
       <section className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-automation-records={automation.records.length}>
+        {automation.thread ? <ThreadLineOf automation={automation} thread={automation.thread} /> : null}
         <h2 className="pb-xs pt-lg text-body text-muted-foreground">{t("mobile.automations.runs")}</h2>
         {automation.records.length === 0 ? (
           <p className="py-sm text-body text-subtle-foreground" data-phone-automation-records-state="empty">{t("mobile.automations.noRuns")}</p>
@@ -63,6 +66,16 @@ function Page({ automation }: { automation: PhoneAutomation }) {
       </section>
     </main>
   );
+}
+
+/** A bot automation's line to its one thread, as the desktop's screen draws it (round-3, automation and thread both ways). */
+function ThreadLineOf({ automation, thread }: { automation: PhoneAutomation; thread: NonNullable<PhoneAutomation["thread"]> }) {
+  const zone = usePhone((s) => s.automationsZone);
+  const row = usePhone((s) => heldRow(s, thread.number));
+  // As a run's row: it opens the thread while the phone lists its bot (PRD bot-automation B20).
+  const listed = usePhone((s) => s.bots?.bots.some((bot) => bot.id === thread.bot) ?? false);
+  if (!listed) return null;
+  return <div className="pt-md" data-phone-automation-thread-line={thread.number}><AutomationThreadLine kind={autoKind(automation)} thread={thread.number} row={row} zone={zone} size="phone" onOpen={() => openThread(thread.bot, thread.number)} /></div>;
 }
 
 function recordKey(record: PhoneAutomationRecord): string {
@@ -147,10 +160,10 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   const spend = record.kind === "run" && record.spend ? spendText(record.spend, language, t) : null;
   // A bot run opens its post's thread in the room of the bot that took it, while the phone lists that bot (PRD bot-automation B13, B20).
   const listed = usePhone((s) => (line.bot !== undefined && s.bots?.bots.some((bot) => bot.id === line.bot)) === true);
-  const thread = line.thread !== undefined && line.bot !== undefined && listed ? { number: line.thread, bot: line.bot } : null;
+  const thread = line.thread !== undefined && line.bot !== undefined && listed ? { number: line.thread, bot: line.bot, item: line.item } : null;
   return (
     <div className={cn("relative flex min-h-(--size-touch-target) items-center py-md", line.gone && "opacity-(--opacity-dimmed)")} data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone} data-phone-automation-thread={thread?.number}>
-      {thread ? <RowOverlayButton aria-label={t("mobile.automations.openThread", { thread: thread.number })} hover={false} className="active:bg-accent" onClick={() => openThread(thread.bot, thread.number)} /> : null}
+      {thread ? <RowOverlayButton aria-label={t("mobile.automations.openThread", { thread: thread.number })} hover={false} className="active:bg-accent" onClick={() => openThread(thread.bot, thread.number, thread.item)} /> : null}
       <TwoLineRow
         lead={line.tone === "running" ? <StatusMark mark="going" /> : <ToneIcon tone={line.tone} />}
         head={

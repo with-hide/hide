@@ -471,7 +471,7 @@ function Room({ chat, session = null, glance = false, panel = null, bot = false,
   return <DeskRoom head={<DeskRoomHead><ChatHead bot={bot} talking={talking} /></DeskRoomHead>} chat={chat} side={side} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
-const NO_AUTOMATION_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onCompose: noop };
+const NO_AUTOMATION_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onEditTask: noop, onCompose: noop };
 
 /**
  * The bot's automations as 개요 draws them (operator 2026-12-06, Doop `tpdLtpGW1w`): one that repeats, a once automation

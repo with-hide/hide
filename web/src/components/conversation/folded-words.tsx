@@ -13,11 +13,15 @@ export const FOLD_PAST = 7;
 /** The lines a folded message shows, its last one fading. */
 export const FOLDED_LINES = 6;
 
+/** A message's fold: past seven lines, six shown. */
+const MESSAGE_LINES = { past: FOLD_PAST, shown: FOLDED_LINES } as const;
+
 /**
- * The words in `children`, folded past `FOLD_PAST` lines. `found`: a find lit something in it, which unfolds it so the hit
- * shows. A press on `접기` brings the folded form back.
+ * The words in `children`, folded past `lines.past` lines to `lines.shown` (a message's seven and six by default; an
+ * automation card's 할 일 two and two). `found`: a find lit something in it, which unfolds it so the hit shows. A press on
+ * `접기` brings the folded form back; `size="caption"` draws that press in a card line's caption size.
  */
-export function FoldedWords({ found = false, children }: { found?: boolean; children: ReactNode }) {
+export function FoldedWords({ found = false, lines = MESSAGE_LINES, size = "body", children }: { found?: boolean; lines?: { past: number; shown: number }; size?: "body" | "caption"; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -33,22 +37,22 @@ export function FoldedWords({ found = false, children }: { found?: boolean; chil
       if (!words.scrollHeight) return setLine(null);
       const style = getComputedStyle(box);
       const height = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.2;
-      setLine(words.scrollHeight > height * FOLD_PAST + 1 ? height : null);
+      setLine(words.scrollHeight > height * lines.past + 1 ? height : null);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(words);
     return () => observer.disconnect();
-  }, []);
+  }, [lines.past]);
   const folded = line !== null && !whole && !found;
   return (
     <div className="flex min-w-0 flex-col items-start" data-folded-words={line === null ? undefined : folded ? "folded" : "open"}>
-      <div ref={outer} className={cn("min-w-0 self-stretch", folded && "overflow-hidden mask-b-from-80%")} style={folded ? { maxHeight: line * FOLDED_LINES } : undefined}>
+      <div ref={outer} className={cn("min-w-0 self-stretch", folded && "overflow-hidden mask-b-from-80%")} style={folded ? { maxHeight: line * lines.shown } : undefined}>
         <div ref={inner} className="min-w-0">{children}</div>
       </div>
       {line !== null && !found ? (
-        <Button variant="text" size="inline" className="mt-xs text-body font-medium text-subtle-foreground" aria-expanded={!folded} onClick={() => setWhole(folded)} data-folded-words-toggle={folded ? "more" : "less"}>
+        <Button variant="text" size="inline" className={cn("font-medium text-subtle-foreground", size === "caption" ? "mt-xxs text-caption" : "mt-xs text-body")} aria-expanded={!folded} onClick={() => setWhole(folded)} data-folded-words-toggle={folded ? "more" : "less"}>
           {t(folded ? "desk.list.postMore" : "desk.list.postLess")}
         </Button>
       ) : null}

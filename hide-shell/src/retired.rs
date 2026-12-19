@@ -270,6 +270,7 @@ const AUTOMATION_VALUED: &[&str] = &[
     "--until-done",
     "--method",
     "--method-step",
+    "--method-miss",
     "--wait-pr",
     "--wait-branch",
     "--wait-mission",

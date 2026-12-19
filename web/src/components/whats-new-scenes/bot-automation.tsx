@@ -84,7 +84,7 @@ export function BotAutomationScene({ at }: SceneProps) {
 }
 
 const noop = () => undefined;
-const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onCompose: noop };
+const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onEditTask: noop, onCompose: noop };
 /** The automation's words and its thread's line rise in at the foot. */
 const ROOM_CSS = `[data-whats-new-scene="bot-automation"] [data-scroll-anchor="3"] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }`;
 

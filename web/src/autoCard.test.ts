@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoKind, autoMark, bottomAsks, endText, lastText, replyCards, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoKind, automationOfThread, autoMark, bottomAsks, drawnItem, endText, lastText, newestCards, replyCards, rowLine, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -34,6 +34,13 @@ describe("groups and dots", () => {
     expect(autoGroup(facts({ ...found, notify: "collect" }))).toBe("watch");
   });
 
+  it("words one that collects as kept in its thread, not told (S8)", () => {
+    const collect = { thread: thread(), notify: "collect" as const };
+    expect(rowLine(facts({ ...collect, outcomes: { last: { at_unix_ms: NOW, outcome: "found", note: "실패 2번" } } }), words).text).toBe("모아 둠 · 실패 2번 · 오늘 00:00");
+    expect(rowLine(facts({ ...collect, outcomes: { last: { at_unix_ms: NOW, outcome: "nothing" }, quiet: 1, found_at_unix_ms: NOW } }), words).text).toBe("조용히 1번 · 마지막으로 모아 둔 때 오늘 00:00");
+    expect(rowLine(facts({ thread: thread(), outcomes: { last: { at_unix_ms: NOW, outcome: "nothing" }, quiet: 1, found_at_unix_ms: NOW } }), words).text).toBe("조용히 1번 · 마지막으로 찾은 때 오늘 00:00");
+  });
+
   it("plans a once time and one not run yet, and ends one whose day passed or whose once run is over", () => {
     expect(autoGroup(facts({ schedule: { kind: "once", date: "2026-12-24", time: "09:00" } }))).toBe("planned");
     expect(autoGroup(facts())).toBe("planned");
@@ -48,11 +55,14 @@ describe("groups and dots", () => {
 });
 
 describe("the card's lines", () => {
-  it("words 끝 as on until off, a day, the bot's condition, or one run", () => {
-    expect(endText(facts(), t)).toBe("계속 · 끌 때까지");
-    expect(endText(facts({ until: { date: "2026-12-31" } }), t)).toBe("12-31까지");
-    expect(endText(facts({ until: { done: "#4139가 머지되면" } }), t)).toBe("#4139가 머지되면 · 스스로 꺼져요");
-    expect(endText(facts({ schedule: { kind: "once", date: "2026-12-20", time: "09:00" }, notify: "call" }), t)).toBe("한 번 부르면 끝");
+  it("words 언제까지 as 끌 때까지, a day, the bot's condition as an if, or one run (decision 25)", () => {
+    expect(endText(facts(), t, "ko")).toBe("끌 때까지");
+    expect(endText(facts({ until: { date: "2026-12-31" } }), t, "ko")).toBe("12-31까지");
+    expect(endText(facts({ until: { done: "#4139가 머지되면" } }), t, "ko")).toBe("#4139가 머지되면");
+    expect(endText(facts({ until: { done: "모든 질문이 답변완료 상태" } }), t, "ko")).toBe("모든 질문이 답변완료 상태면");
+    expect(endText(facts({ until: { done: "#4139 머지됨" } }), t, "ko")).toBe("#4139 머지됨이면");
+    expect(endText(facts({ until: { done: "#4139 merged" } }), t, "ko")).toBe("#4139 merged면");
+    expect(endText(facts({ schedule: { kind: "once", date: "2026-12-20", time: "09:00" }, notify: "call" }), t, "ko")).toBe("한 번 부르면 끝");
   });
 
   it("says the call standing now, the time a call comes again, the last report, or that it has not run", () => {
@@ -103,6 +113,14 @@ describe("an automation's one thread", () => {
     expect([...show.foots]).toEqual([[8, { kind: "miss", note: "로그인 화면" }], [10, { kind: "unreported", note: null }], [12, { kind: "done", note: "머지됨" }]]);
   });
 
+  // Review round 1 (3): a run pressed elsewhere opens where the thread draws it, though its own message is hidden.
+  it("finds the drawn item for a hidden run message: its reply, else the fold line before it", () => {
+    const items = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }] as DeskItem[];
+    expect(drawnItem(items, new Set([3]), 3)).toBe(4);
+    expect(drawnItem(items, new Set([3, 4]), 3)).toBe(2);
+    expect(drawnItem(items, new Set(), 3)).toBe(3);
+  });
+
   it("leaves a thread with no run marks as it is", () => {
     expect(runShow([reply(1, 0)], sameDay).hidden.size).toBe(0);
   });
@@ -130,8 +148,8 @@ describe("an automation's one thread", () => {
     expect(whenLine(wait(false), words)).toBe("#4139 머지되면 · 한 번");
     expect(whenLine(wait(true, { running: true }), words)).toBe("#4139 머지되면 · 매번 · 도는 중");
     expect([autoKind(wait(false)), autoKind(wait(true))]).toEqual(["clock", "repeat"]);
-    expect(endText(wait(false), t)).toBe("한 번 하면 끝");
-    expect(endText(wait(true), t)).toBe("계속 · 끌 때까지");
+    expect(endText(wait(false), t, "ko")).toBe("한 번 하면 끝");
+    expect(endText(wait(true), t, "ko")).toBe("끌 때까지");
     expect(lastText(wait(true, { woke: { at_unix_ms: NOW - 3_600_000, outcome: "met" } }), words)).toBe("어제 23:00에 깨웠어요");
   });
 });
@@ -144,16 +162,39 @@ describe("an older Mac's automations", () => {
   it("reads as a watched row since the update, with no card, no question and no thread mark", () => {
     expect([autoGroup(older), autoMark(older)]).toEqual(["watch", "rest"]);
     expect(lastText(older, words)).toBe("업데이트 뒤 아직 안 돌았어요");
-    expect(endText(older, t)).toBe("계속 · 끌 때까지");
-    expect(replyCards(undefined, [older], 1, 2)).toEqual([]);
+    expect(endText(older, t, "ko")).toBe("끌 때까지");
+    expect(replyCards({ id: 2 }, [older], 1, new Map())).toEqual([]);
     expect(bottomAsks([older], "creator", t)).toEqual([]);
     expect(threadAuto(128, [older])).toBeNull();
+  });
+
+  it("finds the automation whose one thread a thread is, none for another", () => {
+    const own = { ...older, id: "own", thread: { number: 170, bot: "creator", state: "done" as const } };
+    expect(automationOfThread(170, [older, own])?.id).toBe("own");
+    expect(automationOfThread(171, [older, own])).toBeNull();
   });
 
   it("pairs a draft with the automation registered from it, and an outright one with its reply", () => {
     const card = { name: "인프런 질문 확인", task: "질문 찾기", bot: { id: "creator" } };
     const made = { ...older, id: "made", origin: { thread: 1, item: 2, draft: 0 } };
     const outright = { ...older, id: "outright", origin: { thread: 1, item: 2 } };
-    expect(replyCards([card, card], [made, outright], 1, 2).map((one) => [one.draft, one.automation?.id ?? null])).toEqual([[0, "made"], [1, null], [null, "outright"]]);
+    expect(replyCards({ id: 2, automation_drafts: [card, card] }, [made, outright], 1, new Map()).map((one) => [one.draft, one.automation?.id ?? null])).toEqual([[0, "made"], [1, null], [null, "outright"]]);
+  });
+
+  // 정한 것 3 (S3): a change the operator asked for in words gives a new card under the bot's answer, whose turn changed the
+  // automation; the older card of the same automation folds to `바뀜 · 새 카드 아래`. A reply that only names it changes nothing.
+  it("stands a changed automation's card under the reply whose turn changed it, the older card of it folded", () => {
+    const made = { ...older, id: "made", origin: { thread: 1, item: 2 } };
+    const other = { ...older, id: "other" };
+    const reply = (id: number, extra: object = {}) => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], ...extra }) as DeskItem;
+    const items = [reply(2), { kind: "user", id: 3, text: "미답변 말고 안 본 것도", at_ms: 0 } as DeskItem, reply(4, { changed_automations: ["made", "gone"] }), reply(5, { automations: [{ id: "made", name: "인프런 질문 확인" }] })];
+    const newest = newestCards(items, [made, other], 1);
+    expect([...newest]).toEqual([["made", 4]]);
+    expect(replyCards(items[0] as never, [made, other], 1, newest).map((one) => [one.automation?.id, one.changed])).toEqual([["made", true]]);
+    expect(replyCards(items[2] as never, [made, other], 1, newest).map((one) => [one.automation?.id, one.changed])).toEqual([["made", false]]);
+    expect(replyCards(items[3] as never, [made, other], 1, newest), "a mention alone is its chip").toEqual([]);
+    // The reply that made it and changed it in the same turn holds its card once.
+    const both = reply(2, { changed_automations: ["made"] });
+    expect(replyCards(both as never, [made], 1, new Map()).map((one) => one.automation?.id)).toEqual(["made"]);
   });
 });

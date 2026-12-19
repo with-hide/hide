@@ -143,18 +143,18 @@ const APP: ThreadFolder = { id: "ws-app", label: "app", path: "/repo/app" };
 const DOCS: ThreadFolder = { id: "ws-docs", label: "docs", path: "/repo/docs" };
 
 // Design.md settled 2: the thread's 파일 is in its head's `⋯`, beside its row's menu; ⇧⌘E presses it by the one rule.
-function MoreRow({ folders, request, press, onPick, onMenu }: { folders: ThreadFolder[]; request: number; press: () => boolean; onPick: (project: string) => void; onMenu: (action: string) => void }) {
+function MoreRow({ folders, request, press, onPick, onMenu, onAutomation = null }: { folders: ThreadFolder[]; request: number; press: () => boolean; onPick: (project: string) => void; onMenu: (action: string) => void; onAutomation?: (() => void) | null }) {
   const { picking, onPicking } = useThreadFilesRequest(request, press);
   const row = { number: 11, state: "done", unread: false, replies: 2, mark_read: false, title: "제목" } as DeskThreadRow;
-  return <ThreadMoreMenu row={row} folders={folders} chord="⇧⌘E" picking={picking} onPicking={onPicking} onFiles={() => void press()} onPick={onPick} onMenu={onMenu} />;
+  return <ThreadMoreMenu row={row} folders={folders} chord="⇧⌘E" picking={picking} onPicking={onPicking} onFiles={() => void press()} onPick={onPick} onMenu={onMenu} onAutomation={onAutomation} />;
 }
-async function more(folders: ThreadFolder[], log: string[], asks = false) {
+async function more(folders: ThreadFolder[], log: string[], asks = false, automation = false) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
   const press = () => { log.push("press"); return asks; };
-  const draw = (count: number) => root.render(<TooltipProvider><MoreRow folders={folders} request={count} press={press} onPick={(id) => void log.push(`pick ${id}`)} onMenu={(action) => void log.push(action)} /></TooltipProvider>);
+  const draw = (count: number) => root.render(<TooltipProvider><MoreRow folders={folders} request={count} press={press} onPick={(id) => void log.push(`pick ${id}`)} onMenu={(action) => void log.push(action)} onAutomation={automation ? () => void log.push("automation") : null} /></TooltipProvider>);
   await act(async () => draw(0));
   return { press: (count: number) => act(async () => draw(count)) };
 }
@@ -187,6 +187,16 @@ it("holds the thread's 파일 in ⋯ with its menu, a project per item when it w
   expect(menuItems()[1]).toEqual(["files", true]);
   await act(async () => document.querySelector<HTMLElement>("[data-menu-item='delete']")!.click());
   expect(log).toEqual(["delete"]);
+});
+
+// The operator's 자동화 ⇄ 스레드 mockup (10): an automation's thread starts its ⋯ with 자동화 보기, before ↻ 반복하기.
+it("starts an automation's thread's ⋯ with 자동화 보기, which opens its automation", async () => {
+  const log: string[] = [];
+  await more([APP], log, false, true);
+  await openMore();
+  expect(menuItems().slice(0, 3)).toEqual([["automation", false], ["repeat", false], ["files", false]]);
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-more-menu] [data-menu-item='automation']")!.click());
+  expect(log).toEqual(["automation"]);
 });
 
 it("draws the list column head's 파일 dimmed and pressing nothing for a thread with no project, and the list icon while the tree stands", async () => {

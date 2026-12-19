@@ -5,7 +5,7 @@
 // a card's 알림 and 끝 through its `automation` request; 편집 and 삭제, the automation screen's form and confirm, stay on the computer.
 
 import { useMemo, type ReactNode } from "react";
-import { bottomAsks, replyCards, threadAuto, type AutoFacts } from "../autoCard";
+import { bottomAsks, newestCards, replyCards, threadAuto, type AutoFacts } from "../autoCard";
 import { BottomAskCard, ReplyAutomationCards, type AutoCardPresses, type DraftRegistration } from "../components/desk/auto-card";
 import { AutoGroupsList, AutomationExamples } from "../components/desk/glance-automations";
 import type { ThreadAutoReads } from "../components/desk/thread-face";
@@ -41,6 +41,8 @@ function usePhonePresses(bot: string): AutoCardPresses {
     },
     onChange: (id, change) => void phoneAutomationCall({ action: "edit", id, ...change }),
     edits: false,
+    // The phone has no form: a card's 고치기 puts the change into the conversation's box.
+    onEditTask: null,
     onCompose: (text) => {
       setBotDraft(boxKey({ kind: "talk", bot }), { text });
       closeOverTalk();
@@ -57,12 +59,13 @@ export function usePhoneAutomationCards(bot: string, conversation: number | null
   const automations = usePhoneAutomations(bot);
   const zone = usePhone((s) => s.automationsZone);
   const presses = usePhonePresses(bot);
+  const newest = useMemo(() => (conversation === null ? new Map<string, number>() : newestCards(items, automations as readonly AutoFacts[], conversation)), [items, automations, conversation]);
   const under = useMemo(() => (item: number): ReactNode => {
     const reply = items.find((one) => one.id === item);
     if (conversation === null || reply?.kind !== "reply") return null;
     const register = (draft: number, { schedule, notify, until, runNow }: DraftRegistration) => phoneAutomationCall({ action: "add", card: { thread: conversation, item, draft }, schedule, notify, until, run_now: runNow });
-    return <ReplyAutomationCards cards={replyCards(reply.automation_drafts, automations as readonly AutoFacts[], conversation, item)} zone={zone} size="phone" presses={presses} onRegister={register} />;
-  }, [items, conversation, automations, zone, presses]);
+    return <ReplyAutomationCards cards={replyCards(reply, automations as readonly AutoFacts[], conversation, newest)} zone={zone} size="phone" presses={presses} onRegister={register} onEditDraft={null} />;
+  }, [items, conversation, automations, zone, presses, newest]);
   const asks = useMemo(() => bottomAsks(automations, bot, t), [automations, bot, t]);
   const foot = asks.length === 0 ? null : (
     <div className="flex min-w-0 flex-col gap-sm px-lg pt-md pb-sm" data-phone-bottom-asks={asks.length}>

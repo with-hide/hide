@@ -898,6 +898,12 @@ pub(crate) struct ThreadResult {
     pub item: u64,
     pub text: Option<String>,
     pub attempted: bool,
+    /// The bot automations the thread's turn changed (its reply's
+    /// `changed_automations`, round-3 정한 것 3), taken with the result while
+    /// its body is loaded, so the main bot's reply that tells it carries
+    /// them however long the thread's body stays in memory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 /// The conversation as Desk keeps it.
@@ -3338,6 +3344,7 @@ mod tests {
             files: Vec::new(),
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
+            changed_automations: Vec::new(),
         }
     }
 
@@ -3595,6 +3602,7 @@ mod tests {
             files: Vec::new(),
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
+            changed_automations: Vec::new(),
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3637,6 +3645,7 @@ mod tests {
             files: Vec::new(),
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
+            changed_automations: Vec::new(),
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3679,6 +3688,7 @@ mod tests {
             files: Vec::new(),
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
+            changed_automations: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
         assert!(carried.contains("hide thread read 1 --before 2"));

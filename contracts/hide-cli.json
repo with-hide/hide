@@ -11253,6 +11253,20 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--worktree"
+                    ],
+                    "name": "--method-miss",
+                    "required": false,
+                    "requires": [
+                        "--method",
+                        "--bot"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
                     "name": "--task",
                     "required": true,
                     "requires": [],
@@ -11588,6 +11602,16 @@
                 {
                     "name": "--method-step",
                     "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [
+                        "--method"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method-miss",
                     "required": false,
                     "requires": [
                         "--method"
@@ -12118,9 +12142,20 @@
                     }
                 },
                 {
+                    "name": "--method-miss",
+                    "required": false,
+                    "requires": [
+                        "--method"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
                     "conflicts": [
                         "--method",
-                        "--method-step"
+                        "--method-step",
+                        "--method-miss"
                     ],
                     "name": "--no-method",
                     "required": false,
@@ -15205,7 +15240,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:6ce8366bb212e29684583b387f514a7e4ffcf2a03a3553b8f89f0e05556f1b2f",
+    "digest": "sha256:158d91b8527af35abdfe472b909e14057d1b768263e9ffd15428cff199ecf8f9",
     "envelopes": {
         "access": {
             "answer": "value",
