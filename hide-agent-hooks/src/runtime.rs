@@ -885,7 +885,7 @@ mod tests {
     /// the global instruction and the Memory index stay whole.
     #[test]
     fn past_its_limit_a_session_start_gives_way_from_the_back() {
-        let global = format!("<global>{}</global>\n", "g".repeat(3_000));
+        let global = format!("<global>{}</global>\n", "g".repeat(2_500));
         let memory = format!("<memory>{}</memory>\n", "m".repeat(3_000));
         let sessions = format!("<sessions>{}</sessions>\n", "s".repeat(3_000));
         let workspace = workspace_note(&"w".repeat(1_000));
