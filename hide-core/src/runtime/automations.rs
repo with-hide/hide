@@ -1344,6 +1344,16 @@ impl Runtime {
         self.automations_changed(true);
     }
 
+    /// Whether thread `thread` is the one a bot automation's runs wake,
+    /// one that ended included: its result is a run's.
+    pub(super) fn automation_wakes(&self, thread: u64) -> bool {
+        self.automations
+            .book
+            .automations
+            .iter()
+            .any(|automation| automation.bot_run.thread == Some(thread))
+    }
+
     /// The threads a live bot automation still wakes, on or off but not
     /// ended: kept from the sweep of old threads (round-3 decision 15), left
     /// out of the main bot's thread changes (decision 16) and out of the

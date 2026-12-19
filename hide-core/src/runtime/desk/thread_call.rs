@@ -4713,6 +4713,7 @@ pub(super) mod tests {
             automations: Vec::new(),
             files: Vec::new(),
             automation_drafts: Vec::new(),
+            automation_threads: Vec::new(),
         });
         assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([]));
         call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();

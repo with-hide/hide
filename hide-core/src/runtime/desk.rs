@@ -3839,6 +3839,12 @@ impl Runtime {
             } else {
                 Vec::new()
             };
+            // The runs' results it took, which it told.
+            let automation_threads = if state == DeskReplyState::Done && !turn.cut {
+                self.desk_told_automation_threads(thread, &turn.read.results)
+            } else {
+                Vec::new()
+            };
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
             };
@@ -3882,6 +3888,7 @@ impl Runtime {
                 automations,
                 files: turn.files,
                 automation_drafts: turn.drafts,
+                automation_threads,
             });
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its

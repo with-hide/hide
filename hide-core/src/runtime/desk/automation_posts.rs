@@ -426,6 +426,92 @@ fn runs_that_started_together_are_told_once_within_ten_minutes_of_the_first_resu
     assert!(!runtime.tick_desk_results(u64::MAX), "told once");
 }
 
+/// Round-3 decision 13 (scenario S6, S16): the main bot's reply that tells
+/// the runs' results names their threads on the wire, so a screen draws
+/// each one's thread line under it; a reply of the main bot to anything
+/// else names none, and the field is left out.
+#[test]
+fn a_main_bot_reply_that_tells_runs_names_their_threads() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (due, [(one, found), (two, quiet), (three, last)]) = three_at_once(&mut runtime, &received);
+    answer_to(&mut runtime, (one, &found), None, due + 10_000);
+    answer_to(
+        &mut runtime,
+        (two, &quiet),
+        Some(crate::automations::Outcome::Nothing),
+        due + 20_000,
+    );
+    answer_to(&mut runtime, (three, &last), None, due + 30_000);
+    assert!(runtime.tick_desk_results(u64::MAX));
+    let next = || loop {
+        match received.try_recv().expect("no Send order") {
+            super::worker::Order::Seat(seat, super::seat::SeatOrder::Send(send)) => {
+                return (seat, *send);
+            }
+            _ => continue,
+        }
+    };
+    let (seat, told) = next();
+    assert_eq!(told.thread, ROOM);
+    for report in [
+        SeatReport::Text {
+            tag: told.tag,
+            text: "Two new questions and one ad report.".into(),
+        },
+        SeatReport::TurnEnded {
+            tag: told.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ] {
+        runtime.desk_report(super::Report::Seat(seat, report));
+    }
+    let reply = |runtime: &Runtime| {
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .rev()
+            .find(|item| matches!(item, crate::model::DeskItem::Reply { .. }))
+            .map(|item| serde_json::to_value(item).unwrap())
+            .expect("the main bot replied")
+    };
+    let wire = reply(&runtime);
+    let mut threads: Vec<u64> = serde_json::from_value(wire["automation_threads"].clone())
+        .unwrap_or_else(|_| panic!("{wire}"));
+    threads.sort_unstable();
+    let mut both = vec![found.thread, last.thread];
+    both.sort_unstable();
+    assert_eq!(threads, both, "not the quiet run #{}", quiet.thread);
+
+    thread_call(
+        &mut runtime,
+        json!({"send": {"text": "anything else?", "intent": "own"}}),
+    )
+    .unwrap();
+    let (seat, asked) = next();
+    assert_eq!(asked.thread, ROOM);
+    for report in [
+        SeatReport::Text {
+            tag: asked.tag,
+            text: "Nothing else.".into(),
+        },
+        SeatReport::TurnEnded {
+            tag: asked.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ] {
+        runtime.desk_report(super::Report::Seat(seat, report));
+    }
+    let wire = reply(&runtime);
+    assert_eq!(wire["text"], "Nothing else.", "{wire}");
+    assert!(wire.get("automation_threads").is_none(), "{wire}");
+}
+
 /// Round-3 decision 9: the first result of a time waits ten minutes at
 /// most, and a run of that time that ends after them comes on its own.
 #[test]

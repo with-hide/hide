@@ -1410,6 +1410,13 @@ pub enum DeskItem {
         /// reply kept before them, and an older phone draws the words alone.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         automation_drafts: Vec<crate::automations::DraftCard>,
+        /// The bot automations' threads whose run results this reply of the
+        /// main bot tells (round-3 decision 13), each drawn as its thread
+        /// line under it as a registration card's reply has one: one for a
+        /// run, several for runs of one time told together. None on any
+        /// other reply, and a reader from before it reads past it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        automation_threads: Vec<u64>,
     },
     /// A letter Desk sent a session that already runs (B16): work it
     /// handed (`kind` `request`) or word it passed on. It changes no state

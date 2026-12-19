@@ -270,6 +270,11 @@ pub enum PhoneItem {
         /// registers as the desktop does; none from a Mac before them.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         automation_drafts: Vec<crate::automations::DraftCard>,
+        /// The bot automations' threads whose results it tells (round-3
+        /// decision 13), each drawn as its thread line; none from a Mac
+        /// before them, and a phone before them reads past it.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        automation_threads: Vec<u64>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         progress: Vec<PhoneProgress>,
         /// The oldest progress blocks were left out to fit the phone frame.
@@ -514,6 +519,8 @@ enum ItemIn {
         automations: Vec<DeskAutomationMention>,
         #[serde(default)]
         automation_drafts: Vec<crate::automations::DraftCard>,
+        #[serde(default)]
+        automation_threads: Vec<u64>,
         #[serde(default)]
         lines: Vec<ReplyLineIn>,
         #[serde(default)]
@@ -952,6 +959,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             missions,
             automations,
             automation_drafts,
+            automation_threads,
             lines,
             lines_cut,
             end,
@@ -993,6 +1001,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 missions,
                 automations,
                 automation_drafts,
+                automation_threads,
                 progress,
                 progress_cut: false,
                 command_finished,
