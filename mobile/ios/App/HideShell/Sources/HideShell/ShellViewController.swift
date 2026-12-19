@@ -12,7 +12,7 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
 
     /// The app's own plugins, the ones `BridgeGate.appPlugins` names besides Capacitor's console. A test names its own.
     open func appPlugins() -> [CAPPlugin] {
-        [HideKeychainPlugin(), HideScannerPlugin(), HideAppPlugin(), HidePushPlugin()]
+        [HideKeychainPlugin(), HideScannerPlugin(), HideAppPlugin(), HidePushPlugin(), HideSpeechPlugin()]
     }
 
     /// Where the keyboard ends up, in the window's coordinates; nil while it is hidden.
