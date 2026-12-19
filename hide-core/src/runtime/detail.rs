@@ -213,7 +213,9 @@ impl Runtime {
                     let Some(section) = SidebarSection::parse(name) else {
                         self.set_error(
                             "sidebar_sections.unknown",
-                            format!("{name} is not a sidebar section; expected shortcuts, bots or list"),
+                            format!(
+                                "{name} is not a sidebar section; expected shortcuts, bots or list"
+                            ),
                             false,
                         );
                         return true;

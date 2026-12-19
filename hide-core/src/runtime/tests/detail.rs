@@ -385,19 +385,18 @@ fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
             .map(|error| error.kind.as_str()),
         Some("sidebar_sections.cannot_hide_list")
     );
-    assert!(!runtime
-        .snapshot
-        .ui_state
-        .sidebar_sections
-        .hidden
-        .contains(&SidebarSection::List));
+    assert!(
+        !runtime
+            .snapshot
+            .ui_state
+            .sidebar_sections
+            .hidden
+            .contains(&SidebarSection::List)
+    );
 
     // Invalid order (duplicate or missing) and unknown section names are refused.
     for (payload, expected_kind) in [
-        (
-            serde_json::json!({}),
-            "sidebar_sections.empty",
-        ),
+        (serde_json::json!({}), "sidebar_sections.empty"),
         (
             serde_json::json!({"order": ["shortcuts", "bots"]}),
             "sidebar_sections.invalid_order",
