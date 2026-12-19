@@ -2,7 +2,7 @@
 // `DeskTalk`'s, as a thread's are; what is the centre's own is the threads started from its messages, each a line under
 // the one it started from (`ThreadLines`), and a bot never talked to, which offers first tasks in its place.
 
-import { useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LinkOpenContext, type LinkOpener } from "./linkOpen";
 import type { Actions } from "./actions";
 import { AnswerFolders } from "./components/desk/file-path-chip";
@@ -25,10 +25,13 @@ import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
-import { bottomAsks, replyCards } from "./autoCard";
+import { bottomAsks, newestCards, replyCards } from "./autoCard";
+import { AutomationForm } from "./AutomationForm";
+import type { DraftValues } from "./automationDraft";
 import { callAutomations } from "./automationCall";
 import { BottomAskCard, ReplyAutomationCards, type DraftRegistration } from "./components/desk/auto-card";
-import { botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
+import { AutomationDialog, botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
+import { draftAddCall } from "./automationDraft";
 import { callDeskThreads } from "./deskThreadCall";
 import type { AutomationOrigin } from "./snapshot";
 import { useAutomationPresses } from "./useAutomationPresses";
@@ -65,7 +68,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
     if (conversation !== null) actions.openDeskStart({ conversation, item });
   }, [actions, conversation]);
   const posts = usePostMenu(botBox(botId), face.name, actions, onStart);
-  const automationCards = useAutomationCards(botId, conversation, actions);
+  const automationCards = useAutomationCards(botId, conversation, page?.items ?? NO_ITEMS, actions);
   const { lines, dialog } = useMessageLines({ botId, conversation, started, items: page?.items ?? NO_ITEMS, head: page?.head.item ?? null, newer: page?.newer ?? false, actions, line: room.line, held: automationCards.under });
 
   // Before the first message the box picks what the conversation starts on: the bot's own choice.
@@ -151,10 +154,12 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
 }
 
 /**
- * A bot's automations in its conversation (round-3, decision 13; 정한 것 1, 9, 19): the cards under the reply that made them, a
- * draft until it is registered, and the questions its automations' threads put to the operator, at the conversation's foot.
+ * A bot's automations in its conversation (round-3, decision 13, 26; 정한 것 1, 3, 9, 19): the cards under the reply that made or
+ * named them, a draft until it is registered, an older card folded under a newer one, and the questions its automations'
+ * threads put to the operator, at the conversation's foot. A draft's `고치기` opens the new automation's window over the bot,
+ * filled with its lines, whose make registers it.
  */
-function useAutomationCards(botId: string, conversation: number | null, actions: Actions): { under: (item: DeskItem) => ReactNode; foot: ReactNode; dialog: ReactNode } {
+function useAutomationCards(botId: string, conversation: number | null, items: readonly DeskItem[], actions: Actions): { under: (item: DeskItem) => ReactNode; foot: ReactNode; dialog: ReactNode } {
   const { t } = useInterfaceTranslation();
   const section = useShellStore((s) => s.automations);
   const zone = section?.zone;
@@ -162,11 +167,18 @@ function useAutomationCards(botId: string, conversation: number | null, actions:
   // 삭제 on a card under a reply asks first, as it does in the 자동화 tab.
   const confirm = useRemoveConfirm(automations, useAutomationPresses(actions, botId));
   const presses = confirm.presses;
+  const newest = useMemo(() => (conversation === null ? new Map<string, number>() : newestCards(items, automations, conversation)), [items, automations, conversation]);
+  const [drafting, setDrafting] = useState<{ values: DraftValues; origin: AutomationOrigin } | null>(null);
   const under = useCallback((item: DeskItem) => {
     if (conversation === null || item.kind !== "reply") return null;
-    const cards = replyCards(item.automation_drafts, automations, conversation, item.id);
-    return <ReplyAutomationCards cards={cards} zone={zone} presses={presses} onRegister={(draft, registration) => registerDraft(registration, { thread: conversation, item: item.id, draft })} />;
-  }, [automations, conversation, zone, presses]);
+    const cards = replyCards(item, automations, conversation, newest);
+    return <ReplyAutomationCards cards={cards} zone={zone} presses={presses} onRegister={(draft, registration) => registerDraft(registration, { thread: conversation, item: item.id, draft })} onEditDraft={(draft, values) => setDrafting({ values, origin: { thread: conversation, item: item.id, draft } })} />;
+  }, [automations, conversation, zone, presses, newest]);
+  const draftDialog = (
+    <AutomationDialog open={drafting !== null && section !== null} onClose={() => setDrafting(null)}>
+      {drafting && section ? <AutomationForm key={`${drafting.origin.item}:${drafting.origin.draft}`} section={section} automation={null} dialog={{ bot: botId, close: () => setDrafting(null), draft: drafting, task: true }} actions={actions} /> : null}
+    </AutomationDialog>
+  );
   const asks = useMemo(() => bottomAsks(automations, botId, t), [automations, botId, t]);
   const foot = asks.length === 0 ? null : asks.map((ask) => (
     <BottomAskCard
@@ -180,12 +192,12 @@ function useAutomationCards(botId: string, conversation: number | null, actions:
       }}
     />
   ));
-  return { under, foot, dialog: confirm.dialog };
+  return { under, foot, dialog: <>{confirm.dialog}{draftDialog}</> };
 }
 
 /** A draft card registered (round-3 카드): one `add` naming the card, which a second press answers with the same automation. */
-async function registerDraft({ card, schedule, notify, until, runNow }: DraftRegistration, origin: AutomationOrigin): Promise<boolean> {
-  const answer = await callAutomations({ call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, until, ...(card.method ? { method: card.method } : {}), run_now: runNow, card: origin });
+async function registerDraft(registration: DraftRegistration, origin: AutomationOrigin): Promise<boolean> {
+  const answer = await callAutomations(draftAddCall(registration, origin));
   if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation draft register: ${answer.code}`);
   return answer.ok;
 }

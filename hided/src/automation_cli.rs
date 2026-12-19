@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]...]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]... [--method-miss <rule>]] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]... [--method-miss <rule>]]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... [--method-miss <rule>] | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -43,6 +43,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--until-done",
             "--method",
             "--method-step",
+            "--method-miss",
             "--wait-pr",
             "--wait-branch",
             "--wait-mission",
@@ -75,6 +76,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--until-done",
             "--method",
             "--method-step",
+            "--method-miss",
             "--wait-pr",
             "--wait-branch",
             "--wait-mission",
@@ -114,6 +116,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
             "--until-done",
             "--method",
             "--method-step",
+            "--method-miss",
             "--wait-pr",
             "--wait-branch",
             "--wait-mission",
@@ -216,16 +219,25 @@ pub enum Request {
     },
 }
 
+/// A check method as given: its line, its steps (`--method-step`) and when
+/// a run counts as not able to check (`--method-miss`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MethodWords {
+    pub line: String,
+    pub steps: Vec<String>,
+    pub miss: Option<String>,
+}
+
 /// A bot automation's notify, end and check method (round-3), as
-/// `--notify`, `--until`, `--until-done`, `--method` and `--method-step`
-/// give them, and on an edit `--no-until` and `--no-method`.
+/// `--notify`, `--until`, `--until-done`, `--method`, `--method-step` and
+/// `--method-miss` give them, and on an edit `--no-until` and `--no-method`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Keeps {
     pub notify: Option<String>,
     /// `Some(None)`: until it is turned off (`--no-until`).
     pub until: Option<Option<Until>>,
     /// `Some(None)`: no check method (`--no-method`).
-    pub method: Option<Option<(String, Vec<String>)>>,
+    pub method: Option<Option<MethodWords>>,
 }
 
 impl Keeps {
@@ -439,6 +451,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             (None, None, true) => Some(None),
             _ => return Err("give one of --until, --until-done and --no-until".to_owned()),
         };
+        let miss = take("--method-miss");
         let method = match (take("--method"), on.contains("--no-method")) {
             (Some(_), true) => return Err("give --method or --no-method, not both".to_owned()),
             (Some(_), false) if repeated.len() > hide_core::automations::METHOD_STEPS_CAP => {
@@ -447,10 +460,14 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                     hide_core::automations::METHOD_STEPS_CAP
                 ));
             }
-            (Some(line), false) => Some(Some((line, std::mem::take(&mut repeated)))),
-            (None, true) if repeated.is_empty() => Some(None),
-            (None, false) if repeated.is_empty() => None,
-            (None, _) => return Err("--method-step goes with --method".to_owned()),
+            (Some(line), false) => Some(Some(MethodWords {
+                line,
+                steps: std::mem::take(&mut repeated),
+                miss,
+            })),
+            (None, true) if repeated.is_empty() && miss.is_none() => Some(None),
+            (None, false) if repeated.is_empty() && miss.is_none() => None,
+            (None, _) => return Err("--method-step and --method-miss go with --method".to_owned()),
         };
         let notify = take("--notify");
         if notify
@@ -912,7 +929,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Give --until a day as YYYY-MM-DD, such as 2026-12-31, or --until-done one line of at most 200 characters that says when it is done, such as \"#4139 is merged\""
         }
         "automation_method_invalid" => {
-            "Give --method one line of at most 200 characters, and at most 8 --method-step lines of the same length"
+            "Give --method one line of at most 200 characters, at most 8 --method-step lines and one --method-miss line of the same length"
         }
         "automation_note_invalid" => "Give --note one line of at most 200 characters",
         "automation_schedule_missing" => {
@@ -1038,7 +1055,12 @@ fn keeps_json(keeps: &Keeps, call: &mut Value) -> Result<(), &'static str> {
         None => {}
     }
     match &keeps.method {
-        Some(Some((line, steps))) => call["method"] = json!({"line": line, "steps": steps}),
+        Some(Some(method)) => {
+            call["method"] = json!({"line": method.line, "steps": method.steps});
+            if let Some(miss) = &method.miss {
+                call["method"]["miss"] = json!(miss);
+            }
+        }
         Some(None) => call["method"] = Value::Null,
         None => {}
     }
@@ -1500,8 +1522,8 @@ mod tests {
     use super::*;
 
     /// How a bot automation's run reports, what its brief and its method
-    /// hold (round-3 decision 26), naming the automation after a change the
-    /// operator asked for, asking before a change the operator did not ask
+    /// hold (round-3 decision 26), where a change the operator asked for
+    /// shows, asking before a change the operator did not ask
     /// for, pointing a repeated request at the
     /// automation that does it, and asking about one that found nothing for
     /// long, are one text for every agent, in a bot's thread (Hide Bot's
@@ -1527,6 +1549,55 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    /// Round-3 카드 (S3): `--method-miss` gives the line under a check
+    /// method's steps that says when a run counts as not able to check, which
+    /// the card's 자세히 shows as its 못 봄 rule; it goes only with `--method`.
+    #[test]
+    fn a_method_carries_its_miss_rule_and_takes_it_only_beside_a_method() {
+        let edit = request(&[
+            "edit",
+            "a1",
+            "--method",
+            "Reads the board",
+            "--method-step",
+            "Open the board",
+            "--method-miss",
+            "A sign-in page counts as not checked",
+        ]);
+        let Request::Edit { keeps, .. } = &edit else {
+            panic!("{edit:?}")
+        };
+        assert_eq!(
+            keeps.method,
+            Some(Some(MethodWords {
+                line: "Reads the board".into(),
+                steps: vec!["Open the board".into()],
+                miss: Some("A sign-in page counts as not checked".into()),
+            }))
+        );
+        let mut call = json!({});
+        keeps_json(keeps, &mut call).unwrap();
+        assert_eq!(
+            call["method"],
+            json!({"line": "Reads the board", "steps": ["Open the board"], "miss": "A sign-in page counts as not checked"})
+        );
+        // Without a miss rule the call names none.
+        let Request::Edit { keeps, .. } = request(&["edit", "a1", "--method", "Reads the board"])
+        else {
+            panic!()
+        };
+        let mut call = json!({});
+        keeps_json(&keeps, &mut call).unwrap();
+        assert_eq!(
+            call["method"],
+            json!({"line": "Reads the board", "steps": []})
+        );
+        assert_eq!(
+            parse(&words(&["edit", "a1", "--method-miss", "A sign-in page"])).unwrap_err(),
+            "--method-step and --method-miss go with --method"
+        );
     }
 
     /// A manual run that could not start for a person's reason answers its

@@ -468,6 +468,9 @@ struct Turn {
     /// The automation drafts its agent put on its reply (`hide automation
     /// draft`, round-3 카드), which its reply carries.
     drafts: Vec<crate::automations::DraftCard>,
+    /// The bot automations its agent changed (`hide automation edit` from
+    /// its seat, round-3 정한 것 3), whose cards its reply carries.
+    changed: Vec<String>,
     /// ■ gave its message back to the box (`desk_stop`), so a second ■
     /// before the turn ends gives nothing more.
     given_back: bool,
@@ -2702,6 +2705,7 @@ impl Runtime {
             read,
             files: Vec::new(),
             drafts: Vec::new(),
+            changed: Vec::new(),
             given_back: false,
             own: false,
         });
@@ -2810,6 +2814,7 @@ impl Runtime {
             read: parent::Read::default(),
             files: Vec::new(),
             drafts: Vec::new(),
+            changed: Vec::new(),
             given_back: false,
             own: true,
         });
@@ -3826,6 +3831,7 @@ impl Runtime {
             // external-connections B15), and so do its automation drafts.
             || !turn.files.is_empty()
             || !turn.drafts.is_empty()
+            || !turn.changed.is_empty()
             // ■ before anything: its end line stands on a reply of its own.
             || turn.given_back && cut.is_some()
         {
@@ -3845,6 +3851,16 @@ impl Runtime {
             } else {
                 Vec::new()
             };
+            // The automations it changed, and those the work threads whose
+            // results it told changed for it (round-3 정한 것 3).
+            let mut changed_automations = turn.changed.clone();
+            if state == DeskReplyState::Done && !turn.cut {
+                for one in self.desk_told_changed_automations(thread, &turn.read.results) {
+                    if !changed_automations.contains(&one) {
+                        changed_automations.push(one);
+                    }
+                }
+            }
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
             };
@@ -3889,6 +3905,7 @@ impl Runtime {
                 files: turn.files,
                 automation_drafts: turn.drafts,
                 automation_threads,
+                changed_automations,
             });
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
@@ -5621,6 +5638,7 @@ impl Runtime {
             read: parent::Read::default(),
             files: Vec::new(),
             drafts: Vec::new(),
+            changed: Vec::new(),
             given_back: false,
             own: false,
         });

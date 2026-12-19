@@ -24,7 +24,9 @@ import { PageHead } from "./layout";
 import { LookViewer, LooksList, ViewingHead } from "./Looks";
 import { PhoneChip } from "./parts";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
-import { closeOverTalk, heldRow, openMission, showInTalk, usePhone } from "./store";
+import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePhone } from "./store";
+import { automationOfThread } from "../autoCard";
+import { AutomationThreadBand } from "../components/desk/auto-card";
 import { ThreadAutoMark } from "../components/desk/thread-face";
 
 const NO_NOTICES = { items: [] };
@@ -73,6 +75,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
       <PageHead back={back} title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>} line={made ? <ThreadMadeChips thread={thread} made={made} /> : null} />
+      <ThreadAutomationBand thread={thread} />
       <BotTalk
         bot={bot} thread={thread} row={row} page={page} box={box} scrollKey={`phone:${host ?? ""}:thread:${thread}`}
         lead={origin && page?.page ? (
@@ -85,6 +88,14 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
       />
     </main>
   );
+}
+
+/** The band under an automation's thread's head, to its automation's page, as the desktop's (round-3, automation and thread both ways). */
+function ThreadAutomationBand({ thread }: { thread: number }) {
+  const items = usePhone((s) => s.automations);
+  const zone = usePhone((s) => s.automationsZone);
+  const automation = useMemo(() => (items ? automationOfThread(thread, items) : null), [items, thread]);
+  return automation ? <AutomationThreadBand automation={automation} zone={zone} size="phone" onOpen={() => openAutomation(automation.id)} /> : null;
 }
 
 /**

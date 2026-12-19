@@ -134,10 +134,11 @@ export const NOTIFY_NAMES = { found: "autoCard.notify.found", collect: "autoCard
 export const NOTIFY_HINTS = { found: "autoCard.notifyHint.found", collect: "autoCard.notifyHint.collect", call: "autoCard.notifyHint.call" } as const;
 
 /** The 끝 line: on until turned off, through a day, until a run reports it done, or a once time's one run. */
-export function endText(automation: Pick<AutoFacts, "until" | "schedule" | "notify">, t: Translate): string {
+export function endText(automation: Pick<AutoFacts, "until" | "schedule" | "notify">, t: Translate, language: InterfaceLanguage): string {
   const until = automation.until;
   if (until && "date" in until) return t("autoCard.end.date", { date: monthDay(until.date) });
-  if (until && "done" in until) return t("autoCard.end.done", { condition: until.done });
+  // `<조건>이면` (decision 25): the particle turns on the condition's last sound.
+  if (until && "done" in until) return t("autoCard.end.done", { condition: withParticle(until.done, "if", language) });
   // A once time, and a wait that wakes once, end with that run.
   if (autoKind(automation) === "clock") return t(autoNotify(automation) === "call" ? "autoCard.end.onceCall" : "autoCard.end.once");
   return t("autoCard.end.keep");
@@ -183,11 +184,13 @@ export function rowLine(automation: AutoFacts, words: Words): { text: string; tu
   }
   const outcomes = automation.outcomes;
   const last = outcomes?.last;
-  if (last && last.outcome === "found") return { text: t("autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) }), turn: false };
+  // What one that collects found stays in its thread: its line says it kept it there, not that it was told (S8).
+  const collects = autoNotify(automation) === "collect";
+  if (last && last.outcome === "found") return { text: t(collects ? "autoCard.line.collected" : "autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) }), turn: false };
   if ((outcomes?.unchecked ?? 0) > 0) return { text: t("autoCard.line.unchecked", { count: outcomes!.unchecked }), turn: false };
   if ((outcomes?.quiet ?? 0) > 0) {
     const found = outcomes!.found_at_unix_ms;
-    return { text: found != null ? t("autoCard.line.quiet", { count: outcomes!.quiet, when: dayText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
+    return { text: found != null ? t(collects ? "autoCard.line.collectQuiet" : "autoCard.line.quiet", { count: outcomes!.quiet, when: dayText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
   }
   if (last?.note) return { text: last.note, turn: false };
   if (autoNotify(automation) === "call") return { text: t("autoCard.notify.callName"), turn: false };
@@ -239,16 +242,47 @@ export function bottomAskHead(ask: BottomAsk, words: Words): string {
 }
 
 /**
- * The cards a bot's reply holds (decision 13, 정한 것 1, 19): each draft the bot put on it, drawn as the automation registered
- * from it once one is (its `origin` names this reply and that draft), then the automations made outright from this reply.
+ * The cards a bot's reply holds (decision 13, 정한 것 1, 3, 19): each draft the bot put on it, drawn as the automation registered
+ * from it once one is (its `origin` names this reply and that draft), then the automations made outright from this reply,
+ * then those the bot changed in the turn that wrote it (`changed_automations`, a change the operator asked for in words, S3).
+ * A card whose automation a newer reply holds too is `changed`: it folds to its head, `바뀜 · 새 카드 아래`, the newer card
+ * standing whole. Only naming one (`@automation(<id> <name>)`) draws its chip and no card, so a reply that points at an
+ * automation changes nothing.
  */
-export type ReplyCard<A extends AutoFacts> = { draft: number; card: AutomationDraftCard; automation: A | null } | { draft: null; card: null; automation: A };
+export type ReplyCard<A extends AutoFacts> = { draft: number; card: AutomationDraftCard; automation: A | null; changed: boolean } | { draft: null; card: null; automation: A; changed: boolean };
 
-export function replyCards<A extends AutoFacts>(drafts: readonly AutomationDraftCard[] | undefined, automations: readonly A[], thread: number, item: number): ReplyCard<A>[] {
-  const here = automations.filter((automation) => automation.origin?.thread === thread && automation.origin.item === item);
-  const cards: ReplyCard<A>[] = (drafts ?? []).map((card, draft) => ({ draft, card, automation: here.find((automation) => automation.origin?.draft === draft) ?? null }));
-  for (const automation of here) if (automation.origin?.draft === undefined) cards.push({ draft: null, card: null, automation });
-  return cards;
+/** The automations a reply holds the card of, by `replyCards`' rule, in its order. */
+function heldAutomations<A extends AutoFacts>(reply: ReplyItem, automations: readonly A[], thread: number): { drafts: { draft: number; card: AutomationDraftCard; automation: A | null }[]; rest: A[] } {
+  const here = automations.filter((automation) => automation.origin?.thread === thread && automation.origin.item === reply.id);
+  const drafts = (reply.automation_drafts ?? []).map((card, draft) => ({ draft, card, automation: here.find((automation) => automation.origin?.draft === draft) ?? null }));
+  const rest = here.filter((automation) => automation.origin?.draft === undefined);
+  for (const id of reply.changed_automations ?? []) {
+    const changed = automations.find((automation) => automation.id === id);
+    if (changed && !drafts.some((one) => one.automation === changed) && !rest.includes(changed)) rest.push(changed);
+  }
+  return { drafts, rest };
+}
+
+type ReplyItem = Pick<Extract<DeskItem, { kind: "reply" }>, "id" | "automation_drafts" | "changed_automations">;
+
+/** The newest reply among `items` that holds each automation's card: its card stands whole there, folded under every older one. */
+export function newestCards(items: readonly DeskItem[], automations: readonly AutoFacts[], thread: number): ReadonlyMap<string, number> {
+  const newest = new Map<string, number>();
+  for (const item of items) {
+    if (item.kind !== "reply") continue;
+    const { drafts, rest } = heldAutomations(item, automations, thread);
+    for (const automation of [...drafts.flatMap((one) => (one.automation ? [one.automation] : [])), ...rest]) newest.set(automation.id, Math.max(newest.get(automation.id) ?? 0, item.id));
+  }
+  return newest;
+}
+
+export function replyCards<A extends AutoFacts>(reply: ReplyItem, automations: readonly A[], thread: number, newest: ReadonlyMap<string, number>): ReplyCard<A>[] {
+  const { drafts, rest } = heldAutomations(reply, automations, thread);
+  const changed = (automation: A | null) => automation !== null && (newest.get(automation.id) ?? reply.id) > reply.id;
+  return [
+    ...drafts.map((one) => ({ ...one, changed: changed(one.automation) })),
+    ...rest.map((automation) => ({ draft: null, card: null, automation, changed: changed(automation) })),
+  ];
 }
 
 /** The 언제 picks a draft offers while its schedule is the blank (S2, 정한 것 2); other times are said in words (`직접`). */
@@ -274,6 +308,17 @@ export function threadAuto(thread: number, automations: readonly AutoFacts[]): T
     if (found === null) found = { kind, next };
     else found = { kind: found.kind === "repeat" || kind === "repeat" ? "repeat" : "clock", next: found.next === null ? next : next === null ? found.next : Math.min(found.next, next) };
   }
+  return found;
+}
+
+/**
+ * The automation whose one thread `thread` is (round-3 decision 2; the operator's 자동화 ⇄ 스레드 mockup): its thread's head
+ * shows a band to it and its `⋯` a `자동화 보기`, and its screen a line back to the thread. None for a thread no automation
+ * wakes; the newest of several (an older one's runs before one thread per automation) wins.
+ */
+export function automationOfThread<A extends AutoFacts>(thread: number, automations: readonly A[]): A | null {
+  let found: A | null = null;
+  for (const automation of automations) if (automation.thread?.number === thread) found = automation;
   return found;
 }
 
@@ -338,6 +383,21 @@ export function runShow(items: readonly DeskItem[], sameDay: (a: number, b: numb
     if (foot && end) foots.set(end.id, foot);
   }
   return { hidden, heads, foots };
+}
+
+/**
+ * The item a thread draws for `item` among `items` (round-3, automation and thread both ways): itself, or, for a run's
+ * message `runShow` hides (a same-day run, a quiet run in a fold), the first drawn item after it, its run's reply, else the
+ * drawn item before it, the fold's line; so a run pressed elsewhere opens where the thread shows it.
+ */
+export function drawnItem(items: readonly DeskItem[], hidden: ReadonlySet<number>, item: number): number {
+  if (!hidden.has(item)) return item;
+  const at = items.findIndex((one) => one.id === item);
+  if (at < 0) return item;
+  const after = items.slice(at + 1).find((one) => !hidden.has(one.id));
+  if (after) return after.id;
+  const before = items.slice(0, at).reverse().find((one) => !hidden.has(one.id));
+  return before ? before.id : item;
 }
 
 /** Whether `span` follows the quiet fold headed by `head` with nothing shown between: the spans in between are all quiet. */

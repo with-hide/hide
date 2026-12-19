@@ -340,11 +340,147 @@ fn a_program_that_cannot_start_leaves_why_in_its_record() {
     let request = folder.request("p1", vec![missing.into()], Vec::new());
     let refused = folder.panes.start(folder.owner(), &request, &source());
     assert!(
-        matches!(refused, Err(StartRefusal::Uncertain(_))),
+        matches!(refused, Err(StartRefusal::Failed(_))),
         "{refused:?}"
     );
     let ended = folder.record("p1");
+    assert_eq!(ended.phase, Phase::Ended, "{ended:?}");
     assert_eq!(end_reason(&ended), EndReason::StartFailed, "{ended:?}");
+    // Because the failure was definite and retired, the same pane can
+    // immediately replace its failed incarnation and start cleanly.
+    let retry = folder.request("p1", shell(), Vec::new());
+    let intent = ended.reservation.as_ref().unwrap();
+    let replacement = folder.owner().issue("p1", &intent.request).unwrap();
+    let reserved = folder
+        .panes
+        .reserve(
+            &replacement,
+            "p1",
+            &intent.request,
+            &intent.cwd,
+            Some(ended.incarnation),
+        )
+        .unwrap();
+    let started = folder
+        .panes
+        .start_reserved(
+            &replacement,
+            "p1",
+            reserved.incarnation,
+            &intent.request,
+            &source(),
+            || Ok(retry.clone()),
+        )
+        .unwrap();
+    assert!(matches!(started, Started::Started(ref record) if record.phase == Phase::Running));
+    folder.panes.close(folder.owner(), "p1").unwrap();
+    drop(replacement);
+}
+
+/// with-hide/hide#4197: once `hide-holder` fails after `Claim::take`, it must
+/// write `failed <reason>` to its lent report pipe *before* waiting on
+/// `records/.lock` in `claim.end`, so a contended lock cannot stack two 5 s
+/// waits past `START_LIMIT` and turn a known failure into silence.
+#[test]
+fn a_holder_that_fails_after_claim_reports_before_waiting_on_the_records_lock() {
+    use std::io::{BufRead, BufReader};
+
+    let folder = Folder::new();
+    let version = folder.home.prepare(current_version(), &source());
+    let prepared = folder.reserved("p1", Phase::Preparing);
+    folder.write(&prepared);
+    let record_path = layout::pane_record(&folder.state, "p1");
+    let lock_path = layout::pane_records_lock(&folder.state);
+    let socket_path = layout::holder_socket(&folder.state, "p1");
+    let log_path = layout::holder_log(&folder.state, "p1");
+    let release = folder.home.path().join("release-running");
+
+    let mut command = hide_platform::process::ResidentCommand::new(&version.program);
+    command
+        .current_dir(&version.dir)
+        .arg("--socket")
+        .arg(&socket_path)
+        .args(["--rows", "24", "--cols", "80", "--id", "p1"])
+        .arg("--cwd")
+        .arg(folder.home.path())
+        .arg("--log")
+        .arg(&log_path)
+        .arg("--record")
+        .arg(&record_path)
+        .arg("--record-lock")
+        .arg(&lock_path)
+        .arg("--incarnation")
+        .arg(prepared.incarnation.to_string())
+        .env(crate::support::HOLD_RUNNING, &release)
+        .arg("--")
+        .args(shell());
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    #[cfg(unix)]
+    let lent = [std::os::fd::AsFd::as_fd(&writer)];
+    #[cfg(windows)]
+    let lent = [std::os::windows::io::AsHandle::as_handle(&writer)];
+    let resident = hide_platform::process::start_resident(&command, &lent).unwrap();
+    drop(writer);
+    let holder = Running::of(resident.pid).expect("the holder started");
+
+    // Wait until Claim::take has written the holder into the record, then
+    // hold records/.lock exclusively and release HOLD_RUNNING so
+    // record.running() times out after LOCK_WAIT (5 s).
+    wait_until("the holder to claim its record", || {
+        folder.record("p1").holder.is_some()
+    });
+    let held = record::lock(&lock_path, Duration::ZERO)
+        .unwrap()
+        .expect("the test holds the records lock");
+    std::fs::write(&release, b"go\n").unwrap();
+
+    // Read the report line on a worker thread bounded by START_LIMIT (10 s)
+    // while `held` is STILL held.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader_thread = thread::spawn(move || {
+        let mut line = String::new();
+        let read = BufReader::new(reader).read_line(&mut line);
+        let _ = tx.send(read.map(|_| line));
+    });
+    let waited_from = Instant::now();
+    let line = match rx.recv_timeout(START_LIMIT) {
+        Ok(read) => read.unwrap(),
+        Err(err) => {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let rec = folder.panes.record("p1");
+            panic!(
+                "holder did not report 'failed ...' within {START_LIMIT:?} ({err:?}, elapsed {:?}, alive={}, rec={rec:?}, log={log})",
+                waited_from.elapsed(),
+                holder.is_running()
+            );
+        }
+    };
+    assert!(
+        line.starts_with("failed ") && line.contains("records' lock"),
+        "expected lock failure report, got {line:?}"
+    );
+    // Drop the lock ONLY AFTER receiving the failure report: because the
+    // holder reported before calling claim.end(), claim.end() now acquires
+    // the freed lock and writes EndReason::StartFailed instead of failing
+    // before report().
+    drop(held);
+    reader_thread.join().unwrap();
+    holder.wait_gone();
+
+    let ended = folder.record("p1");
+    assert_eq!(ended.phase, Phase::Ended, "{ended:?}");
+    assert_eq!(end_reason(&ended), EndReason::StartFailed, "{ended:?}");
+    let log = std::fs::read_to_string(&log_path).unwrap();
+    assert!(
+        !log.contains("holder.start_cleanup_unconfirmed"),
+        "Started::drop reaped its child session instead of waiting out TREE_END_LIMIT: {log}"
+    );
+    assert!(
+        !log.contains("holder.record_unwritten"),
+        "claim.end ran after report() and succeeded once the lock cleared: {log}"
+    );
+    drop(version);
 }
 
 #[test]

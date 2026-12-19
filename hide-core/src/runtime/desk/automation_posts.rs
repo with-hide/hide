@@ -849,6 +849,19 @@ fn deleting_its_thread_stops_it_quietly_and_on_again_it_makes_a_new_thread() {
     settle(&mut runtime, due);
     assert_eq!(records(&mut runtime, &id)[0]["thread"]["number"], 2);
     assert_eq!(show(&mut runtime, &id)["thread"]["number"], 2);
+    // The run names its own message in the thread, which a press on it opens
+    // (the operator's 자동화 ⇄ 스레드 mockup, 9).
+    let item = records(&mut runtime, &id)[0]["thread"]["item"]
+        .as_u64()
+        .expect("the run's message");
+    assert!(
+        runtime.desk.threads.body(2).is_some_and(|body| body
+            .conversation
+            .items
+            .iter()
+            .any(|one| one.id() == item)),
+        "its message stands in its thread"
+    );
 }
 
 /// Round-3 `놓치지 않기`: three runs in a row that could not check stop the
@@ -1076,6 +1089,278 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
     assert_eq!(
         origin.item, anchor,
         "the thread starts from the card's reply"
+    );
+}
+
+/// Round-3 정한 것 3 (S3): a change the bot makes in its conversation turn
+/// gives that turn's reply the automation's card, as it is now, and nothing
+/// else does: a turn that only names it, or a change from a work thread.
+#[test]
+fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let call = |runtime: &mut Runtime, caller: &str, call: Value| {
+        runtime
+            .automation_call_by(serde_json::from_value(call).unwrap(), Some(caller))
+            .0
+            .expect("taken")
+    };
+    let last_reply = |runtime: &Runtime| {
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .and_then(|body| {
+                body.conversation
+                    .items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        crate::model::DeskItem::Reply {
+                            id,
+                            changed_automations,
+                            ..
+                        } => Some((*id, changed_automations.clone())),
+                        _ => None,
+                    })
+            })
+            .expect("a reply")
+    };
+    let turn = |runtime: &mut Runtime, text: &str| {
+        thread_call(
+            runtime,
+            json!({"send": {"text": text, "source": "conversation"}}),
+        )
+        .unwrap();
+        let send = sent(&received);
+        let seat = runtime
+            .desk
+            .seats
+            .of(ROOM)
+            .expect("the conversation's seat");
+        let grant = opened_in(runtime, seat, send.adapter);
+        (send, crate::workspace_control::desk_caller_id(grant))
+    };
+    let (send, caller) = turn(&mut runtime, "remind me every morning");
+    let id = call(
+        &mut runtime,
+        &caller,
+        json!({"call": "add", "name": "Morning", "task": TASK, "schedule": {"kind": "daily", "time": later()}, "bot": {"id": "hide"}}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    let (made, changed) = last_reply(&runtime);
+    assert!(changed.is_empty(), "an add's card is its origin's");
+
+    let (send, caller) = turn(&mut runtime, "collect them instead");
+    call(
+        &mut runtime,
+        &caller,
+        json!({"call": "edit", "id": "Morning", "notify": "collect"}),
+    );
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    let (edited, changed) = last_reply(&runtime);
+    assert!(edited > made);
+    assert_eq!(
+        changed,
+        vec![id.clone()],
+        "named by id, though edited by its name"
+    );
+    let wire = serde_json::to_value(
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .find(|item| item.id() == edited)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wire["changed_automations"], json!([id]));
+
+    // A turn that edits nothing leaves its reply without one, and a reply
+    // without one writes no field an older reader would meet.
+    let (send, _) = turn(&mut runtime, "how is Morning doing?");
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: send.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    if let Some(reply) = runtime
+        .desk
+        .threads
+        .body(ROOM)
+        .unwrap()
+        .conversation
+        .items
+        .iter()
+        .rev()
+        .find(|item| matches!(item, crate::model::DeskItem::Reply { .. }) && item.id() > edited)
+    {
+        assert!(
+            serde_json::to_value(reply)
+                .unwrap()
+                .get("changed_automations")
+                .is_none()
+        );
+    }
+
+    // A change handed to a work thread the bot opened from the conversation
+    // rides its reply, then the result's receipt, to the main bot's reply
+    // that tells it, though the thread's body has left memory by then.
+    thread_call(
+        &mut runtime,
+        json!({"send": {"text": "watch EP03 tonight", "intent": "work"}}),
+    )
+    .unwrap();
+    let send = sent(&received);
+    {
+        let line = runtime.desk.threads.line_mut(send.thread).unwrap();
+        line.origin = Some(crate::model::DeskThreadOrigin {
+            conversation: ROOM,
+            item: 1,
+            opened_by: crate::model::DeskThreadOpenedBy::Bot,
+            asked_in: crate::model::DeskThreadAskedIn::Conversation,
+        });
+        line.reporting = true;
+    }
+    let seat = runtime
+        .desk
+        .seats
+        .of(send.thread)
+        .expect("the work thread's seat");
+    let grant = opened_in(&mut runtime, seat, send.adapter);
+    call(
+        &mut runtime,
+        &crate::workspace_control::desk_caller_id(grant),
+        json!({"call": "edit", "id": id, "notify": "found"}),
+    );
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::Text {
+            tag: send.tag,
+            text: "Morning tells what it finds now.".into(),
+        },
+    ));
+    runtime.desk_report(super::Report::Seat(
+        seat,
+        SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: super::seat::TurnOutcome::Done,
+        },
+    ));
+    let work_reply = runtime
+        .desk
+        .threads
+        .body(send.thread)
+        .expect("the work thread")
+        .conversation
+        .items
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            crate::model::DeskItem::Reply {
+                changed_automations,
+                ..
+            } => Some(changed_automations.clone()),
+            _ => None,
+        })
+        .expect("the work thread's reply");
+    assert_eq!(work_reply, vec![id.clone()]);
+    runtime.desk_collect_results(
+        super::results::Collect::Room(ROOM),
+        super::super::unix_milliseconds(),
+    );
+    let receipt = runtime
+        .desk
+        .threads
+        .body(ROOM)
+        .unwrap()
+        .conversation
+        .results
+        .iter()
+        .find(|receipt| receipt.thread == send.thread)
+        .cloned()
+        .expect("the work thread's result");
+    assert_eq!(receipt.changed, vec![id.clone()]);
+    // Its body leaves memory before the main bot's turn ends.
+    runtime
+        .desk
+        .threads
+        .line_mut(send.thread)
+        .unwrap()
+        .reporting = false;
+    runtime.desk.threads.test_saved();
+    runtime.desk.threads.evict(|number| number != send.thread);
+    assert!(runtime.desk.threads.body(send.thread).is_none());
+    assert_eq!(
+        runtime.desk_told_changed_automations(ROOM, &[receipt.item]),
+        vec![id.clone()]
+    );
+    assert!(runtime.desk_told_changed_automations(ROOM, &[]).is_empty());
+}
+
+/// Review round 1 (S2, S6, S19): a run settling its automation's check
+/// method in the automation's own thread is no change the operator asked
+/// for: neither its reply nor its result carries the automation's card.
+#[test]
+fn a_run_settling_its_own_method_gives_no_card() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    let send = sent(&received);
+    let grant = opened_in(&mut runtime, 0, send.adapter);
+    let caller = crate::workspace_control::desk_caller_id(grant);
+    runtime
+        .automation_call_by(
+            serde_json::from_value(
+                json!({"call": "edit", "id": id, "method": {"line": "Reads the board"}}),
+            )
+            .unwrap(),
+            Some(&caller),
+        )
+        .0
+        .expect("the run settles its method");
+    answer_to(
+        &mut runtime,
+        (0, &send),
+        Some(crate::automations::Outcome::Found),
+        due + 2_000,
+    );
+    let thread = show(&mut runtime, &id)["thread"]["number"]
+        .as_u64()
+        .unwrap();
+    let carried = |runtime: &Runtime, number: u64| {
+        runtime.desk.threads.body(number).is_some_and(|body| {
+            body.conversation.items.iter().any(|item| {
+                matches!(item, crate::model::DeskItem::Reply { changed_automations, .. } if !changed_automations.is_empty())
+            })
+        })
+    };
+    assert!(!carried(&runtime, thread));
+    assert!(!carried(&runtime, ROOM));
+    assert!(
+        runtime
+            .desk
+            .threads
+            .body(ROOM)
+            .unwrap()
+            .conversation
+            .results
+            .iter()
+            .all(|receipt| receipt.changed.is_empty())
     );
 }
 
@@ -1732,7 +2017,7 @@ fn an_old_post_s_sign_in_refusal_leaves_an_automation_moved_to_another_bot() {
     assert!(shown["paused"].is_null(), "{shown}");
     assert_eq!(
         records(&mut runtime, &id)[0]["thread"],
-        json!({"number": 1, "bot": "hide", "state": records(&mut runtime, &id)[0]["thread"]["state"]}),
+        json!({"number": 1, "bot": "hide", "state": records(&mut runtime, &id)[0]["thread"]["state"], "item": records(&mut runtime, &id)[0]["thread"]["item"]}),
         "the old run opens the room its post is in"
     );
 }

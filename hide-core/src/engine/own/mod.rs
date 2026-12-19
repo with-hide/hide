@@ -124,7 +124,7 @@ struct Shared {
     topology: Arc<Mutex<Topology>>,
     holders: Arc<dyn PaneHolders>,
     starts: Arc<starts::Starts>,
-    pending: Mutex<BTreeMap<String, creation::Ticket>>,
+    pending: Mutex<BTreeMap<String, creation::Pending>>,
     wake: Mutex<Option<Wake>>,
     stopped: AtomicBool,
     place: Option<Place>,
@@ -983,8 +983,11 @@ impl OwnEngine<'_> {
             false,
             None,
         )?;
-        if self.topology().pane(pane).is_ok() {
-            ticket.publish(true, || Ok(()))?;
+        if self.topology().pane(pane).is_ok()
+            && let Err(error) = ticket.publish(true, || Ok(()))
+        {
+            self.cancel_start(ticket)?;
+            return Err(error);
         }
         creation::run(ticket, &*self.shared.holders, &Arc::downgrade(&self.shared))
     }
@@ -1080,7 +1083,9 @@ impl OwnEngine<'_> {
                 Some(error) => {
                     // No worker can start this accepted reservation now. It
                     // remains recoverable, with its visible failure, on disk.
-                    creation::retire(&*holders, &ticket, &shared).and(Err(error))
+                    let retired = creation::retire(&*holders, &ticket, &shared).and(Err(error));
+                    drop(ticket);
+                    retired
                 }
             };
             let settled = settle_start(
@@ -4507,11 +4512,12 @@ mod tests {
         });
     }
 
-    /// with-hide/hide#3615: a creation whose start answer was lost and whose
-    /// cleanup cannot confirm its end, while a process of it still runs,
+    /// with-hide/hide#3615 & #4197: a creation whose start answer was lost and
+    /// whose cleanup cannot confirm its end, while a process of it still runs,
     /// stays unresolved for as long as that process runs. It says why once,
-    /// every other create and close goes on, and when such creations fill
-    /// the start admission the refusal names them, while why stays the log's.
+    /// holds back only its own pane (never a start admission slot), and even
+    /// after `STARTS_AT_ONCE` such failures every other create, split and close
+    /// still goes on at once.
     #[test]
     fn a_creation_whose_cleanup_cannot_end_holds_back_only_its_own_pane() {
         let holders = Arc::new(Holders::default());
@@ -4567,19 +4573,31 @@ mod tests {
         });
         assert!(engine.shared.pending.lock().unwrap().contains_key(&stuck));
 
-        // Such creations fill the starts that run at once, then the line.
-        let (refused, filling) = crate::diagnostics::capture(|| {
+        // Even STARTS_AT_ONCE stuck creations leak zero start admission slots:
+        // a 9th pane, a new tab and a split all start at once, while each stuck
+        // pane stays isolated in `pending` and logs why once.
+        let (opened_after, filling) = crate::diagnostics::capture(|| {
             for _ in 1..starts::STARTS_AT_ONCE {
                 stuck_workspace(&engine);
             }
-            let mut waiting = Vec::new();
-            while let Ok(turn) = engine.shared.starts.reserve() {
-                waiting.push(turn);
-            }
-            let refused = engine.create_tab(WAIT, &workspace, "/w", "v", true, Env::new());
-            drop(waiting);
-            refused
+            let (_, pane) = engine
+                .create_tab(WAIT, &workspace, "/w", "v", true, Env::new())
+                .expect("a new tab opens at once after STARTS_AT_ONCE unresolved creations");
+            let split = engine
+                .split_beside(WAIT, &pane, None, Env::new())
+                .expect("a split opens at once after STARTS_AT_ONCE unresolved creations");
+            (pane, split)
         });
+        for pane in [&opened_after.0, &opened_after.1] {
+            let starting = engine.topology().pane(pane).unwrap().starting.clone();
+            if let Some(starting) = starting {
+                starting.wait().expect("pane started cleanly");
+            }
+        }
+        settles(
+            "only the STARTS_AT_ONCE unresolved creations stay pending",
+            || engine.shared.pending.lock().unwrap().len() == starts::STARTS_AT_ONCE,
+        );
         let held: Vec<String> = engine
             .shared
             .pending
@@ -4589,23 +4607,15 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(held.len(), starts::STARTS_AT_ONCE);
-        match refused {
-            Err(EngineError::Refused { code, message }) => {
-                assert_eq!(code, "holder_start_queue_full");
-                for pane in &held {
-                    assert!(
-                        message.contains(pane.as_str()),
-                        "the refusal names {pane}: {message}"
-                    );
-                }
-                // What the node said of each is the log's, not the refusal's.
-                assert!(
-                    !message.contains("[4242]"),
-                    "the refusal keeps a short reason: {message}"
-                );
-            }
-            other => panic!("expected the admission's refusal, got {other:?}"),
-        }
+        // All 16 start slots (8 running + 8 waiting) are free.
+        let turns: Vec<_> = (0..16)
+            .map(|_| engine.shared.starts.reserve().unwrap())
+            .collect();
+        assert_eq!(
+            engine.shared.starts.reserve().err().unwrap().code(),
+            Some("holder_start_queue_full")
+        );
+        drop(turns);
         for pane in &held {
             assert!(
                 logged.iter().chain(&filling).any(|record| {
@@ -4615,7 +4625,7 @@ mod tests {
                             .as_str()
                             .is_some_and(|why| why.contains("left [4242] running"))
                 }),
-                "why {pane} holds its place is logged: {filling:?}"
+                "why {pane} is unresolved is logged: {filling:?}"
             );
         }
     }

@@ -287,7 +287,7 @@ function AgentMenu({ at, place }: { at: number; place: { right: number; bottom: 
 }
 
 const noop = () => undefined;
-const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onCompose: noop };
+const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onEditTask: noop, onCompose: noop };
 
 /** The operator's words as typed by `at`, a whole letter at a time; empty before typing and once sent. */
 function typed(words: string, at: number): string {

@@ -1344,6 +1344,13 @@ impl Runtime {
         self.automations_changed(true);
     }
 
+    /// Whether automation `id` is a bot automation that writes to bot `bot`.
+    pub(super) fn automation_writes_to(&self, id: &str, bot: &str) -> bool {
+        self.automations.book.automations.iter().any(|automation| {
+            automation.id == id && automation.bot().is_some_and(|run| run.id == bot)
+        })
+    }
+
     /// Whether thread `thread` is the one a bot automation's runs wake,
     /// one that ended included: its result is a run's.
     pub(super) fn automation_owns_thread(&self, thread: u64) -> bool {
@@ -2914,7 +2921,25 @@ impl Runtime {
         let answer = match call {
             Call::Add(draft) => self.add_automation(draft, caller, now),
             Call::Report { outcome, note } => self.report_run(caller, outcome, note, now),
-            Call::Edit { id, changes } => self.edit_automation(&id, changes, now),
+            Call::Edit { id, changes } => {
+                let edited = self
+                    .automations
+                    .book
+                    .position(&id)
+                    .map(|index| self.automations.book.automations[index].id.clone());
+                let answer = self.edit_automation(&id, changes, now);
+                // A change made in a bot's conversation turn gives its reply the
+                // automation's card (round-3 정한 것 3).
+                if answer.is_ok()
+                    && let (Some(edited), Some(thread)) = (
+                        edited,
+                        caller.and_then(|caller| self.desk_caller_thread(caller)),
+                    )
+                {
+                    self.desk_automation_changed(thread, &edited);
+                }
+                answer
+            }
             Call::Pause { id } => self.pause_automation(&id),
             Call::Resume { id } => self.resume_automation(&id, now),
             Call::Run { id } => self.run_now(&id, now),
@@ -3458,7 +3483,7 @@ impl Runtime {
                 (
                     draft.notify.unwrap_or_default(),
                     draft.until.as_ref().and_then(Option::as_ref),
-                    draft.method.as_ref(),
+                    draft.method.as_ref().and_then(Option::as_ref),
                 ),
                 &bot.id,
                 (caller, draft.card),
@@ -3468,7 +3493,7 @@ impl Runtime {
                 .notify
                 .is_some_and(|notify| notify != crate::automations::Notify::Found)
                 || draft.until.as_ref().is_some_and(Option::is_some)
-                || draft.method.is_some() =>
+                || draft.method.as_ref().is_some_and(Option::is_some) =>
             {
                 return Err("automation_runs_agent");
             }
@@ -3663,6 +3688,7 @@ impl Runtime {
             method: draft
                 .method
                 .as_ref()
+                .and_then(Option::as_ref)
                 .map(crate::automations::checked_method)
                 .transpose()?,
             bot,
@@ -3690,7 +3716,7 @@ impl Runtime {
             draft.task = drafted.task;
         }
         draft.bot = draft.bot.or(Some(drafted.bot));
-        draft.method = draft.method.or(drafted.method);
+        draft.method = draft.method.or(Some(drafted.method));
         draft.until = draft.until.or(Some(drafted.until));
         draft.notify = draft.notify.or(Some(drafted.notify));
         if draft.schedule.is_none() {

@@ -1,9 +1,11 @@
-import { ChevronDownIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
 import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
 import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
-import { onceText, scheduleText } from "../../automationWords";
+import type { DraftRegistration, DraftValues } from "../../automationDraft";
+import { onceText, scheduleText, whenText } from "../../automationWords";
 import { useWordsIn } from "../../automationMarks";
 import { cn } from "../../lib/utils";
+import { FoldedWords } from "../conversation/folded-words";
 import type { AutomationDraftCard, AutomationMethod, AutomationNotify, AutomationSchedule, AutomationUntil } from "../../snapshot";
 import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
@@ -13,11 +15,13 @@ import { RowButton } from "../ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Switch } from "../ui/switch";
 
-// The automation card (round-3 카드, Doop part AutoCard; scenarios S1-S3, 정한 것 1, 3, 12): one part that stands under the bot's
-// reply that made it, opens from its row in the 자동화 tab, and stands folded in 개요's 다음 자동화. Its lines from the start are
-// 언제, 할 일 (`고치기` puts the change into the conversation's box), 확인 (`자세히` opens how it checks), 알림 (three values) and 끝
-// (계속 · 날짜까지 · 될 때까지); a registered card has its switch, `마지막 확인`, `지금 한 번 해보기` and `⋯`. A menu's pick changes
-// the card where it stands through the automation's edit call; words go to the bot.
+// The automation card (round-3 카드, Doop part AutoCard; scenarios S1-S3, 정한 것 1, 3, 12; decisions 25, 26): one part that stands
+// under the bot's reply that made or changed it, opens from its row in the 자동화 tab, and stands folded in 개요's 다음 자동화.
+// Its lines from the start are 언제, 할 일 (the operator's words, two lines with `더 보기` past them; `고치기` opens the edit
+// window), 확인 (`자세히` opens how it checks and when a run counts as 못 봄), 알림 (three values) and 언제까지 (끌 때까지 · 날짜까지 ·
+// 조건이면); a registered card has its switch, `마지막 확인`, `지금 한 번 해보기` and `⋯`. A menu's pick changes the card where it
+// stands through the automation's edit call; a change said in words gives a new card under the bot's answer, the older one
+// folded to `바뀜 · 새 카드 아래`.
 
 /** What a card's presses reach. */
 export type AutoCardPresses = {
@@ -27,7 +31,9 @@ export type AutoCardPresses = {
   onChange: ((id: string, change: AutoChange) => void) | null;
   /** Whether `⋯` offers 편집 and 삭제, the automation screen's own form and confirm; the phone has neither. */
   edits?: boolean;
-  /** Words put into the bot's conversation box, not sent: `고치기`, `될 때까지…`. */
+  /** `고치기` on a registered card: the edit window `⋯ 편집` opens, its task field focused (decision 26); null where the screen has no form (the phone), whose `고치기` puts the change into the conversation's box. */
+  onEditTask: ((id: string) => void) | null;
+  /** Words put into the bot's conversation box, not sent: `조건이면…`, `직접`, the phone's `고치기`. */
   onCompose: (text: string) => void;
 };
 
@@ -49,8 +55,12 @@ export function AutoKindIcon({ kind, className }: { kind: AutoKind; className?: 
   return <Icon aria-hidden="true" data-auto-kind={kind} className={cn("size-(--size-icon-sm) shrink-0", className)} />;
 }
 
-/** One automation as its card: whole (`look="full"`), or folded to its head, its one line and its last check (`fold`, 개요). */
-export function AutoCard({ automation, zone, look = "full", size = "desk", presses }: { automation: AutoFacts; zone: string | undefined; look?: "full" | "fold"; size?: AutoCardSize; presses: AutoCardPresses }) {
+/**
+ * One automation as its card: whole (`look="full"`), folded to its head, its one line and its last check (`fold`, 개요), or, under
+ * an older reply whose card a newer one took the place of (`changed`, 정한 것 3), its head with `바뀜 · 새 카드 아래` and its one
+ * line, dimmed.
+ */
+export function AutoCard({ automation, zone, look = "full", size = "desk", presses }: { automation: AutoFacts; zone: string | undefined; look?: "full" | "fold" | "changed"; size?: AutoCardSize; presses: AutoCardPresses }) {
   const words = useWordsIn(zone);
   const { t } = words;
   const touch = size === "phone" ? TOUCH : undefined;
@@ -61,6 +71,19 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
     { id: "edit", label: t("automationScreen.edit"), unavailable: null },
     { id: "remove", label: t("automationScreen.remove"), unavailable: null, separated: true, destructive: true },
   ];
+  if (look === "changed") {
+    return (
+      <section className={cn(cardFrame(size), "opacity-(--opacity-dimmed)")} aria-label={name} data-auto-card={automation.id} data-auto-card-state={state} data-auto-card-look={look}>
+        <span className="flex min-w-0 items-center gap-sm">
+          <AutoKindIcon kind={autoKind(automation)} className="text-subtle-foreground" />
+          <span className="min-w-0 truncate text-title font-semibold text-foreground">{name}</span>
+          <span className="min-w-0 flex-1" />
+          <span className="shrink-0 text-caption text-muted-foreground" data-auto-card-changed="true">{t("autoCard.changed")}</span>
+        </span>
+        <span className="mt-xxs min-w-0 text-body text-subtle-foreground" data-auto-card-sum="true">{whenLine(automation, words)}</span>
+      </section>
+    );
+  }
   const head = (
     <span className="flex min-w-0 items-center gap-sm">
       <AutoKindIcon kind={autoKind(automation)} className="text-subtle-foreground" />
@@ -83,10 +106,10 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
           task={automation.task ?? null}
           method={automation.method ?? null}
           notify={autoNotify(automation)}
-          end={endText(automation, t)}
+          end={endText(automation, t, words.language)}
           until={automation.until ?? null}
           words={words}
-          onTask={state === "ended" ? null : () => presses.onCompose(t("autoCard.prompt.task", { name, task: automation.task ?? "" }))}
+          onTask={state === "ended" ? null : presses.onEditTask ? () => presses.onEditTask!(automation.id) : () => presses.onCompose(t("autoCard.prompt.task", { name, task: automation.task ?? "" }))}
           onNotify={state === "ended" || !presses.onChange ? null : (notify) => presses.onChange!(automation.id, { notify })}
           onUntil={state === "ended" || !presses.onChange ? null : (until) => presses.onChange!(automation.id, { until })}
           onUntilDone={() => presses.onCompose(t("autoCard.prompt.done", { name }))}
@@ -149,7 +172,8 @@ export function AutoLines({ size, dimmed, when, whenGap = false, task, method, n
       <Label>{t("autoCard.field.when")}</Label>
       <div className={cn("col-span-2 flex min-w-0 flex-wrap items-center gap-xs", whenGap && "rounded-md bg-warning/10 px-xs py-xxs")} data-auto-card-gap={whenGap ? "when" : undefined}>{when}</div>
       <Label>{t("autoCard.field.todo")}</Label>
-      <span className="min-w-0 text-foreground" data-auto-card-task="true">{task}</span>
+      {/* The operator's words in one or two sentences (decision 26); a longer one shows two lines with `더 보기`. */}
+      <div className="min-w-0 text-foreground" data-auto-card-task="true"><FoldedWords lines={TASK_LINES} size="caption">{task}</FoldedWords></div>
       {onTask ? <LineAction onClick={onTask} data-auto-card-edit-task="true">{t("autoCard.editTask")}</LineAction> : <span />}
       {/* A call checks nothing, and an older Mac names no way: no 확인 line then. */}
       {method ? (
@@ -163,10 +187,11 @@ export function AutoLines({ size, dimmed, when, whenGap = false, task, method, n
                 <ol className="flex min-w-0 list-decimal flex-col gap-xxs pl-lg">
                   {steps.map((step, index) => <li key={index} className="min-w-0 whitespace-pre-wrap">{step}</li>)}
                 </ol>
+                {method?.miss ? <span className="min-w-0" data-auto-card-miss="true"><span className="font-semibold text-foreground">{t("autoCard.miss")}</span> · {method.miss}</span> : null}
               </div>
             ) : null}
           </div>
-          {steps.length > 0 ? <LineAction aria-expanded={open} onClick={() => setOpen((now) => !now)} data-auto-card-detail={open ? "open" : "closed"}>{t(open ? "autoCard.detailFold" : "autoCard.detail")}</LineAction> : <span />}
+          {steps.length > 0 || method.miss ? <LineAction aria-expanded={open} onClick={() => setOpen((now) => !now)} data-auto-card-detail={open ? "open" : "closed"}>{t(open ? "autoCard.detailFold" : "autoCard.detail")}</LineAction> : <span />}
         </>
       ) : null}
       <Label>{t("autoCard.field.notify")}</Label>
@@ -212,8 +237,8 @@ function NotifyMenu({ notify, words, onPick }: { notify: AutomationNotify; words
 }
 
 /**
- * `바꾸기 ▾` on 끝 (S3 2): 계속, 날짜까지…, which asks for the last day in the 끝 line itself (`onDate`), and 될 때까지…, which
- * puts `~되면 끝` into the bot's box, since only words say when it is done.
+ * `바꾸기 ▾` on 언제까지 (S3 2, decision 25): 끌 때까지, 날짜까지…, which asks for the last day in the line itself (`onDate`), and
+ * 조건이면…, which puts `~이면 끝` into the bot's box, since only words say when it is done.
  */
 function EndMenu({ until, words, onPick, onDate, onDone }: { until: AutomationUntil | null; words: Words; onPick: (until: AutomationUntil | null) => void; onDate: () => void; onDone: () => void }) {
   const touch = useTouch();
@@ -229,7 +254,6 @@ function EndMenu({ until, words, onPick, onDate, onDone }: { until: AutomationUn
         <DropdownMenuRadioGroup value={value} onValueChange={pick}>
           <DropdownMenuRadioItem value="keep" indicator="check" className={touch} data-auto-card-end-item="keep">
             <span className="shrink-0">{t("autoCard.endMenu.keep")}</span>
-            <span className="min-w-0 truncate text-caption text-muted-foreground">{t("autoCard.endMenu.keepHint")}</span>
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="date" indicator="check" className={touch} data-auto-card-end-item="date">
             <span className="shrink-0">{t("autoCard.endMenu.date")}</span>
@@ -257,6 +281,9 @@ function EndDay({ until, words, onSave, onClose }: { until: AutomationUntil | nu
     </span>
   );
 }
+
+/** The 할 일 line folds past two lines to two (decision 26). */
+const TASK_LINES = { past: 2, shown: 2 } as const;
 
 const ROW_DOT: Record<AutoMark, string> = {
   ask: "bg-warning",
@@ -298,15 +325,15 @@ export function AutoRow({ automation, zone, open, size = "desk", onToggle }: { a
   );
 }
 
-/** What registering a draft sends: its lines as they stand now, and whether its first run goes at once. */
-export type DraftRegistration = { card: AutomationDraftCard; schedule: AutomationSchedule; notify: AutomationNotify; until: AutomationUntil | null; runNow: boolean };
+export type { DraftRegistration, DraftValues };
 
 /**
  * A draft the bot put on its reply (S2, S4, 정한 것 1, 2): the card's lines from the start with `초안` at its head, 언제 alone on the
  * warning fill while it is the blank, offering picks and `직접` (said in words); `[등록]` and `[등록하고 지금 한 번 해보기]` stay
- * dimmed until it is filled. A register the core refused keeps the card and logs why.
+ * dimmed until it is filled. A register the core refused keeps the card and logs why. `고치기` opens the new automation's
+ * window filled with its lines as they stand (`onEdit`, decision 26), whose save registers it as `[등록]` does.
  */
-export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose }: { card: AutomationDraftCard; zone: string | undefined; size?: AutoCardSize; /** None where the screen cannot register it (the phone before its call): its buttons stay dimmed. */ onRegister: ((registration: DraftRegistration) => Promise<boolean>) | null; onCompose: (text: string) => void }) {
+export function AutoDraftCard({ card, zone, size = "desk", onRegister, onEdit, onCompose }: { card: AutomationDraftCard; zone: string | undefined; size?: AutoCardSize; /** None where the screen cannot register it (the phone before its call): its buttons stay dimmed. */ onRegister: ((registration: DraftRegistration) => Promise<boolean>) | null; /** None where the screen has no form (the phone): `고치기` puts the change into the conversation's box. */ onEdit: ((values: DraftValues) => void) | null; onCompose: (text: string) => void }) {
   const touch = size === "phone" ? TOUCH : undefined;
   const words = useWordsIn(zone);
   const { t, language } = words;
@@ -354,10 +381,10 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose
         task={card.task}
         method={card.method ?? null}
         notify={notify}
-        end={endText({ until: until ?? undefined, schedule: schedule ?? { kind: "daily", time: "" }, notify }, t)}
+        end={endText({ until: until ?? undefined, schedule: schedule ?? { kind: "daily", time: "" }, notify }, t, language)}
         until={until}
         words={words}
-        onTask={() => onCompose(t("autoCard.prompt.task", { name: card.name, task: card.task }))}
+        onTask={onEdit ? () => onEdit({ card, schedule, notify, until }) : () => onCompose(t("autoCard.prompt.task", { name: card.name, task: card.task }))}
         onNotify={setNotify}
         onUntil={setUntil}
         onUntilDone={() => onCompose(t("autoCard.prompt.done", { name: card.name }))}
@@ -376,17 +403,18 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onCompose
 const OWN = "own";
 
 /**
- * The cards under a bot's reply (decision 13, 정한 것 19): each draft, or the automation registered from it in its place, then
- * the automations made outright from it. Under them stand the reply's thread lines, the automation's thread among them.
+ * The cards under a bot's reply (decision 13, 정한 것 3, 19): each draft, or the automation registered from it in its place, then
+ * the automations made outright from it and those it names; one a newer reply holds too folds to `바뀜 · 새 카드 아래`. Under
+ * them stand the reply's thread lines, the automation's thread among them.
  */
-export function ReplyAutomationCards<A extends AutoFacts>({ cards, zone, size = "desk", presses, onRegister }: { cards: readonly ReplyCard<A>[]; zone: string | undefined; size?: AutoCardSize; presses: AutoCardPresses; onRegister: ((draft: number, registration: DraftRegistration) => Promise<boolean>) | null }) {
+export function ReplyAutomationCards<A extends AutoFacts>({ cards, zone, size = "desk", presses, onRegister, onEditDraft }: { cards: readonly ReplyCard<A>[]; zone: string | undefined; size?: AutoCardSize; presses: AutoCardPresses; onRegister: ((draft: number, registration: DraftRegistration) => Promise<boolean>) | null; onEditDraft: ((draft: number, values: DraftValues) => void) | null }) {
   if (cards.length === 0) return null;
   return (
     <div className="flex min-w-0 flex-col gap-sm pt-xs" data-auto-reply-cards={cards.length}>
       {cards.map((one) => (one.automation ? (
-        <AutoCard key={one.automation.id} automation={one.automation} zone={zone} size={size} presses={presses} />
+        <AutoCard key={one.automation.id} automation={one.automation} zone={zone} size={size} look={one.changed ? "changed" : "full"} presses={presses} />
       ) : (
-        <AutoDraftCard key={`draft-${one.draft}`} card={one.card!} zone={zone} size={size} onRegister={onRegister ? (registration) => onRegister(one.draft!, registration) : null} onCompose={presses.onCompose} />
+        <AutoDraftCard key={`draft-${one.draft}`} card={one.card!} zone={zone} size={size} onRegister={onRegister ? (registration) => onRegister(one.draft!, registration) : null} onEdit={onEditDraft ? (values) => onEditDraft(one.draft!, values) : null} onCompose={presses.onCompose} />
       )))}
     </div>
   );
@@ -434,5 +462,41 @@ export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: Bott
         )) : ask.thread !== null ? <Button variant="secondary" size="sm" className={touch} onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
       </span>
     </section>
+  );
+}
+
+/**
+ * 자동화 → 스레드 (round-3, one automation = one thread; the operator's 자동화 ⇄ 스레드 mockup, 9): the line at the top of an
+ * automation's screen, `↻ 이 자동화의 스레드 #n · 답글 N · <time> · 스레드 열기 ›`, which opens its thread. Its replies and time
+ * come with the thread's row where the screen holds it, and stay out where it does not.
+ */
+export function AutomationThreadLine({ kind, thread, row, zone, size = "desk", onOpen }: { kind: AutoKind; thread: number; row: { replies: number; last_at_unix_ms: number } | null; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
+  const words = useWordsIn(zone);
+  const { t, language, now } = words;
+  const parts = [t("autoCard.threadLine", { thread }), ...(row ? [t("autoCard.threadReplies", { count: row.replies }), whenText(row.last_at_unix_ms, now, zone, language, t)] : [])];
+  return (
+    <RowButton className={cn("gap-xs rounded-md border border-border px-md text-body", size === "phone" ? "min-h-(--size-touch-target)" : "min-h-(--size-control)")} aria-label={`${parts.join(" · ")} · ${t("autoCard.threadOpen")}`} onClick={onOpen} data-auto-thread-line={thread}>
+      <AutoKindIcon kind={kind} className="text-subtle-foreground" />
+      <span className="min-w-0 flex-1 truncate text-foreground">{parts.join(" · ")}</span>
+      <span className="flex shrink-0 items-center gap-xxs text-caption font-medium text-subtle-foreground">{t("autoCard.threadOpen")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+    </RowButton>
+  );
+}
+
+/**
+ * 스레드 → 자동화 (the same mockup, 10): the band under an automation's thread's head, `↻ 자동화 · <언제> · <알림> · <state> ·
+ * 자동화 보기 ›`, which opens the automation; its state is said only while it is off or ended.
+ */
+export function AutomationThreadBand({ automation, zone, size = "desk", onOpen }: { automation: AutoFacts; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
+  const words = useWordsIn(zone);
+  const { t } = words;
+  const state = autoState(automation);
+  const parts = [t("autoCard.automation"), rowWhen(automation, words), notifyText(autoNotify(automation), t), ...(state === "off" ? [t("autoCard.stateOff")] : state === "ended" ? [t("autoCard.ended")] : [])];
+  return (
+    <RowButton className={cn("shrink-0 gap-xs rounded-none border-b border-border px-md text-caption", size === "phone" ? "min-h-(--size-touch-target)" : "min-h-(--size-control)")} aria-label={`${parts.join(" · ")} · ${t("autoCard.automationOpen")}`} onClick={onOpen} data-auto-thread-band={automation.id}>
+      <AutoKindIcon kind={autoKind(automation)} className="text-subtle-foreground" />
+      <span className="min-w-0 flex-1 truncate text-subtle-foreground">{parts.join(" · ")}</span>
+      <span className="flex shrink-0 items-center gap-xxs font-medium text-foreground">{t("autoCard.automationOpen")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+    </RowButton>
   );
 }

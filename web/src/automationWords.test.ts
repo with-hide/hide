@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createInterfaceI18n } from "./i18n/instance";
-import { lastResult, lineTime, lookText, nextRunText, onceText, untilText, recentSpendText, recordText, scheduleText, scheduleWithDate, spendText, whenText } from "./automationWords";
+import { lastResult, lineTime, lookText, nextRunText, onceText, untilText, recentSpendText, recordText, scheduleText, scheduleWithDate, spendText, threadRunText, whenText } from "./automationWords";
 import type { Automation, AutomationRecord } from "./snapshot";
 
 // PRD automations B3, B6, B20, B22: what the table, the detail and the phone
@@ -134,5 +134,13 @@ describe("a once automation's words", () => {
     const ended = { state: "succeeded" as const, attempt: 1, started_at_unix_ms: NOW, ended_at_unix_ms: NOW + 4 * 60_000 };
     expect(lookText(ended, "ko", ko)).toEqual({ tone: "ok", text: "끝남 · 4분" });
     expect(lookText({ ...ended, state: "failed", reason: "automation_login_expired" }, "ko", ko)).toEqual({ tone: "failed", text: "실패 · 로그인 만료" });
+  });
+});
+
+// The operator's 자동화 ⇄ 스레드 mockup (9b): a bot run's line opens its thread at the run's own message.
+describe("a bot run's thread", () => {
+  it("names the run's message in its thread, and none for a run from before one thread per automation", () => {
+    expect(threadRunText({ number: 170, bot: "creator", state: "done", item: 41 }, ko)).toMatchObject({ thread: 170, bot: "creator", item: 41 });
+    expect(threadRunText({ number: 128, bot: "creator", state: "done" }, ko)).not.toHaveProperty("item");
   });
 });
