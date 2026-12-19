@@ -5425,6 +5425,7 @@ mod tests {
                 outcomes: None,
                 ended_at_unix_ms: None,
                 again_at_unix_ms: None,
+                woke: None,
             }],
             omitted: 0,
             zone: None,

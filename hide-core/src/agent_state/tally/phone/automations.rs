@@ -109,6 +109,9 @@ pub struct PhoneAutomation {
     pub ended_at_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again_at_unix_ms: Option<u64>,
+    /// When its wait last woke its thread (`마지막으로 깨운 때`, mission-169).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub woke: Option<crate::automations::Woke>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -245,6 +248,7 @@ fn phone_automation(automation: &AutomationSnapshot) -> PhoneAutomation {
             .then(|| automation.outcomes.clone()),
         ended_at_unix_ms: automation.ended_at_unix_ms,
         again_at_unix_ms: automation.again_at_unix_ms,
+        woke: automation.woke.clone(),
     }
 }
 
@@ -364,6 +368,7 @@ mod tests {
             outcomes: Default::default(),
             ended_at_unix_ms: None,
             again_at_unix_ms: None,
+            woke: None,
         }
     }
 
@@ -513,5 +518,42 @@ mod tests {
         );
         assert_eq!(item["records"][1].get("spend"), None);
         assert_eq!(item["recent_spend"]["runs"], 1);
+    }
+
+    /// mission-169: a bot automation whose 언제 is a wait reaches the phone
+    /// as its wait, with when it last woke its thread; one that never woke
+    /// sends no `woke`.
+    #[test]
+    fn a_wait_and_when_it_last_woke_reach_the_phone() {
+        let wait: Schedule =
+            serde_json::from_value(json!({"kind": "wait", "target": {"pr": 4139}})).unwrap();
+        let mut woken = automation("w", 0);
+        woken.schedule = wait.clone();
+        woken.reads_as = wait.clone();
+        woken.woke = Some(crate::automations::Woke {
+            at_unix_ms: 7,
+            outcome: crate::waits::WaitOutcome::Merged,
+            head: None,
+        });
+        let projected = PhoneAutomations::project(Some(&section(vec![woken, automation("a", 0)])));
+        let sent = serde_json::to_value(&projected).unwrap();
+        let item = |id: &str| {
+            sent["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            item("w")["schedule"],
+            json!({"kind": "wait", "target": {"pr": 4139}})
+        );
+        assert_eq!(
+            item("w")["woke"],
+            json!({"at_unix_ms": 7, "outcome": "merged"})
+        );
+        assert!(item("a").get("woke").is_none());
     }
 }

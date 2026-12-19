@@ -258,8 +258,9 @@ pub(crate) enum Found {
         replaced: bool,
     },
     InMain(Option<String>),
-    /// A change request, or its CI, ended so (met or failed).
-    Ended(WaitOutcome),
+    /// A change request, or its CI, ended so (met or failed), with the head
+    /// a CI target's end was read on, when the read named it.
+    Ended(WaitOutcome, Option<String>),
     Unread(String),
     /// The base the branch is judged against could not be read, with why:
     /// unread, and for a mission's own destination the mission does not
@@ -280,12 +281,16 @@ pub(crate) enum Watch {
         reopens: u64,
         round: u64,
     },
-    /// An agent's wait on a pull request, CI or branch, with the branch head
-    /// last read ahead of main (`AgentWait::branch_ahead`): an answer for a
-    /// wait that ended or was cancelled since is dropped.
+    /// A stored wait on a pull request, CI or branch, an agent's or an
+    /// automation's, with the branch head last read ahead of main
+    /// (`OwnedWait::branch_ahead`): an answer for a wait that ended or was
+    /// cancelled since is dropped.
     Agent {
         target: WaitTarget,
         ahead: Option<String>,
+        /// The head a repeating automation's CI end already woke it for
+        /// (`OwnedWait::passed_head`).
+        passed_head: Option<String>,
     },
     /// A direct change's branch, as the node names it, to its mission's
     /// destination (`base`; none is the default branch), asked after the
@@ -300,6 +305,15 @@ pub(crate) enum Watch {
 }
 
 impl Watch {
+    /// The head whose CI end it passes over, for a stored wait that keeps
+    /// one.
+    fn passed_head(&self) -> Option<&str> {
+        match self {
+            Self::Agent { passed_head, .. } => passed_head.as_deref(),
+            Self::Outside { .. } | Self::Landing { .. } => None,
+        }
+    }
+
     /// The wait target it reads, for a waiting node or an agent's wait.
     fn target(&self) -> Option<&WaitTarget> {
         match self {
@@ -375,7 +389,7 @@ fn branch_line(found: &Found) -> Option<&'static str> {
         ),
         Found::Ahead(_) => Some("Waiting: the branch has commits main does not have yet."),
         Found::InMain(_) => Some("In main: the branch's own work reached main."),
-        Found::Open | Found::Ended(_) | Found::Unread(_) | Found::BaseUnread(_) => None,
+        Found::Open | Found::Ended(..) | Found::Unread(_) | Found::BaseUnread(_) => None,
     }
 }
 
@@ -440,23 +454,35 @@ fn followed(mission: &Mission) -> bool {
         }) || landing(mission).next().is_some())
 }
 
-/// How a listed change request answers `target`, when the list holds it.
-fn listed_found(target: &WaitTarget, listed: Option<&GithubProjectSnapshot>) -> Option<Found> {
+/// How a listed change request answers `watch`, when the list holds it.
+fn listed_found(watch: &Watch, listed: Option<&GithubProjectSnapshot>) -> Option<Found> {
+    let target = watch.target()?;
     let number = target.change_request()?;
     let pull = listed?
         .pull_requests
         .iter()
         .find(|pull| pull.number == number)?;
-    Some(found_of(target, pull))
+    Some(found_of(target, pull, watch.passed_head()))
 }
 
 /// How a change request's entry, listed or read by its number as the list
 /// would hold it, answers `target`: a CI target whose checks could not be
 /// read is unread, so a failure it holds stands and the mark says so, never
-/// open.
-fn found_of(target: &WaitTarget, pull: &crate::model::PullRequestSnapshot) -> Found {
+/// open. A CI end on head `passed`, which already woke a repeating
+/// automation, is open: that wait is for a newer push's checks (S10).
+fn found_of(
+    target: &WaitTarget,
+    pull: &crate::model::PullRequestSnapshot,
+    passed: Option<&str>,
+) -> Found {
+    let ci = matches!(target, WaitTarget::Ci(_));
     match crate::waits::judge_listed(target, pull) {
-        Some(outcome) => Found::Ended(outcome),
+        Some(WaitOutcome::CiPassed | WaitOutcome::CiFailed { .. })
+            if passed.is_some() && pull.head_oid.as_deref() == passed =>
+        {
+            Found::Open
+        }
+        Some(outcome) => Found::Ended(outcome, ci.then(|| pull.head_oid.clone()).flatten()),
         None if matches!(target, WaitTarget::Ci(_))
             && pull.ci_end() == crate::model::CiEnd::Unread =>
         {
@@ -481,11 +507,7 @@ fn outside_asks(
     let listed = listed.filter(|listed| listed.pulls_current());
     let mut found = Vec::new();
     let mut asks = Vec::new();
-    let mut place = |ask: Ask| match ask
-        .watch
-        .target()
-        .and_then(|target| listed_found(target, listed))
-    {
+    let mut place = |ask: Ask| match listed_found(&ask.watch, listed) {
         Some(answer) => found.push((ask, answer)),
         None => asks.push(ask),
     };
@@ -530,6 +552,7 @@ fn outside_asks(
             watch: Watch::Agent {
                 target: wait.target.clone(),
                 ahead: wait.branch_ahead.clone(),
+                passed_head: wait.passed_head.clone(),
             },
         });
     }
@@ -571,7 +594,7 @@ fn outcome_of(found: &Found) -> Option<Option<WaitOutcome>> {
     match found {
         Found::Open | Found::Ahead(_) | Found::NoOwnWork { .. } => Some(None),
         Found::InMain(_) => Some(Some(WaitOutcome::Merged)),
-        Found::Ended(outcome) => Some(Some(outcome.clone())),
+        Found::Ended(outcome, _) => Some(Some(outcome.clone())),
         Found::Unread(_) | Found::BaseUnread(_) => None,
     }
 }
@@ -1057,10 +1080,11 @@ impl Runtime {
 
     /// Moves each ask to what was found: a waiting node open or unread is
     /// in progress, met is done and failed is raised to the Conductor
-    /// (`settle_wait_node`); an agent's wait met or failed ends with its
-    /// notice (`end_agent_wait`); a direct change in main keeps the commit
-    /// Hide read there, open or unread keeps none, and a mission that was
-    /// waiting only on such branches is done. An ask a replan, a cancel or
+    /// (`settle_wait_node`); a stored wait met or failed ends, an agent's
+    /// with its notice and an automation's by waking its thread
+    /// (`end_wait`); a direct change in main keeps the commit Hide read
+    /// there, open or unread keeps none, and a mission that was waiting only
+    /// on such branches is done. An ask a replan, a cancel or
     /// an end settled since is left as it is.
     fn settle_outside(&mut self, answers: Vec<(Ask, Found)>) -> bool {
         let now = super::memory::now_ms();
@@ -1368,10 +1392,11 @@ fn read_one(
         if let Some(target @ WaitTarget::Ci(_)) = watch.target() {
             return by_number
                 .as_listed(node, place, number)
-                .map(|pull| found_of(target, &pull));
+                .map(|pull| found_of(target, &pull, watch.passed_head()));
         }
         return by_number.standing(node, place, number).map(|standing| {
-            crate::waits::judge_standing(standing).map_or(Found::Open, Found::Ended)
+            crate::waits::judge_standing(standing)
+                .map_or(Found::Open, |outcome| Found::Ended(outcome, None))
         });
     }
     let head = head.ok_or("The node names no branch")??;

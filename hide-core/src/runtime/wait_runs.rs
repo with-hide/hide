@@ -45,10 +45,11 @@ pub(crate) const RUN_ANSWER_GRACE_MS: u64 = 60_000;
 /// the node did not answer the last ask (a link down, a node busy).
 pub(crate) const STOP_RETRY_MS: u64 = 30_000;
 
-/// What waits on a run: an agent's wait by id, or a waiting node.
+/// What waits on a run: a stored wait by id, an agent's or an
+/// automation's, or a waiting node.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum RunOwner {
-    Agent(String),
+    Wait(String),
     Node { mission: String, node: String },
 }
 
@@ -56,7 +57,7 @@ impl RunOwner {
     /// The owner as the node's log names it: `wait-3`, `mission-1/check`.
     fn subject(&self) -> String {
         match self {
-            Self::Agent(id) => id.clone(),
+            Self::Wait(id) => id.clone(),
             Self::Node { mission, node } => format!("{mission}/{node}"),
         }
     }
@@ -227,8 +228,8 @@ struct Open {
 }
 
 impl Runtime {
-    /// Whether any run wait is open: an agent's, or a waiting node of an
-    /// open mission still judged.
+    /// Whether any run wait is open: an agent's or an automation's, or a
+    /// waiting node of an open mission still judged.
     pub(super) fn has_run_waits(&self) -> bool {
         self.snapshot
             .ui_state
@@ -298,7 +299,7 @@ impl Runtime {
         for wait in self.snapshot.ui_state.waits.open() {
             if let (WaitTarget::Run(ask), Some(folder)) = (&wait.target, &wait.folder) {
                 open.push(Open {
-                    owner: RunOwner::Agent(wait.id.clone()),
+                    owner: RunOwner::Wait(wait.id.clone()),
                     machine: wait.device.clone(),
                     folder: folder.clone(),
                     ask: ask.clone(),
@@ -471,7 +472,7 @@ impl Runtime {
     fn run_wait_open(&self, owner: &RunOwner, ask: &RunAsk) -> bool {
         let on = |target: Option<&WaitTarget>| matches!(target, Some(WaitTarget::Run(held)) if held == ask);
         match owner {
-            RunOwner::Agent(id) => self
+            RunOwner::Wait(id) => self
                 .snapshot
                 .ui_state
                 .waits
@@ -560,7 +561,7 @@ impl Runtime {
                     self.missions.wait_runs.stop(owner, machine, flight, true);
                 }
                 match owner {
-                    RunOwner::Agent(_) => self.wait_rows_moved(),
+                    RunOwner::Wait(_) => self.wait_rows_moved(),
                     RunOwner::Node { .. } => {
                         let runs = &mut self.missions.wait_runs;
                         runs.nodes_revision = runs.nodes_revision.wrapping_add(1);
@@ -583,9 +584,9 @@ impl Runtime {
             self.missions.wait_runs.states.remove(owner);
         }
         match owner {
-            RunOwner::Agent(id) => {
+            RunOwner::Wait(id) => {
                 if result.met() {
-                    self.end_agent_wait(id, WaitOutcome::RunSucceeded, now);
+                    self.end_wait(id, WaitOutcome::RunSucceeded, now);
                 } else {
                     self.wait_rows_moved();
                 }
@@ -652,11 +653,9 @@ impl Runtime {
         }
     }
 
-    /// The last run of agent wait `id`, while it has one.
+    /// The last run of stored wait `id`, while it has one.
     pub(super) fn agent_last_run(&self, id: &str) -> Option<RunSeen> {
-        self.missions
-            .wait_runs
-            .last(&RunOwner::Agent(id.to_owned()))
+        self.missions.wait_runs.last(&RunOwner::Wait(id.to_owned()))
     }
 
     /// The last run of waiting node `node` of mission `mission`.

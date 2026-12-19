@@ -25,6 +25,13 @@ function automation(fields: Partial<Automation>): Automation {
 }
 
 describe("an automation's words", () => {
+  // mission-169: a bot automation's wait reads as its condition and whether it wakes again.
+  it("reads a wait as its condition, once or each time", () => {
+    expect(scheduleText({ kind: "wait", target: { pr: 4139 } }, "ko", ko)).toBe("#4139 머지되면 · 한 번");
+    expect(scheduleText({ kind: "wait", target: { ci: 4139 }, repeat: true }, "en", en)).toMatch(/#4139.* · each time$/);
+    expect(scheduleText({ kind: "wait", target: { node: { mission: "mission-170", node: "core" } } }, "ko", ko)).toContain("mission-170");
+  });
+
   it("reads each schedule choice, the days in the week's order and the minutes and hours by count", () => {
     expect(scheduleText({ kind: "weekdays", time: "09:00" }, "ko", ko)).toBe("평일 09:00");
     expect(scheduleText({ kind: "weekly", days: ["wed", "mon"], time: "10:00" }, "ko", ko)).toBe("매주 월·수 10:00");

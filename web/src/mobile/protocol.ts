@@ -332,7 +332,7 @@ export type PhoneAutomationRecord = ({ kind: "run" } & PhoneAutomationRun) | Exc
  * reads as, `records` the newest first with `records_omitted` older ones left on the desktop; a bot automation's thread, notify, end and
  * reports (round-3) are absent from a Mac before them.
  */
-export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run" | "thread" | "origin" | "method" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms"> & {
+export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run" | "thread" | "origin" | "method" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms" | "woke"> & {
   /** A bot automation's task, the card's 할 일, cut to 1,000 characters (`task_cut` when it was); absent for an agent automation and from a Mac before cards. */
   task?: string;
   task_cut?: boolean;
