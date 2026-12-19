@@ -336,7 +336,10 @@ mod tests {
         let fan = tone(4_000, 0.02);
         let first = feed_in_chunks(&mut segmenter, &fan);
         assert!(
-            matches!(first.as_slice(), [Heard::Phrase { .. }, Heard::UtteranceEnd]),
+            matches!(
+                first.as_slice(),
+                [Heard::Phrase { .. }, Heard::UtteranceEnd]
+            ),
             "{first:?}"
         );
         assert!(feed_in_chunks(&mut segmenter, &tone(4_000, 0.02)).is_empty());
@@ -354,7 +357,9 @@ mod tests {
         let mut segmenter = Segmenter::default();
         assert!(feed_in_chunks(&mut segmenter, &speech(700)).is_empty());
         assert_eq!(
-            segmenter.finish().map(|s| (s.start, s.samples.len() * 1000 / RATE)),
+            segmenter
+                .finish()
+                .map(|s| (s.start, s.samples.len() * 1000 / RATE)),
             Some((0, 700))
         );
         let mut quiet = Segmenter::default();

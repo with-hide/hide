@@ -314,7 +314,11 @@ fn two_minutes_of_audio_end_the_session_with_what_was_heard() {
     assert_eq!(send(&mut session, &speech(1_000)), Heard::Capped);
     assert_eq!(
         next(&events),
-        phrase(0, "phrase 1 700", (MAX_RECORDING_MS as u32 - 700, MAX_RECORDING_MS as u32))
+        phrase(
+            0,
+            "phrase 1 700",
+            (MAX_RECORDING_MS as u32 - 700, MAX_RECORDING_MS as u32)
+        )
     );
     assert_eq!(
         next(&events),
