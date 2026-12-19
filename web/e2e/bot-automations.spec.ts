@@ -5,7 +5,7 @@
 // runs it at once. This machine has no agent the bot's post could take, so the
 // run stops for a person as the core decides (에이전트 준비 안 됨, 다시 켜기)
 // rather than writing a post no one answers; the card wears the bot, and the
-// bot's 개요 lists it under 자동화. A post written and answered in the room is
+// bot's 자동화 tab lists it as a row. A post written and answered in the room is
 // the core's tests and the real run on a candidate.
 
 import { expect, test, type Page } from "@playwright/test";
@@ -62,23 +62,30 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await expect(card(page, "bot").locator("[data-automation-bot]")).toContainText(BOT);
     await screenshot(page, "bot-automation-cards-light");
 
-    // The bot's 자동화 tab lists it as a card under 자동화 1, with `+` for another (B5, B6; mission-168 frame 8); no post
-    // went into its room.
+    // The bot's 자동화 tab lists it as one row, in 할 말 있음 as it stopped for a person (round-3 S16; mission-169), and no
+    // post went into its room; the row opens its card in place: stopped, its switch is off, and its `⋯` holds 편집 and
+    // 삭제. Where its 편집 and the reply's chip land is bot-automation-side.spec.ts.
     await page.locator('[data-sidebar-bot="b1"]').click();
     await page.locator('[data-room-panel-tab="automations"]').click();
-    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(1);
-    await expect(page.locator("[data-desk-automations-tab] h2")).toContainText("자동화 1");
+    await expect(page.locator("[data-auto-row]")).toHaveCount(1);
+    await expect(page.locator('[data-auto-group="say"] [data-auto-row]')).toHaveCount(1);
     await expect(page.locator("[data-desk-thread-automation]")).toHaveCount(0);
+    await page.locator("[data-auto-row]").click();
+    await expect(page.locator("[data-auto-card-switch]")).toHaveAttribute("data-auto-card-switch", "off");
     await screenshot(page, "bot-automation-glance-light");
-    // Stopped for a person, its switch is off and turns it on again; its `⋯` holds 편집 and 삭제; where its 편집 and the
-    // card's press land is bot-automation-side.spec.ts.
-    await expect(page.locator("[data-desk-glance-automation-switch]")).toHaveAttribute("data-desk-glance-automation-switch", "off");
-    await page.locator("[data-desk-glance-automation-more]").click();
+    await page.locator("[data-auto-card-more]").click();
     await expect(page.getByRole("menuitem")).toHaveText(["편집", "삭제"]);
     await page.keyboard.press("Escape");
-    // mission-132 three-asks 3: `＋ 새 자동화` opens the same form in a dialog over the bot, 실행할 것 this bot, fixed;
-    // 만들기 closes it and the bot stays in front with the new row; Esc makes nothing.
+    // 개요: none of its automations runs on its own yet, so its 자동화 part keeps its line and `＋ 새 자동화`
+    // (mission-132 three-asks 3), which opens the same form in a dialog over the bot, 실행할 것 this bot, fixed; Esc
+    // makes nothing, and 만들기 closes it with the bot in front, 개요 now showing the new one as its folded card.
     const dialog = page.locator("[data-automation-dialog]");
+    await page.locator('[data-room-panel-tab="overview"]').click();
+    await page.locator("[data-desk-glance-automation-new]").click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator("[data-desk-glance-automation-new]")).toBeFocused();
     await page.locator("[data-desk-glance-automation-new]").click();
     await expect(dialog).toHaveAttribute("data-automation-dialog", "b1");
     await expect(dialog.locator("[data-automation-runner-fixed]")).toHaveText(BOT);
@@ -91,18 +98,16 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await dialog.locator("[data-automation-create]").click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
-    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(2);
-    await expect(page.locator("[data-desk-automations-tab] h2")).toContainText("자동화 2");
-    await expect(page.locator("[data-desk-glance-automation-new]")).toBeFocused();
-    await page.locator("[data-desk-glance-automation-new]").click();
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(2);
+    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(1);
+    await expect(page.locator("[data-desk-glance-automations-all]")).toHaveAttribute("data-desk-glance-automations-all", "2");
+    await page.locator('[data-room-panel-tab="automations"]').click();
+    await expect(page.locator("[data-auto-row]")).toHaveCount(2);
 
     await look(page, "dark");
     await screenshot(page, "bot-automation-glance-dark");
-    await page.locator("[data-desk-glance-automation-new]").click();
+    await page.locator('[data-auto-group="say"] [data-auto-row]').click();
+    await page.locator("[data-auto-card-more]").click();
+    await page.getByRole("menuitem", { name: "편집" }).click();
     await expect(dialog).toBeVisible();
     await screenshot(page, "bot-automation-dialog-dark");
     await dialog.locator("[data-automation-cancel]").click();
