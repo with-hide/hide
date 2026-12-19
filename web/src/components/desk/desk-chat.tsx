@@ -66,7 +66,7 @@ import { scrollAnchor, scrollToItem } from "../../conversationScroll";
 import { conversationBot } from "../../deskBoxes";
 import { rowBotFace } from "../../deskBots";
 import { sameDay, threadRow } from "../../deskThreads";
-import { runShow } from "../../autoCard";
+import { runMark, runShow } from "../../autoCard";
 import { RunFootLine, RunHeadLine } from "./run-fold";
 import { withParticle } from "../../i18n/particle";
 import { AgentLogo } from "../../AgentLogo";
@@ -1180,6 +1180,11 @@ function HeldMessage({ hold, post, children }: { hold: MessageHold | undefined; 
   );
 }
 
+/** A thread's first post as the item it is, for the runs of an automation's thread (`runShow`), which reads items. */
+function firstPost(first: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; author?: PostAuthor }): DeskItem {
+  return { kind: "user", id: first.item, at_ms: first.at_ms, text: first.text, mentions: first.mentions, attachments: first.attachments, author: first.author } as DeskItem;
+}
+
 /**
  * A thread's conversation (D-17, D-39, D-75, B7-B16; Doop page `가독성 (Slack처럼) 12-03`, ThreadMsg): the first post
  * whole with `답글 N` under it, then every message at the left with its writer's face, name and time but the operator's
@@ -1236,7 +1241,20 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   outsideReaches?: boolean;
 } & DeskChatActions) {
   // An automation's thread shows its runs by day, its quiet runs folded (round-3, `runShow`): the items those hide are left out here.
-  const runs = useMemo(() => runShow(given, sameDay), [given]);
+  // Its first run is the thread's first post (`first`), which the page holds apart from its items: it is the first span.
+  const firstRun = first?.author?.kind === "automation" && first.author.run ? first : null;
+  const runs = useMemo(() => {
+    const shown = runShow(firstRun ? [firstPost(firstRun), ...given] : given, sameDay);
+    // The core marks a run's outcome on its message, not yet on the thread's head that the first post comes from, so a
+    // first run with no outcome may have reported: it takes no `결과를 알리지 않고 끝나서` line it may not have earned.
+    if (!firstRun || firstRun.author?.kind !== "automation" || firstRun.author.run?.outcome !== undefined) return shown;
+    const next = given.findIndex((item) => runMark(item) !== null);
+    const end = (next === -1 ? given : given.slice(0, next)).at(-1);
+    if (end === undefined || shown.foots.get(end.id)?.kind !== "unreported") return shown;
+    const foots = new Map(shown.foots);
+    foots.delete(end.id);
+    return { ...shown, foots };
+  }, [given, firstRun?.item, firstRun?.at_ms, firstRun?.author]);
   const items = useMemo(() => (runs.hidden.size === 0 ? given : given.filter((item) => !runs.hidden.has(item.id))), [given, runs]);
   const { t } = useInterfaceTranslation();
   const hover = useMessageHover();
@@ -1407,11 +1425,13 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const links = built.rows.map((row) => linkList.slice(linkAt, (linkAt += row.kind === "segment" ? row.segment.rows.length : 1)));
   // Under a run that could not check, is done or ended without reporting, its line, in the run's last message.
   if (runs.foots.size > 0) {
+    // A reply drawn as several rows (words, a tool call, words) takes its line once, under its last row.
+    const lastRow = new Map<number, number>();
     built.rows.forEach((row, index) => {
       const id = row.kind === "item" ? row.item.id : row.kind === "segment" ? replyOf.get(row.segment.source.key)?.id : undefined;
-      const foot = id === undefined ? undefined : runs.foots.get(id);
-      if (foot) under[index] = <>{under[index]}<RunFootLine foot={foot} size={size === "phone" ? "phone" : "desktop"} /></>;
+      if (id !== undefined && runs.foots.has(id)) lastRow.set(id, index);
     });
+    for (const [id, index] of lastRow) under[index] = <>{under[index]}<RunFootLine foot={runs.foots.get(id)!} size={size === "phone" ? "phone" : "desktop"} /></>;
   }
   // A post's writer is its author (the operator, an automation, an outside connection); every other row is the bot's.
   const posted = (by: { key: string }) => by.key !== "bot";
@@ -1521,7 +1541,12 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     <ChatSize.Provider value={size}>
     <PicturePreview>
     <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead")} aria-label={t("desk.name")} data-desk-chat={items.length}>
-      {first && head ? (
+      {first && runs.hidden.has(first.item) ? null : first && runs.heads.has(first.item) ? (
+        <li className="relative isolate flex min-w-0 flex-col" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
+          <RunHeadLine head={runs.heads.get(first.item)!} size={size === "phone" ? "phone" : "desktop"} />
+          {lines?.under(first.item) ?? null}
+        </li>
+      ) : first && head ? (
         <>
           {days ? <DayCaption at={first.at_ms} className="px-lg" /> : null}
           <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
