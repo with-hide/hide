@@ -185,9 +185,9 @@ fn rig_with_clock(
     });
     let loads = Arc::new(AtomicUsize::new(0));
     let alive = Arc::new(AtomicUsize::new(0));
-    let gate = Arc::new(Mutex::new(None));
-    let load_gate = Arc::new(Mutex::new(None));
-    let drop_gate = Arc::new(Mutex::new(None));
+    let gate = Arc::new(Mutex::new(None::<Gate>));
+    let load_gate = Arc::new(Mutex::new(None::<Gate>));
+    let drop_gate = Arc::new(Mutex::new(None::<Gate>));
     let (unloaded_tx, unloaded) = mpsc::channel();
     let panics = Arc::new(AtomicBool::new(false));
     let most = Arc::new(AtomicUsize::new(0));
