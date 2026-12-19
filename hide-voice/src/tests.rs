@@ -547,7 +547,11 @@ fn model_load_and_phrase_notes_report_latency() {
     report_to(move |note| {
         let _ = notes_tx.send(note);
     });
-    let (rig, clock) = rig_clock();
+    let (mut rig, clock) = rig_clock();
+    // Distinct idle duration so parallel tests sharing the process-wide
+    // reporter cannot produce the same Note::ModelUnloaded idle_ms.
+    const DISTINCT_IDLE: Duration = Duration::from_millis(77_777);
+    rig.voice = rig.voice.unloading_after(DISTINCT_IDLE);
     let (entered, release) = gate_in(&rig.gate);
     let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
@@ -569,7 +573,7 @@ fn model_load_and_phrase_notes_report_latency() {
     assert!(matches!(next(&events), Event::Final { .. }));
     rig.wait_parked_after(0);
     let before_unload = rig.wait_cycles();
-    clock.advance(IDLE_UNLOAD);
+    clock.advance(DISTINCT_IDLE);
     rig.unloaded
         .recv_timeout(Duration::from_secs(10))
         .expect("model unloaded after idle");
@@ -581,8 +585,7 @@ fn model_load_and_phrase_notes_report_latency() {
     while let Ok(note) = notes.try_recv() {
         match note {
             Note::ModelLoaded { .. } => saw_load = true,
-            Note::ModelUnloaded { idle_ms } => {
-                assert_eq!(idle_ms, IDLE_UNLOAD.as_millis() as u64);
+            Note::ModelUnloaded { idle_ms } if idle_ms == DISTINCT_IDLE.as_millis() as u64 => {
                 saw_unload = true;
             }
             Note::Phrase {
@@ -600,7 +603,7 @@ fn model_load_and_phrase_notes_report_latency() {
                 );
                 saw_phrase = true;
             }
-            Note::Phrase { .. } | Note::Backend { .. } => {}
+            Note::ModelUnloaded { .. } | Note::Phrase { .. } | Note::Backend { .. } => {}
         }
     }
     assert!(saw_load, "expected Note::ModelLoaded");
