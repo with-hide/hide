@@ -37,6 +37,10 @@ const CATALOG_TIMEOUT: Duration = Duration::from_secs(20);
 /// pieces in its account (`hide_core::agent_profiles`, its node's wait).
 const PROFILE_TIMEOUT: Duration = Duration::from_secs(150);
 
+/// What a core from before 1.5.0 answers a direct caller's ask
+/// ([`AccessAsk::Local`]), a line it cannot read.
+const LOCAL_UNREAD: &str = "invalid_request";
+
 /// An auto-bootstrapped direct CLI owns its reference even if transport fails.
 struct OneShotReference(PathBuf);
 
@@ -76,7 +80,11 @@ impl<'a> Credential<'a> {
                 Self::one_shot(env)
             }
             Err(_) => {
-                match crate::access_cli::tool_key(env).and_then(|key| Self::outside(env, key)) {
+                let mut direct = false;
+                match crate::access_cli::tool_key(env).and_then(|key| {
+                    direct = key.is_none();
+                    Self::outside(env, key)
+                }) {
                     // A pane descendant can be recognized during recovery of a
                     // request file too. Guest folders follow the same bootstrap
                     // that handles a handoff or the bridge of a moved core.
@@ -85,6 +93,11 @@ impl<'a> Credential<'a> {
                     {
                         Self::one_shot(env)
                     }
+                    // A core from before 1.5.0 cannot read a direct caller's
+                    // ask and refuses the line as malformed: the command asks
+                    // as it did there, by the registered checkout holding its
+                    // folder (with-hide/hide#4148).
+                    Err(code) if direct && code == LOCAL_UNREAD => Self::one_shot(env),
                     credential => credential,
                 }
             }
@@ -1952,6 +1965,70 @@ mod tests {
         let answer = read_answer(&mut stream).unwrap();
         assert_eq!(answer["ok"], true, "{answer}");
         served.join().unwrap();
+    }
+
+    /// The credential a command outside the panes, with no bot key, gets
+    /// from a core that answers each of its `asks` bootstrap asks with
+    /// `answer` (given the ask and the reference it would issue), and the
+    /// asks it heard.
+    fn direct_credential(
+        asks: usize,
+        answer: fn(&Value, &str) -> Value,
+    ) -> (Result<PathBuf, String>, PathBuf, Vec<Value>) {
+        let state = short_dir();
+        private::create_dir_all(&state.path().join("pane-capabilities")).unwrap();
+        let (listener, _) = crate::pane_auth::bind(state.path()).unwrap();
+        let reference = state.path().join("pane-capabilities").join("issued.json");
+        let wire = hide_platform::path::to_wire(&reference).unwrap();
+        let (heard, hears) = mpsc::channel();
+        let core = std::thread::spawn(move || {
+            for _ in 0..asks {
+                let mut stream = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&mut stream).read_line(&mut line).unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let answer = answer(&request, &wire);
+                heard.send(request).unwrap();
+                writeln!(stream, "{answer}").unwrap();
+            }
+        });
+        let env = env_at(state.path());
+        let credential = Credential::acquire(&env).map(|credential| credential.path.clone());
+        // Each ask was heard before it was answered; a core still waiting
+        // for an ask that never came is left to the test's end.
+        let heard: Vec<Value> = hears.try_iter().collect();
+        if heard.len() == asks {
+            core.join().unwrap();
+        }
+        (credential, reference, heard)
+    }
+
+    /// with-hide/hide#4148: a core from before 1.5.0 cannot read a direct
+    /// caller's `local` ask and refuses the line `invalid_request`, so a
+    /// launchd job's `hide ps` failed; the command asks again as it did
+    /// there, by its folder, and runs on that core's credential. Any other
+    /// refusal of the ask is the command's answer, asked once.
+    #[test]
+    fn a_direct_command_asks_as_before_a_core_that_reads_no_local_ask() {
+        let (credential, reference, asks) = direct_credential(2, |request, reference| {
+            if request["access"].is_null() {
+                json!({"ok": true, "reference": reference})
+            } else {
+                json!({"ok": false, "reason": "invalid_request",
+                    "next_action": "Check hide command arguments and retry"})
+            }
+        });
+        assert_eq!(credential, Ok(reference));
+        assert_eq!(asks[0]["access"]["ask"], "local", "{asks:?}");
+        assert_eq!(asks[1]["access"], Value::Null, "{asks:?}");
+        assert_eq!(asks[1]["pane_id"], "", "{asks:?}");
+
+        let (credential, _, asks) = direct_credential(
+            1,
+            |_, _| json!({"ok": false, "reason": "caller_origin_unavailable"}),
+        );
+        assert_eq!(credential, Err("caller_origin_unavailable".to_owned()));
+        assert_eq!(asks.len(), 1);
     }
 
     /// Writes a bootstrap record in `state` naming `socket`, as a daemon
