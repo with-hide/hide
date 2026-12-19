@@ -1472,7 +1472,11 @@ fn a_call_words_its_answers_in_the_interface_language() {
     );
     let shown = show(&mut runtime, &id);
     assert!(shown["thread"].get("ask").is_none(), "{shown}");
-    assert_eq!(records(&mut runtime, &id)[0]["state"], "succeeded", "{shown}");
+    assert_eq!(
+        records(&mut runtime, &id)[0]["state"],
+        "succeeded",
+        "{shown}"
+    );
 }
 
 /// Review S4, rounds 2 and 3: folding a call (×) ends its run as `했어`

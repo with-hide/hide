@@ -1713,10 +1713,12 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             reports: "Last runs",
             quiet: |count| format!("Quiet runs since one last found something: {count}"),
             rule: "An automation woke this thread at its time and nobody is watching: do not wait for a person, and ask what the operator has to decide with a question card (`hide thread ask`).",
-            report: |done| if done {
-                "End the run with `hide automation report found|nothing|unchecked|done --note \"<one line>\"`: found when there is something the operator should see, nothing when there is not, unchecked when you could not check (a sign-in page, an address that did not open), done only when its end condition above holds, never because this run is over. A run that reports nothing counts as found."
-            } else {
-                "End the run with `hide automation report found|nothing|unchecked --note \"<one line>\"`: found when there is something the operator should see, nothing when there is not, unchecked when you could not check (a sign-in page, an address that did not open). A run that reports nothing counts as found."
+            report: |done| {
+                if done {
+                    "End the run with `hide automation report found|nothing|unchecked|done --note \"<one line>\"`: found when there is something the operator should see, nothing when there is not, unchecked when you could not check (a sign-in page, an address that did not open), done only when its end condition above holds, never because this run is over. A run that reports nothing counts as found."
+                } else {
+                    "End the run with `hide automation report found|nothing|unchecked --note \"<one line>\"`: found when there is something the operator should see, nothing when there is not, unchecked when you could not check (a sign-in page, an address that did not open). A run that reports nothing counts as found."
+                }
             },
         },
         InterfaceLanguage::Korean => HandoverWords {
@@ -1729,10 +1731,12 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             reports: "지난 회차",
             quiet: |count| format!("마지막으로 찾은 뒤 조용히 끝난 회차: {count}번"),
             rule: "정해 둔 시간에 자동화가 이 스레드를 깨웠고 지켜보는 사람이 없어요. 사람을 기다리지 말고, 운영자가 정해야 할 것은 확인 카드(`hide thread ask`)로 물어보세요.",
-            report: |done| if done {
-                "회차는 `hide automation report found|nothing|unchecked|done --note \"<한 줄>\"`로 끝내세요: 운영자가 볼 것이 있으면 found, 없으면 nothing, 확인하지 못했으면(로그인 화면, 열리지 않는 주소) unchecked, 위의 끝나는 때가 되었을 때만 done(이번 회차가 끝났다고 done이 아니에요). 알리지 않은 회차는 found로 쳐요."
-            } else {
-                "회차는 `hide automation report found|nothing|unchecked --note \"<한 줄>\"`로 끝내세요: 운영자가 볼 것이 있으면 found, 없으면 nothing, 확인하지 못했으면(로그인 화면, 열리지 않는 주소) unchecked. 알리지 않은 회차는 found로 쳐요."
+            report: |done| {
+                if done {
+                    "회차는 `hide automation report found|nothing|unchecked|done --note \"<한 줄>\"`로 끝내세요: 운영자가 볼 것이 있으면 found, 없으면 nothing, 확인하지 못했으면(로그인 화면, 열리지 않는 주소) unchecked, 위의 끝나는 때가 되었을 때만 done(이번 회차가 끝났다고 done이 아니에요). 알리지 않은 회차는 found로 쳐요."
+                } else {
+                    "회차는 `hide automation report found|nothing|unchecked --note \"<한 줄>\"`로 끝내세요: 운영자가 볼 것이 있으면 found, 없으면 nothing, 확인하지 못했으면(로그인 화면, 열리지 않는 주소) unchecked. 알리지 않은 회차는 found로 쳐요."
+                }
             },
         },
         InterfaceLanguage::Japanese => HandoverWords {
@@ -1745,10 +1749,12 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             reports: "前の回",
             quiet: |count| format!("最後に見つけてから静かに終わった回: {count}回"),
             rule: "決めた時刻に自動化がこのスレッドを起こしました。見ている人はいません。人を待たず、オペレーターが決めることは確認カード(`hide thread ask`)で聞いてください。",
-            report: |done| if done {
-                "回は `hide automation report found|nothing|unchecked|done --note \"<一行>\"` で終えてください: オペレーターが見るものがあれば found、なければ nothing、確認できなければ(ログイン画面、開かないアドレス) unchecked、上の終わるときを満たしたときだけ done(この回が終わったからではありません)。報告しなかった回は found として扱います。"
-            } else {
-                "回は `hide automation report found|nothing|unchecked --note \"<一行>\"` で終えてください: オペレーターが見るものがあれば found、なければ nothing、確認できなければ(ログイン画面、開かないアドレス) unchecked。報告しなかった回は found として扱います。"
+            report: |done| {
+                if done {
+                    "回は `hide automation report found|nothing|unchecked|done --note \"<一行>\"` で終えてください: オペレーターが見るものがあれば found、なければ nothing、確認できなければ(ログイン画面、開かないアドレス) unchecked、上の終わるときを満たしたときだけ done(この回が終わったからではありません)。報告しなかった回は found として扱います。"
+                } else {
+                    "回は `hide automation report found|nothing|unchecked --note \"<一行>\"` で終えてください: オペレーターが見るものがあれば found、なければ nothing、確認できなければ(ログイン画面、開かないアドレス) unchecked。報告しなかった回は found として扱います。"
+                }
             },
         },
         InterfaceLanguage::SimplifiedChinese => HandoverWords {
@@ -1761,10 +1767,12 @@ fn handover_words(language: InterfaceLanguage) -> HandoverWords {
             reports: "前几次运行",
             quiet: |count| format!("上次发现以来安静结束的次数:{count}"),
             rule: "自动化在设定时间唤醒了这个话题,没有人在看:不要等人,需要操作者决定的事用确认卡片(`hide thread ask`)来问。",
-            report: |done| if done {
-                "用 `hide automation report found|nothing|unchecked|done --note \"<一行>\"` 结束本次运行:有操作者该看的内容用 found,没有用 nothing,无法检查(登录页面、打不开的地址)用 unchecked,只有满足上面的结束条件时用 done(不是因为本次运行结束了)。没有报告的运行按 found 处理。"
-            } else {
-                "用 `hide automation report found|nothing|unchecked --note \"<一行>\"` 结束本次运行:有操作者该看的内容用 found,没有用 nothing,无法检查(登录页面、打不开的地址)用 unchecked。没有报告的运行按 found 处理。"
+            report: |done| {
+                if done {
+                    "用 `hide automation report found|nothing|unchecked|done --note \"<一行>\"` 结束本次运行:有操作者该看的内容用 found,没有用 nothing,无法检查(登录页面、打不开的地址)用 unchecked,只有满足上面的结束条件时用 done(不是因为本次运行结束了)。没有报告的运行按 found 处理。"
+                } else {
+                    "用 `hide automation report found|nothing|unchecked --note \"<一行>\"` 结束本次运行:有操作者该看的内容用 found,没有用 nothing,无法检查(登录页面、打不开的地址)用 unchecked。没有报告的运行按 found 处理。"
+                }
             },
         },
     }
@@ -3720,7 +3728,13 @@ mod tests {
             );
         }
         automation.bot_run.until = Some(Until::Done("#4139 is merged".into()));
-        let text = bot_prompt(&automation, 1, None, &TimeZone::UTC, InterfaceLanguage::English);
+        let text = bot_prompt(
+            &automation,
+            1,
+            None,
+            &TimeZone::UTC,
+            InterfaceLanguage::English,
+        );
         assert!(
             text.contains("It ends when: #4139 is merged")
                 && text.contains("hide automation report found|nothing|unchecked|done --note"),
