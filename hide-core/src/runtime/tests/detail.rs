@@ -451,22 +451,30 @@ fn a_stored_bots_folded_migrates_once_into_sidebar_sections_and_is_dropped_from_
         runtime.snapshot.ui_state.sidebar_sections.folded,
         vec![crate::model::SidebarSection::Bots]
     );
-    assert!(!runtime.desk.stored.lane.bots_folded);
-    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    runtime
+        .save_desk_written()
+        .unwrap()
+        .wait(std::time::Duration::from_secs(5))
+        .unwrap();
+    let saved = std::fs::read(&desk_path).unwrap();
     let saved_json: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     assert!(
         saved_json["lane"].get("bots_folded").is_none(),
         "bots_folded is never written back to desk.json after migration"
     );
 
-    // Unfolding bots after migration persists and stays unfolded on reload.
+    // Unfolding bots after migration persists and stays unfolded on reload
+    // even when the migrated desk store is installed again.
     assert!(event(
         &mut runtime,
         "sidebar_sections_set",
         serde_json::json!({"change": "fold", "section": "bots", "folded": false})
     ));
     assert!(runtime.snapshot.ui_state.sidebar_sections.folded.is_empty());
-    let reopened = super::appearance::runtime_at(&state_path);
+    let mut reopened = super::appearance::runtime_at(&state_path);
+    let reopened_desk = crate::desk::restore(dir.path());
+    assert!(!reopened_desk.stored.lane.bots_folded);
+    reopened.install_desk_store(reopened_desk);
     assert!(
         reopened
             .snapshot
