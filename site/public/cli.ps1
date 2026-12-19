@@ -200,13 +200,24 @@
         if (-not $env:HIDE_GET_DIR) {
             $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
             if ($userHome) {
-                $kitShim = Join-Path $userHome '.local\bin\hide.cmd'
-                if (Test-Path -LiteralPath $kitShim -PathType Leaf) {
-                    Write-Output "hide is already installed at $kitShim (managed by Hide); leaving it unchanged."
-                    Write-Output "If Hide was removed from this computer, delete `"$kitShim`" and run this command again."
-                    $kitDir = Split-Path -Parent $kitShim
+                # Hide's own command: hide.exe beside its hide.shim, or the
+                # hide.cmd an earlier Hide wrote.
+                $kitDir = Join-Path $userHome '.local\bin'
+                $kitCommand = Join-Path $kitDir 'hide.exe'
+                $kitShim = Join-Path $kitDir 'hide.shim'
+                $earlierShim = Join-Path $kitDir 'hide.cmd'
+                $kitFiles = $null
+                if ((Test-Path -LiteralPath $kitCommand -PathType Leaf) -and (Test-Path -LiteralPath $kitShim -PathType Leaf)) {
+                    $kitFiles = @($kitCommand, $kitShim)
+                } elseif (Test-Path -LiteralPath $earlierShim -PathType Leaf) {
+                    $kitFiles = @($earlierShim)
+                }
+                if ($kitFiles) {
+                    $quoted = ($kitFiles | ForEach-Object { "`"$_`"" }) -join ' and '
+                    Write-Output "hide is already installed at $($kitFiles[0]) (managed by Hide); leaving it unchanged."
+                    Write-Output "If Hide was removed from this computer, delete $quoted and run this command again."
                     if (-not (Test-DirInPath $kitDir)) {
-                        Print-PathHint $kitDir $kitShim
+                        Print-PathHint $kitDir $kitFiles[0]
                     }
                     return
                 }

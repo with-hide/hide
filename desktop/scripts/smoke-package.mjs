@@ -328,7 +328,7 @@ try {
 
   function installedFiles() {
     const localBin = path.join(home, ".local", "bin");
-    const command = path.join(localBin, process.platform === "win32" ? "hide.cmd" : "hide");
+    const command = path.join(localBin, process.platform === "win32" ? "hide.exe" : "hide");
     const shellEnv = { ...isolated, PATH: `${localBin}${path.delimiter}${isolated.PATH ?? isolated.Path ?? ""}` };
     // Windows environment names are case-insensitive; Node otherwise chooses
     // the first spelling and may silently discard our temporary PATH.
@@ -346,18 +346,21 @@ try {
     let destination = command;
     let expected = bundled("hide");
     if (process.platform === "win32") {
-      // The shim names the runtime copy's folder relative to its own and no
-      // junction sits beside it, since an ssh session refuses a junction no
+      // The command is a hard link to hide.exe that runs the program its
+      // hide.shim names, with no batch file (with-hide/hide#4149) and no
+      // junction beside it, since an ssh session refuses a junction no
       // administrator made (with-hide/hide-private#596).
-      const junction = path.join(localBin, ".hide-kit");
-      if (fs.lstatSync(junction, { throwIfNoEntry: false })) throw new Error(`${junction} is still there`);
-      const named = /"%~dp0([^"]*)\\hide\.exe"/.exec(fs.readFileSync(command, "latin1"))?.[1];
-      if (!named) throw new Error(`${command} names no hide.exe`);
-      destination = path.join(localBin, named);
-      expected = resources;
+      for (const earlier of [".hide-kit", "hide.cmd"]) {
+        if (fs.lstatSync(path.join(localBin, earlier), { throwIfNoEntry: false })) throw new Error(`${earlier} is still in ${localBin}`);
+      }
+      const shim = path.join(localBin, "hide.shim");
+      const named = /^# Hide kit command\. Managed by Hide\.\r\npath = "([^"]+)"\r\n$/.exec(fs.readFileSync(shim, "utf8"))?.[1];
+      if (!named) throw new Error(`${shim} names no program`);
+      destination = named;
+      expected = path.join(resources, "hide.exe");
     }
-    // TEMP can keep its 8.3 spelling where the shim's way reads the long
-    // one. Compare the objects, not equivalent path strings.
+    // TEMP can keep its 8.3 spelling where the shim names the long one.
+    // Compare the objects, not equivalent path strings.
     const actualId = fs.statSync(destination, { bigint: true });
     const expectedId = fs.statSync(expected, { bigint: true });
     if (actualId.dev !== expectedId.dev || actualId.ino !== expectedId.ino) {

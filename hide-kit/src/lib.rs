@@ -61,6 +61,7 @@ pub use agent_update::AgentUpdate;
 pub use agents::{
     AgentAdapter, AgentReport, Availability, Feature, HookSupport, PieceReport, SkillDir,
 };
+pub use cli::stands_in_for;
 pub use coordination_retirement::preflight as retirement_preflight;
 pub use current::CURRENT;
 pub use device::{device_target, guest_target, kept_elsewhere_target, remove_guest};

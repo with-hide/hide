@@ -24,6 +24,7 @@ pub mod build_order;
 pub mod cli;
 pub mod cli_answer;
 pub mod cli_contract;
+pub mod command_shim;
 pub mod core;
 pub mod core_install;
 pub mod core_update;

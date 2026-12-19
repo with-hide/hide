@@ -261,6 +261,28 @@ pub fn hand_over(mut command: Command, spawned: impl FnOnce(u32)) -> io::Result<
     }
 }
 
+/// Runs `command` in this process's stead, as a command shim does: the
+/// program shares this process's console and streams, takes the console's
+/// Ctrl-C and Ctrl-Break itself (on Windows this process ignores them and
+/// waits on), and its exit code is answered for the caller to exit with.
+/// Unlike [`hand_over`] it puts the program in no job, so what the program
+/// starts to outlive it, such as a core, keeps its own lifetime, as it did
+/// under the `cmd.exe` a `.cmd` shim ran in.
+pub fn stand_in(mut command: Command) -> io::Result<i32> {
+    #[cfg(windows)]
+    sys::leave_interrupts_to_children()?;
+    let status = command.status()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return Ok(128 + signal);
+        }
+    }
+    // Windows always has a code.
+    Ok(status.code().unwrap_or(1))
+}
+
 /// Runtime-injected launch metadata, never an operator setting: optional for
 /// standalone commands, required by a guarded Unix launch. The value names
 /// one inherited stream-socket descriptor >= 3; malformed values fail before
@@ -5594,12 +5616,22 @@ mod sys {
         windows_sys::core::BOOL::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
     }
 
+    /// [`super::stand_in`]'s part on Windows: this process takes no Ctrl-C
+    /// or Ctrl-Break, which reach its child in the same console group.
+    pub(super) fn leave_interrupts_to_children() -> io::Result<()> {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+        // SAFETY: the handler is a function that lives as long as the program.
+        if unsafe { SetConsoleCtrlHandler(Some(child_takes_interrupts), 1) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// [`super::hand_over`] on Windows: the program, started suspended so it
     /// cannot start a process of its own before it is in the job, in a
     /// kill-on-close job only this process holds, in this process's console
     /// group, waited for.
     pub(super) fn hand_over(command: &mut Command, spawned: impl FnOnce(u32)) -> io::Result<i32> {
-        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
         // SAFETY: an all-zero limit structure is a valid value.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -5621,10 +5653,7 @@ mod sys {
         if set == 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: the handler is a function that lives as long as the program.
-        if unsafe { SetConsoleCtrlHandler(Some(child_takes_interrupts), 1) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        leave_interrupts_to_children()?;
         command.creation_flags(CREATE_SUSPENDED);
         let mut child = command.spawn()?;
         // SAFETY: both handles are open; the child's is owned by `child`.
