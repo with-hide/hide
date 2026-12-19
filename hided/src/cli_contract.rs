@@ -3538,7 +3538,10 @@ pub const COMMANDS: &[Spec] = &[
                 ..bot_keep("--method-step", &["--method"])
             },
             bot_keep("--method-miss", &["--method"]),
-            clearing("--no-method", &["--method", "--method-step", "--method-miss"]),
+            clearing(
+                "--no-method",
+                &["--method", "--method-step", "--method-miss"],
+            ),
         ],
         rest: None,
         answers: &["automation"],
