@@ -932,7 +932,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Only an automation's run reports, from the bot thread it woke while that run goes; nothing here is an automation's run"
         }
         "automation_report_not_until_done" => {
-            "This automation runs until it is turned off or a day passes, not until done: report found or nothing"
+            "This automation has no --until-done condition, so done does not apply: report again with nothing when there is nothing for the operator to see, or found when there is"
         }
         "automation_thread_deleted" => {
             "The operator deleted the thread it wakes, which stopped it: run hide automation resume <id>, and its next run makes a new thread"
