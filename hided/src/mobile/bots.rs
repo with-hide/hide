@@ -519,14 +519,21 @@ mod tests {
     /// and a typed message carries none.
     #[test]
     fn a_phone_s_spoken_turn_reaches_the_core_marked() {
-        let sent = |send: Value| match core_call(&call(json!({ "send": send })).unwrap(), &bots(&["hide"])).unwrap() {
+        let sent = |send: Value| match core_call(
+            &call(json!({ "send": send })).unwrap(),
+            &bots(&["hide"]),
+        )
+        .unwrap()
+        {
             CoreCall::Call(call) => match *call {
                 hide_core::DeskThreadCall::Send(send) => send.spoken,
                 _ => panic!("a send"),
             },
             CoreCall::Files(send) => send["spoken"] == json!(true),
         };
-        assert!(sent(json!({"bot": "hide", "source": "conversation", "text": "들려?", "intent": "k1", "spoken": true})));
+        assert!(sent(
+            json!({"bot": "hide", "source": "conversation", "text": "들려?", "intent": "k1", "spoken": true})
+        ));
         assert!(sent(json!({"thread": 3, "text": "들려?", "spoken": true})));
         assert!(!sent(json!({"thread": 3, "text": "typed"})));
         assert!(call(json!({"send": {"thread": 3, "text": "x", "spoken": "yes"}})).is_err());
