@@ -176,7 +176,7 @@ function useAutomationCards(botId: string, conversation: number | null, items: r
   }, [automations, conversation, zone, presses, newest]);
   const draftDialog = (
     <AutomationDialog open={drafting !== null && section !== null} onClose={() => setDrafting(null)}>
-      {drafting && section ? <AutomationForm key={`${drafting.origin.item}:${drafting.origin.draft}`} section={section} automation={null} dialog={{ bot: botId, close: () => setDrafting(null), draft: drafting }} actions={actions} /> : null}
+      {drafting && section ? <AutomationForm key={`${drafting.origin.item}:${drafting.origin.draft}`} section={section} automation={null} dialog={{ bot: botId, close: () => setDrafting(null), draft: drafting, task: true }} actions={actions} /> : null}
     </AutomationDialog>
   );
   const asks = useMemo(() => bottomAsks(automations, botId, t), [automations, botId, t]);

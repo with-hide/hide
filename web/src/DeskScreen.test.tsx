@@ -550,7 +550,7 @@ describe("Hide Bot's room", () => {
   it("keeps the operator in the bot when an automation is opened in its room, its 편집 a dialog over the bot", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     const task = Array.from({ length: 12 }, (_, line) => `${line + 1}. 열린 PR을 모아 정리해 주세요.`).join("\n");
-    const mine = { id: "a1", name: "매일 아침 PR 정리", task, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [], bot: { id: "hide" } };
+    const mine = { id: "a1", name: "매일 아침 PR 정리", task, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [], bot: { id: "hide" }, thread: { number: 2, bot: "hide", state: "done" }, method: { line: "gh로 열린 PR을 봐요", steps: ["gh pr list"], miss: "로그인이 풀리면 못 봄" } };
     const section = { items: [mine], unseen: 0 } as never;
     await act(async () => useShellStore.setState({ automations: section }));
     await render(withBots());
@@ -565,6 +565,9 @@ describe("Hide Bot's room", () => {
     // The right side leads back itself, so the detail draws no way back of its own; the long task starts folded.
     expect(side()?.querySelector("[data-automation-back]")).toBeNull();
     expect(side()?.querySelector("[data-automation-task]")?.className).toContain("line-clamp-4");
+    // Its 지침 has its check method under it, and its head a line to its one thread (round-3 decision 26; 자동화 ⇄ 스레드).
+    expect(side()?.querySelector("[data-automation-method]")?.textContent).toBe("How it checksgh로 열린 PR을 봐요gh pr listCouldn't check · 로그인이 풀리면 못 봄");
+    expect(side()?.querySelector("[data-auto-thread-line='2']")?.textContent).toContain("This automation's thread #2");
     expect(document.body.querySelector("[data-desk-automations-tab]"), "the cards gave their place").toBeNull();
     await press("[data-automation-edit='a1']");
     const dialog = () => document.body.querySelector("[data-desk-glance-automation-dialog] [data-automation-form='edit'][data-automation-dialog='hide']");

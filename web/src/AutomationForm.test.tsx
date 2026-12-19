@@ -371,10 +371,11 @@ it("opens a card's 고치기 with the task focused, and registers a draft from t
     await answer();
     expect(document.activeElement?.getAttribute("data-automation-field")).toBe("task");
     await act(async () => root.render(
-      <TooltipProvider><AutomationDialog open onClose={close}><AutomationForm key="draft" section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close, draft: { values: { card, schedule: { kind: "weekdays", time: "09:00" }, notify: "collect", until: { date: "2026-12-31" } }, origin: { thread: 5, item: 41, draft: 0 } } }} actions={createActions(() => true)} /></AutomationDialog></TooltipProvider>,
+      <TooltipProvider><AutomationDialog open onClose={close}><AutomationForm key="draft" section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close, task: true, draft: { values: { card, schedule: { kind: "weekdays", time: "09:00" }, notify: "collect", until: { date: "2026-12-31" } }, origin: { thread: 5, item: 41, draft: 0 } } }} actions={createActions(() => true)} /></AutomationDialog></TooltipProvider>,
     ));
     await answer();
     expect(document.querySelector<HTMLInputElement>('[data-automation-field="name"]')?.value).toBe("인프런 질문 확인");
+    expect(document.activeElement?.getAttribute("data-automation-field"), "고치기 lands in 할 일").toBe("task");
     expect(document.querySelector<HTMLTextAreaElement>('[data-automation-field="task"]')?.value).toBe("답 안 한 질문을 찾아 알려 줘요");
     // Its check method stands beside it, the line, the steps one to a line and the 못 봄 rule.
     expect(["method", "method-steps", "method-miss"].map((name) => document.querySelector<HTMLInputElement>(`[data-automation-field="${name}"]`)?.value)).toEqual(["질문 게시판을 봐요", "미답변 탭을 열어요", "로그인 화면이면 못 봄"]);

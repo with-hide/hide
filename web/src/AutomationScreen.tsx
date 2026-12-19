@@ -34,7 +34,7 @@ import { agentProps } from "./PaneGrid";
 import { PaneView } from "./PaneView";
 import { ViewAreas } from "./ViewAreas";
 import { workspaceViewOf } from "./workspace";
-import { catalogWorkspaces, type Automation, type AutomationRecord, type AutomationRun, type AutomationSpend, type AutomationsSection, type PaneRow, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, type Automation, type AutomationMethod, type AutomationRecord, type AutomationRun, type AutomationSpend, type AutomationsSection, type PaneRow, type SnapshotRest } from "./snapshot";
 import { focusedPaneOf, useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -616,6 +616,7 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
             ) : null}
           </dl>
           <TaskBox task={automation.task} />
+          {automation.bot && automation.method ? <MethodBox method={automation.method} /> : null}
         </div>
         <section className="flex min-w-0 flex-col gap-xs missions-split:col-start-1 missions-split:row-start-2 missions-split:min-h-0" aria-label={t("automationScreen.detail.runs")}>
           <h2 className="flex shrink-0 items-center gap-xs text-subhead font-semibold text-foreground">
@@ -662,6 +663,28 @@ function TaskBox({ task }: { task: string }) {
           {open ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
         </Button>
       ) : null}
+    </section>
+  );
+}
+
+/**
+ * A bot automation's check method under its 지침 (round-3 decision 26): the line its card's 확인 shows, its steps, and when a
+ * run counts as 못 봄, as the card's 자세히 opens them.
+ */
+function MethodBox({ method }: { method: AutomationMethod }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <section className="flex min-w-0 shrink-0 flex-col gap-xs" aria-label={t("automationScreen.form.method")} data-automation-method="true">
+      <h2 className="text-micro text-muted-foreground">{t("automationScreen.form.method")}</h2>
+      <div className="flex min-w-0 flex-col gap-xxs rounded-lg border border-border px-md py-sm text-body text-subtle-foreground">
+        <p className="min-w-0 break-keep text-foreground">{method.line}</p>
+        {method.steps && method.steps.length > 0 ? (
+          <ol className="flex min-w-0 list-decimal flex-col gap-xxs pl-lg text-caption">
+            {method.steps.map((step, index) => <li key={index} className="min-w-0 whitespace-pre-wrap">{step}</li>)}
+          </ol>
+        ) : null}
+        {method.miss ? <p className="min-w-0 text-caption" data-automation-method-miss="true"><span className="font-semibold text-foreground">{t("autoCard.miss")}</span> · {method.miss}</p> : null}
+      </div>
     </section>
   );
 }
