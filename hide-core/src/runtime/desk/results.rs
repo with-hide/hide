@@ -343,6 +343,44 @@ impl Runtime {
         threads
     }
 
+    /// The bot automations the threads whose results the turn of
+    /// conversation `room` that took receipts `taken` told changed in the
+    /// turns those results are (round-3 정한 것 3): a change the main bot
+    /// handed to a work thread stands as its card under the reply that tells
+    /// it, as one the main bot made itself does.
+    pub(super) fn desk_told_changed_automations(&self, room: u64, taken: &[u64]) -> Vec<String> {
+        let Some(body) = self.desk.threads.body(room) else {
+            return Vec::new();
+        };
+        let mut changed: Vec<String> = Vec::new();
+        for receipt in body
+            .conversation
+            .results
+            .iter()
+            .filter(|receipt| taken.contains(&receipt.item))
+        {
+            let Some(thread) = self.desk.threads.body(receipt.thread) else {
+                continue;
+            };
+            for item in &thread.conversation.items {
+                if let DeskItem::Reply {
+                    id,
+                    changed_automations,
+                    ..
+                } = item
+                    && *id == receipt.reply
+                {
+                    for one in changed_automations {
+                        if !changed.contains(one) {
+                            changed.push(one.clone());
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     pub(super) fn desk_take_results(&mut self, room: u64) -> (String, Vec<u64>) {
         if !self.desk.threads.exempt(room) {
             return Default::default();

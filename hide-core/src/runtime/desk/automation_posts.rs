@@ -1202,7 +1202,8 @@ fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
         );
     }
 
-    // A change from a work thread carries no card into the conversation.
+    // A change handed to a work thread rides its reply to the main bot's
+    // reply that tells its result.
     thread_call(
         &mut runtime,
         json!({"send": {"text": "watch EP03 tonight", "intent": "work"}}),
@@ -1229,7 +1230,47 @@ fn a_change_in_the_bot_s_conversation_turn_gives_its_reply_the_card() {
         .threads
         .body(send.thread)
         .expect("the work thread");
-    assert!(work.conversation.items.iter().all(|item| !matches!(item, crate::model::DeskItem::Reply { changed_automations, .. } if !changed_automations.is_empty())));
+    let reply = work
+        .conversation
+        .items
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            crate::model::DeskItem::Reply {
+                id: reply,
+                changed_automations,
+                ..
+            } => Some((*reply, changed_automations.clone())),
+            _ => None,
+        })
+        .expect("the work thread's reply");
+    assert_eq!(reply.1, vec![id.clone()]);
+    let item = runtime
+        .desk
+        .threads
+        .body_mut(ROOM)
+        .unwrap()
+        .conversation
+        .next_id();
+    runtime
+        .desk
+        .threads
+        .body_mut(ROOM)
+        .unwrap()
+        .conversation
+        .results
+        .push(crate::desk::ThreadResult {
+            thread: send.thread,
+            reply: reply.0,
+            item,
+            text: None,
+            attempted: true,
+        });
+    assert_eq!(
+        runtime.desk_told_changed_automations(ROOM, &[item]),
+        vec![id.clone()]
+    );
+    assert!(runtime.desk_told_changed_automations(ROOM, &[]).is_empty());
 }
 
 /// Review S1 (round-3 decision 21, `놓치지 않기`): a run's reply is no line

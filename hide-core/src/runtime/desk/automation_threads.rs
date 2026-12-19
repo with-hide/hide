@@ -111,16 +111,20 @@ impl Runtime {
 
     /// Notes on the reply under way in thread `thread`'s seat that its agent
     /// changed automation `id` (round-3 정한 것 3), when the thread is the
-    /// conversation of the bot it writes to: that reply carries the card as
-    /// it is now and the older card of it folds. A change made anywhere else
-    /// (a work thread, another bot's room, a pane) carries none.
+    /// conversation of the bot it writes to, or a work thread of that bot
+    /// the change was handed to: the conversation's reply carries the card
+    /// as it is now and the older card of it folds, and a work thread's
+    /// reply carries it to the main bot's reply that tells its result
+    /// (`desk_told_changed_automations`). A change made anywhere else
+    /// (another bot's room, a hotkey conversation, a pane) carries none.
     pub(in crate::runtime) fn desk_automation_changed(&mut self, thread: u64, id: &str) {
         let Some(line) = self.desk.threads.line(thread) else {
             return;
         };
         let owner = self.desk.bots.owner(line.bot.as_deref());
         let writes_here = self.automation_writes_to(id, owner);
-        if !line.is_conversation() || !writes_here || self.desk_work_anchor(thread).is_err() {
+        let room = line.is_conversation() || !line.lasting();
+        if !room || !writes_here || self.desk_work_anchor(thread).is_err() {
             return;
         }
         let Some(turn) = self

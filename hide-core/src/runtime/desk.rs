@@ -3851,6 +3851,16 @@ impl Runtime {
             } else {
                 Vec::new()
             };
+            // The automations it changed, and those the work threads whose
+            // results it told changed for it (round-3 정한 것 3).
+            let mut changed_automations = turn.changed.clone();
+            if state == DeskReplyState::Done && !turn.cut {
+                for one in self.desk_told_changed_automations(thread, &turn.read.results) {
+                    if !changed_automations.contains(&one) {
+                        changed_automations.push(one);
+                    }
+                }
+            }
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
             };
@@ -3895,7 +3905,7 @@ impl Runtime {
                 files: turn.files,
                 automation_drafts: turn.drafts,
                 automation_threads,
-                changed_automations: turn.changed,
+                changed_automations,
             });
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
