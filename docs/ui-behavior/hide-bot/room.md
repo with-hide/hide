@@ -57,7 +57,7 @@ The lines are the core's rows of the bot's threads that name the conversation as
 
 ### Opening a thread from a message
 
-A message's hover tools lead with `스레드 열기`, an icon named in its tooltip as the others are (operator 2026-12-18), its right-click too (`starts`, `PostTools`), over the operator's bubble standing clear above its top right (`over="bubble"`, Doop 18); a press stands a new thread at the right with nothing in it but the message it starts from, quoted, and `<봇>이 이 말까지의 대화를 알고 시작해요`, the keyboard in its box, whose agent bar picks its agent (`DeskStartView`, drawing 06).
+A message's hover tools lead with `스레드 열기`, an icon named in its tooltip as the others are (operator 2026-12-18), its right-click too (`starts`, `PostTools`), over the operator's bubble standing clear above its top right, in a room of the tools' height its message keeps above the bubble so they never cover the end of the lines under the message before it (`over="bubble"`, Doop 18; mission-168 fix-2); a press stands a new thread at the right with nothing in it but the message it starts from, quoted, and `<봇>이 이 말까지의 대화를 알고 시작해요`, the keyboard in its box, whose agent bar picks its agent (`DeskStartView`, drawing 06).
 Nothing of it stands anywhere until its box holds words or files; then its dashed line stands under the message, its words kept as long as the window lives (contract B6, B22).
 The first send of a message's draft keeps its key and its original contents across a lost answer (`start: {conversation, item}`, `intent`).
 When the window could not dispatch the first press, the next press sends what the operator has then.
