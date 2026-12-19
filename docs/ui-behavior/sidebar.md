@@ -1,6 +1,6 @@
 # Sidebar: rows, hierarchy, pinning and ordering
 
-- Code: `web/src/sidebar.tsx`, `web/src/threadTabs.ts`, `web/src/sidebarTree.ts`, `web/src/sidebarFocus.ts`, `hide-core/src/sidebar.rs`, `hide-core/src/project_context.rs`, `web/src/components/pr-mark.tsx`, `web/src/components/session-row.tsx`
+- Code: `web/src/sidebar.tsx`, `web/src/sidebarSections.ts`, `web/src/components/sidebar-section.tsx`, `web/src/threadTabs.ts`, `web/src/sidebarTree.ts`, `web/src/sidebarFocus.ts`, `hide-core/src/sidebar.rs`, `hide-core/src/project_context.rs`, `web/src/components/pr-mark.tsx`, `web/src/components/session-row.tsx`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Projects and checkout context
@@ -35,6 +35,9 @@ Focus visibility uses current header geometry, so a row under a header is reveal
 ### Sidebar hierarchy
 
 This is the 프로젝트 list; the two-tab `프로젝트 | 태스크` switch above it (`PR` removed; ⇧⌘B toggles strictly between the two, and a stored `prs` lens opens as 태스크) and the 태스크 list, with its `PR 있는 것 N` filter chip beside the project filter (`ui_state.task_pr_only`, keeping only rows carrying a pull request from `rowPulls`/`prMarkParts` across 내 차례, 작업 중 and 쉬는 중, clearing on a second press, surviving reload), are in [The sidebar's 태스크 list](overview.md#tasks-card-tabs-and-the-pr-list) (PRD sidebar-task-lens B1-B3; mission-170).
+Below the top line (`새 에이전트` and `검색`), the sidebar is three movable sections (`바로가기` holding Overview, Missions and Automations; `봇`; and `목록` holding the `프로젝트 | 태스크` switch and list).
+Each section has a head (`SidebarSectionHead`, `web/src/components/sidebar-section.tsx`) that reveals a `⋯` trigger (`Button size="icon-xs"` inside `Hint`) on hover or keyboard focus, opening a `DropdownMenu` with `위로 옮기기`, `아래로 옮기기` (jumping past any hidden or unavailable section in one step, disabled at the top/bottom), `접어 두기` (head only) / `펼치기`, and `숨기기` (disabled as `항상 표시` on `목록`, which cannot be hidden).
+Order, folded and hidden choices persist per device in `ui_state.sidebar_sections` (`sidebar_sections_set`, `hide-core/src/runtime/detail.rs`), surviving restarts and generic `ui_state_update` saves; hidden sections come back only from Settings › General › Sidebar ([Settings: General](settings.md#general)).
 The sidebar hierarchy is Project > Workspace > Group > Tab > Agents; a Workspace corresponds to one checkout path, including a plain folder.
 Two checkouts of one repository share a project cycle.
 A project is always a repository and a worktree is always a checkout under it: a worktree whose folder was removed while a pane still sits in it, or that a registration still names, stays a row of its repository, drawn as a missing folder, and is never a project of its own.

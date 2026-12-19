@@ -465,6 +465,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("settings_copy_ask", Window),
     ("sidebar_lens_set", Screen),
     ("sidebar_project_set", Screen),
+    ("sidebar_sections_set", Screen),
     ("ssh_hosts_list", Local),
     ("store_ask_answer", Screen),
     ("stray_dismiss", Screen),

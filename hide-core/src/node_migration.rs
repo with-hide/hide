@@ -2695,6 +2695,7 @@ mod tests {
         "sidebar_lens",
         "task_view",
         "task_pr_only",
+        "sidebar_sections",
         "practice",
         "practice_invite_closed",
         "focus_from_engine",

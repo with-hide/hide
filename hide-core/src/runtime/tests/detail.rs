@@ -300,6 +300,140 @@ fn the_lens_and_view_option_are_kept_and_a_hidden_sidebar_opens_on_the_other_len
 }
 
 #[test]
+fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
+    use crate::model::{SidebarSection, SidebarSections};
+    let mut runtime = runtime();
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections,
+        SidebarSections::default()
+    );
+
+    // Reorder all three sections.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"order": ["bots", "list", "shortcuts"]})
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.order,
+        vec![
+            SidebarSection::Bots,
+            SidebarSection::List,
+            SidebarSection::Shortcuts
+        ]
+    );
+    // Repeated order is a no-op.
+    assert!(!event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"order": ["bots", "list", "shortcuts"]})
+    ));
+
+    // Fold and unfold one section without touching others.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"fold": {"section": "shortcuts", "folded": true}})
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.folded,
+        vec![SidebarSection::Shortcuts]
+    );
+    assert!(!event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"fold": {"section": "shortcuts", "folded": true}})
+    ));
+
+    // Hide a hideable section and verify a generic ui_state_update preserves it.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"hide": {"section": "bots", "hidden": true}})
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.hidden,
+        vec![SidebarSection::Bots]
+    );
+    let stale = super::appearance::ui_state_update(&runtime, serde_json::json!({}));
+    runtime.dispatch_json(&stale);
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections,
+        SidebarSections {
+            order: vec![
+                SidebarSection::Bots,
+                SidebarSection::List,
+                SidebarSection::Shortcuts
+            ],
+            folded: vec![SidebarSection::Shortcuts],
+            hidden: vec![SidebarSection::Bots],
+        }
+    );
+
+    // Hiding the list block is refused and leaves state unchanged.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"hide": {"section": "list", "hidden": true}})
+    ));
+    assert_eq!(
+        runtime
+            .snapshot
+            .status
+            .last_error
+            .as_ref()
+            .map(|error| error.kind.as_str()),
+        Some("sidebar_sections.cannot_hide_list")
+    );
+    assert!(!runtime
+        .snapshot
+        .ui_state
+        .sidebar_sections
+        .hidden
+        .contains(&SidebarSection::List));
+
+    // Invalid order (duplicate or missing) and unknown section names are refused.
+    for (payload, expected_kind) in [
+        (
+            serde_json::json!({}),
+            "sidebar_sections.empty",
+        ),
+        (
+            serde_json::json!({"order": ["shortcuts", "bots"]}),
+            "sidebar_sections.invalid_order",
+        ),
+        (
+            serde_json::json!({"order": ["shortcuts", "shortcuts", "list"]}),
+            "sidebar_sections.invalid_order",
+        ),
+        (
+            serde_json::json!({"fold": {"section": "unknown", "folded": true}}),
+            "sidebar_sections.unknown",
+        ),
+    ] {
+        runtime.snapshot.status.last_error = None;
+        assert!(event(&mut runtime, "sidebar_sections_set", payload));
+        assert_eq!(
+            runtime
+                .snapshot
+                .status
+                .last_error
+                .as_ref()
+                .map(|error| error.kind.as_str()),
+            Some(expected_kind)
+        );
+    }
+
+    // Restoring from Settings removes the section from hidden.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"hide": {"section": "bots", "hidden": false}})
+    ));
+    assert!(runtime.snapshot.ui_state.sidebar_sections.hidden.is_empty());
+}
+
+#[test]
 fn a_revealed_task_unfolds_its_ancestors_and_opens_the_agent_s_record() {
     let mut runtime = runtime();
     runtime.snapshot.navigator.agents = project_agents(

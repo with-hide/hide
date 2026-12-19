@@ -1972,6 +1972,7 @@ pub(super) enum Event {
     AddProjectFolderSet(super::add_project::AddProjectFolderPayload),
     TaskViewSet(super::detail::TaskViewPayload),
     TaskPrOnlySet(super::detail::TaskPrOnlyPayload),
+    SidebarSectionsSet(super::detail::SidebarSectionsPayload),
     SidebarProjectSet(super::detail::SidebarProjectPayload),
     PracticeProgressSet(super::detail::PracticeProgressPayload),
     PracticeInviteClose,
@@ -2317,6 +2318,9 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         }
         "task_view_set" => decode!(super::detail::TaskViewPayload, TaskViewSet),
         "task_pr_only_set" => decode!(super::detail::TaskPrOnlyPayload, TaskPrOnlySet),
+        "sidebar_sections_set" => {
+            decode!(super::detail::SidebarSectionsPayload, SidebarSectionsSet)
+        }
         "sidebar_project_set" => decode!(super::detail::SidebarProjectPayload, SidebarProjectSet),
         "practice_progress_set" => {
             decode!(super::detail::PracticeProgressPayload, PracticeProgressSet)
@@ -5069,6 +5073,7 @@ impl Runtime {
             Event::AddProjectFolderSet(payload) => self.set_add_project_folder(payload),
             Event::TaskViewSet(payload) => self.set_task_view(payload),
             Event::TaskPrOnlySet(payload) => self.set_task_pr_only(payload),
+            Event::SidebarSectionsSet(payload) => self.set_sidebar_sections(payload),
             Event::SidebarProjectSet(payload) => self.set_sidebar_project(payload),
             Event::PracticeProgressSet(payload) => self.set_practice_progress(payload),
             Event::PracticeInviteClose => self.close_practice_invite(),
@@ -5163,6 +5168,7 @@ impl Runtime {
                     task_view: current.task_view,
                     sidebar_project: current.sidebar_project,
                     task_pr_only: current.task_pr_only,
+                    sidebar_sections: current.sidebar_sections,
                     practice: current.practice,
                     practice_invite_closed: current.practice_invite_closed,
                     moving_cards: current.moving_cards,

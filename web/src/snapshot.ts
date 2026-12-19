@@ -1488,6 +1488,37 @@ export type DocumentsSection = {
 
 export type SidebarLens = "projects" | "tasks";
 
+/** The sidebar's movable sections in default order (`contracts/snapshot-wire-enums.json`: `sidebar_section`, mission-170). */
+export const SIDEBAR_SECTIONS = ["shortcuts", "bots", "list"] as const;
+export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number];
+export type SidebarSections = {
+  order: SidebarSection[];
+  folded: SidebarSection[];
+  hidden: SidebarSection[];
+};
+
+/** Normalizes `ui_state.sidebar_sections`, repairing missing/duplicate entries and never hiding `list`. */
+export function sidebarSectionsOf(raw?: Partial<SidebarSections> | null): SidebarSections {
+  const valid = (value: unknown): value is SidebarSection =>
+    value === "shortcuts" || value === "bots" || value === "list";
+  const order: SidebarSection[] = [];
+  for (const item of raw?.order ?? []) {
+    if (valid(item) && !order.includes(item)) order.push(item);
+  }
+  for (const section of SIDEBAR_SECTIONS) {
+    if (!order.includes(section)) order.push(section);
+  }
+  const folded: SidebarSection[] = [];
+  for (const item of raw?.folded ?? []) {
+    if (valid(item) && !folded.includes(item)) folded.push(item);
+  }
+  const hidden: SidebarSection[] = [];
+  for (const item of raw?.hidden ?? []) {
+    if (valid(item) && item !== "list" && !hidden.includes(item)) hidden.push(item);
+  }
+  return { order, folded, hidden };
+}
+
 /** The sidebar's lists in ⇧⌘B's order: 프로젝트 and 태스크. */
 export const SIDEBAR_LENSES: readonly SidebarLens[] = ["projects", "tasks"];
 
@@ -5050,6 +5081,8 @@ export type SnapshotRest = {
     sidebar_project?: SidebarProject | null;
     /** Whether the sidebar's 태스크 list keeps only rows carrying a pull request; absent reads as false. */
     task_pr_only?: boolean;
+    /** Per-device order, folded and hidden state for the sidebar's sections (`바로가기`, `봇`, `목록`; mission-170). */
+    sidebar_sections?: SidebarSections;
     /** Practice mode's progress by chapter id (`practice_progress_set`): the chapter version played, the step reached, and whether the end was reached; absent reads as none. */
     practice?: Record<string, { version: number; step: number; finished: boolean }>;
     /** The sidebar's invitation to practice was closed with its × (`practice_invite_close`); absent reads as open. */

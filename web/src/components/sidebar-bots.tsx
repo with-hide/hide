@@ -6,6 +6,7 @@ import type { DeskBot } from "../snapshot";
 import { botTileDot } from "../deskBots";
 import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
+import { SidebarSectionHead, type SidebarSectionMenuProps } from "./sidebar-section";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { Badge } from "./ui/badge";
@@ -24,7 +25,7 @@ export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delet
  * state words, only its dot; the one in front is selected, and pressing it again leaves Hide Bot. `off` is why the device in front has no bots here (an
  * SSH device's sidebar), drawn dimmed with that reason. Drawn from props, so a test renders it without the stores.
  */
-export function SidebarBots({ tiles, selected, leave = null, folded, off, numbered = false, onOpen, onFold, onAdd, onAction }: {
+export function SidebarBots({ tiles, selected, leave = null, folded, off, numbered = false, onOpen, onFold, onAdd, onAction, sectionMenu, className }: {
   tiles: readonly BotTile[];
   selected: string | null;
   /** The selected tile's hint, where pressing it again goes, with its chord (PRD desk-2-ui D-32). */
@@ -37,6 +38,9 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
   onFold: (folded: boolean) => void;
   onAdd: () => void;
   onAction: (bot: string, action: BotTileAction) => void;
+  /** Section `⋯` menu actions; absent in standalone fixtures. */
+  sectionMenu?: SidebarSectionMenuProps;
+  className?: string;
 }) {
   const { t } = useInterfaceTranslation();
   // The fold's hint gives way while the pointer is on the Beta chip, which says its own line.
@@ -50,22 +54,43 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
     { id: "delete", label: t("deskBots.menu.delete"), unavailable: bot.default ? t("deskBots.menu.defaultKept") : null, separated: true, destructive: true },
   ];
   return (
-    <section aria-label={t("deskBots.section")} data-sidebar-bots="true" data-sidebar-bots-folded={folded ? "true" : undefined} aria-disabled={reason ? true : undefined}
-      className={cn("shrink-0 border-b border-border px-sm pb-xs", reason && "opacity-(--opacity-disabled)")}>
-      <div className="flex h-(--size-control) items-center justify-between">
-        <Hint label={folded ? t("deskBots.unfold") : t("deskBots.fold")} active={!onBeta}>
-          <Button variant="ghost" size="sm" aria-expanded={!folded} data-sidebar-bots-fold="true" onClick={() => onFold(!folded)} className="h-(--size-control-sm) gap-xxs px-xs text-caption font-normal text-muted-foreground">
-            {t("deskBots.section")}
-            <BetaChip onHover={setOnBeta} />
-            {folded ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
-          </Button>
-        </Hint>
-        <Hint label={reason ?? t("deskBots.add")}>
-          <Button variant="ghost" size="icon-xs" aria-label={t("deskBots.add")} aria-disabled={reason ? true : undefined} data-sidebar-bots-add="true" onClick={reason ? undefined : onAdd} className="text-muted-foreground">
-            <PlusIcon aria-hidden="true" />
-          </Button>
-        </Hint>
-      </div>
+    <section
+      aria-label={t("deskBots.section")}
+      data-sidebar-bots="true"
+      data-sidebar-section="bots"
+      data-sidebar-bots-folded={folded ? "true" : undefined}
+      data-sidebar-section-folded={folded ? "true" : undefined}
+      aria-disabled={reason ? true : undefined}
+      className={cn(
+        "shrink-0 px-sm",
+        !folded && "pb-xs",
+        sectionMenu ? undefined : "border-b border-border",
+        reason && "opacity-(--opacity-disabled)",
+        className,
+      )}
+    >
+      <SidebarSectionHead
+        section="bots"
+        folded={folded}
+        menu={sectionMenu}
+        className="px-none"
+        lead={
+          <Hint label={folded ? t("deskBots.unfold") : t("deskBots.fold")} active={!onBeta}>
+            <Button variant="ghost" size="sm" aria-expanded={!folded} data-sidebar-bots-fold="true" data-sidebar-section-fold="bots" onClick={() => onFold(!folded)} className="h-(--size-control-sm) gap-xxs px-xs text-micro font-medium text-muted-foreground">
+              {t("deskBots.section")}
+              <BetaChip onHover={setOnBeta} />
+              {folded ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
+            </Button>
+          </Hint>
+        }
+        end={
+          <Hint label={reason ?? t("deskBots.add")}>
+            <Button variant="ghost" size="icon-xs" aria-label={t("deskBots.add")} aria-disabled={reason ? true : undefined} data-sidebar-bots-add="true" onClick={reason ? undefined : onAdd} className="text-muted-foreground">
+              <PlusIcon aria-hidden="true" />
+            </Button>
+          </Hint>
+        }
+      />
       {folded ? null : <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-xxs" data-sidebar-bots-grid="true">
         {tiles.map((tile, index) => {
           const { bot } = tile;

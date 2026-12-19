@@ -14,8 +14,10 @@ import { Button } from "./components/ui/button";
 import { RowButton, RowOverlayButton } from "./components/ui/row-button";
 import { FoldRow, PROJECT_COLUMN } from "./components/fold-row";
 import { EntryContextMenu, EntryDropdown } from "./components/entry-menu";
-import { SidebarHeader, type DeviceMenu } from "./components/sidebar-header";
+import { SidebarShortcuts, SidebarTopLine, type DeviceMenu } from "./components/sidebar-header";
 import { SidebarBots } from "./components/sidebar-bots";
+import { SidebarSectionHead, type SidebarSectionMenuProps } from "./components/sidebar-section";
+import { adjacentSidebarSection, canHideSidebarSection, moveSidebarSection, visibleSidebarSections } from "./sidebarSections";
 import { deskOn } from "./desk";
 import { Hint } from "./components/ui/tooltip";
 import { CHECKOUT_KIND_ICON } from "./components/checkout-icon";
@@ -73,7 +75,7 @@ import { runSessionRowItem, sessionRowItems } from "./sessionRowMenu";
 import { checkoutMenu, checkoutRemoving, FOLDER_CHECKOUT_ITEMS, folderMenu, primaryCheckout, projectMenu, type MenuHost, type MenuItem } from "./workspaceManage";
 import { projectIssueSource, settingsTarget } from "./projectSettings";
 import { machineName, windowDeviceId, windowFirst } from "./screenMachine";
-import { focusedRemoteDevice, localDeviceId, sidebarLensOf, type AgentRow, type Checkout, type HideAiCheckout, type SessionPull, type SleepingSession, type SnapshotRest, type Workspace } from "./snapshot";
+import { focusedRemoteDevice, localDeviceId, sidebarLensOf, sidebarSectionsOf, type AgentRow, type Checkout, type HideAiCheckout, type SessionPull, type SidebarSection, type SleepingSession, type SnapshotRest, type Workspace } from "./snapshot";
 import { useStartPanel } from "./startDraft";
 import { PracticeInvite } from "./components/practice-invite";
 import { HerdrImportLine } from "./HerdrImport";
@@ -123,7 +125,11 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const automationsSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "automations");
   // Hide Bot's row stands only while Settings › 봇 has it on (PRD hide-bot-threads B1, B10; desk-2-ui D-32).
   const deskShown = useShellStore((s) => deskOn(s.desk));
+  const deskHasBots = useShellStore((s) => s.desk?.bots !== undefined);
   const deskSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "desk");
+  const rawSections = useShellStore((s) => s.rest?.ui_state?.sidebar_sections);
+  const sections = useMemo(() => sidebarSectionsOf(rawSections), [rawSections]);
+  const legacyBotsFolded = useShellStore((s) => s.desk?.lane.bots_folded ?? false);
   // The runs no one has looked at yet (B1).
   const automationsCount = useShellStore((s) => s.automations?.unseen ?? 0);
   // What a device reached over SSH or WSL alone has no part in is dimmed with its reason; a row whose screen is in front stays the way out of it.
@@ -163,6 +169,25 @@ export function Sidebar({ actions }: { actions: Actions }) {
   // Under the head, the 프로젝트 | 태스크 switch picks the list (PRD sidebar-task-lens B1, D-10).
   // The 태스크 list keeps an unresponsive device's last rows, dimmed, under its reason (B20).
   const list = lens === "tasks" ? <TaskLens actions={actions} /> : body === "disconnected" ? <DisconnectedDevice actions={actions} /> : <ProjectList actions={actions} />;
+  const compact = (dragWidth ?? storedWidth ?? tokenPx("--size-sidebar-ideal")) < tokenPx("--size-sidebar-ideal");
+  const botsAvailable = deskShown && body !== "disconnected" && deskHasBots;
+  const availableSections = new Set<SidebarSection>(botsAvailable ? ["shortcuts", "bots", "list"] : ["shortcuts", "list"]);
+  const visibleSections = visibleSidebarSections(sections, availableSections);
+  const isSectionFolded = (section: SidebarSection) =>
+    section === "bots" && rawSections === undefined ? legacyBotsFolded : sections.folded.includes(section);
+  const menuFor = (section: SidebarSection): SidebarSectionMenuProps => ({
+    section,
+    folded: isSectionFolded(section),
+    above: adjacentSidebarSection(visibleSections, section, "up"),
+    below: adjacentSidebarSection(visibleSections, section, "down"),
+    onMove: (direction) => {
+      const next = moveSidebarSection(sections.order, visibleSections, section, direction);
+      if (next) actions.setSidebarSectionOrder(next);
+    },
+    onFold: (folded) => actions.setSidebarSectionFolded(section, folded),
+    onHide: canHideSidebarSection(section) ? () => actions.setSidebarSectionHidden(section, true) : undefined,
+  });
+  const listFolded = isSectionFolded("list");
 
   return (
     // The width is a CSS variable, set here and on the shell for the top row
@@ -178,11 +203,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
         {/* The rail is the sidebar's full-height left column, the device's header and lists beside it (quick device-rail-slack). */}
         {rail ? <DeviceRail actions={actions} /> : null}
         <div className="sidebar-header-container flex min-h-0 min-w-0 flex-1 flex-col">
-          <SidebarHeader
-            compact={(dragWidth ?? storedWidth ?? tokenPx("--size-sidebar-ideal")) < tokenPx("--size-sidebar-ideal")}
-            overview={{ selected: overviewSelected, chord: overviewChord || null, onOpen: () => actions.openOverviewEntry() }}
-            missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
-            automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
+          <SidebarTopLine
             start={{ chord: startChord || null, onOpen: () => actions.openStartPanel() }}
             searchChord={commandLabel("search") || null}
             onSearch={() => actions.openSearch()}
@@ -190,16 +211,62 @@ export function Sidebar({ actions }: { actions: Actions }) {
           {status ? (
             <div className="border-b border-border px-md py-sm text-caption text-muted-foreground">{status}</div>
           ) : null}
-          {/* A device in front that is not connected shows none of its bots, which are its own and unknown now; this
-              machine's are not drawn as if they were that device's (review round 1). */}
-          {deskShown && body !== "disconnected" ? <SidebarBotSection actions={actions} selected={deskSelected} off={deskSelected ? null : direct?.desk} /> : null}
-          <SidebarLensSwitch actions={actions} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-content="true">
-            {/* The list's slot fills the column above the lines and the footer, whichever list it holds and however
-                little that list draws, so no list, empty or full, moves the footer. */}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-list="true">
-              {list}
-            </div>
+            {visibleSections.map((section, index) => {
+              if (section === "shortcuts") {
+                return (
+                  <SidebarShortcuts
+                    key="shortcuts"
+                    compact={compact}
+                    folded={isSectionFolded("shortcuts")}
+                    sectionMenu={menuFor("shortcuts")}
+                    className={cn(index > 0 && "border-t border-border")}
+                    overview={{ selected: overviewSelected, chord: overviewChord || null, onOpen: () => actions.openOverviewEntry() }}
+                    missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
+                    automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
+                  />
+                );
+              }
+              if (section === "bots") {
+                return (
+                  <SidebarBotSection
+                    key="bots"
+                    actions={actions}
+                    selected={deskSelected}
+                    off={deskSelected ? null : direct?.desk}
+                    folded={isSectionFolded("bots")}
+                    sectionMenu={menuFor("bots")}
+                    className={cn(index > 0 && "border-t border-border")}
+                  />
+                );
+              }
+              return (
+                <section
+                  key="list"
+                  aria-label={t("sidebar.section.list")}
+                  data-sidebar-section="list"
+                  data-sidebar-section-folded={listFolded ? "true" : undefined}
+                  className={cn(
+                    "flex min-w-0 flex-col",
+                    listFolded ? "shrink-0" : "min-h-0 flex-1",
+                    index > 0 && "border-t border-border",
+                  )}
+                >
+                  <SidebarSectionHead section="list" folded={listFolded} menu={menuFor("list")} />
+                  {listFolded ? null : (
+                    <>
+                      <SidebarLensSwitch actions={actions} />
+                      {/* The list's slot fills the column above the lines and the footer, whichever list it holds and however
+                          little that list draws, so no list, empty or full, moves the footer. */}
+                      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-list="true">
+                        {list}
+                      </div>
+                    </>
+                  )}
+                </section>
+              );
+            })}
+            {listFolded ? <div className="min-h-0 flex-1" aria-hidden="true" /> : null}
             <HerdrImportLine actions={actions} />
             <PracticeInvite actions={actions} />
             {/* Usage is this core's machine's accounts, so a device reached over a login alone draws none; with the rail shown that leaves nothing to draw. */}
@@ -309,10 +376,16 @@ export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMen
  * The bot section under the head's rows (PRD Hide Bot 2 D-07, B1-B3, B12): this machine's bots with their dots, the
  * one whose room is in front selected while Hide Bot is, folded to its head as the core keeps it.
  */
-function SidebarBotSection({ actions, selected, off }: { actions: Actions; selected: boolean; off: readonly string[] | null | undefined }) {
+function SidebarBotSection({ actions, selected, off, folded, sectionMenu, className }: {
+  actions: Actions;
+  selected: boolean;
+  off: readonly string[] | null | undefined;
+  folded: boolean;
+  sectionMenu: SidebarSectionMenuProps;
+  className?: string;
+}) {
   const bots = useShellStore((s) => s.desk?.bots);
   const threads = useShellStore((s) => s.deskThreads);
-  const folded = useShellStore((s) => s.desk?.lane.bots_folded ?? false);
   const room = useUiStore((s) => s.deskRoom.bot);
   const numbered = useUiStore((s) => s.hint === "bots");
   const notices = useShellStore((s) => noticesOf(s.rest));
@@ -329,8 +402,10 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
       folded={folded}
       off={off}
       numbered={numbered}
+      sectionMenu={sectionMenu}
+      className={className}
       onOpen={(bot) => pressBotTile(actions, bot)}
-      onFold={(next) => actions.deskBotsFold(next)}
+      onFold={(next) => actions.setSidebarSectionFolded("bots", next)}
       onAdd={() => actions.openBotCreate()}
       onAction={(bot, action) => {
         switch (action) {
