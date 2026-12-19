@@ -29,6 +29,8 @@ export function FoldedWords({ found = false, children }: { found?: boolean; chil
     const words = inner.current;
     if (!box || !words) return undefined;
     const measure = () => {
+      // Words that take no height (not laid out yet) run past no line; the observer measures them again once they grow.
+      if (!words.scrollHeight) return setLine(null);
       const style = getComputedStyle(box);
       const height = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.2;
       setLine(words.scrollHeight > height * FOLD_PAST + 1 ? height : null);

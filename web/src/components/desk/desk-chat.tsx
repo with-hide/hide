@@ -379,7 +379,13 @@ export function SpokenMark() {
   );
 }
 
-export function DeskUserMessage({ text, mentions, attachments = [], mine = false, spoken = false, queued, onMention, menu, onFind, found = null, picked = null }: {
+/**
+ * A message of the operator's words, drawn again only when what it shows changes: a long conversation's page that moves
+ * (an older page read, a window edge dropped) redraws none of the messages it keeps.
+ */
+export const DeskUserMessage = memo(UserMessage);
+
+function UserMessage({ text, mentions, attachments = [], mine = false, spoken = false, queued, onMention, menu, onFind, found = null, picked = null }: {
   text: string;
   /** The chips its words hold, each spelt as the box wrote it (`@thread(7 old)`, `markedMention`), the first post's too. */
   mentions: readonly DeskMention[];
