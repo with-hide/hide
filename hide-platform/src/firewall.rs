@@ -29,6 +29,15 @@ pub fn rule_name(port: u16) -> String {
 #[cfg(windows)]
 const COMMAND_WITHIN: Duration = Duration::from_secs(60);
 
+/// The module the firewall's cmdlets come from.
+#[cfg(windows)]
+const FIREWALL_MODULE: &str = "NetSecurity";
+
+/// The module `Start-Process`, which asks Windows for an administrator,
+/// comes from.
+#[cfg(windows)]
+const PROCESS_MODULE: &str = "Microsoft.PowerShell.Management";
+
 /// How long Windows's permission prompt may stay open before the ask is
 /// given up: long enough for an account that is not an administrator to
 /// have one type a password. The desktop app waits a little past it.
@@ -164,7 +173,7 @@ pub fn run_elevated(program: &std::path::Path, arguments: &[&str]) -> io::Result
             quoted(&program.to_string_lossy()),
             arguments.join(","),
         );
-        let finished = powershell_within(&script, PROMPT_WITHIN)?;
+        let finished = powershell_within(PROCESS_MODULE, &script, PROMPT_WITHIN)?;
         Ok(match finished.code {
             Some(0) => Elevated::Done,
             Some(DECLINED_EXIT) => Elevated::Declined,
@@ -199,17 +208,25 @@ fn checked(script: &str, done: &str) -> io::Result<()> {
     )))
 }
 
-/// Runs `script` in Windows PowerShell with module auto-loading off and the
-/// firewall's module imported by name, which costs under a second where
-/// auto-loading can first build a cache of every module (docs/TESTING.md).
+/// Runs a firewall `script` in Windows PowerShell: [`powershell_within`] with
+/// the firewall's module.
 #[cfg(windows)]
 fn powershell(script: &str) -> io::Result<crate::process::Finished> {
-    powershell_within(script, COMMAND_WITHIN)
+    powershell_within(FIREWALL_MODULE, script, COMMAND_WITHIN)
 }
 
-/// [`powershell`] given up `within` from now.
+/// Runs `script` in Windows PowerShell with module auto-loading off and
+/// `module`, the one its cmdlets come from, imported by name, which costs
+/// under a second where auto-loading can first build a cache of every
+/// module (docs/TESTING.md), and gives it up `within` from now. A cmdlet of
+/// any other module fails by name: `Start-Process` run with the firewall's
+/// module failed every ask for an administrator (with-hide/hide#4162).
 #[cfg(windows)]
-fn powershell_within(script: &str, within: Duration) -> io::Result<crate::process::Finished> {
+fn powershell_within(
+    module: &str,
+    script: &str,
+    within: Duration,
+) -> io::Result<crate::process::Finished> {
     let system = crate::host::variable("SystemRoot")
         .map(std::path::PathBuf::from)
         .ok_or_else(|| io::Error::other("SystemRoot is not set"))?;
@@ -227,7 +244,7 @@ fn powershell_within(script: &str, within: Duration) -> io::Result<crate::proces
         "-ExecutionPolicy",
         "Bypass",
         "-Command",
-        &format!("$PSModuleAutoLoadingPreference = 'None'; Import-Module NetSecurity; {script}"),
+        &format!("$PSModuleAutoLoadingPreference = 'None'; Import-Module {module}; {script}"),
     ]);
     crate::process::run_to_end(&mut command, within, &Default::default())
         .map_err(|error| io::Error::other(format!("PowerShell did not answer: {error:?}")))
