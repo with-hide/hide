@@ -481,12 +481,36 @@ fn a_main_bot_reply_that_tells_runs_names_their_threads() {
             .expect("the main bot replied")
     };
     let wire = reply(&runtime);
-    let mut threads: Vec<u64> = serde_json::from_value(wire["automation_threads"].clone())
+    let threads: Vec<u64> = serde_json::from_value(wire["automation_threads"].clone())
         .unwrap_or_else(|_| panic!("{wire}"));
-    threads.sort_unstable();
-    let mut both = vec![found.thread, last.thread];
-    both.sort_unstable();
-    assert_eq!(threads, both, "not the quiet run #{}", quiet.thread);
+    // In the order Hide took their results in.
+    let taken: Vec<u64> = runtime
+        .desk
+        .threads
+        .body(ROOM)
+        .unwrap()
+        .conversation
+        .results
+        .iter()
+        .map(|receipt| receipt.thread)
+        .filter(|thread| [found.thread, last.thread].contains(thread))
+        .collect();
+    assert_eq!(taken.len(), 2, "{taken:?}");
+    assert_eq!(threads, taken, "not the quiet run #{}", quiet.thread);
+    // The runs' threads started in no message of the conversation, and
+    // their rows come with the page that holds the reply.
+    let page = thread_call(&mut runtime, json!({"read": {"thread": ROOM, "before": null}}))
+        .unwrap();
+    let rows: Vec<u64> = page["threads"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{page}"))
+        .iter()
+        .map(|row| row["number"].as_u64().unwrap())
+        .collect();
+    for thread in &taken {
+        assert!(rows.contains(thread), "#{thread} in {rows:?}");
+    }
+    assert!(!rows.contains(&quiet.thread), "{rows:?}");
 
     thread_call(
         &mut runtime,

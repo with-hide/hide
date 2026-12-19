@@ -759,8 +759,20 @@ impl PhoneThreadPage {
         // A clipped message takes its lines with it. A line too large
         // for this frame is still available on the list.
         let mut left = LIST_BUDGET.saturating_sub(wire_len(&page) + 40);
+        // A row comes with the message it starts from, or with a reply
+        // kept here that names it as a run's thread (round-3 decision 13).
         for row in rows {
-            if !row.origin.is_some_and(|origin| page.items.iter().any(|item| matches!(item,PhoneItem::User{id,..}|PhoneItem::Reply{id,..} if *id==origin.item))){continue;}
+            let started_here = row.origin.is_some_and(|origin| {
+                page.items.iter().any(|item| {
+                    matches!(item, PhoneItem::User { id, .. } | PhoneItem::Reply { id, .. } if *id == origin.item)
+                })
+            });
+            let named_here = page.items.iter().any(|item| {
+                matches!(item, PhoneItem::Reply { automation_threads, .. } if automation_threads.contains(&row.number))
+            });
+            if !started_here && !named_here {
+                continue;
+            }
             let row = PhoneThreadRow::of(&row);
             let cost = wire_len(&row) + 1;
             if cost > left {
@@ -1294,6 +1306,39 @@ pub(super) mod tests {
                 "agent_kind": "claude", "mark": "going", "project": {"label": "secret"}, "outputs": [{"path": "/secret/out.png"}]}}],
             "cards": [], "records": [{"pane_id": "secret-pane-2", "cwd": "/secret/cwd"}], "gone_threads": [],
         })
+    }
+
+    /// Round-3 decision 13 on the phone: a main bot reply that tells runs
+    /// carries their threads in order, a reply without them (an older Mac's
+    /// among them) carries none, and a named thread's row comes with the
+    /// reply though the message it started from is not on the page.
+    #[test]
+    fn a_reply_that_tells_runs_carries_their_threads_and_rows() {
+        let reply = |id: u64, threads: Option<Value>| {
+            let mut reply = json!({"kind":"reply","id":id,"agent":"claude","text":"two found","at_ms":5,"state":"done","mentions":[],"missions":[]});
+            if let Some(threads) = threads {
+                reply["automation_threads"] = threads;
+            }
+            reply
+        };
+        let mut wire = page(json!([reply(7, Some(json!([9, 3]))), reply(8, None)]));
+        let mut started_elsewhere = row(9);
+        started_elsewhere["origin"] =
+            json!({"item":1,"conversation":4,"asked_in":"thread","opened_by":"automation"});
+        let mut unnamed = row(5);
+        unnamed["origin"] =
+            json!({"item":2,"conversation":4,"asked_in":"thread","opened_by":"operator"});
+        wire["threads"] = json!([started_elsewhere, row(3), unnamed]);
+        let got = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(got["items"][0]["automation_threads"], json!([9, 3]), "{got}");
+        assert!(got["items"][1].get("automation_threads").is_none(), "{got}");
+        let rows: Vec<u64> = got["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect();
+        assert_eq!(rows, [9, 3], "a row neither started nor named here stays off");
     }
 
     #[test]
