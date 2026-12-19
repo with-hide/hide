@@ -277,7 +277,7 @@ export type BoxWords = { label: string; to: string };
  * A conversation and its box. `head` stands over it; `top` leads its messages (a thread's quote of the message it started
  * from), `empty` fills a bot never talked to, `lines` stand under its messages. `posts` is its messages' menu.
  */
-export function DeskTalk({ target, side, talk, bot, face, look, words, sends, head, top = null, empty, lines, posts, replies = false, box, actions, room, bar, onSent }: {
+export function DeskTalk({ target, side, talk, bot, face, look, words, sends, head, top = null, empty, lines, foot = null, posts, replies = false, box, actions, room, bar, onSent }: {
   target: TalkTarget;
   side: TalkSide;
   talk: TalkPage;
@@ -293,6 +293,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   /** `send` sends the words at once, or writes them in the box while nothing can be sent. */
   empty?: (send: (words: DeskDraft) => void) => ReactNode;
   lines?: MessageLines;
+  /** What Hide places at the conversation's foot, after every message: its automations' questions (round-3). */
+  foot?: ReactNode;
   posts: DeskPostMenu & { bot: string };
   /** Its first post heads the replies with `답글 N` under it: a thread that started from no message. */
   replies?: boolean;
@@ -540,6 +542,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
             ) : null}
             {talks ? <TalkSpeakingTurn box={key} /> : null}
             {mission.foot}
+            {foot ? <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm px-lg pt-md pb-sm" data-desk-talk-foot="true">{foot}</div> : null}
           </>
         )}
       </div>

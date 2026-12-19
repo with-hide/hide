@@ -255,7 +255,7 @@ export function HideBotsScene({ at }: SceneProps) {
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar">
         <GlancePanel
           week={<BotWeekLine read={{ state: "ready", week: WEEK, failed: false }} onOpen={noop} />}
-          automation={<NextAutomationPart automations={automations} desk={null} presses={NO_PRESSES} onAll={noop} newForm={null} />}
+          automation={<NextAutomationPart automations={automations} zone={undefined} presses={NO_PRESSES} onAll={noop} newForm={null} />}
         />
       </div>
       {menuOpen ? <AgentMenu at={at} place={menu} /> : null}
@@ -287,7 +287,7 @@ function AgentMenu({ at, place }: { at: number; place: { right: number; bottom: 
 }
 
 const noop = () => undefined;
-const NO_PRESSES: AutomationPresses = { onOpen: noop, onAction: noop, onThread: noop };
+const NO_PRESSES: AutomationPresses = { onAction: noop, onChange: noop, onCompose: noop };
 
 /** The operator's words as typed by `at`, a whole letter at a time; empty before typing and once sent. */
 function typed(words: string, at: number): string {

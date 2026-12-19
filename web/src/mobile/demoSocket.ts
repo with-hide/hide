@@ -193,6 +193,8 @@ export class DemoSocket implements PhoneSocket {
       case "automation":
         // The sample host lists no once automation, so a look is taken and moves nothing.
         if (message.action === "look_seen") this.emit({ type: "automation_result", request_id: message.request_id, action: "look_seen", id: message.id, ok: true, reason: null });
+        // The sample host's bots put no draft card and keep no bot automation, as an older Mac answers.
+        else if (message.action === "add" || message.action === "edit") this.emit({ type: "automation_result", request_id: message.request_id, action: message.action, id: null, ok: false, reason: "invalid_request" });
         else this.automation(message.request_id, message.action, message.id);
         return;
       case "human_turn_done":

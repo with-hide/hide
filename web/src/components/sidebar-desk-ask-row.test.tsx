@@ -82,7 +82,7 @@ it("opens the thread's one menu on a right-click, whose 읽음으로 표시 read
   const sent: { kind: string; payload: unknown }[] = [];
   await renderLine(ask("b2"), threadsWith(threadRowOf(true)), {}, (event) => { sent.push(event); return true; });
   await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  expect(menuItems()).toEqual(["open", "read", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
+  expect(menuItems()).toEqual(["open", "repeat", "read", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='read']")!.click());
   expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7 }]);
 });
@@ -96,7 +96,7 @@ it("draws the 태스크 row's time slot, and rests read with the turn mark dimme
   expect(document.querySelector("[data-desk-ask-rest='true'] [data-mark='turn']")?.getAttribute("data-mark-read")).toBe("true");
   expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-muted-foreground");
   await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  expect(menuItems().slice(1, 3)).toEqual(["read (off)", "unread"]);
+  expect(menuItems().slice(2, 4)).toEqual(["read (off)", "unread"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='unread']")!.click());
   expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7, unread: true }]);
 });

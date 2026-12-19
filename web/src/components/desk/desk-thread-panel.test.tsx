@@ -165,7 +165,8 @@ it("holds the thread's 파일 in ⋯ with its menu, a project per item when it w
   const log: string[] = [];
   const one = await more([APP], log);
   await openMore();
-  expect(menuItems().slice(0, 2)).toEqual([["files", false], ["read", true]]);
+  // `↻ 반복하기` heads it (round-3 정한 것 4), then 파일 over the row's menu.
+  expect(menuItems().slice(0, 3)).toEqual([["repeat", false], ["files", false], ["read", true]]);
   expect(document.querySelector("[data-desk-thread-more-menu] [data-menu-item='files']")?.textContent).toContain("Files · app");
   await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-more-menu] [data-menu-item='files']")!.click());
   await one.press(1);
@@ -175,7 +176,7 @@ it("holds the thread's 파일 in ⋯ with its menu, a project per item when it w
   log.length = 0;
   const several = await more([APP, DOCS], log, true);
   await several.press(1);
-  expect(menuItems().slice(0, 2)).toEqual([["files:ws-app", false], ["files:ws-docs", false]]);
+  expect(menuItems().slice(0, 3)).toEqual([["repeat", false], ["files:ws-app", false], ["files:ws-docs", false]]);
   await act(async () => document.querySelector<HTMLElement>("[data-menu-item='files:ws-docs']")!.click());
   expect(log).toEqual(["press", "pick ws-docs"]);
   document.body.innerHTML = "";
@@ -183,7 +184,7 @@ it("holds the thread's 파일 in ⋯ with its menu, a project per item when it w
   log.length = 0;
   await more([], log);
   await openMore();
-  expect(menuItems()[0]).toEqual(["files", true]);
+  expect(menuItems()[1]).toEqual(["files", true]);
   await act(async () => document.querySelector<HTMLElement>("[data-menu-item='delete']")!.click());
   expect(log).toEqual(["delete"]);
 });
