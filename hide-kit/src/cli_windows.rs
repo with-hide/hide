@@ -1,6 +1,7 @@
 //! The `hide` command on Windows: `hide.exe` in the command folder, a hard
 //! link to the installation's own `hide.exe`, with `hide.shim` beside it
-//! naming that program in Scoop's shim form (`path = "<program>"`). Started
+//! naming that program in Scoop's shim form (`path = "<program>"`), after a
+//! line that marks it Hide's, which another program's shim lacks. Started
 //! from the command folder, the program reads the shim file before anything
 //! else and hands every call to the program it names, its arguments and exit
 //! code unchanged (`hided`'s `command_shim`), so it decides nothing itself:
@@ -36,8 +37,10 @@ use crate::{KitTarget, Observed, RemoveOutcome};
 /// The file beside the command naming the program it runs.
 const SHIM: &str = "hide.shim";
 
-/// How the shim file names the program, before and after its path.
-const SHIM_START: &str = "path = \"";
+/// How the shim file names the program, before and after its path: a line
+/// marking it Hide's, so another program's shim file in Scoop's form, and
+/// the `hide.exe` beside it, are never taken for Hide's.
+const SHIM_START: &str = "# Hide kit command. Managed by Hide.\r\npath = \"";
 const SHIM_END: &str = "\"\r\n";
 
 /// The batch file an earlier build wrote: exactly these bytes before and
@@ -153,9 +156,12 @@ fn plain_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
 /// file names, or, for an earlier build's form, the one its batch file
 /// names, through the junction for an earlier desktop app's.
 fn reached(target: &KitTarget) -> Option<PathBuf> {
+    // A shim file alone, left by a pass that ended before its command, leads
+    // nowhere and holds the name for nobody.
     if let Some(program) = std::fs::read_to_string(shim_path(target))
         .ok()
         .and_then(|text| shim_program(&text))
+        .filter(|_| link_path(target).is_file())
     {
         return Some(program);
     }
@@ -203,24 +209,29 @@ fn same_file(left: &Path, right: &Path) -> bool {
     matches!((file_id(left), file_id(right)), (Ok(left), Ok(right)) if left == right)
 }
 
-/// Whether `command` is `program` as this kit places it: the same file,
-/// or, on another volume, where no hard link reaches, a copy of it with the
-/// same size and time of last change, which a copy keeps.
+/// How close a copy's time of last change is to its program's: a copy keeps
+/// the time, and FAT keeps it only to two seconds.
+const COPY_TIME_GRAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether `command` is `program` as this kit places it: the same file, or,
+/// wherever Windows made no hard link, a copy of it, with the same size and
+/// its time of last change within [`COPY_TIME_GRAIN`]. Two builds' programs
+/// are never alike in both.
 fn places(command: &Path, program: &Path) -> bool {
-    use hide_platform::fs::identity::file_id;
-    let (Ok(command_id), Ok(program_id)) = (file_id(command), file_id(program)) else {
-        return false;
-    };
-    if command_id == program_id {
+    if same_file(command, program) {
         return true;
     }
     let (Ok(command), Ok(program)) = (std::fs::metadata(command), std::fs::metadata(program))
     else {
         return false;
     };
-    command_id.volume() != program_id.volume()
-        && command.len() == program.len()
-        && matches!((command.modified(), program.modified()), (Ok(left), Ok(right)) if left == right)
+    let (Ok(copied), Ok(built)) = (command.modified(), program.modified()) else {
+        return false;
+    };
+    let apart = copied
+        .duration_since(built)
+        .unwrap_or_else(|earlier| earlier.duration());
+    command.len() == program.len() && apart <= COPY_TIME_GRAIN
 }
 
 /// Whether `error`, from making a hard link, says Windows makes none there:
@@ -534,12 +545,29 @@ mod tests {
         std::fs::create_dir_all(resources).unwrap();
         std::fs::write(resources.join("app.asar"), "").unwrap();
         std::fs::write(resources.parent().unwrap().join("hide.exe"), "").unwrap();
+        build_program(&resources.join("hide.exe"));
+        crate::local_target(resources, home, Default::default())
+    }
+
+    /// A build's `hide.exe` at `path`: a copy of cmd.exe with a time of last
+    /// change no other build here has, as two real builds' programs never
+    /// share one.
+    fn build_program(path: &Path) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static BUILDS: AtomicU64 = AtomicU64::new(0);
         std::fs::copy(
             PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe"),
-            resources.join("hide.exe"),
+            path,
         )
         .unwrap();
-        crate::local_target(resources, home, Default::default())
+        let built = std::time::SystemTime::now()
+            - std::time::Duration::from_secs(3600 + 60 * BUILDS.fetch_add(1, Ordering::Relaxed));
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(built)
+            .unwrap();
     }
 
     /// The batch file an earlier build wrote, naming `folder`.
@@ -655,6 +683,37 @@ mod tests {
         assert!(!refused.exists());
     }
 
+    /// A copy is the command as long as it keeps its program's size and its
+    /// time of last change, which FAT keeps to two seconds, wherever it is;
+    /// the next build's program, or a file that differs, is not.
+    #[test]
+    fn a_copy_is_the_command_while_it_keeps_its_programs_size_and_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("program.exe");
+        build_program(&program);
+        let command = dir.path().join("hide.exe");
+        std::fs::copy(&program, &command).unwrap();
+        assert!(places(&command, &program));
+        let rounded = std::fs::metadata(&program).unwrap().modified().unwrap()
+            + std::time::Duration::from_millis(1500);
+        let set = |path: &Path, time| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap()
+        };
+        set(&command, rounded);
+        assert!(places(&command, &program), "FAT's rounding");
+        let next = dir.path().join("next.exe");
+        build_program(&next);
+        assert!(!places(&command, &next));
+        std::fs::write(&command, b"other").unwrap();
+        set(&command, rounded);
+        assert!(!places(&command, &program));
+    }
+
     /// The app's command where its runtime copy is on another volume than the
     /// command folder: a copy, read current by its size and time of last
     /// change, and not copied again by the next pass.
@@ -696,6 +755,17 @@ mod tests {
             assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign");
             std::fs::remove_file(foreign).unwrap();
         }
+        // Another program's `hide.exe` with a shim file in Scoop's own form.
+        std::fs::write(target.cli_dir.join("hide.exe"), b"foreign").unwrap();
+        let scoop = format!("path = \"{}\"\r\n", dir.path().join("x.exe").display());
+        std::fs::write(shim_path(&target), &scoop).unwrap();
+        assert!(matches!(observe(&target), Observed::Blocked(_)));
+        assert!(install(&target).is_err());
+        assert!(matches!(remove(&target), RemoveOutcome::Kept { .. }));
+        assert_eq!(std::fs::read_to_string(shim_path(&target)).unwrap(), scoop);
+        std::fs::remove_file(target.cli_dir.join("hide.exe")).unwrap();
+        std::fs::remove_file(shim_path(&target)).unwrap();
+
         std::fs::write(earlier_shim(&target), earlier(JUNCTION)).unwrap();
         link::create_link(dir.path(), &junction(&target)).unwrap();
         assert!(matches!(observe(&target), Observed::Blocked(_)));
@@ -742,11 +812,7 @@ mod tests {
         let root = crate::layout::helper_root(home);
         let build = root.join(version);
         std::fs::create_dir_all(&build).unwrap();
-        std::fs::copy(
-            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe"),
-            build.join("hide.exe"),
-        )
-        .unwrap();
+        build_program(&build.join("hide.exe"));
         std::fs::write(build.join("hide-agent-hooks.exe"), b"").unwrap();
         crate::current::point(&root, version).unwrap();
         crate::device_target(
@@ -831,6 +897,21 @@ mod tests {
         assert!(link::is_link_to(&junction(&app), &app.kit_dir));
     }
 
+    /// A shim file a pass left without its command (it ended before its
+    /// rename) holds the name for nobody: another installation's pass takes
+    /// the command folder.
+    #[test]
+    fn a_shim_file_left_alone_holds_the_name_for_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = target(dir.path(), &dir.path().join("package/resources"));
+        let device = device(dir.path(), "0123456789abcdef");
+        std::fs::create_dir_all(&app.cli_dir).unwrap();
+        std::fs::write(shim_path(&app), shim(&wanted(&app)).unwrap()).unwrap();
+        assert!(matches!(observe(&device), Observed::Missing));
+        install(&device).unwrap();
+        assert!(same_file(&named(&device), &wanted(&device)));
+    }
+
     /// The command stands in only for the program a shim file in Hide's form
     /// names: none without one, and an error for any other text.
     #[test]
@@ -841,7 +922,12 @@ mod tests {
         let program = dir.path().join("설치 100%").join("hide.exe");
         std::fs::write(dir.path().join(SHIM), shim(&program).unwrap()).unwrap();
         assert_eq!(stands_in_for(&own).unwrap().unwrap(), program);
-        for text in ["path = \"hide.exe\"\r\n", "C:\\hide.exe", ""] {
+        for text in [
+            "path = \"hide.exe\"\r\n",
+            "path = \"C:\\hide.exe\"\r\n",
+            "C:\\hide.exe",
+            "",
+        ] {
             std::fs::write(dir.path().join(SHIM), text).unwrap();
             assert!(stands_in_for(&own).unwrap().is_err(), "{text:?}");
         }

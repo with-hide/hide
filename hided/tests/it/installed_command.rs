@@ -66,3 +66,44 @@ fn the_installed_command_passes_a_multi_line_argument_and_percent_names_whole() 
     );
     assert_eq!(through.status.code(), direct.status.code());
 }
+
+/// The command refuses, with exit 2 and a line saying why, a shim file not
+/// in Hide's form, a program that is not there, and a program that would
+/// hand the call on again, rather than running as a `hide` of its own.
+#[cfg(windows)]
+#[test]
+fn the_command_refuses_a_shim_it_cannot_follow() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let command = bin.join("hide.exe");
+    std::fs::copy(HIDE, &command).unwrap();
+    let shim = |program: &Path| {
+        format!(
+            "# Hide kit command. Managed by Hide.\r\npath = \"{}\"\r\n",
+            program.display()
+        )
+    };
+    // Another command: a `hide.exe` with a shim file of its own.
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("hide.exe"), b"").unwrap();
+    std::fs::write(other.join("hide.shim"), shim(&command)).unwrap();
+    for (text, said) in [
+        (
+            "path = \"C:\\x\\hide.exe\"\r\n".to_owned(),
+            "names no program in Hide's form",
+        ),
+        (
+            shim(&dir.path().join("gone").join("hide.exe")),
+            "could not start",
+        ),
+        (shim(&other.join("hide.exe")), "names another command"),
+    ] {
+        std::fs::write(bin.join("hide.shim"), &text).unwrap();
+        let ran = guide(&command, dir.path(), "x");
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(ran.status.code(), Some(2), "{text:?}: {stderr}");
+        assert!(stderr.contains(said), "{text:?}: {stderr}");
+    }
+}

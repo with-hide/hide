@@ -636,7 +636,7 @@ winTest("site/public/cli.ps1 installs only hide.exe, updates a plain file, prese
     // 4. Hide's own command in %USERPROFILE%\.local\bin, hide.exe with its
     // hide.shim or an earlier Hide's hide.cmd, is preserved and nothing is installed.
     const kitForms = [
-      { name: "app", files: { "hide.exe": "kit link to hide.exe", "hide.shim": 'path = "C:\\x\\hide.exe"\r\n' } },
+      { name: "app", files: { "hide.exe": "kit link to hide.exe", "hide.shim": '# Hide kit command. Managed by Hide.\r\npath = "C:\\x\\hide.exe"\r\n' } },
       { name: "earlier", files: { "hide.cmd": "@echo off\r\nrem Hide kit command\r\n" } },
     ];
     for (const form of kitForms) {

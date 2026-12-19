@@ -5592,7 +5592,6 @@ mod sys {
     /// kill-on-close job only this process holds, in this process's console
     /// group, waited for.
     pub(super) fn hand_over(command: &mut Command, spawned: impl FnOnce(u32)) -> io::Result<i32> {
-        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
         // SAFETY: an all-zero limit structure is a valid value.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -5614,10 +5613,7 @@ mod sys {
         if set == 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: the handler is a function that lives as long as the program.
-        if unsafe { SetConsoleCtrlHandler(Some(child_takes_interrupts), 1) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        leave_interrupts_to_children()?;
         command.creation_flags(CREATE_SUSPENDED);
         let mut child = command.spawn()?;
         // SAFETY: both handles are open; the child's is owned by `child`.

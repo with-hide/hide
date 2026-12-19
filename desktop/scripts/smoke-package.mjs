@@ -351,7 +351,7 @@ try {
         if (fs.lstatSync(path.join(localBin, earlier), { throwIfNoEntry: false })) throw new Error(`${earlier} is still in ${localBin}`);
       }
       const shim = path.join(localBin, "hide.shim");
-      const named = /^path = "([^"]+)"\r\n$/.exec(fs.readFileSync(shim, "utf8"))?.[1];
+      const named = /^# Hide kit command\. Managed by Hide\.\r\npath = "([^"]+)"\r\n$/.exec(fs.readFileSync(shim, "utf8"))?.[1];
       if (!named) throw new Error(`${shim} names no program`);
       destination = named;
       expected = path.join(resources, "hide.exe");

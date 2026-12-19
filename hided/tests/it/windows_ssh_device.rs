@@ -859,7 +859,10 @@ fn app_command(cli: &Path, resources: &Path) {
     std::fs::hard_link(resources.join("hide.exe"), cli.join("hide.exe")).unwrap();
     std::fs::write(
         cli.join("hide.shim"),
-        format!("path = \"{}\"\r\n", resources.join("hide.exe").display()),
+        format!(
+            "# Hide kit command. Managed by Hide.\r\npath = \"{}\"\r\n",
+            resources.join("hide.exe").display()
+        ),
     )
     .unwrap();
 }

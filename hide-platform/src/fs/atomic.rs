@@ -589,7 +589,7 @@ pub fn remove_program(to: &Path) -> io::Result<()> {
     };
     let running =
         refused.kind() == io::ErrorKind::PermissionDenied || refused.raw_os_error() == Some(32);
-    if !cfg!(windows) || !running {
+    if !cfg!(windows) || !running || !to.is_file() {
         return Err(refused);
     }
     let name = to
