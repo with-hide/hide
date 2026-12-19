@@ -83,6 +83,7 @@ The [return trip](../status-model/ownership.md#work-a-hide-bot-thread-keeps) use
 
 On this computer, outside a Hide pane or a seat, a direct command acts as `Actor::operator`.
 The bootstrap checks the peer and hided issues a one-shot credential.
+A core from before 1.5.0 cannot read that ask and refuses it `invalid_request`, which a newer `hide` meets when it runs beside an older core, such as another computer's build in `~/.hide/host-helper`; the command then asks as it did there, bound to the registered checkout holding its folder (`workspace_cli::Credential`, with-hide/hide#4148).
 When the folder belongs to a guest, the normal folder handoff or the bridge of a moved core answers instead.
 Within a registered checkout the terminal keeps that project's Memory access.
 The operator reads agents and missions, sends letters and reads replies with `hide inbox`.
