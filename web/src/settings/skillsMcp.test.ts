@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addInput, answerPending, homePath, pathParts, refusalOf, rowLine, shownColumns } from "./skillsMcp";
+import { addInput, answerPending, homePath, nameParts, pathParts, refusalOf, rowLine, shownColumns } from "./skillsMcp";
 import type { StoreAnswer, StoreReport } from "../snapshot";
 
 // What the one add field reads a pasted line as decides which flow opens:
@@ -95,6 +95,12 @@ describe("a Windows path under home", () => {
   it("keeps the last name whole whichever separator it has", () => {
     expect(pathParts("~\\.grok\\config.toml")).toEqual({ head: "~\\.grok", tail: "\\config.toml" });
     expect(pathParts("~/.grok/config.toml")).toEqual({ head: "~/.grok", tail: "/config.toml" });
+  });
+
+  it("keeps a name's extension and the eight characters before it, so four screenshots of one day read apart", () => {
+    expect(nameParts("CleanShot 2026-12-18 at 04.12@2x.png")).toEqual({ head: "CleanShot 2026-12-18 at ", tail: "04.12@2x.png" });
+    expect(nameParts("a.md")).toEqual({ head: "", tail: "a.md" });
+    expect(nameParts("README")).toEqual({ head: "", tail: "README" });
   });
 });
 

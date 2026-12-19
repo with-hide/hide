@@ -217,8 +217,9 @@ export function DeskRoomHead({ children }: { children: ReactNode }) {
  * for both); `⤢` widens the panel over the whole room (`wide`). The left
  * (`panel`: a thread's desk or one session, with a tree column or not) floats
  * at the panel's left edge, or at the window's right edge with nothing at the
- * right, with its shadow; while it shows, the chat and the sidebar dim and a
- * press there folds it. The two edges drag the left's and the panel's widths
+ * right, as a card set in by `--spacing-sm` with round corners and a light
+ * shadow (frame 23 section 2); while it shows, the chat and the sidebar dim by
+ * half the scrim and a press there, or in the card's margin, folds it. The two edges drag the left's and the panel's widths
  * (`view_width`, `session_width`). In a room too narrow for the left's floor
  * beside the panel, a side with a `strip` (a thread's) shrinks to it and the
  * left takes the rest (operator decision 2026-12-09, thread #66, frame 2 좁은
@@ -285,18 +286,22 @@ export function DeskRoom({ head = null, chat, side = null, panel = null, strip =
       ) : null}
       {panel !== null ? (
         <>
-          {/* The dim covers Desk's chat and the sidebar; the session panel stands above it, bright and usable (B17). */}
-          <div aria-hidden="true" className="fixed inset-0 z-10 bg-scrim" data-desk-dim="true" onPointerDown={(event) => { event.preventDefault(); onDim(); }} />
-          {/* Flush with the room's top and foot, so its strip lines up with Desk's head and the thread's. On the sidebar's
-              layer and after it, so the sidebar's edge never covers the left's controls where the left reaches over it. */}
+          {/* The dim covers Desk's chat and the sidebar at half the scrim, the left being a card over it rather than a
+              modal; the session panel stands above it, bright and usable (B17). */}
+          <div aria-hidden="true" className="fixed inset-0 z-10 bg-scrim/50" data-desk-dim="true" onPointerDown={(event) => { event.preventDefault(); onDim(); }} />
+          {/* The left's place spans the room's height at its width, so its edge and its reach over the sidebar are
+              measured as before; the card is set in from it, and a press in the margin falls through to the dim. On the
+              sidebar's layer and after it, so the sidebar's edge never covers the left's controls where it reaches over it. */}
           <section
             aria-label={t("desk.room.tabs")}
-            className="absolute inset-y-0 z-30 flex min-h-0 min-w-0 overflow-hidden border-l border-border bg-background shadow-overlay"
+            className="pointer-events-none absolute inset-y-0 z-30 flex min-h-0 min-w-0 p-sm"
             style={placed.stripped ? { right: placed.session, width: placed.view } : placed.panelCovers || expanded ? { left: 0, right: placed.session } : { right: placed.session, width: placed.view }}
             data-desk-tab-panel="left"
             data-desk-expanded={expanded ? "true" : undefined}
           >
-            {panel}
+            <div className="pointer-events-auto flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border border-border bg-background shadow-raised" data-desk-left-card="true">
+              {panel}
+            </div>
           </section>
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>

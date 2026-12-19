@@ -149,6 +149,17 @@ export function pathParts(path: string): { head: string; tail: string } {
   return cut > 0 ? { head: path.slice(0, cut), tail: path.slice(cut) } : { head: "", tail: path };
 }
 
+/**
+ * A file's name cut before the eight characters ahead of its extension, so a line can shorten the middle and keep the
+ * end that tells names apart (`CleanShot…04.12@2x.png`); counted in characters, so a cut never splits one.
+ */
+export function nameParts(name: string): { head: string; tail: string } {
+  const chars = [...name];
+  const dot = chars.lastIndexOf(".");
+  const cut = Math.max(0, (dot > 0 ? dot : chars.length) - 8);
+  return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
+}
+
 /** The words of a failed cell's one line, by the kind of its failure; an older kit that names none reads as the general word. */
 export function failureKey(failure: StoreCellFailure | null | undefined, kind: StoreItemKind): "store.failure.unreadableFile" | "store.failure.unreadableFolder" | "store.failure.unwritable" | "store.failure.keys" | "store.failure.pending" | "store.cell.failed" {
   switch (failure) {
