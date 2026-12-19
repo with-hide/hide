@@ -32,7 +32,7 @@ import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
 import { SessionPrMark, SessionViews } from "../components/desk/output-shelf";
 import { ThreadFilesButton, ThreadHead, ThreadMoreMenu, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
-import { ListHead } from "../components/desk/list-head";
+import { ListFoldButton, ListHead } from "../components/desk/list-head";
 import { ThreadList, threadViews, type ThreadListActions } from "../components/desk/thread-list";
 import { ThreadListRail } from "../components/desk/thread-list-rail";
 import { DeskListColumn } from "../components/desk/list-column";
@@ -1214,24 +1214,24 @@ function ThreadLeftStates() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-xl" data-desk-scene-thread-left="true">
       <div className="flex w-(--size-settings-sheet-w) max-w-full flex-col gap-sm">{head(false, true)}{head(true, false)}</div>
-      {/* The list column's head and its `파일` (mission-152): no project (dimmed), one, several with the pick open, and the tree's head. */}
+      {/* The list column's head, its `파일` (mission-152) and its fold (operator, 2026-12-19): no project (dimmed), one, several with the pick open, and the tree's head. */}
       <div className="flex w-(--size-settings-sheet-w) max-w-full gap-sm" data-desk-scene-list-heads="true">
         {LIST_HEAD_FOLDERS.map((folders, at) => (
           <div key={at} className="w-(--size-list-min) shrink-0 border border-border bg-sidebar">
-            <ListHead name="이 스레드" label="이 스레드" files={<ThreadFilesButton folders={folders} shown={null} chord="⇧⌘E" picking={folders.length > 1} onPicking={noop} onPress={() => false} onPick={noop} />} />
+            <ListHead name="이 스레드" label="이 스레드" files={<ThreadFilesButton folders={folders} shown={null} chord="⇧⌘E" picking={folders.length > 1} onPicking={noop} onPress={() => false} onPick={noop} />} fold={<ListFoldButton folded={false} onClick={noop} />} />
           </div>
         ))}
         <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar">
-          <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={<ThreadFilesButton folders={LIST_HEAD_FOLDERS[1]!} shown="w1" chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} />
+          <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={<ThreadFilesButton folders={LIST_HEAD_FOLDERS[1]!} shown="w1" chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} fold={<ListFoldButton folded={false} onClick={noop} />} />
         </div>
       </div>
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">
         <DeskListColumn tool="list" lane={{ view_width: null, session_width: null }} rail={null} onChange={noop}><ThreadList model={model} views={threadViews(model, LIST_ACTIONS)} picked={{ session: null, views: false, line: pickKey.mission(mission.id) }} actions={LIST_ACTIONS} /></DeskListColumn>
         <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
       </div>
-      {/* Folded to its rail (operator decision 2026-12-10, thread80 mockup ③): the marks alone, the turn's dot among them. */}
+      {/* Folded to its rail (operator decision 2026-12-10, thread80 mockup ③): the unfold in the head's place, the folder under it, then the marks alone, the turn's dot among them. */}
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border" data-desk-scene-thread-rail="true">
-        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null, list_folded: true }} rail={<ThreadListRail model={model} views={threadViews(model, LIST_ACTIONS)} picked={{ session: "w1:b", views: false, line: null }} actions={LIST_ACTIONS} onUnfold={noop} />} onChange={noop}>{null}</DeskListColumn>
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null, list_folded: true }} rail={<><ListHead compact name="이 스레드" label="이 스레드" files={<ThreadFilesButton folders={LIST_HEAD_FOLDERS[1]!} shown={null} chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} fold={<ListFoldButton folded onClick={noop} />} /><ThreadListRail model={model} views={threadViews(model, LIST_ACTIONS)} picked={{ session: "w1:b", views: false, line: null }} actions={LIST_ACTIONS} onUnfold={noop} /></>} onChange={noop}>{null}</DeskListColumn>
         <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
       </div>
     </div>

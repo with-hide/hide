@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deskThread } from "./deskFront";
-import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, leaveThreadsList, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox, filesProject, pressPlace, showPicture, takeRight, toggleFilesProject } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeAutomation, closeLastTab, closePage, closeSettings, closeThread, DESK_ROOM_CLOSED, deskFindPlace, filesShown, keptRoom, leaveThreadsList, openOutside, panelFolded, selectTab, showPanel, tabFor, toTab, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, activeBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, closeTree, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, enterBox, filesProject, pressPlace, showPicture, takeRight, toggleFilesProject } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -135,6 +135,15 @@ describe("Desk's room", () => {
     expect(openSession(toggleProjectFiles(open, "ws-app", 0), "p2").left?.tree).toEqual({ project: "ws-app" });
     // The tree follows its pane to where the session runs now.
     expect(followMoved(open, [{ pane_id: "p1", live_pane_id: "p9" }] as DeskMoved[]).left?.tree).toEqual({ pane: "p9" });
+  });
+
+  it("closes the tree from its head's fold as its list icon does, the session beside it staying and a left holding nothing else folding (operator, 2026-12-19)", () => {
+    const beside = toggleExplorer(openSession(DESK_ROOM_CLOSED, "p1"));
+    expect(closeTree(beside, 0).left?.tree).toBeNull();
+    expect(closeTree(beside, 0).left?.session).toEqual({ pane: "p1", terminal: true });
+    const alone = toggleProjectFiles(openThread(DESK_ROOM_CLOSED, 4), "ws-app", 0);
+    expect(closeTree(alone, 0)).toEqual(toggleProjectFiles(alone, "ws-app", 0));
+    expect(closeTree(DESK_ROOM_CLOSED, 0), "no tree, nothing moves").toBe(DESK_ROOM_CLOSED);
   });
 
   it("covers Desk's chat with ⤢ and goes back with it again (B40)", () => {

@@ -82,6 +82,13 @@ describe("the file tree in the viewing column's list column", () => {
     await act(async () => back.click());
     await act(async () => q('[data-lane-tool="explorer"]')!.click());
     expect(sentLane()).toEqual([{ explorer: false }, { explorer: false }]);
+    // The head's fold beside the list icon puts the column away: the tree goes and the list column folds to its rail,
+    // in one event (operator, 2026-12-19).
+    const fold = q('[data-pane-list-head="tree"] [data-list-fold="fold"]')!;
+    expect(fold.getAttribute("aria-label")).toBe("Fold the list");
+    await act(async () => fold.click());
+    expect(sentLane().at(-1)).toEqual({ explorer: false, list_folded: true });
+    expect(events.filter((event) => event.kind === "desk_lane")).toEqual([]);
   });
 
   it("opens the tree from the rail's folder while no list stands, the Explorer no tool of the tool column", async () => {

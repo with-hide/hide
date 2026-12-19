@@ -771,6 +771,17 @@ export function toggleFilesProject(room: DeskRoomWindow, project: string, start:
 }
 
 /**
+ * The tree's head's fold (operator, 2026-12-19): the tree at the left's column closes as its list icon closes it, a
+ * left then holding nothing else folding (`leftHolds`); the caller folds the list column with it.
+ */
+export function closeTree(room: DeskRoomWindow, tabs: number): DeskRoomWindow {
+  const left = room.left;
+  if (!left?.tree) return room;
+  const closed = { ...left, tree: null };
+  return leftHolds(closed, tabs) ? { ...room, left: closed } : hideDesk(room);
+}
+
+/**
  * A project's `파일` on a thread's head (Doop 12-04 ⑨, 3): the tree
  * column of `project`'s folder at the left's edge, or that column closed when it already lists that project, a left
  * then holding nothing else folding (`leftHolds`), and a thread's the operator opened giving the column back to its

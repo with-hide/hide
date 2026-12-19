@@ -31,7 +31,7 @@ import { threadRow } from "./deskThreads";
 import { ThreadMark } from "./components/desk/thread-mark";
 import { callDeskThreads } from "./deskThreadCall";
 import { standingSessions, StartHead, ThreadFilesButton, ThreadFolderPick, ThreadHead, ThreadMoreMenu, ThreadPanelToggle, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
-import { ListHead } from "./components/desk/list-head";
+import { ListFoldButton, ListHead } from "./components/desk/list-head";
 import { FilesButton } from "./components/desk/desk-session";
 import { openedFiles } from "./explorerOpened";
 import { ThreadList, threadViews, type ThreadListActions } from "./components/desk/thread-list";
@@ -426,10 +426,11 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
   const [picking, onPicking] = useState(false);
   const headFiles = <ThreadFilesButton folders={folders} shown={files.shown} remembered={files.remembered} chord={files.chord} picking={picking} onPicking={onPicking} onPress={files.press} onPick={files.pick} data-desk-list-files="true" />;
   const thisThread = t("desk.room.thisThread");
-  const column = listed ? <><ListHead name={thisThread} label={thisThread} files={headFiles} data-desk-list-head="list" /><ThreadList model={here.list} views={listViews} picked={picked} actions={listActions} /></> : null;
+  const column = listed ? <><ListHead name={thisThread} label={thisThread} files={headFiles} fold={<ListFoldButton folded={false} onClick={() => actions.deskListColumn({ list_folded: true })} />} data-desk-list-head="list" /><ThreadList model={here.list} views={listViews} picked={picked} actions={listActions} /></> : null;
   // The list folded to its rail, which the operator alone folds and unfolds (operator decision 2026-12-10); its head is
-  // the folder, which unfolds the column on the tree, the column folding back as the tree closes (mission-152).
-  const rail = listed ? <><ListHead compact name={thisThread} label={thisThread} files={headFiles} data-desk-list-head="rail" /><ThreadListRail model={here.list} views={listViews} picked={picked} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} /></> : null;
+  // the unfold, standing where the head's fold stood (operator, 2026-12-19), and under it the folder, which unfolds the
+  // column on the tree, the column folding back as the tree closes (mission-152).
+  const rail = listed ? <><ListHead compact name={thisThread} label={thisThread} files={headFiles} fold={<ListFoldButton folded onClick={() => actions.deskListColumn({ list_folded: false })} />} data-desk-list-head="rail" /><ThreadListRail model={here.list} views={listViews} picked={picked} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} /></> : null;
   // The tree's head: its open folder and what it lists, a project the thread touched (its name the pick of another when
   // the thread touched several) or the checkout of the session at the left, and the list icon that turns it back.
   const treeLabel = useShellStore((s) => (tree && scope ? ("project" in tree ? (catalogWorkspaces(s.rest).find((row) => row.id === tree.project)?.label ?? scope.checkout.label) : (scope.checkout.branch ?? scope.checkout.label)) : ""));
@@ -448,7 +449,7 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
       <ThreadFolderPick folders={folders} shown={files.shown} onPick={files.pick} />
     </DropdownMenu>
   ) : treeLabel;
-  const treeHead = tree && scope ? <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name={treeName} label={`${treeLabel} · ${scope.checkout.path}`} files={treeBack} data-desk-list-head="tree" /> : null;
+  const treeHead = tree && scope ? <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name={treeName} label={`${treeLabel} · ${scope.checkout.path}`} files={treeBack} fold={<ListFoldButton folded={false} onClick={() => actions.deskFoldTree()} />} data-desk-list-head="tree" /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const narrow = useUiStore((s) => s.deskNarrow);
   const side = rightSide(place, folded);
