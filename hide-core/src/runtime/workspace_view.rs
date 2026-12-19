@@ -1058,12 +1058,7 @@ impl Runtime {
             .is_some_and(|folded| self.desk_fold_list(folded));
         // The tree called in focus mode stands the desk ⌘E folded beside the pane.
         let unfolded = tree_called && self.unfold_pair_desk(&key, &tab);
-        if !entry_changed
-            && !called
-            && !revealed
-            && !width_request_changed
-            && !unfolded
-            && !folded
+        if !entry_changed && !called && !revealed && !width_request_changed && !unfolded && !folded
         {
             return false;
         }
