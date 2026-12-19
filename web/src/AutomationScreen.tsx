@@ -1,4 +1,4 @@
-import { quietPause } from "./autoCard";
+import { autoKind, quietPause } from "./autoCard";
 import { StatusMark } from "./components/status-mark";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ChartColumnIcon, CircleAlertIcon, ClockIcon, FolderOpenIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RepeatIcon, SquareIcon, SunriseIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -731,7 +731,7 @@ function ThreadLineOf({ automation, thread, actions }: { automation: Automation;
   const row = useShellStore((s) => s.deskThreads?.rows.find((one) => one.number === thread.number) ?? s.deskThreads?.live_rows.find((one) => one.number === thread.number) ?? null);
   return (
     <div className="min-w-0 pt-xs" data-automation-thread-line={automation.id}>
-      <AutomationThreadLine thread={thread.number} row={row} zone={zone} onOpen={() => actions.openDeskThread(thread.number, thread.bot)} />
+      <AutomationThreadLine kind={autoKind(automation)} thread={thread.number} row={row} zone={zone} onOpen={() => actions.openDeskThread(thread.number, thread.bot)} />
     </div>
   );
 }

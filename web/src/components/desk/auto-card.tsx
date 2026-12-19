@@ -470,13 +470,13 @@ export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: Bott
  * automation's screen, `↻ 이 자동화의 스레드 #n · 답글 N · <time> · 스레드 열기 ›`, which opens its thread. Its replies and time
  * come with the thread's row where the screen holds it, and stay out where it does not.
  */
-export function AutomationThreadLine({ thread, row, zone, size = "desk", onOpen }: { thread: number; row: { replies: number; last_at_unix_ms: number } | null; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
+export function AutomationThreadLine({ kind, thread, row, zone, size = "desk", onOpen }: { kind: AutoKind; thread: number; row: { replies: number; last_at_unix_ms: number } | null; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
   const words = useWordsIn(zone);
   const { t, language, now } = words;
   const parts = [t("autoCard.threadLine", { thread }), ...(row ? [t("autoCard.threadReplies", { count: row.replies }), whenText(row.last_at_unix_ms, now, zone, language, t)] : [])];
   return (
     <RowButton className={cn("gap-xs rounded-md border border-border px-md text-body", size === "phone" ? "min-h-(--size-touch-target)" : "min-h-(--size-control)")} aria-label={`${parts.join(" · ")} · ${t("autoCard.threadOpen")}`} onClick={onOpen} data-auto-thread-line={thread}>
-      <AutoKindIcon kind="repeat" className="text-subtle-foreground" />
+      <AutoKindIcon kind={kind} className="text-subtle-foreground" />
       <span className="min-w-0 flex-1 truncate text-foreground">{parts.join(" · ")}</span>
       <span className="flex shrink-0 items-center gap-xxs text-caption font-medium text-subtle-foreground">{t("autoCard.threadOpen")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
     </RowButton>

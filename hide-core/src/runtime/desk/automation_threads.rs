@@ -111,22 +111,32 @@ impl Runtime {
 
     /// Notes on the reply under way in thread `thread`'s seat that its agent
     /// changed automation `id` (round-3 정한 것 3), when the thread is the
-    /// conversation of the bot it writes to, or a work thread of that bot
-    /// the change was handed to: the conversation's reply carries the card
-    /// as it is now and the older card of it folds, and a work thread's
-    /// reply carries it to the main bot's reply that tells its result
-    /// (`desk_told_changed_automations`). A change made anywhere else
-    /// (another bot's room, a hotkey conversation, a pane) carries none.
+    /// conversation of the bot it writes to, or a work thread the bot opened
+    /// from that conversation, the change handed to it: the conversation's
+    /// reply carries the card as it is now and the older card of it folds,
+    /// and a work thread's reply carries it to the main bot's reply that
+    /// tells its result (`desk_told_changed_automations`). A change made
+    /// anywhere else carries none: an automation's own thread settling its
+    /// check method, another bot's room, a hotkey conversation, a pane.
     pub(in crate::runtime) fn desk_automation_changed(&mut self, thread: u64, id: &str) {
         let Some(line) = self.desk.threads.line(thread) else {
             return;
         };
         let owner = self.desk.bots.owner(line.bot.as_deref());
-        let writes_here = self.automation_writes_to(id, owner);
-        let room = line.is_conversation() || !line.lasting();
-        if !room || !writes_here || self.desk_work_anchor(thread).is_err() {
+        let handed = !line.lasting()
+            && line.origin.as_ref().is_some_and(|origin| {
+                origin.opened_by == crate::model::DeskThreadOpenedBy::Bot
+                    && self
+                        .desk
+                        .threads
+                        .line(origin.conversation)
+                        .is_some_and(|room| room.is_conversation())
+            });
+        let room = line.is_conversation() || (handed && !self.automation_owns_thread(thread));
+        if !room || !self.automation_writes_to(id, owner) {
             return;
         }
+        // The turn's end makes its reply from what it changed (`finish_turn`).
         let Some(turn) = self
             .desk
             .seats

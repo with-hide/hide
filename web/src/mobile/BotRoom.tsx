@@ -152,7 +152,7 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   const held = useMemo(() => (page ? deskItemsOf(pageItems(page)).items : []), [page]);
   // The automation threads its replies tell stand under those replies too (round-3 decision 13).
   const told = useMemo(() => toldThreads(held), [held]);
-  const started = useMemo(() => startedByItem(room.rows.filter((row) => row.origin?.conversation === number || told.has(row.number)).map(deskRowOf), told), [room.rows, number, told]);
+  const started = useMemo(() => startedByItem(room.rows.filter((row) => row.origin?.conversation === number || told.has(row.number)).map(deskRowOf), told, number), [room.rows, number, told]);
   // Which messages hold a new thread not sent yet, as one string, so a key in its box redraws its line alone.
   const written = usePhone((s) => [...Object.entries(s.botDrafts).flatMap(([key, draft]) => (draft.text.trim() === "" ? [] : [key])), ...s.files.map((file) => file.box)].flatMap((key) => {
     const start = boxStart(key);

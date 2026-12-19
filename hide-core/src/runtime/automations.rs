@@ -3483,7 +3483,7 @@ impl Runtime {
                 (
                     draft.notify.unwrap_or_default(),
                     draft.until.as_ref().and_then(Option::as_ref),
-                    draft.method.as_ref(),
+                    draft.method.as_ref().and_then(Option::as_ref),
                 ),
                 &bot.id,
                 (caller, draft.card),
@@ -3493,7 +3493,7 @@ impl Runtime {
                 .notify
                 .is_some_and(|notify| notify != crate::automations::Notify::Found)
                 || draft.until.as_ref().is_some_and(Option::is_some)
-                || draft.method.is_some() =>
+                || draft.method.as_ref().is_some_and(Option::is_some) =>
             {
                 return Err("automation_runs_agent");
             }
@@ -3688,6 +3688,7 @@ impl Runtime {
             method: draft
                 .method
                 .as_ref()
+                .and_then(Option::as_ref)
                 .map(crate::automations::checked_method)
                 .transpose()?,
             bot,
@@ -3715,7 +3716,7 @@ impl Runtime {
             draft.task = drafted.task;
         }
         draft.bot = draft.bot.or(Some(drafted.bot));
-        draft.method = draft.method.or(drafted.method);
+        draft.method = draft.method.or(Some(drafted.method));
         draft.until = draft.until.or(Some(drafted.until));
         draft.notify = draft.notify.or(Some(drafted.notify));
         if draft.schedule.is_none() {

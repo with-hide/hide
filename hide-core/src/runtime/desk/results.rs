@@ -166,6 +166,7 @@ impl Runtime {
             let Some(DeskItem::Reply {
                 text,
                 state: DeskReplyState::Done,
+                changed_automations,
                 ..
             }) = body
                 .conversation
@@ -180,6 +181,7 @@ impl Runtime {
             } else {
                 cut_text(text, MAX_LETTER_BYTES)
             };
+            let changed = changed_automations.clone();
             let Some(target) = self.desk.threads.body(room) else {
                 continue;
             };
@@ -208,6 +210,7 @@ impl Runtime {
                     item,
                     text: Some(text.clone()),
                     attempted: false,
+                    changed,
                 });
                 centre.push(DeskItem::Letter {
                     thread: Some(thread),
@@ -345,9 +348,9 @@ impl Runtime {
 
     /// The bot automations the threads whose results the turn of
     /// conversation `room` that took receipts `taken` told changed in the
-    /// turns those results are (round-3 정한 것 3): a change the main bot
-    /// handed to a work thread stands as its card under the reply that tells
-    /// it, as one the main bot made itself does.
+    /// turns those results are (round-3 정한 것 3), as their receipts took
+    /// them: a change the main bot handed to a work thread stands as its card
+    /// under the reply that tells it, as one the main bot made itself does.
     pub(super) fn desk_told_changed_automations(&self, room: u64, taken: &[u64]) -> Vec<String> {
         let Some(body) = self.desk.threads.body(room) else {
             return Vec::new();
@@ -359,22 +362,9 @@ impl Runtime {
             .iter()
             .filter(|receipt| taken.contains(&receipt.item))
         {
-            let Some(thread) = self.desk.threads.body(receipt.thread) else {
-                continue;
-            };
-            for item in &thread.conversation.items {
-                if let DeskItem::Reply {
-                    id,
-                    changed_automations,
-                    ..
-                } = item
-                    && *id == receipt.reply
-                {
-                    for one in changed_automations {
-                        if !changed.contains(one) {
-                            changed.push(one.clone());
-                        }
-                    }
+            for one in &receipt.changed {
+                if !changed.contains(one) {
+                    changed.push(one.clone());
                 }
             }
         }

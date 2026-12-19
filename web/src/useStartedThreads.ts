@@ -51,6 +51,6 @@ export function useStartedThreads(bot: string, conversation: number | null, page
   return useMemo(() => {
     if (conversation === null) return startedByItem([]);
     const held = withStarted(withStarted(own?.rows ?? NONE, rows, conversation, told), live, conversation, told);
-    return startedByItem([...held.values()].filter((row) => rowBot(row) === bot && !(own?.gone.has(row.number) ?? false)), told);
+    return startedByItem([...held.values()].filter((row) => rowBot(row) === bot && !(own?.gone.has(row.number) ?? false)), told, conversation);
   }, [bot, conversation, own, rows, live, told]);
 }

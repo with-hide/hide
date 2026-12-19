@@ -29,6 +29,9 @@ describe("the threads started from a message", () => {
     const started = startedByItem(held.values(), told);
     expect([...started].map(([item, rows]) => [item, rows.map((one) => one.number)])).toEqual([[2, [1]], [7, [1]], [9, [1, 6]]]);
     expect(toldThreads([reply(7, [])]).size).toBe(0);
+    // A told thread started in another conversation stands only under the replies that tell it.
+    const elsewhere = row(8, { origin: { conversation: 7, item: 2, opened_by: "bot", asked_in: "conversation" } });
+    expect([...startedByItem([elsewhere], new Map([[8, [9]]]), TALK)].map(([item, rows]) => [item, rows.map((one) => one.number)])).toEqual([[9, [8]]]);
   });
 
   it("keep the newer copy of a row, and the same map when nothing newer came", () => {

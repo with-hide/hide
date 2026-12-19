@@ -1840,13 +1840,14 @@ pub struct Draft {
     /// A bot automation's notify, end and check (round-3); an agent
     /// automation takes none of them. Left out, a draft card's own are
     /// taken, else the defaults (`found`, until it is turned off); `until:
-    /// null` is until it is turned off over the card's end.
+    /// null` is until it is turned off over the card's end, and `method:
+    /// null` no check method over the card's.
     #[serde(default)]
     pub notify: Option<Notify>,
     #[serde(default, with = "double_option")]
     pub until: Option<Option<Until>>,
-    #[serde(default)]
-    pub method: Option<Method>,
+    #[serde(default, with = "double_option")]
+    pub method: Option<Option<Method>>,
     /// Put it on the reply under way as a draft card instead of making it
     /// (`hide automation draft`, round-3 카드): only a bot's seat does.
     #[serde(default)]

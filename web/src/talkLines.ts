@@ -57,7 +57,7 @@ export function withStarted(held: ReadonlyMap<number, DeskThreadRow>, rows: read
   return next ?? held;
 }
 
-export function startedByItem(rows: Iterable<DeskThreadRow>, told: ToldThreads = NO_TOLD): StartedThreads {
+export function startedByItem(rows: Iterable<DeskThreadRow>, told: ToldThreads = NO_TOLD, conversation: number | null = null): StartedThreads {
   const byItem = new Map<number, DeskThreadRow[]>();
   const put = (item: number, row: DeskThreadRow) => {
     const list = byItem.get(item);
@@ -65,7 +65,8 @@ export function startedByItem(rows: Iterable<DeskThreadRow>, told: ToldThreads =
     else if (!list.includes(row)) list.push(row);
   };
   for (const row of rows) {
-    if (row.origin) put(row.origin.item, row);
+    // A told thread started in another conversation, or in none, stands only under the replies that tell it.
+    if (row.origin && (conversation === null || row.origin.conversation === conversation)) put(row.origin.item, row);
     for (const item of told.get(row.number) ?? []) put(item, row);
   }
   for (const list of byItem.values()) list.sort((a, b) => a.at_unix_ms - b.at_unix_ms || a.number - b.number);

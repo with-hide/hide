@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoKind, automationOfThread, autoMark, bottomAsks, endText, lastText, newestCards, replyCards, rowLine, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoKind, automationOfThread, autoMark, bottomAsks, drawnItem, endText, lastText, newestCards, replyCards, rowLine, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -111,6 +111,14 @@ describe("an automation's one thread", () => {
     expect(show.heads.get(1)).toEqual({ kind: "day", at: 0, first: true });
     expect(show.heads.get(3)).toEqual({ kind: "quiet", runs: [{ at: DAY, note: "없음" }, { at: 2 * DAY, note: "답 안 한 질문 없음" }] });
     expect([...show.foots]).toEqual([[8, { kind: "miss", note: "로그인 화면" }], [10, { kind: "unreported", note: null }], [12, { kind: "done", note: "머지됨" }]]);
+  });
+
+  // Review round 1 (3): a run pressed elsewhere opens where the thread draws it, though its own message is hidden.
+  it("finds the drawn item for a hidden run message: its reply, else the fold line before it", () => {
+    const items = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }] as DeskItem[];
+    expect(drawnItem(items, new Set([3]), 3)).toBe(4);
+    expect(drawnItem(items, new Set([3, 4]), 3)).toBe(2);
+    expect(drawnItem(items, new Set(), 3)).toBe(3);
   });
 
   it("leaves a thread with no run marks as it is", () => {

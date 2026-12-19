@@ -66,7 +66,7 @@ import { scrollAnchor, scrollToItem } from "../../conversationScroll";
 import { conversationBot } from "../../deskBoxes";
 import { rowBotFace } from "../../deskBots";
 import { sameDay, threadRow } from "../../deskThreads";
-import { runShow } from "../../autoCard";
+import { drawnItem, runShow } from "../../autoCard";
 import { RunFootLine, RunHeadLine } from "./run-fold";
 import { withParticle } from "../../i18n/particle";
 import { AgentLogo } from "../../AgentLogo";
@@ -1250,10 +1250,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   // Its first run is the thread's first post (`first`), which the page holds apart from its items: it is the first span.
   const firstRun = first?.author?.kind === "automation" && first.author.run ? first : null;
   // The core marks its outcome on the thread's head as on a later run's message.
-  const runs = useMemo(
-    () => runShow(firstRun ? [firstPost(firstRun), ...given] : given, sameDay),
-    [given, firstRun?.item, firstRun?.at_ms, firstRun?.author],
-  );
+  const spanned = useMemo(() => (firstRun ? [firstPost(firstRun), ...given] : given), [given, firstRun?.item, firstRun?.at_ms, firstRun?.author]);
+  const runs = useMemo(() => runShow(spanned, sameDay), [spanned]);
   const items = useMemo(() => (runs.hidden.size === 0 ? given : given.filter((item) => !runs.hidden.has(item.id))), [given, runs]);
   const { t } = useInterfaceTranslation();
   const hover = useMessageHover();
@@ -1310,7 +1308,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   }, [found, built.rows]);
   useEffect(() => {
     if (!goTo) return undefined;
-    const key = rowOf(goTo.item);
+    // A run's message the thread folds or draws under its day goes to what the thread draws for it.
+    const key = rowOf(drawnItem(spanned, runs.hidden, goTo.item));
     if (key === null) {
       // The caller hands only an item the conversation holds, so one no row draws is a broken drawing, not a gone item.
       useShellStore.getState().noteDiagnostic(`desk chat: no row draws item ${goTo.item} to go to`);

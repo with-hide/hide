@@ -898,6 +898,12 @@ pub(crate) struct ThreadResult {
     pub item: u64,
     pub text: Option<String>,
     pub attempted: bool,
+    /// The bot automations the thread's turn changed (its reply's
+    /// `changed_automations`, round-3 정한 것 3), taken with the result while
+    /// its body is loaded, so the main bot's reply that tells it carries
+    /// them however long the thread's body stays in memory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 /// The conversation as Desk keeps it.

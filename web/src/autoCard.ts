@@ -385,6 +385,21 @@ export function runShow(items: readonly DeskItem[], sameDay: (a: number, b: numb
   return { hidden, heads, foots };
 }
 
+/**
+ * The item a thread draws for `item` among `items` (round-3, automation and thread both ways): itself, or, for a run's
+ * message `runShow` hides (a same-day run, a quiet run in a fold), the first drawn item after it, its run's reply, else the
+ * drawn item before it, the fold's line; so a run pressed elsewhere opens where the thread shows it.
+ */
+export function drawnItem(items: readonly DeskItem[], hidden: ReadonlySet<number>, item: number): number {
+  if (!hidden.has(item)) return item;
+  const at = items.findIndex((one) => one.id === item);
+  if (at < 0) return item;
+  const after = items.slice(at + 1).find((one) => !hidden.has(one.id));
+  if (after) return after.id;
+  const before = items.slice(0, at).reverse().find((one) => !hidden.has(one.id));
+  return before ? before.id : item;
+}
+
 /** Whether `span` follows the quiet fold headed by `head` with nothing shown between: the spans in between are all quiet. */
 function isNext(items: readonly DeskItem[], spans: readonly { head: DeskItem; run: AutomationRunMark }[], span: { head: DeskItem }, head: number): boolean {
   const from = spans.findIndex((one) => one.head.id === head);

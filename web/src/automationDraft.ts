@@ -47,12 +47,15 @@ function methodDraft(method: AutomationMethod | undefined): MethodDraft {
   return method ? { line: method.line, steps: (method.steps ?? []).join("\n"), miss: method.miss ?? "" } : NO_METHOD;
 }
 
-/** The check method the fields say, none while its line is empty: the core takes a method only with its line. */
+/**
+ * The check method the fields say, none while all three are empty; steps or a 못 봄 rule with no line are sent as they are,
+ * which the core refuses under the field (`automation_method_invalid`) rather than the form dropping them.
+ */
 export function draftMethod(method: MethodDraft): AutomationMethod | null {
   const line = method.line.trim();
-  if (!line) return null;
   const steps = method.steps.split("\n").map((step) => step.trim()).filter(Boolean);
   const miss = method.miss.trim();
+  if (!line && steps.length === 0 && !miss) return null;
   return { line, ...(steps.length > 0 ? { steps } : {}), ...(miss ? { miss } : {}) };
 }
 
@@ -139,7 +142,7 @@ export type DraftValues = { card: AutomationDraftCard; schedule: AutomationSched
 
 /** The one `add` that registers draft `origin`, from its card's `[등록]` and from the window its `고치기` opens alike; the same press again answers the same automation. */
 export function draftAddCall({ card, schedule, notify, until, runNow }: DraftRegistration, origin: AutomationOrigin): Extract<AutomationCall, { call: "add" }> {
-  return { call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, until, ...(card.method ? { method: card.method } : {}), run_now: runNow, card: origin };
+  return { call: "add", name: card.name, task: card.task, schedule, bot: card.bot, notify, until, method: card.method ?? null, run_now: runNow, card: origin };
 }
 
 /** The new automation's form a draft's `고치기` opens: the draft's name, task, bot and its 언제 (the form's own start while it is the blank). */
