@@ -423,16 +423,18 @@ fn model_load_and_phrase_notes_report_latency() {
     let (entered, release) = gate_in(&rig.gate);
     let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
-    send(&mut session, &speech(600));
+    // 740 ms of speech + 200 ms tail = 940 ms, distinct from every other unit
+    // test so parallel tests sharing the process-wide reporter cannot match it.
+    send(&mut session, &speech(740));
     send(&mut session, &hush(600));
     entered.recv_timeout(Duration::from_secs(10)).unwrap();
-    // Wait until a monotonic clock has ticked at least a millisecond while the
-    // phrase sits inside transcribe, without using thread::sleep.
+    // Wait until the monotonic clock advances at least 5 ms while the phrase
+    // sits inside transcribe, without using thread::sleep.
     let spin = Instant::now();
     while spin.elapsed() < Duration::from_millis(5) {
         std::hint::spin_loop();
     }
-    drop(release);
+    release.send(()).unwrap();
     assert!(matches!(next(&events), Event::Phrase { .. }));
     session.stop().unwrap();
     assert!(matches!(next(&events), Event::Final { .. }));
@@ -442,13 +444,12 @@ fn model_load_and_phrase_notes_report_latency() {
         match note {
             Note::ModelLoaded { .. } => saw_load = true,
             Note::Phrase {
-                millis,
+                millis: 940,
                 words,
                 transcribe_ms,
                 wait_ms,
                 ..
             } => {
-                assert_eq!(millis, 800);
                 assert_eq!(words, 3);
                 assert!(transcribe_ms >= 1, "transcribe_ms={transcribe_ms}");
                 assert!(
@@ -457,11 +458,11 @@ fn model_load_and_phrase_notes_report_latency() {
                 );
                 saw_phrase = true;
             }
-            Note::Backend { .. } => {}
+            Note::Phrase { .. } | Note::Backend { .. } => {}
         }
     }
     assert!(saw_load, "expected Note::ModelLoaded");
-    assert!(saw_phrase, "expected Note::Phrase");
+    assert!(saw_phrase, "expected Note::Phrase for the 940 ms phrase");
 }
 
 #[test]
