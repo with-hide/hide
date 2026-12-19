@@ -20,7 +20,7 @@ import { contextWorkspaces, contextAgents } from "./remote";
 import { areasOf, findArea } from "./areaLayout";
 import type { AgentLayout } from "./agentLayout";
 import { DIGITS, type Digit } from "./shortcuts";
-import { listedCatalog, type AgentRow, type AutomationsSection, type Checkout, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
+import { listedCatalog, sidebarLensOf, type AgentRow, type AutomationsSection, type Checkout, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
 import { ownAskRowId, standOwnAsks } from "./ownAsks";
 import { frontOwnAsks } from "./useSidebarAsks";
 import { drawnTasks, taskList, taskSections } from "./taskList";
@@ -130,7 +130,7 @@ export function sidebarAgentNumbers(state: NumberedState, folds: Pick<SidebarFol
 
 /** Which sidebar list ⌥n counts: the one the `프로젝트 | 태스크` switch shows, whether or not the sidebar is open. */
 export function numberedList(rest: SnapshotRest | null): "projects" | "tasks" {
-  return rest?.ui_state?.sidebar_lens === "tasks" ? "tasks" : "projects";
+  return sidebarLensOf(rest?.ui_state?.sidebar_lens);
 }
 
 /**
@@ -141,7 +141,8 @@ export function numberedList(rest: SnapshotRest | null): "projects" | "tasks" {
 export function taskListOrder(state: { rest: SnapshotRest | null; agents: AgentRow[] }, taskFoldsOpen: readonly string[]): string[] {
   const { rest } = state;
   const view = rest?.ui_state?.task_view ?? "status";
-  const list = taskList(deviceScope(rest, frontDeviceId(rest))?.tasks, frontDeviceId(rest), agentsByPane(everyPaneAgent(state.agents, rest?.status?.remote)), listedCatalog(rest), view);
+  const onlyPrs = rest?.ui_state?.task_pr_only === true;
+  const list = taskList(deviceScope(rest, frontDeviceId(rest))?.tasks, frontDeviceId(rest), agentsByPane(everyPaneAgent(state.agents, rest?.status?.remote)), listedCatalog(rest), view, [], [], [], [], onlyPrs);
   return drawnTasks(taskSections(list, view, new Set(taskFoldsOpen))).map(({ agent }) => agent.pane_id);
 }
 

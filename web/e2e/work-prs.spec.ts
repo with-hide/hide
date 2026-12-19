@@ -69,8 +69,8 @@ async function openWork(page: Page, fn: (stack: { gh: { bin: string; state: stri
       });
     }
     await showSidebarPrs(page);
-    const work = page.locator("[data-sidebar-prs]");
-    await expect(work.locator("[data-pr-group]").first()).toBeVisible({ timeout: 30_000 });
+    const work = page.locator('[data-overview-prs="true"]');
+    await expect(work.locator("[data-pr]").first()).toBeVisible({ timeout: 30_000 });
     await fn({ gh, work, sent, last, daemon, project });
   } finally {
     daemon?.stop();
@@ -88,135 +88,79 @@ async function unfold(card: Locator, section: "files"): Promise<void> {
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
-test("the PR list groups by whose move it is and says why on each row", async ({ page }) => {
+test("the Overview PR list filters by review, agent, others and all, and says the state on each row", async ({ page }) => {
   await openWork(page, async ({ work }) => {
-    // The rail is the documents button, then Project · Memory | Explorer · Changes; the list is the sidebar's (PRD lane-two-columns B25, B41).
-    await expect(page.locator("[data-lane-tool]")).toHaveCount(5);
-    await expect(page.locator('[data-sidebar-lens-option="prs"]')).toHaveAttribute("aria-checked", "true");
-    // The Project icon counts worktrees left behind, not the PRs that wait on the operator: those are this list's (PRD project-panel-results D-01).
-    await expect(page.locator('[data-lane-tool="project"] [data-lane-todo-count]')).toHaveCount(0);
-
-    // The groups by whose move it is; each row says why in its second line (B6, B8, B24).
-    const groups = work.locator("[data-pr-group]");
-    expect(await groups.evaluateAll((sections) => sections.map((section) => section.getAttribute("data-pr-group")))).toEqual(["needs_you", "blocked", "drafts", "bots", "merged"]);
-    const rowsOf = (group: string) => work.locator(`[data-pr-group="${group}"] [data-pr]`).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")));
-    await expect(work.locator('[data-pr-group="needs_you"] [data-pr]')).toHaveCount(3);
-    expect((await rowsOf("needs_you")).sort()).toEqual(["31", "32", "33"]);
-    expect(await rowsOf("blocked")).toEqual(["34"]);
-    // Drafts, Bots and merged start folded (B7); a group opens from its header.
-    for (const group of ["drafts", "bots", "merged"]) await expect(work.locator(`[data-pr-group="${group}"]`)).toHaveAttribute("data-folded", "true");
-    await work.locator('[data-pr-group="drafts"] [data-pr-focus="group"]').click();
-    expect(await rowsOf("drafts")).toEqual(["35"]);
-    const reason = (number: number) => work.locator(`[data-pr="${number}"] [data-pr-reason]`);
-    await expect(reason(31)).toHaveAttribute("data-pr-reason", "merge");
-    await expect(reason(32)).toHaveAttribute("data-pr-reason", "update");
-    await expect(reason(33)).toHaveAttribute("data-pr-reason", "review");
-    await expect(reason(34)).toHaveAttribute("data-pr-reason", "conflict");
+    // The four chips: review, agent, other, all.
+    const chips = await work.locator("[data-prs-filter]").evaluateAll((items) => items.map((item) => item.getAttribute("data-prs-filter")));
+    expect(chips).toEqual(["review", "agent", "other", "all"]);
+    const rowsShown = () => work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
+    expect(await rowsShown()).toEqual(["31", "32", "33", "34", "35", "36"]);
+    await work.locator('[data-prs-filter="review"]').click();
+    expect(await rowsShown()).toEqual(["31", "32", "33"]);
+    await work.locator('[data-prs-filter="other"]').click();
+    expect(await rowsShown()).toEqual(["33", "36"]);
+    await work.locator('[data-prs-filter="all"]').click();
+    await expect(work.locator('[data-pr="31"] [data-pr-state-label]')).toHaveAttribute("data-pr-state-label", "mergeable");
+    await expect(work.locator('[data-pr="34"] [data-pr-state-label]')).toHaveAttribute("data-pr-state-label", "conflict");
+    await expect(work.locator('[data-pr="35"] [data-pr-state-label]')).toHaveAttribute("data-pr-state-label", "draft");
     await screenshot(page, "work-prs-light");
   });
 });
 
-/** The groups the PR list draws and the pull requests in each, in the order drawn. */
-async function groupsOf(work: Locator): Promise<Record<string, string[]>> {
-  // Everything after Blocked starts folded (B7); a group opens from its header.
-  for (const group of ["waiting", "drafts", "bots", "merged"]) {
-    const section = work.locator(`[data-pr-group="${group}"]`);
-    if ((await section.count()) > 0 && (await section.getAttribute("data-folded")) === "true") await section.locator('[data-pr-focus="group"]').click();
-  }
-  return work.locator("[data-pr-group]").evaluateAll((sections) =>
-    Object.fromEntries(sections.map((section) => [section.getAttribute("data-pr-group")!, [...section.querySelectorAll("[data-pr]")].map((row) => row.getAttribute("data-pr")!).sort()])),
-  );
-}
-
 // Issue #1189: the pull request list alone decides whether a project's read
-// succeeds. A question beside it that fails leaves the judgments derived from
-// it unknown, the list stays, and the ⚠ in the PR list's head says which question it was.
-const UNREAD = '[data-prs-header] [data-prs-stale="true"]';
-const warning = (work: Locator) => work.locator(UNREAD);
-/** The ⚠ says `text` in its tooltip, and its accessible name; the lane is captured with the tooltip open, cropped so no pane or terminal prompt is in it. */
+// succeeds. A question beside it that fails leaves the list standing and says
+// which question could not be read in the PR header's reason line.
+const warning = (work: Locator) => work.locator('[data-prs-stale="true"]');
 async function warnsWith(page: Page, work: Locator, text: string, name: string): Promise<void> {
-  await expect(warning(work)).toHaveAttribute("aria-label", text);
-  await warning(work).hover();
-  await expect(page.locator('[data-slot="tooltip-content"]')).toContainText(text);
+  await expect(warning(work)).toContainText(text);
   const dir = process.env.HIDE_E2E_SCREENSHOT_DIR;
   if (!dir) return;
-  // The tooltip slides in: capture after it has settled.
-  for (let frame = 0; frame < 20; frame += 1) await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
   const box = (await work.boundingBox())!;
-  const tip = (await page.locator('[data-slot="tooltip-content"]').boundingBox())!;
-  const right = Math.max(box.x + box.width, tip.x + tip.width);
-  await page.screenshot({ path: path.join(dir, `${name}.png`), clip: { x: box.x, y: Math.min(box.y, tip.y), width: right - box.x, height: box.height } });
+  await page.screenshot({ path: path.join(dir, `${name}.png`), clip: box });
 }
 
-/** The reason a row says, by its kind and words. */
-const reasonOf = (work: Locator, number: number) => work.locator(`[data-pr="${number}"] [data-pr-reason]`).first();
-
-test("an unreadable account keeps the list and leaves every pull request's owner unjudged", async ({ page }) => {
+test("an unreadable account keeps the open PR list and names the unread question", async ({ page }) => {
   await openWork(
     page,
     async ({ work }) => {
-      // Nobody can be said to be the author: the four open ones wait, plain.
-      expect(Object.keys(await groupsOf(work))).toEqual(["waiting", "drafts", "bots", "merged"]);
-      expect((await groupsOf(work)).waiting).toEqual(["31", "32", "33", "34"]);
-      for (const number of [31, 32, 33, 34]) {
-        await expect(reasonOf(work, number)).toHaveAttribute("data-pr-reason", "unjudged");
-        await expect(reasonOf(work, number)).toContainText("Unsorted · can't tell if it is yours");
-      }
-      // What the list alone decides is still decided: a draft, a bot's, a merged one.
-      expect((await groupsOf(work)).drafts).toEqual(["35"]);
-      expect((await groupsOf(work)).bots).toEqual(["36"]);
-      expect((await groupsOf(work)).merged).toEqual(["37"]);
+      const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
+      expect(shown).toEqual(["31", "32", "33", "34", "35", "36"]);
       await warnsWith(page, work, "GitHub read incomplete · could not read the signed-in account", "work-prs-unread-account-light");
     },
     { failing: ["account"] },
   );
 });
 
-test("unreadable review requests keep the list and judge a team's ask only as unknown", async ({ page }) => {
+test("unreadable review requests keep the list and name the unread question", async ({ page }) => {
   await openWork(
     page,
     async ({ work }) => {
-      // The request list still names the account on 33, and nobody on the others, so only the team's ask is unknown.
-      expect(Object.keys(await groupsOf(work))).toEqual(["needs_you", "blocked", "waiting", "drafts", "bots", "merged"]);
-      expect((await groupsOf(work)).needs_you).toEqual(["31", "32", "33"]);
-      await expect(reasonOf(work, 33)).toHaveAttribute("data-pr-reason", "review");
-      expect((await groupsOf(work)).waiting).toEqual(["38"]);
-      await expect(reasonOf(work, 38)).toHaveAttribute("data-pr-reason", "unjudged");
-      await expect(reasonOf(work, 38)).toContainText("Unsorted · can't tell if a review was asked of you");
+      const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
+      expect(shown).toEqual(["31", "32", "33", "34", "35", "36", "38"]);
       await warnsWith(page, work, "GitHub read incomplete · could not read review requests", "work-prs-unread-review-requests-light");
     },
     { failing: ["review_requests"], teamAsk: true },
   );
 });
 
-test("an unreadable facts query keeps the list, holds back only the pull requests a queue could hold, and names the merge queue and the reviews", async ({ page }) => {
+test("an unreadable facts query keeps the list and names the merge queue and reviews", async ({ page }) => {
   await openWork(
     page,
     async ({ work }) => {
-      const groups = await groupsOf(work);
-      // 31 (clean) and 32 (behind) could be queued; 33 is a review, 34 a conflict.
-      expect(groups.needs_you).toEqual(["33"]);
-      expect(groups.blocked).toEqual(["34"]);
-      expect(groups.waiting).toEqual(["31", "32"]);
-      for (const number of [31, 32]) {
-        await expect(reasonOf(work, number)).toHaveAttribute("data-pr-reason", "unjudged");
-        await expect(reasonOf(work, number)).toContainText("Unsorted · can't tell if it is in the merge queue");
-      }
-      // The facts query that failed carries the reviewers too (PRD pr-review-status B15).
+      const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
+      expect(shown).toEqual(["31", "32", "33", "34", "35", "36"]);
       await warnsWith(page, work, "GitHub read incomplete · could not read the merge queue, reviews", "work-prs-unread-merge-queue-light");
     },
     { failing: ["merge_queue"] },
   );
 });
 
-test("all four extra questions failing still lists every pull request and names all four", async ({ page }) => {
+test("all four extra questions failing still lists every open pull request and names all four", async ({ page }) => {
   await openWork(
     page,
     async ({ work }) => {
-      const groups = await groupsOf(work);
-      expect(Object.keys(groups)).toEqual(["waiting", "drafts", "bots", "merged"]);
-      expect(groups.waiting).toEqual(["31", "32", "33", "34", "38"]);
-      await expect(reasonOf(work, 31)).toContainText("Unsorted · can't tell if it is yours");
+      const shown = await work.locator("[data-pr]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-pr")).sort());
+      expect(shown).toEqual(["31", "32", "33", "34", "35", "36", "38"]);
       await warnsWith(page, work, "GitHub read incomplete · could not read the signed-in account, review requests, the merge queue, reviews", "work-prs-unread-all-light");
     },
     { failing: ["account", "review_requests", "merge_queue"], teamAsk: true },
@@ -307,14 +251,11 @@ test("the card opens as a desk tab and Merge goes out on the head it showed", as
     expect(sent.get("pr_merge")).toBe(1);
     expect(last.get("pr_merge")).toMatchObject({ pr_number: 31, head: head(gh.state, 31) });
     expect(writes(gh.state)).toEqual([["pr", "merge", "31", "--merge", "--match-head-commit", head(gh.state, 31)]]);
-    // The merged pull request's card draws no Merge, and the list, still in
-    // the sidebar beside the card, has it out of Needs You.
+    // The merged pull request's card draws no Merge, and reopening Overview › PR no longer lists it among open PRs.
     await expect(card.locator("[data-pr-card-merge]")).toHaveCount(0);
     await expect(card).toBeVisible();
-    await expect(work.locator('[data-pr-group="needs_you"] [data-pr]').first()).toBeVisible();
-    await expect(work.locator('[data-pr-group="needs_you"] [data-pr="31"]')).toHaveCount(0);
-    await work.locator('[data-pr-group="merged"] [data-pr-focus="group"]').click();
-    await expect(work.locator('[data-pr-group="merged"] [data-pr="31"]')).toHaveCount(1);
+    await showSidebarPrs(page);
+    await expect(work.locator('[data-pr="31"]')).toHaveCount(0);
   });
 });
 
@@ -322,7 +263,9 @@ test("the lane chord brings the card back with its tool and alone, and another c
   await openWork(page, async ({ work, daemon }) => {
     const screen = page.locator("[data-workspace-screen]");
     const cardTab = page.locator('[role="tab"][data-tab-kind="card"]');
+    await page.keyboard.press("Escape");
     await showTool(page, "project");
+    await showSidebarPrs(page);
     await work.locator('[data-pr-row="31"]').click();
     const card = cardOf(page, 31);
     await expect(card).toBeVisible({ timeout: 30_000 });
@@ -371,6 +314,7 @@ test("in a stacked lane with the Project tool in front, every way of opening the
   await openWork(page, async ({ work }) => {
     const screen = page.locator("[data-workspace-screen]");
     const tool = page.locator('aside[data-lane="project"]');
+    await page.keyboard.press("Escape");
     // A document in the viewing column and the Project tool in a body with
     // room for one column only: the lane stacks with the tool in front.
     await showExplorer(page);
@@ -386,7 +330,8 @@ test("in a stacked lane with the Project tool in front, every way of opening the
       await expect(screen).toHaveAttribute("data-lane-view", "none");
     };
     await toolInFront();
-    // The sidebar's PR row.
+    // Overview's PR row.
+    await showSidebarPrs(page);
     await work.locator('[data-pr-row="31"]').click();
     await expect(cardOf(page, 31)).toBeVisible({ timeout: 30_000 });
     await expect(screen).toHaveAttribute("data-lane-view", "documents");
@@ -431,6 +376,7 @@ test("a pull request row opens the card on its maker's standing desk with the ke
     // A closed lane coming up hands the keys to the desk on its own; the operator's case is the desk already standing.
     await page.locator(`[data-terminal-host="${makerPane}"]`).click();
     await expect(page.locator(`[data-terminal-host="${makerPane}"] textarea`)).toBeFocused();
+    await showSidebarPrs(page);
     await work.locator('[data-pr-row="31"]').click();
     await expect(page.locator('[data-view-area-id] [role="tab"][data-tab-kind="card"][aria-selected="true"]')).toBeFocused();
     await page.keyboard.press(chord("close_tab"));
@@ -503,20 +449,24 @@ test("the list and the card read without sideways scrolling in each language and
       await page.locator(`[data-theme-option="${theme}"]`).click();
       await page.keyboard.press("Escape");
       await expect(page.locator('[data-settings="true"]')).toHaveCount(0);
-      // The card on the desk and the list in the sidebar beside it.
+      // The card on the desk, then Overview's PR list, both read without sideways scrolling.
       await expect(review).toBeVisible();
       await expect.poll(() => overflow(review)).toBeLessThanOrEqual(0);
+      await showSidebarPrs(page);
       await expect(work.locator('[data-prs-view="board"]')).toBeVisible();
       await expect.poll(() => overflow(work.locator('[data-prs-view="board"]'))).toBeLessThanOrEqual(0);
       await screenshot(page, `work-prs-${language}-${theme}`);
+      await page.keyboard.press("Escape");
     }
   });
 });
 
 test("a merged pull request opens its card and draws its parts, with no Merge", async ({ page }) => {
-  await openWork(page, async ({ work }) => {
-    await work.locator('[data-pr-group="merged"] [data-pr-focus="group"]').click();
-    await work.locator('[data-pr-row="37"]').click();
+  await openWork(page, async ({ daemon, project }) => {
+    await page.keyboard.press("Escape");
+    await withControl(daemon, (control) => {
+      control.send("pr_open", { workspace_id: project.workspace, pr_number: 37 });
+    });
     const card = cardOf(page, 37);
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('[role="tab"][data-tab-kind="card"] [data-detail-mark]')).toHaveAttribute("data-detail-mark", "merged");

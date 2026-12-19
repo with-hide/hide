@@ -2,24 +2,22 @@ import { ChevronDownIcon, XIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { Actions } from "./actions";
 import { deviceScope } from "./agentScope";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { deviceMissionAsks } from "./components/sidebar-mission-row";
 import { missionOwnAsks, ownAskProject } from "./ownAsks";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
-import { boardProjects } from "./navigation";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { frontProject } from "./projectStatus";
-import { prListModel, type PrListModel } from "./prWork";
 import { catalogWorkspaces, listedCatalog, type AgentRow, type SidebarProject, type SnapshotRest, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { taskList, type TaskList } from "./taskList";
 
-// The project chip over the sidebar's 태스크 and PR lists: one choice the core
-// keeps (`ui_state.sidebar_project`) narrows both lists to a project of the
-// rail's device, and a 현황 tile sets the same choice. While it narrows them,
-// the 내 차례 of the other projects stays in sight as `+N`.
+// The project chip over the sidebar's 태스크 list: one choice the core keeps
+// (`ui_state.sidebar_project`) narrows it to a project of the rail's device,
+// and a 현황 tile sets the same choice. While it narrows it, the 내 차례 of
+// the other projects stays in sight as `+N`.
 
 /**
  * The project the sidebar's lists are narrowed to on `deviceId`, or null for
@@ -37,10 +35,10 @@ export function useSidebarProject(deviceId: string): SidebarProject | null {
 export type ProjectCount = { needsYou: number; open: number };
 
 /**
- * Counts per project id of one device's open tasks and pull requests, 내 차례
- * apart, as the two lists' groups count them.
+ * Counts per project id of one device's open tasks, 내 차례 apart, as the
+ * 태스크 list's groups count them.
  */
-function projectCounts(tasks: TaskList, prs: PrListModel): Map<string, ProjectCount> {
+function projectCounts(tasks: TaskList): Map<string, ProjectCount> {
   const counts = new Map<string, ProjectCount>();
   const add = (id: string | undefined, needsYou: boolean) => {
     if (id === undefined) return;
@@ -51,17 +49,13 @@ function projectCounts(tasks: TaskList, prs: PrListModel): Map<string, ProjectCo
   };
   for (const group of tasks.groups) for (const entry of group.entries) add(entry.project?.id, entry.card.group === "needs_you");
   for (const group of tasks.groups) for (const band of group.bands) for (const own of band.asks) add(ownAskProject(own) ?? undefined, true);
-  for (const group of prs.groups) {
-    if (group.group === "merged") continue;
-    for (const entry of [...group.entries, ...group.team, ...group.old]) add(entry.project.id, group.group === "needs_you");
-  }
   return counts;
 }
 
 function deviceCounts(rest: SnapshotRest | null, localAgents: AgentRow[], deviceId: string): Map<string, ProjectCount> {
   const byPane = agentsByPane(allAgents(localAgents, rest?.status?.remote));
   const tasks = taskList(deviceScope(rest, deviceId)?.tasks, deviceId, byPane, listedCatalog(rest), "status", [], missionOwnAsks(deviceScope(rest, deviceId)?.own_groups, deviceMissionAsks(rest, deviceId)));
-  return projectCounts(tasks, prListModel(boardProjects(rest, localAgents, deviceId), null, Date.now()));
+  return projectCounts(tasks);
 }
 
 /**
@@ -142,7 +136,6 @@ function ProjectChip({ open, onOpenChange, projects, chosen, counts, front, choo
                 );
               })}
             </DropdownMenuRadioGroup>
-            <DropdownMenuLabel className="text-micro font-normal text-subtle-foreground">{t("projectTool.sidebar.applies")}</DropdownMenuLabel>
           </DropdownMenuContent>
         </DropdownMenu>
         {chosen ? (

@@ -14,7 +14,7 @@ import { clientI18n } from "./i18n/translator";
 import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, DeskSection, DeskThreadRow, DeskThreadsSection, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
 import { notice, noticesOf } from "../test/notices";
 import { useShellStore } from "./store";
-import { TaskLens } from "./TaskLens";
+import { SidebarLensSwitch, TaskLens } from "./TaskLens";
 import { useUiStore } from "./ui";
 
 // The sidebar's 태스크 list over a device scope the core already decided
@@ -900,4 +900,84 @@ it("opens the pane itself even when a former handoff row still names a thread", 
   await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
   expect(sent.map((event) => event.kind)).toEqual(["focus_pane"]);
   expect(sent[0]?.payload.pane_id).toBe("conductor");
+});
+
+it("offers only 프로젝트 and 태스크 in the sidebar switch, maps a stored prs lens to 태스크, and toggles between the two", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await clientI18n.changeLanguage("ko");
+  const shell = useShellStore.getState();
+  const ui = useUiStore.getState();
+  const base = snapshot([], []);
+  base.ui_state = { ...base.ui_state!, sidebar_lens: "prs" as unknown as "tasks" };
+  useShellStore.setState({ rest: base, agents: [], connection: "live", pairing: NOTHING_UNDER_WAY });
+  const sent: Sent[] = [];
+  const actions = createActions((event) => { sent.push(event as Sent); return true; });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<TooltipProvider><SidebarLensSwitch actions={actions} /></TooltipProvider>));
+    const options = [...container.querySelectorAll("[data-sidebar-lens-option]")].map((el) => el.getAttribute("data-sidebar-lens-option"));
+    expect(options).toEqual(["projects", "tasks"]);
+    expect(container.querySelector('[data-sidebar-lens]')?.getAttribute("data-sidebar-lens")).toBe("tasks");
+    expect(container.querySelector('[data-sidebar-lens-option="tasks"]')?.getAttribute("aria-checked")).toBe("true");
+    // ⇧⌘B toggles strictly between the two lenses
+    actions.toggleSidebarLens();
+    expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_lens_set", payload: { lens: "projects" } });
+    await act(async () => useShellStore.setState({ rest: { ...base, ui_state: { ...base.ui_state!, sidebar_lens: "projects" } } }));
+    actions.toggleSidebarLens();
+    expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_lens_set", payload: { lens: "tasks" } });
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    useShellStore.setState(shell, true);
+    useUiStore.setState(ui, true);
+    await clientI18n.changeLanguage("en");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("filters 태스크 rows by the PR 있는 것 chip across 내 차례, 작업 중 and 쉬는 중, clears on second press, and restores from ui_state", async () => {
+  const pull = (number: number): SessionPull => ({ number, title: `PR ${number}`, url: `https://github.com/acme/hide/pull/${number}`, state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+  const agents = [
+    row("turn-pr", { mark: "turn", group: "needs_you", pulls: { pulls: [pull(4179)] } }),
+    row("turn-plain", { mark: "turn", group: "needs_you" }),
+    row("work-pr", { pulls: { pulls: [pull(4171)] } }),
+    row("work-plain"),
+    row("rest-pr", { mark: "quiet", group: "seen", pulls: { pulls: [pull(3589)] } }),
+    row("rest-plain", { mark: "quiet", group: "seen" }),
+  ];
+  const cards = [
+    card("turn-pr", "needs_you", "hide-main"),
+    card("turn-plain", "needs_you", "hide-main"),
+    card("work-pr", "working", "hide-main"),
+    card("work-plain", "working", "hide-main"),
+    card("rest-pr", "resting", "hide-main"),
+    card("rest-plain", "resting", "hide-main"),
+  ];
+  const base = snapshot(agents, cards);
+  const { container, sent } = await render(base, agents);
+
+  const chip = () => container.querySelector<HTMLButtonElement>("[data-task-pr-filter]")!;
+  expect(chip().textContent).toBe("PR 있는 것 3");
+  expect(chip().getAttribute("aria-pressed")).toBe("false");
+  expect(rows(container)).toEqual(["turn-pr", "turn-plain", "work-pr", "work-plain"]);
+
+  // Pressing dispatches task_pr_only_set: true
+  await act(async () => chip().click());
+  expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "task_pr_only_set", payload: { only_prs: true } });
+
+  // Snapshot arrives with task_pr_only: true (the same state a reload restores)
+  await act(async () => useShellStore.setState({ rest: { ...base, ui_state: { ...base.ui_state!, task_pr_only: true } } }));
+  expect(chip().getAttribute("aria-pressed")).toBe("true");
+  expect(heads(container)).toEqual(["내 차례1", "작업 중1"]);
+  expect(rows(container)).toEqual(["turn-pr", "work-pr"]);
+  // 쉬는 중 fold keeps only its PR row too
+  expect(container.querySelector('[data-task-fold="rest"]')?.textContent).toContain("쉬는 중 1");
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-task-fold="rest"] > button')!.click());
+  expect(rows(container)).toEqual(["turn-pr", "work-pr", "rest-pr"]);
+
+  // Pressing again clears the filter
+  await act(async () => chip().click());
+  expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "task_pr_only_set", payload: { only_prs: false } });
 });

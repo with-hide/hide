@@ -477,6 +477,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("suggestions_intro_seen", Screen),
     ("task_agent_retry", Screen),
     ("task_operation_ack", Screen),
+    ("task_pr_only_set", Screen),
     ("task_reveal", Local),
     ("task_view_set", Screen),
     ("terminal_attachment", Screen),

@@ -39,6 +39,8 @@ export type SceneParams = {
   rail: "shown" | "hidden";
   /** The list the sidebar shows, seeded as the core's `ui_state.sidebar_lens`; `tasks-project` is the 태스크 list in 프로젝트별. */
   lens?: "projects" | "tasks" | "tasks-project";
+  /** `on`: seeds `ui_state.task_pr_only = true` so the 태스크 list shows only rows carrying a pull request. */
+  prOnly?: boolean;
   /** `shown` seeds the core's `ui_state.agent_logo_mode`, so the rows draw their logos. */
   logos?: "hidden" | "shown";
   /** `on`: a paired Mac-mini and a Windows PC tell rows of their own, after this computer's, each ending in its machine's chip (operator review 2026-11-23). */
@@ -82,15 +84,25 @@ export function sceneParams(params: URLSearchParams): SceneParams {
   if (guests !== "off" && guests !== "on") throw new Error(`Unknown scene guests ${guests}`);
   const viewer = params.get("viewer") ?? "own";
   if (viewer !== "own" && viewer !== "unsaid" && viewer !== "shown") throw new Error(`Unknown scene viewer ${viewer}`);
-  return { lens, logos, peers, lang, guests, viewer, theme: params.get("theme") === "light" ? "light" : "dark", width: width === null ? null : Number(width), scale, content, devices, front, rail, state: params.get("state") ?? "rest" };
+  return { lens, prOnly: params.get("prOnly") === "1", logos, peers, lang, guests, viewer, theme: params.get("theme") === "light" ? "light" : "dark", width: width === null ? null : Number(width), scale, content, devices, front, rail, state: params.get("state") ?? "rest" };
 }
 
-export function SidebarScene({ theme, width, scale, content, devices, front, rail, state, lens = "projects", logos = "hidden", peers = "off", lang = "en", guests = "off", viewer = "own", axis = false }: SceneParams) {
+export function SidebarScene({ theme, width, scale, content, devices, front, rail, state, lens = "projects", prOnly: initialPrOnly = false, logos = "hidden", peers = "off", lang = "en", guests = "off", viewer = "own", axis = false }: SceneParams) {
   if (viewer !== "own") standInViewer(lang, viewer === "shown" ? { agent_logo_mode: "shown", pane_turn_row_mode: "one_line" } : undefined);
   const [folds, setFolds] = useState<SceneFolds>({ ...REFERENCE_FOLDS, frontDevice: front === "mini" ? "mini" : front === "offline" ? OFFLINE_DEVICE : "local" });
+  const [activeLens, setActiveLens] = useState<"projects" | "tasks">(lens === "projects" ? "projects" : "tasks");
+  const [prOnly, setPrOnly] = useState(initialPrOnly);
   const actions = useMemo(
     () =>
       createActions((event) => {
+        if (event.kind === "sidebar_lens_set" && (event.payload.lens === "projects" || event.payload.lens === "tasks")) {
+          setActiveLens(event.payload.lens);
+          return;
+        }
+        if (event.kind === "task_pr_only_set" && typeof event.payload.only_prs === "boolean") {
+          setPrOnly(event.payload.only_prs);
+          return;
+        }
         setFolds((current) => {
           const next = applyEvent(current, event);
           if (!next) console.info(`gallery scene: ${event.kind} is not modelled here`);
@@ -104,7 +116,7 @@ export function SidebarScene({ theme, width, scale, content, devices, front, rai
   const scene = useMemo(() => axis ? withOwnTurn(sidebarStatusAxisScene(content, folds, Date.now()), peers === "on") : sidebarScene(content, folds, Date.now(), devices), [content, folds, devices, axis, peers]);
   useLayoutEffect(() => {
     const sized = width === null ? scene.rest : { ...scene.rest, ui_state: { ...scene.rest.ui_state, sidebar_width: width } };
-    const shown = { ...sized, ui_state: { ...sized.ui_state, device_rail_visible: rail === "shown", sidebar_lens: lens === "projects" ? "projects" as const : "tasks" as const, task_view: lens === "tasks-project" ? "project" as const : "status" as const, agent_logo_mode: logos, interface_language: lang } };
+    const shown = { ...sized, ui_state: { ...sized.ui_state, device_rail_visible: rail === "shown", sidebar_lens: activeLens, task_view: lens === "tasks-project" ? "project" as const : "status" as const, task_pr_only: prOnly, agent_logo_mode: logos, interface_language: lang } };
     // `mission-ask`: a mission waits on the operator with no session row to carry it, so Needs You lists the mission itself.
     // `mission-close-refused`: the same, for a mission whose nodes are all done and whose close was refused.
     // `mission-gate`: the same, for a reached review gate (PRD mission-human-gate D-23).
@@ -114,7 +126,7 @@ export function SidebarScene({ theme, width, scale, content, devices, front, rai
     const told = withGuestWork(peers === "on" ? withPeerWork(rest, Date.now()) : rest, guests === "on");
     // This computer's own window, the only one that lists another computer's rows.
     useShellStore.setState({ rest: told, agents: scene.agents, connection: "live", pairing: peers === "on" ? NOTHING_UNDER_WAY : null, ...(axis ? { focusedPaneId: "a1" } : {}) });
-  }, [scene, width, rail, axis, state, lens, logos, peers, lang, guests]);
+  }, [scene, width, rail, axis, state, lens, activeLens, prOnly, logos, peers, lang, guests]);
 
   useLayoutEffect(() => {
     useUiStore.setState({ screen: axis ? { kind: "workspace" } : { kind: "main" }, overview: { ...OVERVIEW_ENTRY, projectId: "hide" }, overviewOpen: false });

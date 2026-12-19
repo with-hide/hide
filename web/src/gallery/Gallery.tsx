@@ -222,6 +222,7 @@ const renderers: Renderers = {
     "Extra Small": () => <GalleryToggle size="xs" />,
     "Swatch": () => <GallerySwatch />,
     "Chip": () => <GalleryChips />,
+    "Tint": () => <GalleryTintChips />,
     "Swatch Hover": () => <GallerySwatch state="hover" />,
     "Swatch Focus": () => <GallerySwatch state="focus" />,
   },
@@ -445,6 +446,19 @@ function GalleryChips() {
         <ToggleGroupItem key={value} value={String(value)} variant="chip" className="text-caption">
           {label}
           <span className="opacity-(--opacity-secondary)">{count}</span>
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}
+
+function GalleryTintChips() {
+  return (
+    <ToggleGroup type="single" variant="tint" defaultValue="review" aria-label="PR filter">
+      {[["review", "리뷰 기다림", 3], ["agent", "에이전트가 연 것", 4], ["other", "다른 사람", 3], ["all", "전체", null]].map(([value, label, count]) => (
+        <ToggleGroupItem key={String(value)} value={String(value)} variant="tint" size="sm" className="px-sm">
+          {label}
+          {count !== null ? <span className="tabular-nums opacity-(--opacity-secondary)">{count}</span> : null}
         </ToggleGroupItem>
       ))}
     </ToggleGroup>

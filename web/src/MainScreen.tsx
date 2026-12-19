@@ -33,15 +33,19 @@ import { BacklogItemPanel, OverviewBacklog } from "./BacklogTab";
 import { OverviewProjects, ProjectPanel } from "./ProjectsTab";
 import { OverviewGraph } from "./OverviewGraph";
 import { OverviewHistory } from "./OverviewHistory";
+import { OverviewPrs } from "./PrList";
+import { overviewPrModel } from "./prWork";
+import { useRequestViewDemand } from "./requestViewDemand";
 import { workKey } from "./sessionWork";
 import { OverviewProjectHome } from "./OverviewProjectHome";
 
-// The five Overview tabs share a device and project scope. Account usage
+// The six Overview tabs share a device and project scope. Account usage
 // keeps its global scope. A wide detail retains the list beneath it, so
 // returning restores the exact filters, page and scroll position.
 
 const TAB_LABEL = {
   work: "overviewRedesign.work",
+  prs: "overviewRedesign.prs",
   backlog: "overviewTasks.backlogTab",
   projects: "overview.projects",
   history: "overviewRedesign.history",
@@ -52,6 +56,7 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((s) => s.rest);
   const agents = useShellStore((s) => s.agents);
+  const live = useShellStore((s) => s.connection === "live");
   const chosenView = useUiStore((s) => s.mainView);
   const setView = useUiStore((s) => s.setMainView);
   // Account usage is this core's machine's, so a device reached over SSH or WSL alone has no Usage tab to choose (`directDevice.ts`).
@@ -65,8 +70,11 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
   const rows = useMemo(() => everyAgent(rest, agents), [rest, agents]);
   const scoped = useMemo(() => projectId ? projects.filter(({ workspace }) => workspace.id === projectId) : projects, [projects, projectId]);
   const backlog = useMemo(() => backlogTally(scoped), [scoped]);
+  const prModel = useMemo(() => overviewPrModel(scoped, Date.now()), [scoped]);
   const selectedProject = projectId ? scoped[0] : null;
   const workCount = useMemo(() => new Set(scopeAgents(scoped).map(({ agent }) => agent.pane_id)).size, [scoped]);
+  // Keep code-host pull-request reads warm while the PR tab is open.
+  useRequestViewDemand(actions, live && view === "prs");
   // Every Git project whose issues the core reads is read while the backlog is on screen.
   const devices = rest?.navigator?.devices;
   const localGit = useMemo(() => projects.filter(({ workspace }) => workspace.is_git && readsHere(workspace, devices)).map(({ workspace }) => workspace.id).join("\n"), [projects, devices]);
@@ -85,6 +93,7 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
   const counted = availability.state === "ready";
   const counts: Record<MainView, ReactNode> = {
     work: counted ? <Count value={workCount} /> : null,
+    prs: counted ? <Count value={prModel.counts.all} /> : null,
     backlog: counted ? <Count value={backlog.open} /> : null,
     projects: counted ? <Count value={projects.length} /> : null,
     history: null,
@@ -126,6 +135,8 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
               <NoProjectView actions={actions} />
             ) : view === "work" ? (
               <OverviewGraph projects={projects} deviceId={deviceId} actions={actions} onOpenRecord={(session) => useUiStore.getState().setOverview({ panel: { kind: "record", session, returnTo: "work" } })} />
+            ) : view === "prs" ? (
+              <OverviewPrs model={prModel} actions={actions} project={selectedProject?.workspace ?? null} showProject={projectId === null && projects.length > 1} />
             ) : view === "backlog" ? (
               <OverviewBacklog projects={projects} deviceId={deviceId} actions={actions} />
             ) : selectedProject ? (

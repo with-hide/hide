@@ -20,7 +20,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SidebarLensPayload {
-    /// `projects`, `tasks` or `prs`.
+    /// `projects` or `tasks`.
     pub(super) lens: String,
     /// Shows the sidebar in the same event: ⇧⌘B with the sidebar hidden
     /// shows it on the other lens (B2, D-47).
@@ -33,6 +33,12 @@ pub(super) struct SidebarLensPayload {
 pub(super) struct TaskViewPayload {
     /// `status` or `project`.
     pub(super) view: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TaskPrOnlyPayload {
+    pub(super) only_prs: bool,
 }
 
 /// The project the sidebar's 태스크 and PR lists show, or every project for
@@ -113,7 +119,7 @@ impl Runtime {
             self.set_error(
                 "sidebar_lens.unknown",
                 format!(
-                    "{} is not a sidebar lens; expected projects, tasks or prs",
+                    "{} is not a sidebar lens; expected projects or tasks",
                     payload.lens
                 ),
                 false,
@@ -153,6 +159,15 @@ impl Runtime {
         true
     }
 
+    pub(super) fn set_task_pr_only(&mut self, payload: TaskPrOnlyPayload) -> bool {
+        if self.snapshot.ui_state.task_pr_only == payload.only_prs {
+            return false;
+        }
+        self.snapshot.ui_state.task_pr_only = payload.only_prs;
+        self.persist_ui_state();
+        true
+    }
+
     pub(super) fn set_sidebar_project(&mut self, payload: SidebarProjectPayload) -> bool {
         let lens = match payload.lens.as_deref() {
             None => None,
@@ -161,7 +176,7 @@ impl Runtime {
                 None => {
                     self.set_error(
                         "sidebar_lens.unknown",
-                        format!("{value} is not a sidebar lens; expected projects, tasks or prs"),
+                        format!("{value} is not a sidebar lens; expected projects or tasks"),
                         false,
                     );
                     return true;

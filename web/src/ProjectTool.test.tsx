@@ -349,8 +349,8 @@ describe("the results' rules", () => {
   });
 });
 
-describe("⇧⌘B (B41)", () => {
-  it("turns the sidebar through 프로젝트, 태스크 and PR", () => {
-    expect([nextSidebarLens("projects"), nextSidebarLens("tasks"), nextSidebarLens("prs"), nextSidebarLens(undefined)]).toEqual(["tasks", "prs", "projects", "tasks"]);
+describe("⇧⌘B", () => {
+  it("turns the sidebar between 프로젝트 and 태스크 only, and treats a retired prs lens as 태스크", () => {
+    expect([nextSidebarLens("projects"), nextSidebarLens("tasks"), nextSidebarLens("prs"), nextSidebarLens(undefined)]).toEqual(["tasks", "projects", "projects", "tasks"]);
   });
 });

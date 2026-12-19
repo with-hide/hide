@@ -6,8 +6,9 @@
 
 import { scopeOccurrences, type PrBoard, type PrGroupId, type PrReason } from "./agentScope";
 import { readsHere } from "./devices";
-import { namedHost } from "./codeHost";
+import { namedHost, samePull } from "./codeHost";
 import { GH_REFUSAL_KEY, isGhRefusal, type GhRefusal } from "./githubFailure";
+import { rowPulls, settled } from "./prMark";
 import type { TFunction } from "i18next";
 import type { AgentRow, Device, ExtraQuery, GithubStatus, PullRequest, Workspace } from "./snapshot";
 
@@ -234,4 +235,133 @@ export function findPrEntry(scope: PrScopeProject, number: number): PrEntry | nu
     for (const entry of [...group.entries, ...group.team, ...group.old]) if (entry.pr.number === number) return entry;
   }
   return null;
+}
+
+/** The four filter chips of the Overview's PR part, in display order. */
+export type OverviewPrFilter = "review" | "agent" | "other" | "all";
+export const OVERVIEW_PR_FILTERS: readonly OverviewPrFilter[] = ["review", "agent", "other", "all"];
+
+/** One open pull request listed in the Overview's PR part, including other people's open PRs. */
+export type OverviewPrEntry = {
+  key: string;
+  project: Workspace;
+  device: string | null;
+  pr: PullRequest;
+  /** The core board row when the core listed this PR; null for another person's PR outside the personal board. */
+  row: PrBoard["rows"][number] | null;
+  /** Live agents holding or working on this PR, urgent board agents first. */
+  agents: AgentRow[];
+  /** Whether the pull request waits for review or operator action (`리뷰 기다림`). */
+  needsReview: boolean;
+  /** Whether Hide's agents or the signed-in operator opened/hold it (`에이전트가 연 것`); false is `다른 사람`. */
+  byAgent: boolean;
+};
+
+export type OverviewPrModel = {
+  entries: OverviewPrEntry[];
+  counts: Record<OverviewPrFilter, number>;
+  reading: PrReading;
+  /** Projects in scope that have a readable remote. */
+  projects: number;
+};
+
+function prMatchesSession(pr: PullRequest, agent: AgentRow): boolean {
+  return rowPulls(agent).some((pull) => (pr.reference && pull.reference ? samePull(pr.reference, pull.reference) : pull.number === pr.number && pull.url === pr.url));
+}
+
+/**
+ * Every open pull request of `projects`, others' included, classified for the
+ * Overview's four chips (`리뷰 기다림`, `에이전트가 연 것`, `다른 사람`, `전체`).
+ */
+export function overviewPrModel(projects: readonly PrScopeProject[], now: number): OverviewPrModel {
+  const scoped = projects.filter((project) => hasPullRequests(project.workspace));
+  const entries: OverviewPrEntry[] = [];
+  for (const { workspace, agents, device } of scoped) {
+    const board = workspace.agent_scope.prs;
+    const byNumber = new Map(board.rows.map((row) => [row.number, row]));
+    for (const pr of workspace.pull_requests ?? []) {
+      if (pr.badge === "merged" || pr.badge === "closed" || settled(pr.state)) continue;
+      const row = byNumber.get(pr.number) ?? null;
+      const boardAgents = row ? scopeOccurrences(row.agents, agents) : [];
+      const seen = new Set(boardAgents.map((agent) => agent.pane_id));
+      const extraAgents = agents.filter((agent) => !seen.has(agent.pane_id) && prMatchesSession(pr, agent));
+      const holders = [...boardAgents, ...extraAgents];
+      const hasCheckout = (row?.checkout_ids.length ?? 0) > 0 || workspace.checkouts.some((checkout) => checkout.pull_request?.number === pr.number);
+      const byAgent = holders.length > 0 || hasCheckout || (pr.work?.mine === true && !pr.work.author_is_bot);
+      const needsReview =
+        pr.work?.asked_of_me === "direct"
+        || pr.work?.asked_of_me === "team"
+        || row?.group === "needs_you"
+        || (!pr.is_draft && pr.review === "review_required" && row?.group !== "working" && row?.group !== "blocked");
+      entries.push({ key: `${workspace.id}#${pr.number}`, project: workspace, device, pr, row, agents: holders, needsReview, byAgent });
+    }
+  }
+  entries.sort((left, right) => {
+    if (left.needsReview !== right.needsReview) return left.needsReview ? -1 : 1;
+    const leftTurn = left.row?.group === "needs_you";
+    const rightTurn = right.row?.group === "needs_you";
+    if (leftTurn !== rightTurn) return leftTurn ? -1 : 1;
+    const leftAt = left.pr.updated_at_unix_ms ?? -1;
+    const rightAt = right.pr.updated_at_unix_ms ?? -1;
+    if (leftAt !== rightAt) return rightAt - leftAt;
+    return right.pr.number - left.pr.number;
+  });
+  const review = entries.filter((entry) => entry.needsReview).length;
+  const agent = entries.filter((entry) => entry.byAgent).length;
+  const other = entries.length - agent;
+  return {
+    entries,
+    counts: { review, agent, other, all: entries.length },
+    reading: prReading(scoped.map((project) => project.workspace), now),
+    projects: scoped.length,
+  };
+}
+
+/** The entries matching one Overview PR filter chip. */
+export function overviewPrEntries(model: OverviewPrModel, filter: OverviewPrFilter): OverviewPrEntry[] {
+  switch (filter) {
+    case "review":
+      return model.entries.filter((entry) => entry.needsReview);
+    case "agent":
+      return model.entries.filter((entry) => entry.byAgent);
+    case "other":
+      return model.entries.filter((entry) => !entry.byAgent);
+    case "all":
+      return model.entries;
+  }
+}
+
+export type OverviewPrState = { kind: string; label: string; tone: string };
+
+/** Concise state label and semantic colour at the right end of an Overview PR row. */
+export function overviewPrState(entry: OverviewPrEntry, t: TFunction<"translation">): OverviewPrState {
+  const { pr, row } = entry;
+  if (pr.is_draft || pr.state === "draft") {
+    return { kind: "draft", label: t("agentSessions.pr.draft"), tone: "text-pr-draft" };
+  }
+  if (pr.review === "changes_requested" || row?.reason.kind === "changes") {
+    return { kind: "changes", label: t("board.review.changes"), tone: "text-pr-failed" };
+  }
+  if (row?.reason.kind === "conflict") {
+    return { kind: "conflict", label: t("overviewRedesign.prState.conflict"), tone: "text-pr-failed" };
+  }
+  if (pr.state === "failed" || pr.checks === "failed") {
+    return { kind: "failed", label: t("overviewRedesign.prState.failed"), tone: "text-pr-failed" };
+  }
+  if (row?.reason.kind === "ci" || pr.checks === "pending") {
+    return { kind: "ci_pending", label: t("overviewRedesign.prState.ciPending"), tone: "text-pr-pending" };
+  }
+  if (row?.reason.kind === "queued") {
+    return { kind: "queued", label: t("overviewRedesign.prState.queued"), tone: "text-pr-pending" };
+  }
+  if (pr.state === "mergeable" || row?.reason.kind === "merge") {
+    return { kind: "mergeable", label: t("agentSessions.pr.mergeable"), tone: "text-pr-mergeable" };
+  }
+  if (pr.work?.asked_of_me === "direct" || pr.work?.asked_of_me === "team" || pr.review === "review_required") {
+    return { kind: "review_required", label: t("board.review.required"), tone: "text-warning" };
+  }
+  if (pr.state === "pending") {
+    return { kind: "pending", label: t("agentSessions.pr.pending"), tone: "text-pr-pending" };
+  }
+  return { kind: "open", label: t("requests.badge.open"), tone: "text-muted-foreground" };
 }

@@ -194,8 +194,10 @@ test("⇧⌘L opens the Project's Memory tool, ⇧⌘R the sidebar's PR list, �
     await shows(page, "memory");
     expect(commandLabel("open_sidebar_prs")).toMatch(/R$/);
     await page.keyboard.press(chord("open_sidebar_prs"));
-    await expect(page.locator('[data-sidebar-lens-option="prs"]')).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator("[data-sidebar-prs]")).toBeVisible();
+    await expect(page.locator('[data-main-tab="prs"]')).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('[data-overview-prs="true"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator('[data-overview-prs="true"]')).toHaveCount(0);
     await shows(page, "memory");
     expect(commandLabel("toggle_lane_changes")).toMatch(/G$/);
     await page.keyboard.press(chord("toggle_lane_changes"));

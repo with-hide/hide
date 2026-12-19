@@ -41,8 +41,6 @@ export const MR_CARD = `[data-pr-card="${MR_NUMBER}"][data-pr-card-project="${GI
 /** What the world can change: the two desks, which list the sidebar shows, and the cards open on the desk. */
 export type GitlabModel = { desk: DeskModel; other: DeskModel; lens: SidebarLens; detail: DetailItem[] };
 
-/** Whether the sidebar shows its PR list. */
-export const showsPrs = (model: GitlabModel) => model.lens === "prs";
 /** Whether the merge request's card is the one in front of the desk. */
 export const showsMr = (model: GitlabModel) => {
   const top = model.detail.at(-1);

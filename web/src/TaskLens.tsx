@@ -55,10 +55,10 @@ import { sessionOfAgent } from "./sessionWork";
 import { commandLabel } from "./shortcutLabels";
 import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
-import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, type AgentRow, type TaskView } from "./snapshot";
+import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, sidebarLensOf, type AgentRow, type TaskView } from "./snapshot";
 import { useShellStore } from "./store";
 import { useShallow } from "zustand/react/shallow";
-import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
+import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskPrCount, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
 import { PeerWorkRows, usePeerEntries } from "./GuestWorkRows";
@@ -80,12 +80,12 @@ function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string 
 }
 
 /**
- * The sidebar's 프로젝트 | 태스크 | PR switch (PRD sidebar-task-lens B1, B39):
+ * The sidebar's 프로젝트 | 태스크 switch (PRD sidebar-task-lens B1):
  * under the head, right above the list, with one stored choice. ⇧⌘B turns it.
  */
 export function SidebarLensSwitch({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const lens = useShellStore((s) => s.rest?.ui_state?.sidebar_lens ?? "projects");
+  const lens = useShellStore((s) => sidebarLensOf(s.rest?.ui_state?.sidebar_lens));
   const chord = useShellStore((s) => commandLabel("toggle_sidebar_lens", s.rest?.ui_state));
   return (
     <div className="shrink-0 px-sm pt-xs pb-xxs">
@@ -117,6 +117,7 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const filter = useSidebarProject(deviceId);
   const scope = filter ? (catalogWorkspaces(rest).find((row) => row.id === filter.workspace_id && row.device_id === deviceId)?.agent_scope ?? null) : deviceScope(rest, deviceId);
   const view: TaskView = rest?.ui_state?.task_view ?? "status";
+  const prOnly = rest?.ui_state?.task_pr_only === true;
   const folds = rest?.ui_state?.sessions_expanded_agent_pane_ids ?? NO_FOLDS;
   const connected = deviceConnected(rest, deviceId);
   const inWorkspace = useUiStore((s) => s.screen?.kind === "workspace" && !s.overviewOpen);
@@ -160,19 +161,38 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const works = useMemo(() => (filter || !local ? [] : listedWorks(notices, threads, deviceId)), [filter, local, notices, threads, deviceId]);
   const lines = useMemo(() => (works.length === 0 ? asks : [...asks, ...works]), [asks, works]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
-  const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests]);
+  const allList = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, false), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests]);
+  const prCount = useMemo(() => taskPrCount(allList), [allList]);
+  const list = useMemo(() => (prOnly ? taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, true) : allList), [prOnly, allList, scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests]);
   // A connected machine's own rows and lines are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49, mission-135 peer):
   // the same entries the groups draw (`usePeerEntries`), so a machine that tells only its own line is drawn too.
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).
-  const otherMachines = usePeerEntries("needs_you").length + usePeerEntries("done").length > 0;
+  const peerCount = usePeerEntries("needs_you").length + usePeerEntries("done").length;
+  const otherMachines = !prOnly && peerCount > 0;
   const noProject = rest !== null && projects.every((project) => project.device_id !== deviceId);
   const unresponsive = rest !== null && !connected ? (rest.navigator?.devices?.find((device) => device.id === deviceId) ? machineName(rest.navigator?.devices, deviceId, t) : deviceId) : null;
+  const listEmpty = list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-task-lens={view}>
-      <div className="flex shrink-0 items-center gap-xs px-md py-xs text-micro text-muted-foreground">
-        <SidebarProjectFilter deviceId={deviceId} actions={actions} />
-        <span className="min-w-0 flex-1 truncate" data-task-count={scope ? list.total : undefined}>{scope ? t("taskLens.count", { count: list.total }) : t("taskLens.countLoading")}</span>
-        <ViewSwitch view={view} actions={actions} />
+      <div className="flex shrink-0 flex-wrap items-center gap-x-xs gap-y-xxs px-md py-xs text-micro text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-xs">
+          <SidebarProjectFilter deviceId={deviceId} actions={actions} />
+          <Button
+            variant={prOnly ? "tint" : "secondary"}
+            size="inline"
+            aria-pressed={prOnly}
+            data-task-pr-filter={prOnly ? "on" : "off"}
+            data-task-pr-count={scope ? prCount : undefined}
+            onClick={() => actions.setTaskPrOnly(!prOnly)}
+            className={cn("rounded-full px-xs py-px text-micro tabular-nums", prOnly ? "font-medium" : "font-normal text-subtle-foreground hover:text-foreground")}
+          >
+            {scope ? t("taskLens.prFilter", { count: prCount }) : t("taskLens.prFilterLoading")}
+          </Button>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-xs">
+          <span className="shrink-0 tabular-nums" data-task-count={scope ? list.total : undefined}>{scope ? t("taskLens.count", { count: list.total }) : t("taskLens.countLoading")}</span>
+          <ViewSwitch view={view} actions={actions} />
+        </div>
       </div>
       {unresponsive ? (
         <p role="status" className="flex shrink-0 items-center gap-xs px-md pb-xs text-micro text-muted-foreground" data-task-unresponsive={deviceId}>
@@ -180,8 +200,8 @@ export function TaskLens({ actions }: { actions: Actions }) {
           <span className="min-w-0 truncate">{t("taskLens.unresponsive", { device: unresponsive })}</span>
         </p>
       ) : null}
-      {rest === null || !scope ? <TaskSkeleton /> : noProject && !otherMachines ? <NoProject actions={actions} /> : list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines ? <NoTasks actions={actions} /> : (
-        <TaskGroups list={list} view={view} showProject={view === "status" && !filter} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
+      {rest === null || !scope ? <TaskSkeleton /> : noProject && !otherMachines ? <NoProject actions={actions} /> : listEmpty ? (prOnly ? <NoPrTasks actions={actions} /> : <NoTasks actions={actions} />) : (
+        <TaskGroups list={list} view={view} showProject={view === "status" && !filter} prOnly={prOnly} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
       )}
     </div>
   );
@@ -228,6 +248,17 @@ function NoTasks({ actions }: { actions: Actions }) {
   );
 }
 
+/** An empty PR-filtered 태스크 list offers clearing the PR filter. */
+function NoPrTasks({ actions }: { actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex flex-col items-start gap-sm px-md py-md text-caption text-muted-foreground" data-tasks-pr-empty="true">
+      <p>{t("taskLens.prEmpty")}</p>
+      <Button variant="secondary" size="sm" onClick={() => actions.setTaskPrOnly(false)} data-tasks-pr-clear="true">{t("taskLens.prClear")}</Button>
+    </div>
+  );
+}
+
 /** No project on the device (B42): the first step, with Add project and its chord where the host has one. */
 function NoProject({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
@@ -245,8 +276,8 @@ function NoProject({ actions }: { actions: Actions }) {
 /** A row as the list draws it: a task with its tree, or an item with no agent row of its own. */
 type DrawnRow = { kind: "task"; tree: { entry: TaskEntry; lines: SidebarTreeLine[] } } | { kind: "item"; own: OwnAsk };
 
-const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, agents, folds, focusedPane, disabled, actions }: {
-  list: ReturnType<typeof taskList>; view: TaskView; showProject: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
+const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, byPane, agents, folds, focusedPane, disabled, actions }: {
+  list: ReturnType<typeof taskList>; view: TaskView; showProject: boolean; prOnly: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
 }) {
   const { t } = useInterfaceTranslation();
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(NO_PANES);
@@ -329,11 +360,11 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       ))}
       {view === "project" ? <Folds group={group} resting={drawRows(resting.rows)} cleanup={rows(cleanup)} archived={archivedList(archived)} open={openFolds} onToggle={toggleFold} /> : null}
       {/* A connected machine's own rows of the same state follow this computer's (PRD device-connect-iroh D-50, B49). */}
-      {view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} list="tasks" actions={actions} treeIndent /></ul> : null}
+      {!prOnly && view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} list="tasks" actions={actions} treeIndent /></ul> : null}
     </section>
   );
   // A state this computer has no row in is still drawn for another machine's rows, in its place among the states.
-  const peerOnly = (state: "needs_you" | "done") => ((view !== "status" || !sections.some((section) => section.group.state === state)) ? <PeerSection key={`peer:${state}`} state={state} actions={actions} /> : null);
+  const peerOnly = (state: "needs_you" | "done") => (!prOnly && (view !== "status" || !sections.some((section) => section.group.state === state)) ? <PeerSection key={`peer:${state}`} state={state} actions={actions} /> : null);
   // One list scrolls everything: 내 차례 and 읽을 것 are its first sections, like the
   // projects tree's Needs You and Done, and scroll away with the rest. Their heads
   // stay, stacked under the ones already passed, so a scrolled list still says what
@@ -351,7 +382,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       </div>
     </div>
   );
-}, (before, after) => before.list === after.list && before.view === after.view && before.showProject === after.showProject && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
+}, (before, after) => before.list === after.list && before.view === after.view && before.showProject === after.showProject && before.prOnly === after.prOnly && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
 
 /** Another machine's rows of a state this computer has none in: the state's name, their count and the rows (PRD device-connect-iroh D-50). */
 function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions: Actions }) {

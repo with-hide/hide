@@ -97,7 +97,7 @@ Its world (`worlds/connect.ts`) stages hided's side with the real Add device win
 
 Flow 10 (GitLab, `chapters/gitlab.ts`, since 1.2.12) shows a gitlab.com project read beside a GitHub one.
 Its world lists `shop-api`, read by gitlab.com, and `web`, read by GitHub, each checkout carrying the host that read it and each pull request the reference its host made, so the screens draw them as they draw a real read (Code hosts).
-The learner opens the PR list (`open_sidebar_prs` or the list switch's PR), reads `!12` with GitLab's mark beside `#41` with GitHub's, and opens `!12`; the world answers `pr_open` as the core does, and the card names GitLab, its failed pipeline and `GitLab에서 보기`, with no merge or 맡기기 because gitlab.com does not declare them.
+The learner opens the Overview's PR list (`open_sidebar_prs`), reads `!12` with GitLab's mark beside `#41` with GitHub's, and opens `!12`; the world answers `pr_open` as the core does, and the card names GitLab, its failed pipeline and `GitLab에서 보기`, with no merge or 맡기기 because gitlab.com does not declare them.
 Settings (`settings`) then opens on 원격 저장소, whose GitLab row stands below GitHub's because a gitlab.com project exists; every address in the world is an example.
 Flow 11 (폰에서 답하기, `chapters/answer.ts`, since 1.2.12) shows an agent's question answered from the phone.
 A practice screen has no phone and no relay, so the chapter's world draws one beside the screen (`PracticeWorld.phone`, `PracticePhone.tsx`), standing at the window's foot and open on the asking agent's conversation, from the phone's own parts: its message rows, its activity line and its ask card (`AskCardView`), which the phone's detail draws too.

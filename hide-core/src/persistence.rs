@@ -90,6 +90,8 @@ struct StoredUiState {
     /// Kept as JSON so a value this build cannot read loads as every project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sidebar_project: Option<serde_json::Value>,
+    #[serde(default)]
+    task_pr_only: bool,
     /// Kept as JSON and read chapter by chapter (`read_practice`), so a
     /// chapter this build cannot read is dropped and the rest still load.
     #[serde(default)]
@@ -701,7 +703,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
     };
     let sidebar_lens = match stored.sidebar_lens.as_deref() {
         None => SidebarLens::default(),
-        Some(value) => SidebarLens::parse(value).unwrap_or_else(|| {
+        Some(value) => SidebarLens::parse_stored(value).unwrap_or_else(|| {
             unrecognized.push(UnrecognizedField::SidebarLens);
             SidebarLens::default()
         }),
@@ -850,6 +852,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             sidebar_lens,
             task_view,
             sidebar_project,
+            task_pr_only: stored.task_pr_only,
             practice,
             practice_invite_closed: stored.practice_invite_closed,
             moving_cards,
@@ -1046,6 +1049,7 @@ pub fn save(
         sidebar_project: state.sidebar_project.as_ref().map(|project| {
             serde_json::to_value(project).expect("the sidebar's project serializes")
         }),
+        task_pr_only: state.task_pr_only,
         practice: Some(
             serde_json::to_value(&state.practice).expect("practice progress serializes"),
         ),
@@ -2059,6 +2063,7 @@ mod tests {
                 device_id: "mini".to_owned(),
                 workspace_id: "remote:mini:project:p".to_owned(),
             }),
+            task_pr_only: true,
             sessions_expanded_agent_pane_ids: vec!["w1:p1".to_owned()],
             ..UiStateSnapshot::default()
         };
@@ -2068,7 +2073,13 @@ mod tests {
         assert_eq!(restored.sidebar_lens, SidebarLens::Tasks);
         assert_eq!(restored.task_view, TaskView::Project);
         assert_eq!(restored.sidebar_project, state.sidebar_project);
+        assert!(restored.task_pr_only);
         assert_eq!(restored.sessions_expanded_agent_pane_ids, ["w1:p1"]);
+
+        let retired_prs = br#"{"schema_version":1,"sidebar_lens":"prs","expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#;
+        let (migrated_state, _sizes, migrated_disposition) = decode(retired_prs);
+        assert_eq!(migrated_disposition, LoadDisposition::Loaded);
+        assert_eq!(migrated_state.sidebar_lens, SidebarLens::Tasks);
 
         let older = br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#;
         let (older_state, _sizes, older_disposition) = decode(older);
@@ -2076,6 +2087,7 @@ mod tests {
         assert_eq!(older_state.sidebar_lens, SidebarLens::Projects);
         assert_eq!(older_state.task_view, TaskView::Status);
         assert_eq!(older_state.sidebar_project, None);
+        assert!(!older_state.task_pr_only);
         assert!(older_state.moving_cards.is_empty());
     }
 

@@ -20,6 +20,7 @@ const toggleVariants = cva(
         segmented: "rounded-xs data-[state=on]:segment-on",
         pill: "rounded-full border border-border hover:border-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background",
         chip: "rounded-full border border-border hover:border-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-secondary data-[state=on]:text-foreground",
+        tint: "rounded-full border border-hairline bg-secondary text-subtle-foreground hover:fill-hovered hover:text-foreground data-[state=on]:border-selected data-[state=on]:bg-selected data-[state=on]:text-primary",
         swatch: "rounded-md ring-offset-2 ring-offset-dialog hover:opacity-(--opacity-dimmed) data-[state=on]:ring-2 data-[state=on]:ring-primary data-[state=on]:hover:opacity-100",
       },
       size: {
@@ -33,11 +34,11 @@ const toggleVariants = cva(
   },
 );
 
-function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" | "chip" | "swatch" }) {
+function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" | "chip" | "tint" | "swatch" }) {
   return (
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
-      className={cn("flex w-fit items-center", variant === "pill" || variant === "chip" || variant === "swatch" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
+      className={cn("flex w-fit items-center", variant === "pill" || variant === "chip" || variant === "tint" || variant === "swatch" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
       {...props}
     />
   );

@@ -132,7 +132,7 @@ function Counts({ project, status, actions }: { project: Workspace; status: Proj
   ];
   if (hasPullRequests(project)) {
     items.push(
-      <Button key="prs" variant="text" size="inline" className="text-caption" onClick={() => actions.showProjectInSidebar("prs", project.device_id, project.id)} data-project-count="prs">
+      <Button key="prs" variant="text" size="inline" className="text-caption" onClick={() => actions.openOverview(project.device_id, { view: "prs", projectId: project.id })} data-project-count="prs">
         {t("projectTool.count.prs")} {prPending ? <Pending /> : <span className="tabular-nums text-foreground" data-count-value={prs}>{prs}</span>}
         {reading.state === "stale" ? (
           <span className="inline-flex items-center gap-xxs text-warning" data-count-stale="true">

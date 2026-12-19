@@ -2771,29 +2771,34 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * The sidebar's PR list (PRD lane-two-columns B25, B41): ⇧⌘R, a bound
-     * chord of the PRs tool before it, or a list not tied to one pull
-     * request (`이슈 없는 PR N`). The whole device's list, the sidebar shown.
+     * The PR list in Overview: ⇧⌘R, a bound chord of the PRs tool before it,
+     * or a list not tied to one pull request. Opens Overview on the PR tab
+     * for the front device.
      */
     openSidebarPrs() {
-      this.setSidebarProject(null, "prs");
+      this.openOverview(frontDeviceId(rest()), { view: "prs" });
     },
 
     /**
-     * A 현황 tile's sessions or pull requests (B27, B29): the sidebar's 태스크
-     * or PR list, narrowed to the project until the chip's ✕.
+     * A 현황 tile's sessions: the sidebar's 태스크 list, narrowed to the
+     * project until the chip's ✕.
      */
-    showProjectInSidebar(lens: "tasks" | "prs", deviceId: string, projectId: string) {
+    showProjectInSidebar(lens: "tasks", deviceId: string, projectId: string) {
       this.setSidebarProject({ device_id: deviceId, workspace_id: projectId }, lens);
     },
 
     /**
-     * The project both of the sidebar's lists show, or every project; with
+     * The project the sidebar's 태스크 list shows, or every project; with
      * `lens`, the sidebar turns to that list and shows itself in the same event.
      */
     setSidebarProject(project: import("./snapshot").SidebarProject | null, lens?: import("./snapshot").SidebarLens) {
       const show = lens !== undefined && !rest()?.ui_state?.left_sidebar_visible;
       dispatch({ schema_version: 2, kind: "sidebar_project_set", payload: { project, ...(lens ? { lens } : {}), ...(show ? { show } : {}) } });
+    },
+
+    /** The 태스크 list's `PR 있는 것` filter chip: keeps only rows carrying a pull request. */
+    setTaskPrOnly(onlyPrs: boolean) {
+      dispatch({ schema_version: 2, kind: "task_pr_only_set", payload: { only_prs: onlyPrs } });
     },
 
     /**

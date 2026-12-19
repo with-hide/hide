@@ -10,6 +10,7 @@ import type { ProjectTasksScope, TaskCardScope } from "./agentScope";
 import { archivedProject } from "./archive";
 import { runAutomationId } from "./hideAiOrigin";
 import { ownAskGroup, ownAskProject, ownAskSince, standByDevice, standByTime, type OwnAsk } from "./ownAsks";
+import { prMarkParts, rowPulls } from "./prMark";
 import type { AgentRow, ArchivedSession, Device, TaskView, Workspace } from "./snapshot";
 
 /**
@@ -109,28 +110,58 @@ function bandRows(state: TaskGroupState, entries: readonly TaskEntry[], asks: re
  * either, by a run's row or its own line, rests nowhere else, so the list
  * draws it once.
  */
-export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: string, rows: ReadonlyMap<string, AgentRow>, projects: readonly Workspace[], view: TaskView, archivedRows: readonly ArchivedSession[] = [], asks: readonly OwnAsk[] = [], elsewhere: readonly ElsewhereTask[] = [], rests: readonly OwnAsk[] = []): TaskList {
+/** Whether a live task row carries a pull request, read from the same PR list its PR mark draws. */
+export function taskHasPullRequest(agent: AgentRow): boolean {
+  return prMarkParts(rowPulls(agent)) !== null;
+}
+
+/** Whether an archived task row carries a pull request, read from the same PR list its PR mark draws. */
+export function archivedHasPullRequest(row: ArchivedSession): boolean {
+  return prMarkParts(row.members.flatMap((member) => member.pulls)) !== null;
+}
+
+/** How many rows in a task list (open, resting, cleanup and archived) carry a pull request. */
+export function taskPrCount(list: TaskList): number {
+  const inGroups = list.groups.reduce(
+    (sum, group) =>
+      sum
+      + group.entries.filter((entry) => taskHasPullRequest(entry.agent)).length
+      + group.resting.filter((entry) => taskHasPullRequest(entry.agent)).length
+      + group.cleanup.filter((entry) => taskHasPullRequest(entry.agent)).length
+      + group.archived.filter((entry) => archivedHasPullRequest(entry.row)).length,
+    0,
+  );
+  return inGroups
+    + list.resting.filter((entry) => taskHasPullRequest(entry.agent)).length
+    + list.cleanup.filter((entry) => taskHasPullRequest(entry.agent)).length
+    + list.archived.filter((entry) => archivedHasPullRequest(entry.row)).length;
+}
+
+export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: string, rows: ReadonlyMap<string, AgentRow>, projects: readonly Workspace[], view: TaskView, archivedRows: readonly ArchivedSession[] = [], asks: readonly OwnAsk[] = [], elsewhere: readonly ElsewhereTask[] = [], rests: readonly OwnAsk[] = [], onlyPrs = false): TaskList {
   const byCheckout = new Map(projects.flatMap((project) => project.checkouts.map((checkout) => [checkout.id, project] as const)));
   const entries: TaskEntry[] = [];
   const cards = [...(tasks?.cards ?? []).map((card) => ({ card, device: null, deviceId: null })), ...elsewhere];
   for (const { card, device, deviceId: from } of cards) {
     const agent = rows.get(card.root);
     if (!agent) continue;
+    if (onlyPrs && !taskHasPullRequest(agent)) continue;
     entries.push({ card, agent, device, deviceId: from, project: card.checkouts.map((id) => byCheckout.get(id)).find((row) => row !== undefined) ?? null });
   }
   const open = entries.filter(({ card }) => card.group !== "resting" && card.group !== "cleanup");
   const resting = entries.filter(({ card }) => card.group === "resting");
   const cleanup = entries.filter(({ card }) => card.group === "cleanup");
-  const archived = archivedRows.map((row) => ({ row, project: archivedProject(row, projects) }));
-  const inTurn = new Set([...open.filter(({ card }) => card.group === "needs_you").map(({ agent }) => runAutomationId(agent)), ...asks.map(automationOf)]);
-  const restingItems = rests.filter((own) => {
+  const archived = (onlyPrs ? archivedRows.filter(archivedHasPullRequest) : archivedRows).map((row) => ({ row, project: archivedProject(row, projects) }));
+  const shownAsks = onlyPrs ? [] : asks;
+  const shownRests = onlyPrs ? [] : rests;
+  const inTurn = new Set([...open.filter(({ card }) => card.group === "needs_you").map(({ agent }) => runAutomationId(agent)), ...shownAsks.map(automationOf)]);
+  const restingItems = shownRests.filter((own) => {
     const automation = automationOf(own);
     return automation === null || !inTurn.has(automation);
   });
   if (view === "status") {
     const groups = TASK_GROUPS.map((state) => {
       const entries = inGroup(open, state);
-      return { key: `state:${state}`, state, project: null, entries, bands: [band(state, entries, asks, deviceId)], counts: {}, resting: [], rests: [], cleanup: [], archived: [] };
+      return { key: `state:${state}`, state, project: null, entries, bands: [band(state, entries, shownAsks, deviceId)], counts: {}, resting: [], rests: [], cleanup: [], archived: [] };
     }).filter((group) => rowCount(group.bands) > 0);
     return { total: open.filter((entry) => entry.device === null).length, groups, resting, rests: restingItems, cleanup, archived };
   }
@@ -138,15 +169,15 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
   const order: (Workspace | null)[] = [];
   const askProject = (own: OwnAsk) => projects.find((project) => project.id === ownAskProject(own)) ?? null;
   for (const { project } of entries) if (!order.includes(project)) order.push(project);
-  for (const own of [...asks, ...restingItems]) if (!order.includes(askProject(own))) order.push(askProject(own));
+  for (const own of [...shownAsks, ...restingItems]) if (!order.includes(askProject(own))) order.push(askProject(own));
   // A project whose sessions are all archived still stands, after the ones with work.
   for (const { project } of archived) if (!order.includes(project)) order.push(project);
-  const asking = (project: Workspace | null) => asks.some((own) => ownAskGroup(own) === "needs_you" && askProject(own) === project) || open.some((entry) => entry.project === project && entry.card.group === "needs_you");
+  const asking = (project: Workspace | null) => shownAsks.some((own) => ownAskGroup(own) === "needs_you" && askProject(own) === project) || open.some((entry) => entry.project === project && entry.card.group === "needs_you");
   const sorted = [...order.filter(asking), ...order.filter((project) => !asking(project))];
   const groups = sorted.map((project) => {
     const mine = (list: TaskEntry[]) => list.filter((entry) => entry.project === project);
     const shown = mine(open);
-    const asked = asks.filter((own) => askProject(own) === project);
+    const asked = shownAsks.filter((own) => askProject(own) === project);
     const bands = TASK_GROUPS.map((state) => band(state, inGroup(shown, state), asked, deviceId)).filter((band) => rowCount([band]) > 0);
     const counts: Partial<Record<TaskGroupState, number>> = Object.fromEntries(bands.map((band) => [band.state, rowCount([band])]));
     return { key: `project:${project?.id ?? ""}`, state: null, project, entries: bands.flatMap((band) => band.entries), bands, counts, resting: mine(resting), rests: restingItems.filter((own) => askProject(own) === project), cleanup: mine(cleanup), archived: archived.filter((entry) => entry.project === project) };
