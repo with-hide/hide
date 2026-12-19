@@ -356,7 +356,11 @@ public class HideSpeechPlugin extends Plugin {
         return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     }
 
-    /** Asks for the audio while the phone reads, others lowered under it; a call that takes it stops the reading. */
+    /**
+     * Asks for the audio while the phone reads, others lowered under it. Only a lasting loss stops the reading: talk's own
+     * recognizer takes the audio for a moment at each run it starts, which must not stop the answer it listens over; a
+     * call ends talk through the app's pause and the recognizer's error.
+     */
     private void holdFocus() {
         if (focus != null) return;
         AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
@@ -364,7 +368,7 @@ public class HideSpeechPlugin extends Plugin {
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(attributes())
             .setOnAudioFocusChangeListener((change) -> main.post(() -> {
-                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) stopReading();
+                if (change == AudioManager.AUDIOFOCUS_LOSS) stopReading();
             }))
             .build();
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) Log.i(TAG, "audio focus not granted: the reading goes on");

@@ -73,7 +73,8 @@ final class SpeechRuns {
     Next runEnded(int error, boolean onDevice, long elapsedMs) {
         boolean wrote = !latest.isEmpty();
         close();
-        if (wrote) retried = false;
+        // A run that listened gives a busy recognizer its one more try again.
+        if (error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY && error != SpeechRecognizer.ERROR_CLIENT) retried = false;
         switch (error) {
             case NO_ERROR:
             case SpeechRecognizer.ERROR_NO_MATCH:
@@ -88,6 +89,9 @@ final class SpeechRuns {
                 return Next.RETRY;
             case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
                 return Next.end("microphone_denied");
+            // The microphone could not record (another app holds it): no reason to leave the phone's own recognizer.
+            case SpeechRecognizer.ERROR_AUDIO:
+                return Next.end("microphone_missing");
             case SpeechRecognizer.ERROR_NETWORK:
             case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
             case SpeechRecognizer.ERROR_SERVER:

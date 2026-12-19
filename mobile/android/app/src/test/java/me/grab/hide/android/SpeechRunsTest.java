@@ -49,6 +49,8 @@ public class SpeechRunsTest {
         assertEquals("left_device", new SpeechRuns().runEnded(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, true, 200).end);
         assertEquals("unavailable", new SpeechRuns().runEnded(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, false, 200).end);
         assertEquals("microphone_denied", new SpeechRuns().runEnded(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, true, 200).end);
+        // A busy microphone is no reason to leave the phone's own recognizer.
+        assertEquals("microphone_missing", new SpeechRuns().runEnded(SpeechRecognizer.ERROR_AUDIO, true, 200).end);
     }
 
     @Test
@@ -56,11 +58,10 @@ public class SpeechRunsTest {
         SpeechRuns runs = new SpeechRuns();
         assertTrue(runs.runEnded(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, false, 10).retry);
         assertEquals("unavailable", runs.runEnded(SpeechRecognizer.ERROR_CLIENT, false, 10).end);
-        // Words written since earn another try.
+        // A run that listened since, words or not, earns another try.
         SpeechRuns again = new SpeechRuns();
         assertTrue(again.runEnded(SpeechRecognizer.ERROR_CLIENT, false, 10).retry);
-        again.heard("hello");
-        assertListen(again.runEnded(SpeechRuns.NO_ERROR, false, 3000));
+        assertListen(again.runEnded(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, false, 5000));
         assertTrue(again.runEnded(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, false, 10).retry);
     }
 
