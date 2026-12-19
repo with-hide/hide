@@ -1,13 +1,16 @@
 import type { Catalog, Catalogs } from "../schema";
 
-// The sidebar's 프로젝트 | 태스크 | PR switch and 태스크 list, the lane's 보기
-// slot and the PR list (PRD sidebar-task-lens; lane-two-columns B41).
+// The sidebar's 프로젝트 | 태스크 switch, 태스크 list (including its PR filter
+// chip) and the lane's 보기 slot (PRD sidebar-task-lens; mission-170).
 export const taskLensEnglish = {
   "taskLens.switch": "Sidebar list",
   "taskLens.lens.projects": "Projects",
   "taskLens.lens.tasks": "Tasks",
   "taskLens.outsideProjects": "Outside projects",
-  "taskLens.lens.prs": "PRs",
+  "taskLens.prFilter": "With PR {{count}}",
+  "taskLens.prFilterLoading": "With PR",
+  "taskLens.prEmpty": "No tasks with a pull request",
+  "taskLens.prClear": "Show all tasks",
   "taskLens.count": "Tasks {{count}}",
   "taskLens.countLoading": "Tasks …",
   "taskLens.view": "Group tasks",
@@ -62,7 +65,10 @@ const ko: Messages = {
   "taskLens.lens.projects": "프로젝트",
   "taskLens.lens.tasks": "태스크",
   "taskLens.outsideProjects": "프로젝트 밖",
-  "taskLens.lens.prs": "PR",
+  "taskLens.prFilter": "PR 있는 것 {{count}}",
+  "taskLens.prFilterLoading": "PR 있는 것",
+  "taskLens.prEmpty": "PR이 있는 태스크가 없어요",
+  "taskLens.prClear": "모든 태스크 보기",
   "taskLens.count": "태스크 {{count}}",
   "taskLens.countLoading": "태스크 …",
   "taskLens.view": "태스크 묶기",
@@ -115,7 +121,10 @@ const zh: Messages = {
   "taskLens.lens.projects": "项目",
   "taskLens.lens.tasks": "任务",
   "taskLens.outsideProjects": "项目之外",
-  "taskLens.lens.prs": "PR",
+  "taskLens.prFilter": "有 PR {{count}}",
+  "taskLens.prFilterLoading": "有 PR",
+  "taskLens.prEmpty": "没有关联 PR 的任务",
+  "taskLens.prClear": "显示全部任务",
   "taskLens.count": "任务 {{count}}",
   "taskLens.countLoading": "任务 …",
   "taskLens.view": "任务分组",
@@ -168,7 +177,10 @@ const ja: Messages = {
   "taskLens.lens.projects": "プロジェクト",
   "taskLens.lens.tasks": "タスク",
   "taskLens.outsideProjects": "プロジェクト外",
-  "taskLens.lens.prs": "PR",
+  "taskLens.prFilter": "PR あり {{count}}",
+  "taskLens.prFilterLoading": "PR あり",
+  "taskLens.prEmpty": "PR が付いたタスクがありません",
+  "taskLens.prClear": "すべてのタスクを表示",
   "taskLens.count": "タスク {{count}}",
   "taskLens.countLoading": "タスク …",
   "taskLens.view": "タスクのまとめ方",

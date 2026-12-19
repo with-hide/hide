@@ -229,6 +229,8 @@ export type PrBoard = {
     reason: PrReason;
     /** The pull request's live agents, most urgent first. */
     agents: AgentRef[];
+    /** Whether Hide recorded at least one agent session making or working on this pull request (`!pr.work.sessions.is_empty()`). */
+    by_agent?: boolean;
     agent_pane: string | null;
     checkout_id: string | null;
     checkout_ids: string[];

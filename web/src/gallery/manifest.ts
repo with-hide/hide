@@ -11,7 +11,7 @@ export const GALLERY = {
   "Checkbox": ["Unchecked", "Checked", "Indeterminate", "Focus", "Disabled", "Checked Disabled"],
   "Switch": ["Off", "On", "Focus", "Disabled"],
   "Radio Group": ["Default", "Focus", "Disabled"],
-  "Toggle Group": ["Default", "Hover", "Focus", "Disabled", "Extra Small", "Swatch", "Swatch Hover", "Swatch Focus", "Chip"],
+  "Toggle Group": ["Default", "Hover", "Focus", "Disabled", "Extra Small", "Swatch", "Swatch Hover", "Swatch Focus", "Chip", "Tint"],
   "Slider": ["Default", "Focus", "Disabled"],
   "Tabs": ["Default", "Hover", "Focus", "Disabled", "Nav", "Nav Focus"],
   "Badge": ["Default", "Secondary", "Destructive", "Outline", "Warning", "Success"],

@@ -1486,18 +1486,28 @@ export type DocumentsSection = {
   changed: { tab_id: string; document: EditorDocumentSnapshot }[];
 };
 
-export type SidebarLens = "projects" | "tasks" | "prs";
+export type SidebarLens = "projects" | "tasks";
 
-/** The sidebar's lists in ⇧⌘B's order (PRD lane-two-columns B41). */
-export const SIDEBAR_LENSES: readonly SidebarLens[] = ["projects", "tasks", "prs"];
+/** The sidebar's lists in ⇧⌘B's order: 프로젝트 and 태스크. */
+export const SIDEBAR_LENSES: readonly SidebarLens[] = ["projects", "tasks"];
+
+/**
+ * Normalizes a sidebar lens from the wire; a retired `"prs"` value opens as
+ * 태스크. Keep this transition branch until no older core or snapshot sends
+ * `"prs"` (the current core maps it on load in `SidebarLens::parse_stored`).
+ */
+export function sidebarLensOf(lens: string | undefined): SidebarLens {
+  return lens === "tasks" || lens === "prs" ? "tasks" : "projects";
+}
 
 /** The list ⇧⌘B turns to after `lens`. */
-export function nextSidebarLens(lens: SidebarLens | undefined): SidebarLens {
-  return SIDEBAR_LENSES[(SIDEBAR_LENSES.indexOf(lens ?? "projects") + 1) % SIDEBAR_LENSES.length]!;
+export function nextSidebarLens(lens: SidebarLens | string | undefined): SidebarLens {
+  const current = sidebarLensOf(lens);
+  return SIDEBAR_LENSES[(SIDEBAR_LENSES.indexOf(current) + 1) % SIDEBAR_LENSES.length]!;
 }
 export type TaskView = "status" | "project";
 
-/** The one project the sidebar's 태스크 and PR lists show, on its machine. */
+/** The one project the sidebar's 태스크 list shows, on its machine. */
 export type SidebarProject = { device_id: string; workspace_id: string };
 
 /** One 마무리 맡기기 and where it stands (`status.stray_hand_offs`). */
@@ -5032,12 +5042,14 @@ export type SnapshotRest = {
     expanded_agent_pane_ids?: string[];
     /** Agents whose children the sidebar's 태스크 list opened, kept apart from the 프로젝트 tree's (PRD sidebar-task-lens D-48). */
     sessions_expanded_agent_pane_ids?: string[];
-    /** Which list the sidebar shows (`contracts/snapshot-wire-enums.json`: `sidebar_lens`, D-10); absent reads as projects. */
+    /** Which list the sidebar shows (`contracts/snapshot-wire-enums.json`: `sidebar_lens`, D-10); absent reads as projects, retired `"prs"` as tasks. */
     sidebar_lens?: SidebarLens;
     /** How the 태스크 list groups (`task_view`, D-11); absent reads as status. */
     task_view?: TaskView;
-    /** The project both of the sidebar's lists are narrowed to; absent or null is every project. */
+    /** The project the sidebar's 태스크 list is narrowed to; absent or null is every project. */
     sidebar_project?: SidebarProject | null;
+    /** Whether the sidebar's 태스크 list keeps only rows carrying a pull request; absent reads as false. */
+    task_pr_only?: boolean;
     /** Practice mode's progress by chapter id (`practice_progress_set`): the chapter version played, the step reached, and whether the end was reached; absent reads as none. */
     practice?: Record<string, { version: number; step: number; finished: boolean }>;
     /** The sidebar's invitation to practice was closed with its × (`practice_invite_close`); absent reads as open. */

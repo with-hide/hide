@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
+import { Toggle as TogglePrimitive, ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils";
 
@@ -10,6 +10,9 @@ import { cn } from "../../lib/utils";
 // same chips with the picked one in the light fill and an edge rather than the
 // solid foreground, for a filter that stands beside a screen's one primary
 // button, which keeps the only strong colour (Add a project's sources).
+// `variant="tint"` draws calm tinted filter chips (`bg-secondary` at rest,
+// `bg-selected text-primary` when active), shared by Overview's PR chips
+// (`ToggleGroup`) and single-chip toggles (`ToggleChip`, e.g. `PR 있는 것`).
 // `variant="swatch"` with `size="swatch"` draws a choice that is a picture or a
 // colour (a bot's face and tile colour), the picked one ringed in the focus lime.
 const toggleVariants = cva(
@@ -20,6 +23,7 @@ const toggleVariants = cva(
         segmented: "rounded-xs data-[state=on]:segment-on",
         pill: "rounded-full border border-border hover:border-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background",
         chip: "rounded-full border border-border hover:border-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-secondary data-[state=on]:text-foreground",
+        tint: "rounded-full border border-hairline bg-secondary text-subtle-foreground hover:fill-hovered hover:text-foreground data-[state=on]:border-selected data-[state=on]:bg-selected data-[state=on]:text-primary",
         swatch: "rounded-md ring-offset-2 ring-offset-dialog hover:opacity-(--opacity-dimmed) data-[state=on]:ring-2 data-[state=on]:ring-primary data-[state=on]:hover:opacity-100",
       },
       size: {
@@ -33,11 +37,11 @@ const toggleVariants = cva(
   },
 );
 
-function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" | "chip" | "swatch" }) {
+function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" | "chip" | "tint" | "swatch" }) {
   return (
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
-      className={cn("flex w-fit items-center", variant === "pill" || variant === "chip" || variant === "swatch" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
+      className={cn("flex w-fit items-center", variant === "pill" || variant === "chip" || variant === "tint" || variant === "swatch" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
       {...props}
     />
   );
@@ -47,4 +51,9 @@ function ToggleGroupItem({ className, variant, size, ...props }: ComponentProps<
   return <ToggleGroupPrimitive.Item data-slot="toggle-group-item" className={cn(toggleVariants({ variant, size }), className)} {...props} />;
 }
 
-export { ToggleGroup, ToggleGroupItem, toggleVariants };
+/** One standalone toggle chip sharing `toggleVariants` (default `tint`, `xs`) so single-chip filters match `ToggleGroup` chips. */
+function ToggleChip({ className, variant = "tint", size = "xs", ...props }: ComponentProps<typeof TogglePrimitive.Root> & VariantProps<typeof toggleVariants>) {
+  return <TogglePrimitive.Root data-slot="toggle-chip" className={cn(toggleVariants({ variant, size }), className)} {...props} />;
+}
+
+export { ToggleChip, ToggleGroup, ToggleGroupItem, toggleVariants };

@@ -13,7 +13,7 @@ export default chapter<TourModel>({
   steps: [
     { id: "parts", zones: true, side: "center" },
     { id: "left", target: "[data-sidebar-box] [data-sidebar]", side: "right" },
-    { id: "lenses", quest: true, target: "[data-sidebar-lens]", side: "right", command: "toggle_sidebar_lens", done: (model) => model.seen.length === 3 },
+    { id: "lenses", quest: true, target: "[data-sidebar-lens]", side: "right", command: "toggle_sidebar_lens", done: (model) => model.seen.length === 2 },
     { id: "search", quest: true, target: "[data-sidebar-search]", side: "right", command: "search", gesture: { click: true }, done: (model) => model.searched, afterClose: true },
     // While the palette is up it holds the keyboard and the guide stays here; the next step comes when Esc or ⏎ closes it.
     { id: "center", target: "[data-agent-area]", side: "right" },

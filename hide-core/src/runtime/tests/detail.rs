@@ -7,10 +7,10 @@ fn event(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bool 
     runtime.dispatch_json(&explorer_event(kind, payload))
 }
 
-/// A 현황 tile narrows both lists and turns the sidebar to one in one event;
+/// A 현황 tile narrows the 태스크 list and turns the sidebar to it in one event;
 /// the chip's ✕ lifts the narrowing and leaves the lens where it is.
 #[test]
-fn the_sidebar_project_narrows_both_lists_until_lifted() {
+fn the_sidebar_project_narrows_the_tasks_list_until_lifted() {
     let mut runtime = runtime();
     assert_eq!(runtime.snapshot.ui_state.sidebar_project, None);
     runtime.snapshot.ui_state.left_sidebar_visible = false;
@@ -18,7 +18,7 @@ fn the_sidebar_project_narrows_both_lists_until_lifted() {
     assert!(event(
         &mut runtime,
         "sidebar_project_set",
-        serde_json::json!({"project": project, "lens": "prs", "show": true})
+        serde_json::json!({"project": project, "lens": "tasks", "show": true})
     ));
     let state = &runtime.snapshot.ui_state;
     assert_eq!(
@@ -28,7 +28,7 @@ fn the_sidebar_project_narrows_both_lists_until_lifted() {
             .map(|p| p.workspace_id.as_str()),
         Some("remote:mini:project:p")
     );
-    assert_eq!(state.sidebar_lens, SidebarLens::Prs);
+    assert_eq!(state.sidebar_lens, SidebarLens::Tasks);
     assert!(state.left_sidebar_visible);
     assert!(!event(
         &mut runtime,
@@ -41,7 +41,7 @@ fn the_sidebar_project_narrows_both_lists_until_lifted() {
         serde_json::json!({"project": null})
     ));
     assert_eq!(runtime.snapshot.ui_state.sidebar_project, None);
-    assert_eq!(runtime.snapshot.ui_state.sidebar_lens, SidebarLens::Prs);
+    assert_eq!(runtime.snapshot.ui_state.sidebar_lens, SidebarLens::Tasks);
 }
 
 fn practice_event(runtime: &mut Runtime, chapter: &str, step: u32, finished: bool) -> bool {
@@ -263,24 +263,40 @@ fn the_lens_and_view_option_are_kept_and_a_hidden_sidebar_opens_on_the_other_len
         serde_json::json!({"view": "project"})
     ));
     assert_eq!(runtime.snapshot.ui_state.task_view, TaskView::Project);
-    // The PR list is the third lens (PRD lane-two-columns B41).
-    assert!(event(
-        &mut runtime,
-        "sidebar_lens_set",
-        serde_json::json!({"lens": "prs"})
-    ));
-    assert_eq!(runtime.snapshot.ui_state.sidebar_lens, SidebarLens::Prs);
+    // The retired PR tab is no longer offered as a live sidebar lens.
     event(
         &mut runtime,
         "sidebar_lens_set",
-        serde_json::json!({"lens": "sessions"}),
+        serde_json::json!({"lens": "prs"}),
     );
     assert!(runtime.snapshot.status.last_error.is_some());
     assert_eq!(
         runtime.snapshot.ui_state.sidebar_lens,
-        SidebarLens::Prs,
-        "a lens this build does not know changes nothing"
+        SidebarLens::Tasks,
+        "a lens this build does not offer changes nothing"
     );
+    // The 태스크 PR-only chip is kept in UI state and survives a whole-state update.
+    assert!(!runtime.snapshot.ui_state.task_pr_only);
+    assert!(event(
+        &mut runtime,
+        "task_pr_only_set",
+        serde_json::json!({"only_prs": true})
+    ));
+    assert!(runtime.snapshot.ui_state.task_pr_only);
+    assert!(!event(
+        &mut runtime,
+        "task_pr_only_set",
+        serde_json::json!({"only_prs": true})
+    ));
+    let stale = super::appearance::ui_state_update(&runtime, serde_json::json!({}));
+    runtime.dispatch_json(&stale);
+    assert!(runtime.snapshot.ui_state.task_pr_only);
+    assert!(event(
+        &mut runtime,
+        "task_pr_only_set",
+        serde_json::json!({"only_prs": false})
+    ));
+    assert!(!runtime.snapshot.ui_state.task_pr_only);
 }
 
 #[test]
@@ -886,6 +902,7 @@ fn with_pull_requests(runtime: &mut Runtime, makers: &[(u32, &str)]) {
             pane_id: pane.into(),
             occurrence: 0,
         }],
+        by_agent: true,
         agent_pane: None,
         checkout_id: None,
         checkout_ids: Vec::new(),

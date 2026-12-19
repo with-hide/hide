@@ -113,11 +113,17 @@ export async function showProjectMemory(page: Page): Promise<void> {
   await showTool(page, "memory");
 }
 
-/** Turns the sidebar to its PR list (PRD lane-two-columns B41). */
-export async function showSidebarPrs(page: Page): Promise<void> {
-  const option = page.locator('[data-sidebar-lens-option="prs"]');
-  if ((await option.getAttribute("aria-pressed")) !== "true") await option.click();
-  await expect(page.locator("[data-sidebar-prs]")).toBeVisible();
+/** Opens the Overview's PR tab (`[data-overview-prs="true"]`). */
+export async function showOverviewPrs(page: Page): Promise<void> {
+  const prs = page.locator('[data-overview-prs="true"]');
+  if (await prs.isVisible().catch(() => false)) return;
+  const tab = page.locator('[data-main-tab="prs"]');
+  if (!(await tab.isVisible().catch(() => false))) {
+    await page.locator('[data-open-overview="true"]').click();
+    await expect(tab).toBeVisible();
+  }
+  await tab.click();
+  await expect(prs).toBeVisible();
 }
 
 /**

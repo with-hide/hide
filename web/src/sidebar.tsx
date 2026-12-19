@@ -73,7 +73,7 @@ import { runSessionRowItem, sessionRowItems } from "./sessionRowMenu";
 import { checkoutMenu, checkoutRemoving, FOLDER_CHECKOUT_ITEMS, folderMenu, primaryCheckout, projectMenu, type MenuHost, type MenuItem } from "./workspaceManage";
 import { projectIssueSource, settingsTarget } from "./projectSettings";
 import { machineName, windowDeviceId, windowFirst } from "./screenMachine";
-import { focusedRemoteDevice, localDeviceId, type AgentRow, type Checkout, type HideAiCheckout, type SessionPull, type SleepingSession, type SnapshotRest, type Workspace } from "./snapshot";
+import { focusedRemoteDevice, localDeviceId, sidebarLensOf, type AgentRow, type Checkout, type HideAiCheckout, type SessionPull, type SleepingSession, type SnapshotRest, type Workspace } from "./snapshot";
 import { useStartPanel } from "./startDraft";
 import { PracticeInvite } from "./components/practice-invite";
 import { HerdrImportLine } from "./HerdrImport";
@@ -92,7 +92,6 @@ import { revealSidebarFocus, sidebarFocusPane, sidebarPanes } from "./sidebarFoc
 import { SidebarLensSwitch, TaskLens } from "./TaskLens";
 import { GuestCheckoutRows, GuestMachineGroups, GuestProjectRows, PeerWorkRows, useGuestInFront, usePeerEntries } from "./GuestWorkRows";
 import { guestFoldInFront, NO_CHECKOUT_ROWS, type GuestLayout } from "./guestWork";
-import { SidebarPrs } from "./SidebarPrs";
 import { noticesOf } from "./notices";
 
 function engineRowLabel(state: string | null, t: TFunction<"translation">): string | null {
@@ -114,7 +113,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   // The rail is shown unless the operator hid it (quick device-rail-badges B1, B6).
   const rail = useShellStore((s) => railShown(s.rest));
   const body = useShellStore((s) => sidebarBody(s.rest));
-  const lens = useShellStore((s) => s.rest?.ui_state?.sidebar_lens ?? "projects");
+  const lens = useShellStore((s) => sidebarLensOf(s.rest?.ui_state?.sidebar_lens));
   // The switch has no chord of its own until the operator binds one (issue 170).
   const overviewChord = useShellStore((s) => commandLabel("overview", s.rest?.ui_state));
   const overviewSelected = useUiStore((s) => s.overviewOpen || s.screen?.kind === "main");
@@ -161,9 +160,9 @@ export function Sidebar({ actions }: { actions: Actions }) {
   };
   // Every device's sidebar lists its Needs You, its Done and its projects (PRD sidebar-titlebar-refresh D-06: no Home row);
   // a device that is not connected shows its name and the way to reconnect, and no stale tree (quick device-rail-badges B3).
-  // Under the head, the 프로젝트 | 태스크 | PR switch picks the list (PRD sidebar-task-lens B1, D-10;
-  // lane-two-columns B41). The 태스크 list keeps an unresponsive device's last rows, dimmed, under its reason (B20).
-  const list = lens === "tasks" ? <TaskLens actions={actions} /> : lens === "prs" ? <SidebarPrs actions={actions} /> : body === "disconnected" ? <DisconnectedDevice actions={actions} /> : <ProjectList actions={actions} />;
+  // Under the head, the 프로젝트 | 태스크 switch picks the list (PRD sidebar-task-lens B1, D-10).
+  // The 태스크 list keeps an unresponsive device's last rows, dimmed, under its reason (B20).
+  const list = lens === "tasks" ? <TaskLens actions={actions} /> : body === "disconnected" ? <DisconnectedDevice actions={actions} /> : <ProjectList actions={actions} />;
 
   return (
     // The width is a CSS variable, set here and on the shell for the top row

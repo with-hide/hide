@@ -100,9 +100,6 @@
   "web/src/PrLinks.tsx": {
     "button": 2
   },
-  "web/src/PrList.tsx": {
-    "button": 4
-  },
   "web/src/ProjectDetail.tsx": {
     "button": 1
   },

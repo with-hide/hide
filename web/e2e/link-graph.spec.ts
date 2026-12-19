@@ -20,7 +20,7 @@ import { openProject, withControl } from "./daemon-actions";
 import { OMP_ID, PI_ID, prepareNativeWriter } from "./session-reader-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { fixtureExecutable, fixtureProgram } from "./platform-fixture";
-import { closeFrontCard, countSent, screenshot, showProjectRow, showSidebarPrs } from "./wire";
+import { closeFrontCard, countSent, screenshot, showOverviewPrs, showProjectRow } from "./wire";
 import { chord } from "./chords";
 import { animationsFinished } from "./wait";
 import { initGithubRepository } from "./github-remote";
@@ -139,10 +139,7 @@ function writeSessions(projects: string, cwd: string): Record<string, string> {
 async function openCard(page: Page, number: number, fresh = true): Promise<Locator> {
   // The repository's own row opens its main checkout, whose row is drawn only while it holds an agent or the focus.
   if (fresh) await (await showProjectRow(page, page.locator("[data-project]", { hasText: "repo" }).locator("[data-project-row]"))).click({ position: { x: 12, y: 8 } });
-  await showSidebarPrs(page);
-  // Waiting starts folded (B7); a group opens from its header.
-  await page.locator('[data-pr-group] [data-pr-focus="group"]').first().waitFor({ timeout: 30_000 });
-  for (const header of await page.locator('[data-pr-group][data-folded="true"] [data-pr-focus="group"]').all()) await header.click();
+  await showOverviewPrs(page);
   await page.locator(`[data-pr-row="${number}"]`).click({ timeout: 30_000 });
   const card = page.locator(`[data-card] [data-pr-card="${number}"]`);
   // The timeline is never folded (PRD pr-card-and-session-record-redesign D-03).

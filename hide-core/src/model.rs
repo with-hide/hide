@@ -5599,15 +5599,13 @@ fn serialize_interface_language<S: serde::Serializer>(
 }
 
 /// Which list the sidebar shows under its head (PRD sidebar-task-lens
-/// D-10; lane-two-columns D-20): the projects tree, every task of the rail's
-/// device, or every pull request of its projects.
+/// D-10): the projects tree or every task of the rail's device.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarLens {
     #[default]
     Projects,
     Tasks,
-    Prs,
 }
 
 impl SidebarLens {
@@ -5615,8 +5613,16 @@ impl SidebarLens {
         match value {
             "projects" => Some(Self::Projects),
             "tasks" => Some(Self::Tasks),
-            "prs" => Some(Self::Prs),
             _ => None,
+        }
+    }
+
+    /// Reads a persisted `sidebar_lens` from `core-state.json`: the retired
+    /// `"prs"` tab opens as `Tasks` as a transition path.
+    pub fn parse_stored(value: &str) -> Option<Self> {
+        match value {
+            "prs" => Some(Self::Tasks),
+            _ => Self::parse(value),
         }
     }
 
@@ -5624,7 +5630,6 @@ impl SidebarLens {
         match self {
             Self::Projects => "projects",
             Self::Tasks => "tasks",
-            Self::Prs => "prs",
         }
     }
 }
@@ -5903,10 +5908,14 @@ pub struct UiStateSnapshot {
     /// How the 태스크 list groups its tasks (D-11), kept like the lens.
     #[serde(default)]
     pub task_view: TaskView,
-    /// The one project both of the sidebar's 태스크 and PR lists show, or
-    /// every project; kept like the lens.
+    /// The one project the sidebar's 태스크 list shows, or every project; kept
+    /// like the lens.
     #[serde(default)]
     pub sidebar_project: Option<SidebarProject>,
+    /// Whether the 태스크 list keeps only rows carrying a pull request; kept
+    /// like `sidebar_project` so it survives a reload.
+    #[serde(default)]
+    pub task_pr_only: bool,
     /// Practice mode's progress, by chapter id (`practice_progress_set`):
     /// the learner's place in each onboarding chapter, kept like the lens so
     /// a relaunch resumes it. At most [`PRACTICE_CHAPTER_LIMIT`] chapters.
@@ -7000,6 +7009,7 @@ impl Default for UiStateSnapshot {
             sidebar_lens: SidebarLens::default(),
             task_view: TaskView::default(),
             sidebar_project: None,
+            task_pr_only: false,
             practice: BTreeMap::new(),
             practice_invite_closed: false,
             moving_cards: Vec::new(),
@@ -10761,10 +10771,10 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "session_group", &session_groups);
         checked.insert("session_group");
-        let lenses = [SidebarLens::Projects, SidebarLens::Tasks, SidebarLens::Prs];
+        let lenses = [SidebarLens::Projects, SidebarLens::Tasks];
         for variant in lenses {
             match variant {
-                SidebarLens::Projects | SidebarLens::Tasks | SidebarLens::Prs => {}
+                SidebarLens::Projects | SidebarLens::Tasks => {}
             }
         }
         assert_wire(&contract, "sidebar_lens", &lenses);

@@ -146,12 +146,12 @@ export type AutomationPlace = {
 export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
 
 /**
- * The Overview's five tabs share the selected device and project, except
+ * The Overview's six tabs share the selected device and project, except
  * account usage. Work is the first visit; reopening remembers the last tab.
  */
-export type MainView = "work" | "projects" | "backlog" | "history" | "usage";
+export type MainView = "work" | "prs" | "projects" | "backlog" | "history" | "usage";
 
-export const MAIN_VIEWS: readonly MainView[] = ["work", "projects", "backlog", "history", "usage"];
+export const MAIN_VIEWS: readonly MainView[] = ["work", "prs", "projects", "backlog", "history", "usage"];
 
 /** The panel open beside an Overview tab: a session's record at Home (B16; PRD sidebar-task-lens B17), a backlog item (B31) or a project (B57). */
 export type OverviewPanel =
@@ -174,6 +174,8 @@ export type OverviewPlace = {
   backlogLabels: readonly string[];
   /** The Projects rows stand by disk size (B52). */
   bySize: boolean;
+  /** The Overview PR tab's active chip filter. */
+  prFilter: import("./prWork").OverviewPrFilter;
   /** Folds the operator opened, by key (`more:<project>`, `quiet`). */
   open: readonly string[];
 };
@@ -186,7 +188,7 @@ export type OverviewPlace = {
  */
 export type OverviewReveal = { deviceId: string; paneId: string; sessionId: string };
 
-export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, open: [] };
+export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, prFilter: "all", open: [] };
 
 /** `folds` with `fold` opened, or closed again when it was open. */
 export function toggledFold(folds: readonly string[], fold: string): string[] {

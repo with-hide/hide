@@ -34,7 +34,7 @@ Focus visibility uses current header geometry, so a row under a header is reveal
 
 ### Sidebar hierarchy
 
-This is the 프로젝트 list; the `프로젝트 | 태스크` switch above it, ⇧⌘B, and the 태스크 list are in [The sidebar's 태스크 list](overview.md#tasks-card-tabs-and-the-pr-list) (PRD sidebar-task-lens B1-B3).
+This is the 프로젝트 list; the two-tab `프로젝트 | 태스크` switch above it (`PR` removed; ⇧⌘B toggles strictly between the two, and a stored `prs` lens opens as 태스크) and the 태스크 list, with its `PR 있는 것 N` filter chip beside the project filter (`ui_state.task_pr_only`, keeping only rows carrying a pull request from `rowPulls`/`prMarkParts` across 내 차례, 작업 중 and 쉬는 중, clearing on a second press, surviving reload), are in [The sidebar's 태스크 list](overview.md#tasks-card-tabs-and-the-pr-list) (PRD sidebar-task-lens B1-B3; mission-170).
 The sidebar hierarchy is Project > Workspace > Group > Tab > Agents; a Workspace corresponds to one checkout path, including a plain folder.
 Two checkouts of one repository share a project cycle.
 A project is always a repository and a worktree is always a checkout under it: a worktree whose folder was removed while a pane still sits in it, or that a registration still names, stays a row of its repository, drawn as a missing folder, and is never a project of its own.
@@ -150,7 +150,7 @@ The same root-only sidebar and 태스크 list rules apply while an SSH device is
 A checkout whose root came from another checkout prefixes its purpose line with the Return glyph and the parent checkout's branch, adding `+N` when more than one external root raised it.
 Folding a project by its row or chevron, or using a checkout chevron changes the list only: the center, the focused pane and tab, read state, groups and running processes stay as they were.
 Before the first snapshot arrives the Agents and Projects lists say they are connecting rather than drawing an empty list, and a local Projects list with no registered project says so in a line with no button of its own.
-A device's projects stand under their own `프로젝트` head, below its Needs You and Done, drawn whether or not a project is registered; the head's `+`, whose hint is `프로젝트 추가` with the current chord (`⇧⌘N`, `Alt+Shift+N` off macOS; none in a browser tab), is the sidebar's one Add project, in the shape of the bot column's head (operator decision 2026-12-02, replacing the Add project row under the `미션` row of PRD first-run-onboarding B51, B52); the 태스크 and PR lists add none.
+A device's projects stand under their own `프로젝트` head, below its Needs You and Done, drawn whether or not a project is registered; the head's `+`, whose hint is `프로젝트 추가` with the current chord (`⇧⌘N`, `Alt+Shift+N` off macOS; none in a browser tab), is the sidebar's one Add project, in the shape of the bot column's head (operator decision 2026-12-02, replacing the Add project row under the `미션` row of PRD first-run-onboarding B51, B52); the 태스크 list adds none.
 The sidebar has no Home row (PRD sidebar-titlebar-refresh D-06, D-07; Hide keeps no Home since PRD retire-hide-home): an agent started with no project's row is found and opened from Needs You and Done, the 태스크 list and ⌘K, and ⌥n numbers the visible rows.
 Every device's sidebar starts with the top line (New agent and Search) and the shared Overview row, under the device title in the window's top row, followed by one project/checkout/root list with no mode strip.
 Overview shows its glyph, label, Needs You count and current shortcut; zero, an absent snapshot or a disconnected device hides the count.
@@ -237,4 +237,4 @@ Search continues to index the complete project tree; choosing a folded result br
 ### Tools and Overview
 
 The rail's tools are the Project tool, Memory and Changes (History), with the file tree's folder among them, which opens the tree in the viewing column's list column (mission-152), and the desk's button alone above them (PRD lane-two-columns B2, B3; lane-desk-pair-view B14); the device's task list is the sidebar's, described in [The sidebar's 태스크 list](overview.md#tasks-card-tabs-and-the-pr-list).
-The top row's Overview button opens [Overview](overview.md#overview), `Work · Projects · Backlog · History · Usage`, with device and optional project scope for the four device views and global core-machine scope for Usage.
+The top row's Overview button opens [Overview](overview.md#overview), `Work · PR · Projects · Backlog · History · Usage`, with device and optional project scope for the five device views and global core-machine scope for Usage.

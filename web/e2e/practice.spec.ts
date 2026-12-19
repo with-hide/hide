@@ -333,11 +333,13 @@ test("the GitLab chapter draws a gitlab.com merge request by its host beside a G
   await withPractice(page, async (practice) => {
     await playFromList(practice, "gitlab");
     const layer = practice.locator('[data-practice-chapter="gitlab"] [data-practice-layer]');
-    await pressTo(practice, "gitlab", 3);
-    await expect(layer).toHaveAttribute("data-practice-step", "card");
+    await pressTo(practice, "gitlab", 1);
+    await expect(layer).toHaveAttribute("data-practice-step", "mark");
     const merge = practice.locator('[data-pr="12"][data-pr-project="shop-api"]');
     await expect(merge.locator("[data-pr-mark]")).toHaveText("!12");
     await expect(practice.locator('[data-pr="41"][data-pr-project="web"] [data-pr-mark]')).toHaveText("#41");
+    await pressTo(practice, "gitlab", 3);
+    await expect(layer).toHaveAttribute("data-practice-step", "card");
     const card = practice.locator('[data-pr-card="12"][data-pr-card-project="shop-api"]');
     await expect(card.locator("[data-pr-card-number] [data-pr-mark]")).toHaveText("!12");
     await expect(card.locator("[data-pr-card-github]")).toHaveText("View on GitLab");

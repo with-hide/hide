@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { TreeRow } from "./agentRow";
 import { numberedTarget } from "./keyboard";
 import { computerTiles, numberedComputers } from "./computers";
-import { agentListOrder, numberedPanes, numberedTabs, numberOf, sidebarAgentNumbers, sidebarNumbers, taskListOrder } from "./numbering";
+import { agentListOrder, numberedList, numberedPanes, numberedTabs, numberOf, sidebarAgentNumbers, sidebarNumbers, taskListOrder } from "./numbering";
 import type { AgentLayout } from "./agentLayout";
 import type { TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 
@@ -252,6 +252,18 @@ describe("⌥n over the 태스크 list (sidebar-task-lens)", () => {
     const state = { rest: rest("projects"), agents: rows };
     expect([...sidebarNumbers(state, { raisedOpen: [], taskFoldsOpen: ["rest:"] }).values()]).toEqual([...numberedPanes(agentListOrder(state)).values()]);
     expect([...sidebarNumbers(state, { raisedOpen: [], taskFoldsOpen: [] }).values()]).not.toEqual(["ask", "works", "parent", "waits"]);
+  });
+
+  it("treats a retired prs lens as tasks and narrows ⌥n when task_pr_only is on", () => {
+    const retired = rest("tasks");
+    retired.ui_state = { ...retired.ui_state, sidebar_lens: "prs" as unknown as "tasks" };
+    expect(numberedList(retired)).toBe("tasks");
+    const withPr = rows.map((item) => item.pane_id === "works"
+      ? { ...item, pulls: { pulls: [{ number: 42, title: "Fix", url: "https://github.com/acme/repo/pull/42", state: "mergeable" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null }] } }
+      : item);
+    const filtered = rest("tasks");
+    filtered.ui_state = { ...filtered.ui_state, task_pr_only: true };
+    expect(taskListOrder({ rest: filtered, agents: withPr }, [])).toEqual(["works"]);
   });
 });
 

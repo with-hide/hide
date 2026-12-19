@@ -35,7 +35,7 @@ import { Slider } from "../components/ui/slider";
 import { Toast, TOAST_INFO_MS } from "../components/ui/toast";
 import { Switch } from "../components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
+import { ToggleChip, ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS } from "../bots";
 import { cn } from "../lib/utils";
 import { Hint, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip";
@@ -222,6 +222,7 @@ const renderers: Renderers = {
     "Extra Small": () => <GalleryToggle size="xs" />,
     "Swatch": () => <GallerySwatch />,
     "Chip": () => <GalleryChips />,
+    "Tint": () => <GalleryTintChips />,
     "Swatch Hover": () => <GallerySwatch state="hover" />,
     "Swatch Focus": () => <GallerySwatch state="focus" />,
   },
@@ -448,6 +449,23 @@ function GalleryChips() {
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
+  );
+}
+
+function GalleryTintChips() {
+  return (
+    <div className="flex flex-wrap items-center gap-md">
+      <ToggleGroup type="single" variant="tint" defaultValue="review" aria-label="PR filter">
+        {[["review", "리뷰 기다림", 3], ["agent", "에이전트가 연 것", 4], ["other", "다른 사람", 3], ["all", "전체", null]].map(([value, label, count]) => (
+          <ToggleGroupItem key={String(value)} value={String(value)} variant="tint" size="sm" className="px-sm">
+            {label}
+            {count !== null ? <span className="tabular-nums opacity-(--opacity-secondary)">{count}</span> : null}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <ToggleChip defaultPressed variant="tint" size="xs" className="tabular-nums">PR 있는 것 3</ToggleChip>
+      <ToggleChip variant="tint" size="xs" className="tabular-nums">PR 있는 것 3</ToggleChip>
+    </div>
   );
 }
 

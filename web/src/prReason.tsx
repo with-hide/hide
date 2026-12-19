@@ -11,7 +11,7 @@ import { cn } from "./lib/utils";
 // the times counted on the window's one clock.
 
 /** The tone a group's reason is drawn in; the leading word stays in the text colour. */
-export const GROUP_TONE: Record<PrGroupId, string> = {
+const GROUP_TONE: Record<PrGroupId, string> = {
   needs_you: "text-warning",
   working: "text-status-working",
   blocked: "text-pr-failed",
