@@ -2317,6 +2317,11 @@ impl<'g> Engine for OwnEngine<'g> {
         Ok(())
     }
 
+    fn retry_failed_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
+        self.check()?;
+        self.retry_failed_pane_now(pane)
+    }
+
     fn focus_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
         self.check()?;
         self.topology().focus_pane(pane)?;

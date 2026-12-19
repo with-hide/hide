@@ -2561,9 +2561,11 @@ impl Inner {
         // than on that attempt's retry clock (a late answer of the earlier
         // generation is dropped). A pane that never gets a
         // holder (closed, or its holder ended) stays on that clock.
-        let holder_arrived = matches!(entry.lifecycle.state, "unavailable" | "starting")
+        let holder_arrived = ((matches!(entry.lifecycle.state, "unavailable" | "starting")
             && !entry.attempted_as_holder
-            && shared.attacher.keeps_own_size(pane);
+            && shared.attacher.keeps_own_size(pane))
+            || (entry.lifecycle.exit_category.as_deref() == Some("holder_start_failed")
+                && shared.attacher.holds(pane)));
         let allowed = entry.session.is_none()
             && (refused_at_cap
                 || holder_arrived

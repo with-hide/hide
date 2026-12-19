@@ -290,7 +290,9 @@ impl Runtime {
         let mut active_pane_ids = active_pane_ids.iter().cloned().collect::<Vec<_>>();
         active_pane_ids.sort();
         for pane_id in active_pane_ids {
-            changed |= self.request_terminal_control(&pane_id);
+            if self.failed_terminal_id(&pane_id).is_none() {
+                changed |= self.request_terminal_control(&pane_id);
+            }
         }
         changed
     }
@@ -333,6 +335,7 @@ impl Runtime {
             .collect::<HashSet<_>>();
         self.panes_closing
             .retain(|pane_id| keep(pane_id) || close_held_panes.contains(pane_id));
+        self.failed_pane_retries.retain(|pane_id| keep(pane_id));
         // A closed pane's waiting words go with it (PRD desk-queue B27).
         self.input_queue_follow_panes(&keep);
         before != self.terminal_state_len()
@@ -1468,6 +1471,9 @@ impl Runtime {
     /// is; its node keeps that rule too, so a repeated sync update asks for
     /// nothing twice.
     pub(super) fn request_terminal_control(&mut self, pane_id: &str) -> bool {
+        if self.failed_terminal_id(pane_id).is_some() {
+            return false;
+        }
         let allowed = self
             .terminal_states
             .get(pane_id)
@@ -1509,6 +1515,127 @@ impl Runtime {
             format!("Reconnect requested for pane {pane_id}"),
         );
         self.attach_terminal(pane_id, true);
+    }
+
+    /// The operator's Retry on a pane whose restore or initial start failed:
+    /// spawns one worker off `Mutex<Runtime>` to call `Engine::retry_failed_pane`
+    /// on this machine's engine or on the pane's connected device's engine.
+    pub(super) fn request_failed_pane_retry(&mut self, pane_id: &str) -> bool {
+        if self.failed_pane_retries.contains(pane_id) {
+            return false;
+        }
+        let target = if let Some(device) = crate::address::pane_device(pane_id) {
+            let Some(engine) = self.device_engine(device) else {
+                self.set_error(
+                    "pane.retry_device_disconnected",
+                    format!("Device {device} is not connected; cannot retry pane {pane_id}"),
+                    true,
+                );
+                return true;
+            };
+            let Some(engine_pane_id) = crate::address::pane_of(pane_id, device) else {
+                self.set_error(
+                    "pane.retry_failed",
+                    format!("Pane {pane_id} does not name a pane on {device}"),
+                    false,
+                );
+                return true;
+            };
+            let Some(worker) = self.worker_context.as_ref() else {
+                self.set_error(
+                    "pane.retry_failed",
+                    format!("No worker context available to retry pane {pane_id}"),
+                    false,
+                );
+                return true;
+            };
+            (
+                engine,
+                engine_pane_id.to_owned(),
+                worker.runtime.clone(),
+                worker.notifier.clone(),
+            )
+        } else {
+            let Some(live) = self.live.as_ref() else {
+                self.set_error(
+                    "pane.retry_failed",
+                    format!("No live engine connection to retry pane {pane_id}"),
+                    false,
+                );
+                return true;
+            };
+            (
+                Arc::clone(&live.engine),
+                pane_id.to_owned(),
+                live.runtime.clone(),
+                live.notifier.clone(),
+            )
+        };
+        let (engine, engine_pane_id, runtime, notifier) = target;
+        self.failed_pane_retries.insert(pane_id.to_owned());
+        self.push_diagnostic(
+            "pane.retry.requested",
+            format!("Retry requested for failed pane {pane_id}"),
+        );
+        let scoped_pane_id = pane_id.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-pane-retry".into())
+            .spawn(move || {
+                let result = engine.retry_failed_pane(
+                    crate::engine::Wait::Each(Duration::from_secs(60)),
+                    &engine_pane_id,
+                );
+                let Some(runtime) = runtime.upgrade() else {
+                    return;
+                };
+                let changed = match runtime.lock() {
+                    Ok(mut guard) => guard.ingest_failed_pane_retry(&scoped_pane_id, result),
+                    Err(_) => return,
+                };
+                drop(runtime);
+                if changed {
+                    notifier.notify();
+                }
+            });
+        if let Err(error) = spawned {
+            self.failed_pane_retries.remove(pane_id);
+            self.set_error(
+                "pane.retry_failed",
+                format!("Could not start retry worker for pane {pane_id}: {error}"),
+                true,
+            );
+        }
+        true
+    }
+
+    pub(crate) fn ingest_failed_pane_retry(
+        &mut self,
+        pane_id: &str,
+        result: Result<(), crate::engine::EngineError>,
+    ) -> bool {
+        self.failed_pane_retries.remove(pane_id);
+        match result {
+            Ok(()) => {
+                self.push_diagnostic(
+                    "pane.retry.succeeded",
+                    format!("Restarted failed pane {pane_id}"),
+                );
+                self.attach_terminal(pane_id, true);
+                true
+            }
+            Err(error) => {
+                self.push_diagnostic(
+                    "pane.retry.failed",
+                    format!("Retry failed for pane {pane_id}: {error}"),
+                );
+                self.set_error(
+                    "pane.retry_failed",
+                    format!("Could not restart pane {pane_id}: {error}"),
+                    true,
+                );
+                true
+            }
+        }
     }
 
     /// Tells the nodes what changed among the panes on screen, the agents
@@ -1563,6 +1690,7 @@ impl Runtime {
             let elsewhere = self.panes_on_screen_elsewhere().collect::<HashSet<_>>();
             let returning = shown
                 .iter()
+                .filter(|pane_id| self.failed_terminal_id(pane_id).is_none())
                 .filter(|pane_id| match self.terminal_states.get(*pane_id) {
                     Some(state) => state.state == "released",
                     None => {

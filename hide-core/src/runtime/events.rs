@@ -2901,6 +2901,14 @@ impl Runtime {
                     .navigator
                     .workspaces
                     .iter()
+                    .chain(
+                        self.snapshot
+                            .status
+                            .remote
+                            .iter()
+                            .filter_map(|status| status.session.as_ref())
+                            .flat_map(|session| session.workspaces.iter()),
+                    )
                     .flat_map(|workspace| workspace.checkouts.iter())
                     .flat_map(|checkout| checkout.tabs.iter())
                     .flat_map(|tab| tab.panes.iter())
@@ -2912,6 +2920,9 @@ impl Runtime {
                         false,
                     );
                     return true;
+                }
+                if self.failed_terminal_id(&pane_id).is_some() {
+                    return self.request_failed_pane_retry(&pane_id);
                 }
                 self.reconnect_terminal(&pane_id);
                 true

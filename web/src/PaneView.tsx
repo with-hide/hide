@@ -612,8 +612,11 @@ export const PaneView = memo(function PaneView({
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
             <p className="text-subhead text-foreground" role="status">{t("panes.restore.failed")}</p>
             <p className="max-w-full break-all text-caption text-muted-foreground">{pane.cwd}</p>
-            <p className="max-w-full text-caption text-muted-foreground">{t("panes.restore.explanation")}</p>
-            <Button size="sm" variant="outline" onClick={() => actions.closePane(paneId)}>{t("panes.restore.close")}</Button>
+            <p className="max-w-full break-keep text-caption text-muted-foreground">{t("panes.restore.explanation")}</p>
+            <div className="mt-xs flex flex-wrap items-center justify-center gap-sm">
+              <Button size="sm" variant="secondary" disabled={offline} data-pane-restore-retry={paneId} onClick={() => actions.reconnectPane(paneId)}>{t("panes.restore.retry")}</Button>
+              <Button size="sm" variant="outline" onClick={() => actions.closePane(paneId)}>{t("panes.restore.close")}</Button>
+            </div>
           </div>
         ) : sleep ? <SleepBody paneId={paneId} sleep={sleep} actions={actions} /> : null}
         {header?.notice && !caption?.reconnects && !sleep && !pane.failed_terminal_id ? <PaneNoticeBody notice={header.notice} /> : null}
@@ -621,9 +624,7 @@ export const PaneView = memo(function PaneView({
           <button
             type="button"
             className="absolute inset-0 flex items-center justify-center bg-card text-caption text-subtle-foreground"
-            onClick={() =>
-              dispatch({ schema_version: 2, kind: "reconnect_pane", payload: { pane_id: paneId } })
-            }
+            onClick={() => actions.reconnectPane(paneId)}
           >
             {caption.text}
           </button>

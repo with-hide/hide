@@ -402,6 +402,15 @@ pub(crate) trait Engine: Send + Sync {
     /// id.
     fn split_replacement(&self, wait: Wait, pane: &str, cwd: &str, env: Env) -> Answer<String>;
     fn close_pane(&self, wait: Wait, pane: &str) -> Answer<()>;
+    /// Retries starting the holder for a pane whose restore or initial start
+    /// failed: settles any stale record, clears the failure, starts a fresh
+    /// holder in its saved folder, and resumes its saved agent session if any.
+    fn retry_failed_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
+        Err(EngineError::Refused {
+            code: "retry_unsupported".to_owned(),
+            message: format!("pane {pane} cannot be retried on this engine"),
+        })
+    }
     fn focus_pane(&self, wait: Wait, pane: &str) -> Answer<()>;
     /// Names a pane; `None` clears its name.
     fn rename_pane(&self, wait: Wait, pane: &str, label: Option<&str>) -> Answer<()>;
