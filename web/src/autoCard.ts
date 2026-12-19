@@ -189,7 +189,9 @@ export function rowLine(automation: AutoFacts, words: Words): { text: string; tu
 export function rowWhen(automation: AutoFacts, words: Words): string {
   const { t, language, zone, now } = words;
   if (automation.schedule.kind !== "once") return scheduleText(readsAs(automation), language, t);
-  return automation.next_run_at_unix_ms != null ? whenText(automation.next_run_at_unix_ms, now, zone, language, t) : onceText(automation.schedule, language, t);
+  // A call put off (`30분 뒤에 다시`) next rings at its new time, which the once time no longer names.
+  const next = automation.again_at_unix_ms ?? automation.next_run_at_unix_ms;
+  return next != null ? whenText(next, now, zone, language, t) : onceText(automation.schedule, language, t);
 }
 
 /**
@@ -258,7 +260,7 @@ export function threadAuto(thread: number, automations: readonly AutoFacts[]): T
   for (const automation of automations) {
     if (automation.thread?.number !== thread) continue;
     const kind = autoKind(automation);
-    const next = autoEnded(automation) || automation.paused ? null : automation.next_run_at_unix_ms;
+    const next = autoEnded(automation) || automation.paused ? null : (automation.again_at_unix_ms ?? automation.next_run_at_unix_ms);
     if (found === null) found = { kind, next };
     else found = { kind: found.kind === "repeat" || kind === "repeat" ? "repeat" : "clock", next: found.next === null ? next : next === null ? found.next : Math.min(found.next, next) };
   }

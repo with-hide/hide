@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoMark, bottomAsks, endText, lastText, replyCards, runShow, threadAuto, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoMark, bottomAsks, endText, lastText, replyCards, rowWhen, runShow, threadAuto, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -113,6 +113,10 @@ describe("an automation's one thread", () => {
     expect(threadAuto(170, [at(170, {})])).toEqual({ kind: "repeat", next: NOW + 9 * 3_600_000 });
     expect(threadAuto(131, [at(131, { schedule: once("2026-12-19"), next_run_at_unix_ms: NOW + 5 }), at(131, { schedule: once("2026-12-20"), next_run_at_unix_ms: NOW + 1 })])).toEqual({ kind: "clock", next: NOW + 1 });
     expect(threadAuto(9, [at(170, {})])).toBeNull();
+    // A call put off rings next at its new time, in the thread's mark and on its row alike (S7).
+    const later = at(132, { schedule: once("2026-12-19"), notify: "call", next_run_at_unix_ms: null, thread: { number: 132, bot: "creator", state: "done" }, again_at_unix_ms: NOW + 30 * 60_000 });
+    expect(threadAuto(132, [later])).toEqual({ kind: "clock", next: NOW + 30 * 60_000 });
+    expect(rowWhen(later, words)).toBe("오늘 00:30");
   });
 });
 
