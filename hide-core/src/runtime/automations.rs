@@ -1344,6 +1344,13 @@ impl Runtime {
         self.automations_changed(true);
     }
 
+    /// Whether automation `id` is a bot automation that writes to bot `bot`.
+    pub(super) fn automation_writes_to(&self, id: &str, bot: &str) -> bool {
+        self.automations.book.automations.iter().any(|automation| {
+            automation.id == id && automation.bot().is_some_and(|run| run.id == bot)
+        })
+    }
+
     /// Whether thread `thread` is the one a bot automation's runs wake,
     /// one that ended included: its result is a run's.
     pub(super) fn automation_owns_thread(&self, thread: u64) -> bool {

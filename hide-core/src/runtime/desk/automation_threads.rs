@@ -119,9 +119,7 @@ impl Runtime {
             return;
         };
         let owner = self.desk.bots.owner(line.bot.as_deref());
-        let writes_here = self.automations.book.automations.iter().any(|automation| {
-            automation.id == id && automation.bot().is_some_and(|bot| bot.id == owner)
-        });
+        let writes_here = self.automation_writes_to(id, owner);
         if !line.is_conversation() || !writes_here || self.desk_work_anchor(thread).is_err() {
             return;
         }
