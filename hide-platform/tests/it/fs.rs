@@ -1393,13 +1393,14 @@ fn queued_lock_waiters_are_served_in_fifo_order_without_starvation() {
         let order = Mutex::new(Vec::new());
         let (first_holds, first_holding) = std::sync::mpsc::channel();
         let (allow_first_drop, first_can_drop) = std::sync::mpsc::channel();
+        let mut first_can_drop = Some(first_can_drop);
 
         thread::scope(|scope| {
             let mut handles = Vec::new();
             for id in 0..5usize {
                 let (entered_tx, entered_rx) = std::sync::mpsc::channel();
                 let first_holds = first_holds.clone();
-                let first_can_drop = if id == 0 { Some(&first_can_drop) } else { None };
+                let first_can_drop = if id == 0 { first_can_drop.take() } else { None };
                 let order = &order;
                 handles.push(scope.spawn(move || {
                     let guard = locked(acquire(Duration::from_secs(20), &|| {
