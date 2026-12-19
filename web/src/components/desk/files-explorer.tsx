@@ -2,14 +2,13 @@
 // folder first and unfolded, then what its threads made. The room decides which project is unfolded (`filesProject` in
 // `deskRoom.ts`) and draws the unfolded project's tree (`ExplorerTree inline`); this draws the rows around it.
 
-import { ChevronRightIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { ChevronRightIcon, GlobeIcon, PlusIcon, SearchIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { RoomProject } from "../../deskBots";
 import { fileIcon, folderIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { MadeFile } from "../../filesTab";
-import { nameParts } from "../../settings/skillsMcp";
+import { nameParts, type MadeFile } from "../../filesTab";
 import { FileMark } from "../file-mark";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -28,9 +27,9 @@ const MARK = "size-(--size-tree-mark)";
  * The column (frame 22, P1; frame 23 section 1): `프로젝트 n` with ⌘P's search at its right; one row per project of the
  * bot (`projects`, the core's order, the start folder first), drawn as the tree's folder rows are (its folder mark, its
  * weight and size), with `시작 폴더` on the start folder, the number of its threads alone on the others (`스레드 n개` on
- * hover), and `폴더 없음` on one whose folder is gone; the unfolded one's tree (`tree`) under its row; `프로젝트 추가`;
- * then `스레드가 만든 것`, each file with its kind's mark, its name shortened in the middle so its end stays
- * (`nameParts`), and the `#n` of the thread that opened it. With no project, `start` (`시작 폴더 정하기`) stands in the
+ * hover), and one whose folder is gone muted with `폴더 없음`; the unfolded one's tree (`tree`) under its row; `프로젝트 추가`;
+ * then `스레드가 만든 것`, each with its kind's mark (a page's globe, a file's type by its name, as `ViewKindMark`
+ * draws them), its name shortened in the middle so its end stays (`nameParts`), and the `#n` of the thread that opened it. With no project, `start` (`시작 폴더 정하기`) stands in the
  * projects' place.
  */
 export function FilesExplorer({ projects, unfolded, tree, made, start, onProject, onAdd, onMade, onSearch }: {
@@ -64,11 +63,11 @@ export function FilesExplorer({ projects, unfolded, tree, made, start, onProject
           const threads = t("desk.files.threads", { count: row.count });
           return (
             <div key={row.project.id} className={cn("flex flex-col", open ? "min-h-0 shrink" : "shrink-0")}>
-              {/* A gone folder cannot unfold, and says why in words rather than by fading (frame 23). */}
+              {/* A gone folder cannot unfold: muted, it says why in words (frame 23). */}
               <RowButton className={cn(ROW, "disabled:opacity-100")} aria-expanded={open} disabled={gone} onClick={() => onProject(row.project.id)} data-desk-files-project={row.project.id} data-desk-files-open={open ? "true" : undefined}>
                 <ChevronRightIcon aria-hidden="true" className={cn(MARK, "shrink-0 text-muted-foreground", open && "rotate-90")} />
-                <FileMark icon={folderIcon(row.project.label, open)} className={MARK} />
-                <span className="min-w-0 truncate text-foreground">{row.project.label}</span>
+                <FileMark icon={folderIcon(row.project.label, open)} className={cn(MARK, gone && "opacity-(--opacity-dimmed)")} />
+                <span className={cn("min-w-0 truncate", gone ? "text-muted-foreground" : "text-foreground")}>{row.project.label}</span>
                 {row.start ? <Badge variant="outline" className="shrink-0 font-normal" data-desk-files-start="true">{t("desk.files.start")}</Badge> : null}
                 {gone ? (
                   <span className="ml-auto shrink-0 text-caption text-muted-foreground" data-desk-files-gone="true">{t("desk.files.gone")}</span>
@@ -96,10 +95,12 @@ export function FilesExplorer({ projects, unfolded, tree, made, start, onProject
                 const { head, tail } = nameParts(file.label);
                 return (
                   <RowButton key={`${file.device_id}:${file.path ?? file.url ?? file.id}`} className={ROW} title={file.path ?? file.url ?? file.label} aria-label={`${file.label} #${file.thread}`} onClick={() => onMade(file)} data-desk-files-made-row={file.id} data-desk-glance-unseen={file.seen ? undefined : "true"}>
-                    <FileMark icon={fileIcon(file.path ?? file.label)} className={MARK} />
-                    <span className="flex min-w-0 flex-1 overflow-hidden text-foreground" data-desk-files-made-name="true">
+                    {file.path === null ? <GlobeIcon aria-hidden="true" className={cn(MARK, "shrink-0 text-muted-foreground")} data-desk-files-made-mark="page" /> : <FileMark icon={fileIcon(file.label)} className={MARK} data-desk-files-made-mark="file" />}
+                    {/* The front gives way first; the end keeps its width until it alone is wider than the line, and is then
+                        cut too, with its own ellipsis. */}
+                    <span className="flex min-w-0 flex-1 text-foreground" data-desk-files-made-name={tail}>
                       {head ? <span className="min-w-0 truncate">{head}</span> : null}
-                      <span className="shrink-0 whitespace-nowrap">{tail}</span>
+                      <span className="max-w-full shrink-0 truncate">{tail}</span>
                     </span>
                     <span className="shrink-0 text-caption text-muted-foreground tabular-nums">#{file.thread}</span>
                   </RowButton>

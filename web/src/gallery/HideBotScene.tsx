@@ -61,7 +61,7 @@ export const HIDE_BOT_SCENES = [
   { state: "projects-none", label: "개요 C: a bot with no start folder works as well; its threads stand under 프로젝트 없음" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
-  { state: "files-tab", label: "파일 탭 (Doop 22 P1, 3, 23): 프로젝트 3, creator unfolded with 시작 폴더 and its tree, hide-app folded with its threads' number, herdr-ide's folder gone (폴더 없음), 프로젝트 추가, 스레드가 만든 것 with each file's mark, two screenshots cut in the middle, and #n; 구성안.md open under its project path, 서식/원문, copy and the thread that opened it (mission-168)" },
+  { state: "files-tab", label: "파일 탭 (Doop 22 P1, 3, 23): 프로젝트 3, creator unfolded with 시작 폴더 and its tree, hide-app folded with its threads' number, old-site's folder gone (폴더 없음), 프로젝트 추가, 스레드가 만든 것 with each file's mark, two screenshots cut in the middle, and #n; 구성안.md open under its project path, 서식/원문, copy and the thread that opened it (mission-168)" },
   { state: "files-none", label: "파일 탭, no project (Doop 22): 시작 폴더 정하기 and 스레드가 만든 것 alone (mission-168)" },
   { state: "overview-first", label: "파일 탭 ②: a first bot with no start folder; with nothing open the tab says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134, mission-168)" },
   { state: "overview-zero", label: "파일 탭 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134, mission-168)" },
@@ -227,7 +227,7 @@ const CASE_PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/cr
 const CREATOR = { id: "ws-creator", label: "creator" };
 const APP = { id: "ws-hide-app", label: "hide-app" };
 /** A project the bot's threads worked in whose folder Hide no longer lists. */
-const OLD = { id: "ws-herdr-ide", label: "herdr-ide" };
+const OLD = { id: "ws-old-site", label: "old-site" };
 type ProjectCase = {
   bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS;
   /** 개요's parts in the order the core sends them for these rows (`overview.rs`), `null` for `프로젝트 없음`. */
