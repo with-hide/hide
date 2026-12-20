@@ -2430,7 +2430,11 @@ mod tests {
         assert_eq!((more.used, more.total), (2, 5));
         runtime.desk_dispatch();
         let pressed = sent(&received);
-        assert!(pressed.text.contains("pressed `3번 더`"), "{}", pressed.text);
+        assert!(
+            pressed.text.contains("pressed `3번 더`"),
+            "{}",
+            pressed.text
+        );
         let again = run(
             &mut runtime,
             &caller,
@@ -2482,7 +2486,10 @@ mod tests {
         let start = out.start.clone();
         call(&mut runtime, json!({"talk_more": {"thread": thread}})).unwrap();
         said(&mut runtime, seat, work.tag, "");
-        assert!(talk(&runtime, thread).ended.is_none(), "the asking turn concluded the talk");
+        assert!(
+            talk(&runtime, thread).ended.is_none(),
+            "the asking turn concluded the talk"
+        );
         runtime.desk_dispatch();
         let pressed = sent(&received);
         assert_eq!(pressed.thread, thread);
