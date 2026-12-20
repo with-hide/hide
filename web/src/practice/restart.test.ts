@@ -33,6 +33,7 @@ import type { AgentsModel } from "./worlds/agents";
 import { CONVERSATION_PANE } from "./worlds/conversation";
 import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
+import { DEV, ITEM, TALK } from "./worlds/automation";
 import { INVEST } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
@@ -109,7 +110,8 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "conversation/open": [event("session_thread_open", { pane_id: CONVERSATION_PANE })],
   "conversation/back": [event("session_thread_close")],
   "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
-  "automation/make": [event("automation_call", { call: { call: "add", name: "Morning briefing", task: "Summarize last night's merges", schedule: { kind: "daily", time: "08:00" }, agent: { kind: "claude" } } })],
+  "automation/post": [event("desk_thread_call", { call: { send: { bot: DEV, text: clientI18n.t("practice.automation.world.request" as MessageKey) as string, mentions: [] } } })],
+  "automation/register": [event("automation_call", { call: { call: "add", name: "New issues", task: "Check new issues", schedule: { kind: "daily", time: "09:00" }, bot: { id: DEV }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.card, draft: 0 } } })],
   "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: INVEST } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
   "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: INVEST, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
