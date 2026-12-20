@@ -33,6 +33,13 @@ export type PracticeMenu = { at: string; path: string[] };
 /** A control `at` marks pressed, then each of `path` pressed in turn: a popover's list, then its choice. */
 export type PracticePick = { at: string; path: string[] };
 
+/**
+ * A box's own chord pressed in the field `input` marks: the field modifier (⌘ on a Mac, Ctrl elsewhere) with `key`,
+ * which a bot conversation's box reads as sending its words into a new thread of their own. `words`, a catalog key, is
+ * typed into an empty field first, so the chord has something to send; the learner's own words are sent as they are.
+ */
+export type PracticeFieldKey = { input: string; key: "Enter"; words?: string };
+
 export type PracticeStep<M = unknown> = {
   id: string;
   /** Listed on the quest card; a step without it is not a task of its own. */
@@ -45,8 +52,8 @@ export type PracticeStep<M = unknown> = {
   zones?: true;
   /** The command the step teaches; ⏎ presses its chord unless the step has a gesture. */
   command?: CommandId;
-  /** What ⏎ does in the learner's place: press the target, drag a pane, type, choose from a right-click menu, or press a control and choose from its list. */
-  gesture?: { click: true } | { drag: PracticeDrag } | { type: PracticeTyping } | { menu: PracticeMenu } | { pick: PracticePick };
+  /** What ⏎ does in the learner's place: press the target, drag a pane, type, choose from a right-click menu, press a control and choose from its list, or press a field's own chord. */
+  gesture?: { click: true } | { drag: PracticeDrag } | { type: PracticeTyping } | { menu: PracticeMenu } | { pick: PracticePick } | { fieldKey: PracticeFieldKey };
   /** Done when the world says so; a step without it is a look, done when the learner presses on. */
   done?: (model: M) => boolean;
   /**
