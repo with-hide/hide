@@ -44,9 +44,10 @@ export function ThreadListRail({ model, views, picked, actions, onUnfold, label 
 /**
  * 볼 것 as one line (operator decisions 2026-12-10, 2026-12-12): the files mark and the View count beside it (`N+` while
  * the list holds more than it counts), the 볼 것 dot on the mark's corner while any View is not looked at, `볼 것 N` in its
- * hint, and a press unfolding the column, whose 볼 것 head shows them all where the list has that page (2026-12-13).
+ * hint, and a press unfolding the column, whose 볼 것 head shows them all where the list has that page (2026-12-13); the
+ * bot room's folded 파일 explorer draws its 볼 것 the same way (`FilesRail`, operator 2026-12-20).
  */
-function RailViews({ views, picked, onOpen }: { views: ListViews; picked: boolean; onOpen: () => void }) {
+export function RailViews({ views, picked, onOpen }: { views: Pick<ListViews, "total" | "more" | "unseen">; picked: boolean; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const unseen = views.unseen;
   const count = views.more ? `${views.total}+` : `${views.total}`;

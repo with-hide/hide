@@ -61,8 +61,11 @@ export const HIDE_BOT_SCENES = [
   { state: "projects-none", label: "개요 C: a bot with no start folder works as well; its threads stand under 프로젝트 없음" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
-  { state: "files-tab", label: "파일 탭 (Doop 22 P1, 3, 23): 프로젝트 3, creator unfolded with 시작 폴더 and its tree, hide-app folded with its threads' number, old-site's folder gone (폴더 없음), 프로젝트 추가, 스레드가 만든 것 with each file's mark, two screenshots cut in the middle, and #n; 구성안.md open under its project path, 서식/원문, copy and the thread that opened it (mission-168)" },
-  { state: "files-none", label: "파일 탭, no project (Doop 22): 시작 폴더 정하기 and 스레드가 만든 것 alone (mission-168)" },
+  { state: "files-tab", label: "파일 탭 (Doop 22 P1, 3, 23): 프로젝트 3, creator unfolded with 시작 폴더 and its tree, hide-app folded with its threads' number, old-site's folder gone (폴더 없음), 프로젝트 추가, 볼 것 with each file's mark, two screenshots cut in the middle, and #n; 구성안.md open under its project path, 서식/원문, copy and the thread that opened it (mission-168)" },
+  { state: "files-looks", label: "파일 탭 볼 것 (operator 2026-12-20): the conversation's page (대화) and a thread's page not looked at first, each with the 볼 것 dot, then the ones looked at dimmed" },
+  { state: "files-folded", label: "파일 탭, its list folded (operator 2026-12-20): the rail's unfold, the folder and 볼 것 with its count and dot, the open file taking the width" },
+  { state: "files-dot", label: "스레드 탭 in front while the conversation opened a page not looked at: 파일's mark carries the 볼 것 dot (operator 2026-12-20)" },
+  { state: "files-none", label: "파일 탭, no project (Doop 22): 시작 폴더 정하기 and 볼 것 alone (mission-168)" },
   { state: "overview-first", label: "파일 탭 ②: a first bot with no start folder; with nothing open the tab says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134, mission-168)" },
   { state: "overview-zero", label: "파일 탭 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134, mission-168)" },
   { state: "overview-connections", label: "개요 탭의 바깥에서 온 대화: Hermes connected with no talk yet, its last use beside it, and a code that waits for its AI (PRD external-connections B1, B5; mission-168 frame 17)" },
@@ -239,6 +242,9 @@ type ProjectCase = {
   /** The bot's outside connection and a code made for it that waits (PRD external-connections B1, B5). */ connections?: boolean;
   /** Its threads in 내 차례, 읽을 것 and 작업 중 (`NOW_ROWS`). */ now?: boolean;
   /** 파일 in front with what the bot's threads opened, and one file open on the conversation's desk (mission-168). */ files?: boolean;
+  /** 볼 것 holds the conversation's page and a thread's page not looked at yet (operator 2026-12-20). */ looks?: boolean;
+  /** 파일's list folded to its rail. */ folded?: boolean;
+  /** 스레드 in front instead of 파일, which carries the 볼 것 dot. */ dot?: boolean;
 };
 
 /**
@@ -282,7 +288,11 @@ function projectCase(state: SceneState): ProjectCase | null {
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [APP]]], parts: [APP, CREATOR],
       };
     case "files-tab":
+    case "files-looks":
+    case "files-folded":
+    case "files-dot":
       return {
+        ...(state === "files-tab" ? {} : { looks: true as const, folded: state === "files-folded", dot: state === "files-dot" }),
         bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, files: true,
         rows: [["썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["다음 영상 구성안 잡아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["예고편 30초 만들기", [CREATOR, APP]], ["옛 엔진 로그 봐 줘", [OLD]]], parts: [CREATOR, APP, OLD],
       };
@@ -406,12 +416,14 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
  * 파일's case (mission-168, Doop frames 3 and 22): the files the bot's threads opened, the start folder's tree as the
  * core lists it, and 구성안.md open on the conversation's desk under its project.
  */
-function caseFiles(drawn: readonly DeskThreadRow[], bot: string, project: boolean, now: number) {
+function caseFiles(drawn: readonly DeskThreadRow[], bot: string, project: boolean, now: number, looks = false) {
   const root = "/Users/me/creator";
   const made = (id: string, name: string, thread: number, minutes: number, kind: DeskOutput["kind"] = "doc"): DeskGlanceFile =>
     ({ ...OUTPUTS.notes, id, kind, label: name.split("/").at(-1)!, seen: true, device_id: "local", checkout: project ? root : null, path: `${project ? root : "/Users/me/.hide/bots/hide"}/${name}`, url: null, pane_id: null, thread, bot, opened_at_unix_ms: now - minutes * MINUTE });
   const files = [made("plan", "기획/구성안.md", drawn[1]!.number, 12), made("thumb", "썸네일-후보.html", drawn[0]!.number, 40, "page")];
   // Two screenshots of one day, whose names differ only at their end.
+  // The conversation's own page and a thread's page, neither looked at yet (operator 2026-12-20).
+  if (looks) files.push({ ...made("talk-page", "withhide-소개.html", TALK, 3, "page"), seen: false }, { ...made("ad-page", "광고-2차-시안.html", drawn[0]!.number, 8, "page"), seen: false });
   if (project) files.push(made("shot-1", "CleanShot 2026-12-18 at 04.12.png", drawn[2]!.number, 50, "image"), made("shot-2", "CleanShot 2026-12-18 at 06.40.png", drawn[2]!.number, 55, "image"));
   if (!project) return { files, view: null };
   const path = `${root}/기획/구성안.md`;
@@ -661,10 +673,10 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       const bots = shown.bot.id === "hide" ? [HIDE] : [HIDE, shown.bot];
       const work = shown.work ? caseWork(jobs, now, shown.bot.id) : { cards: [], files: [] };
       const weeks = shown.week ? [caseWeek(shown.bot.id, now)] : [];
-      const filed = shown.files ? caseFiles(drawn, shown.bot.id, shown.parts.length > 0, now) : null;
+      const filed = shown.files ? caseFiles(drawn, shown.bot.id, shown.parts.length > 0, now, shown.looks === true) : null;
       useShellStore.setState({
         connection: "live", agents: [],
-        desk: { ...DESK, bots, lane: DESK.lane },
+        desk: { ...DESK, bots, lane: shown.folded ? { ...DESK.lane, list_folded: true } : DESK.lane },
         deskThreads: section(drawn, asked, shown.bot.id, caseParts(shown, drawn), shown.now ? caseOutside(now) : []), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: [...work.files, ...(filed?.files ?? [])] } }, deskLive: null,
         rest: { ui_state: { interface_language: "ko", ...(filed?.view ? { expanded_paths: filed.view.expanded } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) }, ...(filed?.view ? { desk_view: filed.view.desk } : {}) },
         ...(filed?.view ? { listings: filed.view.listings, editor: filed.view.editor, documents: filed.view.documents } : {}),
@@ -674,7 +686,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         automations: { items: shown.automations ? caseAutomations(shown.bot, now) : [] },
       } as never);
       const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
-      const tab = state === "automations-tab" ? selectTab(front, "automations") : state === "overview-first" || state === "overview-zero" || shown.files ? selectTab(front, "files") : front;
+      const tab = state === "automations-tab" ? selectTab(front, "automations") : shown.dot ? selectTab(front, "threads") : state === "overview-first" || state === "overview-zero" || shown.files ? selectTab(front, "files") : front;
       useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openPage(front, "week") : tab } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");

@@ -1,5 +1,5 @@
 // What the bot room's 파일 tab reads of the core's record of Views (mission-168, Doop frames 3 and 22; design.md, 파일
-// tab and Settled 5): the files and pages the bot's threads opened (`스레드가 만든 것`), the `#n` of the thread that
+// tab and Settled 5): the files and pages the bot opened (`볼 것`, its conversation's and its threads'), the `#n` of the thread that
 // opened a file of a project's tree, who opened the file a view shows and when, and a file's path from its project.
 // Paths are compared as the wire spells them, `/` between names on every system; a Windows path's drive letter and
 // names in either case, and a backslash read as `/` (docs/ARCHITECTURE.md, The platform layer).
@@ -16,19 +16,19 @@ export type MadeFile = DeskGlanceFile & { thread: number };
 const fileKey = (file: DeskGlanceFile) => `${file.device_id}:${file.path === null ? (file.url ?? `${file.checkout}:${file.id}`) : wireKey(file.path)}`;
 
 /**
- * What bot `bot`'s threads opened, each file once with its newest open, unread while any open of it is, newest first: a
- * View the bot's agent opened in a thread names that thread (`thread`), and one a thread's session opened names none, its
- * session's card naming the thread (`laneCards`); the bot's lasting conversation (`conversation`), whose opens stand
- * in 파일 already, is left out.
+ * Each file or page bot `bot` and its sessions opened, once with its newest open, unread while any open of it is,
+ * newest first, with the thread that opened it: a View the bot's agent opened names its thread, the bot's lasting
+ * conversation's included, and one a thread's session opened names none, its session's card naming the thread
+ * (`laneCards`).
  */
-export function madeFiles(files: readonly DeskGlanceFile[], bot: string, conversation: number | null, jobs: DeskJobsSection | null | undefined): MadeFile[] {
+function botOpened(files: readonly DeskGlanceFile[], bot: string, jobs: DeskJobsSection | null | undefined): MadeFile[] {
   // A session's card, a mission's worker's and a named one's alike, as the core's record finds the session (`glance.rs`).
   const cards = new Map(laneCards(jobs).flatMap((card) => (card.pane_id ? [[card.pane_id, card] as const] : [])));
   const rows = new Map<string, MadeFile>();
   for (const file of files) {
     if (startedBy(file) !== bot) continue;
     const thread = file.thread ?? (file.pane_id === null ? null : (cards.get(file.pane_id)?.thread ?? null));
-    if (thread === null || thread === conversation) continue;
+    if (thread === null) continue;
     const key = fileKey(file);
     const kept = rows.get(key);
     const newer = kept === undefined || (file.opened_at_unix_ms ?? 0) > (kept.opened_at_unix_ms ?? 0);
@@ -36,6 +36,32 @@ export function madeFiles(files: readonly DeskGlanceFile[], bot: string, convers
     rows.set(key, kept === undefined || newer ? { ...file, thread, seen } : { ...kept, seen });
   }
   return [...rows.values()].sort((a, b) => (b.opened_at_unix_ms ?? 0) - (a.opened_at_unix_ms ?? 0));
+}
+
+/**
+ * What bot `bot`'s threads opened (`botOpened`), the bot's lasting conversation (`conversation`) left out: what a tree's
+ * `#n` and a view head's opener name.
+ */
+export function madeFiles(files: readonly DeskGlanceFile[], bot: string, conversation: number | null, jobs: DeskJobsSection | null | undefined): MadeFile[] {
+  return botOpened(files, bot, jobs).filter((file) => file.thread !== conversation);
+}
+
+/** A file or page the 파일 tab's `볼 것` lists: a thread's, with its number, or the bot's lasting conversation's (`thread` null). */
+export type RoomLook = DeskGlanceFile & { thread: number | null };
+
+/**
+ * The 파일 tab's `볼 것` (operator decision 2026-12-20): everything bot `bot`, its threads and their sessions opened for
+ * the operator to look at, the lasting conversation's (`conversation`) included, not looked at first, then newest first.
+ */
+export function roomLooks(files: readonly DeskGlanceFile[], bot: string, conversation: number | null, jobs: DeskJobsSection | null | undefined): RoomLook[] {
+  return botOpened(files, bot, jobs)
+    .map((file): RoomLook => (file.thread === conversation ? { ...file, thread: null } : file))
+    .sort((a, b) => Number(a.seen) - Number(b.seen) || (b.opened_at_unix_ms ?? 0) - (a.opened_at_unix_ms ?? 0));
+}
+
+/** Whether the bot's lasting conversation opened something not looked at yet, which marks the 파일 tab while another stands. */
+export function conversationUnseen(looks: readonly RoomLook[]): boolean {
+  return looks.some((file) => file.thread === null && !file.seen);
 }
 
 /** The `#n` a tree of the checkout at `root` on `device` shows beside a file a thread opened, by its path; null for none. */
