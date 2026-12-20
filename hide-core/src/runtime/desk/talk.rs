@@ -1029,9 +1029,12 @@ impl Runtime {
             _ => person_prompt(thread, caller, text),
         };
         let words = match talk {
-            Some(talk) if !last && !pressed => {
-                with_count_note(words, talk, (thread, caller), call.as_ref().map(|call| call.n))
-            }
+            Some(talk) if !last && !pressed => with_count_note(
+                words,
+                talk,
+                (thread, caller),
+                call.as_ref().map(|call| call.n),
+            ),
             _ => words,
         };
         Some(Handed {
