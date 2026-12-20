@@ -128,6 +128,8 @@ function dragPane(drag: PracticeDrag, pace: number, follow: (point: Point | null
 const READ_MS = 700;
 /** How long each letter typed into a field waits, so the field is seen answering as it is typed. */
 const LETTER_MS = 90;
+/** The longest a field's words take to type at the learner's pace: a long sentence types faster, never past this. */
+const TYPING_MS = 3_000;
 
 /**
  * Types `typing.text` as the learner would, where they have written nothing.
@@ -163,10 +165,11 @@ async function typeInField(selector: string, text: string, pace: number): Promis
     ? (words: string) => Object.getOwnPropertyDescriptor(field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(field, words)
     : (words: string) => { field.textContent = words; };
   field.focus();
+  const letter = Math.min(LETTER_MS * pace, TYPING_MS / Math.max(1, text.length));
   for (let at = 0; at <= text.length; at += 1) {
     write(text.slice(0, at));
     field.dispatchEvent(new Event("input", { bubbles: true }));
-    await pause(LETTER_MS * pace);
+    await pause(letter);
   }
 }
 
