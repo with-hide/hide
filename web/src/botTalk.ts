@@ -104,7 +104,7 @@ export function tagWords(tag: MessageTag, t: TFunction<"translation">): string {
 
 /**
  * Each message's tag in thread `row`, by item (frames 3, 5, 7): a bot's call `@로 깨움 · n`; the reply that concluded the
- * talk `결론 · 아무도 안 부름`; the reply after the call the count stopped at `주고받기를 다 써서 멈춤`; a guest's reply
+ * talk `결론 · 아무도 안 부름`; the bot's message whose call the count held `주고받기를 다 써서 멈춤`; a guest's reply
  * `@로 부름`; and, once a guest takes part, the lead's reply to a message of mine that named no bot
  * `@ 없음 → 이 스레드의 봇`. Empty for a thread its room's bot alone answers.
  */
@@ -115,32 +115,25 @@ export function messageTags(items: readonly DeskItem[], row: TalkRow, names: Bot
   const guest = secondBot(row)?.role === "guest";
   const known = new Set((row.participants ?? []).map((one) => `@${names(one.bot)}`));
   let lastMine: Extract<DeskItem, { kind: "user" }> | null = null;
-  let stopped = false;
   for (const item of items) {
     if (item.kind === "user") {
-      if (item.call) {
-        tags.set(item.id, { kind: "woke", n: item.call.n });
-        if (talk?.out && item.call.n >= talk.total) stopped = true;
-      } else if (!item.author || item.author.kind === "operator") lastMine = item;
+      if (talk?.held === item.id) tags.set(item.id, { kind: "out" });
+      else if (item.call) tags.set(item.id, { kind: "woke", n: item.call.n });
+      else if (!item.author || item.author.kind === "operator") lastMine = item;
       continue;
     }
     if (item.kind !== "reply") continue;
     if (talk?.ended === item.id) tags.set(item.id, { kind: "end" });
-    else if (stopped) tags.set(item.id, { kind: "out" });
     else if (item.bot) tags.set(item.id, { kind: "called" });
     else if (guest && lastMine && ![...known].some((at) => lastMine!.text.includes(at))) tags.set(item.id, { kind: "noAt" });
-    stopped = false;
     lastMine = null;
   }
   return tags;
 }
 
-/** The guest's first reply in `items`, over which `<bot>이 이 스레드에 들어왔어요` stands (frame 7); none while no guest answered. */
-export function guestJoined(items: readonly DeskItem[], row: TalkRow): { item: number; bot: string } | null {
-  const second = secondBot(row);
-  if (second?.role !== "guest") return null;
-  const first = items.find((item) => item.kind === "reply" && item.bot === second.bot);
-  return first ? { item: first.id, bot: second.bot } : null;
+/** A guest coming into the thread or leaving it, where the core placed it: the bot, and which (frame 7; PRD 5, 손님 봇을 지우거나 끔). */
+export function guestNotice(item: DeskItem): { bot: string; joined: boolean } | null {
+  return item.kind === "notice" && (item.notice === "guest_joined" || item.notice === "guest_left") && item.detail ? { bot: item.detail, joined: item.notice === "guest_joined" } : null;
 }
 
 /** The bot that started the talk, whose question heads the card when the count runs out (PRD 7): the core's `starter`, else, from a core before it, the lead. */

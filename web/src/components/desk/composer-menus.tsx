@@ -28,6 +28,7 @@ type MenuPlace = { dismissed: number | null; entered: string | null; active: str
 
 const NO_PLACE: MenuPlace = { dismissed: null, entered: null, active: "", folds: {}, more: [] };
 const NO_COMMANDS: readonly DeskCommand[] = [];
+const NO_MENTIONS: DeskMentions = { sessions: [], projects: [], threads: [] };
 
 /** What one composer's `/` and `@` menus read, and what a pick writes into its box. */
 export type ComposerMenuSource = {
@@ -93,7 +94,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   // The `@` menu: open while the caret ends an `@` word Esc did not close; when nothing matches it says so in one row.
   const at = mentionAt(text, caret);
   const entered = source.projects && menu.entered !== null ? mentions?.projects.find((project) => project.id === menu.entered) ?? null : null;
-  const found = at && mentions ? mentionTree(mentions, at.query, menu.folds) : null;
+  // A box that lists bots opens its menu before the core's mention list came, with the bots alone.
+  const found = at && (mentions || source.bots) ? mentionTree(mentions ?? NO_MENTIONS, at.query, menu.folds) : null;
   const listed = source.threads ?? null;
   const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: listed === "all" ? found.threads : listed ? found.threads.filter((thread) => rowBot(thread) === listed.id) : [] } : found;
   const shownFiles = at && !source.projects ? files : [];

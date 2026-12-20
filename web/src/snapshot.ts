@@ -3659,7 +3659,8 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode; absent when typed and from an older core. */ spoken?: boolean };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent; `restart_in_room`: in a bot's conversation it starts with a command that starts the agent's session over (`[desk] restart`), so it was not sent and the room starts over with `새 주제로 시작` (mission-163); `switch_failed`: the agent picked for the thread could not open, so it stays on its own agent, held, `agent` naming the one that failed. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap";
+/** `guest_joined` and `guest_left` stand where a guest bot came into a thread or left it, `detail` its id (PRD bot-to-bot-talk 3). */
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap" | "guest_joined" | "guest_left";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 /**
  * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
@@ -4436,8 +4437,8 @@ export type DeskThreadRow = {
 /** A bot taking part in a thread: `lead` takes messages with no `@` in its own seat, `guest` came in by a person's `@` or a bot's call, `caller` is the room's bot that called the lead from its conversation, where it speaks (PRD bot-to-bot-talk). */
 export type DeskThreadParticipant = { bot: string; role: "lead" | "guest" | "caller"; state: DeskThreadState };
 /** A thread's talk between bots (PRD bot-to-bot-talk 3, 4): `out` its count is used up with no conclusion, `more` `3번 더` stands on its question (`talk_more`), `ended` the reply that concluded it. */
-/** `starter` the bot that started it, whose question heads the card once its count is used up. */
-export type DeskThreadTalk = { used: number; total: number; expect?: string; out?: boolean; more?: boolean; ended?: number; starter?: string };
+/** `starter` the bot that started it, whose question heads the card once its count is used up; `held` the bot's message the count stopped, its call held. */
+export type DeskThreadTalk = { used: number; total: number; expect?: string; out?: boolean; more?: boolean; ended?: number; starter?: string; held?: number };
 /** A bot's message that woke another bot: the bot it woke and its place in the talk, from 1. */
 export type DeskCall = { to: string; n: number };
 

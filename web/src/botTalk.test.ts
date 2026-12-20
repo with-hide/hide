@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import type { TFunction } from "i18next";
+
+import { boxWords, headFaceBot, headWords, lineFaceBot, mentionBots, messageTags, talkLineWords, talkStarter, type TalkRow } from "./botTalk";
+import { outgoing, pickMention } from "./deskComposer";
+import { initializeInterfaceI18n } from "./i18n/instance";
+import type { DeskBot, DeskItem, DeskThreadRow } from "./snapshot";
+
+const t = initializeInterfaceI18n("ko").getFixedT(null, "translation") as TFunction<"translation">;
+
+const bot = (id: string, name: string, role?: string): DeskBot => ({ id, name, role, default: id === "hide", look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null }, project: null, words: role ?? "", memory: true, threads: 0, running: 0 }) as DeskBot;
+const BOTS = [bot("hide", "Hide"), bot("mk", "마케팅", "영상, 공지, 블로그 글을 맡아요."), bot("dev", "개발", "코드, PR, 출시 점검을 맡아요."), bot("ops", "운영")];
+const DESK = { bots: BOTS, bot_talk: true };
+const NAMES = (id: string) => BOTS.find((one) => one.id === id)?.name ?? "Hide";
+
+const row = (part: Partial<DeskThreadRow>): TalkRow & Pick<DeskThreadRow, "state"> => ({ bot: "hide", state: "done", ...part }) as TalkRow & Pick<DeskThreadRow, "state">;
+const ALONE = row({});
+const LED = row({ lead: "mk", participants: [{ bot: "mk", role: "lead", state: "done" }] });
+const CALLED = row({ lead: "mk", participants: [{ bot: "mk", role: "lead", state: "done" }, { bot: "hide", role: "caller", state: "done" }], talk: { used: 3, total: 6, expect: "공지 문구 한 줄", ended: 30, starter: "hide" } });
+const GUEST = row({ participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: "mk", role: "guest", state: "working" }] });
+
+describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
+  it("offers every other bot in a room, by name or role, and none from a core that takes no bot's @", () => {
+    expect(mentionBots(DESK, { room: "hide" }, "").map((one) => one.bot.name)).toEqual(["마케팅", "개발", "운영"]);
+    expect(mentionBots(DESK, { room: "hide" }, "PR").map((one) => one.bot.name)).toEqual(["개발"]);
+    expect(mentionBots({ bots: BOTS }, { room: "hide" }, "")).toEqual([]);
+  });
+
+  it("in a thread leaves out the bot taking its messages and dims a third once two bots take part", () => {
+    expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["dev", false], ["ops", false]]);
+    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", false], ["dev", true], ["ops", true]]);
+  });
+
+  it("sends a picked bot by id in `to`, its @name staying in the words, and a deleted chip sends none", () => {
+    const picked = pickMention({ text: "@마", mentions: [] }, { start: 0, query: "마" }, { kind: "bot", id: "mk", name: "마케팅" });
+    expect(picked.draft.text).toBe("@마케팅 ");
+    const sent = outgoing({ ...picked.draft, text: `${picked.draft.text}이걸로 공지 써 줘` });
+    expect(sent).toEqual({ text: "@마케팅 이걸로 공지 써 줘", mentions: [], to: ["mk"] });
+    expect(outgoing({ ...picked.draft, text: "공지 써 줘" }).to).toEqual([]);
+  });
+});
+
+describe("a thread's bots as it is drawn", () => {
+  it("wears its lead's face where listed, and the bot taking its messages at its head while more than its room bot takes part", () => {
+    expect([lineFaceBot(ALONE), lineFaceBot(LED), lineFaceBot(GUEST)]).toEqual([null, "mk", null]);
+    expect([headFaceBot(ALONE), headFaceBot(LED), headFaceBot(GUEST)]).toEqual([null, "mk", "hide"]);
+  });
+
+  it("says in its box who a message with no @ goes to, and at its head who answers, called or joined", () => {
+    expect(boxWords(ALONE, NAMES, t)).toBeNull();
+    expect(boxWords(LED, NAMES, t)).toBe("마케팅에게 이어서 말하기");
+    expect(boxWords(GUEST, NAMES, t)).toBe("Hide에게 말하기 · @로 마케팅에게");
+    expect(boxWords(CALLED, NAMES, t)).toBe("끼어들기 · 마케팅에게 말하기");
+    expect(boxWords({ ...CALLED, talk: { used: 6, total: 6, out: true, more: true } }, NAMES, t)).toBe("직접 답하기 · 두 봇이 함께 읽어요");
+    expect([headWords(LED, NAMES, t, "ko"), headWords(CALLED, NAMES, t, "ko"), headWords(GUEST, NAMES, t, "ko")]).toEqual(["마케팅이 답해요", "Hide가 불렀어요", "마케팅도 함께해요"]);
+  });
+
+  it("tags a bot's call with its place, the conclusion, the message whose call the count held and a guest's answer", () => {
+    const call = (id: number, by: string, to: string, n: number): DeskItem => ({ kind: "user", id, text: `@${NAMES(to)} 봐 줘`, at_ms: id, mentions: [], author: { kind: "bot", id: by, name: NAMES(by) }, call: { to, n } });
+    const reply = (id: number, by?: string): DeskItem => ({ kind: "reply", id, agent: "claude", text: "네", at_ms: id, state: "done", thought_ms: null, mentions: [], missions: [], ...(by ? { bot: by } : {}) });
+    const tags = messageTags([call(10, "hide", "mk", 1), reply(11), call(12, "mk", "hide", 2), reply(30)], CALLED, NAMES);
+    expect(Object.fromEntries(tags)).toEqual({ 10: { kind: "woke", n: 1 }, 12: { kind: "woke", n: 2 }, 30: { kind: "end" } });
+    const out = row({ ...CALLED, talk: { used: 6, total: 6, out: true, more: true, held: 42 } });
+    const held: DeskItem = { kind: "user", id: 42, text: "오늘 되는지는 제가 알 수 없어요.", at_ms: 42, mentions: [], author: { kind: "bot", id: "dev", name: "개발" } };
+    expect(Object.fromEntries(messageTags([call(40, "hide", "dev", 6), reply(41), held], out, NAMES))).toEqual({ 40: { kind: "woke", n: 6 }, 42: { kind: "out" } });
+    const mine: DeskItem = { kind: "user", id: 50, text: "릴리스 노트에도 넣어 줘", at_ms: 50, mentions: [] };
+    expect(Object.fromEntries(messageTags([reply(49, "mk"), mine, reply(51)], GUEST, NAMES))).toEqual({ 49: { kind: "called" }, 51: { kind: "noAt" } });
+    expect(messageTags([reply(1)], ALONE, NAMES).size).toBe(0);
+  });
+
+  it("names the core's starter on a used-up talk's question, the lead from a core before it", () => {
+    expect(talkStarter(CALLED)).toBe("hide");
+    expect(talkStarter({ ...CALLED, talk: { used: 6, total: 6 } })).toBe("mk");
+  });
+
+  it("says on its line how the talk ended, that the count ran out, and leads other words with its lead bot", () => {
+    const quiet = { tone: "quiet" as const, text: "초안 두 가지가 왔어요", turn: null };
+    expect(talkLineWords(ALONE, quiet, NAMES, t, "ko")).toBe(quiet);
+    expect(talkLineWords(LED, quiet, NAMES, t, "ko").text).toBe("마케팅 · 초안 두 가지가 왔어요");
+    expect(talkLineWords(CALLED, quiet, NAMES, t, "ko").text).toBe("Hide ↔ 마케팅 · 3번 주고받고 결론");
+    expect(talkLineWords({ ...CALLED, talk: { used: 6, total: 6, out: true } }, quiet, NAMES, t, "ko")).toEqual({ tone: "ask", text: "6번 주고받고 결론이 안 났어요 · 정해 주세요", turn: null });
+    expect(talkLineWords(GUEST, quiet, NAMES, t, "ko").text).toBe("Hide · 마케팅이 함께하는 중");
+    expect(talkLineWords(LED, { tone: "ask", text: "윈도우 서명 인증서를 갱신할까요?", turn: null }, NAMES, t, "ko").text).toBe("마케팅이 @나: 윈도우 서명 인증서를 갱신할까요?");
+  });
+});

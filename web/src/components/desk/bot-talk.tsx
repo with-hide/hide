@@ -5,7 +5,7 @@
 
 import { CornerDownLeftIcon } from "lucide-react";
 import { createContext, useContext, useMemo } from "react";
-import { backTo, botNames, guestJoined, messageTags, secondBot, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
+import { backTo, botNames, messageTags, secondBot, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { withParticle } from "../../i18n/particle";
@@ -55,8 +55,6 @@ export type ChatTalk = {
   /** The bot the thread's messages with no `@` go to, whose replies the conversation's writer already wears. */
   seat: string;
   tags: ReadonlyMap<number, MessageTag>;
-  /** The guest's first answer, over which its line stands. */
-  joined: { item: number; bot: string } | null;
   /** The reply that concluded the talk, and the conversation its conclusion went back to (`↩ 결론을 … 가져갔어요`). */
   back: { item: number; to: string; used: number; total: number } | null;
   /** The talk used its count up: the bot whose question heads the card, and `3번 더` while the core says it stands. */
@@ -78,7 +76,6 @@ export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[]
     faceOf: (bot) => bots.find((one) => one.id === bot) ?? { ...HIDE_FACE, name: names(bot) },
     seat: lead,
     tags: messageTags(items, row, names),
-    joined: guestJoined(items, row),
     back: talk?.ended !== undefined && secondBot(row) ? { item: talk.ended, to: backTo(row), used: talk.used, total: talk.total } : null,
     out: talk?.out ? { starter: talkStarter(row), used: talk.used, more: talk.more && more ? () => more(row.number) : null } : null,
     words: bots.map((bot) => bot.name),
@@ -114,13 +111,17 @@ export function TalkBar({ talk, size = "desktop" }: { talk: DeskThreadTalk; size
   );
 }
 
-/** `<bot>이 이 스레드에 들어왔어요 · 위 대화를 읽고 답해요` over a guest's first answer (frame 7): its small face and the line. */
-export function TalkJoinedLine({ face, name }: { face: DeskBotFaceOf; name: string }) {
+/**
+ * Where a guest bot came into the thread, `<bot>이 이 스레드에 들어왔어요 · 위 대화를 읽고 답해요` (frame 7), or left it,
+ * `<bot>이 나갔어요` (PRD 5): its small face and the line, where the core placed it.
+ */
+export function GuestLine({ bot, joined, size = "desktop" }: { bot: string; joined: boolean; size?: "desktop" | "phone" }) {
   const { t, i18n } = useInterfaceTranslation();
+  const subject = withParticle(useTalkNames()(bot), "subject", i18n.language);
   return (
-    <RuleLine align="start" className="px-lg py-xs" data-desk-talk-joined={name}>
-      <BotFace bot={face} size="line" />
-      <span className="truncate">{t("botTalk.joined", { subject: withParticle(name, "subject", i18n.language) })}</span>
+    <RuleLine align="start" className={cn("px-lg py-xs", size === "phone" && "text-caption")} data-desk-talk-guest={joined ? "joined" : "left"}>
+      <TalkFace bot={bot} size="line" />
+      <span className="truncate">{t(joined ? "botTalk.joined" : "botTalk.left", { subject })}</span>
     </RuleLine>
   );
 }

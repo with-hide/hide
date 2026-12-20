@@ -58,9 +58,9 @@ import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
-import { BotWordNames, TalkBackLine, TalkJoinedLine, type ChatTalk } from "./bot-talk";
+import { BotWordNames, GuestLine, TalkBackLine, type ChatTalk } from "./bot-talk";
 import { BotMention, botMentionParts } from "./bot-mention";
-import { tagWords, type MessageTag } from "../../botTalk";
+import { guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
 import { bringToMiddle } from "../conversation/bring-to-middle";
@@ -634,6 +634,9 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   restart_in_room: "desk.notice.restart_in_room",
   switch_failed: "desk.notice.switch_failed",
   history_gap: "desk.notice.history_gap",
+  // A guest's coming and going is drawn by `GuestLine`, which names the bot.
+  guest_joined: "botTalk.joined",
+  guest_left: "botTalk.left",
 };
 
 export type DeskNoticeAction = "retry" | "restart" | "reinstall";
@@ -1382,8 +1385,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "user":
         // A run's message in its automation's thread is drawn as the day it ran, a line between messages.
         if (runs.heads.has(item.id)) return null;
-        // A bot's call in a talk between bots is that bot's message: the lead's joins its answer, another bot's is its own (PRD bot-to-bot-talk 3).
-        if (talk && item.call && item.author?.kind === "bot") return item.author.id === talk.seat ? { key: "bot", at: item.at_ms, agent: null } : { key: `talk:${item.author.id}`, talkBot: item.author.id, at: item.at_ms, agent: null };
+        // A bot's message in a talk between bots (its call, or the one its count held) is that bot's: the lead's joins its answer, another bot's is its own (PRD bot-to-bot-talk 3).
+        if (talk && item.author?.kind === "bot") return item.author.id === talk.seat ? { key: "bot", at: item.at_ms, agent: null } : { key: `talk:${item.author.id}`, talkBot: item.author.id, at: item.at_ms, agent: null };
         return { key: authorKey(item.author), at: item.at_ms, agent: null, author: item.author };
       // The operator's answer to a mission is a line between messages, in time order, as a model change is.
       case "model":
@@ -1396,12 +1399,17 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         return { key: "bot", at: item.at_ms, agent: writer.agent };
       case "reply":
         return talk && item.bot && item.bot !== talk.seat ? { key: `talk:${item.bot}`, talkBot: item.bot, at: item.at_ms, agent: item.agent } : { key: "bot", at: item.at_ms, agent: item.agent };
+      case "ask":
+        // A used-up talk's question is its starting bot's, standing on its own between messages (PRD bot-to-bot-talk 4, frame 5).
+        if (item.id === lastAsk) return null;
+        return { key: "bot", at: item.at_ms, agent: writer.agent };
       case "letter":
       case "answered":
-      case "ask":
         return { key: "bot", at: item.at_ms, agent: writer.agent };
-      case "approval":
       case "notice":
+        if (guestNotice(item)) return null;
+        return { key: "bot", at: null, agent: writer.agent };
+      case "approval":
       case "handed":
       case "job":
         return { key: "bot", at: null, agent: writer.agent };
@@ -1558,7 +1566,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "approval":
         return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={actions.onApproval ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
       case "notice":
-        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
+        // A guest coming in or leaving is a line between messages, where the core placed it (PRD bot-to-bot-talk 3, 5).
+        if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;
+        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice" && !guestNotice(later))} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
       case "handed":
       case "letter": {
         const letter = item.kind === "handed" ? sentLetter(item) : receivedLetter(item);
@@ -1582,7 +1592,11 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         );
       case "ask":
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
-        return <DeskBotAskCard item={item} fold={actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : (posts?.bot || bot?.name || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+      {
+        const card = <DeskBotAskCard item={item} fold={actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : (posts?.bot || bot?.name || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        // Standing alone between messages, it takes the messages' inset.
+        return item.id === lastAsk ? <div className="px-lg py-sm">{card}</div> : card;
+      }
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
       case "reply":
@@ -1654,10 +1668,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
             {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by, index)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
-        // Over a guest's first answer, that it joined the thread (PRD bot-to-bot-talk 3, frame 7).
-        const joined = talk?.joined && row.kind !== "item" && replyOf.get(rowTurn(row) ?? "")?.id === talk.joined.item && (index === 0 || writers[index - 1]?.message !== writers[index]?.message)
-          ? <li key="talk-joined"><TalkJoinedLine face={talk.faceOf(talk.joined.bot)} name={talk.names(talk.joined.bot)} /></li> : null;
-        return day === null && joined === null ? line : <Fragment key={drawnKey(row, handed)}>{day === null ? null : <li><DayCaption at={day} className="px-lg" /></li>}{joined}{line}</Fragment>;
+        return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;
       })}
     </ol>
     </PicturePreview>
