@@ -17,13 +17,15 @@ export type PracticeDrag = { from: string; to: string; edge: "left" | "right" | 
  * palette's. A field Esc can close is brought back first: a palette's by the
  * step's command, a dialog's by pressing what `open` marks. The words may
  * instead be a catalog key (`words`), read when they are typed, so the example
- * is in the learner's language.
+ * is in the learner's language. A field whose words a button sends (Hide
+ * Bot's box) names it in `send`, pressed once they are in: the step's ⏎ then
+ * writes and sends once, and the step waits for what the world answers.
  */
 export type PracticeTyping =
   | { pane: string; text: string }
   | { pane: string; words: string }
-  | { input: string; text: string; open?: string }
-  | { input: string; words: string; open?: string };
+  | { input: string; text: string; open?: string; send?: string }
+  | { input: string; words: string; open?: string; send?: string };
 
 /** A menu opened by right-clicking what `at` marks, then each of `path` pressed in turn: a submenu, then its item. */
 export type PracticeMenu = { at: string; path: string[] };

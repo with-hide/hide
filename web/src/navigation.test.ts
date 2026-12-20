@@ -3,7 +3,7 @@ import { agentSections, liveDescendantCounts } from "../test/legacyAgentScope";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInterfaceI18n } from "./i18n/instance";
-import { agentGroupTitle, agentPlaces, allAgents as listAgents, elsewhereNeedsYou, allProjectsCount, boardProjects, mainSections as drawMainSections, openingProgress, overviewProject, startupScreen } from "./navigation";
+import { agentGroupTitle, agentPlaces, allAgents as listAgents, elsewhereNeedsYou, allProjectsCount, arrivedPane, boardProjects, mainSections as drawMainSections, openingProgress, overviewProject, startupScreen } from "./navigation";
 import type { SnapshotRest } from "./snapshot";
 
 const project = (id: string, device: string, pinned = false) => ({ agent_scope: emptyScope(),
@@ -286,6 +286,14 @@ describe("an open from Main or an Overview", () => {
     const toPane = { target: { paneId: "p2" }, errorBefore: null, failure: null };
     expect(openingProgress(rest("c1"), toPane)).toBeNull();
     expect(openingProgress(rest("c2"), toPane)).toBe("landed");
+  });
+
+  it("arrives at the pane asked for, or the one focused in the Workspace brought forward, and never at a start's", () => {
+    const front = { ...rest("c2"), focused: { pane_id: "p2" } } as SnapshotRest;
+    expect(arrivedPane(front, { paneId: "p1" })).toBe("p1");
+    expect(arrivedPane(front, { checkoutId: "c2", deviceId: "local", path: "/w2" })).toBe("p2");
+    expect(arrivedPane(rest("c2"), { checkoutId: "c2", deviceId: "local", path: "/w2" })).toBeNull();
+    expect(arrivedPane(front, { startRequestId: "mine" })).toBeNull();
   });
 
   it("presents a start only after its correlated pane is selected and listed", () => {

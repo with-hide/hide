@@ -128,6 +128,8 @@ function dragPane(drag: PracticeDrag, pace: number, follow: (point: Point | null
 const READ_MS = 700;
 /** How long each letter typed into a field waits, so the field is seen answering as it is typed. */
 const LETTER_MS = 90;
+/** The longest a field's words take to type at the learner's pace: a long sentence types faster, never past this. */
+const TYPING_MS = 3_000;
 
 /**
  * Types `typing.text` as the learner would, where they have written nothing.
@@ -163,10 +165,11 @@ async function typeInField(selector: string, text: string, pace: number): Promis
     ? (words: string) => Object.getOwnPropertyDescriptor(field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(field, words)
     : (words: string) => { field.textContent = words; };
   field.focus();
+  const letter = Math.min(LETTER_MS * pace, TYPING_MS / Math.max(1, text.length));
   for (let at = 0; at <= text.length; at += 1) {
     write(text.slice(0, at));
     field.dispatchEvent(new Event("input", { bubbles: true }));
-    await pause(LETTER_MS * pace);
+    await pause(letter);
   }
 }
 
@@ -507,6 +510,11 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
   // A gesture that takes a while plays once: ⏎ pressed again on its step waits for it. The world
   // can finish the step before the gesture's last pause, and ⏎ on the step after is that step's.
   const playing = useRef<PracticeStep | null>(null);
+  /** The step whose typed words its button sent, which ⏎ does not send again until the step comes up anew. */
+  const sent = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    sent.current = null;
+  }, [index]);
   const play = useCallback((gesture: Promise<void>) => {
     const playedFor = step;
     playing.current = playedFor;
@@ -537,6 +545,13 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
       // The learner's own words in a prompt are sent as they are, for the world to judge; the example goes only into an
       // empty one. A field that holds words never reaches here: ⏎ there is the palette's, and the palette hides the button.
       if ("pane" in typing && promptWords(chapter.world, current.current, typing.pane)) return typeText(typing.pane, "\r");
+      // Words a button sends go once: ⏎ again waits for the world's answer rather than writing them a second time.
+      if ("send" in typing && typing.send) {
+        if (sent.current === index) return;
+        sent.current = index;
+        const button = typing.send;
+        return play(typeInto(typing, pace).then(() => pressTarget(button, pace, setHand)));
+      }
       return play(typeInto(typing, pace));
     }
     if (step.gesture && "menu" in step.gesture) return play(chooseFromMenu(step.gesture.menu, "menu", pace, setHand));
@@ -544,7 +559,7 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     if (step.gesture && "drag" in step.gesture) return dragPane(step.gesture.drag, pace, setHand);
     if ((step.gesture && "click" in step.gesture) || pressed) return play(pressTarget(step.target, pace, setHand));
     if (step.command) pressCommand(step.command, pace);
-  }, [advance, chapter.world, over, pace, play, pressed, scene, step]);
+  }, [advance, chapter.world, index, over, pace, play, pressed, scene, step]);
 
   useEffect(() => {
     if (index >= resume) return undefined;

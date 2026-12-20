@@ -125,7 +125,7 @@ afterEach(async () => {
 });
 
 describe("pane focus depth, rounded cards, and View area veils", () => {
-  it("veils unfocused panes and marks the keyboard pane's head with a lighter ground and a soft line, not a lime outline or tint, and sets xterm cursorInactiveStyle to outline", async () => {
+  it("veils unfocused panes, marks the keyboard pane's head with a lighter ground and no line, rings the pane arrived at once, and sets xterm cursorInactiveStyle to outline", async () => {
     const p1 = makePane("p1", "Claude Code");
     const p2 = makePane("p2", "zsh");
     const tab: Tab = {
@@ -184,7 +184,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     expect(split.className).toContain("gap-(--size-pane-gap)");
     expect(split.style.gridTemplateColumns).toBe("minmax(0, 0.5fr) minmax(0, 0.5fr)");
 
-    // Focused pane: card with rounded-lg, no lime header tint but a lighter head and a soft top line, unveiled (opacity-0), controls shown.
+    // Focused pane: card with rounded-lg, no lime header tint but a lighter head with no top line, unveiled (opacity-0), controls shown.
     const focusedView = container.querySelector<HTMLElement>("[data-pane-view='p1']")!;
     expect(focusedView.className).toContain("rounded-lg");
     expect(focusedView.className).toContain("overflow-hidden");
@@ -192,6 +192,7 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     expect(focusedHeader.className).not.toContain("bg-primary");
     expect(focusedHeader.className).toContain("bg-card");
     expect(focusedHeader.hasAttribute("data-pane-head-marked")).toBe(true);
+    expect(focusedHeader.querySelector(".bg-primary")).toBeNull();
     expect(focusedHeader.className).toContain("text-foreground");
     const focusedVeil = focusedView.querySelector<HTMLElement>("[data-pane-veil]")!;
     expect(focusedVeil.dataset.paneVeil).toBe("false");
@@ -217,6 +218,27 @@ describe("pane focus depth, rounded cards, and View area veils", () => {
     for (const opts of terminalOptions) {
       expect(opts.cursorInactiveStyle).toBe("outline");
     }
+
+    // No ring at rest; an arrival at the keyboard pane rings it once, and one at a pane still waiting for the keys
+    // rings it when the keys land there, then the ring is gone.
+    expect(container.querySelector("[data-pane-arrive]")).toBeNull();
+    await act(async () => { useUiStore.getState().setArrival("p1"); });
+    expect(focusedView.querySelector("[data-pane-arrive]")).not.toBeNull();
+    expect(useUiStore.getState().arrival).toBeNull();
+    await act(async () => { focusedView.querySelector("[data-pane-arrive]")!.dispatchEvent(new Event("animationend", { bubbles: true })); });
+    expect(container.querySelector("[data-pane-arrive]")).toBeNull();
+    await act(async () => { useUiStore.getState().setArrival("p2"); });
+    expect(container.querySelector("[data-pane-arrive]")).toBeNull();
+    await act(async () => {
+      useShellStore.setState({ focusedPaneId: "p2" });
+      noteKeyboardOwner({ kind: "pane", workspace: "c1", paneId: "p2" });
+    });
+    expect(unfocusedView.querySelector("[data-pane-arrive]")).not.toBeNull();
+    expect(focusedView.querySelector("[data-pane-arrive]")).toBeNull();
+    await act(async () => {
+      useShellStore.setState({ focusedPaneId: "p1" });
+      noteKeyboardOwner({ kind: "pane", workspace: "c1", paneId: "p1" });
+    });
 
     // Menus, search, tools, or an inactive app show no canvas emphasis: no pane is veiled.
     await act(async () => { noteKeyboardOwner({ kind: "none" }); });
