@@ -12,6 +12,7 @@ import type { VoiceModel } from "../snapshot";
 import { cancelVoice, cancelVoiceModelDownload, downloadVoiceModel, hasOwnVoice, pressVoice, readVoiceModel, releaseVoiceBox, stopVoice, takeVoiceText, useVoiceStore, type VoiceLineKind, type VoiceSession } from "./dictation";
 import { microphoneSupported } from "./microphone";
 import { endTalk, startTalk, useTalkPort, useTalkStore, type TalkSend, type TalkState } from "./talk";
+import { TALK_OFFERED } from "./talkOffer";
 
 /** The chord pressed again within this long is its second press, which turns talk mode on; one press stays dictation. */
 export const CHORD_TWICE_MS = 450;
@@ -94,7 +95,8 @@ export function useVoiceBox(key: string | null | undefined, fill: (text: string)
   }, [filled]);
   if (!can) return null;
   const chord = voiceChord(uiState);
-  const talks = send !== undefined;
+  // A box talks when it has a way to send a spoken turn and talk mode is offered at all (`TALK_OFFERED`).
+  const talks = TALK_OFFERED && send !== undefined;
   const talk = talkState ? { session: session?.mode === "talk" ? session : null, state: talkState } : null;
   return {
     session: session?.mode === "dictate" ? session : null,

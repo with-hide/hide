@@ -16,6 +16,10 @@ import type { DeskAgent } from "../snapshot";
 import { openPairing, pairingPage } from "./pairingPage";
 import { notice } from "../../test/notices";
 
+// Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); the phone's talk tests keep it offered.
+const talkOffer = vi.hoisted(() => ({ on: true }));
+vi.mock("../voice/talkOffer", () => ({ get TALK_OFFERED() { return talkOffer.on; } }));
+
 // jsdom draws no canvas and scrolls nothing into sight.
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -2128,6 +2132,26 @@ it("dictates in a bot's box with the phone's own recognizer: word by word, the l
     await click(`${box} [data-voice-stop]`);
     expect((q('[data-phone-bot-input="bot:notes"]') as HTMLTextAreaElement).value).toBe("Sum up today's PRs, please and the issues");
   } finally {
+    voice.uninstall();
+    await unmount();
+  }
+});
+
+// Operator, 2026-12-20: talk mode hidden until its speed is good enough; the phone's box keeps 🎤 and send, no talk.
+it("shows no talk button in a bot's box while talk mode is hidden, send standing in its place", async () => {
+  talkOffer.on = false;
+  const { q, serve, click, unmount } = await connect();
+  const voice = await ownVoice();
+  try {
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    const box = '[data-phone-bot-box="bot:notes"]';
+    expect(q(`${box} [data-voice-button]`)).not.toBeNull();
+    expect(q(`${box} [data-talk-button]`)).toBeNull();
+    expect(q(`${box} [data-phone-bot-send]`)).not.toBeNull();
+  } finally {
+    talkOffer.on = true;
     voice.uninstall();
     await unmount();
   }

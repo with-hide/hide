@@ -89,6 +89,8 @@ On Windows a microphone the privacy settings keep from desktop apps, and on Linu
 
 ## Talk mode
 
+Talk mode is hidden for now (operator decision 2026-12-20, until its speed is good enough; `TALK_OFFERED` in `web/src/voice/talkOffer.ts`): no box offers it, on the desktop or the phone, so no box shows the waveform or the phone's talk button, the chord pressed twice stays one dictation that the second press stops, and 🎤's hint says nothing of it. What follows is how it behaves once it is offered again; its code and its unit tests stay.
+
 The person speaks, Hide sends what they said as they stop, and the bot's answer is read aloud with the system's voice; speaking while it reads stops the reading and listens again.
 The bot room's box, a Hide Bot thread's box and the small window of Hide & Peek talk; a box that starts a new thread from a message does not, nor a session's box.
 The phone app's bot boxes talk too, with the phone's own recognizer and voice ([On the phone](#on-the-phone)).

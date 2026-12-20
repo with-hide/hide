@@ -10,6 +10,12 @@ import { botSeatReady, installBotSeat, seedDeskStore } from "../../web/e2e/bot-s
 import { enterWorkspace } from "../../web/e2e/wire";
 import { launchShell, nodeOf, startStack, test } from "./fixture";
 import { fakeMicrophone, quietAfter, RECORDING, testModel, useTestModel } from "./voice-fixture";
+import { TALK_OFFERED } from "../../web/src/voice/talkOffer";
+
+// Talk mode is hidden in the product until its speed is good enough (operator decision 2026-12-20): the built app offers
+// no talk, so this flow has nothing to press until `TALK_OFFERED` is on again; the composer's and the phone's unit tests
+// keep talk itself covered meanwhile.
+test.skip(!TALK_OFFERED, "talk mode is hidden (TALK_OFFERED off, operator 2026-12-20)");
 
 /** What the spec reads from the page as the talk runs. */
 type Watched = { phases: string[]; starts: number; cancels: number; spoken: string[]; speech: string[] };

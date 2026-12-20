@@ -37,10 +37,10 @@ export const DRAFT_ENTRY = {
       settings: null,
       measure: "hide_feature_used:voice",
       text: {
-        en: { title: "Talk to a bot", line: "Speak into a bot’s box and your words turn into text on this computer. Talk mode sends when you pause and reads the answer aloud." },
-        ko: { title: "봇에게 말로 해요", line: "봇 입력창에 말하면 이 컴퓨터에서 글자로 바뀌어요. 대화모드는 말을 멈추면 보내고 답을 읽어 줘요." },
-        "zh-CN": { title: "直接对机器人说话", line: "对着机器人的输入框说话，文字会在这台电脑上转写出来。对话模式在你停顿时发送，并朗读回答。" },
-        ja: { title: "ボットに話しかけられます", line: "ボットの入力欄に話すと、このコンピュータで文字になります。会話モードは話し終えると送り、答えを読み上げます。" },
+        en: { title: "Speak to a bot", line: "Press 🎤 in a bot’s box and speak: your words turn into text on this computer, ready to read over and send." },
+        ko: { title: "봇에게 말로 해요", line: "봇 입력창의 🎤를 누르고 말하면 이 컴퓨터에서 글자로 바뀌어요. 다시 읽어 보고 보내면 돼요." },
+        "zh-CN": { title: "直接对机器人说话", line: "在机器人的输入框按下 🎤 说话，文字会在这台电脑上转写出来，看一遍再发送即可。" },
+        ja: { title: "ボットに話しかけられます", line: "ボットの入力欄で 🎤 を押して話すと、このコンピュータで文字になります。読み直してから送れます。" },
       },
     },
     {
