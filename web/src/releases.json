@@ -37,19 +37,19 @@
           "text": {
             "en": {
               "title": "Give a bot orders by voice",
-              "line": "Speak into the message box and your words turn into text on this computer. In talk mode it sends when you pause and reads the answer aloud, on your phone too."
+              "line": "Press 🎤 in a bot's box and speak: your words turn into text right on this computer, ready to read over and send. It works on the phone too."
             },
             "ko": {
               "title": "음성으로 봇에게 명령해 보세요",
-              "line": "메시지 칸에 말하면 이 컴퓨터 안에서 글자로 바뀌어요. 대화 모드에서는 말을 멈추면 보내지고 봇의 답을 소리로 읽어 줘요. 폰에서도 돼요."
+              "line": "봇 입력창의 🎤를 누르고 말하면 이 컴퓨터 안에서 바로 글자로 바뀌어요. 다시 읽어 보고 보내면 돼요. 폰에서도 돼요."
             },
             "zh-CN": {
               "title": "用语音给机器人下指令",
-              "line": "对着消息框说话，语音会在这台电脑上转成文字。在对话模式下，你停下来就会发送，并把机器人的回答读出来，手机上也可以。"
+              "line": "在机器人的输入框按下 🎤 说话，文字会直接在这台电脑上转写出来，看一遍再发送即可。手机上也可以。"
             },
             "ja": {
               "title": "音声でボットに指示しましょう",
-              "line": "メッセージ欄に話すと、このコンピューターの中で文字になります。会話モードでは話し終えると送られ、ボットの返事を読み上げます。スマホでも使えます。"
+              "line": "ボットの入力欄で 🎤 を押して話すと、このコンピュータでそのまま文字になります。読み直してから送れます。スマホでも使えます。"
             }
           }
         },
