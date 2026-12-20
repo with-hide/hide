@@ -619,6 +619,7 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   history_gap: "desk.notice.history_gap",
   guest_joined: "desk.notice.guest_joined",
   guest_left: "desk.notice.guest_left",
+  seats_full: "desk.notice.seats_full",
 };
 
 export type DeskNoticeAction = "retry" | "restart" | "reinstall";

@@ -2061,6 +2061,10 @@ pub enum DeskNotice {
     /// A bot that took part left, deleted (PRD bot-to-bot-talk 5); the
     /// detail is its id, and what it said stays.
     GuestLeft,
+    /// A call to the guest waited five minutes for a seat and was taken
+    /// back, its count returned (PRD bot-to-bot-talk 5); the detail is the
+    /// guest's id.
+    SeatsFull,
     /// A notice this build no longer makes or does not know, read from a
     /// store written by another (`blocked` and `no_ask_mode` before D-92):
     /// reading the store drops it, so it is never sent.

@@ -256,6 +256,11 @@ pub enum PhoneItem {
         /// and an older phone reads past it.
         #[serde(skip_serializing_if = "is_false")]
         spoken: bool,
+        /// A bot's call: the bot it woke and its place in the talk (PRD
+        /// bot-to-bot-talk 3); absent otherwise, and an older phone reads
+        /// past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call: Option<crate::model::DeskCall>,
     },
     /// The bot's reply: its words with `@session(<pane> <name>)` and
     /// `@mission(<id> <title>)` as the core read them.
@@ -299,6 +304,10 @@ pub enum PhoneItem {
         /// the phone draws under it (mission-132); none from a Mac before.
         #[serde(skip_serializing_if = "Option::is_none")]
         end: Option<DeskReplyEnd>,
+        /// The guest bot that wrote it, whose face it wears (PRD
+        /// bot-to-bot-talk 3); absent for the thread's own lead.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     /// A letter a session the thread started sent it (B16).
     Letter {
@@ -520,6 +529,8 @@ enum ItemIn {
         author: crate::model::DeskThreadOpener,
         #[serde(default)]
         spoken: bool,
+        #[serde(default)]
+        call: Option<crate::model::DeskCall>,
     },
     Reply {
         id: u64,
@@ -545,6 +556,8 @@ enum ItemIn {
         lines_cut: u32,
         #[serde(default)]
         end: Option<DeskReplyEnd>,
+        #[serde(default)]
+        bot: Option<String>,
     },
     Letter {
         thread: Option<u64>,
@@ -961,6 +974,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             attachments,
             author,
             spoken,
+            call,
         } => {
             let (text, truncated) = capped(plain_mentions(&text, &mentions));
             PhoneItem::User {
@@ -973,6 +987,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 from: author.program().map(str::to_owned),
                 connection: author.connection_name().map(str::to_owned),
                 spoken,
+                call,
                 author: matches!(
                     author,
                     crate::model::DeskThreadOpener::Bot { .. }
@@ -996,6 +1011,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             lines,
             lines_cut,
             end,
+            bot,
         } => {
             // As on desktop, a turn with visible work has an activity
             // line. Only a successful empty reply with no activity shows
@@ -1040,6 +1056,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 progress_cut: false,
                 command_finished,
                 end,
+                bot,
             }
         }
         ItemIn::Letter {

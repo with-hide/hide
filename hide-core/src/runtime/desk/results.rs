@@ -66,6 +66,12 @@ impl Runtime {
         if !self.desk.stored.settings.enabled {
             return false;
         }
+        // A call that waited too long for its guest's seat goes back to the
+        // bot that called (PRD bot-to-bot-talk 5).
+        let waited = self.desk_talk_seat_waits(now);
+        if waited {
+            self.desk_changed();
+        }
         let threads = &self.desk.threads;
         if !threads
             .results_due
@@ -73,14 +79,14 @@ impl Runtime {
             .chain(threads.settling.values())
             .any(|due| *due <= now)
         {
-            return false;
+            return waited;
         }
         let before = self.desk.threads.settling.len();
         self.desk.threads.settling.retain(|_, due| *due > now);
         if !self.desk_collect_results(Collect::Due, now)
             && self.desk.threads.settling.len() == before
         {
-            return false;
+            return waited;
         }
         self.desk_changed();
         true

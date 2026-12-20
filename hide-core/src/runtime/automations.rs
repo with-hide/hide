@@ -68,8 +68,9 @@ const BUSY_GAP_MS: u64 = 1_000;
 const WAIT_LIMIT_MS: u64 = 15 * 60 * 1000;
 /// How long a bot run's message waits for a seat at its bot's cap before
 /// the time is skipped and the message taken back (round-3 decisions 8,
-/// 17); the screen names no number for it.
-const SEAT_WAIT_MS: u64 = 5 * 60 * 1000;
+/// 17); the screen names no number for it. A call to a guest bot waits as
+/// long (PRD bot-to-bot-talk 5, `runtime/desk/talk.rs`).
+pub(in crate::runtime) const SEAT_WAIT_MS: u64 = 5 * 60 * 1000;
 /// `30분 뒤에 다시` on an automation's call.
 const CALL_AGAIN_MS: u64 = 30 * 60 * 1000;
 /// The refusals of a start that started nothing and that a later ask of
