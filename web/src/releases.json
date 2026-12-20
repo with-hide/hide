@@ -12,20 +12,20 @@
           "settings": null,
           "text": {
             "en": {
-              "title": "Hand repeating checks to the much improved bot automations",
-              "line": "Just tell a bot \"let me know when the Jeju flight drops under 100,000 won\". Each automation runs in its own thread and tells you only when there is something to see."
+              "title": "Hand all your tasks to one bot with the much improved automations",
+              "line": "Say \"sum up new questions every morning\", \"tell me when the flight is under 100,000 won\" or \"call me at 9 tomorrow\": one bot repeats, watches and reminds, and speaks up only when needed."
             },
             "ko": {
-              "title": "크게 좋아진 봇 자동화에 반복하는 확인을 맡겨 보세요",
-              "line": "봇에게 \"제주 항공권이 10만 원 아래로 내려가면 알려 줘\"처럼 말하면 돼요. 자동화마다 스레드 하나에서 돌고, 볼 게 있을 때만 알려 줘요."
+              "title": "크게 좋아진 자동화로 봇 하나에 내 일을 모두 맡겨 보세요",
+              "line": "\"매일 아침 새 질문 정리해 줘\", \"항공권이 10만 원 아래면 알려 줘\", \"내일 9시에 나 불러 줘\"처럼 말하면 반복하는 일, 알림, 예약을 봇 하나가 다 해요. 볼 게 있을 때만 알려 줘요."
             },
             "zh-CN": {
-              "title": "把重复的检查交给大幅改进的机器人自动化吧",
-              "line": "对机器人说“济州机票降到10万韩元以下时告诉我”就行。每个自动化在自己的线程里运行，只在有需要你看的内容时才告诉你。"
+              "title": "借助大幅改进的自动化，把你的事都交给一个机器人",
+              "line": "说“每天早上整理新问题”“机票降到10万韩元以下时告诉我”“明天9点叫我”，重复的事、提醒和预约都由一个机器人完成。只在有需要你看的内容时才告诉你。"
             },
             "ja": {
-              "title": "大きく進化したボットの自動化に、くり返しの確認を任せましょう",
-              "line": "ボットに「済州行きの航空券が10万ウォンを下回ったら教えて」と話すだけです。自動化ごとにひとつのスレッドで動き、見るべきことがあるときだけ知らせます。"
+              "title": "大きく良くなった自動化で、ひとつのボットに用事をまとめて任せましょう",
+              "line": "「毎朝新しい質問をまとめて」「航空券が10万ウォンを下回ったら教えて」「明日9時に呼んで」と話せば、繰り返す作業、通知、予約をひとつのボットがこなします。見るべきことがあるときだけ知らせます。"
             }
           }
         },
@@ -36,19 +36,19 @@
           "settings": null,
           "text": {
             "en": {
-              "title": "Talk with a bot out loud",
+              "title": "Give a bot orders by voice",
               "line": "Speak into the message box and your words turn into text on this computer. In talk mode it sends when you pause and reads the answer aloud, on your phone too."
             },
             "ko": {
-              "title": "봇과 말로 대화해 보세요",
+              "title": "음성으로 봇에게 명령해 보세요",
               "line": "메시지 칸에 말하면 이 컴퓨터 안에서 글자로 바뀌어요. 대화 모드에서는 말을 멈추면 보내지고 봇의 답을 소리로 읽어 줘요. 폰에서도 돼요."
             },
             "zh-CN": {
-              "title": "用说话的方式和机器人对话吧",
+              "title": "用语音给机器人下指令",
               "line": "对着消息框说话，语音会在这台电脑上转成文字。在对话模式下，你停下来就会发送，并把机器人的回答读出来，手机上也可以。"
             },
             "ja": {
-              "title": "ボットと声で話しましょう",
+              "title": "音声でボットに指示しましょう",
               "line": "メッセージ欄に話すと、このコンピューターの中で文字になります。会話モードでは話し終えると送られ、ボットの返事を読み上げます。スマホでも使えます。"
             }
           }
