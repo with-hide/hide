@@ -1,7 +1,7 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { AUTO_GROUPS, autoGroups, type AutoFacts, type AutoGroup } from "../../autoCard";
+import { AUTO_GROUPS, autoGroups, upcomingAutomations, type AutoFacts, type AutoGroup } from "../../autoCard";
 import { useWordsIn } from "../../automationMarks";
 import { scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -15,25 +15,19 @@ import { GLANCE_ROW, GlanceEmpty, GlanceGroup, GlanceMore, GlanceSlot } from "./
 import type { ChipSize } from "../mission-chip";
 
 // A bot's automations in its room (PRD bot-automation B5, B6; mission-168, Doop frames 8 and 17; round-3, mission-169 S1, S4,
-// S16, S17): the 자동화 tab lists them as rows in four groups, 할 말 있음, 지켜보는 중, 예정 and 끝남 (folded), each row the
-// automation's card folded, which a press opens in its place (`AutoRow`, `AutoCard`); with none, what the bot can be handed,
-// three examples a press puts into the conversation's box. 개요's `다음 자동화` is the next of them that will run on its own,
-// its card folded. The automations are the core's `automations` section; which group and mark each takes is `autoCard.ts`'s.
+// S16, S17; operator 2026-12-20, option A, Doop page `C0recfoH_I`): the 자동화 tab lists them as rows in four groups, 할 말
+// 있음, 켜짐 (the soonest first), 꺼짐 (each with `켜기`) and 끝남 (folded), each row the automation's card folded, which a press
+// opens in its place (`AutoRow`, `AutoCard`); with none, what the bot can be handed, three examples a press puts into the
+// conversation's box. 개요's `다가오는 자동화` is the next three of them that will run on its own, as the same rows. The
+// automations are the core's `automations` section; which group and mark each takes is `autoCard.ts`'s.
 
 /** The automations that write to bot `bot`, in the section's order. */
 export function botAutomations(items: readonly Automation[] | undefined, bot: string): Automation[] {
   return (items ?? []).filter((automation) => automation.bot?.id === bot);
 }
 
-/** The automation 개요 names as the next to run: the soonest of those that will run on their own, none while none will. */
-export function nextAutomation(automations: readonly Automation[]): Automation | null {
-  let next: Automation | null = null;
-  for (const automation of automations) {
-    if (automation.paused || automation.next_run_at_unix_ms == null) continue;
-    if (next === null || automation.next_run_at_unix_ms < next.next_run_at_unix_ms!) next = automation;
-  }
-  return next;
-}
+/** How many 개요's 다가오는 자동화 lists. */
+const UPCOMING = 3;
 
 /** What a card does: the automation screen's own actions. */
 export type AutomationRowAction = "edit" | "run" | "pause" | "resume" | "remove";
@@ -89,23 +83,28 @@ export function AutomationsTab({ automations, bot, zone, presses, size = "desk" 
   );
 }
 
-const GROUP_WORDS = { say: "autoCard.group.say", watch: "autoCard.group.watch", planned: "autoCard.group.planned", ended: "autoCard.group.ended" } as const satisfies Record<AutoGroup, string>;
+const GROUP_WORDS = { say: "autoCard.group.say", on: "autoCard.group.on", off: "autoCard.group.off", ended: "autoCard.group.ended" } as const satisfies Record<AutoGroup, string>;
 
-/**
- * The automations in their four groups (S16 나, S17; the phone's list too, frame `_SE5CABJbz`): 할 말 있음, 지켜보는 중 and 예정,
- * then 끝남 folded behind its count; a row opens into its card in place, one at a time.
- */
-export function AutoGroupsList<A extends AutoFacts>({ automations, zone, size = "desk", presses }: { automations: readonly A[]; zone: string | undefined; size?: AutoCardSize; presses: AutomationPresses }) {
-  const { t } = useInterfaceTranslation();
+/** Rows that open into their card in place, one at a time: the row a press opened and the row it draws. */
+function useOpenRows<A extends AutoFacts>(zone: string | undefined, size: AutoCardSize, presses: AutomationPresses) {
   const [open, setOpen] = useState<string | null>(null);
-  const [ended, setEnded] = useState(false);
-  const groups = autoGroups(automations);
-  const row = (automation: A) => (
+  return (automation: A) => (
     <div key={automation.id} className="flex min-w-0 flex-col gap-xs">
-      <AutoRow automation={automation} zone={zone} size={size} open={open === automation.id} onToggle={() => setOpen((now) => (now === automation.id ? null : automation.id))} />
+      <AutoRow automation={automation} zone={zone} size={size} open={open === automation.id} onToggle={() => setOpen((now) => (now === automation.id ? null : automation.id))} onTurnOn={() => presses.onAction(automation.id, "resume")} />
       {open === automation.id ? <AutoCard automation={automation} zone={zone} size={size} presses={presses} /> : null}
     </div>
   );
+}
+
+/**
+ * The automations in their four groups (S16 나, S17; the phone's list too, frame `_SE5CABJbz`; operator 2026-12-20, option A):
+ * 할 말 있음, 켜짐 the soonest first and 꺼짐, then 끝남 folded behind its count; a row opens into its card in place, one at a time.
+ */
+export function AutoGroupsList<A extends AutoFacts>({ automations, zone, size = "desk", presses }: { automations: readonly A[]; zone: string | undefined; size?: AutoCardSize; presses: AutomationPresses }) {
+  const { t } = useInterfaceTranslation();
+  const [ended, setEnded] = useState(false);
+  const groups = autoGroups(automations);
+  const row = useOpenRows<A>(zone, size, presses);
   return (
     <div className="flex min-w-0 flex-col gap-lg" data-auto-groups={automations.length}>
       {AUTO_GROUPS.map((group) => {
@@ -156,18 +155,20 @@ export function AutomationExamples({ bot, onPick }: { bot: string; onPick: (text
 }
 
 /**
- * 개요's `다음 자동화` (frame 17, S17): the next automation to run as its card folded, with `자동화 n ›` to the 자동화 tab
- * (`onAll`); with none that will run on its own, what automations do and `＋ 새 자동화` (`newForm`).
+ * 개요's `다가오는 자동화` (frame 17, S17; operator 2026-12-20, option A): the next three that will run on their own as the
+ * 자동화 tab's rows, the soonest first, each opening into its card in place, with `자동화 n ›` to the tab (`onAll`); with none
+ * that will run on its own, what automations do and `＋ 새 자동화` (`newForm`).
  */
 export function NextAutomationPart({ automations, zone, presses, onAll, newForm }: { automations: readonly Automation[]; zone: string | undefined; presses: AutomationPresses; onAll: () => void; newForm: NewAutomationForm }) {
   const { t } = useInterfaceTranslation();
   const { add, open, dialog } = useNewAutomation(newForm);
   const confirm = useRemoveConfirm(automations, presses);
-  const next = nextAutomation(automations);
+  const upcoming = upcomingAutomations(automations, UPCOMING);
+  const row = useOpenRows<Automation>(zone, "desk", confirm.presses);
   const title = t("desk.glance.nextAutomation");
   return (
     <GlanceGroup name={title} label={title} end={automations.length > 0 ? <GlanceMore label={t("desk.glance.automations", { count: automations.length })} onOpen={onAll} data-desk-glance-automations-all={automations.length} /> : null} data-desk-glance-part="automations">
-      {next ? <div className="flex min-w-0 flex-col rounded-lg" data-desk-glance-automation={next.id}><AutoCard automation={next} zone={zone} look="fold" presses={confirm.presses} /></div> : (
+      {upcoming.length > 0 ? <div className="flex min-w-0 flex-col" data-desk-glance-upcoming={upcoming.length}>{upcoming.map(row)}</div> : (
         <div className="flex min-w-0 flex-col gap-xs" data-desk-glance-automations-empty="true">
           <GlanceEmpty>{t("desk.glance.automationEmpty")}</GlanceEmpty>
           <Button variant="text" size="inline" className="gap-sm self-start py-xs text-body font-normal text-subtle-foreground" ref={add} onClick={open} data-desk-glance-automation-new="true">

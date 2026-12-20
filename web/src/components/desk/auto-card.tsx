@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
 import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
-import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
+import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowNext, rowOften, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
 import type { DraftRegistration, DraftValues } from "../../automationDraft";
 import { onceText, scheduleText, whenText } from "../../automationWords";
 import { useWordsIn } from "../../automationMarks";
@@ -12,12 +12,12 @@ import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
-import { RowButton } from "../ui/row-button";
+import { RowOverlayButton } from "../ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Switch } from "../ui/switch";
 
 // The automation card (round-3 카드, Doop part AutoCard; scenarios S1-S3, 정한 것 1, 3, 12; decisions 25, 26): one part that stands
-// under the bot's reply that made or changed it, opens from its row in the 자동화 tab, and stands folded in 개요's 다음 자동화.
+// under the bot's reply that made or changed it, and opens from its row in the 자동화 tab and in 개요's 다가오는 자동화.
 // Its lines from the start are 언제, 할 일 (the operator's words, two lines with `더 보기` past them; `고치기` opens the edit
 // window), 확인 (`자세히` opens how it checks and when a run counts as 못 봄), 알림 (three values) and 언제까지 (끌 때까지 · 날짜까지 ·
 // 조건이면, the last two written in the line itself); a registered card has its switch, `마지막 확인`, `지금 한 번 해보기` and `⋯`. A menu's pick changes the card where it
@@ -57,11 +57,11 @@ export function AutoKindIcon({ kind, className }: { kind: AutoKind; className?: 
 }
 
 /**
- * One automation as its card: whole (`look="full"`), folded to its head, its one line and its last check (`fold`, 개요), or, under
+ * One automation as its card: whole (`look="full"`) or, under
  * an older reply whose card a newer one took the place of (`changed`, 정한 것 3), its head with `바뀜 · 새 카드 아래` and its one
  * line, dimmed.
  */
-export function AutoCard({ automation, zone, look = "full", size = "desk", presses }: { automation: AutoFacts; zone: string | undefined; look?: "full" | "fold" | "changed"; size?: AutoCardSize; presses: AutoCardPresses }) {
+export function AutoCard({ automation, zone, look = "full", size = "desk", presses }: { automation: AutoFacts; zone: string | undefined; look?: "full" | "changed"; size?: AutoCardSize; presses: AutoCardPresses }) {
   const words = useWordsIn(zone);
   const { t } = words;
   const touch = size === "phone" ? TOUCH : undefined;
@@ -99,23 +99,21 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
     <Touch.Provider value={size === "phone"}>
     <section className={cardFrame(size)} aria-label={name} data-auto-card={automation.id} data-auto-card-state={state} data-auto-card-look={look}>
       {head}
-      {look === "fold" ? <span className="mt-xxs min-w-0 text-body text-subtle-foreground" data-auto-card-sum="true">{whenLine(automation, words)}</span> : (
-        <AutoLines
-          size={size}
-          dimmed={state !== "made"}
-          when={<span data-auto-card-when="true">{whenLine(automation, words)}</span>}
-          task={automation.task ?? null}
-          method={automation.method ?? null}
-          notify={autoNotify(automation)}
-          end={endText(automation, t, words.language)}
-          until={automation.until ?? null}
-          words={words}
-          onTask={state === "ended" ? null : presses.onEditTask ? () => presses.onEditTask!(automation.id) : () => presses.onCompose(t("autoCard.prompt.task", { name, task: automation.task ?? "" }))}
-          onNotify={state === "ended" || !presses.onChange ? null : (notify) => presses.onChange!(automation.id, { notify })}
-          onUntil={state === "ended" || !presses.onChange ? null : (until) => presses.onChange!(automation.id, { until })}
-        />
-      )}
-      <p className={cn("min-w-0 text-caption text-muted-foreground", look === "fold" ? "mt-xxs" : "mt-sm")} data-auto-card-last="true">
+      <AutoLines
+        size={size}
+        dimmed={state !== "made"}
+        when={<span data-auto-card-when="true">{whenLine(automation, words)}</span>}
+        task={automation.task ?? null}
+        method={automation.method ?? null}
+        notify={autoNotify(automation)}
+        end={endText(automation, t, words.language)}
+        until={automation.until ?? null}
+        words={words}
+        onTask={state === "ended" ? null : presses.onEditTask ? () => presses.onEditTask!(automation.id) : () => presses.onCompose(t("autoCard.prompt.task", { name, task: automation.task ?? "" }))}
+        onNotify={state === "ended" || !presses.onChange ? null : (notify) => presses.onChange!(automation.id, { notify })}
+        onUntil={state === "ended" || !presses.onChange ? null : (until) => presses.onChange!(automation.id, { until })}
+      />
+      <p className="mt-sm min-w-0 text-caption text-muted-foreground" data-auto-card-last="true">
         <span className="mr-xs">{t("autoCard.lastLabel")}</span>
         {lastText(automation, words)}
       </p>
@@ -340,29 +338,43 @@ export function AutoDot({ mark }: { mark: AutoMark }) {
 }
 
 /**
- * The 자동화 tab's row (Doop part AutoRow; 정한 것 10, 34): the card folded to one line, its dot, ↻ or ◷, its name, the one
- * line the core's values give, and at the right how often or when; a press opens the card in its place (`open`).
+ * The 자동화 tab's row and 개요's (Doop part AutoRow; 정한 것 10, 34; operator 2026-12-20, option A, Doop page `C0recfoH_I`):
+ * the card folded to two lines, its dot, ↻ or ◷, its name and at the right when it runs next (`23분 뒤 · 00:00`); under them
+ * how often it runs and the one line the core's values give. A press opens the card in its place (`open`); one that is off
+ * offers `켜기` at its right (`onTurnOn`).
  */
-export function AutoRow({ automation, zone, open, size = "desk", onToggle }: { automation: AutoFacts; zone: string | undefined; open: boolean; size?: AutoCardSize; onToggle: () => void }) {
+export function AutoRow({ automation, zone, open, size = "desk", onToggle, onTurnOn }: { automation: AutoFacts; zone: string | undefined; open: boolean; size?: AutoCardSize; onToggle: () => void; onTurnOn?: () => void }) {
   const words = useWordsIn(zone);
   const mark = autoMark(automation);
   const line = rowLine(automation, words);
+  const next = rowNext(automation, words);
   const dim = mark === "off" || mark === "end";
+  const { t } = words;
   return (
-    <RowButton
-      className={cn("gap-sm rounded-md px-sm", size === "phone" ? "min-h-(--size-touch-target) text-body" : "min-h-(--size-control) text-body")}
-      aria-expanded={open}
-      onClick={onToggle}
-      data-auto-row={automation.id}
-      data-auto-row-mark={mark}
-    >
-      <AutoDot mark={mark} />
-      <AutoKindIcon kind={autoKind(automation)} className={cn("text-subtle-foreground", mark === "off" && "opacity-(--opacity-dimmed)")} />
-      <span className={cn("shrink-0 truncate", dim ? "font-medium text-muted-foreground" : "font-semibold text-foreground")}>{automation.name}</span>
-      {line.text ? <span className={cn("min-w-0 truncate text-caption", line.turn ? "text-warning" : "text-muted-foreground", mark === "off" && "opacity-(--opacity-dimmed)")} data-auto-row-line="true">· {line.text}</span> : null}
-      <span className="min-w-0 flex-1" />
-      <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{rowWhen(automation, words)}</span>
-    </RowButton>
+    <div className="relative flex min-w-0" data-auto-row={automation.id} data-auto-row-mark={mark}>
+      <RowOverlayButton className="rounded-md" aria-label={automation.name} aria-expanded={open} onClick={onToggle} reach={size === "phone" ? "touch" : "row"} data-auto-row-press="true" />
+      <div className={cn("pointer-events-none relative flex w-full min-w-0 items-start gap-sm px-sm py-xs", size === "phone" ? "min-h-(--size-touch-target) text-body" : "text-body")}>
+        <span className="flex h-lh shrink-0 items-center gap-sm">
+          <AutoDot mark={mark} />
+          <AutoKindIcon kind={autoKind(automation)} className={cn("text-subtle-foreground", mark === "off" && "opacity-(--opacity-dimmed)")} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-baseline gap-sm">
+            <span className={cn("min-w-0 flex-1 truncate", dim ? "font-medium text-muted-foreground" : "font-semibold text-foreground")}>{automation.name}</span>
+            {next ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground" data-auto-row-next="true">{next}</span> : null}
+          </span>
+          <span className={cn("min-w-0 truncate text-caption text-muted-foreground", mark === "off" && "opacity-(--opacity-dimmed)")} data-auto-row-line="true">
+            {rowOften(automation, words)}
+            {line.text ? <span className={cn(line.turn && "text-warning")}> · {line.text}</span> : null}
+          </span>
+        </span>
+        {onTurnOn && mark === "off" ? (
+          <Button variant="secondary" size="sm" aria-label={t("autoCard.switchOn", { name: automation.name })} className={cn("pointer-events-auto shrink-0", size === "phone" && TOUCH)} onClick={onTurnOn} data-auto-row-on="true">
+            {t("autoCard.turnOn")}
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

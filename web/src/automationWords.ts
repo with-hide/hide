@@ -40,6 +40,11 @@ export function scheduleText(schedule: AutomationSchedule, language: InterfaceLa
     case "every_minutes":
       return t("automation.schedule.everyMinutes", { minutes: schedule.minutes });
     case "every_hours":
+      // Every hour runs on one minute of each hour, so its hour says nothing: `매시 정각`, `매시 30분`.
+      if (schedule.hours === 1) {
+        const minute = schedule.time.slice(3);
+        return minute === "00" ? t("automation.schedule.hourly") : t("automation.schedule.hourlyAt", { minute });
+      }
       return t("automation.schedule.everyHours", { count: schedule.hours, time: schedule.time });
     case "cron":
       return t("automation.schedule.cron", { expr: schedule.expr });
@@ -101,6 +106,11 @@ export function wallDay(unixMs: number, zone: string | undefined): string {
 }
 
 /** The wall date and time of `unixMs` in `zone`. */
+/** `00:00`: the wall time of `unixMs` in `zone`. */
+export function wallTime(unixMs: number, zone: string | undefined): string {
+  return wall(unixMs, zone).time;
+}
+
 function wall(unixMs: number, zone: string | undefined): { day: string; time: string } {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(unixMs);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((one) => one.type === type)?.value ?? "";
