@@ -33,8 +33,8 @@ import type { AgentsModel } from "./worlds/agents";
 import { CONVERSATION_PANE } from "./worlds/conversation";
 import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
-import { CALL_ITEM, BOT, ITEM, TALK, THREAD } from "./worlds/automation";
-import { INVEST } from "./worlds/hide-bots";
+import { BOT, CALL_ITEM, ITEM, TALK, THREAD } from "./worlds/automation";
+import { ROOM, SWITCH_TO, TALK as ROOM_TALK } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
 import { PRACTICE_COPY, type CoreEvent, type PracticeWorld } from "./world";
@@ -121,9 +121,10 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "automation/wait": [askHide("waitAsk")],
   "automation/call": [askHide("callAsk")],
   "automation/morning": [event("desk_thread_call", { call: { send: { thread: THREAD.call, text: words("practice.automation.world.callDone"), mentions: [], ask: CALL_ITEM, way: "choice" } } })],
-  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: INVEST } } })],
+  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: ROOM } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
-  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: INVEST, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
+  "hide-bots/switch": [event("desk_select", { thread: ROOM_TALK, agent: SWITCH_TO, model: null, effort: null })],
+  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: ROOM, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
   "answer/pick": [event("practice_phone_pick", { choice: "2" })],
   "answer/answer": [event("practice_phone_answer", { choice: "2" })],
   "attachments/attach": [event("practice_phone_attach")],

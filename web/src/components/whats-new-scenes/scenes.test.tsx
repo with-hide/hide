@@ -131,6 +131,30 @@ describe("the connect scene", () => {
   });
 });
 
+describe("the bot automation scene", () => {
+  it("makes the fare's watch and the call from two asks, each card under Hide's answer, runs the night to nine, then rings the call at the foot and tells the fare found under its thread's line", async () => {
+    const beats = [];
+    for (const at of [0, 1_000, 2_400, 4_000, 5_600, 7_300, 8_500, SCENES["bot-automation"].stillAt]) {
+      const scene = await draw("bot-automation", at);
+      const cards = [...scene.querySelectorAll<HTMLElement>("[data-auto-reply-cards] [data-auto-card]")].map((card) => card.dataset.autoCard).join(",");
+      const ask = scene.querySelector<HTMLElement>("[data-auto-bottom-ask]");
+      const choices = scene.querySelectorAll("[data-auto-bottom-ask-choice]").length;
+      const lines = [...scene.querySelectorAll<HTMLElement>("[data-desk-line]")].map((line) => line.dataset.deskLine).join(",");
+      beats.push([scene.dataset.sceneBeat, cards, ask?.dataset.autoBottomAskOf ?? null, choices, lines, scene.querySelector<HTMLElement>("[data-scene-clock]")!.dataset.sceneClock]);
+    }
+    expect(beats).toEqual([
+      ["evening", "", null, 0, "", "23:10"],
+      ["wait-asked", "", null, 0, "", "23:10"],
+      ["wait-made", "jeju-under-100k", null, 0, "", "23:10"],
+      ["call-asked", "jeju-under-100k", null, 0, "", "23:10"],
+      ["call-made", "jeju-under-100k,tax-papers", null, 0, "", "23:10"],
+      ["night", "jeju-under-100k,tax-papers", null, 0, "", "04:05"],
+      ["ringing", "jeju-under-100k,tax-papers", "tax-papers", 2, "15", "09:00"],
+      ["found", "jeju-under-100k,tax-papers", "tax-papers", 2, "14,15,14", "09:00"],
+    ]);
+  });
+});
+
 describe("the Hide Bot scene", () => {
   it("switches the box to Codex, types and sends the operator's words, opens a thread for them, the clock reaching 08:30 with the automation's card ringing and its thread, and the ask with the tile's turn dot", async () => {
     const beats = [];

@@ -79,11 +79,16 @@ export type PracticeStep<M = unknown> = {
 /** The move a chapter's card plays on the practice list (`PracticePreview.tsx`). */
 export type PracticePreviewKind = "mission" | "zones" | "split" | "switch" | "rows" | "children" | "search" | "lane" | "automation" | "focus";
 
+/** A group of chapters the list draws under a heading of its own (`practice.section.<id>`), below the chapters of none. */
+export type PracticeSection = "bots";
+
 export type PracticeChapter<M = unknown> = {
   /** The catalog prefix (`practice.<id>.title`, `practice.<id>.<step>.title`) and the chapter's file name. */
   id: string;
   /** The flow's number as the list shows it; the next flow is the next number there is. */
   number: number;
+  /** The section the list draws it in; a section's chapters take numbers after every chapter of none, in the order they play. */
+  section?: PracticeSection;
   /** The flow its end card leads on to when that is not the next one in the list (the mission, where a newcomer starts, leads to the first flow). */
   next?: string;
   /** Bumped when the steps change, so a learner's progress on the old steps reads as changed. */

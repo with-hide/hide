@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 6's words (`practice/chapters/automation.ts`), and its world's (`world.*`): what the learner asks, the cards, the
+// Flow 14's words (`practice/chapters/automation.ts`), and its world's (`world.*`): what the learner asks, the cards, the
 // runs and the call are in the learner's language, since the What's new window's automation highlight opens this
 // chapter. The call's two answers are the core's own (`call_words` in `hide-core`). Every example is an everyday one: a
 // flight's fare, a course's question board, tax papers.

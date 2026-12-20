@@ -1,8 +1,8 @@
 // A bot's lasting conversation in a What's new scene: the room's own messages and the lines of the threads started from
-// them (`DeskChat`, `ThreadLineView`), drawn from the scene's example alone, with nothing to press and nothing read from
-// the window's own bots.
+// them or told by them (`DeskChat`, `ThreadLineView`), and what the room holds under an answer (an automation's card),
+// drawn from the scene's example alone, with nothing to press and nothing read from the window's own bots.
 
-import { useMemo, type ComponentProps } from "react";
+import { useMemo, type ComponentProps, type ReactNode } from "react";
 import type { DeskItem, DeskJob, ThreadTurnLine } from "../../desk";
 import type { DeskAgentId, DeskBot, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
 import { DeskChat, type DeskChatActions } from "../desk/desk-chat";
@@ -20,7 +20,8 @@ const NO_PRESS: Parameters<typeof ThreadLineView>[0]["actions"] = { onOpen: noop
 
 /** The operator's message, or the automation's that wrote it. */
 export const sceneSaid = (id: number, text: string, at_ms: number, author?: Extract<DeskItem, { kind: "user" }>["author"]): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [], ...(author ? { author } : {}) });
-export const sceneAnswer = (id: number, agent: DeskAgentId, text: string, at_ms: number): DeskItem => ({ kind: "reply", id, agent, text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+/** The bot's answer, with what it holds besides its words (`part`, such as the automation threads it tells). */
+export const sceneAnswer = (id: number, agent: DeskAgentId, text: string, at_ms: number, part: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent, text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], ...part });
 
 /** A thread's row started from message `item`, as its line reads it. */
 export function sceneThread(number: number, bot: string, title: string, at: number, item: number, part: Partial<DeskThreadRow>): DeskThreadRow {
@@ -31,21 +32,29 @@ export function sceneThread(number: number, bot: string, title: string, at: numb
 }
 
 /**
- * The conversation at one moment: its messages, oldest first, and each thread's line under the message it started from;
- * `asks` are the threads' questions. With `first` it is a thread's, headed by the post that opened it.
+ * The conversation at one moment: its messages, oldest first, and each thread's line under the message it started from
+ * and under each reply that tells a run of it (`automation_threads`), as the room places them (`startedByItem`); `asks`
+ * are the threads' questions, `held` what stands under a message before its lines (the room's automation cards), and
+ * `days` the day caption over each day's first message. With `first` it is a thread's, headed by the post that opened it.
  */
-export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"] }) {
+export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null, held = null, days = false }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"]; held?: ((item: number) => ReactNode) | null; days?: boolean }) {
   const lines = useMemo(() => ({
     under: (item: number) => {
-      const rows = threads.filter((row) => row.origin?.item === item);
-      if (rows.length === 0) return null;
+      const said = items.find((one) => one.id === item);
+      const told = said?.kind === "reply" ? (said.automation_threads ?? []) : [];
+      const rows = threads.filter((row) => row.origin?.item === item || told.includes(row.number));
+      const cards = held?.(item) ?? null;
+      if (rows.length === 0) return cards;
       return (
-        <div className="mt-xxs flex min-w-0 flex-col">
-          {rows.map((row, index) => <ThreadLineView key={row.number} row={row} first={index === 0} last={index === rows.length - 1} jobs={NO_JOBS} facts={{ live: null, ask: asks.find((ask) => ask.thread === row.number) ?? null, resting: null }} actions={NO_PRESS} />)}
-        </div>
+        <>
+          {cards}
+          <div className="mt-xxs flex min-w-0 flex-col">
+            {rows.map((row, index) => <ThreadLineView key={row.number} row={row} first={index === 0} last={index === rows.length - 1} jobs={NO_JOBS} facts={{ live: null, ask: asks.find((ask) => ask.thread === row.number) ?? null, resting: null }} actions={NO_PRESS} />)}
+          </div>
+        </>
       );
     },
     tail: null,
-  }), [threads, asks]);
-  return <DeskChat items={items} first={first} bot={{ face: bot, name: bot.name, agent: bot.agent }} lines={lines} live={working ? NOTHING_YET : null} working={working} jobs={NO_JOBS} agents={[]} {...SILENT} />;
+  }), [items, threads, asks, held]);
+  return <DeskChat items={items} first={first} bot={{ face: bot, name: bot.name, agent: bot.agent }} days={days} lines={lines} live={working ? NOTHING_YET : null} working={working} jobs={NO_JOBS} agents={[]} {...SILENT} />;
 }
