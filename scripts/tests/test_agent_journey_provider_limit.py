@@ -308,6 +308,19 @@ class RefusedCell(unittest.TestCase):
             self.assertEqual((table["resume"]["status"], table["title"]["status"]), (cells.FAIL, cells.PENDING))
             self.assertNotIn("provider_limit", record)
 
+    def test_the_session_file_read_is_the_one_hides_reader_read_last(self):
+        answers = iter(['{"path": "/s/one/updates.jsonl", "events": []}',
+                        '{"path": "/s/two/updates.jsonl", "events": []}'])
+        runtime = SimpleNamespace(env={}, run=Path("/run"), home=Path("/home"), state=Path("/state"),
+                                  owner=SimpleNamespace(run=lambda *a, **k: (0, next(answers), "")))
+        journey = Journey(runtime, None, None, {}, {"id": "grok", "agent_cli": "grok", "model_flag": []},
+                          Path("/repo"), {}, Path("/reader"), branch="b", created=[], sessions=Path("/s"),
+                          route={}, composer_judge=None, failure_logs=FailureLogs(None))
+        journey.reference, journey.checkout = {"kind": "id", "value": THREAD}, Path("/repo")
+        journey.conversation()
+        journey.conversation()
+        self.assertEqual(journey.read_path, "/s/two/updates.jsonl")
+
     def test_groks_limit_never_explains_a_failure_of_hides_own(self):
         answered = {"session": THREAD, "events": [{"role": "user", "text": "Reply with exactly JOURNEY-1"},
                                                   {"role": "assistant", "text": "something else"}]}
