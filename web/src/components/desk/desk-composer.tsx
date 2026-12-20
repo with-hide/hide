@@ -10,7 +10,7 @@ import type { AgentUsage } from "../../generated/hided-ws";
 import type { DeskProfileRefusal, ThreadChoice, ThreadChoiceValue } from "../../snapshot";
 import { shownValue, type ShownChoice } from "../../threadChoice";
 import { AgentItemLabel, agentItemName, itemLeftWord } from "../agent-picker";
-import { traySendable, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
+import { traySendable, wireMentions, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
 import { fileIcon } from "../../fileIcons";
 import { SentFileOpenerContext, sentPicture } from "../../sentPictures";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -374,7 +374,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || composingKey(event) || menuOpen) return;
     const target = event.currentTarget;
     const edge = event.key === "ArrowUp" ? "first" : "last";
-    const step = recallStep(event.key, { text: value, mentions: draft?.mentions ?? [], onEdgeLine: () => caretOnEdgeLine(target, edge) }, sent, recalled.current);
+    const step = recallStep(event.key, { text: value, mentions: wireMentions(draft?.mentions ?? []), onEdgeLine: () => caretOnEdgeLine(target, edge) }, sent, recalled.current);
     if (!step) return;
     event.preventDefault();
     recalled.current = step.place;

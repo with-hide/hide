@@ -1,0 +1,173 @@
+// Bots talking to bots in a thread (PRD bot-to-bot-talk 3): which bots the box's `@` menu offers, who a message with no
+// `@` goes to, which bot's face a thread and each of its messages wear, and what a talk between bots says on its lines.
+// The core decides who takes part, how a talk counts and when it ends (`lead`, `participants`, `talk`, `call`,
+// `reply.bot`); this words it once for the desktop and the phone. A message's `@name` is only drawn: the bots a person
+// picks go to the core by id (`DeskThreadSend.to`).
+
+import type { TFunction } from "i18next";
+import { botsOf, rowBot } from "./deskBots";
+import { withParticle } from "./i18n/particle";
+import type { LineWords } from "./talkLines";
+import type { DeskBot, DeskItem, DeskSection, DeskThreadRow } from "./snapshot";
+
+/** What these rules read of a thread's row. */
+export type TalkRow = Pick<DeskThreadRow, "bot" | "lead" | "participants" | "talk">;
+
+/** A bot's name by its id, as the screen draws it. */
+export type BotNames = (bot: string) => string;
+
+/** Whether this core lets a person call another bot with `@` (`desk.bot_talk`): an older core would refuse `send.to`. */
+export function botTalkOn(desk: Pick<DeskSection, "bot_talk"> | null | undefined): boolean {
+  return desk?.bot_talk === true;
+}
+
+/** The bot that takes a thread's messages with no `@`: its lead, else its room's bot. */
+export function seatBot(row: Pick<TalkRow, "bot" | "lead">): string {
+  return row.lead ?? rowBot(row);
+}
+
+/** The second bot taking part: its guest, or the room bot that called its lead; none while one bot alone does. */
+export function secondBot(row: Pick<TalkRow, "participants">): { bot: string; role: "guest" | "caller" } | null {
+  const second = row.participants?.find((one) => one.role !== "lead");
+  return second ? { bot: second.bot, role: second.role as "guest" | "caller" } : null;
+}
+
+/** The face a thread wears where it is listed (its line under a message, its row in a list): its lead's when another bot leads; none keeps its agent's logo. */
+export function lineFaceBot(row: Pick<TalkRow, "lead">): string | null {
+  return row.lead ?? null;
+}
+
+/** The face a thread's head wears: the bot that takes its messages, while more than its room's bot alone takes part; none keeps its agent's logo. */
+export function headFaceBot(row: TalkRow): string | null {
+  return row.participants?.length ? seatBot(row) : null;
+}
+
+/** The names of this machine's bots, Hide's own name for one the screen no longer holds. */
+export function botNames(desk: Pick<DeskSection, "bots"> | null | undefined, fallback: string): BotNames {
+  const bots = botsOf(desk);
+  return (id) => bots.find((bot) => bot.id === id)?.name || fallback;
+}
+
+/** One bot of the `@` menu's 봇 group: dimmed when the thread already holds two bots and this one is not among them. */
+export type MentionBot = { bot: DeskBot; dimmed: boolean };
+
+/** Where the box with the `@` menu writes: a bot's room conversation, or a thread. */
+export type MentionPlace = { room: string } | { row: TalkRow };
+
+/**
+ * The `@` menu's 봇 group (PRD 3, `@` 메뉴): in a room every other bot, which a pick opens a new thread with; in a thread
+ * every bot but the one taking its messages, a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
+ * What follows `@` finds a bot by its name or its role. None from a core that cannot take a bot's `@`.
+ */
+export function mentionBots(desk: Pick<DeskSection, "bots" | "bot_talk"> | null | undefined, place: MentionPlace, query: string): MentionBot[] {
+  if (!botTalkOn(desk)) return [];
+  const needle = query.toLocaleLowerCase();
+  const hit = (bot: DeskBot) => !needle || bot.name.toLocaleLowerCase().includes(needle) || (bot.role ?? "").toLocaleLowerCase().includes(needle);
+  const own = "room" in place ? place.room : seatBot(place.row);
+  const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
+  const full = taking.length >= 2;
+  return botsOf(desk).filter((bot) => bot.id !== own && hit(bot)).map((bot) => ({ bot, dimmed: full && !taking.includes(bot.id) }));
+}
+
+/**
+ * What a thread's box says before its words (PRD 3; frames 2, 3, 5, 7): who an `@`-less message goes to. Its question
+ * once a talk used its count up, `끼어들기` while bots talk, the lead with its guest's `@`, the lead that is not its room's
+ * bot; none for a thread its room's bot alone answers, whose box keeps its own words.
+ */
+export function boxWords(row: TalkRow, names: BotNames, t: TFunction<"translation">): string | null {
+  if (!row.participants?.length) return null;
+  const lead = names(seatBot(row));
+  if (row.talk?.out) return t("botTalk.box.out");
+  if (row.talk && row.talk.ended === undefined) return t("botTalk.box.cutIn", { name: lead });
+  const second = secondBot(row);
+  if (second?.role === "guest") return t("botTalk.box.guest", { lead, guest: names(second.bot) });
+  if (second?.role === "caller") return t("botTalk.box.cutIn", { name: lead });
+  return t("botTalk.box.lead", { name: lead });
+}
+
+/** What a thread's head says after its number (frames 2, 3, 7): who answers, who called it, who joined; none for its room's bot alone. */
+export function headWords(row: TalkRow, names: BotNames, t: TFunction<"translation">, language: string): string | null {
+  if (!row.participants?.length) return null;
+  const second = secondBot(row);
+  if (second?.role === "caller") return t("botTalk.head.called", { subject: withParticle(names(second.bot), "subject", language) });
+  if (second?.role === "guest") return t("botTalk.head.joined", { name: names(second.bot) });
+  return t("botTalk.head.leads", { subject: withParticle(names(seatBot(row)), "subject", language) });
+}
+
+/** The words beside a bot's name over its message in a talk (frames 3, 5, 7). */
+export type MessageTag = { kind: "woke"; n: number } | { kind: "called" } | { kind: "noAt" } | { kind: "end" } | { kind: "out" };
+
+/** A tag's words. */
+export function tagWords(tag: MessageTag, t: TFunction<"translation">): string {
+  return tag.kind === "woke" ? t("botTalk.tag.woke", { n: tag.n }) : t(`botTalk.tag.${tag.kind}`);
+}
+
+/**
+ * Each message's tag in thread `row`, by item (frames 3, 5, 7): a bot's call `@로 깨움 · n`; the reply that concluded the
+ * talk `결론 · 아무도 안 부름`; the reply after the call the count stopped at `주고받기를 다 써서 멈춤`; a guest's reply
+ * `@로 부름`; and, once a guest takes part, the lead's reply to a message of mine that named no bot
+ * `@ 없음 → 이 스레드의 봇`. Empty for a thread its room's bot alone answers.
+ */
+export function messageTags(items: readonly DeskItem[], row: TalkRow, names: BotNames): ReadonlyMap<number, MessageTag> {
+  const tags = new Map<number, MessageTag>();
+  if (!row.participants?.length) return tags;
+  const talk = row.talk;
+  const guest = secondBot(row)?.role === "guest";
+  const known = new Set((row.participants ?? []).map((one) => `@${names(one.bot)}`));
+  let lastMine: Extract<DeskItem, { kind: "user" }> | null = null;
+  let stopped = false;
+  for (const item of items) {
+    if (item.kind === "user") {
+      if (item.call) {
+        tags.set(item.id, { kind: "woke", n: item.call.n });
+        if (talk?.out && item.call.n >= talk.total) stopped = true;
+      } else if (!item.author || item.author.kind === "operator") lastMine = item;
+      continue;
+    }
+    if (item.kind !== "reply") continue;
+    if (talk?.ended === item.id) tags.set(item.id, { kind: "end" });
+    else if (stopped) tags.set(item.id, { kind: "out" });
+    else if (item.bot) tags.set(item.id, { kind: "called" });
+    else if (guest && lastMine && ![...known].some((at) => lastMine!.text.includes(at))) tags.set(item.id, { kind: "noAt" });
+    stopped = false;
+    lastMine = null;
+  }
+  return tags;
+}
+
+/** The guest's first reply in `items`, over which `<bot>이 이 스레드에 들어왔어요` stands (frame 7); none while no guest answered. */
+export function guestJoined(items: readonly DeskItem[], row: TalkRow): { item: number; bot: string } | null {
+  const second = secondBot(row);
+  if (second?.role !== "guest") return null;
+  const first = items.find((item) => item.kind === "reply" && item.bot === second.bot);
+  return first ? { item: first.id, bot: second.bot } : null;
+}
+
+/** The bot that started the talk, whose question heads the card when the count runs out (PRD 7): the core's `starter`, else, from a core before it, the lead. */
+export function talkStarter(row: TalkRow): string {
+  return row.talk?.starter ?? seatBot(row);
+}
+
+/** Where the conclusion went (`↩ 결론을 <bot> 대화로 가져갔어요`, frame 3): the bot that called, else the room's bot. */
+export function backTo(row: TalkRow): string {
+  const second = secondBot(row);
+  return second?.role === "caller" ? second.bot : rowBot(row);
+}
+
+/**
+ * What a thread's line says while more than its room's bot takes part (frames 2, 3, 5, 7): a talk that used its count up
+ * asks the person to decide, a concluded one says between whom and how many times, a guest at work says it is in it,
+ * and any other words lead with the bot that takes the thread's messages, `<bot>이 @나: …` for its question.
+ */
+export function talkLineWords(row: TalkRow & Pick<DeskThreadRow, "state">, words: LineWords, names: BotNames, t: TFunction<"translation">, language: string): LineWords {
+  if (!row.participants?.length || words.turn) return words;
+  const talk = row.talk;
+  const lead = names(seatBot(row));
+  if (talk?.out) return { tone: "ask", text: t("botTalk.line.out", { count: talk.used }), turn: null };
+  if (words.tone === "ask") return words.text ? { ...words, text: t("botTalk.line.asks", { subject: withParticle(lead, "subject", language), line: words.text }) } : words;
+  const second = secondBot(row);
+  if (talk?.ended !== undefined && second) return { ...words, text: t("botTalk.line.ended", { a: names(second.bot), b: lead, count: talk.used }) };
+  const guest = second?.role === "guest" ? row.participants.find((one) => one.bot === second.bot) : undefined;
+  if (guest && (guest.state === "working" || guest.state === "thinking")) return { tone: "quiet", text: `${lead} · ${t("botTalk.line.with", { subject: withParticle(names(guest.bot), "subject", language) })}`, turn: null };
+  return words.text ? { ...words, text: `${lead} · ${words.text}` } : words;
+}

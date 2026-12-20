@@ -16,12 +16,15 @@ import { Command, CommandGroup, CommandItem, CommandSeparator, CommandShortcut }
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { DeskMenuList, MENTION_ROWS, type DeskMenuIds } from "./desk-menu";
+import type { MentionBot } from "../../botTalk";
 import type { MentionGroup, MentionMore } from "./composer-menus";
 
 /** A menu whose groups all show whole. */
-const NO_MORE: Readonly<Record<MentionGroup, MentionMore>> = { files: 0, sessions: 0, threads: 0, projects: 0 };
+const NO_MORE: Readonly<Record<MentionGroup, MentionMore>> = { bots: 0, files: 0, sessions: 0, threads: 0, projects: 0 };
 
 export type { MentionFile, MentionProject, MentionSession } from "../../deskComposer";
+
+const NO_BOTS: readonly MentionBot[] = [];
 
 /** How far a child row sits in under its parent, by depth (D-84); a deeper one stays at the last. */
 const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
@@ -41,8 +44,11 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  * folds it here. A session's box lists its project's files that match above
  * the sessions (`files`, mission-106), each its mark, its name and its folder.
  */
-export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack, onIds }: {
+export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack, onIds }: {
   tree: MentionTree;
+  /** A Hide Bot box's other bots, first (PRD bot-to-bot-talk 3): each its face, its name and its role's first sentence, a third one a thread cannot take dimmed with why. */
+  bots?: readonly MentionBot[];
+  onBot?: (bot: MentionBot) => void;
   /** Each group's last row: the rows it holds past the ones shown, which `더 보기 n` opens in place, or `접기` once open (`MENTION_GROUP_CAP`). */
   more?: Readonly<Record<MentionGroup, MentionMore>>;
   onMore?: (group: MentionGroup) => void;
@@ -136,6 +142,19 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
           </>
         ) : (
           <>
+            {bots.length ? (
+              <CommandGroup heading={t("botTalk.menu.group")} data-desk-mention-group="bots">
+                {bots.map((one) => (
+                  <CommandItem key={one.bot.id} value={`bot:${one.bot.id}`} disabled={one.dimmed} onSelect={() => onBot?.(one)} className={cn(one.dimmed && "opacity-(--opacity-disabled)")} data-desk-mention-bot={one.bot.id} data-desk-mention-bot-dimmed={one.dimmed ? "true" : undefined}>
+                    <BotFace bot={one.bot} size="line" />
+                    <span className="min-w-0 shrink-0 truncate font-medium">{one.bot.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-right text-caption text-muted-foreground" data-desk-mention-bot-role={one.dimmed ? "full" : "role"}>{one.dimmed ? t("botTalk.menu.full") : (one.bot.role ?? "")}</span>
+                  </CommandItem>
+                ))}
+                {moreRow("bots")}
+              </CommandGroup>
+            ) : null}
+            {bots.length && files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length > 0 ? <CommandSeparator /> : null}
             {files.length ? (
               <CommandGroup heading={t("desk.mention.files")} data-desk-mention-group="files">
                 {files.map((file) => {
@@ -160,7 +179,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
                 {moreRow("threads")}
               </CommandGroup>
             ) : null}
-            {files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
+            {bots.length + files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
             {(tree.rows.length || tree.found.length || tree.threads.length) && tree.projects.length ? <CommandSeparator /> : null}
             {tree.projects.length ? (
               <CommandGroup heading={t("desk.mention.projects")} data-desk-mention-group="projects">

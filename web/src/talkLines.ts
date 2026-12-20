@@ -5,6 +5,7 @@
 import type { TFunction } from "i18next";
 import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
+import { talkLineWords, type BotNames } from "./botTalk";
 import { previewText } from "./deskThreads";
 import { missionCounts } from "./missions";
 import { deskAskLine, type DeskAskWords } from "./ownAsks";
@@ -118,7 +119,12 @@ const BLOCKED = {
  * not installed), what it asks, read or not, its agent's turn or its wait for a seat, that its answer did not finish,
  * else Hide AI's line about its last reply. `ask` is its 내 차례 line, `resting` the same one once read.
  */
-export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>> }, t: TFunction<"translation">): LineWords {
+export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>>; /** The bots' names and the language, for a thread more than its room's bot takes part in (PRD bot-to-bot-talk 3). */ talk?: { names: BotNames; language: string } }, t: TFunction<"translation">): LineWords {
+  const own = ownLineWords(row, at, t);
+  return at.talk ? talkLineWords(row, own, at.talk.names, t, at.talk.language) : own;
+}
+
+function ownLineWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1], t: TFunction<"translation">): LineWords {
   const held = heldUp(row);
   if (held !== null) return { tone: "ask", text: t(BLOCKED[held], { agent: at.agent }), turn: null };
   if (at.ask) return { tone: "ask", text: deskAskLine(at.ask, t), turn: null };

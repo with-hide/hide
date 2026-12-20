@@ -9,6 +9,7 @@ import type { DeskAgentId, DeskMention } from "./desk";
 import { botBox, EMPTY_BOX, givenBack, isStartBox, startBox, threadBox, type DeskBox, type DeskDraft, type DeskSend, type ThreadStart } from "./deskBoxes";
 import { dropTrayFiles, keepSent, moveTray, outgoing, trayFiles, type ComposerTray } from "./deskComposer";
 import { deskSendRefusal } from "./deskBox";
+import { botTalkOn } from "./botTalk";
 import { quotedText } from "./deskQuote";
 import { sentStart } from "./deskRoom";
 import { callDeskThreads, keptOnRefusal, type AskWay, type CallAnswer } from "./deskThreadCall";
@@ -201,6 +202,8 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       ...(staged ? { stages: staged.stages } : {}), ...(paths.length ? { kept: paths } : {}),
       ...(way.agent ? { continue_with: way.agent } : {}),
       ...(marksSpoken(way) ? { spoken: true } : {}),
+      // The bots picked with `@`, by id, only to a core that takes them (PRD bot-to-bot-talk 3); an older one would refuse the field.
+      ...(out.to.length > 0 && botTalkOn(useShellStore.getState().desk) ? { to: out.to } : {}),
     };
     return deliver({ draft: words, quote, files: ids, call }, files, false);
   };

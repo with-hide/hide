@@ -14,6 +14,8 @@ import { signInStart } from "./agentProfiles";
 import { AuthorFace, authorKey, authorMine, postName } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
+import { boxWords, type MentionPlace } from "./botTalk";
+import { TalkBar, useChatTalk } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { questionFoldOf } from "./components/desk/bot-ask-card";
@@ -175,6 +177,8 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
   opening: boolean;
   /** The bot whose threads the `@` menu lists. */
   face: Parameters<typeof useComposerMenus>[0]["threads"];
+  /** Where the box writes, whose `@` menu lists the other bots first (PRD bot-to-bot-talk 3); none for a new thread's box. */
+  mentionPlace: MentionPlace | null;
   inputRef: RefObject<MentionInputHandle | null>;
   /**
    * The box has no agent to send to (`deskChosenAgent`): the line under it says to pick one before anything is
@@ -194,7 +198,7 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
  * with everything that changes per key (the caret, the `/` and `@` menus, the seat preload), so a key draws the box
  * alone and not the messages around it.
  */
-function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef, pickFirst = false, notice, hint, tray, dimmed = null, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
+function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionPlace, inputRef, pickFirst = false, notice, hint, tray, dimmed = null, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
   const { t } = useInterfaceTranslation();
   const held = useUiStore((s) => s.deskBoxes[boxKey] ?? EMPTY_BOX);
   const draft = held.draft;
@@ -231,6 +235,7 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
     mentions,
     projects: true,
     threads: face,
+    bots: mentionPlace,
     onCommand: (where, command) => writeDraft(pickCommand(draft, where, command)),
     onMention: (where, mention) => writeDraft(pickMention(draft, where, mention)),
   });
@@ -337,8 +342,15 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // what holds it up are that agent's.
   const runsOn = page?.switch?.agent ?? started;
   const agent = row ? (desk?.agents.find((one) => one.id === runsOn) ?? null) : sends;
-  // The bot its replies are written as, and the agent a message that names none ran on.
-  const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: started }), [face, started, t]);
+  // The bot its replies are written as, its lead where another bot leads it (PRD bot-to-bot-talk 3), and the agent a
+  // message that names none ran on.
+  const leadBot = row?.lead ?? null;
+  const leadFace = useMemo(() => (leadBot === null ? face : (desk?.bots?.find((one) => one.id === leadBot) ?? face)), [leadBot, desk?.bots, face]);
+  const writer = useMemo(() => ({ face: leadFace, name: leadFace.name || t("desk.name"), agent: started }), [leadFace, started, t]);
+  // Where its box writes, whose `@` menu offers the other bots (PRD bot-to-bot-talk 3), and the talk between bots its
+  // messages carry: the bots' faces and names, each message's tag and what a used-up talk's question adds.
+  const mentionPlace = useMemo<MentionPlace | null>(() => (target.kind === "conversation" ? { room: target.bot } : target.kind === "thread" && row ? { row } : null), [target.kind, target.kind === "conversation" ? target.bot : null, row]);
+  const chatTalk = useChatTalk(row, items, thread);
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, bot));
   const scroller = useRef<HTMLDivElement>(null);
@@ -508,7 +520,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     ? { item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: replies ? (row?.replies ?? 0) : 0, author: page.head.author ?? row?.opener }
     : null;
   const paired = look === "open" || look === "dimmed";
+  // A thread more than its room's bot takes part in says who a message with no `@` goes to (PRD bot-to-bot-talk 3).
+  const talkTo = row && target.kind === "thread" ? boxWords(row, chatTalk?.names ?? (() => ""), t) : null;
   const placeholder = stuck ? t("desk.talk.blockedWrite") : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
+    : talkTo !== null ? talkTo
     : !paired || stuck ? words.to
       : answering || turnLine ? t("desk.talk.whileWorking")
         : t(target.kind === "thread" ? "desk.talk.goOn" : "desk.talk.easy");
@@ -517,6 +532,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     <FileDropZone tray={look === "covered" ? null : dropTray} className="flex min-h-0 min-w-0 flex-1 flex-col" {...(centre ? { "data-desk-chat-drop": "true", "data-desk-find-scope": "room", "data-desk-conversation": thread ?? "none" } : { "data-desk-thread-drop": String(thread ?? "start") })}>
       {head}
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
+        {row?.talk && target.kind === "thread" ? <TalkBar talk={row.talk} /> : null}
         {top}
         {page === null ? (
           <>
@@ -529,6 +545,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               items={shown}
               first={first}
               bot={writer}
+              talk={chatTalk}
               days={centre}
               lines={lines}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t(centre ? "desk.talk.earlier" : "desk.panel.earlier")}</Button> : null}
@@ -576,6 +593,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               agent={agent}
               opening={row?.state === "thinking"}
               face={face}
+              mentionPlace={mentionPlace}
               inputRef={box}
               pickFirst={target.kind !== "thread" && !row && sends === null}
               label={words.label}

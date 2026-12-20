@@ -124,8 +124,13 @@ export function questionFolded(item: DeskBotAsk, fold?: QuestionFold): boolean {
   return !item.answer && !item.replaced && item.screen === undefined && !!fold?.folded.includes(item.id);
 }
 
-export function DeskBotAskCard({ item, fold, who, onAnswer, onSession, defaultOwn, size = "compact" }: {
+export function DeskBotAskCard({ item, fold, who, talkOut = null, onAnswer, onSession, defaultOwn, size = "compact" }: {
   item: DeskBotAsk;
+  /**
+   * A talk between bots used its count up and this is its question (PRD bot-to-bot-talk 4, frame 5): the head says so,
+   * and `3번 더 주고받기` stands after the choices while the core offers it (`onMore`, false when refused).
+   */
+  talkOut?: { used: number; onMore: (() => Promise<boolean>) | null } | null;
   fold?: QuestionFold;
   /** The asking bot's name, which heads the card; absent, it is Hide Bot's (PRD Hide Bot 2). */
   who?: string;
@@ -162,6 +167,15 @@ export function DeskBotAskCard({ item, fold, who, onAnswer, onSession, defaultOw
     );
   }
   const asked = item.screen === undefined ? { line: item.question, note: "", words: "" } : askedParts(item.question);
+  // `3번 더` (PRD bot-to-bot-talk 4): the core adds three and sends the call the count stopped; the card closes as answered.
+  const onMore = talkOut?.onMore ?? null;
+  const more = onMore ? () => {
+    if (sending) return;
+    setSending(true);
+    void onMore().then((taken) => {
+      if (!taken) setSending(false);
+    });
+  } : null;
   const answer = (text: string, way: AskWay) => {
     const words = text.trim();
     if (sending || !words) return;
@@ -175,6 +189,7 @@ export function DeskBotAskCard({ item, fold, who, onAnswer, onSession, defaultOw
       <p className="flex min-w-0 items-center gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning">{t("desk.botAsk.kind")}</span>
         <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
+        {talkOut ? <span className="min-w-0 truncate text-caption text-warning" data-desk-ask-talk-out={talkOut.used}>{t("botTalk.ask.why", { count: talkOut.used })}</span> : null}
         {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={go} /></span> : null}
         {offersOwn && fold?.foldable.includes(item.id) ? (
           <Hint label={t("desk.botAsk.collapse")}>
@@ -186,13 +201,18 @@ export function DeskBotAskCard({ item, fold, who, onAnswer, onSession, defaultOw
       </p>
       <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{asked.line}</p>
       {asked.note || asked.words ? <AskedWords note={asked.note} words={asked.words} /> : null}
-      {item.choices.length > 0 ? (
+      {item.choices.length > 0 || more ? (
         <div className="flex flex-wrap items-center justify-end gap-xs pt-xxs">
           {item.choices.map((choice, at) => (
             <Button key={at} variant="secondary" size="sm" className={cn("max-w-full", touch)} disabled={sending} data-desk-ask-choice={at} onClick={() => answer(choice, "choice")}>
               <span className="min-w-0 truncate">{choice}</span>
             </Button>
           ))}
+          {more ? (
+            <Button variant="secondary" size="sm" className={cn("max-w-full", touch)} disabled={sending} data-desk-ask-more="true" onClick={more}>
+              <span className="min-w-0 truncate">{t("botTalk.ask.more")}</span>
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {own !== null ? (

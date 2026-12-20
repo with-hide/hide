@@ -4436,7 +4436,8 @@ export type DeskThreadRow = {
 /** A bot taking part in a thread: `lead` takes messages with no `@` in its own seat, `guest` came in by a person's `@` or a bot's call, `caller` is the room's bot that called the lead from its conversation, where it speaks (PRD bot-to-bot-talk). */
 export type DeskThreadParticipant = { bot: string; role: "lead" | "guest" | "caller"; state: DeskThreadState };
 /** A thread's talk between bots (PRD bot-to-bot-talk 3, 4): `out` its count is used up with no conclusion, `more` `3번 더` stands on its question (`talk_more`), `ended` the reply that concluded it. */
-export type DeskThreadTalk = { used: number; total: number; expect?: string; out?: boolean; more?: boolean; ended?: number };
+/** `starter` the bot that started it, whose question heads the card once its count is used up. */
+export type DeskThreadTalk = { used: number; total: number; expect?: string; out?: boolean; more?: boolean; ended?: number; starter?: string };
 /** A bot's message that woke another bot: the bot it woke and its place in the talk, from 1. */
 export type DeskCall = { to: string; n: number };
 
