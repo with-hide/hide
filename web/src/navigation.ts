@@ -384,6 +384,16 @@ export function openingLanded(rest: SnapshotRest | null, target: OpenTarget): bo
   return target.path !== null && front.path === target.path && (rest?.navigator?.focused_device_id ?? localDeviceId(rest)) === target.deviceId;
 }
 
+/**
+ * The pane an open that landed arrives at, which draws its arrival ring (`PaneArriveRing`): the pane asked for, or the
+ * one the core focused in the Workspace brought forward. A start's new pane is no arrival, since it appears by itself.
+ */
+export function arrivedPane(rest: SnapshotRest | null, target: OpenTarget): string | null {
+  if ("paneId" in target) return target.paneId;
+  if ("checkoutId" in target) return rest?.focused?.pane_id ?? null;
+  return null;
+}
+
 /** A vanished local target is cancelled silently; other refusals keep their existing message. */
 export function openingProgress(rest: SnapshotRest | null, opening: Opening): "landed" | string | null {
   const target = opening.target;

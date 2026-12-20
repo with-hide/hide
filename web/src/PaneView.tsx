@@ -31,7 +31,7 @@ import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { ConversationToggle, PaneHeadBar } from "./PaneHead";
-import { FocusVeil } from "./components/focus-veil";
+import { FocusVeil, PaneArriveRing } from "./components/focus-veil";
 import { MadeParts } from "./components/made-parts";
 import { PaneViews, usePaneViewRows } from "./ViewComments";
 import { PaneConnectionChip } from "./PaneConnection";
@@ -208,9 +208,18 @@ export const PaneView = memo(function PaneView({
   // mode (`veil === false`) leave surfaces unveiled with no emphasis.
   const canvasFocused = owner.kind === "pane" || owner.kind === "view";
   const veiled = canvas && veil && canvasFocused && !input;
-  // The keyboard pane among others on screen marks its head (a lighter head and a soft primary line), so it is found
+  // The keyboard pane among others on screen marks its head with a lighter ground, so it is found
   // without reading brightness alone; one pane on screen, zoomed or alone, needs no mark.
   const marked = canvas && veil && canvasFocused && input && paneCount > 1 && !zoomed;
+  // Arrived at from the sidebar, Ctrl+Tab, a list or a link, the marked pane draws its ring once (`PaneArriveRing`);
+  // a press inside the canvas is no arrival, and a pane alone on screen needs none.
+  const arrived = useUiStore((s) => (s.arrival?.paneId === paneId ? s.arrival.revision : null));
+  const [ring, setRing] = useState<number | null>(null);
+  useEffect(() => {
+    if (!marked || arrived === null) return;
+    setRing(arrived);
+    useUiStore.getState().setArrival(null);
+  }, [marked, arrived]);
   // ⌘F's bar stands in one pane: the session's tab it was opened in, else the pane that holds the keyboard.
   const finds = useUiStore((s) => (beside ? s.findBeside === paneId : focused && s.findBeside === null));
   // The grip, ◧ and the zoom show on the pane that holds the keyboard, and on any other while it is pointed at.
@@ -647,6 +656,7 @@ export const PaneView = memo(function PaneView({
         </div> : null}
       </div>
       {canvas && veil ? <FocusVeil veiled={veiled} data-pane-veil={veiled ? "true" : "false"} /> : null}
+      {ring !== null ? <PaneArriveRing press={ring} onEnd={() => setRing(null)} /> : null}
     </section>
   );
 });
