@@ -322,7 +322,7 @@ function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | 
     const left = usePhone.getState().botDrafts[box];
     if (left) {
       const there = usePhone.getState().botDrafts[to];
-      setBotDraft(to, { text: [there?.text, left.text].filter(Boolean).join("\n"), quote: there?.quote ?? left.quote, next: there?.next ?? left.next });
+      setBotDraft(to, { text: [there?.text, left.text].filter(Boolean).join("\n"), quote: there?.quote ?? left.quote, next: there?.next ?? left.next, bots: [...(there?.bots ?? []), ...(left.bots ?? [])] });
       setBotDraft(box, EMPTIED);
     }
     moveFiles(box, to);
@@ -330,7 +330,7 @@ function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | 
   startSent(from.bot, from.start.item, thread);
 }
 
-const EMPTIED = { text: "", quote: undefined, next: undefined };
+const EMPTIED = { text: "", quote: undefined, next: undefined, bots: undefined };
 
 /**
  * A new thread not sent yet is cleared (contract B6): its words and files go. A press of it that got no answer stays known, since an

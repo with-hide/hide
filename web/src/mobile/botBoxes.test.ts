@@ -178,3 +178,20 @@ it("leaves out a file past what every box together may hold, and keeps each box'
   expect([filesOf("thread:0").length, filesOf("thread:1").length, filesOf(start)]).toEqual([4, 4, []]);
   expect(usePhone.getState().fileNotices).toEqual({ [start]: { kind: "too_much" } });
 });
+
+it("sends a room message that names a bot picked with @ as a new thread that bot leads, while the words go on after the pick", () => {
+  patch({ botTalks: true });
+  const room = boxKey(TALK);
+  setBotDraft(room, { text: "@마케팅 ", bots: [{ kind: "bot", id: "mk", name: "마케팅" }] });
+  setBotDraft(room, { text: "@마케팅 소개 문구 줄여 줘" });
+  press(TALK);
+  expect(last()).toMatchObject({ bot: "deploy", start: "new", text: "@마케팅 소개 문구 줄여 줘", to: ["mk"] });
+  answer({ ok: true, value: { thread: 20 } });
+  // The pick left with the words it went with: the same name typed by hand is only words.
+  setBotDraft(room, { text: "@마케팅 다시" });
+  press(TALK);
+  expect(calls).toHaveLength(2);
+  expect(last()).toMatchObject({ source: "conversation" });
+  expect(last().to).toBeUndefined();
+  patch({ botTalks: false });
+});

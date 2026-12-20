@@ -1051,9 +1051,11 @@ const NO_DRAFT: BotDraft = { text: "" };
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {
   usePhone.setState((state) => {
-    const { text, quote, next } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
+    const { text, quote, next, bots } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
     const drafts = { ...state.botDrafts };
-    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}) };
+    // The bots picked with `@` stay while there are words to hold their names; the send reads which still do (`pickedBots`).
+    const picked = text && bots?.length ? { bots } : {};
+    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}), ...picked };
     else delete drafts[box];
     return { botDrafts: drafts, botRefusal: state.botRefusal?.box === box ? null : state.botRefusal };
   });
