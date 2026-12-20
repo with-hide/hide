@@ -12,12 +12,12 @@ import { standInHost } from "../practice/mount";
 import { PracticePlayer } from "../practice/PracticePlayer";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
-export type PracticeSceneParams = { chapter: number; hub: boolean; layout: "a" | "b"; theme: "light" | "dark"; system: "mac" | "pc"; language: InterfaceLanguage };
+export type PracticeSceneParams = { chapter: number; hub: boolean; theme: "light" | "dark"; system: "mac" | "pc"; language: InterfaceLanguage };
 
 export function practiceSceneParams(params: URLSearchParams): PracticeSceneParams {
   const chapter = Number(params.get("chapter") ?? CHAPTERS.find((row) => row.id === FIRST_CHAPTER)!.number);
   if (!CHAPTERS.some((row) => row.number === chapter)) throw new Error(`Unknown practice chapter ${chapter}`);
-  return { chapter, hub: params.get("view") === "hub", layout: params.get("layout") === "b" ? "b" : "a", theme: params.get("theme") === "light" ? "light" : "dark", system: params.get("sys") === "pc" ? "pc" : "mac", language: requireInterfaceLanguage(params.get("lang") ?? "en") };
+  return { chapter, hub: params.get("view") === "hub", theme: params.get("theme") === "light" ? "light" : "dark", system: params.get("sys") === "pc" ? "pc" : "mac", language: requireInterfaceLanguage(params.get("lang") ?? "en") };
 }
 
 const NO_CHOICES = {};
@@ -33,7 +33,7 @@ function sampleProgress(): PracticeProgress {
   };
 }
 
-export function PracticeScene({ chapter: first, hub, layout, theme, system, language }: PracticeSceneParams) {
+export function PracticeScene({ chapter: first, hub, theme, system, language }: PracticeSceneParams) {
   useFollowInterfaceLanguage(language);
   if (!window.hideHost) window.hideHost = standInHost(system === "mac" ? "darwin" : "win32");
   const [playing, setPlaying] = useState({ number: first, resume: 0, run: 0 });
@@ -56,7 +56,7 @@ export function PracticeScene({ chapter: first, hub, layout, theme, system, lang
   if (hub) {
     return (
       <div className="h-full" data-gallery-scene="practice">
-        <PracticeHub layout={layout} progress={sampleProgress()} operator={NO_CHOICES} unsaved={false} onStart={ignore} onLeave={ignore} />
+        <PracticeHub progress={sampleProgress()} operator={NO_CHOICES} unsaved={false} onStart={ignore} onLeave={ignore} />
       </div>
     );
   }

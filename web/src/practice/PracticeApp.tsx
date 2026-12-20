@@ -157,7 +157,7 @@ export function PracticeApp({ opening = null, show = false }: { opening?: string
   return <PracticeHub key={showing?.run ?? 0} progress={progress} operator={operator} unsaved={unanswered && !answer} onStart={start} onLeave={leave} openChapter={showing?.id ?? null} />;
 }
 
-type HubProps = { progress: PracticeProgress; operator: OperatorChoices; unsaved: boolean; onStart: (chapter: PracticeChapter, resume: number) => void; onLeave: () => void; openChapter?: string | null; layout?: "a" | "b" };
+type HubProps = { progress: PracticeProgress; operator: OperatorChoices; unsaved: boolean; onStart: (chapter: PracticeChapter, resume: number) => void; onLeave: () => void; openChapter?: string | null };
 
 /** The list's groups in the order they are drawn: the chapters of no section first, then each section's, each by its indexes into `chapters`. */
 function hubSections(chapters: readonly PracticeChapter[]): { section: PracticeSection | null; at: number[] }[] {
@@ -183,7 +183,7 @@ function chordParts(id: CommandId, operator: OperatorChoices): string[] | null {
  * it, and pressing a card opens what the chapter has the learner do before it
  * starts. The cards hold still while that is open.
  */
-export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, openChapter = null, layout = "a" }: HubProps) {
+export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, openChapter = null }: HubProps) {
   const { t } = useInterfaceTranslation();
   const rows = CHAPTERS.map((chapter) => ({ chapter, status: chapterStatus(chapter, progress[chapter.id]), step: progress[chapter.id]?.step ?? 0 }));
   const firstOpen = rows.findIndex((row) => row.status !== "done");
@@ -235,7 +235,6 @@ export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, ope
             const id = row.chapter.id;
             return (
               <li key={id} className="ph-cell" style={{ animationDelay: `${index * 60}ms` }}>
-                {layout === "b" && section ? <span className="ph-order" aria-hidden>{at.indexOf(index) + 1}</span> : null}
                 <RowButton
                   ref={(node) => { cards.current[index] = node; }}
                   className={`ph-card${index === chosen ? " on" : ""}`}
@@ -260,10 +259,10 @@ export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, ope
           });
           if (!section) return <ol key="none" className="ph-grid">{cells}</ol>;
           return (
-            <section key={section} className={`ph-section${layout === "b" ? " track" : ""}`} data-practice-hub-section={section}>
+            <section key={section} className="ph-section" data-practice-hub-section={section}>
               <h2>{t(`practice.section.${section}`)}</h2>
               <p className="ph-section-lead">{t(`practice.section.${section}Lead`)}</p>
-              <ol className={layout === "b" ? "ph-track" : "ph-grid"}>{cells}</ol>
+              <ol className="ph-grid">{cells}</ol>
             </section>
           );
         })}

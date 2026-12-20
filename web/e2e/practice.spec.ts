@@ -110,6 +110,10 @@ async function withPractice(page: Page, journey: (practice: Page, chapters: Loca
     const chapters = practice.locator("[data-practice-hub] [data-practice-hub-chapter]");
     await expect(chapters.first()).toBeVisible({ timeout: 20_000 });
     expect(await chapters.count()).toBeGreaterThan(1);
+    // The bot chapters stand under their section's heading, after the others, from 봇 기본 to 외부 도구 연결.
+    const bots = await practice.locator('[data-practice-hub-section="bots"] [data-practice-hub-chapter]').evaluateAll((cards) => cards.map((card) => card.getAttribute("data-practice-hub-chapter")));
+    expect([bots[0], bots.at(-1)]).toEqual(["hide-bots", "bots"]);
+    expect(await chapters.evaluateAll((cards) => cards.slice(-bots.length).map((card) => card.getAttribute("data-practice-hub-chapter")))).toEqual(bots);
     await journey(practice, chapters);
     // A journey that went back to Hide closed the window, and with it what is left to read.
     if (practice.isClosed()) return;

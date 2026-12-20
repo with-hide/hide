@@ -128,14 +128,6 @@ export const HUB_CSS = `
 .ph-section{margin-top:var(--spacing-xxxl)}
 .ph-section h2{margin:0;font-size:var(--text-headline);font-weight:600}
 .ph-section-lead{margin:var(--spacing-xxs) 0 var(--spacing-lg);font-size:var(--text-subhead);color:var(--muted-foreground)}
-.ph-track{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--spacing-sm);position:relative}
-.ph-track .ph-cell{display:flex;flex-direction:column;gap:var(--spacing-xs);position:relative}
-.ph-track .ph-cell::before{content:"";position:absolute;top:calc(var(--size-control-sm) / 2);left:var(--size-control-sm);right:calc(var(--spacing-sm) * -1);height:var(--size-hairline);background:var(--border)}
-.ph-track .ph-cell:last-child::before{display:none}
-.ph-order{position:relative;display:inline-flex;align-items:center;justify-content:center;width:var(--size-control-sm);height:var(--size-control-sm);border-radius:var(--radius-xl);font-size:var(--text-caption);font-weight:600;color:var(--practice-accent);box-shadow:inset 0 0 0 var(--size-hairline) color-mix(in srgb,var(--practice-accent) 50%,transparent);background:var(--background)}
-.ph-track .ph-meta{padding:var(--spacing-xs) var(--spacing-sm) var(--spacing-sm)}
-.ph-track .ph-meta b{font-size:var(--text-subhead)}
-.ph-track .ph-sum{-webkit-line-clamp:3;font-size:var(--text-caption)}
 .ph-keys{margin:var(--spacing-lg) 0 0;font-size:var(--text-body);color:var(--muted-foreground)}
 .ph-note{margin:var(--spacing-xs) 0 0;font-size:var(--text-body);color:var(--practice-accent-strong)}
 .ph-detail.ph-detail{width:min(var(--size-practice-hub) * .75,100% - var(--spacing-xxl))}

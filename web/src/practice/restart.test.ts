@@ -34,7 +34,7 @@ import { CONVERSATION_PANE } from "./worlds/conversation";
 import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
 import { DEV, ITEM, TALK } from "./worlds/automation";
-import { INVEST } from "./worlds/hide-bots";
+import { ROOM, SWITCH_TO, TALK } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
 import { PRACTICE_COPY, type CoreEvent, type PracticeWorld } from "./world";
@@ -112,9 +112,10 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
   "automation/post": [event("desk_thread_call", { call: { send: { bot: DEV, text: clientI18n.t("practice.automation.world.request" as MessageKey) as string, mentions: [] } } })],
   "automation/register": [event("automation_call", { call: { call: "add", name: "New issues", task: "Check new issues", schedule: { kind: "daily", time: "09:00" }, bot: { id: DEV }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.card, draft: 0 } } })],
-  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: INVEST } } })],
+  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: ROOM } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
-  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: INVEST, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
+  "hide-bots/switch": [event("desk_select", { thread: TALK, agent: SWITCH_TO, model: null, effort: null })],
+  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: ROOM, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
   "answer/pick": [event("practice_phone_pick", { choice: "2" })],
   "answer/answer": [event("practice_phone_answer", { choice: "2" })],
   "attachments/attach": [event("practice_phone_attach")],
