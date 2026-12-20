@@ -2003,7 +2003,9 @@ pub(crate) fn bootstrap_next_action(reason: &str) -> &'static str {
     }
     match reason {
         "checkout_not_registered" => crate::pane_auth::CHECKOUT_NEXT_ACTION,
-        crate::workspace_cli::DESK_ENDED => crate::pane_auth::DESK_ENDED_NEXT_ACTION,
+        crate::workspace_cli::DESK_ENDED => {
+            crate::pane_auth::desk_ended_next_action(crate::workspace_cli::sandbox_refused())
+        }
         "caller_unavailable" => "Retry from a live shell inside a registered project checkout",
         _ => "Open Hide, reconnect this pane, and retry the same command",
     }
