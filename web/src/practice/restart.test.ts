@@ -33,7 +33,7 @@ import type { AgentsModel } from "./worlds/agents";
 import { CONVERSATION_PANE } from "./worlds/conversation";
 import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
-import { CALL_ITEM, DEV, ITEM, TALK, THREAD } from "./worlds/automation";
+import { CALL_ITEM, BOT, ITEM, TALK, THREAD } from "./worlds/automation";
 import { INVEST } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
@@ -93,8 +93,8 @@ const search = (query: string) => event("session_work_search", { query });
  */
 /** A catalog key's words in the learner's language. */
 const words = (key: string) => clientI18n.t(key as MessageKey) as string;
-/** Words the automation chapter types into 개발's box and sends. */
-const askDev = (key: string) => event("desk_thread_call", { call: { send: { bot: DEV, text: words(`practice.automation.world.${key}`), mentions: [] } } });
+/** Words the automation chapter types into Hide's box and sends. */
+const askHide = (key: string) => event("desk_thread_call", { call: { send: { bot: BOT, text: words(`practice.automation.world.${key}`), mentions: [] } } });
 
 const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "overview/search": [search("")],
@@ -115,11 +115,11 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "conversation/open": [event("session_thread_open", { pane_id: CONVERSATION_PANE })],
   "conversation/back": [event("session_thread_close")],
   "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
-  "automation/daily": [askDev("dailyAsk")],
-  "automation/register": [event("automation_call", { call: { call: "add", name: "New issues", task: "Sum up new issues", schedule: { kind: "daily", time: "09:00" }, bot: { id: DEV }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.dailyCard, draft: 0 } } })],
-  "automation/question": [event("desk_thread_call", { call: { send: { thread: TALK, text: words("practice.automation.world.questionAll"), mentions: [], ask: ITEM.question, way: "choice" } } })],
-  "automation/wait": [askDev("waitAsk")],
-  "automation/call": [askDev("callAsk")],
+  "automation/daily": [askHide("dailyAsk")],
+  "automation/register": [event("automation_call", { call: { call: "add", name: "Course board questions", task: "Sum up new questions", schedule: { kind: "daily", time: "09:00" }, bot: { id: BOT }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.dailyCard, draft: 0 } } })],
+  "automation/question": [event("desk_thread_call", { call: { send: { thread: TALK, text: words("practice.automation.world.questionDraft"), mentions: [], ask: ITEM.question, way: "choice" } } })],
+  "automation/wait": [askHide("waitAsk")],
+  "automation/call": [askHide("callAsk")],
   "automation/morning": [event("desk_thread_call", { call: { send: { thread: THREAD.call, text: words("practice.automation.world.callDone"), mentions: [], ask: CALL_ITEM, way: "choice" } } })],
   "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: INVEST } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],

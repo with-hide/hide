@@ -1,20 +1,21 @@
-// Flow 6: a day with a bot as the learner's assistant (mission-169, round-3), the chapter the What's new window's 1.5.1
-// automation highlight opens, third in the practice's 봇 사용법 section (threads are the chapter before it). It starts in
-// the room of 개발, which already watches two things for the learner and opens by telling what they found, each run's
-// thread line under its words. The learner hands it three more jobs in words: a daily one, answered with a card to
-// register (and one question the bot asks back), a wait on a pull request's CI and a call for tomorrow morning, each made
-// outright under the bot's answer. The practice then skips the night: the call rings at the conversation's foot as that
-// step comes up, and `했어` ends it; the 자동화 tab lists all of them, and the last card says what else to hand the bot (staged: no agent runs on a practice screen,
+// Flow 6: a day with Hide, the default bot, as the learner's personal assistant (mission-169, round-3), the chapter the
+// What's new window's 1.5.1 automation highlight opens, third in the practice's 봇 사용법 section (threads are the
+// chapter before it). It opens in Hide's room on Hide telling what two of its automations found, each run's thread line
+// under its words. The learner hands it three more jobs in words: a daily look at a course's question board, answered with
+// a card to register (and one question the bot asks back), a wait on a flight's fare (a check the bot writes once and Hide
+// runs every hour) and a call for tomorrow morning, each made outright under the bot's answer. The practice then skips the
+// night: the call rings at the conversation's foot as that step comes up, and `했어` ends it; the 자동화 tab lists them
+// all, and the last card says what else to hand the bot (staged: no agent runs on a practice screen,
 // `../worlds/automation.ts`).
 
 import { chapter } from "../chapter";
-import { AUTOMATION, AUTOMATION_WORLD, callMade, called, dailyCard, DEV, ITEM, MORNING, picked, registered, waitMade, type AutomationModel } from "../worlds/automation";
+import { AUTOMATION, AUTOMATION_WORLD, BOT, callMade, called, dailyCard, ITEM, MORNING, picked, registered, waitMade, type AutomationModel } from "../worlds/automation";
 
 /** The room's own conversation, which a thread open at the right has a box and lines of its own beside. */
 const TALK = "[data-desk-chat-drop]";
 const BOX = `${TALK} [data-desk-composer-input]`;
 /** Words typed into the room's box and sent with its button; the bot's tile brings the box back when the room was left. */
-const ask = (words: string) => ({ type: { input: BOX, words: `practice.automation.world.${words}`, open: `[data-sidebar-bot="${DEV}"]`, send: `${TALK} [data-desk-composer-send]` } });
+const ask = (words: string) => ({ type: { input: BOX, words: `practice.automation.world.${words}`, open: `[data-sidebar-bot="${BOT}"]`, send: `${TALK} [data-desk-composer-send]` } });
 
 export default chapter<AutomationModel>({
   id: "automation",

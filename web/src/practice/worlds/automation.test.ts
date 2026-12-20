@@ -7,7 +7,7 @@ import type { AutomationCall } from "../../automationCall";
 import type { AutomationOrigin, DeskItem, DeskThreadPage } from "../../snapshot";
 import "../chapters";
 import type { CoreEvent } from "../world";
-import { AUTOMATION, AUTOMATION_WORLD, CALL_ITEM, DEV, ITEM, MORNING, nextAt, TALK, THREAD, type AutomationModel } from "./automation";
+import { AUTOMATION, AUTOMATION_WORLD, CALL_ITEM, BOT, ITEM, MORNING, nextAt, TALK, THREAD, type AutomationModel } from "./automation";
 
 const world = AUTOMATION_WORLD;
 const event = (kind: string, payload: Record<string, unknown> = {}): CoreEvent => ({ kind, payload });
@@ -19,11 +19,11 @@ function beats(model: AutomationModel): AutomationModel {
   return model;
 }
 
-/** Words sent to 개발 in its conversation, and the bot's answer come. */
-const say = (model: AutomationModel, text: string) => beats(world.desk!(model, { send: { bot: DEV, text, mentions: [] } }).model!);
+/** Words sent to Hide in its conversation, and the bot's answer come. */
+const say = (model: AutomationModel, text: string) => beats(world.desk!(model, { send: { bot: BOT, text, mentions: [] } }).model!);
 const answer = (model: AutomationModel, thread: number, ask: number, text: string) => world.desk!(model, { send: { thread, text, mentions: [], ask, way: "choice" } });
 const read = (model: AutomationModel, thread: number) => (world.desk!(model, { read: { thread } }).answer as { ok: true; value: DeskThreadPage }).value;
-const register = (card: AutomationOrigin = { thread: TALK, item: ITEM.dailyCard, draft: 0 }): Extract<AutomationCall, { call: "add" }> => ({ call: "add", name: "x", task: "x", schedule: { kind: "daily", time: "09:00" }, bot: { id: DEV }, notify: "found", run_now: false, card });
+const register = (card: AutomationOrigin = { thread: TALK, item: ITEM.dailyCard, draft: 0 }): Extract<AutomationCall, { call: "add" }> => ({ call: "add", name: "x", task: "x", schedule: { kind: "daily", time: "09:00" }, bot: { id: BOT }, notify: "found", run_now: false, card });
 const automations = (model: AutomationModel) => world.snapshot(model, Date.now()).automations!.items;
 const reply = (model: AutomationModel, id: number) => {
   const item = read(model, TALK).items.find((one) => one.id === id);
@@ -36,9 +36,9 @@ function registered(): AutomationModel {
   return world.call!(say(world.initial(), words("dailyAsk")), register()).model!;
 }
 
-/** The day played up to the call made, after the question was answered and the CI wait made. */
+/** The day played up to the call made, after the question was answered and the fare wait made. */
 function callMade(): AutomationModel {
-  const picked = answer(registered(), TALK, ITEM.question, words("questionAll")).model!;
+  const picked = answer(registered(), TALK, ITEM.question, words("questionDraft")).model!;
   return say(say(picked, words("waitAsk")), words("callAsk"));
 }
 
@@ -47,8 +47,8 @@ describe("the bot automation practice (UI_BEHAVIOR, Practice window, flow 6)", (
     const model = world.initial();
     const talk = read(model, TALK);
     const rows = world.snapshot(model, Date.now()).hideBot!.threads.rows;
-    expect(startedByItem(rows, toldThreads(talk.items), TALK).get(ITEM.told)?.map((row) => row.number)).toEqual([THREAD.ci, THREAD.errors]);
-    expect(read(model, THREAD.errors).items).toMatchObject([{ author: { kind: "automation", id: AUTOMATION.errors, run: { outcome: "found" } } }, { kind: "reply" }]);
+    expect(startedByItem(rows, toldThreads(talk.items), TALK).get(ITEM.told)?.map((row) => row.number)).toEqual([THREAD.fare, THREAD.board]);
+    expect(read(model, THREAD.board).items).toMatchObject([{ author: { kind: "automation", id: AUTOMATION.board, run: { outcome: "found" } } }, { kind: "reply" }]);
   });
 
   it("answers the daily job with a draft the conversation draws, which registering turns into the automation, and then asks one question", () => {
@@ -59,31 +59,31 @@ describe("the bot automation practice (UI_BEHAVIOR, Practice window, flow 6)", (
     const made = registered();
     expect(replyCards(reply(made, ITEM.dailyCard), automations(made), TALK, new Map())).toMatchObject([{ draft: 0, automation: { id: AUTOMATION.daily, next_run_at_unix_ms: nextAt(9, Date.now()) } }]);
     const question = read(made, TALK).items.find((item): item is Extract<DeskItem, { kind: "ask" }> => item.kind === "ask")!;
-    expect(question).toMatchObject({ id: ITEM.question, answer: null, choices: [words("questionPick"), words("questionAll")] });
-    const picked = answer(made, TALK, ITEM.question, words("questionAll")).model!;
+    expect(question).toMatchObject({ id: ITEM.question, answer: null, choices: [words("questionList"), words("questionDraft")] });
+    const picked = answer(made, TALK, ITEM.question, words("questionDraft")).model!;
     expect(read(picked, TALK).items.find((item) => item.id === ITEM.question)).toMatchObject({ answer: { choice: 1, message: ITEM.answer } });
   });
 
-  it("makes the CI wait and the call outright under their answers, and takes them only in the day's order", () => {
-    expect(world.desk!(world.initial(), { send: { bot: DEV, text: words("waitAsk"), mentions: [] } }).model!.said).toEqual({ daily: expect.anything() });
+  it("makes the fare wait and the call outright under their answers, and takes them only in the day's order", () => {
+    expect(world.desk!(world.initial(), { send: { bot: BOT, text: words("waitAsk"), mentions: [] } }).model!.said).toEqual({ daily: expect.anything() });
     const model = callMade();
     const items = read(model, TALK).items;
     for (const [id, automation] of [[ITEM.waitMade, AUTOMATION.wait], [ITEM.callMade, AUTOMATION.call]] as const) {
       expect(replyCards(reply(model, id), automations(model), TALK, newestCards(items, automations(model), TALK))).toMatchObject([{ draft: null, automation: { id: automation } }]);
     }
-    expect(automations(model).find((one) => one.id === AUTOMATION.wait)!.schedule).toEqual({ kind: "wait", target: { ci: 15 } });
+    expect(automations(model).find((one) => one.id === AUTOMATION.wait)!.schedule).toMatchObject({ kind: "wait", target: { run: { every_secs: 3_600 } } });
     expect(automations(model).find((one) => one.id === AUTOMATION.call)).toMatchObject({ notify: "call", schedule: { kind: "once", time: "09:00" } });
   });
 
   it("rings the call at the conversation's foot when the morning comes, and 했어 ends it", () => {
     expect(world.apply(registered(), event(MORNING))).toBeNull();
     const rang = world.apply(callMade(), event(MORNING))!;
-    expect(bottomAsks(automations(rang), DEV, clientI18n.t)).toMatchObject([{ kind: "call", automation: { id: AUTOMATION.call }, thread: THREAD.call, item: CALL_ITEM, choices: [words("callDone"), words("callAgain")] }]);
+    expect(bottomAsks(automations(rang), BOT, clientI18n.t)).toMatchObject([{ kind: "call", automation: { id: AUTOMATION.call }, thread: THREAD.call, item: CALL_ITEM, choices: [words("callDone"), words("callAgain")] }]);
     expect(answer(rang, THREAD.call, CALL_ITEM, words("callAgain")).model).toBeNull();
     const done = answer(rang, THREAD.call, CALL_ITEM, words("callDone")).model!;
-    expect(bottomAsks(automations(done), DEV, clientI18n.t)).toEqual([]);
+    expect(bottomAsks(automations(done), BOT, clientI18n.t)).toEqual([]);
     const groups = autoGroups(automations(done));
-    expect(groups.ended.map((one) => one.id).sort()).toEqual([AUTOMATION.call, AUTOMATION.ci].sort());
-    expect([...groups.say, ...groups.watch, ...groups.planned].map((one) => one.id).sort()).toEqual([AUTOMATION.daily, AUTOMATION.errors, AUTOMATION.wait].sort());
+    expect(groups.ended.map((one) => one.id).sort()).toEqual([AUTOMATION.board, AUTOMATION.call].sort());
+    expect([...groups.say, ...groups.watch, ...groups.planned].map((one) => one.id).sort()).toEqual([AUTOMATION.daily, AUTOMATION.fare, AUTOMATION.wait].sort());
   });
 });
