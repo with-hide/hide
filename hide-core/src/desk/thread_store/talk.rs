@@ -123,6 +123,11 @@ pub(crate) struct ThreadTalk {
     /// The starter was handed its last turn, once a talk.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub last_turn: bool,
+    /// The item the latest `3번 더` sent: the held call, or, with none
+    /// held, the press itself, handed to the bot that asked. From then on
+    /// a bot it wakes is told calls are open again (PRD 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_at: Option<u64>,
     /// The reply that ended it, a turn of the talk that called nobody.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<u64>,
@@ -174,6 +179,7 @@ impl ThreadTalk {
             calls: Vec::new(),
             held: None,
             last_turn: false,
+            more_at: None,
             ended: None,
             for_room: Vec::new(),
         }
