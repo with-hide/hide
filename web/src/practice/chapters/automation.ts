@@ -25,7 +25,7 @@ export default chapter<AutomationModel>({
     { id: "post", quest: true, target: "[data-desk-composer-send]", side: "left", gesture: { click: true }, done: posted },
     // Its agent answers a few seconds later with the automation's card under its words.
     { id: "card", target: "[data-auto-draft]", side: "right", wait: true, done: replied },
-    { id: "register", quest: true, target: "[data-auto-draft-register]", side: "bottom", gesture: { click: true }, done: isMade },
+    { id: "register", quest: true, target: "[data-auto-draft-register]", side: "left", gesture: { click: true }, done: isMade },
     { id: "tab", quest: true, target: '[data-room-panel-tab="automations"]', side: "left", gesture: { click: true }, shown: `[data-auto-row="${AUTOMATION_ID}"]` },
     // The night passes: the run starts at 09:00 in its own thread and ends with what it found. The world begins it when the learner comes here.
     { id: "morning", target: `[data-auto-row="${AUTOMATION_ID}"]`, side: "left", wait: true, enter: { kind: NIGHT, payload: {} }, done: told },
