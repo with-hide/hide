@@ -115,7 +115,7 @@ function ViewAreasPanel({ workspaceId, owner, actions, kind = "file" }: { worksp
   return <Tree layout={layout} adapter={adapter} />;
 }
 
-function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" | "focus-mode" | "focus-mode-view-focused" }) {
+function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" | "focus-mode" | "focus-mode-view-focused" }) {
   const owner = useKeyboardOwner();
   const actions = useMemo(() => createActions(() => true), []);
   const zoomed = state === "zoomed";
@@ -273,10 +273,12 @@ function PaneFocusDemo({ state }: { state: "split" | "beside-view" | "beside-vie
       } else {
         focusTerminal(p1.id);
         noteKeyboardOwner({ kind: "pane", workspace: checkout.id, paneId: p1.id });
+        // Arrived at from the sidebar or Ctrl+Tab: the keyboard pane rings once (reload to see it again).
+        if (state === "arrive") useUiStore.getState().setArrival(p1.id);
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [checkout, tab, paneLayout, agentLayout, p1, p2, p3, withView, viewFocused, isDevice, focusMode]);
+  }, [checkout, tab, paneLayout, agentLayout, p1, p2, p3, withView, viewFocused, isDevice, focusMode, state]);
 
   if (focusMode) {
     return (
@@ -315,7 +317,7 @@ export function AreaFocusScene({ theme, palette = "neutral", state }: { theme: "
     return remove;
   }, [theme, palette, state]);
 
-  if (state === "split" || state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || state === "zoomed" || state === "device" || state === "focus-mode" || state === "focus-mode-view-focused") {
+  if (state === "split" || state === "arrive" || state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || state === "zoomed" || state === "device" || state === "focus-mode" || state === "focus-mode-view-focused") {
     return <TooltipProvider><PaneFocusDemo state={state} /></TooltipProvider>;
   }
   return (
