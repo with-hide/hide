@@ -6,8 +6,8 @@
 // What the learner asks (`send`) its agent answers a moment later, by the order the asks come: a daily job as a card to
 // register (a draft, `automation_drafts`, registered by `automation_call` `add` naming it), after which the bot asks one
 // question in the conversation; a wait on a pull request's CI and a call for tomorrow 09:00, each made outright under the
-// answer. The morning is the world's own beat (`later`), begun when the learner comes to that step (`enter`): the call's
-// thread rings with Hide's own two answers, and `했어` ends it. Every word is in the learner's language
+// answer. The morning comes when the learner reaches that step (`enter`): the call's thread rings at once with Hide's own
+// two answers, and `했어` ends it. Every word is in the learner's language
 // (`practice.automation.world.*`), since the What's new window's automation highlight opens this chapter. No agent runs
 // and nothing leaves the page: the pull requests, errors and issues are invented.
 
@@ -37,12 +37,9 @@ export const ITEM = { ciAsk: 1, ciMade: 2, told: 3, dailyAsk: 4, dailyCard: 5, q
 export const CALL_ITEM = 2;
 /** How long the bot's agent takes to answer the learner. */
 const REPLIES_AFTER_MS = 1_500;
-/** How long after the learner reaches the morning the call rings. */
-export const MORNING_MS = 1_500;
-/** Told to the world when the bot answers, when the morning step comes up, and when the call rings. */
+/** Told to the world when the bot answers, and when the morning step comes up, which rings the call. */
 export const REPLIES = "practice_automation_replies";
 export const MORNING = "practice_morning";
-const RINGS = "practice_call_rings";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
@@ -62,8 +59,7 @@ export type AutomationModel = DeskModel & {
   registered: number | null;
   /** The choice the learner picked for the bot's question, and when. */
   picked: { choice: number; at: number } | null;
-  /** When the morning began, when the call rang, and when the learner answered it. */
-  morning: number | null;
+  /** When the call rang, the morning come, and when the learner answered it. */
   rang: number | null;
   done: number | null;
 };
@@ -87,7 +83,7 @@ export const called = (model: AutomationModel) => model.done !== null;
 
 function initial(): AutomationModel {
   const desk = oneTabDesk({ id: PANE, title: "Read the project", agent: agent({ pane_id: PANE, identity_label: "Read the project", agent_kind: "claude", group: "done", mark: "done", status_code: "done", elapsed: "3m" }) });
-  return { ...desk, openedAt: Date.now(), said: {}, registered: null, picked: null, morning: null, rang: null, done: null };
+  return { ...desk, openedAt: Date.now(), said: {}, registered: null, picked: null, rang: null, done: null };
 }
 
 /** Yesterday's ask, and today's report of both runs a few minutes before the chapter opened. */
@@ -321,20 +317,16 @@ function apply(model: AutomationModel, event: CoreEvent): AutomationModel | null
       return waiting ? { ...model, said: { ...model.said, [waiting]: { ...model.said[waiting]!, answered: true } } } : null;
     }
     case MORNING:
-      return callMade(model) && model.morning === null ? { ...model, morning: Date.now() } : null;
-    case RINGS:
-      return model.morning !== null && model.rang === null ? { ...model, rang: Date.now() } : null;
+      return callMade(model) && model.rang === null ? { ...model, rang: Date.now() } : null;
   }
   const changed = applyDesk(model, event);
   return changed ? { ...model, ...changed } : null;
 }
 
-/** The world's own beats: the bot's answer a moment after the words, and the call ringing once the morning came. */
+/** The world's own beat: the bot's answer a moment after the words. */
 function later(model: AutomationModel): { at: number; event: CoreEvent } | null {
   const waiting = ASKS.map((ask) => asked(model, ask)).find((one) => one && !one.answered);
-  if (waiting) return { at: waiting.at + REPLIES_AFTER_MS, event: { kind: REPLIES, payload: {} } };
-  if (model.morning !== null && model.rang === null) return { at: model.morning + MORNING_MS, event: { kind: RINGS, payload: {} } };
-  return null;
+  return waiting ? { at: waiting.at + REPLIES_AFTER_MS, event: { kind: REPLIES, payload: {} } } : null;
 }
 
 /** This machine's usage read, for 개요's week line alone. */

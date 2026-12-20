@@ -33,7 +33,7 @@ import type { AgentsModel } from "./worlds/agents";
 import { CONVERSATION_PANE } from "./worlds/conversation";
 import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
-import { DEV, ITEM, TALK } from "./worlds/automation";
+import { CALL_ITEM, DEV, ITEM, TALK, THREAD } from "./worlds/automation";
 import { INVEST } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
@@ -91,6 +91,11 @@ const search = (query: string) => event("session_work_search", { query });
  * do not do, keyed `<chapter>/<step>`. The shell's own components send these (`actions.ts`, the pairing and phone
  * screens); a step with no entry here, or one whose events its world leaves unfinished, keeps the state before it.
  */
+/** A catalog key's words in the learner's language. */
+const words = (key: string) => clientI18n.t(key as MessageKey) as string;
+/** Words the automation chapter types into 개발's box and sends. */
+const askDev = (key: string) => event("desk_thread_call", { call: { send: { bot: DEV, text: words(`practice.automation.world.${key}`), mentions: [] } } });
+
 const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "overview/search": [search("")],
   // The reviewer, once closed and reopened, is the pane the desk numbered after it (`ag<n>`).
@@ -110,8 +115,12 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "conversation/open": [event("session_thread_open", { pane_id: CONVERSATION_PANE })],
   "conversation/back": [event("session_thread_close")],
   "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
-  "automation/post": [event("desk_thread_call", { call: { send: { bot: DEV, text: clientI18n.t("practice.automation.world.request" as MessageKey) as string, mentions: [] } } })],
-  "automation/register": [event("automation_call", { call: { call: "add", name: "New issues", task: "Check new issues", schedule: { kind: "daily", time: "09:00" }, bot: { id: DEV }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.card, draft: 0 } } })],
+  "automation/daily": [askDev("dailyAsk")],
+  "automation/register": [event("automation_call", { call: { call: "add", name: "New issues", task: "Sum up new issues", schedule: { kind: "daily", time: "09:00" }, bot: { id: DEV }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.dailyCard, draft: 0 } } })],
+  "automation/question": [event("desk_thread_call", { call: { send: { thread: TALK, text: words("practice.automation.world.questionAll"), mentions: [], ask: ITEM.question, way: "choice" } } })],
+  "automation/wait": [askDev("waitAsk")],
+  "automation/call": [askDev("callAsk")],
+  "automation/morning": [event("desk_thread_call", { call: { send: { thread: THREAD.call, text: words("practice.automation.world.callDone"), mentions: [], ask: CALL_ITEM, way: "choice" } } })],
   "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: INVEST } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
   "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: INVEST, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
@@ -176,9 +185,17 @@ describe.each(CHAPTERS.map((chapter) => [chapter.id, chapter] as const))("practi
             const pressed = PRESSED[`${chapter.id}/${step.id}`];
             const typing = [...typedWords(step), ...(typeof pressed === "function" ? pressed(model as never) : (pressed ?? []))];
             if (!reached && typing.length) {
-              const after = replay(world, model, typing);
+              // A press the world answers on its own beat (a bot's answer to words sent) is done once that beat came.
+              const played = [...typing];
+              let after = replay(world, model, typing);
+              for (let beats = 0; beats < BEATS && !step.done(after); beats += 1) {
+                const beat = world.later?.(after);
+                if (!beat) break;
+                played.push(beat.event);
+                after = applied(world, after, beat.event);
+              }
               if (step.done(after)) {
-                events.push(...typing);
+                events.push(...played);
                 model = after;
                 reached = true;
               }
