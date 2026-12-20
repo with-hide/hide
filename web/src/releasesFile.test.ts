@@ -9,7 +9,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { INTERFACE_LANGUAGES } from "./i18n/locale";
 import { CHAPTERS } from "./practice/chapters";
-import { SETTINGS_GROUPS } from "./settings";
+import { settingsGroups } from "./settings";
 import { parseReleaseFeed, RELEASE_DRAWINGS } from "./releases";
 
 const FILE = path.resolve(__dirname, "releases.json");
@@ -36,7 +36,8 @@ describe("web/src/releases.json", () => {
   });
 
   it("names only Settings pages the app has, and only for a feature no chapter teaches", () => {
-    const pages = new Set<string>(SETTINGS_GROUPS.flatMap((group) => group.tabs));
+    // Labs counts: it is listed wherever its page has something in it, which a Labs feature gives it (`settingsGroups`).
+    const pages = new Set<string>(settingsGroups(true).flatMap((group) => group.tabs));
     for (const row of feed.versions) {
       for (const highlight of row.highlights) {
         if (highlight.settings === null) continue;

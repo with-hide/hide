@@ -13,19 +13,19 @@
           "text": {
             "en": {
               "title": "Hand repeating checks to the much improved bot automations",
-              "line": "Just tell a bot \"check new issues every morning at 9\". Each automation runs in its own thread and tells you only when there is something to see."
+              "line": "Just tell a bot \"let me know when the Jeju flight drops under 100,000 won\". Each automation runs in its own thread and tells you only when there is something to see."
             },
             "ko": {
               "title": "크게 좋아진 봇 자동화에 반복하는 확인을 맡겨 보세요",
-              "line": "봇에게 \"매일 아침 9시에 새 이슈 확인해 줘\"처럼 말하면 돼요. 자동화마다 스레드 하나에서 돌고, 볼 게 있을 때만 알려 줘요."
+              "line": "봇에게 \"제주 항공권이 10만 원 아래로 내려가면 알려 줘\"처럼 말하면 돼요. 자동화마다 스레드 하나에서 돌고, 볼 게 있을 때만 알려 줘요."
             },
             "zh-CN": {
               "title": "把重复的检查交给大幅改进的机器人自动化吧",
-              "line": "对机器人说“每天早上9点检查新的 issue”就行。每个自动化在自己的线程里运行，只在有需要你看的内容时才告诉你。"
+              "line": "对机器人说“济州机票降到10万韩元以下时告诉我”就行。每个自动化在自己的线程里运行，只在有需要你看的内容时才告诉你。"
             },
             "ja": {
               "title": "大きく進化したボットの自動化に、くり返しの確認を任せましょう",
-              "line": "ボットに「毎朝9時に新しい issue を確認して」と話すだけです。自動化ごとにひとつのスレッドで動き、見るべきことがあるときだけ知らせます。"
+              "line": "ボットに「済州行きの航空券が10万ウォンを下回ったら教えて」と話すだけです。自動化ごとにひとつのスレッドで動き、見るべきことがあるときだけ知らせます。"
             }
           }
         },
