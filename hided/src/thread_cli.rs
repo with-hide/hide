@@ -897,6 +897,91 @@ mod tests {
     }
 
     #[test]
+    fn a_call_names_its_bot_count_and_end_and_an_ask_may_name_its_thread() {
+        let call = parse(
+            args(&[
+                "call",
+                "b2",
+                "--body",
+                "A안 B안 중 골라 줘",
+                "--intent",
+                "pick-1",
+                "--thread",
+                "#4",
+                "--expect",
+                "고른 문구",
+            ])
+            .iter(),
+        )
+        .unwrap();
+        assert_eq!(
+            call.command,
+            DeskThreadCommand::Call {
+                bot: "b2".into(),
+                body: "A안 B안 중 골라 줘".into(),
+                intent: "pick-1".into(),
+                thread: Some(4),
+                expect: Some("고른 문구".into()),
+            }
+        );
+        assert_eq!(
+            draw(
+                &call.command,
+                &json!({"thread": 4, "call": 2, "total": 6, "left": 4}),
+                Spelling::Thread,
+                0,
+                &jiff::tz::TimeZone::UTC
+            ),
+            "called b2 in thread #4 (talk 2 of 6); end your turn, its answer comes back to you\n"
+        );
+        assert!(matches!(
+            parse(args(&["call", "b2", "--body", "hi", "--intent", "k"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Call {
+                thread: None,
+                expect: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(args(&["ask", "어느 쪽이에요?", "--thread", "7"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Ask {
+                thread: Some(7),
+                ..
+            }
+        ));
+        for wrong in [
+            &["call", "b2", "--intent", "k"][..],
+            &["call", "b2", "--body", "hi"],
+            &["call", "--body", "hi", "--intent", "k"],
+            &["call", "b2", "b3", "--body", "hi", "--intent", "k"],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--thread", "0",
+            ],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--until", "x",
+            ],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--pane", "w1:p1",
+            ],
+            &["ask", "a", "--thread", "x"],
+        ] {
+            assert_eq!(
+                parse(args(wrong).iter()),
+                Err(USAGE.to_owned()),
+                "{wrong:?}"
+            );
+        }
+        assert!(next_action("desk_talk_used_up").contains("hide thread ask"));
+        assert!(next_action("desk_talk_off").contains("own words"));
+        assert!(next_action("desk_thread_two_bots").contains("new thread"));
+        assert!(next_action("desk_call_self").contains("hide bot list"));
+    }
+
+    #[test]
     fn a_thread_is_named_bare_or_with_its_mark_and_a_wrong_form_is_the_usage() {
         for number in ["12", "#12"] {
             let cli = parse(args(&["read", number, "--before", "40", "--json"]).iter()).unwrap();

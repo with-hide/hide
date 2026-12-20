@@ -56,6 +56,8 @@ impl Runtime {
                 let theirs = facts.get(&seat.number).copied().unwrap_or_default();
                 states.guest = Some(desk_thread_state(seat, &theirs));
                 joined.join(&theirs);
+                joined.guest_waits = seat.line_since_ms.is_some() || seat.can_go();
+                joined.guest_work = super::threads::has_work(seat, &theirs);
             }
             if caller
                 && let Some(room) = line
@@ -167,6 +169,7 @@ impl Facts {
         self.sessions_owed |= guest.sessions_owed;
         self.owes |= guest.owes;
         self.asks |= guest.asks;
+        self.mission_running |= guest.mission_running;
         self.running = self.running.saturating_add(guest.running);
         self.wait = match (self.wait, guest.wait) {
             (Some(own), Some(theirs)) => Some(own.min(theirs)),
@@ -211,7 +214,10 @@ impl Talking {
 /// How a turn ended, as its talk reads it.
 pub(super) struct Talked {
     pub(super) talking: Option<Talking>,
-    pub(super) called: bool,
+    /// The bots' calls a room's turn took (`desk_calls_taken`).
+    pub(super) taken: Vec<(u64, u64)>,
+    /// The threads it called a bot in.
+    pub(super) called: Vec<u64>,
     pub(super) done: bool,
 }
 
@@ -324,6 +330,7 @@ impl Runtime {
         }
         let here = turn.thread;
         let talking = turn.talking.clone();
+        let taken = self.desk_calls_taken(here, &turn.read.results);
         let line = self.desk.threads.line(here).ok_or("desk_not_running")?;
         let from = self.desk.bots.owner(line.seat_bot()).to_owned();
         let room = line.is_conversation();
@@ -381,9 +388,14 @@ impl Runtime {
                         .iter()
                         .any(|one| one.n == call.n && one.from == *by && one.to == from),
                     Some(Talking::Person { .. }) => seat_of.is_some(),
-                    // Its count decides below, so a talk that ran out holds
-                    // the call and hands the last turn.
-                    _ => room && talk.used > 0 && talk.ended.is_none(),
+                    // The room's bot answers a call it took from that
+                    // thread this turn, the person's answer to its question
+                    // included; its count decides below, so a talk that ran
+                    // out holds the call and hands the last turn.
+                    _ => {
+                        room && talk.ended.is_none()
+                            && taken.iter().any(|(thread, _)| *thread == target)
+                    }
                 });
                 if !belongs {
                     return Err("desk_talk_none".into());
@@ -399,17 +411,17 @@ impl Runtime {
             Ok(Called::New(n)) => n,
             Ok(Called::Again(call)) => {
                 let answer = json!({"thread": target, "call": call.n, "total": talk.total, "left": talk.left()});
-                self.desk_talk_called(seat);
+                self.desk_talk_called(seat, target);
                 return Ok((answer, None));
             }
             Err(TalkRefused::UsedUp) => {
                 self.desk_talk_ran_out(target, (&from, &to), ask.body, ask.intent)?;
-                self.desk_talk_called(seat);
+                self.desk_talk_called(seat, target);
                 return Err("desk_talk_used_up".into());
             }
             Err(refused) => return Err(refused.code().into()),
         };
-        self.desk_talk_called(seat);
+        self.desk_talk_called(seat, target);
         let call = DeskCall { to: to.clone(), n };
         let author = self.desk_talk_author(&from);
         let sent = self
@@ -459,16 +471,32 @@ impl Runtime {
         Ok((answer, self.desk.threads.save_index_written()))
     }
 
-    /// The calling seat's turn called a bot: its reply is no conclusion.
-    fn desk_talk_called(&mut self, seat: usize) {
+    /// The calling seat's turn called a bot in thread `thread`: its reply
+    /// is no conclusion of that talk.
+    fn desk_talk_called(&mut self, seat: usize, thread: u64) {
         if let Some(turn) = self
             .desk
             .seats
             .get_mut(seat)
             .and_then(|held| held.turn.as_mut())
+            && !turn.called.contains(&thread)
         {
-            turn.called = true;
+            turn.called.push(thread);
         }
+    }
+
+    /// The bots' calls room `room`'s turn took among the receipts
+    /// `results` it read, each as its thread and its item there (PRD 3,
+    /// 4): the calls it may answer, and the talks its reply concludes.
+    pub(super) fn desk_calls_taken(&self, room: u64, results: &[u64]) -> Vec<(u64, u64)> {
+        self.desk
+            .threads
+            .body(room)
+            .into_iter()
+            .flat_map(|body| &body.conversation.results)
+            .filter(|receipt| receipt.call && results.contains(&receipt.item))
+            .map(|receipt| (receipt.thread, receipt.reply))
+            .collect()
     }
 
     /// Bot `bot` as the writer of its calls.
@@ -501,6 +529,18 @@ impl Runtime {
         }
         let opener = self.desk_talk_author(from);
         if let Some(made) = self.desk.threads.by_intent(ask.intent, Some(&opener)) {
+            let anchor = self
+                .desk
+                .seats
+                .get(seat)
+                .and_then(|held| held.turn.as_ref())
+                .and_then(|turn| turn.anchor);
+            if !self.desk_opened_again(made, (room, anchor), ask.body, Some(to)) {
+                return Err(crate::coordination::refusal(
+                    "intent_conflict",
+                    &made.to_string(),
+                ));
+            }
             let talk = self
                 .desk
                 .threads
@@ -512,7 +552,7 @@ impl Runtime {
                 "total": talk.map_or(total, |talk| talk.total),
                 "left": talk.map_or(0, ThreadTalk::left),
             });
-            self.desk_talk_called(seat);
+            self.desk_talk_called(seat, made);
             return Ok((answer, self.desk.threads.changed_written(made)));
         }
         let selection = self.desk_post_selection(to, None);
@@ -553,7 +593,7 @@ impl Runtime {
                 first.to_agent = Some(prompt);
             }
         }
-        self.desk_talk_called(seat);
+        self.desk_talk_called(seat, thread);
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.talk_call",
@@ -563,9 +603,11 @@ impl Runtime {
             "call": n,
         }));
         self.desk_changed();
+        // The body too: its waiting message now carries the call, which a
+        // restart before it takes a seat must still read.
         Ok((
             json!({"thread": thread, "call": n, "total": total, "left": total.saturating_sub(n)}),
-            self.desk.threads.save_index_written(),
+            self.desk.threads.changed_written(thread),
         ))
     }
 
@@ -740,7 +782,10 @@ impl Runtime {
         }
         let total = self.desk_talk_total(line.bot.as_deref());
         if let Some(line) = self.desk.threads.line_mut(thread) {
-            line.talk = Some(ThreadTalk::new(TalkStart::Message { thread, item }, total));
+            let mut talk = ThreadTalk::new(TalkStart::Message { thread, item }, total);
+            // What the room is still owed reaches it all the same.
+            talk.for_room = line.talk.take().map(|old| old.for_room).unwrap_or_default();
+            line.talk = Some(talk);
         }
         self.desk.threads.line_changed(thread);
     }
@@ -1075,6 +1120,12 @@ impl Runtime {
         if !more_stands(line) {
             return Err("desk_talk_not_out");
         }
+        // The bot the held call goes to still takes it, by the way it goes
+        // now, before anything changes.
+        let before = line.talk.clone().ok_or("desk_talk_not_out")?;
+        let to = before.held.as_ref().ok_or("desk_talk_not_out")?.to.clone();
+        self.desk.bots.live(Some(&to))?;
+        let route = self.talk_route(line, &to)?;
         let line = self
             .desk
             .threads
@@ -1083,9 +1134,16 @@ impl Runtime {
         let talk = line.talk.as_mut().ok_or("desk_talk_not_out")?;
         let held = talk.more().flatten().ok_or("desk_talk_not_out")?;
         let Ok(Called::New(n)) = talk.call(&held.from, &held.to, &held.intent) else {
+            line.talk = Some(before);
             return Err("desk_talk_not_out");
         };
         talk.placed(&held.from, &held.intent, held.item);
+        if let Err(code) = self.desk_talk_hand(thread, route, &held.to, held.item) {
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                line.talk = Some(before);
+            }
+            return Err(code);
+        }
         self.desk_ask_settled_by_more(thread);
         if let Some(body) = self.desk.threads.body_mut(thread)
             && let Some(DeskItem::User { call, .. }) = body
@@ -1099,9 +1157,6 @@ impl Runtime {
                 n,
             });
         }
-        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
-        let route = self.talk_route(line, &held.to)?;
-        self.desk_talk_hand(thread, route, &held.to, held.item)?;
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.talk_more",
@@ -1118,12 +1173,16 @@ impl Runtime {
     /// A turn ended (PRD 3): a guest's reply joins the thread it takes part
     /// in as its bot's, and a turn that answered a call and called no one
     /// is its talk's conclusion, which today's result return carries back to
-    /// the room's bot that called.
+    /// the room's bot that called. The room's bot that answers a call it
+    /// took without calling back in that thread concludes that talk in its
+    /// room, unless the talk ran out and this was its last turn, whose
+    /// question the person answers.
     pub(super) fn desk_talk_turn_ended(&mut self, thread: u64, reply: Option<u64>, talked: Talked) {
         let Some(line) = self.desk.threads.line(thread) else {
             return;
         };
         let me = self.desk.bots.owner(line.seat_bot()).to_owned();
+        let room = line.is_conversation();
         let (host, reply) = match line.host {
             Some(host) => (
                 host,
@@ -1131,7 +1190,18 @@ impl Runtime {
             ),
             None => (thread, reply),
         };
-        if !talked.done || talked.called {
+        if !talked.done {
+            return;
+        }
+        if room {
+            for (target, item) in talked.taken {
+                if !talked.called.contains(&target) {
+                    self.desk_talk_conclude(target, item, |talk| !talk.last_turn);
+                }
+            }
+            return;
+        }
+        if talked.called.contains(&host) {
             return;
         }
         let Some(Talking::Call { from, call }) = talked.talking else {
@@ -1149,16 +1219,31 @@ impl Runtime {
             .calls
             .iter()
             .any(|one| one.n == call.n && one.from == from && one.to == me);
-        if ours && talk.ended.is_none() {
-            talk.ended = Some(reply.unwrap_or_default());
-            crate::diagnostic!(json!({
-                "component": "desk",
-                "kind": "desk.talk_ended",
-                "thread": host,
-                "used": talk.used,
-            }));
-            self.desk.threads.line_changed(host);
+        if ours {
+            self.desk_talk_conclude(host, reply.unwrap_or_default(), |_| true);
         }
+    }
+
+    /// Thread `thread`'s talk ends at item `item`, once, when `ends` says
+    /// so of it.
+    fn desk_talk_conclude(&mut self, thread: u64, item: u64, ends: impl Fn(&ThreadTalk) -> bool) {
+        let Some(talk) = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .and_then(|line| line.talk.as_mut())
+            .filter(|talk| talk.ended.is_none() && ends(talk))
+        else {
+            return;
+        };
+        talk.ended = Some(item);
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.talk_ended",
+            "thread": thread,
+            "used": talk.used,
+        }));
+        self.desk.threads.line_changed(thread);
     }
 
     /// Guest seat `seat_line`'s reply `reply` joins thread `host` as its
@@ -1220,12 +1305,32 @@ impl Runtime {
                 if seat_line.is_some() {
                     line.guest = None;
                 } else {
+                    // The thread goes back to its room's bot: the deleted
+                    // bot's process and session go with it.
                     line.lead = None;
+                    line.session = None;
+                    line.guide = None;
                 }
             }
-            if let Some(seat_line) = seat_line {
-                let _ = self.desk_threads_leave(&[seat_line], super::seats::Close::BotDeleted);
+            match seat_line {
+                Some(seat_line) => {
+                    let _ = self.desk_threads_leave(&[seat_line], super::seats::Close::BotDeleted);
+                }
+                None => {
+                    if let Some(seat) = self.desk.seats.of(host) {
+                        if self
+                            .desk
+                            .seats
+                            .get(seat)
+                            .is_some_and(|held| held.turn.is_some())
+                        {
+                            self.order(super::Order::Seat(seat, super::SeatOrder::Cancel));
+                        }
+                        self.desk_seat_close(seat, super::seats::Close::BotDeleted);
+                    }
+                }
             }
+            self.desk.threads.line_changed(host);
             self.push_notice(host, DeskNotice::GuestLeft, None, Some(bot.to_owned()));
         }
     }
@@ -1529,6 +1634,248 @@ mod tests {
         let seat = runtime.desk.seats.of(room.thread).expect("the room's seat");
         let caller = caller_in(runtime, seat);
         (room, seat, caller)
+    }
+
+    /// A count of 1: the room's bot calls 마케팅, whose call back runs it
+    /// out, so the held call goes to the room and its last turn asks the
+    /// person; that turn has ended. The thread, the room's seat, the room's
+    /// process and its conversation.
+    fn out_to_the_room(
+        runtime: &mut Runtime,
+        received: &Receiver<Order>,
+    ) -> (u64, usize, String, u64) {
+        runtime.desk.bots.list.bots[0].talk_limit = Some(1);
+        let (room, room_seat, caller) = room_turn(runtime, received, "공지 맞춰 줘");
+        let opened = run(runtime, &caller, &calling("b1", "공지 한 줄", "note", None)).unwrap();
+        let thread = opened["thread"].as_u64().unwrap();
+        said(runtime, room_seat, room.tag, "");
+        let work = sent(received);
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        let lead = caller_in(runtime, seat);
+        assert_eq!(
+            run(
+                runtime,
+                &lead,
+                &calling("hide", "누구 보라고 쓰는 공지예요?", "back", None)
+            ),
+            Err("desk_talk_used_up".into())
+        );
+        let out = talk(runtime, thread);
+        assert_eq!(out.held.as_ref().map(|held| held.to.as_str()), Some("hide"));
+        said(runtime, seat, work.tag, "");
+        assert!(!runtime.tick_desk_results(u64::MAX));
+        let last = sent(received);
+        assert_eq!(last.thread, room.thread);
+        assert!(last.text.contains("used its 1 calls"), "{}", last.text);
+        let device = runtime.node.as_str().to_owned();
+        runtime
+            .desk_thread_ask_in(
+                &device,
+                &caller,
+                (
+                    "누구 보라고 쓸까요?",
+                    &["기존 사용자".into(), "새 사용자".into()],
+                ),
+                None,
+                Some(thread),
+            )
+            .unwrap();
+        said(runtime, room_seat, last.tag, "");
+        (thread, room_seat, caller, room.thread)
+    }
+
+    /// Review round 1 (#1, #2, #6): with an odd count the held call is the
+    /// room's own; a room turn that took no call of the thread calls in it
+    /// no one; `3번 더` hands the held call to the room again, and the
+    /// room's answer that calls no one ends the talk.
+    #[test]
+    fn an_odd_count_s_three_more_reaches_the_room_again_and_its_answer_ends_the_talk() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        let (thread, room_seat, caller, room) = out_to_the_room(&mut runtime, &received);
+        let line = runtime.desk.threads.line(thread).unwrap();
+        assert!(more_stands(line) && line.talk.as_ref().unwrap().ended.is_none());
+        let crate::workspace_control::Caller::Desk { grant } =
+            crate::workspace_control::Caller::parse(&caller)
+        else {
+            panic!("a seat's caller");
+        };
+        let own = runtime.desk_next_tag();
+        runtime.desk_report(Report::Seat(
+            room_seat,
+            SeatReport::OwnTurn {
+                grant,
+                tag: own,
+                adapter: AdapterId::CLAUDE,
+            },
+        ));
+        assert_eq!(
+            run(
+                &mut runtime,
+                &caller,
+                &calling("b1", "다시 해 줘", "own", Some(thread))
+            ),
+            Err("desk_talk_none".into())
+        );
+        said(&mut runtime, room_seat, own, "");
+        call(&mut runtime, json!({"talk_more": {"thread": thread}})).unwrap();
+        assert_eq!(talk(&runtime, thread).total, 4);
+        assert!(!runtime.tick_desk_results(u64::MAX));
+        let again = sent(&received);
+        assert_eq!(again.thread, room);
+        assert!(
+            again.text.contains("누구 보라고 쓰는 공지예요?"),
+            "{}",
+            again.text
+        );
+        said(&mut runtime, room_seat, again.tag, "기존 사용자용이에요.");
+        assert!(talk(&runtime, thread).ended.is_some());
+    }
+
+    /// Review round 1 (#3, #4, #5): while its lead rests, a thread waits as
+    /// its guest waits for a seat; the guest's card stands in the thread,
+    /// answered there; ■ in the thread stops its guest too.
+    #[test]
+    fn a_guest_s_wait_card_and_stop_are_its_thread_s() {
+        use crate::model::{DeskApprovalState, DeskThreadState};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        runtime.desk.stored.settings.threads_cap = Some(1);
+        call(
+            &mut runtime,
+            json!({"send": {"text": "1.6 변경 내역 정리해 줘"}}),
+        )
+        .unwrap();
+        let post = sent(&received);
+        let thread = post.thread;
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, seat, post.tag, "정리했어요.");
+        call(&mut runtime, json!({"send": {"text": "다른 일 봐 줘"}})).unwrap();
+        let other = sent(&received);
+        assert_ne!(other.thread, thread);
+        call(
+            &mut runtime,
+            json!({"send": {"thread": thread, "text": "공지용 한 줄로", "to": ["b1"]}}),
+        )
+        .unwrap();
+        runtime.desk_dispatch();
+        let seat_line = runtime
+            .desk
+            .threads
+            .line(thread)
+            .unwrap()
+            .guest
+            .as_ref()
+            .unwrap()
+            .line;
+        assert!(
+            runtime.desk.seats.of(seat_line).is_none(),
+            "the guest waits for the one seat"
+        );
+        let state = |runtime: &mut Runtime| {
+            runtime.compose_desk_threads();
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            section
+                .rows
+                .iter()
+                .chain(&section.live_rows)
+                .find(|row| row.number == thread)
+                .map(|row| row.state)
+        };
+        assert_eq!(state(&mut runtime), Some(DeskThreadState::Waiting));
+        let other_seat = runtime.desk.seats.of(other.thread).unwrap();
+        said(&mut runtime, other_seat, other.tag, "봤어요.");
+        runtime.desk_dispatch();
+        let work = sent(&received);
+        assert_eq!(work.thread, seat_line);
+        let guest_seat = runtime.desk.seats.of(seat_line).unwrap();
+        super::super::tests::ask_permission(&mut runtime);
+        let grant = opened_in(&mut runtime, guest_seat, AdapterId::CLAUDE);
+        runtime.desk_report(Report::Seat(
+            guest_seat,
+            super::super::tests::permission_with(
+                grant,
+                "touch notes.md",
+                super::super::tests::claude_options(),
+            ),
+        ));
+        let card = |runtime: &Runtime, number: u64| {
+            runtime
+                .test_thread_items(number)
+                .unwrap()
+                .iter()
+                .find_map(|item| match item {
+                    DeskItem::Approval { id, state, .. } => Some((*id, *state)),
+                    _ => None,
+                })
+        };
+        assert_eq!(card(&runtime, seat_line), None);
+        let (id, waiting) = card(&runtime, thread).expect("the guest's card in its thread");
+        assert_eq!(waiting, DeskApprovalState::Waiting);
+        runtime.compose_desk_threads();
+        let cards: Vec<_> = runtime
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .unwrap()
+            .asks
+            .iter()
+            .filter(|ask| matches!(ask.ask, crate::model::DeskThreadAskKind::Approval { .. }))
+            .map(|ask| (ask.thread, ask.in_thread))
+            .collect();
+        assert_eq!(
+            cards,
+            [(seat_line, Some(thread))],
+            "one 내 차례 line, in the thread"
+        );
+        assert!(super::super::tests::event(
+            &mut runtime,
+            "desk_approval",
+            json!({"thread": thread, "id": id, "option": "allow-once"})
+        ));
+        assert_eq!(
+            card(&runtime, thread),
+            Some((id, DeskApprovalState::Allowed))
+        );
+        let _ = received.try_iter().count();
+        super::super::tests::stop(&mut runtime, Some(thread));
+        assert!(received.try_iter().any(|order| matches!(
+            order,
+            Order::Seat(stopped, super::super::seat::SeatOrder::Cancel) if stopped == guest_seat
+        )));
+    }
+
+    /// Review round 1 (#7): the person's answer to the room bot's last
+    /// question goes back to it in the same talk, whose count stays.
+    #[test]
+    fn the_person_s_answer_to_the_room_bot_s_question_goes_on_in_its_talk() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        let (thread, room_seat, caller, room) = out_to_the_room(&mut runtime, &received);
+        let before = talk(&runtime, thread);
+        call(
+            &mut runtime,
+            json!({"send": {"thread": thread, "text": "기존 사용자요"}}),
+        )
+        .unwrap();
+        let after = talk(&runtime, thread);
+        assert_eq!(
+            (after.start, after.used, after.total),
+            (before.start, before.used, before.total)
+        );
+        assert!(!runtime.tick_desk_results(u64::MAX));
+        let answered = sent(&received);
+        assert_eq!(answered.thread, room);
+        assert!(answered.text.contains("기존 사용자요"), "{}", answered.text);
+        assert_eq!(
+            run(
+                &mut runtime,
+                &caller,
+                &calling("b1", "기존 사용자용으로", "go", Some(thread))
+            ),
+            Err("desk_talk_used_up".into())
+        );
+        said(&mut runtime, room_seat, answered.tag, "");
     }
 
     /// PRD bot-to-bot-talk 3, 화면 3: the room's bot calls 마케팅 from its

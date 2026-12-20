@@ -487,9 +487,9 @@ struct Turn {
     /// message, the automation run or the bot's call it answers; none for a
     /// turn no message began.
     talking: Option<talk::Talking>,
-    /// It called a bot (`hide thread call`), so its reply is no conclusion
-    /// of its talk.
-    called: bool,
+    /// The threads it called a bot in (`hide thread call`): its reply is
+    /// no conclusion of those talks.
+    called: Vec<u64>,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
@@ -2051,7 +2051,12 @@ impl Runtime {
             }
         };
         let stopped = self.desk_message_agent(agent, profile.as_deref(), true, false)?;
-        let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
+        // A call or a handover is the core's words, never a command.
+        let kind = if prompt.is_some() || placed.is_some() {
+            hide_desk::commands::Kind::Message
+        } else {
+            hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
+        };
         // A reply pressed on the question card is its answer whatever its
         // words, folded or not; one from the box answers the waiting
         // question only when it is words, so an agent's command still runs
@@ -2159,7 +2164,8 @@ impl Runtime {
         // bot-to-bot-talk 4): its guest, or the room's bot that called.
         let asker = answers
             .then(|| self.desk.threads.line(thread)?.ask.as_ref()?.by.clone())
-            .flatten();
+            .flatten()
+            .filter(|by| self.desk.bots.live(Some(by)).is_ok());
         let to_agent = if answers {
             self.desk_answer_ask(
                 thread,
@@ -2795,7 +2801,7 @@ impl Runtime {
             given_back: false,
             own: false,
             talking,
-            called: false,
+            called: Vec::new(),
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -2906,7 +2912,7 @@ impl Runtime {
             given_back: false,
             own: true,
             talking: None,
-            called: false,
+            called: Vec::new(),
         });
         held.host.state = Some(DeskHostState::Thinking);
         held.host.detail = None;
@@ -2926,8 +2932,20 @@ impl Runtime {
     /// D-10). None when no turn was under way; else the operator's message
     /// that began it when the agent had done nothing yet (mission-135): its
     /// words, chips and files, the files held for the box as a taken-back
-    /// post's are, while the message stays in the thread as sent.
+    /// post's are, while the message stays in the thread as sent. Its guest
+    /// stops with it (PRD bot-to-bot-talk 5), whose words go back to no box.
     pub(super) fn desk_stop(&mut self, thread: u64) -> Option<Option<DeskThreadCancelled>> {
+        let guest = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.guest.as_ref())
+            .map(|guest| guest.line);
+        let guest = guest.and_then(|guest| self.desk_stop_seat(guest));
+        self.desk_stop_seat(thread).or(guest.map(|_| None))
+    }
+
+    fn desk_stop_seat(&mut self, thread: u64) -> Option<Option<DeskThreadCancelled>> {
         let seat = self.desk.seats.of(thread)?;
         let held = self.desk.seats.get_mut(seat)?;
         let turn = held.turn.as_mut()?;
@@ -3015,7 +3033,7 @@ impl Runtime {
     /// refusing one may carry `거절…`'s line, which stops the turn so the
     /// line reaches Hide Bot as the next message.
     fn desk_answer(&mut self, thread: u64, payload: ApprovalPayload) -> bool {
-        let Some(seat) = self.desk.seats.of(thread) else {
+        let Some(seat) = self.desk_card_seat(thread, Some(payload.id)) else {
             return refused("approval_unknown");
         };
         let Some(held) = self.desk.seats.get_mut(seat) else {
@@ -3802,6 +3820,37 @@ impl Runtime {
             .map(|(_, known)| known.clone())
     }
 
+    /// The thread whose conversation shows a seat's cards: a guest's seat
+    /// shows them in the thread it takes part in (PRD bot-to-bot-talk 5).
+    fn desk_card_thread(&self, thread: u64) -> u64 {
+        self.desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.host)
+            .unwrap_or(thread)
+    }
+
+    /// The seat whose card waits in thread `thread`: its own or its
+    /// guest's, the one holding card `item` when named.
+    pub(super) fn desk_card_seat(&self, thread: u64, item: Option<u64>) -> Option<usize> {
+        let guest = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.guest.as_ref())
+            .map(|guest| guest.line);
+        [Some(thread), guest]
+            .into_iter()
+            .flatten()
+            .filter_map(|number| self.desk.seats.of(number))
+            .find(|&seat| {
+                self.desk.seats.get(seat).is_some_and(|held| match item {
+                    Some(item) => held.approvals.iter().any(|card| card.item == item),
+                    None => !held.approvals.is_empty(),
+                })
+            })
+    }
+
     fn set_approval(
         &mut self,
         thread: u64,
@@ -3810,6 +3859,7 @@ impl Runtime {
         pressed: Option<permission::Choice>,
         line: Option<String>,
     ) {
+        let thread = self.desk_card_thread(thread);
         let Some(body) = self.desk.threads.body_mut(thread) else {
             return;
         };
@@ -3884,7 +3934,8 @@ impl Runtime {
         let thread = turn.thread;
         let talked = talk::Talked {
             talking: turn.talking.take(),
-            called: turn.called,
+            taken: self.desk_calls_taken(thread, &turn.read.results),
+            called: std::mem::take(&mut turn.called),
             done: state == DeskReplyState::Done && !turn.cut,
         };
         let conducting = self.desk_mission_running(thread);
@@ -4810,6 +4861,9 @@ impl Runtime {
                     ));
                     return false;
                 }
+                // A guest's card stands in the thread it takes part in
+                // (PRD bot-to-bot-talk 5), answered there.
+                let thread = self.desk_card_thread(thread);
                 let Some(body) = self.desk.threads.body_mut(thread) else {
                     return false;
                 };
@@ -5743,7 +5797,7 @@ impl Runtime {
             given_back: false,
             own: false,
             talking: None,
-            called: false,
+            called: Vec::new(),
         });
     }
 

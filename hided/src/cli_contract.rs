@@ -4221,7 +4221,12 @@ pub const COMMANDS: &[Spec] = &[
         ],
         rest: None,
         answers: &[],
-        refusals: &["desk_ask_not_bot", "desk_pane_not_own", "desk_ask_unsaved"],
+        refusals: &[
+            "desk_ask_not_bot",
+            "desk_pane_not_own",
+            "desk_ask_unsaved",
+            "thread_not_found",
+        ],
     },
     // A bot wakes another bot by its id with a message (PRD
     // bot-to-bot-talk): from its room conversation it opens a thread that

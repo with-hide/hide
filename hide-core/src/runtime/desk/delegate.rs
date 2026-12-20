@@ -66,6 +66,28 @@ impl Runtime {
         Ok(Some(recipient))
     }
 
+    /// Whether thread `thread`, found by an opening's intent, is that same
+    /// opening again: opened under room `room`'s reply `anchor` of this
+    /// turn, with the words `text`, and led by `lead` when a call opened
+    /// it. Anything else under the intent is `intent_conflict`.
+    pub(super) fn desk_opened_again(
+        &self,
+        thread: u64,
+        (room, anchor): (u64, Option<u64>),
+        text: &str,
+        lead: Option<&str>,
+    ) -> bool {
+        self.desk.threads.line(thread).is_some_and(|line| {
+            line.origin
+                .is_some_and(|origin| Some(origin.item) == anchor && origin.conversation == room)
+                && line.lead.as_deref() == lead
+        }) && self
+            .desk
+            .threads
+            .body(thread)
+            .is_some_and(|body| body.head.text == text)
+    }
+
     fn work_turn(&self, device: &str, caller: &str) -> Result<(usize, &super::Turn), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_conversation_only".into());
@@ -264,21 +286,7 @@ impl Runtime {
                     name: self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?,
                 };
                 if let Some(thread) = self.desk.threads.by_intent(intent, Some(&opener)) {
-                    let same_turn = self
-                        .desk
-                        .threads
-                        .line(thread)
-                        .and_then(|line| line.origin)
-                        .is_some_and(|origin| {
-                            Some(origin.item) == turn.anchor && origin.conversation == room
-                        });
-                    if !same_turn
-                        || self
-                            .desk
-                            .threads
-                            .body(thread)
-                            .is_none_or(|body| body.head.text != *brief)
-                    {
+                    if !self.desk_opened_again(thread, (room, turn.anchor), brief, None) {
                         return Err(crate::coordination::refusal(
                             "intent_conflict",
                             &thread.to_string(),

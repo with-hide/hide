@@ -4480,9 +4480,9 @@ export type DeskThreadAsk = {
   screen?: string;
   /** A talk's last question, on which `3번 더` stands (PRD bot-to-bot-talk 4); absent otherwise and from an older core. */
   more?: boolean;
-  /** The bot that asks when it is not the room's own (a thread's lead, its guest, or the room's bot on a talk's last turn), whose face the line wears (PRD bot-to-bot-talk 5); absent otherwise and from an older core. */
+  /** The bot that asks when it is not the room's own (its lead, its guest, or the room's bot on a talk's last turn), whose face the line wears (PRD bot-to-bot-talk 5); absent otherwise. */
   asker?: string;
-  /** The thread a guest's card stands in, when `thread` is the guest's own seat: the line opens and answers there (PRD bot-to-bot-talk 5); absent otherwise and from an older core. */
+  /** The thread a guest's card stands in, when `thread` is the guest's own seat (PRD bot-to-bot-talk 5); absent for every other line. */
   in_thread?: number;
 };
 

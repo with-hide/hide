@@ -43,7 +43,7 @@ Every seat's first message names the machine's other bots with the first sentenc
 
 ### On the wire
 
-Every field is optional and written only where used, so an older Hide reads the thread files and the bot book as its room bot's threads, and an older phone (protocol 6) or Mac reads the snapshot: a row's `lead`, `participants` and `talk`, an item's `call` and writer `bot`, a bot's `role` and `talk_limit`, an ask's `asker`, `in_thread` and `more`, and the notices `guest_joined` and `guest_left`.
+Every field is optional and written only where used, so an older Hide reads the thread files and the bot book as its room bot's threads, and an older phone (protocol 6) or Mac reads the snapshot: a row's `lead`, `participants` and `talk`, an item's `call` and writer `bot`, a bot's `role` and `talk_limit`, an ask's `asker`, `in_thread` and `more`, and the notices `guest_joined`, `guest_left` and `seats_full`.
 
 ## Consequences
 

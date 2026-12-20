@@ -14547,7 +14547,8 @@
             "refusals": [
                 "desk_ask_not_bot",
                 "desk_pane_not_own",
-                "desk_ask_unsaved"
+                "desk_ask_unsaved",
+                "thread_not_found"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -15320,7 +15321,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:8577517a2c62e0b5b50a30f69578da243a7d04882dd990b74003c806c3910a27",
+    "digest": "sha256:debe2a5f8dd55a23c6e2e7aed2df99b7bc60a1235d052e76d3de66f836e9a7c8",
     "envelopes": {
         "access": {
             "answer": "value",

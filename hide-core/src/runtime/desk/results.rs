@@ -384,7 +384,9 @@ impl Runtime {
     /// A call to the room's bot from thread `thread` reaches conversation
     /// `room` as a receipt its next turn takes (PRD bot-to-bot-talk 3, 화면
     /// 3): `prompt` is what its agent reads, item `item` the call in the
-    /// thread. Whether the room took it; once only per call.
+    /// thread. Whether the room took it; once only while it waits there, so
+    /// the same call handed again after the room read it (the held call a
+    /// last turn read, sent by `3번 더`) reaches it again.
     pub(super) fn desk_room_receipt(
         &mut self,
         room: u64,
@@ -397,11 +399,12 @@ impl Runtime {
             return false;
         };
         let centre = &mut target.conversation;
-        if centre
-            .results
-            .iter()
-            .any(|receipt| receipt.call && receipt.thread == thread && receipt.reply == item)
-        {
+        if centre.results.iter().any(|receipt| {
+            receipt.call
+                && receipt.thread == thread
+                && receipt.reply == item
+                && receipt.text.is_some()
+        }) {
             return true;
         }
         let id = centre.next_id();
