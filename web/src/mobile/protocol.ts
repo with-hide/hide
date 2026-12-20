@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
-import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
+import type { DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -541,7 +541,7 @@ export type ServerFrame =
    * it is off), the threads its section lists, oldest first, the threads that ask the operator and the questions the operator read
    * (`resting`): the words of the lines the notice list stands where it says.
    */
-  | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; /** The agents a definition file adds to those, after them in a box's list; under a key of their own, since a page before it stops at a kind it was not built with in `agents`. Absent with none, and from a computer before it. */ added_agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean }
+  | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; /** The agents a definition file adds to those, after them in a box's list; under a key of their own, since a page before it stops at a kind it was not built with in `agents`. Absent with none, and from a computer before it. */ added_agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean; /** The computer lets a person call another bot with `@` and press `3번 더` (PRD bot-to-bot-talk 3): the phone sends `send.to` and `talk_more` only then. */ bot_talk?: boolean }
   /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
   | { type: "notice_state"; tags: string[]; complete: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
@@ -763,12 +763,16 @@ export type PhoneBot = {
   /** Where its talk from outside came from (`desk_threads.bots[].outside`), and the places left out past it. */
   outside?: DeskOutsidePlace[];
   outside_more?: number;
+  /** The first sentence of its words, which the box's `@` lists beside its name (PRD bot-to-bot-talk 3); absent for empty words and from an older computer. */
+  role?: string;
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
 export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "moved_at_unix_ms" | "ended_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
   /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
-  Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> & {
+  Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> &
+  /** The bot leading it when not its room's, the bots taking part and its talk between bots (PRD bot-to-bot-talk 3); absent otherwise and from an older computer. */
+  Pick<DeskThreadRow, "lead" | "participants" | "talk"> & {
   bot: string;
   /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
   automation?: string;
@@ -817,7 +821,9 @@ export type BotThreadCall =
   | { threads: { bot: string; outside: boolean; find: string; from: DeskThreadSpot | null; since?: number } }
   /** `새 주제로 시작` in bot `bot`'s room, to a computer whose hello says `switch` (mission-163). */
   | { topic: { bot: string } }
-  | { send: { thread?: number; bot?: string; text: string; source?: "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[]; /** Talk mode's turn, to a computer whose hello says `spoken` (an older one refuses the field). */ spoken?: true } };
+  /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4), to a computer whose `bots` frame says `bot_talk`. */
+  | { talk_more: { thread: number } }
+  | { send: { thread?: number; bot?: string; text: string; source?: "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[]; /** Talk mode's turn, to a computer whose hello says `spoken` (an older one refuses the field). */ spoken?: true; /** The bots picked with `@`, by id, to a computer whose `bots` frame says `bot_talk` (PRD bot-to-bot-talk 3). */ to?: string[] } };
 
 /**
  * A file the operator sent with a thread's message: its name, and the name Hide kept it under when it has one (`stored`, the
@@ -835,8 +841,8 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 /** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
-  | { kind: "user"; id: number; author?: DeskThreadOpener; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string; from?: string; /** Spoken in talk mode (🎤); absent when typed and from an older Mac. */ spoken?: boolean }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; /** Automation drafts on the reply (round-3 카드); absent from a Mac before them. */ automation_drafts?: AutomationDraftCard[]; /** The automation threads whose run results the reply tells (round-3 decision 13); absent from a Mac before them. */ automation_threads?: number[]; /** The automations its turn changed (round-3 정한 것 3); absent from a Mac before them. */ changed_automations?: string[]; end?: DeskReplyEnd }
+  | { kind: "user"; id: number; author?: DeskThreadOpener; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string; from?: string; /** Spoken in talk mode (🎤); absent when typed and from an older Mac. */ spoken?: boolean; /** A bot's call: the bot it woke and its place in the talk (PRD bot-to-bot-talk 3); absent otherwise and from an older computer. */ call?: DeskCall }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; /** Automation drafts on the reply (round-3 카드); absent from a Mac before them. */ automation_drafts?: AutomationDraftCard[]; /** The automation threads whose run results the reply tells (round-3 decision 13); absent from a Mac before them. */ automation_threads?: number[]; /** The automations its turn changed (round-3 정한 것 3); absent from a Mac before them. */ changed_automations?: string[]; end?: DeskReplyEnd; /** The guest bot that wrote it (PRD bot-to-bot-talk 3); absent for the thread's own and from an older computer. */ bot?: string }
   | { kind: "letter"; id: number; thread?: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; thread?: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */

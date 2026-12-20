@@ -4,10 +4,23 @@
 // title and its files to their count, a thread's files by name, no session's pane outside a reply's chips; what it is
 // not sent stays out of the shapes (no project, no size, no job's state), so nothing is drawn that the computer did not say.
 
+import { useMemo } from "react";
 import type { DeskItem, DeskJob, DeskTurnLine } from "../desk";
+import type { TalkBotFace } from "../components/desk/bot-talk";
+import { usePhone } from "./store";
 import type { StartMessage } from "../components/desk/origin-quote";
 import type { DeskAttachment, DeskThreadOpener, DeskThreadRow } from "../snapshot";
 import type { PhoneBot, PhoneFileWire, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
+
+const NO_PHONE_BOTS: readonly PhoneBot[] = [];
+
+/** The phone's bots as a thread's lines, rows, head and messages read their faces and names (`TalkBots`, PRD bot-to-bot-talk 3). */
+export function usePhoneTalkBots(): readonly TalkBotFace[] {
+  const bots = usePhone((s) => s.bots?.bots ?? NO_PHONE_BOTS);
+  return useMemo(() => bots.map((bot) => ({ id: bot.id, default: bot.default, name: bot.name, look: bot.look, photo: null })), [bots]);
+}
+
+export const PHONE_TALK_BOTS = { useBots: usePhoneTalkBots };
 
 /** A file the phone knows by its name alone: the computer keeps its bytes and path, so its tile shows no size. */
 export const UNSENT_BYTES = -1;
@@ -60,6 +73,9 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     mark: row.mark,
     mark_read: row.mark_read,
     blocked: row.blocked,
+    ...(row.lead ? { lead: row.lead } : {}),
+    ...(row.participants ? { participants: row.participants } : {}),
+    ...(row.talk ? { talk: row.talk } : {}),
     rev: row.rev,
   };
 }
@@ -175,12 +191,12 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
       case "user": {
         const kept = userShapes.get(item);
         if (kept) return [kept];
-        const made: DeskItem = { kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.spoken ? { spoken: true } : {}), ...(item.author !== undefined || item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) };
+        const made: DeskItem = { kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.spoken ? { spoken: true } : {}), ...(item.call ? { call: item.call } : {}), ...(item.author !== undefined || item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) };
         userShapes.set(item, made);
         return [made];
       }
       case "reply":
-        return [{ kind: "reply", id: item.id, agent: item.agent, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, state: item.state, thought_ms: null, lines: replyLines(item.progress ?? [], shown), ...(item.progress_cut ? { lines_cut: 1 } : {}), ...(item.end ? { end: item.end } : {}), mentions: item.sessions, missions: item.missions, ...(item.automations ? { automations: item.automations } : {}), ...(item.automation_drafts ? { automation_drafts: item.automation_drafts } : {}), ...(item.automation_threads ? { automation_threads: item.automation_threads } : {}), ...(item.changed_automations ? { changed_automations: item.changed_automations } : {}) }];
+        return [{ kind: "reply", id: item.id, agent: item.agent, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, state: item.state, thought_ms: null, lines: replyLines(item.progress ?? [], shown), ...(item.progress_cut ? { lines_cut: 1 } : {}), ...(item.end ? { end: item.end } : {}), mentions: item.sessions, missions: item.missions, ...(item.automations ? { automations: item.automations } : {}), ...(item.automation_drafts ? { automation_drafts: item.automation_drafts } : {}), ...(item.automation_threads ? { automation_threads: item.automation_threads } : {}), ...(item.changed_automations ? { changed_automations: item.changed_automations } : {}), ...(item.bot ? { bot: item.bot } : {}) }];
       case "letter":
         return [{ kind: "letter", id: item.id, agent_id: "", pane_id: "", name: item.name, letter_kind: item.letter_kind, line: item.line, letter_id: String(item.id), at_ms: item.at_ms, agent_kind: item.agent_kind, mark: null, ...(item.thread !== undefined ? { thread: item.thread } : {}) }];
       case "handed":

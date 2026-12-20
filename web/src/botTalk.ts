@@ -17,7 +17,7 @@ export type TalkRow = Pick<DeskThreadRow, "bot" | "lead" | "participants" | "tal
 export type BotNames = (bot: string) => string;
 
 /** Whether this core lets a person call another bot with `@` (`desk.bot_talk`): an older core would refuse `send.to`. */
-export function botTalkOn(desk: Pick<DeskSection, "bot_talk"> | null | undefined): boolean {
+export function botTalkOn(desk: { bot_talk?: boolean } | null | undefined): boolean {
   return desk?.bot_talk === true;
 }
 
@@ -48,8 +48,11 @@ export function botNames(desk: Pick<DeskSection, "bots"> | null | undefined, fal
   return (id) => bots.find((bot) => bot.id === id)?.name || fallback;
 }
 
+/** A bot as the `@` list reads it: its id, its face and name, and its role's first sentence. */
+export type ListedBot = Pick<DeskBot, "id" | "name" | "default" | "look"> & { photo?: DeskBot["photo"]; role?: string | null };
+
 /** One bot of the `@` menu's 봇 group: dimmed when the thread already holds two bots and this one is not among them. */
-export type MentionBot = { bot: DeskBot; dimmed: boolean };
+export type MentionBot<B extends ListedBot = DeskBot> = { bot: B; dimmed: boolean };
 
 /** Where the box with the `@` menu writes: a bot's room conversation, or a thread. */
 export type MentionPlace = { room: string } | { row: TalkRow };
@@ -59,14 +62,14 @@ export type MentionPlace = { room: string } | { row: TalkRow };
  * every bot but the one taking its messages, a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
  * What follows `@` finds a bot by its name or its role. None from a core that cannot take a bot's `@`.
  */
-export function mentionBots(desk: Pick<DeskSection, "bots" | "bot_talk"> | null | undefined, place: MentionPlace, query: string): MentionBot[] {
+export function mentionBots<B extends ListedBot = DeskBot>(desk: { bots?: readonly B[]; bot_talk?: boolean } | null | undefined, place: MentionPlace, query: string): MentionBot<B>[] {
   if (!botTalkOn(desk)) return [];
   const needle = query.toLocaleLowerCase();
-  const hit = (bot: DeskBot) => !needle || bot.name.toLocaleLowerCase().includes(needle) || (bot.role ?? "").toLocaleLowerCase().includes(needle);
+  const hit = (bot: B) => !needle || bot.name.toLocaleLowerCase().includes(needle) || (bot.role ?? "").toLocaleLowerCase().includes(needle);
   const own = "room" in place ? place.room : seatBot(place.row);
   const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
   const full = taking.length >= 2;
-  return botsOf(desk).filter((bot) => bot.id !== own && hit(bot)).map((bot) => ({ bot, dimmed: full && !taking.includes(bot.id) }));
+  return (desk?.bots ?? []).filter((bot) => bot.id !== own && hit(bot)).map((bot) => ({ bot, dimmed: full && !taking.includes(bot.id) }));
 }
 
 /**

@@ -2040,12 +2040,13 @@ pub(super) mod tests {
         let mut wire = page(items);
         wire["row"]["lead"] = json!("b2");
         wire["row"]["participants"] = json!([{"bot": "b2", "role": "lead", "state": "done"}, {"bot": "hide", "role": "caller", "state": "done"}]);
-        wire["row"]["talk"] = json!({"used": 1, "total": 6, "expect": "/secret/notes 공지 한 줄"});
+        wire["row"]["talk"] = json!({"used": 1, "total": 6, "expect": "@project(/secret/notes notes) 공지 한 줄"});
         let shown = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
         assert_eq!(shown["row"]["lead"], json!("b2"));
         assert_eq!(shown["row"]["participants"][1]["role"], json!("caller"));
         assert_eq!(shown["row"]["talk"]["used"], json!(1));
-        assert!(!shown["row"]["talk"]["expect"].as_str().unwrap().contains("secret"));
+        // What ends a talk names a project as a title does, its folder left on the Mac.
+        assert!(!shown["row"]["talk"]["expect"].as_str().unwrap().contains("/secret"));
         assert_eq!(shown["items"][0]["call"], json!({"to": "b2", "n": 1}));
         assert_eq!(shown["items"][1]["bot"], json!("b2"));
 

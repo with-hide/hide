@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+
+import { chatTalkOf } from "../components/desk/bot-talk";
+import { deskItemsOf, deskRowOf } from "./botDesk";
+import { pickedBots } from "./botThreads";
+import type { PhoneItem, PhoneThreadRow } from "./protocol";
+
+const ROW = { number: 147, bot: "hide", at_unix_ms: 1, last_at_unix_ms: 2, moved_at_unix_ms: 2, agent: "claude", title: "공지 문구 맞추기", files: 0, line: null, replies: 4, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 3 } as unknown as PhoneThreadRow;
+const BOTS = [{ id: "hide", default: true, name: "Hide", look: null, photo: null }, { id: "mk", default: false, name: "마케팅", look: null, photo: null }];
+
+describe("bots talking to bots on the phone (PRD bot-to-bot-talk 3)", () => {
+  it("draws a thread from a Mac before it as today, with no talk, and one from a new Mac with its bots, calls and guest replies", () => {
+    expect(chatTalkOf(deskRowOf(ROW), [], BOTS, "Hide", null)).toBeNull();
+    const talked = { ...ROW, lead: "mk", participants: [{ bot: "mk", role: "lead", state: "done" }, { bot: "hide", role: "caller", state: "done" }], talk: { used: 3, total: 6, ended: 7 } } as PhoneThreadRow;
+    const items = deskItemsOf([
+      { kind: "user", id: 5, text: "@마케팅 한 줄로", at_ms: 5, mentions: [], files: [], author: { kind: "bot", id: "hide", name: "Hide" }, call: { to: "mk", n: 1 } },
+      { kind: "reply", id: 7, agent: "claude", text: "확정했어요.", at_ms: 7, state: "done", sessions: [], missions: [], bot: "mk" },
+    ] as PhoneItem[]).items;
+    const talk = chatTalkOf(deskRowOf(talked), items, BOTS, "Hide", null);
+    expect(talk?.seat).toBe("mk");
+    expect(Object.fromEntries(talk!.tags)).toEqual({ 5: { kind: "woke", n: 1 }, 7: { kind: "end" } });
+    expect(talk?.back).toEqual({ item: 7, to: "hide", used: 3, total: 6 });
+  });
+
+  it("sends by id only the bots whose @name the words still hold", () => {
+    const picks = [{ kind: "bot" as const, id: "mk", name: "마케팅" }, { kind: "bot" as const, id: "dev", name: "개발" }];
+    expect(pickedBots(picks, "@마케팅이 줄여 줘")).toEqual(["mk"]);
+    expect(pickedBots(picks, "그냥 줄여 줘")).toEqual([]);
+    expect(pickedBots(undefined, "@마케팅")).toEqual([]);
+  });
+});

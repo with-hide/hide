@@ -17,7 +17,7 @@ import { missionListed } from "../notices";
 import type { SessionPull } from "../snapshot";
 import { threadTabName } from "../threadTabs";
 import { BotTalk, useBotPage } from "./BotTalk";
-import { deskItemsOf, firstPostOf, startFrom, startOf } from "./botDesk";
+import { deskItemsOf, deskRowOf, firstPostOf, startFrom, startOf } from "./botDesk";
 import { openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
 import { PageHead } from "./layout";
@@ -28,6 +28,8 @@ import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePho
 import { automationOfThread } from "../autoCard";
 import { AutomationThreadBand } from "../components/desk/auto-card";
 import { ThreadAutoMark } from "../components/desk/thread-face";
+import { useTalkNames } from "../components/desk/bot-talk";
+import { boxWords } from "../botTalk";
 
 const NO_NOTICES = { items: [] };
 
@@ -43,6 +45,9 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   // A page outside the frame follows the bot's revision, even when its ask has left the list.
   const page = useBotPage(thread, listed?.rev ?? null, listed ? null : (bot.rows_rev ?? Number(asked)), row?.unread === true);
   const title = row?.title ?? "";
+  // Who an `@`-less message goes to, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
+  const names = useTalkNames();
+  const talkTo = row ? boxWords(deskRowOf(row), names, t) : null;
   // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
   // opened by its address outside the latest rows), else the room's older rows.
   const made = row?.made;
@@ -84,7 +89,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
             {page.page.head.author?.kind === "bot" && page.page.head.text ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
           </>
         ) : null}
-        placeholder={title ? t("desk.talk.toThreadTitle", { title }) : t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })}
+        placeholder={talkTo ?? (title ? t("desk.talk.toThreadTitle", { title }) : t("desk.panel.reply"))} label={t("desk.panel.replyLabel", { number: thread })}
       />
     </main>
   );

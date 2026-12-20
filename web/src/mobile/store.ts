@@ -3,6 +3,7 @@
 // can stay dimmed under the unreachable line (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
+import type { BotPick } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -83,7 +84,8 @@ export type BotPage = {
 };
 
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
-export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId };
+/** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
+export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[] };
 
 /**
  * The open bot's threads past the frame's rows: read by `list`, from the bot's newest back, or carried by the conversation's pages

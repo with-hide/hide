@@ -55,6 +55,8 @@ import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
 import { SentFileViewer } from "./Looks";
 import { ThreadAutos } from "../components/desk/thread-face";
 import { PHONE_THREAD_AUTOS } from "./botAutomations";
+import { PHONE_TALK_BOTS } from "./botDesk";
+import { TalkBots } from "../components/desk/bot-talk";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
@@ -89,7 +91,9 @@ function Shared({ children }: { children: ReactNode }) {
             {/* A link in the desktop's Markdown leaves for the phone's browser, as the phone's own Markdown's links do. */}
             <LinkOpenContext.Provider value={PHONE_LINKS}>
               <ThreadAutos.Provider value={PHONE_THREAD_AUTOS}>
-                <PicturePreview>{children}</PicturePreview>
+                <TalkBots.Provider value={PHONE_TALK_BOTS}>
+                  <PicturePreview>{children}</PicturePreview>
+                </TalkBots.Provider>
               </ThreadAutos.Provider>
               <SentFileViewer />
             </LinkOpenContext.Provider>

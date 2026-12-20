@@ -27,6 +27,7 @@ import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
 import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
+import { BotPicks } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
 import { setBotDraft, usePhone } from "./store";
@@ -212,6 +213,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           </>
         ) : null}
         {composing ? null : tray}
+        <BotPicks box={box} boxKey={key} draft={draft} />
         <div className="relative min-w-0">
         {dictating ? (
           <div className="flex min-w-0 flex-col gap-xs rounded-xl border border-input bg-input py-sm pr-sm pl-lg" data-phone-voice-box={dictating.phase}>
