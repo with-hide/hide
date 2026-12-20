@@ -1429,6 +1429,9 @@ async fn run(
     // It folds a thread's question card in the core (`bot_ask_fold`), so a
     // fold stands on every screen; to an older one the phone shows no `×`.
     hello["ask_fold"] = json!(true);
+    // It takes a person's `@` of bots and `3번 더` (`to`, `talk_more`; PRD
+    // bot-to-bot-talk), which a computer before it refuses.
+    hello["bot_talk"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build

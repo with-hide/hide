@@ -168,6 +168,7 @@ fn a_thread_makes_its_mission_in_its_project_and_conducts_it_as_itself() {
         author: Default::default(),
         intent: None,
         spoken: false,
+        call: None,
     });
     assert_eq!(
         runtime.desk_bot_place(&actor, None).as_deref(),
@@ -213,6 +214,7 @@ fn an_unavailable_project_is_not_an_invitation_to_use_the_bot_folder() {
                 author: Default::default(),
                 intent: None,
                 spoken: false,
+                call: None,
             });
         }
         assert_eq!(

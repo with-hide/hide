@@ -224,6 +224,7 @@ impl Runtime {
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
+            DeskThreadCall::TalkMore(more) => Some(more.thread),
         }
     }
 
@@ -297,6 +298,11 @@ impl Runtime {
             DeskThreadCall::BotEdit(edit) => {
                 let saved = self.desk_bot_edit(edit).map_err(str::to_owned)?;
                 Ok((encode(serde_json::to_value(saved))?, true, Vec::new()))
+            }
+            // `3번 더` on a talk's last question (PRD bot-to-bot-talk 4).
+            DeskThreadCall::TalkMore(more) => {
+                let thread = self.desk_talk_more(more.thread).map_err(str::to_owned)?;
+                Ok((json!({ "thread": thread }), true, Vec::new()))
             }
             DeskThreadCall::BotDelete(delete) => {
                 let deleted = self.desk_bot_delete(delete).map_err(str::to_owned)?;
@@ -414,6 +420,17 @@ impl Runtime {
             return Err("invalid_request");
         }
         if send.new_conversation && (!hotkey || send.thread.is_some()) {
+            return Err("invalid_request");
+        }
+        // A person's `@` of bots comes from a window's box, in a room for
+        // one bot to lead a new thread or in a thread for at most its two
+        // (PRD bot-to-bot-talk 3); an outside program speaks to one bot.
+        if !send.to.is_empty()
+            && (source.is_some()
+                || surface.is_none()
+                || send.to.len() > 2
+                || send.thread.is_none() && send.to.len() > 1)
+        {
             return Err("invalid_request");
         }
         if let Some(source) = source {
@@ -544,25 +561,58 @@ impl Runtime {
                 item: None,
             });
         }
+        let person = send.author.is_operator();
         let (thread, item) = match send.thread {
             Some(thread) => {
-                let item = self.desk_thread_reply(
-                    thread,
-                    &text,
-                    send.mentions,
-                    files,
-                    send.again,
-                    super::Answering {
-                        ask: send.ask,
-                        way: send.way,
-                        surface,
-                        author: send.author,
-                        intent: send.intent,
-                        context: send.context,
-                        pick: pick.clone(),
-                        spoken: send.spoken,
-                    },
-                )?;
+                let answering = super::Answering {
+                    ask: send.ask,
+                    way: send.way,
+                    surface,
+                    author: send.author,
+                    intent: send.intent,
+                    context: send.context,
+                    pick: pick.clone(),
+                    spoken: send.spoken,
+                    call: None,
+                    prompt: None,
+                    placed: None,
+                };
+                // An answer to a bot's question goes on in its talk.
+                let asked_by_bot = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .and_then(|line| line.ask.as_ref())
+                    .is_some_and(|ask| ask.by.is_some());
+                let item = if send.to.is_empty() {
+                    self.desk_thread_reply(
+                        thread,
+                        &text,
+                        send.mentions,
+                        files,
+                        send.again,
+                        answering,
+                    )?
+                } else {
+                    let words = super::talk::PersonWords {
+                        text: &text,
+                        mentions: send.mentions,
+                        files,
+                        again: send.again,
+                    };
+                    self.desk_talk_person(thread, words, answering, &send.to)?
+                };
+                // A person's word starts the thread's talk anew (PRD 4), but
+                // for the answer to a bot's question, which goes on in it.
+                let answered_bot = asked_by_bot
+                    && self
+                        .desk
+                        .threads
+                        .line(thread)
+                        .is_none_or(|line| line.ask.is_none());
+                if person && !answered_bot {
+                    self.desk_talk_spoke(thread, item, !send.to.is_empty());
+                }
                 (thread, Some(item))
             }
             None => {
@@ -592,6 +642,7 @@ impl Runtime {
                         context: send.context.as_deref(),
                         pick: pick.clone(),
                         spoken: send.spoken,
+                        lead: send.to.first().cloned(),
                     },
                 )?;
                 let item = self
@@ -885,6 +936,7 @@ impl Runtime {
             | DeskThreadCommand::Bots {}
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Open { .. }
+            | DeskThreadCommand::Call { .. }
             | DeskThreadCommand::Ask { .. } => None,
         }
     }
@@ -932,7 +984,7 @@ impl Runtime {
                 let lines: Vec<&ThreadLine> = self
                     .desk
                     .threads
-                    .lines()
+                    .listed()
                     .filter(|line| {
                         bot.as_deref()
                             .is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot)
@@ -1004,6 +1056,7 @@ impl Runtime {
             // `Core::desk_thread_talk` with their caller.
             DeskThreadCommand::Search { .. }
             | DeskThreadCommand::Open { .. }
+            | DeskThreadCommand::Call { .. }
             | DeskThreadCommand::Stop { .. }
             | DeskThreadCommand::Ask { .. }
             | DeskThreadCommand::Send { .. }
@@ -1216,7 +1269,7 @@ impl Runtime {
         let older: Vec<&ThreadLine> = self
             .desk
             .threads
-            .lines()
+            .listed()
             // The center list's pages hold no source conversation (E3).
             .filter(|line| line.number < list.before && !line.lasting())
             .filter(|line| {
@@ -1479,7 +1532,7 @@ impl Runtime {
                 let posts: Vec<RoomPost> = self
                     .desk
                     .threads
-                    .lines()
+                    .listed()
                     .rev()
                     .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
                     // The room's find holds what its list holds (review S6).
@@ -4147,6 +4200,7 @@ pub(super) mod tests {
                 author: Default::default(),
                 intent: None,
                 spoken: false,
+                call: None,
             }));
         body.conversation.next_id = first + 3599;
         body.conversation.trim();
@@ -4198,6 +4252,7 @@ pub(super) mod tests {
                 author: Default::default(),
                 intent: None,
                 spoken: false,
+                call: None,
             });
             ids.push(id);
         }
@@ -4249,6 +4304,7 @@ pub(super) mod tests {
                 author: Default::default(),
                 intent: None,
                 spoken: false,
+                call: None,
             });
             ids.push(id);
         }
@@ -4816,6 +4872,7 @@ pub(super) mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([]));
         call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();

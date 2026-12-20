@@ -944,6 +944,7 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
         author: Default::default(),
         intent: None,
         spoken: false,
+        call: None,
     });
     assert_eq!(
         place(&mut runtime, 2, Some("fix/rest")),
@@ -1128,7 +1129,19 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     post(&mut guard, None, "Hide's").unwrap();
     let send = sent(&received);
     assert_eq!(send.bot.made, None);
-    assert_eq!(send.bot.brief, hide_desk::BotBrief::default());
+    // Hide's own brief adds nothing of its own, and names the other bot it
+    // can call with its role (PRD bot-to-bot-talk 4).
+    assert_eq!(
+        send.bot.brief,
+        hide_desk::BotBrief {
+            others: vec![hide_desk::OtherBot {
+                id: "b1".into(),
+                name: "Writer".into(),
+                role: Some("Keep it short.".into()),
+            }],
+            ..hide_desk::BotBrief::default()
+        }
+    );
 }
 
 /// B25: the default bot also turns on a Memory project and reads it for

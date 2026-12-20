@@ -18,6 +18,7 @@
 //! between two of the move's writes, moves nothing again (B43).
 
 pub(crate) mod archive;
+pub(crate) mod talk;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -436,6 +437,25 @@ pub(crate) struct ThreadLine {
     /// (`runtime::child_ends`), written in the pass that sees one.
     #[serde(default, skip_serializing_if = "ThreadEnds::is_empty")]
     pub ends: ThreadEnds,
+    /// The bot that leads it when it is not its room's bot (PRD
+    /// bot-to-bot-talk 3, 이끄는 봇): a person's `@` in the room, or the room's
+    /// bot calling another, made it. Its seat is this line's own and runs as
+    /// that bot ([`ThreadLine::seat_bot`]); `bot` stays the room's. None for
+    /// a thread its room's bot leads, every line an older Hide wrote
+    /// included, which reads past it as its room bot's thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+    /// The second bot taking part, whose seat runs on a line of its own
+    /// (PRD 3, 손님 봇).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<talk::ThreadGuest>,
+    /// On a guest's own line: the thread it takes part in, where its
+    /// replies are placed. Such a line is on no list (PRD 3, scene 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<u64>,
+    /// Its talk between bots, with the count left (PRD 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk: Option<talk::ThreadTalk>,
 }
 
 /// The ends a thread's record keeps unread that its conversation draws
@@ -531,6 +551,12 @@ pub(crate) struct ThreadAsk {
     /// it and sends an answer to the thread's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<String>,
+    /// The bot that asked when it is not the thread's lead: its guest, or
+    /// the room's bot on a talk's last turn (PRD bot-to-bot-talk 4), which
+    /// the answer goes back to. An older Hide reads past it and sends an
+    /// answer to the thread's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -557,6 +583,7 @@ impl ThreadAsk {
                 screen: screen.clone(),
                 screen_host: None,
                 call: None,
+                by: None,
             }),
             _ => None,
         }
@@ -731,7 +758,45 @@ impl ThreadLine {
             ask: None,
             folded: Vec::new(),
             ends: ThreadEnds::default(),
+            lead: None,
+            guest: None,
+            host: None,
+            talk: None,
         }
+    }
+
+    /// The bot its seat runs as: its lead, else its room's bot; none is the
+    /// default bot (PRD bot-to-bot-talk 4).
+    pub(crate) fn seat_bot(&self) -> Option<&str> {
+        self.lead.as_deref().or(self.bot.as_deref())
+    }
+
+    /// Whether it is a guest's seat in another thread, on no list.
+    pub(crate) fn is_guest_seat(&self) -> bool {
+        self.host.is_some()
+    }
+
+    /// Whether it stands on the lists a person reads (PRD bot-to-bot-talk,
+    /// scene 4): every thread but a guest's seat, which its host thread
+    /// stands for. The one predicate every list, count, unread, 내 차례
+    /// line, `@` menu, phone page and the sweep read.
+    pub(crate) fn listed(&self) -> bool {
+        !self.is_guest_seat()
+    }
+
+    /// The room's bot that called its lead from its conversation and takes
+    /// part from there (PRD 3, 화면 3): a thread another bot leads, opened by
+    /// its room's bot from the conversation.
+    pub(crate) fn caller(&self) -> Option<&str> {
+        let origin = self.origin.as_ref()?;
+        (self.lead.is_some()
+            && origin.opened_by == crate::model::DeskThreadOpenedBy::Bot
+            && origin.asked_in == crate::model::DeskThreadAskedIn::Conversation)
+            .then(|| {
+                self.bot
+                    .as_deref()
+                    .unwrap_or(crate::desk::bots::DEFAULT_BOT)
+            })
     }
 
     /// Whether the operator folded the question named after `item`.
@@ -2105,6 +2170,7 @@ impl ThreadBody {
             author: line.opener.clone(),
             intent: line.intent.clone(),
             spoken: false,
+            call: None,
         });
         id
     }

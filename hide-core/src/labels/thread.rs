@@ -187,6 +187,7 @@ mod tests {
             author: DeskThreadOpener::default(),
             intent: None,
             spoken: false,
+            call: None,
         }
     }
 

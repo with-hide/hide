@@ -1339,11 +1339,29 @@ impl Core {
         if !check_owner_thread(self, "desk.delegate") {
             return Err("desk_thread_unavailable".into());
         }
-        let prepare = lock_recover(&self.runtime).desk_prepare_work(device, caller, command)?;
-        let prepared = prepare()?;
-        let (answer, written) =
-            lock_recover(&self.runtime).desk_apply_work(device, caller, command, prepared)?;
+        // A call speaks in a thread whose words may be away: they are read
+        // in off the lock first, as a thread command's are (PRD
+        // bot-to-bot-talk 3).
+        let target = match command {
+            crate::model::DeskThreadCommand::Call { thread, .. } => {
+                lock_recover(&self.runtime).desk_talk_target(device, caller, *thread)
+            }
+            _ => None,
+        };
+        let read = target.and_then(|target| self.desk_thread_begin_call(Some(target)));
+        let loaded = target.map(|_| lock_recover(&self.runtime).desk_thread_read_in(read));
+        let prepare = lock_recover(&self.runtime).desk_prepare_work(device, caller, command);
+        let applied = prepare.and_then(|prepare| {
+            let prepared = prepare()?;
+            lock_recover(&self.runtime).desk_apply_work(device, caller, command, prepared)
+        });
+        if target.is_some() {
+            lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());
+        }
+        // A refusal may still have moved a thread (a used-up call is held
+        // and its last turn handed), which the screens hear of as well.
         notify_change(self);
+        let (answer, written) = applied?;
         if let Some(written) = written {
             written
                 .wait(DESK_ASK_SAVED_WITHIN)
@@ -1368,6 +1386,7 @@ impl Core {
             question,
             options,
             pane,
+            thread,
         } = command
         else {
             return Err("invalid_request".into());
@@ -1375,13 +1394,23 @@ impl Core {
         if !command.valid() {
             return Err("invalid_request".into());
         }
-        let (answer, written) = lock_recover(&self.runtime).desk_thread_ask_command(
+        // A question asked in another thread, the one a guest takes part in
+        // or the one a room's bot names, needs that thread's words in
+        // memory: read in off the lock first, as a call's are.
+        let target = lock_recover(&self.runtime).desk_talk_target(device, caller, *thread);
+        let read = target.and_then(|target| self.desk_thread_begin_call(Some(target)));
+        let loaded = target.map(|_| lock_recover(&self.runtime).desk_thread_read_in(read));
+        let asked = lock_recover(&self.runtime).desk_thread_ask_in(
             device,
             caller,
-            question,
-            options,
+            (question, options),
             pane.as_deref(),
-        )?;
+            *thread,
+        );
+        if target.is_some() {
+            lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());
+        }
+        let (answer, written) = asked?;
         notify_change(self);
         // The agent is told it asked once the index holding the question is
         // on disk, off the lock; a question cut before it is asked again.

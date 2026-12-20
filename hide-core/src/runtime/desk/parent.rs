@@ -1561,6 +1561,18 @@ impl Runtime {
                     || line.ends.to_draw()
                     || !line.answers_to_draw.is_empty()
                     || self.automation_wakes(line.number)
+                    // A thread that owes its guest or its room's bot words,
+                    // and a guest's seat its thread owes them to (PRD
+                    // bot-to-bot-talk 3).
+                    || super::talk::owes(line)
+                    || line.host.and_then(|host| self.desk.threads.line(host)).is_some_and(super::talk::owes)
+                    // A thread whose guest's seat has words waiting, which
+                    // its reply or its refusal joins.
+                    || line
+                        .guest
+                        .as_ref()
+                        .and_then(|guest| self.desk.threads.line(guest.line))
+                        .is_some_and(|seat| seat.queued > 0 || seat.line_since_ms.is_some())
             })
             .map(|line| line.number)
             .collect();

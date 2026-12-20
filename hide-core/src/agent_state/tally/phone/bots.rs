@@ -228,6 +228,16 @@ pub struct PhoneThreadRow {
     /// none, so a phone that predates it reads nothing new.
     #[serde(flatten)]
     pub work: DeskRunningWork,
+    /// The bot that leads it when it is not its room's, the bots taking part
+    /// and its talk between bots, as the desktop's row (PRD bot-to-bot-talk);
+    /// absent while its room's bot alone takes part, so an older phone
+    /// (protocol 6) reads past them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub participants: Vec<crate::model::DeskThreadParticipant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talk: Option<crate::model::DeskThreadTalk>,
     /// Moves on every change of the thread, so a phone holding its page
     /// reads it again.
     pub rev: u64,
@@ -300,6 +310,15 @@ pub struct PhoneBotAsk {
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: PhoneBotAskKind,
+    /// The bot that asks when not the room's own, whose face the line
+    /// wears, the thread a guest's card stands in, and whether `3번 더`
+    /// stands on it (PRD bot-to-bot-talk); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_thread: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -595,6 +614,9 @@ impl PhoneThreadRow {
             made: PhoneThreadMade::of(&row.made),
             missions: row.row_missions.clone(),
             work: row.work.clone(),
+            lead: row.lead.clone(),
+            participants: row.participants.clone(),
+            talk: row.talk.clone(),
             rev: row.rev,
         }
     }
@@ -608,6 +630,9 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         title: ask.title.clone(),
         since_unix_ms: ask.since_unix_ms,
         ask: phone_ask_kind(&ask.ask),
+        asker: ask.asker.clone(),
+        in_thread: ask.in_thread,
+        more: ask.more,
     }
 }
 
@@ -708,6 +733,8 @@ mod tests {
             memory_problem: None,
             threads: 1,
             running: 0,
+            role: None,
+            talk_limit: crate::desk::thread_store::talk::TALK_LIMIT_DEFAULT,
         }
     }
 
@@ -740,6 +767,7 @@ mod tests {
             lane: DeskLane::default(),
             bots,
             spoken_posts: true,
+            bot_talk: true,
         }
     }
 
@@ -807,6 +835,9 @@ mod tests {
             row_missions: Vec::new(),
             child_work: Default::default(),
             rev: number,
+            lead: None,
+            participants: Vec::new(),
+            talk: None,
         }
     }
 
@@ -959,6 +990,9 @@ mod tests {
                     asks: None,
                 },
                 screen: None,
+                more: false,
+                asker: None,
+                in_thread: None,
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
@@ -1049,6 +1083,9 @@ mod tests {
                 asks: None,
             },
             screen: None,
+            more: false,
+            asker: None,
+            in_thread: None,
         };
         let threads = DeskThreadsSection {
             rows: vec![row(4, "hide")],
@@ -1324,6 +1361,9 @@ mod tests {
                     card: DeskCardKind::Command,
                 },
                 screen: None,
+                more: false,
+                asker: None,
+                in_thread: None,
             }],
             ..DeskThreadsSection::default()
         };

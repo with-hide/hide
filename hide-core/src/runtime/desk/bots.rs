@@ -414,11 +414,13 @@ impl Runtime {
     /// Memory is read while it is on. A default project that is gone from
     /// the catalog is not told (B9).
     pub(super) fn desk_bot_seat(&self, thread: u64) -> super::seat::SeatBot {
+        // A thread another bot leads, or a guest's seat, runs as that bot
+        // (PRD bot-to-bot-talk 4, ADR 0068 as it is).
         let named = self
             .desk
             .threads
             .line(thread)
-            .and_then(|line| line.bot.as_deref());
+            .and_then(crate::desk::thread_store::ThreadLine::seat_bot);
         self.desk_bot_seat_of(self.desk.bots.owner(named))
     }
 
@@ -436,11 +438,26 @@ impl Runtime {
                     path: workspace.path.clone(),
                 })
         });
+        // The machine's other bots, whom it can call (PRD bot-to-bot-talk 4),
+        // at most the bots one machine keeps, each line cut.
+        let others = self
+            .desk
+            .bots
+            .list
+            .live()
+            .filter(|other| other.id != bot.id)
+            .map(|other| hide_desk::OtherBot {
+                id: other.id.clone(),
+                name: other.name.clone(),
+                role: other.role(),
+            })
+            .collect();
         let brief = hide_desk::BotBrief {
             name: (!bot.is_default()).then(|| bot.name.clone()),
             words: bot.words.clone(),
             project,
             memory: None,
+            others,
         };
         let memory = bot
             .own_memory()
@@ -467,7 +484,7 @@ impl Runtime {
             .desk
             .threads
             .line(thread)
-            .and_then(|line| line.bot.as_deref());
+            .and_then(crate::desk::thread_store::ThreadLine::seat_bot);
         self.desk_bot_registered_project(self.desk.bots.owner(named))
     }
 
@@ -483,7 +500,11 @@ impl Runtime {
             return None;
         }
         let bot = match self.desk_grant_thread(grant) {
-            Some(thread) => self.desk_thread_bot(thread)?,
+            Some(thread) => {
+                let line = self.desk.threads.line(thread)?;
+                let bot = line.seat_bot();
+                (!self.desk.bots.leaving(bot)).then(|| self.desk.bots.owner(bot).to_owned())?
+            }
             None => self.desk_grant_post(grant)?.to_owned(),
         };
         let bot = self.desk.bots.list.get(&bot)?;
@@ -905,6 +926,7 @@ impl Runtime {
             project: None,
             words: String::new(),
             memory: false,
+            talk_limit: None,
             at_ms: crate::links::now_ms(),
             deleting: false,
             threads: Vec::new(),
@@ -1067,6 +1089,12 @@ impl Runtime {
         {
             return Err("desk_bot_value_long");
         }
+        if edit
+            .talk_limit
+            .is_some_and(|limit| limit > crate::desk::thread_store::talk::TALK_LIMIT_MAX)
+        {
+            return Err("desk_bot_talk_limit");
+        }
         let project = match &edit.project {
             Some(Some(id)) => Some(Some(self.desk_bot_project(id)?)),
             Some(None) => Some(None),
@@ -1095,6 +1123,9 @@ impl Runtime {
             if edit.profile.is_none() {
                 bot.profile = None;
             }
+        }
+        if let Some(limit) = edit.talk_limit {
+            bot.talk_limit = Some(limit);
         }
         if let Some(model) = &edit.model {
             bot.model.clone_from(model);
@@ -1198,6 +1229,9 @@ impl Runtime {
         self.desk.stored.lane.bot_opened.remove(&delete.id);
         self.desk.stored.lane.bot_sides.remove(&delete.id);
         self.forget_bot_place(&delete.id);
+        // Where it takes part in another room's thread, it leaves (PRD
+        // bot-to-bot-talk 5).
+        self.desk_talk_bot_left(&delete.id);
         self.desk_bots_save();
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
@@ -1269,6 +1303,14 @@ impl Runtime {
         numbers: &[u64],
         close: super::seats::Close,
     ) -> Option<Vec<crate::latest_file::Written>> {
+        // A thread's guest seat goes with it (PRD bot-to-bot-talk 3).
+        let guests: Vec<u64> = numbers
+            .iter()
+            .filter_map(|number| Some(self.desk.threads.line(*number)?.guest.as_ref()?.line))
+            .filter(|guest| !numbers.contains(guest))
+            .collect();
+        let joined: Vec<u64> = numbers.iter().copied().chain(guests).collect();
+        let numbers = joined.as_slice();
         let seats: Vec<(usize, bool)> = self
             .desk
             .seats
@@ -1464,7 +1506,7 @@ impl Runtime {
         for line in self
             .desk
             .threads
-            .lines()
+            .listed()
             .filter(|line| !line.is_conversation())
         {
             *threads
@@ -1511,6 +1553,8 @@ impl Runtime {
                 memory_problem: self.desk.bots.memory_problems.get(&bot.id).copied(),
                 threads: threads.get(bot.id.as_str()).copied().unwrap_or(0),
                 running: running.get(bot.id.as_str()).copied().unwrap_or(0),
+                role: bot.role(),
+                talk_limit: bot.talk_limit(),
             })
             .collect()
     }
@@ -1555,7 +1599,7 @@ impl Runtime {
         let shown = self
             .desk
             .threads
-            .lines()
+            .listed()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()));
         // The list's lines, counted as `newest` counts them.
         let mut at = 0;

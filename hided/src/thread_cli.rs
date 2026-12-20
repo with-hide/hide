@@ -1,5 +1,5 @@
-//! `hide thread list|search|read|open|stop|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
-//! Hide Bot 2 B18): Hide Bot's threads as the core answers them
+//! `hide thread list|search|read|open|stop|ask|call` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! Hide Bot 2 B18; PRD bot-to-bot-talk): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
 //! read that left earlier replies out says so and names the command that
@@ -20,7 +20,8 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
-     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
+     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]\n\
+     hide thread call <bot> --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Cli {
@@ -42,14 +43,14 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 offered.push(value.clone());
             }
             name @ ("--limit" | "--before" | "--after" | "--pane" | "--device" | "--brief"
-            | "--intent" | "--bot" | "--cursor") => {
+            | "--intent" | "--bot" | "--cursor" | "--body" | "--thread" | "--expect") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
                 let value = args.next().ok_or(USAGE)?;
                 if matches!(
                     name,
-                    "--pane" | "--device" | "--intent" | "--bot" | "--cursor"
+                    "--pane" | "--device" | "--intent" | "--bot" | "--cursor" | "--expect"
                 ) && !text(value)
                 {
                     return Err(USAGE.to_owned());
@@ -81,14 +82,34 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             }
             command
         }
+        ("call", [bot]) if allowed(&["--body", "--intent", "--thread", "--expect"]) => {
+            let command = DeskThreadCommand::Call {
+                bot: (*bot).to_owned(),
+                body: option("--body").ok_or(USAGE)?.to_owned(),
+                intent: option("--intent").ok_or(USAGE)?.to_owned(),
+                thread: option("--thread")
+                    .map(|value| thread_number(value).ok_or(USAGE))
+                    .transpose()?,
+                expect: option("--expect").map(str::to_owned),
+            };
+            if !command.valid() {
+                return Err(USAGE.to_owned());
+            }
+            command
+        }
         ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
             thread: thread_number(number).ok_or(USAGE)?,
         },
-        ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
+        ("ask", [question])
+            if allowed(&["--option", "--pane", "--thread"]) && !question.trim().is_empty() =>
+        {
             DeskThreadCommand::Ask {
                 question: (*question).to_owned(),
                 options: offered.clone(),
                 pane: option("--pane").map(str::to_owned),
+                thread: option("--thread")
+                    .map(|value| thread_number(value).ok_or(USAGE))
+                    .transpose()?,
             }
         }
         ("list", []) if allowed(&["--limit"]) => DeskThreadCommand::List {
@@ -234,6 +255,10 @@ pub(crate) fn draw(
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
         DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
         DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
+        DeskThreadCommand::Call { bot, .. } => format!(
+            "called {bot} in thread #{} (talk {} of {}); end your turn, its answer comes back to you\n",
+            value["thread"], value["call"], value["total"]
+        ),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]
@@ -289,6 +314,20 @@ pub fn next_action(code: &str) -> &'static str {
             "Open work when the operator next writes in this bot's conversation, or stop work from there"
         }
         "intent_conflict" => "Choose a new --intent for a different task or turn",
+        "desk_talk_off" => {
+            "This room turned bots calling bots off: tell the operator in your own words instead"
+        }
+        "desk_talk_used_up" => {
+            "The talk used its count: sum up both views and ask the operator with hide thread ask"
+        }
+        "desk_talk_none" => {
+            "Call a bot while answering the operator's message, or while answering a call of the talk"
+        }
+        "desk_thread_two_bots" => {
+            "Two bots already take part there: ask in your room conversation for a new thread instead"
+        }
+        "desk_call_self" => "Call another bot's id from hide bot list, not your own",
+        "desk_bot_unknown" => "Pick a live bot's id from hide bot list",
         "desk_bot_posts_full" => {
             "Tell the operator four bot threads are waiting and try again after one starts"
         }
@@ -858,6 +897,91 @@ mod tests {
     }
 
     #[test]
+    fn a_call_names_its_bot_count_and_end_and_an_ask_may_name_its_thread() {
+        let call = parse(
+            args(&[
+                "call",
+                "b2",
+                "--body",
+                "A안 B안 중 골라 줘",
+                "--intent",
+                "pick-1",
+                "--thread",
+                "#4",
+                "--expect",
+                "고른 문구",
+            ])
+            .iter(),
+        )
+        .unwrap();
+        assert_eq!(
+            call.command,
+            DeskThreadCommand::Call {
+                bot: "b2".into(),
+                body: "A안 B안 중 골라 줘".into(),
+                intent: "pick-1".into(),
+                thread: Some(4),
+                expect: Some("고른 문구".into()),
+            }
+        );
+        assert_eq!(
+            draw(
+                &call.command,
+                &json!({"thread": 4, "call": 2, "total": 6, "left": 4}),
+                Spelling::Thread,
+                0,
+                &jiff::tz::TimeZone::UTC
+            ),
+            "called b2 in thread #4 (talk 2 of 6); end your turn, its answer comes back to you\n"
+        );
+        assert!(matches!(
+            parse(args(&["call", "b2", "--body", "hi", "--intent", "k"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Call {
+                thread: None,
+                expect: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(args(&["ask", "어느 쪽이에요?", "--thread", "7"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Ask {
+                thread: Some(7),
+                ..
+            }
+        ));
+        for wrong in [
+            &["call", "b2", "--intent", "k"][..],
+            &["call", "b2", "--body", "hi"],
+            &["call", "--body", "hi", "--intent", "k"],
+            &["call", "b2", "b3", "--body", "hi", "--intent", "k"],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--thread", "0",
+            ],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--until", "x",
+            ],
+            &[
+                "call", "b2", "--body", "hi", "--intent", "k", "--pane", "w1:p1",
+            ],
+            &["ask", "a", "--thread", "x"],
+        ] {
+            assert_eq!(
+                parse(args(wrong).iter()),
+                Err(USAGE.to_owned()),
+                "{wrong:?}"
+            );
+        }
+        assert!(next_action("desk_talk_used_up").contains("hide thread ask"));
+        assert!(next_action("desk_talk_off").contains("own words"));
+        assert!(next_action("desk_thread_two_bots").contains("new thread"));
+        assert!(next_action("desk_call_self").contains("hide bot list"));
+    }
+
+    #[test]
     fn a_thread_is_named_bare_or_with_its_mark_and_a_wrong_form_is_the_usage() {
         for number in ["12", "#12"] {
             let cli = parse(args(&["read", number, "--before", "40", "--json"]).iter()).unwrap();
@@ -926,6 +1050,7 @@ mod tests {
                 question: "머지할까요?".into(),
                 options: vec!["네".into(), "아니요".into()],
                 pane: Some("w1:p4".into()),
+                thread: None,
             }
         );
         assert_eq!(

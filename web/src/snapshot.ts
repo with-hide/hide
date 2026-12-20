@@ -3659,7 +3659,7 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode; absent when typed and from an older core. */ spoken?: boolean };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent; `restart_in_room`: in a bot's conversation it starts with a command that starts the agent's session over (`[desk] restart`), so it was not sent and the room starts over with `새 주제로 시작` (mission-163); `switch_failed`: the agent picked for the thread could not open, so it stays on its own agent, held, `agent` naming the one that failed. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap";
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap" | "guest_joined" | "guest_left" | "seats_full";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 /**
  * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
@@ -3708,7 +3708,7 @@ export type DeskReplyEnd = { reason: "interrupted" | "error" | "limit" | "exited
 /** One line of the Desk conversation. A message's text holds a mention as `@session(<id> <name>)` or `@project(<path> <name>)`. */
 export type DeskItem =
   /** `attachments` are the files sent with it, each staged at `path` on the core's machine; absent when none. */
-  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode and sent as the operator stopped: drawn with 🎤 (docs/ui-behavior/voice-input.md, Talk mode); absent when typed and from an older core. */ spoken?: boolean }
+  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode and sent as the operator stopped: drawn with 🎤 (docs/ui-behavior/voice-input.md, Talk mode); absent when typed and from an older core. */ spoken?: boolean; /** A bot's call: the bot it woke and its place in the talk (`@로 깨움 · n`, PRD bot-to-bot-talk); absent on every other message and from an older core. */ call?: DeskCall }
   /**
    * `thought_ms` is how long the agent thought before its first words (`생각 1분 40초` on the turn's first gray line);
    * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
@@ -3717,7 +3717,7 @@ export type DeskItem =
    * `@session(<pane> <name>)`; `end` why a `stopped` reply ended short and how long it worked, the turn's end line,
    * absent on one that finished, failed (its notice says it), was cut at a size cap, or was kept before it.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; /** Automation drafts the agent put on the reply (`hide automation draft`, round-3 카드); absent from a core before them. */ automation_drafts?: AutomationDraftCard[]; /** The bot automations' threads whose run results this reply of the main bot tells (round-3 decision 13), each drawn as its thread line under it; absent on any other reply and from a core before them. */ automation_threads?: number[]; /** The bot automations its agent changed in its turn (round-3 정한 것 3), whose cards stand under it as they are now; absent on any other reply and from a core before them. */ changed_automations?: string[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; /** Automation drafts the agent put on the reply (`hide automation draft`, round-3 카드); absent from a core before them. */ automation_drafts?: AutomationDraftCard[]; /** The bot automations' threads whose run results this reply of the main bot tells (round-3 decision 13), each drawn as its thread line under it; absent on any other reply and from a core before them. */ automation_threads?: number[]; /** The bot automations its agent changed in its turn (round-3 정한 것 3), whose cards stand under it as they are now; absent on any other reply and from a core before them. */ changed_automations?: string[]; /** The bot that wrote it when it is not the thread's seat bot: a guest's reply placed in the thread (PRD bot-to-bot-talk); absent for the thread's own (`lead`, else `bot`) and from an older core. */ bot?: string }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The room's new topic began here (`새 주제로 시작`, mission-163): the divider, and the boundary nothing before it is carried past. */
   | { kind: "topic"; id: number; at_ms: number }
@@ -4137,6 +4137,8 @@ export type DeskSection = {
   bots?: DeskBot[];
   /** This core keeps whether a message was spoken in talk mode, so a window may send `spoken`; absent from a core before it, which would refuse the field. */
   spoken_posts?: boolean;
+  /** This core lets bots call bots and a person call another bot with `@` (PRD bot-to-bot-talk): a window sends `send.to` and `talk_more` only then, since an older core refuses them. */
+  bot_talk?: boolean;
 };
 
 /** A bot's drawn face (D-19): one of seven animals (`desk_bot_animal`) on one of seven tile colours (`desk_bot_color`). */
@@ -4165,7 +4167,12 @@ export type DeskBot = {
   selection: DeskSection["selection"];
   /** Where a session of a post that names no project starts (D-15, B9); `gone` once no registered project has its id. */
   project: { id: string; name: string; gone: boolean } | null;
+  /** Words every new thread of it is told, shown as its 역할 (PRD bot-to-bot-talk). */
   words: string;
+  /** The first sentence of `words`, what other bots and the `@` menu read of its role; absent for empty words and from an older core. */
+  role?: string | null;
+  /** How many times bots may call each other in a talk that starts in its room, 0 to 20 (0 turns it off there); absent from an older core. */
+  talk_limit?: number;
   memory: boolean;
   /** Why its Memory is not kept while the switch is on. */
   memory_problem?: "desk_bot_memory_not_own" | "desk_bot_memory_failed" | null;
@@ -4417,8 +4424,21 @@ export type DeskThreadRow = {
    * an older core.
    */
   child_work?: DeskThreadChildWork;
+  /** The bot that leads it when it is not its room's bot (PRD bot-to-bot-talk): its replies wear that bot's face and a message with no `@` goes to it; absent when the room's bot leads and from an older core. */
+  lead?: string;
+  /** The bots taking part, its lead first, while more than its room's bot alone does, at most two; absent otherwise. */
+  participants?: DeskThreadParticipant[];
+  /** Its talk between bots (`주고받기 used / total`, `받으면 끝`); absent while bots never called each other in it and from an older core. */
+  talk?: DeskThreadTalk;
   rev: number;
 };
+
+/** A bot taking part in a thread: `lead` takes messages with no `@` in its own seat, `guest` came in by a person's `@` or a bot's call, `caller` is the room's bot that called the lead from its conversation, where it speaks (PRD bot-to-bot-talk). */
+export type DeskThreadParticipant = { bot: string; role: "lead" | "guest" | "caller"; state: DeskThreadState };
+/** A thread's talk between bots (PRD bot-to-bot-talk 3, 4): `out` its count is used up with no conclusion, `more` `3번 더` stands on its question (`talk_more`), `ended` the reply that concluded it. */
+export type DeskThreadTalk = { used: number; total: number; expect?: string; /** The bot that made its first call, which writes the question when the count runs out (`<starter>의 질문`). */ starter?: string; /** The item of the call the count stopped (`주고받기를 다 써서 멈춤`), which `talk_more` sends. */ held?: number; out?: boolean; more?: boolean; ended?: number };
+/** A bot's message that woke another bot: the bot it woke and its place in the talk, from 1. */
+export type DeskCall = { to: string; n: number };
 
 /**
  * A thread's missions and sessions at work (`DeskThreadChildWork`), each list in the order its lines read it: `missions`
@@ -4458,6 +4478,12 @@ export type DeskThreadAsk = {
   missions?: string[];
   /** Hide's own question for using the screen: the desktop host's request (mission-156 takeover); absent for any other and from an older core. */
   screen?: string;
+  /** A talk's last question, on which `3번 더` stands (PRD bot-to-bot-talk 4); absent otherwise and from an older core. */
+  more?: boolean;
+  /** The bot that asks when it is not the room's own (its lead, its guest, or the room's bot on a talk's last turn), whose face the line wears (PRD bot-to-bot-talk 5); absent otherwise. */
+  asker?: string;
+  /** The thread a guest's card stands in, when `thread` is the guest's own seat (PRD bot-to-bot-talk 5); absent for every other line. */
+  in_thread?: number;
 };
 
 /**

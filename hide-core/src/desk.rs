@@ -904,6 +904,11 @@ pub(crate) struct ThreadResult {
     /// them however long the thread's body stays in memory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    /// A bot's call to the room's bot from a thread it opened (PRD
+    /// bot-to-bot-talk 3), whose `text` is the whole prompt, rather than a
+    /// result: its thread still owes its result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub call: bool,
 }
 
 /// The conversation as Desk keeps it.
@@ -2783,6 +2788,7 @@ mod tests {
             author: Default::default(),
             intent: None,
             spoken: false,
+            call: None,
         }
     }
 
@@ -3345,6 +3351,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         }
     }
 
@@ -3603,6 +3610,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3646,6 +3654,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3689,6 +3698,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         let carried = conversation.carried().unwrap();
         assert!(carried.contains("hide thread read 1 --before 2"));
@@ -4445,6 +4455,7 @@ mod restart_tests {
             author: Default::default(),
             intent: None,
             spoken: false,
+            call: None,
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4464,6 +4475,7 @@ mod restart_tests {
             author: Default::default(),
             intent: None,
             spoken: false,
+            call: None,
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4518,6 +4530,8 @@ mod restart_tests {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
+            placed: false,
         };
         let mut stored = Stored::default();
         stored
@@ -4556,6 +4570,8 @@ mod restart_tests {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
+            placed: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4570,6 +4586,8 @@ mod restart_tests {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
+            placed: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

@@ -265,6 +265,8 @@ impl Runtime {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
+            placed: false,
         });
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
@@ -518,7 +520,14 @@ impl Runtime {
             .unwrap_or(name);
         let (done, again) = call_words(self.interface_language());
         let choices = [done.to_owned(), again.to_owned()];
-        match self.desk_place_ask(thread, &question, &choices, None, None, Some(id.clone())) {
+        match self.desk_place_ask(
+            thread,
+            &question,
+            &choices,
+            None,
+            None,
+            (Some(id.clone()), None),
+        ) {
             Ok(_) => true,
             Err(code) => {
                 crate::diagnostic!(serde_json::json!({

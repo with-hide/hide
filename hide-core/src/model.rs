@@ -13227,9 +13227,22 @@ mod wire_enum_tests {
                 DeskNotice::RestartInRoom,
                 DeskNotice::SwitchFailed,
                 DeskNotice::HistoryGap,
+                DeskNotice::GuestJoined,
+                DeskNotice::GuestLeft,
+                DeskNotice::SeatsFull,
             ],
         );
         checked.insert("desk_notice");
+        assert_wire(
+            &contract,
+            "desk_participant_role",
+            &[
+                DeskParticipantRole::Lead,
+                DeskParticipantRole::Guest,
+                DeskParticipantRole::Caller,
+            ],
+        );
+        checked.insert("desk_participant_role");
         assert_wire(
             &contract,
             "session_end",

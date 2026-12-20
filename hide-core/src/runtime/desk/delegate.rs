@@ -19,7 +19,10 @@ impl Runtime {
         Ok(())
     }
 
-    fn own_work(&self, room: u64, target: u64) -> Result<(), String> {
+    /// Thread `target` is the room `room`'s own work: one its bot opened
+    /// from there or the operator posted in its room, never a connection's
+    /// or a source conversation.
+    pub(super) fn own_work(&self, room: u64, target: u64) -> Result<(), String> {
         let source = self
             .desk
             .threads
@@ -61,6 +64,28 @@ impl Runtime {
         }
         self.own_work(room, n)?;
         Ok(Some(recipient))
+    }
+
+    /// Whether thread `thread`, found by an opening's intent, is that same
+    /// opening again: opened under room `room`'s reply `anchor` of this
+    /// turn, with the words `text`, and led by `lead` when a call opened
+    /// it. Anything else under the intent is `intent_conflict`.
+    pub(super) fn desk_opened_again(
+        &self,
+        thread: u64,
+        (room, anchor): (u64, Option<u64>),
+        text: &str,
+        lead: Option<&str>,
+    ) -> bool {
+        self.desk.threads.line(thread).is_some_and(|line| {
+            line.origin
+                .is_some_and(|origin| Some(origin.item) == anchor && origin.conversation == room)
+                && line.lead.as_deref() == lead
+        }) && self
+            .desk
+            .threads
+            .body(thread)
+            .is_some_and(|body| body.head.text == text)
     }
 
     fn work_turn(&self, device: &str, caller: &str) -> Result<(usize, &super::Turn), String> {
@@ -120,7 +145,13 @@ impl Runtime {
         if !command.valid() {
             return Err("invalid_request".into());
         }
-        let (_, turn) = self.work_turn(device, caller)?;
+        // A call is made from any seat; opening or stopping work, from the
+        // room's conversation alone.
+        let (_, turn) = if matches!(command, DeskThreadCommand::Call { .. }) {
+            self.desk_talk_turn(device, caller)?
+        } else {
+            self.work_turn(device, caller)?
+        };
         let tag = turn.tag;
         let load = match command {
             DeskThreadCommand::Open { .. } => {
@@ -137,6 +168,24 @@ impl Runtime {
                 self.own_work(turn.thread, *thread)?;
                 None
             }
+            // The room's call that opens a thread carries the room's words
+            // through the person's message its turn answers, as `thread
+            // open` does (PRD bot-to-bot-talk 3).
+            DeskThreadCommand::Call { thread: None, .. }
+                if self.desk.threads.exempt(turn.thread) =>
+            {
+                let Some(super::talk::Talking::Person { item }) = &turn.talking else {
+                    return Err("desk_talk_none".into());
+                };
+                Some(
+                    self.desk
+                        .threads
+                        .body(turn.thread)
+                        .ok_or("desk_conversation_unreadable")?
+                        .initial(Some(*item), false),
+                )
+            }
+            DeskThreadCommand::Call { .. } => None,
             _ => return Err("invalid_request".into()),
         };
         let dir = self.desk.threads.dir();
@@ -194,6 +243,7 @@ impl Runtime {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         self.desk.threads.save_body(room);
         Ok(anchor)
@@ -206,6 +256,22 @@ impl Runtime {
         command: &DeskThreadCommand,
         (tag, initial): (u64, Initial),
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        if let DeskThreadCommand::Call {
+            bot,
+            body,
+            intent,
+            thread,
+            expect,
+        } = command
+        {
+            let ask = super::talk::Ask {
+                to: bot,
+                body,
+                intent,
+                expect: expect.as_deref(),
+            };
+            return self.desk_talk_call((device, caller, tag), initial, ask, *thread);
+        }
         let (_, turn) = self.work_turn(device, caller)?;
         if turn.tag != tag {
             return Err("desk_not_running".into());
@@ -220,21 +286,7 @@ impl Runtime {
                     name: self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?,
                 };
                 if let Some(thread) = self.desk.threads.by_intent(intent, Some(&opener)) {
-                    let same_turn = self
-                        .desk
-                        .threads
-                        .line(thread)
-                        .and_then(|line| line.origin)
-                        .is_some_and(|origin| {
-                            Some(origin.item) == turn.anchor && origin.conversation == room
-                        });
-                    if !same_turn
-                        || self
-                            .desk
-                            .threads
-                            .body(thread)
-                            .is_none_or(|body| body.head.text != *brief)
-                    {
+                    if !self.desk_opened_again(thread, (room, turn.anchor), brief, None) {
                         return Err(crate::coordination::refusal(
                             "intent_conflict",
                             &thread.to_string(),
@@ -249,6 +301,7 @@ impl Runtime {
                 self.desk_thread_from_post(super::Post {
                     initial: Some(Box::new(initial)),
                     bot: &bot,
+                    lead: None,
                     text: brief,
                     mentions: vec![],
                     files: vec![],

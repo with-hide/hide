@@ -14530,6 +14530,14 @@
                     }
                 },
                 {
+                    "name": "--thread",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "thread"
+                    }
+                },
+                {
                     "name": "--json",
                     "required": false,
                     "requires": [],
@@ -14539,7 +14547,80 @@
             "refusals": [
                 "desk_ask_not_bot",
                 "desk_pane_not_own",
-                "desk_ask_unsaved"
+                "desk_ask_unsaved",
+                "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "thread call",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--thread",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "thread"
+                    }
+                },
+                {
+                    "name": "--expect",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_bot_unknown",
+                "desk_call_self",
+                "desk_thread_two_bots",
+                "desk_talk_off",
+                "desk_talk_used_up",
+                "desk_talk_none",
+                "thread_not_found",
+                "intent_conflict",
+                "desk_bot_posts_full",
+                "desk_posts_full",
+                "desk_threads_unreadable",
+                "desk_conversation_unreadable",
+                "message_size",
+                "desk_thread_unsaved"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -15240,7 +15321,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:158d91b8527af35abdfe472b909e14057d1b768263e9ffd15428cff199ecf8f9",
+    "digest": "sha256:debe2a5f8dd55a23c6e2e7aed2df99b7bc60a1235d052e76d3de66f836e9a7c8",
     "envelopes": {
         "access": {
             "answer": "value",

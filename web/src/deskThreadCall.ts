@@ -18,7 +18,7 @@ export type AskWay = "choice" | "direct";
  * (mission-156, the small window's ⌘Enter).
  */
 export type DeskThreadCall =
-  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; pick?: DeskSection["selection"]; open?: boolean; new_conversation?: boolean; /** Talk mode's turn, sent only to a core whose `desk.spoken_posts` says it keeps it. */ spoken?: boolean } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; pick?: DeskSection["selection"]; open?: boolean; new_conversation?: boolean; /** Talk mode's turn, sent only to a core whose `desk.spoken_posts` says it keeps it. */ spoken?: boolean; /** The bots the person picked with `@`, by id: in a room a new thread led by the first, in a thread each of them, its lead or its guest or a bot brought in as its guest; sent only to a core whose `desk.bot_talk` says so. */ to?: string[] } }
   /** This machine's windows come forward on thread `thread` with nothing sent (the small window's ⌘Enter on an empty box). */
   | { open: { thread: number } }
   /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */
@@ -43,7 +43,9 @@ export type DeskThreadCall =
   | { topic: { bot?: string } }
   | { bot_create: DeskBotEdit }
   | { bot_edit: DeskBotEdit & { id: string } }
-  | { bot_delete: { id: string } };
+  | { bot_delete: { id: string } }
+  /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): three more calls, the call the count stopped goes and the question closes as answered; sent only to a core whose `desk.bot_talk` says so, refused `desk_talk_not_out` when its talk has calls left. */
+  | { talk_more: { thread: number } };
 
 /**
  * A bot's settings as a window sends them (PRD Hide Bot 2 B4, B6, B8, B9): each field named is set and each left out
@@ -62,6 +64,8 @@ export type DeskBotEdit = {
   project?: string | null;
   words?: string;
   memory?: boolean;
+  /** How many times bots may call each other in a talk of its room, 0 to 20 (PRD bot-to-bot-talk); past 20 refused `desk_bot_talk_limit`. */
+  talk_limit?: number;
   intent?: string;
 };
 
@@ -79,7 +83,7 @@ type Answer<C> = C extends { send: unknown } | { open: unknown }
         ? DeskThreadCancelled
         : C extends { stop: unknown }
         ? DeskThreadStopped
-        : C extends { delete: unknown } | { topic: unknown }
+        : C extends { delete: unknown } | { topic: unknown } | { talk_more: unknown }
           ? { thread: number }
           : C extends { gone: unknown }
           ? { gone: number[] }
