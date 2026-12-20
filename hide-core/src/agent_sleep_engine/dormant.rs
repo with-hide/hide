@@ -609,7 +609,7 @@ mod tests {
                 None,
             ),
         ] {
-            let fake = FakeEngine::start(|method, _| match method {
+            let fake = FakeEngine::start(move |method, _| match method {
                 "pane_processes" => reply(processes(&json!({
                     "shell_pid": 42,
                     "foreground_process_group_id": 42,

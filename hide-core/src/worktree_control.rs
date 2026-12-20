@@ -5534,10 +5534,10 @@ mod tests {
         assert!(matches!(outcome, TaskAgentOutcome::Started(_)), "{outcome:?}");
         let start = requests_of(&server)
             .into_iter()
-            .find(|req| req.method == "start_agent")
+            .find(|req| req["method"] == "start_agent")
             .expect("start_agent call");
         assert_eq!(
-            start.params["args"],
+            start["params"]["args"],
             json!(["--no-daemon", "resume", "abc"])
         );
     }

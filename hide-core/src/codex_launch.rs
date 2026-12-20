@@ -256,7 +256,7 @@ mod tests {
                 .to_owned(),
             },
         ]);
-        hide_agent_adapter::replace_copies(catalog.all());
+        hide_agent_adapter::replace_copies(&catalog.definitions);
 
         assert!(needs_kit_answer("mycodex"));
         assert!(!needs_kit_answer("myclaude"));
@@ -411,7 +411,7 @@ mod tests {
                 .to_owned(),
             },
         ]);
-        hide_agent_adapter::replace_copies(catalog.all());
+        hide_agent_adapter::replace_copies(&catalog.definitions);
         assert_eq!(
             resolve_on_node(Some(&upgraded), "mycodex", CodexDaemon::Unsupported),
             CodexDaemon::Present

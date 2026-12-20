@@ -1738,7 +1738,7 @@ mod tests {
                 None,
             ),
         ] {
-            let fake = FakeEngine::start(|method, _| match method {
+            let fake = FakeEngine::start(move |method, _| match method {
                 "renew_holder" => reply(HolderRenewal::Current),
                 "pane_processes" => process_info(42, 42),
                 "start_agent" => reply(crate::engine::StartedAgent {

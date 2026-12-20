@@ -2268,7 +2268,7 @@ mod tests {
         .unwrap();
         let changed = Arc::new((Mutex::new(0usize), Condvar::new()));
         let signal = Arc::clone(&changed);
-        engine_unread.changes(crate::engine::Wake::new(move || {
+        engine_unread.changes(Arc::new(move || {
             let mut count = signal.0.lock().unwrap();
             *count += 1;
             signal.1.notify_all();
@@ -2281,7 +2281,7 @@ mod tests {
             let session = engine_unread
                 .session(Wait::Each(Duration::from_secs(5)))
                 .unwrap();
-            if let Some(left) = session.not_resumed.iter().find(|n| n.pane_id == "h1:p1") {
+            if let Some(left) = session.not_resumed().iter().find(|n| n.pane_id == "h1:p1") {
                 assert!(
                     left.why.contains(crate::codex_launch::CAPABILITY_UNKNOWN),
                     "expected codex_capability_unknown in not_resumed, got {left:?}"
