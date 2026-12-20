@@ -27,9 +27,19 @@ describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
     expect(mentionBots({ bots: BOTS }, { room: "hide" }, "")).toEqual([]);
   });
 
-  it("in a thread leaves out the bot taking its messages and dims a third once two bots take part", () => {
-    expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["dev", false], ["ops", false]]);
-    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", false], ["dev", true], ["ops", true]]);
+  it("in a thread offers the bot taking its messages first and dims a third once two bots take part", () => {
+    expect(mentionBots(DESK, { row: ALONE }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["mk", false], ["dev", false], ["ops", false]]);
+    expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", false], ["hide", false], ["dev", false], ["ops", false]]);
+    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["mk", false], ["dev", true], ["ops", true]]);
+    expect(mentionBots(DESK, { row: LED }, "마케").map((one) => one.bot.id)).toEqual(["mk"]);
+  });
+
+  it("sends `@lead @guest` written in a thread to both, each once", () => {
+    const [lead, guest] = mentionBots(DESK, { row: LED }, "");
+    const first = pickMention({ text: "@", mentions: [] }, { start: 0, query: "" }, { kind: "bot", id: lead!.bot.id, name: lead!.bot.name });
+    const second = pickMention({ ...first.draft, text: `${first.draft.text}@` }, { start: first.draft.text.length, query: "" }, { kind: "bot", id: guest!.bot.id, name: guest!.bot.name });
+    const sent = outgoing({ ...second.draft, text: `${second.draft.text}둘 다 한 줄씩 줘` });
+    expect(sent).toEqual({ text: "@마케팅 @Hide 둘 다 한 줄씩 줘", mentions: [], to: ["mk", "hide"] });
   });
 
   it("sends a picked bot by id in `to`, its @name staying in the words, and a deleted chip sends none", () => {
