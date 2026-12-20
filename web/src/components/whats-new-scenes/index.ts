@@ -19,6 +19,7 @@ import { MISSION_REPOS_LOOP_MS, MISSION_REPOS_STILL_MS, MissionReposScene } from
 import { PAIR_LOOP_MS, PairScene } from "./pair";
 import { PHONE_LOOP_MS, PHONE_STILL_MS, PhoneScene } from "./phone";
 import { SKILLS_LOOP_MS, SkillsScene } from "./skills";
+import { VOICE_LOOP_MS, VOICE_STILL_MS, VoiceScene } from "./voice";
 import type { Scene } from "./scene";
 
 export const SCENES = {
@@ -39,6 +40,7 @@ export const SCENES = {
   pair: { Draw: PairScene, loopMs: PAIR_LOOP_MS, stillAt: 4_800 },
   phone: { Draw: PhoneScene, loopMs: PHONE_LOOP_MS, stillAt: PHONE_STILL_MS },
   skills: { Draw: SkillsScene, loopMs: SKILLS_LOOP_MS, stillAt: SKILLS_LOOP_MS - 1 },
+  voice: { Draw: VoiceScene, loopMs: VOICE_LOOP_MS, stillAt: VOICE_STILL_MS },
 } as const satisfies Record<string, Scene>;
 
 export type SceneName = keyof typeof SCENES;

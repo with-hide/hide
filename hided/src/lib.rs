@@ -877,7 +877,10 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
             "core_instance": core_instance(),
         })),
         mobile: Arc::clone(&mobile),
-        voice: voice::Dictation::new(&env.home, env.voice_test_model.clone()),
+        voice: voice::Dictation::new(&env.home, env.voice_test_model.clone(), {
+            let core = Arc::clone(&core);
+            Box::new(move || core.note_feature_used(hide_core::product_analytics::Feature::Voice))
+        }),
         peers: Arc::clone(&peers),
         pairing: Arc::clone(&pairing),
         guests: Arc::clone(&guests),

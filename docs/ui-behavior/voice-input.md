@@ -11,6 +11,7 @@
 A person speaks into the message box and the box fills with the words; sending stays theirs.
 The bot room's box, a Hide Bot thread's box and the small window of Hide & Peek dictate, all through the one `DeskComposer` with a dictation key (`voice`), and so do a bot's boxes in the phone app, with the phone's own recognizer ([On the phone](#on-the-phone)); a session's box does not yet.
 The sound goes to the Hide that serves the window, which turns it into text on that computer and keeps none of it ([ADR 0069](../adr/0069-dictation-on-this-machine.md)): another machine's screen in the desktop window dictates on the machine whose window has the microphone, and the words go where the box sends.
+The usage statistics count the first use of a UTC day that produced text as `hide_feature_used:voice`, never the words: the daemon tells the core when a session's words came out (`hided/src/voice.rs`, `Dictation::used`), and the core counts a spoken message as it lands (`desk_thread_send`), which covers the phone's talk mode.
 
 ## The button and the chord
 

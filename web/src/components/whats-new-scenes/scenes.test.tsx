@@ -302,3 +302,32 @@ describe("the mission repositories scene", () => {
     expect([...head.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => tag.textContent)).toEqual(["be-a→main", "fe-a→main"]);
   });
 });
+
+describe("the voice scene", () => {
+  it("presses talk mode, shows the words as spoken then confirmed, sends them at the pause as a spoken message, and reads the answer aloud", async () => {
+    const beats = [];
+    for (const at of [0, 900, 1_400, 2_500, 3_300, 4_500, SCENES.voice.stillAt]) {
+      const scene = await draw("voice", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox,
+        scene.querySelector("[data-desk-head-talking]") !== null,
+        scene.querySelector<HTMLElement>("[data-talk-speaking] [data-voice-words]")?.dataset.voiceWords ?? null,
+        scene.querySelector("[data-talk-speaking] [data-voice-live]") !== null,
+        scene.querySelector("[data-desk-spoken]") !== null,
+        scene.querySelector("[data-talk-reading]") !== null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["idle", "rest", false, null, false, false, false],
+      ["pressed", "listening", true, null, false, false, false],
+      ["listening", "listening", true, "0", true, false, false],
+      ["listening", "listening", true, "1", true, false, false],
+      ["converting", "converting", true, "1", true, false, false],
+      ["answering", "answering", true, null, false, true, false],
+      ["reading", "reading", true, null, false, true, true],
+    ]);
+    // Before the press the box offers talk mode where the pointer presses it.
+    expect((await draw("voice", 0)).querySelector("[data-talk-button]")).not.toBeNull();
+  });
+});
