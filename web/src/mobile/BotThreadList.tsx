@@ -183,10 +183,11 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
   // The groups are the core's one list of what stands where (`PhoneNotices`), as the 에이전트 tab reads it; talk from outside is in
   // none of them but 내 차례, as the pill counts it, since its place is 외부 대화 (contract B17).
   const now = useMemo(() => {
-    const asks = own.flatMap((one) => (one.kind === "desk_asks" ? one.rows.filter((row) => row.bot.id === bot.id).map((row) => row.ask) : []));
+    // A question stands in its room's bot's list, whichever bot asks it (`room`; PRD bot-to-bot-talk 5).
+    const asks = own.flatMap((one) => (one.kind === "desk_asks" ? one.rows.filter((row) => row.room === bot.id).map((row) => row.ask) : []));
     const reads = own.flatMap((one) => (one.kind === "desk_reads" ? one.rows.filter((row) => row.bot.id === bot.id && placeKey(row.row) === null).map((row) => row.row) : []));
     const works = own.flatMap((one) => (one.kind === "desk_works" ? one.rows.filter((row) => row.bot.id === bot.id && placeKey(row.row) === null).map((row) => row.row) : []));
-    return { asks, reads, works, numbers: new Set([...asks.map((ask) => ask.thread), ...reads.map((row) => row.number), ...works.map((row) => row.number)]) };
+    return { asks, reads, works, numbers: new Set([...asks.map((ask) => askThread(ask)), ...reads.map((row) => row.number), ...works.map((row) => row.number)]) };
   }, [own, bot.id]);
   const finding = words !== "";
   const days = useMemo(() => {

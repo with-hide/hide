@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { chatTalkOf } from "../components/desk/bot-talk";
 import { deskItemsOf, deskRowOf } from "./botDesk";
-import { pickedBots } from "./botThreads";
+import { pickedBots, sendCall } from "./botThreads";
 import { botAsksOf } from "./gather";
 import type { PhoneBot, PhoneBotAsk, PhoneItem, PhoneThreadRow } from "./protocol";
 
@@ -52,3 +52,12 @@ describe("a guest's question in the phone's 내 차례", () => {
     expect(row).toMatchObject({ bot: { id: "mk" }, room: "hide" });
   });
 });
+
+describe("a send from the phone's box that called a bot", () => {
+  it("opens a new thread from the room as the desktop does, and goes to the thread as is", () => {
+    expect(sendCall({ kind: "talk", bot: "hide" }, "@마케팅 써 줘", "k1", [], null, false, ["mk"])).toEqual({ send: { bot: "hide", start: "new", text: "@마케팅 써 줘", intent: "k1", to: ["mk"] } });
+    expect(sendCall({ kind: "talk", bot: "hide" }, "써 줘", "k1", [])).toEqual({ send: { bot: "hide", source: "conversation", text: "써 줘", intent: "k1" } });
+    expect(sendCall({ kind: "reply", thread: 147 }, "@개발 봐 줘", null, [], null, false, ["dev"])).toEqual({ send: { thread: 147, text: "@개발 봐 줘", to: ["dev"] } });
+  });
+});
+

@@ -196,11 +196,12 @@ export function refreshRoomRows(bot: string, rev: number): void {
 }
 
 /** The message a send makes, with the stages of the box's files; `fits` says whether it is one phone message hided reads. */
-function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[], agent: DeskAgentId | null = null, spoken = false, to: readonly string[] = []): BotThreadCall {
+export function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[], agent: DeskAgentId | null = null, spoken = false, to: readonly string[] = []): BotThreadCall {
   const rest = { ...(intent ? { intent } : {}), ...(agent ? { continue_with: agent } : {}), ...(stages.length > 0 ? { stages: [...stages] } : {}), ...(spoken ? { spoken: true as const } : {}), ...(to.length > 0 ? { to: [...to] } : {}) };
   switch (box.kind) {
     case "talk":
-      return { send: { bot: box.bot, source: "conversation", text, ...rest } };
+      // A message calling another bot opens a new thread under it that bot leads, as the desktop's room sends it (PRD bot-to-bot-talk 3).
+      return to.length > 0 ? { send: { bot: box.bot, start: "new", text, ...rest } } : { send: { bot: box.bot, source: "conversation", text, ...rest } };
     case "start":
       return { send: { bot: box.bot, start: box.start, text, ...rest } };
     case "post":
