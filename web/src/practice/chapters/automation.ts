@@ -12,7 +12,8 @@ import { AUTOMATION_WORLD, NIGHT, RUN_PANE, isMade, runFinished, runViewed, type
 
 export default chapter<AutomationModel>({
   id: "automation",
-  number: 6,
+  number: 14,
+  section: "bots",
   version: 2,
   since: "1.2.11",
   world: AUTOMATION_WORLD,

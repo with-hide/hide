@@ -3,7 +3,7 @@ import type { Catalog, Catalogs } from "../../schema";
 // Flow 8's words (`practice/chapters/bots.ts`).
 
 const en = {
-  "practice.bots.title": "Bot connections",
+  "practice.bots.title": "Connect outside tools",
   "practice.bots.summary": "Connect an outside AI to one bot from its overview",
   "practice.bots.open.quest": "Find talk from outside",
   "practice.bots.open.kick": "Bot overview",
@@ -40,7 +40,7 @@ const en = {
 };
 
 const ko = {
-  "practice.bots.title": "봇 연결",
+  "practice.bots.title": "외부 도구 연결",
   "practice.bots.summary": "봇 개요에서 외부 AI를 봇 하나에 연결해요",
   "practice.bots.open.quest": "바깥에서 온 대화 찾기",
   "practice.bots.open.kick": "봇 개요",
@@ -77,7 +77,7 @@ const ko = {
 } satisfies Catalog<typeof en>;
 
 const zhCN = {
-  "practice.bots.title": "机器人连接",
+  "practice.bots.title": "连接外部工具",
   "practice.bots.summary": "从机器人概览将外部 AI 连接到一个机器人",
   "practice.bots.open.quest": "找到来自外部的对话",
   "practice.bots.open.kick": "机器人概览",
@@ -114,7 +114,7 @@ const zhCN = {
 } satisfies Catalog<typeof en>;
 
 const ja = {
-  "practice.bots.title": "ボット接続",
+  "practice.bots.title": "外部ツールとつなぐ",
   "practice.bots.summary": "ボットの概要から外部 AI を 1 つのボットに接続します",
   "practice.bots.open.quest": "外からの会話を探す",
   "practice.bots.open.kick": "ボットの概要",

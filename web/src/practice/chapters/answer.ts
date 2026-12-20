@@ -12,7 +12,7 @@ const PHONE = "[data-practice-phone]";
 
 export default chapter<AnswerModel>({
   id: "answer",
-  number: 11,
+  number: 9,
   version: 1,
   since: "1.2.12",
   world: ANSWER_WORLD,

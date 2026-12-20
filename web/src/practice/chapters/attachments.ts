@@ -12,7 +12,7 @@ const PHONE = "[data-practice-phone]";
 
 export default chapter<AttachmentsModel>({
   id: "attachments",
-  number: 12,
+  number: 10,
   version: 1,
   since: "1.2.12",
   world: ATTACHMENTS_WORLD,

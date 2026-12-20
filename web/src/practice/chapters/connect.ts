@@ -10,7 +10,7 @@ import { CONNECT_WORLD, HOST, paired, type ConnectModel } from "../worlds/connec
 
 export default chapter<ConnectModel>({
   id: "connect",
-  number: 9,
+  number: 7,
   version: 3,
   since: "1.2.12",
   world: CONNECT_WORLD,

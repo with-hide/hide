@@ -8,7 +8,7 @@ import { GITLAB_WORLD, MR_CARD, MR_ROW, showsMr, type GitlabModel } from "../wor
 
 export default chapter<GitlabModel>({
   id: "gitlab",
-  number: 10,
+  number: 8,
   version: 2,
   since: "1.2.12",
   world: GITLAB_WORLD,

@@ -11,7 +11,7 @@ import { useShellStore } from "../store";
 import { applyTerminalTheme } from "../terminals";
 import { PALETTE_HIDE_CLASS, readColorTheme, readTheme, resolveTheme } from "../theme";
 import { useUiStore } from "../ui";
-import type { PracticeChapter } from "./chapter";
+import type { PracticeChapter, PracticeSection } from "./chapter";
 import { CHAPTERS, currentProgress, nextChapter } from "./chapters";
 import { PRACTICE_CHANNEL, type ChapterProgress, type PracticeMessage, type PracticeProgress, type ShellAnswer } from "./channel";
 import { holdPageClipboard } from "./clipboard";
@@ -157,7 +157,19 @@ export function PracticeApp({ opening = null, show = false }: { opening?: string
   return <PracticeHub key={showing?.run ?? 0} progress={progress} operator={operator} unsaved={unanswered && !answer} onStart={start} onLeave={leave} openChapter={showing?.id ?? null} />;
 }
 
-type HubProps = { progress: PracticeProgress; operator: OperatorChoices; unsaved: boolean; onStart: (chapter: PracticeChapter, resume: number) => void; onLeave: () => void; openChapter?: string | null };
+type HubProps = { progress: PracticeProgress; operator: OperatorChoices; unsaved: boolean; onStart: (chapter: PracticeChapter, resume: number) => void; onLeave: () => void; openChapter?: string | null; layout?: "a" | "b" };
+
+/** The list's groups in the order they are drawn: the chapters of no section first, then each section's, each by its indexes into `chapters`. */
+function hubSections(chapters: readonly PracticeChapter[]): { section: PracticeSection | null; at: number[] }[] {
+  const groups: { section: PracticeSection | null; at: number[] }[] = [];
+  chapters.forEach((chapter, at) => {
+    const section = chapter.section ?? null;
+    const group = groups.find((one) => one.section === section);
+    if (group) group.at.push(at);
+    else groups.push({ section, at: [at] });
+  });
+  return groups;
+}
 
 /** `id`'s chord on this host with the operator's bindings as keycap parts, or null where the host has none. */
 function chordParts(id: CommandId, operator: OperatorChoices): string[] | null {
@@ -171,7 +183,7 @@ function chordParts(id: CommandId, operator: OperatorChoices): string[] | null {
  * it, and pressing a card opens what the chapter has the learner do before it
  * starts. The cards hold still while that is open.
  */
-export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, openChapter = null }: HubProps) {
+export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, openChapter = null, layout = "a" }: HubProps) {
   const { t } = useInterfaceTranslation();
   const rows = CHAPTERS.map((chapter) => ({ chapter, status: chapterStatus(chapter, progress[chapter.id]), step: progress[chapter.id]?.step ?? 0 }));
   const firstOpen = rows.findIndex((row) => row.status !== "done");
@@ -206,6 +218,7 @@ export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, ope
   }, [choose, chosen, opened, rows.length]);
 
   const open = opened === null ? null : rows[opened]!;
+  const sections = hubSections(rows.map((row) => row.chapter));
   return (
     <div className="ph-page" data-practice-hub>
       <style>{HUB_CSS}{PREVIEW_CSS}</style>
@@ -216,19 +229,21 @@ export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, ope
         </div>
         <p className="ph-lead">{t("practice.hubLead")}</p>
         <p className="ph-again">{t("practice.hubAgain")}</p>
-        <ol className="ph-grid">
-          {rows.map((row, at) => {
+        {sections.map(({ section, at }) => {
+          const cells = at.map((index) => {
+            const row = rows[index]!;
             const id = row.chapter.id;
             return (
-              <li key={id} className="ph-cell" style={{ animationDelay: `${at * 60}ms` }}>
+              <li key={id} className="ph-cell" style={{ animationDelay: `${index * 60}ms` }}>
+                {layout === "b" && section ? <span className="ph-order" aria-hidden>{at.indexOf(index) + 1}</span> : null}
                 <RowButton
-                  ref={(node) => { cards.current[at] = node; }}
-                  className={`ph-card${at === chosen ? " on" : ""}`}
+                  ref={(node) => { cards.current[index] = node; }}
+                  className={`ph-card${index === chosen ? " on" : ""}`}
                   data-practice-hub-chapter={id}
                   data-status={row.status}
-                  onMouseEnter={() => setChosen(at)}
-                  onFocus={() => setChosen(at)}
-                  onClick={() => setOpened(at)}
+                  onMouseEnter={() => setChosen(index)}
+                  onFocus={() => setChosen(index)}
+                  onClick={() => setOpened(index)}
                 >
                   <PracticePreview kind={row.chapter.preview} playing={opened === null} />
                   <span className="ph-meta">
@@ -242,8 +257,16 @@ export function PracticeHub({ progress, operator, unsaved, onStart, onLeave, ope
                 </RowButton>
               </li>
             );
-          })}
-        </ol>
+          });
+          if (!section) return <ol key="none" className="ph-grid">{cells}</ol>;
+          return (
+            <section key={section} className={`ph-section${layout === "b" ? " track" : ""}`} data-practice-hub-section={section}>
+              <h2>{t(`practice.section.${section}`)}</h2>
+              <p className="ph-section-lead">{t(`practice.section.${section}Lead`)}</p>
+              <ol className={layout === "b" ? "ph-track" : "ph-grid"}>{cells}</ol>
+            </section>
+          );
+        })}
         <p className="ph-keys">{t("practice.hubKeys")}</p>
         {unsaved ? <p className="ph-note" data-practice-unsaved>{t("practice.hubUnsaved")}</p> : null}
       </main>

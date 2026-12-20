@@ -16,7 +16,8 @@ const BOX = "[data-desk-composer-input]";
 
 export default chapter<HideBotsModel>({
   id: "hide-bots",
-  number: 14,
+  number: 12,
+  section: "bots",
   version: 3,
   since: "1.4.0",
   world: HIDE_BOTS_WORLD,

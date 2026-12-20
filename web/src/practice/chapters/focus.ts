@@ -10,7 +10,7 @@ import { BUILDER, deskFolded, focusEnded, focusedOnBuilder, pageChanged, FOCUS_W
 
 export default chapter<FocusModel>({
   id: "focus",
-  number: 7,
+  number: 6,
   version: 1,
   since: "1.2.11",
   world: FOCUS_WORLD,
