@@ -10,6 +10,8 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { Button } from "../ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { MarkWithCornerDot } from "../bot-mark";
+import { UnseenMark } from "./desk-job-card";
 import { Hint } from "../ui/tooltip";
 
 /** Each tab's name, also what a page over the panel goes back to (`‹ 자동화 › 봇 설정`). */
@@ -30,12 +32,14 @@ const TAB_MARKS: Readonly<Record<PanelTab, ReactNode>> = {
 
 /**
  * The panel: its head of tabs and tools over the tab in front (`children`). `threads` is how many threads 스레드 lists, said
- * after its name, none before a core counts them. `narrow`: the panel stands over the conversation, so `✕` puts it away
- * and there is nothing to widen over.
+ * after its name, none before a core counts them. `filesUnseen`: the bot's conversation opened something not looked at
+ * yet, which puts the 볼 것 dot on 파일's mark while another tab stands (operator decision 2026-12-20). `narrow`: the
+ * panel stands over the conversation, so `✕` puts it away and there is nothing to widen over.
  */
-export function RoomPanel({ tab, threads, wide, narrow, onTab, onWide, onFold, children }: {
+export function RoomPanel({ tab, threads, filesUnseen = false, wide, narrow, onTab, onWide, onFold, children }: {
   tab: PanelTab;
   threads: number | null;
+  filesUnseen?: boolean;
   wide: boolean;
   narrow: boolean;
   onTab: (tab: PanelTab) => void;
@@ -60,7 +64,7 @@ export function RoomPanel({ tab, threads, wide, narrow, onTab, onWide, onFold, c
         <TabsList ref={list} variant="chip" aria-label={t("desk.room.side")} className="min-w-0 flex-1 overflow-x-auto" data-room-panel-tabs="true">
           {PANEL_TABS.map((one) => (
             <TabsTrigger key={one} value={one} data-room-panel-tab={one}>
-              {TAB_MARKS[one]}
+              {one === "files" && filesUnseen && tab !== "files" ? <MarkWithCornerDot dot={<UnseenMark />}>{TAB_MARKS[one]}</MarkWithCornerDot> : TAB_MARKS[one]}
               {t(PANEL_TAB_WORDS[one])}
               {one === "threads" && threads !== null ? <span className="tabular-nums text-muted-foreground" data-room-panel-count={threads}>{threads}</span> : null}
             </TabsTrigger>

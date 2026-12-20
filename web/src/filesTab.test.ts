@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeskJob } from "./desk";
-import { fileOpener, madeFiles, madeMarks, nameParts, projectCrumbs } from "./filesTab";
+import { conversationUnseen, fileOpener, madeFiles, madeMarks, nameParts, projectCrumbs, roomLooks } from "./filesTab";
 import { wireKey } from "./terminalLinks";
 import type { DeskGlanceFile, DeskJobsSection } from "./snapshot";
 
@@ -18,6 +18,21 @@ describe("the 파일 tab's record of what threads opened", () => {
       file({ id: "5", path: "/repo/d.md", thread: null }),
     ];
     expect(madeFiles(files, "hide", 9, NO_JOBS).map((one) => [one.id, one.thread, one.seen])).toEqual([["1", 31, false]]);
+  });
+
+  // Operator decision 2026-12-20: 파일's 볼 것 lists the conversation's opens too, not looked at first, and the 파일 tab
+  // is marked while the conversation's are not looked at.
+  it("lists everything the bot opened as 볼 것, its conversation's as null, not looked at first, then newest", () => {
+    const files = [
+      file({ id: "1", path: "/repo/a.md", thread: 31, opened_at_unix_ms: 30 }),
+      file({ id: "2", path: "/repo/b.md", thread: 9, opened_at_unix_ms: 20 }),
+      file({ id: "3", path: "/repo/c.md", thread: 27, opened_at_unix_ms: 10, seen: false }),
+      file({ id: "4", path: "/repo/d.md", thread: 31, bot: "other" }),
+    ];
+    const looks = roomLooks(files, "hide", 9, NO_JOBS);
+    expect(looks.map((one) => [one.id, one.thread, one.seen])).toEqual([["3", 27, false], ["1", 31, true], ["2", null, true]]);
+    expect(conversationUnseen(looks), "only a thread's is unseen").toBe(false);
+    expect(conversationUnseen(roomLooks([...files, file({ id: "5", path: "/repo/e.md", thread: 9, seen: false })], "hide", 9, NO_JOBS))).toBe(true);
   });
 
   it("names the thread of a View a thread's session opened by that session's card, a mission's worker's too", () => {
