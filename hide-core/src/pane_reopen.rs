@@ -508,12 +508,33 @@ mod tests {
         assert!(untouched.methods().is_empty());
 
         // Stale Unsupported after Codex upgrade passes --no-daemon on reopen.
-        let fake = FakeEngine::start(|method, _| match method {
+        let mut child =
+            process::OwnedChild::spawn(Command::new("/bin/sleep").arg("60")).expect("sleep starts");
+        let pid = child.id();
+        let exited = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&exited);
+        let presses = Arc::new(AtomicUsize::new(0));
+        let fake = FakeEngine::start(move |method, _| match method {
             "agent_state" => agent_info("codex", "idle"),
-            "pane_processes" => process_info(42, 42),
+            "pane_processes" => {
+                let shell = std::process::id();
+                let gone = !process::is_alive(pid) || seen.load(Ordering::SeqCst);
+                process_info(shell, if gone { shell } else { pid })
+            }
+            "read_screen" => screen(),
+            "send_keys" => {
+                if presses.fetch_add(1, Ordering::SeqCst) == 0 {
+                    process::terminate(pid).expect("the agent quits");
+                }
+                reply(())
+            }
             "renew_holder" => reply(hide_node_link::holders::HolderRenewal::Current),
             "start_agent" => started(),
             other => panic!("unexpected {other}"),
+        });
+        let reaper = thread::spawn(move || {
+            let _ = child.wait();
+            exited.store(true, Ordering::SeqCst);
         });
         reopen(
             fake.engine().as_ref(),
@@ -521,6 +542,7 @@ mod tests {
             &request("codex", CodexDaemon::Unsupported),
         )
         .expect("reopened with refreshed capability");
+        reaper.join().expect("reaped");
         let starts = fake.calls_of("start_agent");
         assert_eq!(starts.len(), 1);
         assert_eq!(

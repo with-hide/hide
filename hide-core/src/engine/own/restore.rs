@@ -305,9 +305,9 @@ fn plans(
             )),
             Some(definition) => {
                 let shown = definition.name.clone();
-                match agents::resume_args(definition, agent.session.as_deref()).map(|args| {
-                    with_launch_choice(args, launches, restart, definition, agent)
-                }) {
+                match agents::resume_args(definition, agent.session.as_deref())
+                    .map(|args| with_launch_choice(args, launches, restart, definition, agent))
+                {
                     None => Plan::Shell(format!(
                         "hide: {shown} says no way to resume a conversation, so this pane is a shell now."
                     )),
@@ -2194,7 +2194,10 @@ mod tests {
         write_saved_session(
             &place.engine_dir,
             &place.home,
-            &[("h1:p1", Some(("codex", s1))), ("h1:p2", Some(("mycodex", s2)))],
+            &[
+                ("h1:p1", Some(("codex", s1))),
+                ("h1:p2", Some(("mycodex", s2))),
+            ],
         );
         let holders = RetryHolders::new(HolderRecovery::default(), 600);
         let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
@@ -2273,7 +2276,9 @@ mod tests {
             *count += 1;
             signal.1.notify_all();
         }));
-        engine_unread.wait_restored(Duration::from_secs(10)).unwrap();
+        engine_unread
+            .wait_restored(Duration::from_secs(10))
+            .unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut seen = changed.0.lock().unwrap();

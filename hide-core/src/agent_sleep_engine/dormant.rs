@@ -594,20 +594,15 @@ mod tests {
                 "present",
                 CodexDaemon::Present,
                 None,
-                Some(json!(["--no-daemon", "resume", "11111111-1111-1111-1111-111111111111"])),
+                Some(json!(["--no-daemon", "resume", "native-one"])),
             ),
             (
                 "stale Unsupported upgraded to Present",
                 CodexDaemon::Unsupported,
                 Some(true),
-                Some(json!(["--no-daemon", "resume", "11111111-1111-1111-1111-111111111111"])),
+                Some(json!(["--no-daemon", "resume", "native-one"])),
             ),
-            (
-                "unread refuses",
-                CodexDaemon::Unknown,
-                None,
-                None,
-            ),
+            ("unread refuses", CodexDaemon::Unknown, None, None),
         ] {
             let fake = FakeEngine::start(move |method, _| match method {
                 "pane_processes" => reply(processes(&json!({

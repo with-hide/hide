@@ -5000,11 +5000,37 @@ mod tests {
     }
 
     /// A daemon's place under `root`, its machine read by a real node.
+    /// Local node wrapper for restore tests: answers `KitAction::Status` with
+    /// a confirmed Codex daemon capability (`Some(true)`) so restored Codex
+    /// panes resume with `--no-daemon`, and forwards every other call to the
+    /// real local node.
+    struct CodexCapableNode(hide_node::Local);
+
+    impl crate::node_access::NodeLink for CodexCapableNode {
+        fn call(
+            &self,
+            call: hide_node_link::protocol::Call,
+            timeout: Duration,
+        ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+            match call {
+                hide_node_link::protocol::Call::Kit {
+                    action: hide_node_link::protocol::KitAction::Status,
+                    ..
+                } => Ok(serde_json::json!({
+                    "components": [],
+                    "codex_daemon": true,
+                })
+                .into()),
+                other => self.0.call(other, timeout),
+            }
+        }
+    }
+
     fn place(root: &std::path::Path) -> Place {
         let home = root.join("home");
         Place {
             engine_dir: hide_kit::layout::engine_dir(&root.join("state")),
-            node: Arc::new(hide_node::Local::new(Some(home.clone()))),
+            node: Arc::new(CodexCapableNode(hide_node::Local::new(Some(home.clone())))),
             windows: cfg!(windows),
             home: wire(&home),
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
@@ -7317,7 +7343,7 @@ mod tests {
         next.restored().unwrap();
         for (pane, resumed) in [
             (&claude, "claude --resume s-1 || printf"),
-            (&codex, "codex resume s-2 || printf"),
+            (&codex, "codex --no-daemon resume s-2 || printf"),
         ] {
             assert!(
                 holders.wait_typed(pane).starts_with(resumed),
@@ -8090,7 +8116,7 @@ mod tests {
         assert!(
             holders
                 .wait_typed(codex)
-                .starts_with("codex resume s-codex || printf"),
+                .starts_with("codex --no-daemon resume s-codex || printf"),
             "{:?}",
             holders.typed(codex)
         );
@@ -8117,7 +8143,7 @@ mod tests {
         next.restored().unwrap();
         for (pane, resume) in [
             (claude, "claude --resume s-claude"),
-            (codex, "codex resume s-codex"),
+            (codex, "codex --no-daemon resume s-codex"),
         ] {
             assert!(
                 holders.wait_typed(pane).starts_with(resume),
@@ -8146,7 +8172,7 @@ mod tests {
         assert!(
             holders
                 .wait_typed(codex)
-                .starts_with("codex resume s-codex"),
+                .starts_with("codex --no-daemon resume s-codex"),
             "{:?}",
             holders.typed(codex)
         );
@@ -8203,7 +8229,7 @@ mod tests {
         assert!(
             holders
                 .wait_typed(codex)
-                .starts_with("codex resume s-codex"),
+                .starts_with("codex --no-daemon resume s-codex"),
             "{:?}",
             holders.typed(codex)
         );
@@ -8249,7 +8275,7 @@ mod tests {
         for (pane, resume) in rebooted
             .panes
             .iter()
-            .zip(["claude --resume", "codex resume"])
+            .zip(["claude --resume", "codex --no-daemon resume"])
         {
             assert!(
                 holders.wait_typed(pane).starts_with(resume),
@@ -9009,7 +9035,14 @@ mod tests {
 
         // Confirmed older Codex omits --no-daemon so older Codex stays usable.
         let (_, pane2) = engine
-            .create_tab(WAIT, &pane[..pane.find(':').unwrap()], "/w", "t2", false, Env::new())
+            .create_tab(
+                WAIT,
+                &pane[..pane.find(':').unwrap()],
+                "/w",
+                "t2",
+                false,
+                Env::new(),
+            )
             .unwrap();
         let older = engine
             .prepare_start(AgentLaunch {

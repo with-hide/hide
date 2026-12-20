@@ -5495,11 +5495,11 @@ mod tests {
                 _timeout: std::time::Duration,
             ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
                 match call {
-                    hide_node_link::protocol::Call::AgentInstalled { .. } => Ok(
-                        crate::node_access::LinkAnswer::Parsed(
+                    hide_node_link::protocol::Call::AgentInstalled { .. } => {
+                        Ok(crate::node_access::LinkAnswer::Parsed(
                             serde_json::to_value(StartForm::Program).unwrap(),
-                        ),
-                    ),
+                        ))
+                    }
                     hide_node_link::protocol::Call::Kit {
                         action: hide_node_link::protocol::KitAction::Status,
                         ..
@@ -5531,7 +5531,10 @@ mod tests {
                 profile: None,
             },
         );
-        assert!(matches!(outcome, TaskAgentOutcome::Started(_)), "{outcome:?}");
+        assert!(
+            matches!(outcome, TaskAgentOutcome::Started(_)),
+            "{outcome:?}"
+        );
         let start = requests_of(&server)
             .into_iter()
             .find(|req| req["method"] == "start_agent")

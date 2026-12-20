@@ -310,9 +310,9 @@ mod tests {
                         self.calls.fetch_add(1, Ordering::SeqCst);
                         match &self.answer {
                             Ok(value) => Ok(value.clone().into()),
-                            Err(reason) => {
-                                Err(crate::node_access::LinkError::NotConnected((*reason).into()))
-                            }
+                            Err(reason) => Err(crate::node_access::LinkError::NotConnected(
+                                (*reason).into(),
+                            )),
                         }
                     }
                     other => panic!("unexpected node call: {other:?}"),

@@ -217,12 +217,7 @@ pub(super) fn start_argv(
     let args = crate::codex_launch::start_arguments(
         definition.runtime_id(),
         codex_daemon,
-        definition
-            .start_args
-            .iter()
-            .cloned()
-            .chain(args)
-            .collect(),
+        definition.start_args.iter().cloned().chain(args).collect(),
     )?;
     Ok(named_by_file(
         std::iter::once(program.clone()).chain(args).collect(),

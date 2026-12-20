@@ -706,8 +706,7 @@ pub(crate) fn start_agent_checked(
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<Started, crate::agent_start::StartError> {
     let profile = launch.record();
-    let codex_daemon =
-        crate::codex_launch::resolve_on_node(node, launch.kind(), codex_daemon);
+    let codex_daemon = crate::codex_launch::resolve_on_node(node, launch.kind(), codex_daemon);
     let start = engine
         .prepare_start(crate::engine::AgentLaunch {
             pane_id: pane_id.to_owned(),
