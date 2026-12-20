@@ -1,4 +1,4 @@
-// Flow 9: another computer, added over SSH as the What's new devices card
+// Flow 7: another computer, added over SSH as the What's new devices card
 // shows it. The learner presses Add device on the device rail, picks SSH 서버,
 // chooses the Host `home-server`, which runs Hide, and presses 서버로 연결: the
 // two connect, the window closes and the machine's row in Settings › Devices

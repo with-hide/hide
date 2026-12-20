@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 6's words (`practice/chapters/automation.ts`), and its world's (`world.*`): the bot, the request, the card and the
+// Flow 14's words (`practice/chapters/automation.ts`), and its world's (`world.*`): the bot, the request, the card and the
 // run's report are in the learner's language, since the What's new window's automation highlight opens this chapter.
 const en = {
   "practice.automation.title": "Hand a daily job to a bot",

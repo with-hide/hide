@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 8's words (`practice/chapters/bots.ts`).
+// Flow 15's words (`practice/chapters/bots.ts`).
 
 const en = {
   "practice.bots.title": "Connect outside tools",

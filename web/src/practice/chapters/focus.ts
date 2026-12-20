@@ -1,4 +1,4 @@
-// Flow 7: focus mode, in five steps. Two agents work side by side and one has
+// Flow 6: focus mode, in five steps. Two agents work side by side and one has
 // opened the page it is building. The learner turns focus mode on, so that
 // agent's terminal stands on the left and its page beside it; looks at the band
 // that says so; watches the agent change the page's heading and the page change

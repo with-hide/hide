@@ -1,4 +1,4 @@
-// Flow 6: handing a daily job to a bot in words (mission-169, round-3), the chapter the What's new window's 1.5.1
+// Flow 14: handing a daily job to a bot in words (mission-169, round-3), the chapter the What's new window's 1.5.1
 // automation highlight opens. It starts in the room of 개발, a bot that already exists. The learner asks it to check
 // new issues every morning at 9 and sends it; a few seconds later the bot answers with the automation's card, every line
 // filled (언제 · 할 일 · 확인 · 알림 · 언제까지), and 등록 makes it, which the room's 자동화 tab then lists with its next run. The

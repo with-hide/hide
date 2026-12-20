@@ -1,4 +1,4 @@
-// Flow 10: a project on gitlab.com. Its merge requests sit in the PR list
+// Flow 8: a project on gitlab.com. Its merge requests sit in the PR list
 // beside GitHub's pull requests, written `!12` with GitLab's mark; the learner
 // opens one, reads its card, which names GitLab and draws only what GitLab
 // offers, and finds GitLab's row in Settings › Remote repositories.

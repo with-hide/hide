@@ -1,4 +1,4 @@
-// Flow 8 starts in a bot overview and ends when the practice AI joins.
+// Flow 15 starts in a bot overview and ends when the practice AI joins.
 import { chapter } from "../chapter";
 import { BOTS_WORLD, CONNECTION, copied, joined, made, SENT, type BotsModel } from "../worlds/bots";
 
