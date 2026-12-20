@@ -117,7 +117,7 @@ export function HidePeekScene({ at }: SceneProps) {
       {/* While a drag runs, what lies outside it dims and its size stands beside it; let go, the region keeps a dashed edge and its tag. */}
       {dragging ? (
         <span className="wns-glide wns-fade hide-peek-drag pointer-events-none absolute" style={percent(drawn)} data-scene-drag="true">
-          <span className="absolute top-full left-full mt-xs ml-xs flex h-(--size-control-sm) items-center whitespace-nowrap rounded-xs border border-border bg-popover px-sm text-micro font-medium tabular-nums shadow-raised">{`${Math.round((region.width / 100) * STAGE.width)} × ${Math.round((region.height / 100) * STAGE.height)}`}</span>
+          <span className="absolute right-0 bottom-full mb-xs flex h-(--size-control-sm) items-center whitespace-nowrap rounded-xs border border-border bg-popover px-sm text-micro font-medium tabular-nums shadow-raised">{`${Math.round((region.width / 100) * STAGE.width)} × ${Math.round((region.height / 100) * STAGE.height)}`}</span>
         </span>
       ) : null}
       {picked ? (
@@ -157,11 +157,12 @@ const PICK_CSS = `
 [data-whats-new-scene="hide-peek"] .hide-peek-region { border: var(--size-selected-edge) dashed var(--primary); }
 `;
 
-/** Where the pointer stands at `at`: over the chat, then at the region's first corner, dragged to its far one, and resting there. */
+/** Where the pointer stands at `at`: over the chat, then at the region's first corner, dragged to its far one, then back inside the app clear of the small window. */
 function pointerAt(at: number, region: Rect): PointerPlace {
   if (at < TO_DRAG) return { left: 30, top: 50 };
   if (at < DRAGGING + 100) return { left: region.left, top: region.top };
-  return { left: region.left + region.width, top: region.top + region.height };
+  if (at < PICKED + 200) return { left: region.left + region.width, top: region.top + region.height };
+  return { left: 14, top: 60 };
 }
 
 const percent = (rect: Rect) => ({ left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%` });
