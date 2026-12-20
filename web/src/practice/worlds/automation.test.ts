@@ -71,7 +71,7 @@ describe("the bot automation practice (UI_BEHAVIOR, Practice window, flow 6)", (
     for (const [id, automation] of [[ITEM.waitMade, AUTOMATION.wait], [ITEM.callMade, AUTOMATION.call]] as const) {
       expect(replyCards(reply(model, id), automations(model), TALK, newestCards(items, automations(model), TALK))).toMatchObject([{ draft: null, automation: { id: automation } }]);
     }
-    expect(automations(model).find((one) => one.id === AUTOMATION.wait)!.schedule).toMatchObject({ kind: "wait", target: { run: { every_secs: 3_600 } } });
+    expect(automations(model).find((one) => one.id === AUTOMATION.wait)).toMatchObject({ schedule: { kind: "every_hours", hours: 1 }, until: { done: words("waitUntil") }, notify: "found" });
     expect(automations(model).find((one) => one.id === AUTOMATION.call)).toMatchObject({ notify: "call", schedule: { kind: "once", time: "09:00" } });
   });
 

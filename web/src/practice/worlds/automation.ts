@@ -5,8 +5,8 @@
 // board; so the room opens on its answer telling both runs' results, each run's thread line under it
 // (`automation_threads`). What the learner asks (`send`) its agent answers a moment later, by the order the asks come: a
 // daily job as a card to register (a draft, `automation_drafts`, registered by `automation_call` `add` naming it), after
-// which the bot asks one question in the conversation; a wait on a check the bot writes once and Hide runs every hour (a
-// fare under 100,000 won) and a call for tomorrow 09:00, each made outright under the answer. The morning comes when the learner reaches that step (`enter`): the call's thread rings at once with Hide's own
+// which the bot asks one question in the conversation; an hourly look at the fare that ends once it is under 100,000 won
+// (an end condition each run's bot checks) and a call for tomorrow 09:00, each made outright under the answer. The morning comes when the learner reaches that step (`enter`): the call's thread rings at once with Hide's own
 // two answers, and `했어` ends it. Every word is in the learner's language
 // (`practice.automation.world.*`), since the What's new window's automation highlight opens this chapter. No agent runs
 // and nothing leaves the page: the fares, the board's questions and the papers are invented.
@@ -111,6 +111,13 @@ function tomorrowNine(nowMs: number): { date: string; at: number } {
   return { date: dayOf(at.getTime()), at: at.getTime() };
 }
 
+/** The next full hour on the learner's own clock after `nowMs`. */
+function nextHour(nowMs: number): number {
+  const at = new Date(nowMs);
+  at.setMinutes(0, 0, 0);
+  return at.getTime() + 60 * MINUTE;
+}
+
 /** The next `hour`:00 on the learner's own clock after `nowMs`: tomorrow's once today's has gone. */
 export function nextAt(hour: number, nowMs: number): number {
   const at = new Date(nowMs);
@@ -120,8 +127,8 @@ export function nextAt(hour: number, nowMs: number): number {
 }
 
 const daily = (time: string) => ({ kind: "daily", time }) as const;
-/** The check the bot wrote for the fare, which Hide runs every hour until it holds. */
-const FARE_CHECK: AutomationSchedule = { kind: "wait", target: { run: { command: "./checks/jeju-fare-under-100000.sh", every_secs: 3_600, timeout_secs: 120 } } };
+/** The fare's look every hour, which ends once a run reports the fare under 100,000 won. */
+const HOURLY: AutomationSchedule = { kind: "every_hours", hours: 1, time: "00:00" };
 const once = (date: string, time: string): AutomationSchedule => ({ kind: "once", date, time });
 
 const dailyMethod = (): AutomationMethod => ({ line: say("dailyMethod"), steps: [say("dailyStep1"), say("dailyStep2")], miss: say("dailyMiss") });
@@ -193,7 +200,7 @@ function automations(model: AutomationModel, nowMs: number): Automation[] {
     automation(AUTOMATION.board, say("boardName"), say("boardTask"), once(dayOf(at), "08:00"), { done: true, ended_at_unix_ms: at, thread: { number: THREAD.board, bot: BOT, state: "done" }, outcomes: { last: { at_unix_ms: at, outcome: "found", note: say("boardNote") }, found_at_unix_ms: at } }),
   ];
   if (model.registered !== null) list.push(automation(AUTOMATION.daily, say("dailyName"), say("dailyTask"), daily("09:00"), { origin: { thread: TALK, item: ITEM.dailyCard, draft: 0 }, method: dailyMethod(), next_run_at_unix_ms: nextAt(9, nowMs) }));
-  if (waitMade(model)) list.push(automation(AUTOMATION.wait, say("waitName"), say("waitTask"), FARE_CHECK, { origin: { thread: TALK, item: ITEM.waitMade }, method: { line: say("waitMethod") } }));
+  if (waitMade(model)) list.push(automation(AUTOMATION.wait, say("waitName"), say("waitTask"), HOURLY, { origin: { thread: TALK, item: ITEM.waitMade }, until: { done: say("waitUntil") }, method: { line: say("waitMethod") }, next_run_at_unix_ms: nextHour(nowMs) }));
   const call = asked(model, "call");
   if (call?.answered) {
     const nine = tomorrowNine(call.at);
