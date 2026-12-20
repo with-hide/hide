@@ -993,8 +993,9 @@ impl Runtime {
         let last = talk.is_some_and(|talk| {
             talk.last_turn && talk.held.as_ref().is_some_and(|held| held.item == item)
         });
-        // `3번 더` with no call held: the press itself, to the bot that asked.
-        let pressed = talk.is_some_and(|talk| talk.held.is_none() && talk.more_at == Some(item));
+        // `3번 더` with no call held: the press itself, to the bot that asked,
+        // never the held call it sent, which is a call by then.
+        let pressed = call.is_none() && talk.is_some_and(|talk| talk.more_at == Some(item));
         let answered = answered_question(&body.conversation.items, item);
         let caller = matches!(to, Route::Caller(_));
         let words = match (answered, author, call) {
