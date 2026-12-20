@@ -14530,6 +14530,14 @@
                     }
                 },
                 {
+                    "name": "--thread",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "thread"
+                    }
+                },
+                {
                     "name": "--json",
                     "required": false,
                     "requires": [],
@@ -15312,7 +15320,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:e9c1b97c90520ee95231890b3e972c87fc5e75f03683ce15c225b49080c68695",
+    "digest": "sha256:8577517a2c62e0b5b50a30f69578da243a7d04882dd990b74003c806c3910a27",
     "envelopes": {
         "access": {
             "answer": "value",
