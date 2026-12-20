@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 10's words (`practice/chapters/gitlab.ts`).
+// Flow 8's words (`practice/chapters/gitlab.ts`).
 const en = {
   "practice.gitlab.title": "GitLab",
   "practice.gitlab.summary": "Read a gitlab.com project's merge requests beside your GitHub pull requests",

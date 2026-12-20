@@ -44,7 +44,7 @@ import { TitleRow } from "./TitleRow";
 import { holdsCommandKey, hostBridge, readEditorAvailability } from "./host";
 import { RegionFailed, RenderBoundary, ShellFailed, SidebarFailed, TitleRowFailed } from "./RenderBoundary";
 import { focusedRemoteDevice, frontCheckout } from "./snapshot";
-import { OPEN_ANSWER_TIMEOUT_MS, openingProgress, startupScreen, waitingForSavedWorkspace } from "./navigation";
+import { arrivedPane, OPEN_ANSWER_TIMEOUT_MS, openingProgress, startupScreen, waitingForSavedWorkspace } from "./navigation";
 import { START_ANSWER_TIMEOUT_MS } from "./startAnswer";
 import { useShellStore } from "./store";
 import { remoteBridge } from "./remoteView";
@@ -451,6 +451,9 @@ function CenterScreen({ actions }: { actions: Actions }) {
       return;
     }
     if (progress === "landed") {
+      // The operator came here from elsewhere: the pane arrived at draws its ring once it holds the keys.
+      const arrived = arrivedPane(useShellStore.getState().rest, opening.target);
+      if (arrived) store.setArrival(arrived);
       // A Workspace already in front keeps an Overview the operator opened
       // over it while the core was still answering: the layer is theirs, not
       // the open's. From All projects or an Overview screen the Workspace
@@ -461,6 +464,18 @@ function CenterScreen({ actions }: { actions: Actions }) {
     }
     store.setOpening(store.screen?.kind === "workspace" ? null : { ...opening, failure: progress });
   }, [opening, progress]);
+  // An arrival not yet drawn ends with the operator's next key or press: what they do next is no longer the arrival.
+  const arrival = useUiStore((s) => s.arrival !== null);
+  useEffect(() => {
+    if (!arrival) return undefined;
+    const end = () => useUiStore.getState().setArrival(null);
+    window.addEventListener("keydown", end, true);
+    window.addEventListener("pointerdown", end, true);
+    return () => {
+      window.removeEventListener("keydown", end, true);
+      window.removeEventListener("pointerdown", end, true);
+    };
+  }, [arrival]);
   useEffect(() => {
     if (!opening || opening.failure) return undefined;
     const timer = window.setTimeout(() => {

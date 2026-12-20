@@ -1,37 +1,45 @@
-// Flow 6: handing a daily job to an automation, in seven steps. The learner
-// opens the sidebar's 자동화 row, makes the first starting point (the form
-// opens filled in), sees that 실행할 것 = 봇 would write it to a Hide Bot
-// bot's room instead and goes back to the agent, and sees the detail with its
-// next run. The night passes by
-// itself: the run starts at its time, its agent reads the issues and opens a
-// briefing, and the run stands in 읽을 것 marked 볼 것. Pressing that row opens
-// the run, with its terminal on the left and the briefing on the right.
+// Flow 14: a day with Hide, the default bot, as the learner's personal assistant (mission-169, round-3), the chapter the
+// What's new window's 1.5.1 automation highlight opens, third in the practice's 봇 사용법 section (threads are the
+// chapter before it). It opens in Hide's room on Hide telling what two of its automations found, each run's thread line
+// under its words. The learner hands it three more jobs in words: a daily look at a course's question board, answered with
+// a card to register (and one question the bot asks back), a wait on a flight's fare (a check the bot writes once and Hide
+// runs every hour) and a call for tomorrow morning, each made outright under the bot's answer. The practice then skips the
+// night: the call rings at the conversation's foot as that step comes up, and `했어` ends it; the 자동화 tab lists them
+// all, and the last card says what else to hand the bot (staged: no agent runs on a practice screen,
+// `../worlds/automation.ts`).
 
 import { chapter } from "../chapter";
-import { AUTOMATION_WORLD, NIGHT, RUN_PANE, isMade, runFinished, runViewed, type AutomationModel } from "../worlds/automation";
+import { AUTOMATION, AUTOMATION_WORLD, BOT, callMade, called, dailyCard, ITEM, MORNING, picked, registered, waitMade, type AutomationModel } from "../worlds/automation";
+
+/** The room's own conversation, which a thread open at the right has a box and lines of its own beside. */
+const TALK = "[data-desk-chat-drop]";
+const BOX = `${TALK} [data-desk-composer-input]`;
+/** Words typed into the room's box and sent with its button; the bot's tile brings the box back when the room was left. */
+const ask = (words: string) => ({ type: { input: BOX, words: `practice.automation.world.${words}`, open: `[data-sidebar-bot="${BOT}"]`, send: `${TALK} [data-desk-composer-send]` } });
 
 export default chapter<AutomationModel>({
   id: "automation",
-  number: 6,
-  version: 2,
-  since: "1.2.11",
+  number: 14,
+  section: "bots",
+  version: 5,
+  since: "1.5.1",
   world: AUTOMATION_WORLD,
   quest: true,
   preview: "automation",
   steps: [
-    // The row under 미션 opens the automation screen in the middle; with none made, it welcomes with three starting points.
-    { id: "open", quest: true, target: "[data-sidebar-automations]", side: "right", gesture: { click: true }, shown: "[data-automation-screen]" },
-    // A starting point opens the form filled in; it is read, changed and made like any other.
-    { id: "pick", quest: true, target: '[data-automation-example="briefing"]', side: "left", gesture: { click: true }, shown: "[data-automation-form]" },
-    // While Hide Bot is on, 실행할 것 = 봇 writes the task as a new post in a bot's room instead (PRD bot-automation B22, D-27).
-    { id: "bot", target: '[data-automation-runner="bot"]', side: "left", gesture: { click: true }, shown: '[data-automation-field="bot"]' },
-    // This one is the agent's: back to 에이전트, whose folder the briefing is written in.
-    { id: "agent", target: '[data-automation-runner="agent"]', side: "left", gesture: { click: true }, shown: '[data-automation-field="folder"]' },
-    // The make is a call the window waits on; the answer opens the new automation's detail, with its next run.
-    { id: "make", quest: true, target: "[data-automation-create]", side: "right", gesture: { click: true }, done: isMade },
-    // The night passes: the run starts at its time, then its agent opens a briefing and the run ends. The world begins it when the learner comes here.
-    { id: "morning", target: "[data-automation-runs]", side: "bottom", wait: true, enter: { kind: NIGHT, payload: {} }, done: runFinished },
-    // What waits for the learner is in 읽을 것, marked 볼 것; the row opens the run, its terminal beside what its agent opened.
-    { id: "result", quest: true, target: `[data-task-row="${RUN_PANE}"]`, side: "right", gesture: { click: true }, done: runViewed },
+    // The room opens on the bot telling what its automations found, each run's thread line under its words.
+    { id: "report", target: `${TALK} [data-scroll-anchor="${ITEM.told}"]`, side: "left", scene: 1500 },
+    // A job by the clock: the bot answers with a card to check, then asks one thing back once it is registered.
+    { id: "daily", quest: true, target: BOX, side: "inside", gesture: ask("dailyAsk"), done: dailyCard },
+    { id: "register", quest: true, target: "[data-auto-draft-register]", side: "left", gesture: { click: true }, done: registered },
+    { id: "question", quest: true, target: `${TALK} [data-desk-ask-choice="1"]`, side: "right", gesture: { click: true }, done: picked },
+    // A job by a condition, and a call: said whole, the bot makes each outright under its answer.
+    { id: "wait", quest: true, target: BOX, side: "inside", gesture: ask("waitAsk"), done: waitMade },
+    { id: "call", quest: true, target: BOX, side: "inside", gesture: ask("callAsk"), done: callMade },
+    // The practice skips to tomorrow 09:00 as the step comes up: the call rings at the conversation's foot.
+    { id: "morning", quest: true, target: '[data-auto-bottom-ask-choice="0"]', side: "left", enter: { kind: MORNING, payload: {} }, gesture: { click: true }, done: called },
+    { id: "glance", quest: true, target: '[data-room-panel-tab="automations"]', side: "left", gesture: { click: true }, shown: `[data-auto-row="${AUTOMATION.daily}"]` },
+    // What else the bot takes, said in words.
+    { id: "more", side: "center" },
   ],
 });

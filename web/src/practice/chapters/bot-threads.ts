@@ -1,4 +1,4 @@
-// Flow 15: a bot's threads (ADR 0066, The room conversation; room.md, A
+// Flow 13, the second of the bot section (스레드): a bot's threads (ADR 0066, The room conversation; room.md, A
 // thread's line and Opening a thread from a message), on the default bot,
 // Hide, with everyday asks (operator 2026-12-20). It starts in Hide's room,
 // where Hide answered a long ask, a four-day Jeju trip it writes up, by
@@ -21,7 +21,8 @@ const TALK_BOX = "[data-desk-chat-column] [data-desk-composer-input]";
 
 export default chapter<BotThreadsModel>({
   id: "bot-threads",
-  number: 15,
+  number: 13,
+  section: "bots",
   version: 1,
   since: "1.5.1",
   world: BOT_THREADS_WORLD,

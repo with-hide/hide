@@ -160,6 +160,30 @@
 }
 
 /*
+ * The keyboard pane's ring when the operator arrives at it from the sidebar, Ctrl+Tab, a list or a link while other
+ * panes share the screen (`PaneArriveRing`, operator decision 2026-12-20): drawn at once and faded out over
+ * --motion-pane-arrive seconds, once; at rest the pane wears no ring. A reduced-motion setting draws none.
+ */
+@theme inline {
+  --animate-pane-arrive: pane-arrive calc(var(--motion-pane-arrive) * 1s) ease-in-out 1 both;
+}
+@keyframes pane-arrive {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-pane-arrive {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/*
  * A status mark's one circle (`MarkCircle`, StatusMark, MissionNodeMark): a
  * change of state moves its colour and its fill over --motion-status-change
  * seconds, so a ring filling into a dot or a grey dot turning orange is seen
