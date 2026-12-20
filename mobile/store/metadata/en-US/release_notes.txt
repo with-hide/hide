@@ -1,6 +1,6 @@
-- Talk with a bot in one conversation; it opens a thread for long work by itself.
-- Ask "what did we decide last time?" and the bot finds it in past talks.
-- The terminal keys add Tab, Shift+Tab and all four arrows.
-- The app no longer drops right after connecting.
-- The conversation no longer jumps while scrolling or hides behind the keyboard.
-- Codex answers lose their stray citation marks.
+- Dictate and talk with a bot by voice, using the phone's own speech recognition.
+- Hand a bot a repeating check; it tells you only when there is something to see.
+- Your messages show as bubbles on the right, and a bot's steps fold into one line once it answers.
+- A bot's threads are listed by what is going on.
+- A bot's question card stays folded on every screen once you fold it.
+- Kept messages no longer redraw and flicker when a bot thread's page moves.
