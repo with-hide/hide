@@ -32,16 +32,16 @@ export const BOT_AUTOMATION_SCENES = [
 
 type SceneState = (typeof BOT_AUTOMATION_SCENES)[number]["state"];
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
 const BOT = "creator";
 /** The bot's lasting conversation, numbered past every thread as the core numbers it. */
-const TALK = 4_503_599_627_370_497;
+export const TALK = 4_503_599_627_370_497;
 /** The automation's one thread (S2, S5). */
 const THREAD = 170;
 
-const AGENTS: DeskAgent[] = [
+export const AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] },
 ];
 const CREATOR: DeskBot = { id: BOT, name: "크리에이터", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 14, running: 0 };
@@ -50,24 +50,24 @@ const DESK: DeskSection = { selection: { agent: "claude", model: null, effort: n
 const METHOD = { line: "내 브라우저(Aside)로 질문 게시판의 \"미답변\"을 봐요", steps: ["내 브라우저(Aside)로 인프런 강의 관리의 질문 게시판을 열어요.", "\"미답변\"만 골라요.", "제목, 올린 날, 링크를 모아 어제 목록과 견줘요."], miss: "로그인 화면이 나오거나 게시판이 안 열리면 못 봄으로 남겨요." };
 const daily = (time: string) => ({ kind: "daily", time }) as const;
 
-function automation(id: string, name: string, extra: Partial<Automation>): Automation {
-  return { id, name, task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", schedule: daily("09:00"), reads_as: daily("09:00"), next_run_at_unix_ms: null, agent: { kind: "claude" }, bot: { id: BOT }, running: false, done: false, unseen: 0, records: [], ...extra };
+export function automation(id: string, name: string, extra: Partial<Automation>, bot = BOT): Automation {
+  return { id, name, task: "하네스 강의 질문 중 아직 답 안 한 것 찾기", schedule: daily("09:00"), reads_as: daily("09:00"), next_run_at_unix_ms: null, agent: { kind: "claude" }, bot: { id: bot }, running: false, done: false, unseen: 0, records: [], ...extra };
 }
 
-function row(number: number, now: number, title: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow {
+export function row(number: number, now: number, title: string, extra: Partial<DeskThreadRow> = {}, bot = BOT): DeskThreadRow {
   const at = now - (200 - number) * MINUTE;
   return {
-    number, bot: BOT, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, agent: "claude",
+    number, bot, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, agent: "claude",
     title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
     ...extra,
   };
 }
 
 /** What the scene's room holds in one state: the conversation's items, the threads under them, the automations and what is open. */
-type Case = { items: DeskItem[]; rows: DeskThreadRow[]; asks: DeskThreadAsk[]; automations: Automation[]; thread: DeskThreadPage | null; tab: "overview" | "automations" | "threads" };
+export type Case = { items: DeskItem[]; rows: DeskThreadRow[]; asks: DeskThreadAsk[]; automations: Automation[]; thread: DeskThreadPage | null; tab: "overview" | "automations" | "threads" };
 
-const user = (id: number, at: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms: at, mentions: [], attachments: [] });
-const reply = (id: number, at: number, text: string, extra: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], ...extra });
+export const user = (id: number, at: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms: at, mentions: [], attachments: [] });
+export const reply = (id: number, at: number, text: string, extra: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], ...extra });
 
 function sceneCase(state: SceneState, now: number): Case {
   const at = (minutes: number) => now - minutes * MINUTE;
@@ -165,19 +165,19 @@ function sceneCase(state: SceneState, now: number): Case {
 }
 
 /** The section a core would send for the case's rows: a thread in 내 차례, then 작업 중, as the scene's stand-in. */
-function section(rows: DeskThreadRow[], asks: DeskThreadAsk[]): DeskThreadsSection {
+export function section(rows: DeskThreadRow[], asks: DeskThreadAsk[], bot = BOT): DeskThreadsSection {
   const asking = asks.map((ask) => ask.thread);
   const active = rows.filter((one) => ["thinking", "waiting", "working"].includes(one.state)).map((one) => one.number);
   const counts = { asking: asking.length, reads: 0, active: active.length };
   const talk: DeskThreadRow = { ...row(1, Date.now(), ""), number: TALK, source: "conversation" };
   return {
-    bots: [{ bot: BOT, conversation: talk, unread: false, turn: asking.length > 0, counts, more: false, parts: [], listed: rows.length, outside: [] }],
+    bots: [{ bot, conversation: talk, unread: false, turn: asking.length > 0, counts, more: false, parts: [], listed: rows.length, outside: [] }],
     rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active, reads: [], unread: false, asks, unreadable: false,
   } as DeskThreadsSection;
 }
 
 /** Answers the window's reads as the core does: the conversation's page, and the automation's thread's. */
-function answerReads(shown: Case, now: number): void {
+export function answerReads(shown: Case, now: number): void {
   const talk: DeskThreadPage = {
     row: { ...row(1, now, ""), number: TALK, source: "conversation" }, agent: "claude", model: null, effort: null,
     head: { item: 0, text: "", mentions: [], attachments: [], at_unix_ms: now - 3 * HOUR, is_start: true },
@@ -193,6 +193,29 @@ function answerReads(shown: Case, now: number): void {
   });
 }
 
+/**
+ * Seeds the window's stores with the room `shown` of the bot `bot` and opens it, its thread at the right or its tab;
+ * answers the cleanup that stops answering the window's reads.
+ */
+export function showRoom(shown: Case, desk: DeskSection, bot: string, theme: "dark" | "light", now: number): () => void {
+  answerReads(shown, now);
+  useShellStore.setState({
+    connection: "live", agents: [], desk, deskThreads: section(shown.rows, shown.asks, bot),
+    deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
+    rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: shown.asks.map((ask) => ask.thread) } }], workspaces: [] } },
+    access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+    pairing: NOTHING_UNDER_WAY,
+    usage: { nodes: [{ bots: [], projects_failed: false, agents: [] }] },
+    automations: { items: shown.automations, unseen: 0 },
+  } as never);
+  const front = openBot(DESK_ROOM_CLOSED, bot);
+  const room = shown.thread ? openThread(front, shown.thread.row.number, bot) : selectTab(front, shown.tab);
+  useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room } as never);
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  document.documentElement.classList.toggle("light", theme === "light");
+  return () => void configureDeskThreadCalls(null);
+}
+
 export function BotAutomationScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
   const theme = params.get("theme") === "light" ? "light" : "dark";
@@ -200,25 +223,7 @@ export function BotAutomationScene({ params }: { params: URLSearchParams }) {
   if (!BOT_AUTOMATION_SCENES.some((scene) => scene.state === state)) throw new Error(`Unknown bot automation scene ${state}`);
   const now = useMemo(() => Date.now(), []);
   const actions = useMemo(() => createActions(() => true), []);
-  useLayoutEffect(() => {
-    const shown = sceneCase(state, now);
-    answerReads(shown, now);
-    useShellStore.setState({
-      connection: "live", agents: [], desk: DESK, deskThreads: section(shown.rows, shown.asks),
-      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
-      rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: shown.asks.map((ask) => ask.thread) } }], workspaces: [] } },
-      access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
-      pairing: NOTHING_UNDER_WAY,
-      usage: { nodes: [{ bots: [], projects_failed: false, agents: [] }] },
-      automations: { items: shown.automations, unseen: 0 },
-    } as never);
-    const front = openBot(DESK_ROOM_CLOSED, BOT);
-    const room = shown.thread ? openThread(front, shown.thread.row.number, BOT) : selectTab(front, shown.tab);
-    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room } as never);
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    document.documentElement.classList.toggle("light", theme === "light");
-    return () => void configureDeskThreadCalls(null);
-  }, [state, theme, now]);
+  useLayoutEffect(() => showRoom(sceneCase(state, now), DESK, BOT, theme, now), [state, theme, now]);
   return (
     <TooltipProvider>
       <div className="flex h-screen min-h-0 bg-background text-foreground" data-bot-automation-scene={state}>
