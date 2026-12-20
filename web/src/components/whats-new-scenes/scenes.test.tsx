@@ -258,40 +258,79 @@ describe("the local Hide scene", () => {
 });
 
 describe("the Hide & Peek scene", () => {
-  it("presses the chord over another app, rings the window under the pointer, drags a region into the small window's box, sends the question and reads the answer there", async () => {
+  it("presses the chord over the open apps, rings each window the pointer passes, drags a region over the chat into the small window's box, sends the question and reads the answer there", async () => {
     const beats = [];
-    for (const at of [0, 1_000, 2_500, 3_200, 4_800, 5_500, SCENES["hide-peek"].stillAt]) {
+    for (const at of [0, 1_000, 1_800, 2_600, 3_800, 4_500, 6_300, 7_000, 8_200]) {
       const scene = await draw("hide-peek", at);
       beats.push([
         scene.dataset.sceneBeat,
         scene.querySelector("[data-scene-chord]") !== null,
-        scene.querySelector<HTMLElement>("[data-scene-app]")!.dataset.sceneRinged,
+        scene.querySelector<HTMLElement>("[data-scene-ring]")?.dataset.sceneRing ?? null,
         scene.querySelector<HTMLElement>("[data-scene-label]")?.dataset.sceneLabel ?? null,
         scene.querySelector("[data-scene-drag]") !== null,
+        scene.querySelector("[data-scene-region]")?.textContent ?? null,
         scene.querySelector("[data-ask-target-name]")?.textContent ?? null,
         scene.querySelector("textarea")?.value ?? null,
         scene.querySelector<HTMLElement>("[data-scene-talk]")?.dataset.sceneTalk ?? null,
       ]);
     }
     expect(beats).toEqual([
-      ["still", false, "false", null, false, null, null, null],
-      ["pressed", true, "true", "Messenger", false, null, "", null],
-      ["dragging", false, "false", "face", true, null, "", null],
-      ["picked", false, "false", "Messenger", false, "Messenger · picked area", "", null],
-      ["typing", false, "false", "Messenger", false, "Messenger · picked area", "When and where are we meeting?", null],
-      ["sent", false, "false", null, false, null, "", "thinking"],
-      ["answered", false, "false", null, false, null, "", "answered"],
+      ["desktop", false, null, null, false, null, null, null, null],
+      ["pressed", true, "browser", "Browser", false, null, null, "", null],
+      ["over-calendar", false, "calendar", "Calendar", false, null, null, "", null],
+      ["over-messenger", false, "messenger", "Messenger", false, null, null, "", null],
+      ["dragging", false, null, "face", true, null, null, "", null],
+      ["picked", false, null, "Messenger", false, "Messenger · picked area", "Messenger · picked area", "", null],
+      ["typing", false, null, "Messenger", false, "Messenger · picked area", "Messenger · picked area", "List just my to-dos from this chat", null],
+      ["sent", false, null, null, false, null, null, "", "thinking"],
+      ["answered", false, null, null, false, null, null, "", "answered"],
     ]);
   });
 
-  it("stills on the answer in the small window over the desk Hide, the overlay gone", async () => {
+  it("then writes the reply into the messenger's own box, asks once before the send, presses it and lands the message in the chat", async () => {
+    const beats = [];
+    for (const at of [9_000, 9_800, 10_400, 11_400, 11_900, 12_300, 12_700, SCENES["hide-peek"].stillAt]) {
+      const scene = await draw("hide-peek", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector<HTMLElement>("[data-scene-talk]")!.dataset.sceneTalk,
+        scene.querySelector("textarea")?.value ?? null,
+        scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox,
+        scene.querySelector<HTMLElement>('[data-scene-ask="talk"] [data-desk-item="ask"]')?.dataset.deskAskCard ?? null,
+        scene.querySelector("[data-scene-arrow]") !== null,
+        scene.querySelector('[data-scene-said="reply"]')?.textContent ?? null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["follow", "answered", "Reply to Junho: I'll", "empty", null, false, null],
+      ["asked-again", "filling", "", "empty", null, false, null],
+      ["filled", "filling", "", "filled", null, false, null],
+      ["confirm", "confirm", "", "filled", "waiting", false, null],
+      ["allowed", "sending", "", "filled", "answered", false, null],
+      ["pressing", "sending", "", "filled", "answered", true, null],
+      ["landed", "sending", "", "empty", "answered", false, "I'll be out front at 10"],
+      ["done", "done", "", "empty", "answered", false, "I'll be out front at 10"],
+    ]);
+  });
+
+  it("asks before the send with the product's own card: where it goes, the words, and its two answers", async () => {
+    const scene = await draw("hide-peek", 11_400);
+    const card = scene.querySelector('[data-scene-ask="talk"] [data-desk-ask-card="waiting"]')!;
+    expect(card.querySelector("[data-desk-ask-question]")?.textContent).toBe("Send this in Messenger “Weekend camping”?");
+    expect(card.textContent).toContain("I'll be out front at 10");
+    expect([...card.querySelectorAll("[data-desk-ask-choice]")].map((choice) => choice.textContent)).toEqual(["Send", "I'll do it"]);
+  });
+
+  it("stands three everyday apps on the desktop and stills on the reply sent, in the chat and told in the small window, the overlay gone", async () => {
     const scene = await draw("hide-peek", SCENES["hide-peek"].stillAt);
+    expect([...scene.querySelectorAll<HTMLElement>("[data-scene-app]")].map((app) => app.dataset.sceneApp)).toEqual(["calendar", "browser", "messenger"]);
     const ask = scene.querySelector('[data-scene-ask="talk"]')!;
-    expect(ask.textContent).toContain("When and where are we meeting?");
-    expect(ask.textContent).toContain("Next Tuesday at 7 PM, at the pasta place by the station.");
-    expect(ask.querySelector("[data-ask-talk-title]")?.textContent).toBe("Dinner plans");
+    expect(ask.textContent).toContain("List just my to-dos from this chat");
+    expect(ask.textContent).toContain("Shop before Saturday: meat and charcoal");
+    expect(ask.textContent).toContain("Sent it in Weekend camping.");
+    expect(ask.querySelector("[data-ask-talk-title]")?.textContent).toBe("Camping prep");
     expect(scene.querySelector<HTMLElement>("[data-scene-desk-hide]")?.dataset.sceneDeskHide).toBe("rest");
-    expect(scene.querySelector("[data-scene-region], [data-scene-label]")).toBeNull();
+    expect(scene.querySelector("[data-scene-ring], [data-scene-region], [data-scene-label], [data-scene-arrow]")).toBeNull();
   });
 });
 
