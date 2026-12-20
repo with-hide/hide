@@ -622,6 +622,18 @@ fn screen_path_note(language: crate::model::InterfaceLanguage) -> &'static str {
     }
 }
 
+/// The words `3번 더` stands as on the card it answered, in the core's
+/// interface language.
+fn more_words(language: crate::model::InterfaceLanguage) -> &'static str {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    match language {
+        English => "3 more exchanges",
+        Korean => "3번 더 주고받기",
+        Japanese => "あと3回やりとり",
+        SimplifiedChinese => "再交流3次",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -1849,17 +1861,5 @@ mod tests {
         assert!(text.contains("answered your question"), "{text}");
         let line = bot.runtime.desk.threads.line(1).unwrap();
         assert!(line.ask.is_none() && !line.folds(card));
-    }
-}
-
-/// The words `3번 더` stands as on the card it answered, in the core's
-/// interface language.
-fn more_words(language: crate::model::InterfaceLanguage) -> &'static str {
-    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
-    match language {
-        English => "3 more exchanges",
-        Korean => "3번 더 주고받기",
-        Japanese => "あと3回やりとり",
-        SimplifiedChinese => "再交流3次",
     }
 }

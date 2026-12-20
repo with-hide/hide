@@ -3326,6 +3326,9 @@ pub struct DeskLiveTurn {
 
 /// A call on Hide Bot's threads (`desk_thread_call` from a window, `hide
 /// thread` from an agent): exactly one of its kinds.
+// A call is read once from its frame and answered; its send's size is a
+// window's message, no list holds many.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeskThreadCall {

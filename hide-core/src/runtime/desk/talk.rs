@@ -1358,6 +1358,81 @@ pub(super) fn owes(line: &ThreadLine) -> bool {
             .is_some_and(|talk| !talk.for_room.is_empty())
 }
 
+impl Runtime {
+    /// Takes back each call that waited for its guest's seat longer than
+    /// an automation run's message may (`SEAT_WAIT_MS`, 5 minutes): its
+    /// count goes back, the thread says so (`seats_full`), and the bot that
+    /// called is told (PRD bot-to-bot-talk 5, 손님 봇의 자리가 꽉 참).
+    pub(super) fn desk_talk_seat_waits(&mut self, now: u64) -> bool {
+        let late: Vec<(u64, u64, String)> = self
+            .desk
+            .threads
+            .lines()
+            .filter_map(|line| {
+                let host = line.host?;
+                let since = line.line_since_ms?;
+                let bot = line.lead.clone()?;
+                (now.saturating_sub(since) >= crate::runtime::automations::SEAT_WAIT_MS)
+                    .then_some((host, line.number, bot))
+            })
+            .collect();
+        let mut changed = false;
+        for (host, seat_line, guest) in late {
+            let taken: Vec<DeskQueuedMessage> = match self.desk.threads.body_mut(seat_line) {
+                Some(body) => {
+                    let (calls, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut body.queued)
+                        .into_iter()
+                        .partition(|message| message.call.is_some());
+                    body.queued = rest;
+                    calls
+                }
+                None => continue,
+            };
+            self.desk.threads.changed(seat_line);
+            for message in taken {
+                let DeskThreadOpener::Bot { id: from, .. } = &message.author else {
+                    continue;
+                };
+                if let (Some(talk), Some(intent)) = (
+                    self.desk
+                        .threads
+                        .line_mut(host)
+                        .and_then(|line| line.talk.as_mut()),
+                    message.intent.as_deref(),
+                ) {
+                    talk.give_back(from, intent);
+                }
+                self.push_notice(host, DeskNotice::SeatsFull, None, Some(guest.clone()));
+                let notice = self
+                    .desk
+                    .threads
+                    .body(host)
+                    .and_then(|body| body.conversation.items.last())
+                    .map(DeskItem::id);
+                let route = self
+                    .desk
+                    .threads
+                    .line(host)
+                    .and_then(|line| self.talk_route(line, from).ok());
+                if let (Some(notice), Some(route)) = (notice, route) {
+                    let _ = self.desk_talk_hand(host, route, from, notice);
+                }
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.talk_seats_full",
+                    "thread": host,
+                    "seat_line": seat_line,
+                }));
+                changed = true;
+            }
+        }
+        if changed {
+            self.desk_talk_hand_rooms();
+        }
+        changed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::Receiver;
@@ -1965,80 +2040,5 @@ mod tests {
             name: "tool".into(),
         };
         assert_eq!(Talking::of(&message(connection, None), 4), None);
-    }
-}
-
-impl Runtime {
-    /// Takes back each call that waited for its guest's seat longer than
-    /// an automation run's message may (`SEAT_WAIT_MS`, 5 minutes): its
-    /// count goes back, the thread says so (`seats_full`), and the bot that
-    /// called is told (PRD bot-to-bot-talk 5, 손님 봇의 자리가 꽉 참).
-    pub(super) fn desk_talk_seat_waits(&mut self, now: u64) -> bool {
-        let late: Vec<(u64, u64, String)> = self
-            .desk
-            .threads
-            .lines()
-            .filter_map(|line| {
-                let host = line.host?;
-                let since = line.line_since_ms?;
-                let bot = line.lead.clone()?;
-                (now.saturating_sub(since) >= crate::runtime::automations::SEAT_WAIT_MS)
-                    .then_some((host, line.number, bot))
-            })
-            .collect();
-        let mut changed = false;
-        for (host, seat_line, guest) in late {
-            let taken: Vec<DeskQueuedMessage> = match self.desk.threads.body_mut(seat_line) {
-                Some(body) => {
-                    let (calls, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut body.queued)
-                        .into_iter()
-                        .partition(|message| message.call.is_some());
-                    body.queued = rest;
-                    calls
-                }
-                None => continue,
-            };
-            self.desk.threads.changed(seat_line);
-            for message in taken {
-                let DeskThreadOpener::Bot { id: from, .. } = &message.author else {
-                    continue;
-                };
-                if let (Some(talk), Some(intent)) = (
-                    self.desk
-                        .threads
-                        .line_mut(host)
-                        .and_then(|line| line.talk.as_mut()),
-                    message.intent.as_deref(),
-                ) {
-                    talk.give_back(from, intent);
-                }
-                self.push_notice(host, DeskNotice::SeatsFull, None, Some(guest.clone()));
-                let notice = self
-                    .desk
-                    .threads
-                    .body(host)
-                    .and_then(|body| body.conversation.items.last())
-                    .map(DeskItem::id);
-                let route = self
-                    .desk
-                    .threads
-                    .line(host)
-                    .and_then(|line| self.talk_route(line, from).ok());
-                if let (Some(notice), Some(route)) = (notice, route) {
-                    let _ = self.desk_talk_hand(host, route, from, notice);
-                }
-                crate::diagnostic!(json!({
-                    "component": "desk",
-                    "kind": "desk.talk_seats_full",
-                    "thread": host,
-                    "seat_line": seat_line,
-                }));
-                changed = true;
-            }
-        }
-        if changed {
-            self.desk_talk_hand_rooms();
-        }
-        changed
     }
 }
