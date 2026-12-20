@@ -56,6 +56,8 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   // Another agent picked for thread 42's next turn on a computer that takes it (`switches`, mission-163).
   let waiting: Pick | null = null;
   const revs: Record<number, number> = {};
+  /** The cards the operator folded, by thread, as the core keeps them (`desk_ask_fold`). */
+  const folded: Record<number, number[]> = {};
   let posted: { text: string; files: PhoneFile[] } | null = null;
   // The thread the phone opened from a message of the conversation.
   let opened: { item: number; text: string } | null = null;
@@ -111,6 +113,8 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
       head: { item: 1, text: shown.title, mentions: [], files: [], at_unix_ms: shown.at_unix_ms },
       items: [{ kind: "ask", id: 3, question: "다크 모드도 찍을까요?", choices: ["네", "라이트만"], session: null, at_ms: at(4), answer: null, replaced: false }],
       more: false, queued: [], selection: threadPick,
+      // Folded, the card is no longer the thread's question, as the core says it.
+      ...(folded[43]?.includes(3) ? { folded_asks: [3] } : { question: { id: "desk:43:3", since_unix_ms: at(4), ask: { kind: "bot" as const, line: "다크 모드도 찍을까요?" } }, question_folds: true }),
     };
     if (authors() && shown.line?.kind === "text") return {
       row: shown,
@@ -192,5 +196,12 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
     if (pick.effort !== undefined) into.effort = pick.effort;
     if ("thread" in pick) revs[pick.thread] = (revs[pick.thread] ?? 1) + 1;
   };
-  return { frame, answer, select };
+  /** `×` or `다시 보기` on a card, as the core's `desk_ask_fold` keeps it: it moves the thread's row's revision, so the phone reads it again. */
+  const fold = (id: string, status: string) => {
+    const [, thread, item] = /^desk:(\d+):(\d+)$/.exec(id)!.map(Number);
+    const now = (folded[thread!] ?? []).filter((one) => one !== item);
+    folded[thread!] = status === "dismissed" ? [...now, item!] : now;
+    revs[thread!] = (revs[thread!] ?? 1) + 1;
+  };
+  return { frame, answer, select, fold };
 }

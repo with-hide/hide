@@ -1041,6 +1041,13 @@ impl Runtime {
             None => return Err("thread_not_found".into()),
         };
         self.desk_fill_chips(&mut page_items);
+        let folded_asks: Vec<u64> = page_items
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::Ask { id, .. } if line.folds(*id) => Some(*id),
+                _ => None,
+            })
+            .collect();
         let index = self.desk_card_index();
         let mut cards = self.desk_thread_cards(&index, &line.spawned);
         let spawned = line
@@ -1185,6 +1192,7 @@ impl Runtime {
             question: asked.question,
             question_folds: asked.folds,
             held_question: asked.held,
+            folded_asks,
             context: self.desk.threads.context(thread).map(Into::into),
             newer,
             ended: None,

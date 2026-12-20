@@ -355,6 +355,25 @@ pub(super) fn seen_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &
     .into_bytes())
 }
 
+/// A phone's `×` or `다시 보기` on a thread's question card: the desktop's
+/// own `desk_ask_fold`, which the core judges as it judges a window's.
+pub(super) fn ask_fold_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &'static str> {
+    if bots.bots.is_empty() {
+        return Err("desk_off");
+    }
+    let id = message.get("id").and_then(Value::as_str).ok_or("invalid_request")?;
+    let status = match message.get("status").and_then(Value::as_str) {
+        Some(status @ ("open" | "dismissed")) => status,
+        _ => return Err("invalid_request"),
+    };
+    Ok(json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "desk_ask_fold",
+        "payload": {"id": id, "status": status},
+    })
+    .to_string()
+    .into_bytes())
+}
+
 /// A phone's pick for a bot's next post or a thread's next turns
 /// (mission-135): the agent, model, effort and profile its box's agent bar
 /// changed, as the desktop's bar sends them.
@@ -676,6 +695,21 @@ mod tests {
         assert_eq!(event["kind"], "desk_thread_seen");
         assert_eq!(event["payload"], json!({"thread": 2, "through": 9}));
         assert!(seen_event(&json!({"thread": 2}), &bots(&["hide"])).is_err());
+    }
+
+    /// A phone's `×` and `다시 보기` on a question card reach the core as the
+    /// desktop's `desk_ask_fold`, so the fold stands on every screen.
+    #[test]
+    fn a_phone_s_card_fold_is_the_desktop_s_ask_fold() {
+        let message = json!({"type": "bot_ask_fold", "id": "desk:4:9", "status": "dismissed"});
+        assert_eq!(ask_fold_event(&message, &bots(&[])).err(), Some("desk_off"));
+        let event: Value =
+            serde_json::from_slice(&ask_fold_event(&message, &bots(&["hide"])).unwrap()).unwrap();
+        assert_eq!(event["kind"], "desk_ask_fold");
+        assert_eq!(event["payload"], json!({"id": "desk:4:9", "status": "dismissed"}));
+        let bad = json!({"type": "bot_ask_fold", "id": "desk:4:9", "status": "gone"});
+        assert_eq!(ask_fold_event(&bad, &bots(&["hide"])).err(), Some("invalid_request"));
+        assert!(ask_fold_event(&json!({"status": "open"}), &bots(&["hide"])).is_err());
     }
 
     /// mission-135: a phone's agent bar reaches the core as the desktop's

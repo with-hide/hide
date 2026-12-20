@@ -352,6 +352,11 @@ export function startTopic(bot: string): boolean {
   return call(requestId(), { topic: { bot } }, { kind: "topic" });
 }
 
+/** `×` or `다시 보기` on a thread's question card `id` (`desk:<thread>:<item>`), kept in the computer's core. */
+export function foldAsk(id: string, status: "open" | "dismissed"): void {
+  sendMessage({ type: "bot_ask_fold", id, status });
+}
+
 /** The thread whose page this phone shows, or none: the computer reads it while it is open. */
 export function viewThread(thread: number | null): void {
   sendMessage({ type: "bot_viewing", thread });

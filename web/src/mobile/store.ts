@@ -3,7 +3,6 @@
 // can stay dimmed under the unreachable line (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
-import { standingFolds, type QuestionFolds } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -267,7 +266,7 @@ export function withoutEnded(answers: Record<string, ChoiceState>, key: AgentKey
   return Object.fromEntries(Object.entries(answers).filter(([identity]) => !gone.has(identity)));
 }
 
-type PhoneState = QuestionFolds & {
+type PhoneState = {
   /** The sample host is open (demoSocket.ts): every host name is marked as sample data and nothing is stored. */
   demo: boolean;
   screen: Screen;
@@ -346,6 +345,8 @@ type PhoneState = QuestionFolds & {
    * so, so talk mode's turns go to a computer before it unmarked, since it refuses a send field it does not know.
    */
   spokenPosts: boolean;
+  /** Whether the open computer folds a Hide Bot thread's question card in its core (`ask_fold` in its hello on this page, `bot_ask_fold`); false until it says so, so a card on a computer before it shows no `×`. */
+  askFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
@@ -497,6 +498,7 @@ const initial: PhoneState = {
   sentFiles: false,
   switches: false,
   spokenPosts: false,
+  askFolds: false,
   queues: false,
   terminalKeys: false,
   files: [],
@@ -530,7 +532,6 @@ const initial: PhoneState = {
   botPage: null,
   botTalk: null,
   botRoomOlder: null,
-  foldedQuestions: {},
   botDrafts: {},
   botSending: null,
   botRefusal: null,
@@ -607,6 +608,7 @@ export function applyFrame(frame: ServerFrame): void {
         sentFiles: frame.sent_files === true,
         switches: frame.switch === true,
         spokenPosts: frame.spoken === true,
+        askFolds: frame.ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
       });
@@ -662,7 +664,6 @@ export function applyFrame(frame: ServerFrame): void {
       const thread = open === null || state.threadOpen === talk ? null : state.threadOpen;
       patch({
         bots,
-        foldedQuestions: standingFolds(state.foldedQuestions, bots),
         botOpen: open,
         threadOpen: thread,
         ...(open === null ? { startOpen: null, threadsOpen: false, talkSeek: null, botTalk: null } : {}),

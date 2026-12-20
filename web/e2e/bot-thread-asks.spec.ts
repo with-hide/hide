@@ -111,20 +111,26 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     const asking = page.locator('[data-desk-line="1"][data-desk-line-state="asking"]');
     await expect(asking).toBeVisible();
 
-    // The card's own × only changes this window. Returning to the thread keeps it folded, still asking.
+    // The card's × folds it in the core, as the tray's × does, so the fold stands on every screen and after a restart:
+    // the thread asks nothing and its tray is empty. Returning to the thread keeps it folded, and 다시 보기 opens it
+    // again, asking again and still read.
     const cardRow = thread.locator("[data-desk-message-grouped]").filter({ has: page.locator("[data-desk-ask-card]") });
     await cardRow.hover();
     await expect(cardRow.locator("time")).toBeVisible();
     await thread.locator("[data-desk-ask-collapse]").click();
+    await expect(thread.locator("[data-desk-ask-reopen]")).toBeVisible();
     await cardRow.hover();
     await expect(cardRow.locator("time")).toHaveCount(0);
     await expect(thread.locator("[data-desk-message-head] time").last()).toBeVisible();
-    await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText(QUESTION);
-    await expect(asking).toBeVisible();
+    await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveCount(0);
+    await expect(asking).toHaveCount(0);
     await thread.locator("[data-desk-thread-back]").click();
-    await asking.locator("[data-desk-line-open]").click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     await thread.locator("[data-desk-ask-reopen]").click();
     await expect(thread.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
+    await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText(QUESTION);
+    await expect(asking).toBeVisible();
+    await expect(line).toHaveCount(0);
 
     // The tray's × folds it: struck through with 되돌리기 while the thread stays open, and the thread asks nothing.
     await tray.locator("[data-desk-thread-ask-dismiss]").click();
@@ -137,7 +143,9 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     await expect(asking).toBeVisible();
     await expect(line).toHaveCount(0);
 
+    // Folded, the card still takes the box's reply.
     await thread.locator("[data-desk-ask-collapse]").click();
+    await expect(thread.locator("[data-desk-ask-reopen]")).toBeVisible();
     const input = thread.locator("[data-desk-composer-input]");
     await input.fill("그대로 두세요");
     await input.press("Enter");

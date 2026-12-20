@@ -2,7 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
-import { changeBox, type DeskBox, type QuestionFolds } from "./deskBoxes";
+import { changeBox, type DeskBox } from "./deskBoxes";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
 import { create } from "zustand";
@@ -327,7 +327,7 @@ export type PendingTrash = {
 /** The checkout an Explorer change names: its root and its device, and `desk` for Desk's Explorer, which changes its session's checkout rather than the one in front (PRD desk-2-ui B35). */
 export type ExplorerTarget = { root: string; device_id?: string; desk?: true };
 
-type UiStore = QuestionFolds & {
+type UiStore = {
   screen: Screen | null;
   /**
    * The paired machine whose own Hide screen this window shows in place of
@@ -668,7 +668,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteScreenView: (remoteScreenView) => set({ remoteScreenView }),
   remoteShowing: {},
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
-  foldedQuestions: {},
   deskBoxes: {},
   setDeskBox: (key, change) => set((state) => ({ deskBoxes: changeBox(state.deskBoxes, key, change) })),
   botDelete: null,

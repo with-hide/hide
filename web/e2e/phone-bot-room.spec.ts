@@ -353,9 +353,10 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   await expect(room).toBeVisible();
 });
 
-// The phone leaves the thread to show its list. The card's fold survives that trip, and the box still sends to the same thread.
+// The card's fold is the computer's (`bot_ask_fold`): the phone leaves the thread to show its list, the fold survives that
+// trip, and the box still sends to the same thread.
 test("fold a question on the phone, come back, reopen it and reply from the box while folded", async ({ page, relay }) => {
-  relay.state.bots = relay.state.botRoom = relay.state.botTalk = true;
+  relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = true;
   relay.state.interfaceLanguage = "ko";
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
@@ -369,6 +370,7 @@ test("fold a question on the phone, come back, reopen it and reply from the box 
   await expect(thread.locator("[data-desk-ask-question]")).toHaveText("다크 모드도 찍을까요?");
   await screenshot(page, "phone-ask");
   await collapse.tap();
+  await expect.poll(() => relay.received.filter((one) => one.type === "bot_ask_fold")).toMatchObject([{ id: "desk:43:3", status: "dismissed" }]);
   await expect(thread.locator("[data-desk-ask-reopen]")).toHaveText("Hide의 질문 · 다시 보기");
   await screenshot(page, "phone-fold");
   await page.locator('[data-phone-back="thread"]').tap();

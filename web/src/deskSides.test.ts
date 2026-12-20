@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createActions } from "./actions";
-import { foldQuestion } from "./deskBoxes";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
 import { installDeskRoom, type DeskRoomSide } from "./deskSides";
 import type { DeskBotSide, DeskSection, DeskThreadsSection } from "./snapshot";
@@ -227,19 +226,4 @@ describe("each bot room's right side", () => {
     actions.openDeskThread(4, "hide");
     expect(named).toEqual([]);
   });
-});
-
-it("keeps a folded card when read or behind another call and releases it on replacement or removal even outside Desk", () => {
-  const ask = (thread: number, item: number, kind = "bot") => ({ thread, id: `desk:${thread}:${item}`, ask: { kind, line: "Ready?" } });
-  const publish = (asks: ReturnType<typeof ask>[], resting: ReturnType<typeof ask>[] = [], unreadable = false) =>
-    useShellStore.setState({ deskThreads: { asks, resting, unreadable } as unknown as DeskThreadsSection });
-  for (const thread of [1, 2, 3, 4]) useUiStore.setState(foldQuestion(thread, 8));
-  publish([], [], true);
-  expect(useUiStore.getState().foldedQuestions).toEqual({ 1: 8, 2: 8, 3: 8, 4: 8 });
-  publish([ask(1, 8), ask(3, 12, "approval"), ask(4, 9)], [ask(2, 8)]);
-  expect(useUiStore.getState().foldedQuestions).toEqual({ 1: 8, 2: 8, 3: 8 });
-  publish([ask(3, 12, "session")], [ask(1, 8)]);
-  expect(useUiStore.getState().foldedQuestions).toEqual({ 1: 8, 3: 8 });
-  publish([]);
-  expect(useUiStore.getState().foldedQuestions).toEqual({});
 });
