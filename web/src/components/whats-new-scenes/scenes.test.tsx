@@ -179,10 +179,10 @@ describe("the Hide Bot scene", () => {
     ]);
   });
 
-  // Since round-3 개요's 다음 자동화 is the automation's card folded, which names no run's thread: the card stands from the
-  // first frame to the last.
-  it("lists the automation in 개요 as its folded card from the first frame to the last", async () => {
-    const cardOf = async (at: number) => (await draw("hide-bots", at)).querySelector('[data-desk-glance-automation="market-briefing"] [data-auto-card-look="fold"]');
+  // 개요's 다가오는 자동화 lists the automation as its row (operator 2026-12-20, option A), which names no run's thread: the
+  // row stands from the first frame to the last.
+  it("lists the automation in 개요 as its row from the first frame to the last", async () => {
+    const cardOf = async (at: number) => (await draw("hide-bots", at)).querySelector('[data-desk-glance-upcoming] [data-auto-row="market-briefing"]');
     expect(await cardOf(0)).not.toBeNull();
     expect(await cardOf(SCENES["hide-bots"].stillAt)).not.toBeNull();
   });

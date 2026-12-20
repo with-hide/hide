@@ -78,7 +78,7 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await page.keyboard.press("Escape");
     // 개요: none of its automations runs on its own yet, so its 자동화 part keeps its line and `＋ 새 자동화`
     // (mission-132 three-asks 3), which opens the same form in a dialog over the bot, 실행할 것 this bot, fixed; Esc
-    // makes nothing, and 만들기 closes it with the bot in front, 개요 now showing the new one as its folded card.
+    // makes nothing, and 만들기 closes it with the bot in front, 개요's 다가오는 자동화 now listing the new one as its row.
     const dialog = page.locator("[data-automation-dialog]");
     await page.locator('[data-room-panel-tab="overview"]').click();
     await page.locator("[data-desk-glance-automation-new]").click();
@@ -98,7 +98,7 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await dialog.locator("[data-automation-create]").click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
-    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(1);
+    await expect(page.locator("[data-desk-glance-upcoming] [data-auto-row]")).toHaveCount(1);
     await expect(page.locator("[data-desk-glance-automations-all]")).toHaveAttribute("data-desk-glance-automations-all", "2");
     await page.locator('[data-room-panel-tab="automations"]').click();
     await expect(page.locator("[data-auto-row]")).toHaveCount(2);

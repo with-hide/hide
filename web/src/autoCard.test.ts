@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoGroup, autoKind, automationOfThread, autoMark, bottomAsks, drawnItem, endText, lastText, newestCards, replyCards, rowLine, rowWhen, runShow, threadAuto, whenLine, type AutoFacts, type Words } from "./autoCard";
+import { autoGroup, autoGroups, autoKind, automationOfThread, autoMark, bottomAsks, drawnItem, endText, lastText, newestCards, replyCards, rowLine, rowNext, rowWhen, runShow, threadAuto, upcomingAutomations, whenLine, type AutoFacts, type Words } from "./autoCard";
 import type { DeskItem } from "./snapshot";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { Automation } from "./snapshot";
@@ -22,16 +22,18 @@ describe("groups and dots", () => {
     expect(autoMark(facts({ paused: { reason: "unchecked", at_unix_ms: NOW } }))).toBe("ask");
   });
 
-  it("keeps a stop the operator made, or the thread they deleted, quiet and dimmed in its own group (decision 22)", () => {
+  it("puts a stop the operator made, or the thread they deleted, quiet and dimmed in 꺼짐, whether it ran or not (decision 22)", () => {
     const deleted = facts({ thread: thread(), paused: { reason: "thread_deleted", at_unix_ms: NOW } });
-    expect([autoGroup(deleted), autoMark(deleted)]).toEqual(["watch", "off"]);
-    expect(autoGroup(facts({ paused: { reason: "operator", at_unix_ms: NOW } })), "one that never ran stays planned").toBe("planned");
+    expect([autoGroup(deleted), autoMark(deleted)]).toEqual(["off", "off"]);
+    const neverRan = facts({ paused: { reason: "operator", at_unix_ms: NOW } });
+    expect(autoGroup(neverRan), "one off that never ran is off, not planned (operator 2026-12-20)").toBe("off");
+    expect(rowLine(neverRan, words).text).toBe("아직 안 돌았어요");
   });
 
   it("says a found last run green unless it only collects, which stays watched (S8)", () => {
     const found = { thread: thread(), outcomes: { last: { at_unix_ms: NOW, outcome: "found" as const } } };
     expect([autoGroup(facts(found)), autoMark(facts(found))]).toEqual(["say", "read"]);
-    expect(autoGroup(facts({ ...found, notify: "collect" }))).toBe("watch");
+    expect(autoGroup(facts({ ...found, notify: "collect" }))).toBe("on");
   });
 
   it("words one that collects as kept in its thread, not told (S8)", () => {
@@ -41,16 +43,37 @@ describe("groups and dots", () => {
     expect(rowLine(facts({ thread: thread(), outcomes: { last: { at_unix_ms: NOW, outcome: "nothing" }, quiet: 1, found_at_unix_ms: NOW } }), words).text).toBe("조용히 1번 · 마지막으로 찾은 때 오늘 00:00");
   });
 
-  it("plans a once time and one not run yet, and ends one whose day passed or whose once run is over", () => {
-    expect(autoGroup(facts({ schedule: { kind: "once", date: "2026-12-24", time: "09:00" } }))).toBe("planned");
-    expect(autoGroup(facts())).toBe("planned");
-    expect(autoGroup(facts({ thread: thread(), outcomes: { last: { at_unix_ms: NOW, outcome: "nothing" }, quiet: 2 } }))).toBe("watch");
+  it("keeps a once time, one not run yet and one that ran on, and ends one whose day passed or whose once run is over", () => {
+    expect(autoGroup(facts({ schedule: { kind: "once", date: "2026-12-24", time: "09:00" } }))).toBe("on");
+    expect(autoGroup(facts())).toBe("on");
+    expect(autoGroup(facts({ thread: thread(), outcomes: { last: { at_unix_ms: NOW, outcome: "nothing" }, quiet: 2 } }))).toBe("on");
     expect(autoGroup(facts({ ended_at_unix_ms: NOW }))).toBe("ended");
     expect(autoGroup(facts({ schedule: { kind: "once", date: "2026-12-18", time: "09:00" }, next_run_at_unix_ms: null, done: true }))).toBe("ended");
     // A once call that calls now, or is called again later, has not ended (S7).
     const calling = facts({ schedule: { kind: "once", date: "2026-12-18", time: "09:00" }, next_run_at_unix_ms: null, notify: "call", thread: thread({ item: 3, question: "서류", at_ms: NOW, call: true }) });
     expect([autoGroup(calling), autoMark(calling)]).toEqual(["say", "ask"]);
     expect(autoGroup(facts({ schedule: { kind: "once", date: "2026-12-18", time: "09:00" }, next_run_at_unix_ms: null, again_at_unix_ms: NOW + 1 }))).not.toBe("ended");
+  });
+});
+
+// Operator 2026-12-20, option A (Doop page C0recfoH_I): 켜짐 stands the soonest first, 개요 lists the next three that run on
+// their own, and a row's right end says when it runs next, within the hour as minutes from now.
+describe("when it runs next", () => {
+  const at = (id: string, next: number | null, extra: Partial<AutoFacts> = {}) => facts({ id, next_run_at_unix_ms: next, ...extra });
+
+  it("orders 켜짐 by the next time, a wait with none last, and lists the next three that run on their own", () => {
+    const wait = { kind: "wait", target: { pr: 4139 } } as AutoFacts["schedule"];
+    const list = [at("later", NOW + 5 * 3_600_000), at("wait", null, { schedule: wait, reads_as: wait }), at("soon", NOW + 60_000), at("off", NOW + 1, { paused: { reason: "operator", at_unix_ms: NOW } }), at("again", NOW + 9 * 3_600_000, { again_at_unix_ms: NOW + 120_000 })];
+    expect(autoGroups(list).on.map((one) => one.id)).toEqual(["soon", "again", "later", "wait"]);
+    expect(upcomingAutomations([...list, at("last", NOW + 6 * 3_600_000)], 3).map((one) => one.id)).toEqual(["soon", "again", "later"]);
+  });
+
+  it("says minutes from now within the hour, the day and time past it, and nothing while off", () => {
+    expect(rowNext(at("a", NOW + 23 * 60_000), words)).toBe("23분 뒤 · 00:23");
+    expect(rowNext(at("a", NOW + 9 * 3_600_000), words)).toBe("오늘 09:00");
+    expect(rowNext(at("a", NOW + 33 * 3_600_000), words)).toBe("내일 09:00");
+    expect(rowNext(at("a", NOW + 60_000, { paused: { reason: "operator", at_unix_ms: NOW } }), words)).toBeNull();
+    expect(rowNext(at("a", NOW + 60_000, { running: true }), words)).toBe("도는 중");
   });
 });
 
@@ -160,7 +183,7 @@ describe("an older Mac's automations", () => {
   const older = { id: "old", name: "새 댓글 확인", schedule: { kind: "daily", time: "14:00" }, next_run_at_unix_ms: NOW + 3_600_000, running: false, records: [{ kind: "run" }] } as AutoFacts;
 
   it("reads as a watched row since the update, with no card, no question and no thread mark", () => {
-    expect([autoGroup(older), autoMark(older)]).toEqual(["watch", "rest"]);
+    expect([autoGroup(older), autoMark(older)]).toEqual(["on", "rest"]);
     expect(lastText(older, words)).toBe("업데이트 뒤 아직 안 돌았어요");
     expect(endText(older, t, "ko")).toBe("끌 때까지");
     expect(replyCards({ id: 2 }, [older], 1, new Map())).toEqual([]);
