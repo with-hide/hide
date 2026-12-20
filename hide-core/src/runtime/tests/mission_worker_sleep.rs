@@ -208,6 +208,27 @@ pub(super) fn letters_from(runtime: &mut Runtime, letters: &[(&str, &str, &str)]
     ids
 }
 
+/// The reply `from` writes to letter `id` with `hide letter reply`, as the
+/// store keeps it.
+pub(super) fn reply(runtime: &mut Runtime, from: &str, id: &str) -> String {
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let reply = crate::delivery::mailbox::apply(
+        &mut ledger,
+        &actor(from),
+        None,
+        &crate::delivery::Command::Reply {
+            id: id.into(),
+            intent: format!("reply-{id}"),
+            body: "Noted".into(),
+            now: false,
+        },
+        unix_milliseconds(),
+    )
+    .unwrap();
+    runtime.publish_delivery(Arc::new(ledger), true);
+    reply["id"].as_str().unwrap().to_owned()
+}
+
 pub(super) fn phase(runtime: &Runtime, pane: &str) -> Option<SleepPhase> {
     runtime
         .snapshot
@@ -1171,7 +1192,7 @@ fn a_reported_child_waits_for_its_own_working_child() {
 /// The child's next letter to its parent that is not a report, or a
 /// `request` or `block` sent to it before it sleeps, drops its report's
 /// mark, and so does any letter of the parent's while the child waits on
-/// its answer; another letter to it (a reply) leaves it.
+/// its answer; another letter to it (a report or a progress) leaves it.
 #[test]
 fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
     let mut runtime = live(session("w-order:t1", Some("working")));
@@ -1188,16 +1209,16 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
     }
     // The child's requests above still wait on its parent's answer, which
     // any letter of the parent's is (`Ledger::wakes`): a child that waits
-    // on no answer of its parent keeps its mark through a reply or a
+    // on no answer of its parent keeps its mark through a report or a
     // progress letter, and loses it to the answer its request waits on.
     let mut runtime = live(session("w-order:t1", Some("working")));
     letter_from(&mut runtime, WORKER, LEAD, "report");
-    let reply = letter(&mut runtime, WORKER, "reply");
+    let report = letter(&mut runtime, WORKER, "report");
     let progress = letter(&mut runtime, WORKER, "progress");
     assert_eq!(marks(&runtime), ["agent-2"]);
     // Taken in first: a letter still waiting for the child when it asks
     // would be its request's answer at once (`mailbox::link_answers`).
-    for id in [&reply, &progress] {
+    for id in [&report, &progress] {
         edit_letter(&mut runtime, id, |letter| {
             letter.state = State::Delivered;
             letter.hook_confirmed = Some(true);
@@ -1211,6 +1232,48 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
         marks(&runtime).is_empty(),
         "the answer its request waits on"
     );
+}
+
+/// The parent's `hide letter reply` to its child's report, which waited on
+/// no answer, wakes the child Hide put to sleep after that report, while a
+/// report of the parent's to it waits for the next wake (B3): a reply
+/// answers what its recipient said, so it reaches the child asleep as it
+/// would awake (the incident of mission-174, 2026-12-21: a worker's report
+/// asked for a decision, it slept 26 seconds later, and its Conductor's
+/// reply waited four hours).
+#[test]
+fn a_reply_to_its_report_wakes_the_child_that_report_put_to_sleep() {
+    let mut runtime = live(session("w-order:t1", Some("idle")));
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    runtime.sleep_finished_mission_agents(unix_milliseconds());
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+    letter(&mut runtime, WORKER, "report");
+    runtime.drive_letter_wakes();
+    assert_eq!(
+        phase(&runtime, WORKER),
+        Some(SleepPhase::Sleeping),
+        "a report to it"
+    );
+    reply(&mut runtime, LEAD, &report);
+    assert!(runtime.drive_letter_wakes());
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+}
+
+/// The parent's reply to its child's report, landing before the child
+/// sleeps, drops the report's mark, so the child reads it awake; a report
+/// of the parent's to it leaves the mark.
+#[test]
+fn a_reply_to_its_report_before_the_child_sleeps_keeps_it_awake() {
+    let mut runtime = live(session("w-order:t1", Some("working")));
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    letter(&mut runtime, WORKER, "report");
+    assert_eq!(marks(&runtime), ["agent-2"], "a report to it");
+    reply(&mut runtime, LEAD, &report);
+    assert!(marks(&runtime).is_empty());
+    show(&mut runtime, session("w-order:t1", Some("idle")));
+    runtime.sleep_finished_mission_agents(unix_milliseconds());
+    assert_eq!(phase(&runtime, WORKER), None);
 }
 
 /// Letters that land in one save are read in the order they were sent: a
