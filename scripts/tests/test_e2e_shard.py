@@ -176,9 +176,31 @@ class Splitting(unittest.TestCase):
         nightly = inputs("nightly.yml", "web-e2e-windows")
         self.assertEqual({key: nightly.get(key) for key in keys}, {key: lane.get(key) for key in keys})
 
+    # The nightly's macOS `@platform` lane deals from its own table, recorded
+    # from its single-shard nightly jobs (2026-12-02..16) and its first
+    # two-shard run (50184437300). It is sized by the
+    # shard's step cap alone: a macOS shard holds one of the five macOS runners
+    # the organization runs at once, so the lane takes the fewest shards whose
+    # heaviest plans at most 60 % of the 20-minute cap. On one shard the suite
+    # reached that cap at its 123rd of 137 tests (run 49931405253, 2026-12-16).
+    def test_the_nightly_macos_lane_uses_the_fewest_shards_its_step_cap_allows(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        lane = re.split(r"\n(?=  [a-z0-9-]+:\n)", text.split("\n  web-e2e-macos:\n", 1)[1], maxsplit=1)[0]
+        count = int(re.search(r"\n      shards: (\d+)", lane).group(1))
+        table_name = re.search(r"\n      table: (\S+)", lane).group(1)
+        self.assertEqual(table_name, "web/e2e/shard-durations-macos.json")
+        table = json.loads((ROOT / table_name).read_text(encoding="utf-8"))
+
+        _, load = shard.split(sorted(table), table, count)
+        self.assertLessEqual(max(load), 720)
+        # One fewer would plan past the cap's share, so the count is the fewest that does not.
+        _, smaller = shard.split(sorted(table), table, count - 1)
+        self.assertGreater(max(smaller), 720)
+
     def test_the_committed_tables_name_only_whole_tests_of_existing_specs(self):
         for suite, name in (("web/e2e", "shard-durations.json"),
                             ("web/e2e", "shard-durations-windows.json"),
+                            ("web/e2e", "shard-durations-macos.json"),
                             ("desktop/e2e", "shard-durations.json")):
             table = json.loads((ROOT / suite / name).read_text(encoding="utf-8"))
             self.assertGreater(len(table), 100 if name == "shard-durations.json" else 50)
