@@ -8,7 +8,7 @@
         {
           "drawing": "bot-automation",
           "measure": "hide_automation_created",
-          "chapter": null,
+          "chapter": "automation",
           "settings": null,
           "text": {
             "en": {
