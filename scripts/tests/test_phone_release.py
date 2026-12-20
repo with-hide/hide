@@ -31,14 +31,16 @@ class PhoneRelease(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-candidate.yml").read_text())
         jobs = workflow["jobs"]
         phone = jobs["phone"]
-        self.assertEqual(phone["needs"], "validate")
+        self.assertEqual(phone["needs"], "verify-started")
         self.assertEqual(phone["environment"], "phone-production")
         self.assertIn("github.ref == 'refs/heads/main'", phone["if"])
         self.assertIn("github.repository == 'with-hide/hide'", phone["if"])
         self.assertEqual(phone["concurrency"], {"group": "phone-production", "cancel-in-progress": False})
         self.assertLessEqual(phone["timeout-minutes"], 30)
+        # The builds read nothing the phone job makes and start beside it; the
+        # receipt, and so the candidate, needs it.
+        self.assertIn("phone", jobs["receipt"]["needs"])
         for name in ["packages", "macos-binaries", "receipt"]:
-            self.assertIn("phone", jobs[name]["needs"])
             self.assertNotIn("if", jobs[name])  # GitHub's default success dependency
         for job in [phone, jobs["packages"], jobs["macos-binaries"], jobs["receipt"]]:
             self.assertNotIn("continue-on-error", job)
