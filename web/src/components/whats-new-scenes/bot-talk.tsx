@@ -1,5 +1,5 @@
 // A bot's lasting conversation in a What's new scene: the room's own messages and the lines of the threads started from
-// them (`DeskChat`, `ThreadLineView`), and `읽는 중` under an answer talk mode reads (`ReadingMark`), drawn from the scene's example alone, with nothing to press and nothing read from
+// them (`DeskChat`, `ThreadLineView`), drawn from the scene's example alone, with nothing to press and nothing read from
 // the window's own bots.
 
 import { useMemo, type ComponentProps } from "react";
@@ -7,7 +7,6 @@ import type { DeskItem, DeskJob, ThreadTurnLine } from "../../desk";
 import type { DeskAgentId, DeskBot, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
 import { DeskChat, type DeskChatActions } from "../desk/desk-chat";
 import { ThreadLineView } from "../desk/thread-lines";
-import { ReadingMark } from "../desk/voice-parts";
 
 const noop = () => undefined;
 const NO_JOBS: Readonly<Record<string, DeskJob>> = {};
@@ -35,10 +34,9 @@ export function sceneThread(number: number, bot: string, title: string, at: numb
  * The conversation at one moment: its messages, oldest first, and each thread's line under the message it started from;
  * `asks` are the threads' questions. With `first` it is a thread's, headed by the post that opened it.
  */
-export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null, reading = null }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"]; /** The answer talk mode reads aloud now: `🔊 읽는 중` under it, as the room draws it. */ reading?: number | null }) {
+export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"] }) {
   const lines = useMemo(() => ({
     under: (item: number) => {
-      if (item === reading) return <div className="pt-xs"><ReadingMark /></div>;
       const rows = threads.filter((row) => row.origin?.item === item);
       if (rows.length === 0) return null;
       return (
@@ -48,6 +46,6 @@ export function SceneTalk({ bot, items, threads, asks = [], working = null, firs
       );
     },
     tail: null,
-  }), [threads, asks, reading]);
+  }), [threads, asks]);
   return <DeskChat items={items} first={first} bot={{ face: bot, name: bot.name, agent: bot.agent }} lines={lines} live={working ? NOTHING_YET : null} working={working} jobs={NO_JOBS} agents={[]} {...SILENT} />;
 }

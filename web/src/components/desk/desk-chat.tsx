@@ -361,8 +361,8 @@ export function TalkSpeakingTurn({ box, inWindow = false }: { box: string; inWin
   return session ? <SpeakingBubble session={session} inWindow={inWindow} /> : null;
 }
 
-/** The turn being spoken as the operator's bubble at the conversation's foot, from the session it is given (What's new's voice scene draws one). */
-export function SpeakingBubble({ session, inWindow = false }: { session: VoiceSession; inWindow?: boolean }) {
+/** The turn being spoken as the operator's bubble at the conversation's foot, from the session it is given. */
+function SpeakingBubble({ session, inWindow = false }: { session: VoiceSession; inWindow?: boolean }) {
   return (
     <div className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-end", inWindow ? "px-xs py-xs" : "px-lg py-sm")}>
       <div className={cn("min-w-0", inWindow ? WINDOW_BUBBLE : cn(MINE_BUBBLE, MINE_WIDTH, "text-subhead"))}>
