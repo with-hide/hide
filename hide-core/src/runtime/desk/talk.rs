@@ -1138,25 +1138,21 @@ impl Runtime {
             return Err("desk_talk_not_out");
         };
         talk.placed(&held.from, &held.intent, held.item);
+        // The held message is a call from now, which is how its bot is
+        // handed it: as a call it may answer or call back on.
+        let call = DeskCall {
+            to: held.to.clone(),
+            n,
+        };
+        self.desk_talk_mark_call(thread, held.item, Some(call));
         if let Err(code) = self.desk_talk_hand(thread, route, &held.to, held.item) {
+            self.desk_talk_mark_call(thread, held.item, None);
             if let Some(line) = self.desk.threads.line_mut(thread) {
                 line.talk = Some(before);
             }
             return Err(code);
         }
         self.desk_ask_settled_by_more(thread);
-        if let Some(body) = self.desk.threads.body_mut(thread)
-            && let Some(DeskItem::User { call, .. }) = body
-                .conversation
-                .items
-                .iter_mut()
-                .find(|item| item.id() == held.item)
-        {
-            *call = Some(DeskCall {
-                to: held.to.clone(),
-                n,
-            });
-        }
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.talk_more",
@@ -1168,6 +1164,19 @@ impl Runtime {
         self.desk_talk_hand_rooms();
         self.desk_changed();
         Ok(thread)
+    }
+
+    /// Message `item` of thread `thread` is call `call`, or no call.
+    fn desk_talk_mark_call(&mut self, thread: u64, item: u64, call: Option<DeskCall>) {
+        if let Some(body) = self.desk.threads.body_mut(thread)
+            && let Some(DeskItem::User { call: own, .. }) = body
+                .conversation
+                .items
+                .iter_mut()
+                .find(|one| one.id() == item)
+        {
+            *own = call;
+        }
     }
 
     /// A turn ended (PRD 3): a guest's reply joins the thread it takes part
