@@ -234,30 +234,32 @@ describe("the local Hide scene", () => {
 });
 
 describe("the Hide & Peek scene", () => {
-  it("presses the chord over the open apps, rings each window the pointer passes, clicks the messenger whole into the small window's box, sends the question and reads the answer there", async () => {
+  it("presses the chord over the open apps, rings each window the pointer passes, drags a region over the chat into the small window's box, sends the question and reads the answer there", async () => {
     const beats = [];
-    for (const at of [0, 1_000, 1_800, 2_600, 3_300, 5_100, 5_800, SCENES["hide-peek"].stillAt]) {
+    for (const at of [0, 1_000, 1_800, 2_600, 3_800, 4_500, 6_300, 7_000, SCENES["hide-peek"].stillAt]) {
       const scene = await draw("hide-peek", at);
       beats.push([
         scene.dataset.sceneBeat,
         scene.querySelector("[data-scene-chord]") !== null,
         scene.querySelector<HTMLElement>("[data-scene-ring]")?.dataset.sceneRing ?? null,
         scene.querySelector<HTMLElement>("[data-scene-label]")?.dataset.sceneLabel ?? null,
-        scene.querySelector<HTMLElement>("[data-scene-picked]")?.dataset.scenePicked ?? null,
+        scene.querySelector("[data-scene-drag]") !== null,
+        scene.querySelector("[data-scene-region]")?.textContent ?? null,
         scene.querySelector("[data-ask-target-name]")?.textContent ?? null,
         scene.querySelector("textarea")?.value ?? null,
         scene.querySelector<HTMLElement>("[data-scene-talk]")?.dataset.sceneTalk ?? null,
       ]);
     }
     expect(beats).toEqual([
-      ["desktop", false, null, null, null, null, null, null],
-      ["pressed", true, "browser", "Browser", null, null, "", null],
-      ["over-calendar", false, "calendar", "Calendar", null, null, "", null],
-      ["over-messenger", false, "messenger", "Messenger", null, null, "", null],
-      ["picked", false, null, "Messenger · picked", "messenger", "Messenger · whole app", "", null],
-      ["typing", false, null, "Messenger · picked", "messenger", "Messenger · whole app", "List just my to-dos from this chat", null],
-      ["sent", false, null, null, null, null, "", "thinking"],
-      ["answered", false, null, null, null, null, "", "answered"],
+      ["desktop", false, null, null, false, null, null, null, null],
+      ["pressed", true, "browser", "Browser", false, null, null, "", null],
+      ["over-calendar", false, "calendar", "Calendar", false, null, null, "", null],
+      ["over-messenger", false, "messenger", "Messenger", false, null, null, "", null],
+      ["dragging", false, null, "face", true, null, null, "", null],
+      ["picked", false, null, "Messenger", false, "Messenger · picked area", "Messenger · picked area", "", null],
+      ["typing", false, null, "Messenger", false, "Messenger · picked area", "Messenger · picked area", "List just my to-dos from this chat", null],
+      ["sent", false, null, null, false, null, null, "", "thinking"],
+      ["answered", false, null, null, false, null, null, "", "answered"],
     ]);
   });
 
@@ -269,7 +271,7 @@ describe("the Hide & Peek scene", () => {
     expect(ask.textContent).toContain("Shop before Saturday: meat and charcoal");
     expect(ask.querySelector("[data-ask-talk-title]")?.textContent).toBe("Camping prep");
     expect(scene.querySelector<HTMLElement>("[data-scene-desk-hide]")?.dataset.sceneDeskHide).toBe("rest");
-    expect(scene.querySelector("[data-scene-ring], [data-scene-picked], [data-scene-label]")).toBeNull();
+    expect(scene.querySelector("[data-scene-ring], [data-scene-region], [data-scene-label]")).toBeNull();
   });
 });
 

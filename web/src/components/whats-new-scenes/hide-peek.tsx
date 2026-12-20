@@ -2,16 +2,16 @@
 // calls Hide. A desktop stands with its menu bar and three everyday apps open on it, a calendar, a browser on a weather
 // page and a messenger's group chat in front, with the desk Hide at the bottom right. The chord is pressed: the small
 // window unfolds over the desk Hide with the keyboard in its box, and as the pointer goes from app to app the window under
-// it wears the pick's lime ring and the label beside the pointer shows Hide's face with that app's icon and name. A click
-// on the messenger picks it whole: its edge stays lime, the label says `<앱> · 고름` and the box's chip `<앱> · 앱 전체`.
-// The question is typed and sent: the pick ends, the overlay goes, and the bot answers in the small window. The small
-// window is the page's own parts at their real size (`AskCard`, `AskHead`, `AskBox`, `AttachButton`, `DeskChat` at the
-// window's size); the overlay's ring, picked edge and label are drawn as `desktop/static/pick.css` draws them, from the
-// same tokens. The apps are generic lookalikes in Hide's own tokens with plain names, never a real product's name, mark
+// it wears the pick's lime ring and the label beside the pointer shows Hide's face with that app's icon and name. A drag
+// over the messenger's chat marks a region, drawn live with its size and the rest dimmed, and once let go it is the box's
+// chip (`<앱> · 고른 영역`). The question is typed and sent: the pick ends, the overlay goes, and the bot answers in the
+// small window. The small window is the page's own parts at their real size (`AskCard`, `AskHead`, `AskBox`,
+// `AttachButton`, `DeskChat` at the window's size); the overlay's ring, drag, picked region and label are drawn as
+// `desktop/static/pick.css` draws them, from the same tokens. The apps are generic lookalikes in Hide's own tokens with plain names, never a real product's name, mark
 // or look; the apps, the chat, the question and the answer are examples, never the operator's.
 
 import { CloudIcon, CloudRainIcon, CloudSunIcon, SunIcon } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AskBox, AskCard, AskHead, AttachButton } from "../../ask/AskApp";
 import { useAskHotkey } from "../../askHotkey";
 import type { DeskItem } from "../../desk";
@@ -27,24 +27,28 @@ import { ScenePointer, type PointerPlace } from "./pointer";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
-export const HIDE_PEEK_LOOP_MS = 10_000;
+export const HIDE_PEEK_LOOP_MS = 11_000;
 /** The chord is pressed over the browser: the overlay comes up and the small window unfolds over the desk Hide. */
 const PRESSED = 800;
 /** The pointer goes to the calendar, and the ring with it. */
 const OVER_CALENDAR = 1_600;
 /** The pointer goes to the messenger's chat. */
 const OVER_MESSENGER = 2_400;
-/** A click: the messenger is the pick, whole, its chip in the box. */
-const PICKED = 3_200;
+/** The pointer goes to where the drag begins, at the chat's first line. */
+const TO_DRAG = 3_000;
+/** The drag begins, and runs to its far corner over the chat's last line. */
+const DRAGGING = 3_600;
+/** Let go: the region is the pick, its chip in the box. */
+const PICKED = 4_400;
 /** The question is typed, a few letters at a time. */
-const TYPING = 3_600;
-const TYPED = 5_000;
+const TYPING = 4_800;
+const TYPED = 6_200;
 /** Sent: the pick ends, the overlay goes, the bot thinks. */
-const SENT = 5_400;
+const SENT = 6_600;
 /** The bot answers. */
-const ANSWERED = 6_800;
-/** The moment a still picture shows: the messenger asked about, answered in the small window beside the open apps. */
-export const HIDE_PEEK_STILL_MS = 8_600;
+const ANSWERED = 8_000;
+/** The moment a still picture shows: the chat asked about, answered in the small window beside the open apps. */
+export const HIDE_PEEK_STILL_MS = 9_600;
 
 /** The stage's real size in CSS px (760 by 620, `STAGE_SHAPE`), which the windows below are placed in. */
 const STAGE = { width: 760, height: 620 };
@@ -84,16 +88,16 @@ function story(t: Translate) {
   ];
   const group = key("group");
   const bundle: AskBundle = {
-    v: 2, kind: "window", unit: "point", capturedAt: 0, readAt: 0, app: { name: names.messenger, pid: 1 },
+    v: 2, kind: "region", unit: "point", capturedAt: 0, readAt: 0, app: { name: names.messenger, pid: 1 },
     window: { id: "w1", title: group, bounds: [WINDOWS.messenger.left, WINDOWS.messenger.top, WINDOWS.messenger.width, WINDOWS.messenger.height], frame: "visible", url: null }, focus: null,
     pieces: chat.map(({ from, text }) => ({ role: "text", text: from ? `${from}: ${text}` : text, depth: 0, bounds: null, visible: true })),
-    elements: [], image: null,
+    elements: [], region: { screen: [CHAT.left, CHAT.top, CHAT.width, CHAT.height], window: [CHAT.left - WINDOWS.messenger.left, CHAT.top - WINDOWS.messenger.top, CHAT.width, CHAT.height] }, image: null,
     completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "failed" },
   };
   return {
     names, group, chat, bundle, question: key("question"), title: key("title"), answer: key("answer"),
     page: key("page"), weather: key("weather"), month: key("month"), event: key("event"),
-    picked: t("ask.target.window", { app: names.messenger }), pickedLabel: `${names.messenger} · ${t("native.pick.picked")}`,
+    picked: t("ask.target.region", { app: names.messenger }),
     menus: [t("native.menu.file"), t("native.menu.edit"), t("native.menu.view"), t("native.menu.window"), t("native.menu.help")],
   };
 }
@@ -105,28 +109,60 @@ function beatOf(at: number): string {
   if (at >= SENT) return "sent";
   if (at >= TYPING) return "typing";
   if (at >= PICKED) return "picked";
+  if (at >= DRAGGING) return "dragging";
   if (at >= OVER_MESSENGER) return "over-messenger";
   if (at >= OVER_CALENDAR) return "over-calendar";
   if (at >= PRESSED) return "pressed";
   return "desktop";
 }
 
-/** The app the pointer is over while the overlay is up, before the click. */
+/** The app the pointer is over while the overlay is up. */
 function overAt(at: number): AppName {
   if (at >= OVER_MESSENGER) return "messenger";
   if (at >= OVER_CALENDAR) return "calendar";
   return "browser";
 }
 
-/** Where the pointer stands at `at`, in the stage's px: on the browser's page, on the calendar where it shows, then on the chat. */
+/** Where the pointer stands at `at`, in the stage's px: on the browser's page, on the calendar where it shows, on the chat, then at the region's first corner, dragged to its far one, and back inside the messenger clear of the small window. */
 const POINTS: Record<AppName, { left: number; top: number }> = {
   browser: { left: 560, top: 210 },
   calendar: { left: 380, top: 160 },
-  messenger: { left: 120, top: 290 },
+  messenger: { left: 150, top: 220 },
 };
-function pointerAt(at: number): PointerPlace {
-  const point = POINTS[at < PRESSED ? "browser" : overAt(at)];
+function pointerAt(at: number, region: Rect): PointerPlace {
+  const point = at >= PICKED + 200 ? POINTS.messenger
+    : at >= DRAGGING + 100 ? { left: region.left + region.width, top: region.top + region.height }
+    : at >= TO_DRAG ? { left: region.left, top: region.top }
+    : POINTS[at < PRESSED ? "browser" : overAt(at)];
   return { left: (point.left / STAGE.width) * 100, top: (point.top / STAGE.height) * 100 };
+}
+
+/** The region the drag marks, in the stage's px, until the chat's lines are measured (a still picture in a test has no layout). */
+const CHAT: Rect = { left: 34, top: 322, width: 240, height: 200 };
+
+/** Where the region stands, in the stage's px: around the chat's lines, a little outside them, measured again as their size settles (the fonts coming in). */
+function useRegion(scene: RefObject<HTMLElement | null>): Rect {
+  const [rect, setRect] = useState<Rect>(CHAT);
+  useLayoutEffect(() => {
+    const root = scene.current;
+    const lines = root?.querySelector("[data-scene-lines]");
+    if (!root || !lines) return;
+    const measure = () => {
+      const stage = root.getBoundingClientRect();
+      const talk = lines.getBoundingClientRect();
+      if (stage.width === 0 || stage.height === 0 || talk.width === 0) return;
+      const scale = STAGE.width / stage.width;
+      const pad = 8;
+      const next = { left: (talk.left - stage.left) * scale - pad, top: (talk.top - stage.top) * scale - pad, width: talk.width * scale + pad * 2, height: talk.height * scale + pad * 2 };
+      setRect((was) => (Math.abs(was.left - next.left) + Math.abs(was.top - next.top) + Math.abs(was.width - next.width) + Math.abs(was.height - next.height) < 1 ? was : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(lines);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [scene]);
+  return rect;
 }
 
 const percent = (rect: Rect) => ({ left: `${(rect.left / STAGE.width) * 100}%`, top: `${(rect.top / STAGE.height) * 100}%`, width: `${(rect.width / STAGE.width) * 100}%`, height: `${(rect.height / STAGE.height) * 100}%` });
@@ -143,24 +179,38 @@ export function HidePeekScene({ at }: SceneProps) {
   const told = useMemo(() => story(t), [t]);
   const chord = useChord();
   const icons = useAppIcons();
+  const scene = useRef<HTMLDivElement>(null);
+  const region = useRegion(scene);
   const picking = at >= PRESSED && at < SENT;
+  const dragging = at >= DRAGGING && at < PICKED;
   const picked = at >= PICKED && at < SENT;
   const over = overAt(at);
-  const ringed = picking && !picked ? over : null;
-  const pointer = pointerAt(at);
+  const ringed = picking && !dragging && !picked ? over : null;
+  const pointer = pointerAt(at, region);
+  // The drag's rectangle grows from its first corner with the pointer, both gliding the same way (`wns-glide`).
+  const drawn = at >= DRAGGING + 100 ? region : { ...region, width: 0, height: 0 };
   const share = Math.min(1, (at - TYPING) / (TYPED - TYPING));
   const draft = at >= TYPING && at < SENT ? told.question.slice(0, Math.ceil(told.question.length * share)) : "";
-  const update: AskPicked | null = picked ? { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: told.names.messenger, title: told.group }, icon: icons.messenger, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: told.bundle, failure: null } : null;
+  const update: AskPicked | null = picked ? { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "region", app: told.names.messenger, title: "" }, icon: icons.messenger, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: told.bundle, failure: null } : null;
   return (
-    <div className={cn("hide-peek-desktop relative overflow-hidden text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-peek" data-scene-beat={beatOf(at)} aria-hidden inert>
+    <div ref={scene} className={cn("hide-peek-desktop relative overflow-hidden text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-peek" data-scene-beat={beatOf(at)} aria-hidden inert>
       <style>{SCENE_CSS}{PICK_CSS}</style>
       <MenuBar told={told} />
       <AppWindow app="calendar" title={told.names.calendar} icon={icons.calendar}><CalendarPage told={told} /></AppWindow>
       <AppWindow app="browser" title={told.page} icon={icons.browser}><WeatherPage told={told} /></AppWindow>
       <AppWindow app="messenger" title={told.names.messenger} icon={icons.messenger} front><ChatPage told={told} /></AppWindow>
-      {/* The overlay over every app: the ring of the window under the pointer, then the picked window's edge. */}
+      {/* The overlay over every app: the ring of the window under the pointer; while a drag runs, what lies outside it dims and its size stands beside it; let go, the region keeps a dashed edge and its tag. */}
       {ringed ? <span key={ringed} className="wns-fade hide-peek-ring pointer-events-none absolute rounded-lg" style={percent(WINDOWS[ringed])} data-scene-ring={ringed} /> : null}
-      {picked ? <span className="hide-peek-picked pointer-events-none absolute rounded-lg" style={percent(WINDOWS.messenger)} data-scene-picked="messenger" /> : null}
+      {dragging ? (
+        <span className="wns-glide wns-fade hide-peek-drag pointer-events-none absolute" style={percent(drawn)} data-scene-drag="true">
+          <span className="absolute right-0 bottom-full mb-xs flex h-(--size-control-sm) items-center whitespace-nowrap rounded-xs border border-border bg-popover px-sm text-micro font-medium tabular-nums shadow-raised">{`${Math.round(region.width)} × ${Math.round(region.height)}`}</span>
+        </span>
+      ) : null}
+      {picked ? (
+        <span className="hide-peek-region pointer-events-none absolute" style={percent(region)} data-scene-region="picked">
+          <span className="wns-pop absolute bottom-full left-0 mb-xs flex h-(--size-control-sm) items-center whitespace-nowrap rounded-xs bg-primary px-sm text-micro font-medium text-primary-foreground shadow-raised">{told.picked}</span>
+        </span>
+      ) : null}
       <DeskHide picking={picking} />
       {at >= PRESSED ? (
         <div className="absolute" style={{ right: DESK_HIDE.inset - CARD_SHADOW.side, bottom: DESK_HIDE.inset + DESK_HIDE.size - CARD_SHADOW.bottom + 8, width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }} data-scene-ask={at >= SENT ? "talk" : "picking"}>
@@ -171,13 +221,13 @@ export function HidePeekScene({ at }: SceneProps) {
           </AskCard>
         </div>
       ) : null}
-      {picking ? <PickLabel place={pointer} named={picked ? told.pickedLabel : told.names[over]} icon={icons[over]} picked={picked} /> : null}
+      {picking ? <PickLabel place={pointer} named={dragging ? null : told.names[over]} icon={icons[over]} /> : null}
       {at >= PRESSED && at < OVER_CALENDAR ? (
         <div className="wns-pop absolute inset-x-0 top-xxxl flex justify-center">
           <Kbd className="bg-popover px-md py-xs text-subhead shadow-overlay" data-scene-chord="true">{chord}</Kbd>
         </div>
       ) : null}
-      <ScenePointer left={pointer.left} top={pointer.top} shown={at < SENT} pressed={at >= PICKED && at < PICKED + 400} />
+      <ScenePointer left={pointer.left} top={pointer.top} shown={at < SENT} pressed={at >= DRAGGING && at < DRAGGING + 400} />
     </div>
   );
 }
@@ -185,13 +235,15 @@ export function HidePeekScene({ at }: SceneProps) {
 /**
  * The desktop's ground, a soft wash of the theme's own colours over the work area's ground, and its menu bar; and the
  * overlay's marks as `desktop/static/pick.css` draws them: the window under the pointer ringed in lime with a soft glow,
- * and the picked window's lime edge.
+ * a running drag's edge with what lies outside it dimmed to about a fifth (`--pick-drag-dim`), and a picked region's
+ * dashed edge.
  */
 const PICK_CSS = `
 [data-whats-new-scene="hide-peek"].hide-peek-desktop { background: radial-gradient(circle at 15% 0%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 55%), radial-gradient(circle at 90% 100%, color-mix(in srgb, var(--agent-working) 22%, transparent), transparent 60%), var(--pane-canvas); }
 [data-whats-new-scene="hide-peek"] .hide-peek-menubar { background: color-mix(in srgb, var(--popover) 72%, transparent); }
 [data-whats-new-scene="hide-peek"] .hide-peek-ring { border: var(--size-selected-edge) solid var(--primary); box-shadow: 0 0 var(--spacing-md) color-mix(in srgb, var(--primary) 45%, transparent); }
-[data-whats-new-scene="hide-peek"] .hide-peek-picked { border: var(--size-selected-edge) solid var(--primary); }
+[data-whats-new-scene="hide-peek"] .hide-peek-drag { border: var(--size-selected-edge) solid var(--primary); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--scrim) 62%, transparent); }
+[data-whats-new-scene="hide-peek"] .hide-peek-region { border: var(--size-selected-edge) dashed var(--primary); }
 `;
 
 /** The menu bar of the app in front: its name, then its menus. */
@@ -271,7 +323,8 @@ function ChatPage({ told }: { told: Story }) {
         <span className="flex size-(--size-control-sm) items-center justify-center rounded-full bg-face-tile text-caption font-semibold text-subtle-foreground">{Array.from(told.group)[0]}</span>
         <span className="truncate text-body font-semibold">{told.group}</span>
       </div>
-      <div className="flex flex-1 flex-col justify-end gap-sm px-md pb-md" data-scene-chat="true">
+      <div className="flex flex-1 flex-col justify-end px-md pb-md" data-scene-chat="true">
+        <div className="flex flex-col gap-sm" data-scene-lines="true">
         {told.chat.map(({ from, text }) => (from ? (
           <span key={text} className="flex flex-col items-start gap-xxs">
             <span className="text-micro text-muted-foreground">{from}</span>
@@ -280,6 +333,7 @@ function ChatPage({ told }: { told: Story }) {
         ) : (
           <span key={text} className="max-w-[85%] self-end break-keep rounded-lg bg-accent px-md py-xs text-body">{text}</span>
         )))}
+        </div>
       </div>
       <div className="mx-sm mb-sm h-(--size-control) shrink-0 rounded-full border border-border" />
     </>
@@ -301,13 +355,17 @@ function useAppIcons(): Record<AppName, string> {
   }, []);
 }
 
-/** The label beside the pointer while the overlay is up: Hide's face with the app's icon and name, in the pick's colour over the picked window. */
-function PickLabel({ place, named, icon, picked }: { place: PointerPlace; named: string; icon: string; picked: boolean }) {
+/** The label beside the pointer while the overlay is up: Hide's face, and over a window its app's icon and name; the face alone while a drag runs. */
+function PickLabel({ place, named, icon }: { place: PointerPlace; named: string | null; icon: string }) {
   return (
-    <span className={cn("wns-glide pointer-events-none absolute z-10 mt-lg ml-lg flex items-center gap-sm rounded-full p-xs text-caption font-medium shadow-raised", picked ? "bg-primary text-primary-foreground" : "bg-popover ring-1 ring-border")} style={{ left: `${place.left}%`, top: `${place.top}%` }} data-scene-label={named}>
+    <span className="wns-glide pointer-events-none absolute z-10 mt-lg ml-lg flex items-center gap-sm rounded-full bg-popover p-xs text-caption font-medium shadow-raised ring-1 ring-border" style={{ left: `${place.left}%`, top: `${place.top}%` }} data-scene-label={named ?? "face"}>
       <HideBotFace className="rounded-full" />
-      <img src={icon} alt="" className="size-(--size-icon)" />
-      <span className="whitespace-nowrap pr-xs">{named}</span>
+      {named ? (
+        <>
+          <img src={icon} alt="" className="size-(--size-icon)" />
+          <span className="whitespace-nowrap pr-xs">{named}</span>
+        </>
+      ) : null}
     </span>
   );
 }
@@ -322,7 +380,7 @@ function DeskHide({ picking }: { picking: boolean }) {
   );
 }
 
-/** The conversation in the small window: the question under the app it was asked over, the bot thinking, then its answer. */
+/** The conversation in the small window: the question under the region it was asked over, the bot thinking, then its answer. */
 function Talk({ told, at }: { told: Story; at: number }) {
   const now = useMemo(() => Date.now(), []);
   const named = useMemo(() => new Map([[1, told.picked]]), [told.picked]);
