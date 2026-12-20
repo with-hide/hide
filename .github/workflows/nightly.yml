@@ -120,6 +120,11 @@ jobs:
   # on Linux, the packages, and a runner image that changed. `verify` owns
   # Windows web/desktop and macOS desktop on an `all` run; the direct calls
   # below run them on the other runs without `verify`.
+  #
+  # Two shards dealt from macOS's own table: on one shard the suite grew from
+  # 12 minutes (2026-11-04) to its step's 20-minute cap and timed out at its
+  # 123rd of 137 tests with none failed (run 49931405253, 2026-12-16);
+  # `scripts/tests/test_e2e_shard.py` holds the count to that table.
   web-e2e-macos:
     name: web e2e (macOS @platform)
     needs: scope
@@ -132,8 +137,9 @@ jobs:
     with:
       lane: nightly-macos
       runner: macos-15
-      shards: 1
+      shards: 2
       grep: "@platform"
+      table: web/e2e/shard-durations-macos.json
 
   # The same tests on the same runner as `verify`'s `windows e2e`, so the
   # same shards from the same table (`pr.yml`): on one shard the whole suite

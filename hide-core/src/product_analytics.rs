@@ -231,13 +231,18 @@ pub enum Feature {
     /// gave a bot by running `hide bot send` or `hide bot reply` as the
     /// operator (with-hide/hide#3970).
     LocalHide,
+    /// Words spoken into a message box turned into text: a dictation or a
+    /// talk-mode turn that produced text on this computer's engine (the
+    /// daemon tells the core), or a talk-mode message spoken on a phone and
+    /// sent to a bot. Never the words, the bot or the box.
+    Voice,
     /// A question sent from Hide & Peek's small window, the hotkey
     /// conversation's own box, taken by the core (Labs).
     HidePeek,
 }
 
 impl Feature {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -247,6 +252,7 @@ impl Feature {
         Self::PhoneAttachments,
         Self::MissionRename,
         Self::LocalHide,
+        Self::Voice,
         Self::HidePeek,
     ];
 
@@ -261,6 +267,7 @@ impl Feature {
             Self::PhoneAttachments => "phone_attachments",
             Self::MissionRename => "mission_rename",
             Self::LocalHide => "local_hide",
+            Self::Voice => "voice",
             Self::HidePeek => "hide_peek",
         }
     }
@@ -343,6 +350,8 @@ pub struct ActiveDays {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_hide: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     hide_peek: Option<u64>,
 }
 
@@ -364,6 +373,7 @@ impl ActiveDays {
             Daily::Feature(Feature::PaneConversation) => &mut self.pane_conversation,
             Daily::Feature(Feature::MissionRename) => &mut self.mission_rename,
             Daily::Feature(Feature::LocalHide) => &mut self.local_hide,
+            Daily::Feature(Feature::Voice) => &mut self.voice,
             Daily::Feature(Feature::HidePeek) => &mut self.hide_peek,
         };
         if *recorded == Some(day) {

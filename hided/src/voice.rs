@@ -3,8 +3,8 @@
 //!
 //! A window streams its microphone here and gets text back phrase by
 //! phrase. The transcription runs on this machine's engine thread, never on
-//! the socket's task and never under the core's lock, and the core never
-//! hears of it. [`Dictation`] is the daemon's one service; each connection
+//! the socket's task and never under the core's lock, and the core hears
+//! only that words came out ([`Used`]), never them. [`Dictation`] is the daemon's one service; each connection
 //! that dictates holds a [`Connection`], which owns that connection's
 //! session, so the connection's end cancels it and frees what it held.
 //! Another machine's view of this one sends none of these kinds (its class
@@ -43,10 +43,15 @@ const MAX_SESSION_ID: usize = 64;
 /// engine rather than piling results up.
 const WAITING_RESULTS: usize = 32;
 
+/// What the daemon calls when a session's words came out as text: it tells
+/// the core voice was used (`hide_feature_used:voice`), nothing of the words.
+pub type Used = Box<dyn Fn() + Send + Sync>;
+
 /// The daemon's dictation service and where its model stands.
 pub struct Dictation {
     voice: Voice,
     model: watch::Sender<ModelState>,
+    used: Used,
 }
 
 impl Dictation {
@@ -54,7 +59,7 @@ impl Dictation {
     /// `home`.
     /// A test's own model file (`HIDE_TEST_VOICE_MODEL`, with its size)
     /// takes the pinned model's place, ready as it is.
-    pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>) -> Arc<Self> {
+    pub fn new(home: &Path, test_model: Option<(PathBuf, u64)>, used: Used) -> Arc<Self> {
         // The engine's notes, never what was said: the backend it started on,
         // model load/unload lifecycle, and each phrase's audio length, word count and latency.
         hide_voice::report_to(|note| hide_core::diagnostic!(note_record(note)));
@@ -76,13 +81,13 @@ impl Dictation {
             }
             None => Voice::new(hide_kit::layout::voice_models(home), listener),
         };
-        Self::around(voice, model)
+        Self::around(voice, model, used)
     }
 
     /// The service over `voice`, whose model's listener tells `model`.
-    fn around(voice: Voice, model: watch::Sender<ModelState>) -> Arc<Self> {
+    fn around(voice: Voice, model: watch::Sender<ModelState>, used: Used) -> Arc<Self> {
         model.send_replace(voice.models().state());
-        Arc::new(Self { voice, model })
+        Arc::new(Self { voice, model, used })
     }
 
     /// A connection's dictation, whose frames it sends itself.
@@ -325,6 +330,9 @@ impl Connection {
             Event::UtteranceEnd => frame("voice_utterance_end", json!({"session": session})),
             Event::Final { text, capped } => {
                 log_ended(&session, if capped { "capped" } else { "stopped" }, stop_ms);
+                if !text.trim().is_empty() {
+                    (self.dictation.used)();
+                }
                 frame(
                     "voice_final",
                     json!({"session": session, "text": text, "capped": capped}),

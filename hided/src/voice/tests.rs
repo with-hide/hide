@@ -83,6 +83,11 @@ fn dictation(ready: bool) -> (Arc<Dictation>, tempfile::TempDir) {
 /// A dictation service, its processor able to run the engine when `cpu`,
 /// and the gate its stand-in engine waits at.
 fn rig(ready: bool, cpu: bool) -> (Arc<Dictation>, tempfile::TempDir, Gate) {
+    rig_using(ready, cpu, Box::new(|| ()))
+}
+
+/// [`rig`], telling `used` when a session's words came out.
+fn rig_using(ready: bool, cpu: bool, used: Used) -> (Arc<Dictation>, tempfile::TempDir, Gate) {
     let dir = tempfile::tempdir().unwrap();
     if ready {
         std::fs::write(dir.path().join("model.bin"), b"four").unwrap();
@@ -107,7 +112,7 @@ fn rig(ready: bool, cpu: bool) -> (Arc<Dictation>, tempfile::TempDir, Gate) {
         }) as Box<dyn Transcriber>)
     });
     let voice = Voice::with(models, loader, cpu);
-    (Dictation::around(voice, model), dir, gate)
+    (Dictation::around(voice, model, used), dir, gate)
 }
 
 fn speech(ms: usize) -> Vec<u8> {
@@ -227,7 +232,15 @@ fn the_contract_names_every_kind_and_frame_the_daemon_speaks() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
-    let (dictation, _dir) = dictation(true);
+    let uses = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&uses);
+    let (dictation, _dir, _) = rig_using(
+        true,
+        true,
+        Box::new(move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
+    );
     let mut window = dictation.connection();
     let mut models = Vec::new();
     let ready = assert_frame(
@@ -267,6 +280,8 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
         last["payload"],
         json!({"session": "s1", "text": "말 1 words 말 2 words", "capped": false})
     );
+    // Words that came out tell the core voice was used (`hide_feature_used:voice`).
+    assert_eq!(uses.load(std::sync::atomic::Ordering::SeqCst), 1);
     // A window that follows the model saw it load for the first session.
     assert!(
         models
@@ -282,6 +297,17 @@ async fn a_dictation_comes_back_phrase_by_phrase_then_whole() {
             .event("voice_stop", &json!({"session": "s1"}))
             .is_empty()
     );
+    // A session that heard no words is no use of voice.
+    assert!(window.event("voice_start", &start("s2")).is_empty());
+    assert!(send(&mut window, "s2", &hush(600)).is_empty());
+    assert!(
+        window
+            .event("voice_stop", &json!({"session": "s2"}))
+            .is_empty()
+    );
+    let silent = assert_frame(&next_result(&mut window, &mut models).await, "voiceFinal");
+    assert_eq!(silent["payload"]["text"], "");
+    assert_eq!(uses.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -385,7 +411,7 @@ fn a_test_s_own_model_reads_ready_and_is_never_downloaded() {
     let home = tempfile::tempdir().unwrap();
     let model = home.path().join("tiny.bin");
     std::fs::write(&model, b"ggml").unwrap();
-    let dictation = Dictation::new(home.path(), Some((model, 4)));
+    let dictation = Dictation::new(home.path(), Some((model, 4)), Box::new(|| ()));
     let mut window = dictation.connection();
     for kind in ["voice_model_read", "voice_model_download"] {
         let frame = assert_frame(&window.event(kind, &json!({}))[0], "voiceModel");
@@ -498,7 +524,7 @@ async fn voice_model_warm_loads_once_and_does_nothing_when_missing_or_unsupporte
             gate: Arc::default(),
         }) as Box<dyn Transcriber>)
     });
-    let dictation = Dictation::around(Voice::with(models, loader, true), model);
+    let dictation = Dictation::around(Voice::with(models, loader, true), model, Box::new(|| ()));
     let mut window = dictation.connection();
     let ready = assert_frame(
         &window.event("voice_model_read", &json!({}))[0],

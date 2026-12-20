@@ -28,6 +28,7 @@ Those controlled cases prove the boundary's behavior, not the historical cause o
 The run packages `hide-holder` beside `hided`, so the panes run in the core's own engine.
 It creates the controller shell through the daemon's Add project event, bootstraps its real pane capability, and reads terminal text and styling through `hide pane read`.
 Native session identity is read from Hide's registration ledger and checked against the actual conversation reader; the integration cell requires the kit's hook in the private HOME.
+After the first-run answer the run waits up to 90 s for the kit to list each agent's hook installed; a hook the kit reports failed, or one still not installed when the wait ends, fails only that agent's `start` with the kit's state and reason, and only a kit that never lists an agent stops the run (#4221).
 The runtime owns every holder through its private records (pid and birth time) and its existing process guardian; teardown confirms no holder remains before removing private state.
 Native state uses the runtime's private short socket directory so checkout paths cannot exceed a Unix socket address; the local write sandbox still hides that state and grants only issued pane references.
 On Windows the job each run's process sits in lets a process leave it only by asking, so hided's pane holders leave it through `start_resident` and the run owns them by their records, as on the other systems; the fake-model lane runs there with the Windows process forms.

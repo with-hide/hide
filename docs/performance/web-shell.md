@@ -101,7 +101,7 @@ The numbers belong to the run record; this document keeps the method, not a verd
 ### The nightly performance lane
 
 `nightly.yml` calls `perf.yml`, whose job (`topology operator own engine`, on `macos-15`) measures the same fixture every night against the product `hided` built from that night's `main`.
-It builds the web shell, the release `hided` at the fixed `target/release/hided` and the release `hide-holder` beside it, and runs `run.sh --isolated-headless` with `MEASURE_SCENARIO=topology`, `MEASURE_SCALE=operator` and `MEASURE_TOPOLOGY_ROUNDS=20`, the run directory under the job's workspace.
+It bundles the web shell without typechecking it, since `verify` typechecks the commit and the typecheck alone took 2.5 to 3 minutes of the build's five-minute step on that runner (run [49931405253](https://github.com/with-hide/hide/actions/runs/49931405253), 2026-12-16), then builds the release `hided` at the fixed `target/release/hided` and the release `hide-holder` beside it, and runs `run.sh --isolated-headless` with `MEASURE_SCENARIO=topology`, `MEASURE_SCALE=operator` and `MEASURE_TOPOLOGY_ROUNDS=20`, the run directory under the job's workspace.
 The browser is the hosted image's Google Chrome, headless; `run.sh` starts it with `--remote-debugging-port=0` and reads the port Chrome chose from `DevToolsActivePort` in the run's own profile.
 `perf.yml` also has a `workflow_dispatch`, so a branch can be measured alone without starting every nightly lane.
 Nothing a pull request runs depends on it, and no pull request runs it.

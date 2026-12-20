@@ -602,6 +602,11 @@ impl Runtime {
                 (thread, item)
             }
         };
+        // A message spoken in talk mode, from a window or a phone, is voice
+        // used; a dictation that only filled a box is counted by the daemon.
+        if send.spoken {
+            self.note_feature_used(crate::product_analytics::Feature::Voice);
+        }
         // A source message carries the window it was asked over, or none,
         // in its thread's line: that becomes its conversation's for
         // `hide app` when the message's turn starts, never while it waits
@@ -2868,6 +2873,50 @@ pub(super) mod tests {
                 .as_ref()
                 .is_some_and(|desk| desk.spoken_posts)
         );
+    }
+
+    /// A message spoken in talk mode counts `voice` once a UTC day, with
+    /// nothing of its words; a typed one counts nothing.
+    #[test]
+    fn a_spoken_message_counts_voice_once_a_day_and_a_typed_one_does_not() {
+        use crate::product_analytics::{Event, Feature};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+        runtime.install_product_analytics(statistics.clone());
+        let counted = || -> Vec<Event> {
+            statistics
+                .take()
+                .into_iter()
+                .filter(|event| matches!(event, Event::FeatureUsed { .. }))
+                .collect()
+        };
+        counted();
+        let room = call(
+            &mut runtime,
+            json!({"send":{"text":"typed","source":"conversation","intent":"a"}}),
+        )
+        .unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        assert!(counted().is_empty(), "a typed message is no voice");
+        call(
+            &mut runtime,
+            json!({"send":{"thread":room,"text":"PR은?","intent":"b","spoken":true}}),
+        )
+        .unwrap();
+        assert_eq!(
+            counted(),
+            [Event::FeatureUsed {
+                feature: Feature::Voice
+            }]
+        );
+        call(
+            &mut runtime,
+            json!({"send":{"thread":room,"text":"그리고?","intent":"c","spoken":true}}),
+        )
+        .unwrap();
+        assert!(counted().is_empty(), "once a day");
     }
 
     #[test]
