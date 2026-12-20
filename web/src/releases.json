@@ -12,52 +12,73 @@
           "settings": null,
           "text": {
             "en": {
-              "title": "Hand your repeating checks to a bot's automations",
-              "line": "Tell a bot something like \"check new issues every morning at 9\". Each automation runs in its own thread and tells you only when there is something to see."
+              "title": "Hand repeating checks to the much improved bot automations",
+              "line": "Just tell a bot \"check new issues every morning at 9\". Each automation runs in its own thread and tells you only when there is something to see."
             },
             "ko": {
-              "title": "반복하는 확인은 봇 자동화에 맡겨 보세요",
+              "title": "크게 좋아진 봇 자동화에 반복하는 확인을 맡겨 보세요",
               "line": "봇에게 \"매일 아침 9시에 새 이슈 확인해 줘\"처럼 말하면 돼요. 자동화마다 스레드 하나에서 돌고, 볼 게 있을 때만 알려 줘요."
             },
             "zh-CN": {
-              "title": "把重复的检查交给机器人的自动化吧",
+              "title": "把重复的检查交给大幅改进的机器人自动化吧",
               "line": "对机器人说“每天早上9点检查新的 issue”就行。每个自动化在自己的线程里运行，只在有需要你看的内容时才告诉你。"
             },
             "ja": {
-              "title": "くり返しの確認はボットの自動化に任せましょう",
-              "line": "ボットに「毎朝9時に新しい issue を確認して」のように話すだけです。自動化ごとにひとつのスレッドで動き、見るべきことがあるときだけ知らせます。"
+              "title": "大きく進化したボットの自動化に、くり返しの確認を任せましょう",
+              "line": "ボットに「毎朝9時に新しい issue を確認して」と話すだけです。自動化ごとにひとつのスレッドで動き、見るべきことがあるときだけ知らせます。"
+            }
+          }
+        },
+        {
+          "drawing": "voice",
+          "measure": "hide_feature_used:voice",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Talk with a bot out loud",
+              "line": "Speak into the message box and your words turn into text on this computer. In talk mode it sends when you pause and reads the answer aloud, on your phone too."
+            },
+            "ko": {
+              "title": "봇과 말로 대화해 보세요",
+              "line": "메시지 칸에 말하면 이 컴퓨터 안에서 글자로 바뀌어요. 대화 모드에서는 말을 멈추면 보내지고 봇의 답을 소리로 읽어 줘요. 폰에서도 돼요."
+            },
+            "zh-CN": {
+              "title": "用说话的方式和机器人对话吧",
+              "line": "对着消息框说话，语音会在这台电脑上转成文字。在对话模式下，你停下来就会发送，并把机器人的回答读出来，手机上也可以。"
+            },
+            "ja": {
+              "title": "ボットと声で話しましょう",
+              "line": "メッセージ欄に話すと、このコンピューターの中で文字になります。会話モードでは話し終えると送られ、ボットの返事を読み上げます。スマホでも使えます。"
+            }
+          }
+        },
+        {
+          "drawing": "hide-peek",
+          "measure": "hide_feature_used:hide_peek",
+          "chapter": null,
+          "settings": "labs",
+          "text": {
+            "en": {
+              "title": "Labs: call Hide from anywhere with Hide & Peek",
+              "line": "Press the shortcut in any app, pick the window you want to ask about or drag over an area, and ask. Turn it on in Settings › Labs."
+            },
+            "ko": {
+              "title": "실험실: Hide & Peek으로 어디서든 Hide를 불러 보세요",
+              "line": "어느 앱에서든 단축키를 누르고, 다루고 싶은 앱을 고르거나 드래그로 구역을 정해 물어보세요. 설정 › 실험실에서 켤 수 있어요."
+            },
+            "zh-CN": {
+              "title": "实验室：用 Hide & Peek 随时随地呼叫 Hide",
+              "line": "在任何应用里按下快捷键，选择想问的窗口或拖动框选区域，然后提问。可以在 设置 › 实验室 中开启。"
+            },
+            "ja": {
+              "title": "ラボ：Hide & Peek でどこからでも Hide を呼びましょう",
+              "line": "どのアプリでもショートカットを押し、聞きたいウィンドウを選ぶかドラッグで範囲を決めて質問できます。設定 › ラボでオンにできます。"
             }
           }
         }
       ],
       "changes": [
-        {
-          "kind": "change",
-          "text": {
-            "en": "Speak into a bot's message box: your words turn into text on this computer, and the words show live as you talk on macOS.",
-            "ko": "봇 메시지 칸에 말로 입력할 수 있어요. 음성은 이 컴퓨터 안에서 글자로 바뀌고, macOS에서는 말하는 동안 글자가 바로 보여요.",
-            "zh-CN": "可以在机器人的消息框里用语音输入。语音在这台电脑上转成文字，在 macOS 上说话时文字会实时显示。",
-            "ja": "ボットのメッセージ欄に声で入力できます。音声はこのコンピューターの中で文字になり、macOS では話している間に文字がそのまま表示されます。"
-          }
-        },
-        {
-          "kind": "change",
-          "text": {
-            "en": "Talk with a bot by voice: it sends when you pause and reads its answer aloud.",
-            "ko": "봇과 음성으로 대화할 수 있어요. 말을 멈추면 보내지고, 봇의 답을 소리로 읽어 줘요.",
-            "zh-CN": "可以和机器人语音对话。你停下来时自动发送，机器人的回答会读出来。",
-            "ja": "ボットと声で会話できます。話し終えると送られ、ボットの返事を読み上げます。"
-          }
-        },
-        {
-          "kind": "change",
-          "text": {
-            "en": "On the phone, dictate and talk in a bot's box with the phone's own voice recognition.",
-            "ko": "폰에서도 봇 입력 칸에 폰의 음성 인식으로 말하고 대화할 수 있어요.",
-            "zh-CN": "在手机上也可以用手机自带的语音识别在机器人输入框里说话和对话。",
-            "ja": "スマホでも、スマホの音声認識でボットの入力欄に話して会話できます。"
-          }
-        },
         {
           "kind": "change",
           "text": {
