@@ -90,7 +90,7 @@ function BotTile({ bot, computer, room, onOpen }: { bot: BotTileOf; computer: st
   return (
     <li className="flex shrink-0" data-phone-bot={bot.id} data-phone-bot-host={room} data-phone-bot-dot={dot ?? undefined}>
       <Button variant="ghost" aria-label={computer ? `${name}, ${computer}` : name} className={botTileClass("phone")} onClick={onOpen}>
-        <BotTileBody face={<BotFace bot={bot} size="tile" />} name={bot.name} dot={dot}>
+        <BotTileBody face={<BotFace bot={bot} size="tile" />} name={bot.name} dot={dot} size="phone">
           {computer ? <DeviceTag label={computer} computer /> : null}
         </BotTileBody>
       </Button>

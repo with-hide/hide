@@ -1,7 +1,7 @@
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { SessionNameField, useSessionRename } from "./components/session-name-field";
 import { botStarter } from "./bots";
-import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, GitPullRequestIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
 import { useBesideDesk } from "./components/sidebar-agent-row";
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
@@ -176,22 +176,23 @@ export function TaskLens({ actions }: { actions: Actions }) {
       <div className="flex shrink-0 flex-wrap items-center gap-x-xs gap-y-xxs px-md py-xs text-micro text-muted-foreground">
         <div className="flex min-w-0 flex-wrap items-center gap-xs">
           <SidebarProjectFilter deviceId={deviceId} actions={actions} />
-          <ToggleChip
-            pressed={prOnly}
-            onPressedChange={(next) => actions.setTaskPrOnly(next)}
-            variant="tint"
-            size="xs"
-            data-task-pr-filter={prOnly ? "on" : "off"}
-            data-task-pr-count={scope ? prCount : undefined}
-            className="tabular-nums"
-          >
-            {scope ? t("taskLens.prFilter", { count: prCount }) : t("taskLens.prFilterLoading")}
-          </ToggleChip>
+          {/* The PR mark and its count, its name in its hint, so the filters and the grouping stand on one line (operator 2026-12-20). */}
+          <Hint label={scope ? t("taskLens.prFilter", { count: prCount }) : t("taskLens.prFilterLoading")}>
+            <ToggleChip
+              pressed={prOnly}
+              onPressedChange={(next) => actions.setTaskPrOnly(next)}
+              variant="tint"
+              size="xs"
+              data-task-pr-filter={prOnly ? "on" : "off"}
+              data-task-pr-count={scope ? prCount : undefined}
+              className="gap-xxs tabular-nums"
+            >
+              <GitPullRequestIcon aria-hidden="true" className="size-(--size-pr-icon)" />
+              {scope ? prCount : null}
+            </ToggleChip>
+          </Hint>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-xs">
-          <span className="shrink-0 tabular-nums" data-task-count={scope ? list.total : undefined}>{scope ? t("taskLens.count", { count: list.total }) : t("taskLens.countLoading")}</span>
-          <ViewSwitch view={view} actions={actions} />
-        </div>
+        <ViewSwitch view={view} total={scope ? list.total : null} actions={actions} />
       </div>
       {unresponsive ? (
         <p role="status" className="flex shrink-0 items-center gap-xs px-md pb-xs text-micro text-muted-foreground" data-task-unresponsive={deviceId}>
@@ -208,16 +209,19 @@ export function TaskLens({ actions }: { actions: Actions }) {
 
 const TASK_VIEWS: readonly TaskView[] = ["status", "project"];
 
-function ViewSwitch({ view, actions }: { view: TaskView; actions: Actions }) {
+/** The grouping switch, which also names how many tasks it groups in its hint (the count's own label left the head's one line). */
+function ViewSwitch({ view, total, actions }: { view: TaskView; total: number | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return (
-    <ToggleGroup type="single" value={view} onValueChange={(id) => { const next = TASK_VIEWS.find((v) => v === id); if (next && next !== view) actions.setTaskView(next); }} aria-label={t("taskLens.view")} className="shrink-0" data-task-view={view}>
-      {TASK_VIEWS.map((id) => (
-        <ToggleGroupItem key={id} value={id} size="xs" data-task-view-option={id}>
-          {t(`taskLens.view.${id}`)}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+    <Hint label={total === null ? t("taskLens.view") : t("taskLens.viewOf", { count: total })}>
+      <ToggleGroup type="single" value={view} onValueChange={(id) => { const next = TASK_VIEWS.find((v) => v === id); if (next && next !== view) actions.setTaskView(next); }} className="ml-auto shrink-0" data-task-view={view} data-task-count={total ?? undefined}>
+        {TASK_VIEWS.map((id) => (
+          <ToggleGroupItem key={id} value={id} size="xs" data-task-view-option={id}>
+            {t(`taskLens.view.${id}`)}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    </Hint>
   );
 }
 

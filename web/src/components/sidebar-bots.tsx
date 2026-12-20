@@ -21,7 +21,7 @@ export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delet
 /**
  * The sidebar's bot section (PRD Hide Bot 2 D-07, B1-B6, B12): under the tool rows and over the 프로젝트 | 태스크 |
  * PR switch, a head that folds it to the head alone and a `+` that opens a new bot's settings at the room's right, then a
- * tile per bot, its face and its name in up to two lines, as many columns as the width holds. A tile carries no
+ * tile per bot, its face and its name on one line, as many columns as the width holds (four at the ideal width). A tile carries no
  * state words, only its dot; the one in front is selected, and pressing it again leaves Hide Bot. `off` is why the device in front has no bots here (an
  * SSH device's sidebar), drawn dimmed with that reason. Drawn from props, so a test renders it without the stores.
  */
@@ -103,7 +103,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
                   <Button variant="ghost" aria-current={selected === bot.id ? "page" : undefined} aria-label={label} aria-disabled={reason ? true : undefined}
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
                     className={botTileClass("desktop", selected === bot.id)}>
-                    <BotTileBody face={<BotFace bot={bot} size="face" />} name={bot.name} dot={dot}>
+                    <BotTileBody face={<BotFace bot={bot} size="face" />} name={bot.name} dot={dot} size="desktop">
                       {numbered && !reason && index < DIGITS.length ? <Keycap number={DIGITS[index]!} /> : null}
                     </BotTileBody>
                   </Button>
@@ -123,22 +123,23 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
  */
 export function botTileClass(size: "desktop" | "phone", selected = false): string {
   return cn(
-    "relative min-w-0 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal",
-    size === "phone" ? "h-auto min-w-(--size-bot-tile-phone-min) pb-xs" : "h-(--size-bot-tile) flex-1",
+    "relative min-w-0 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs font-normal",
+    size === "phone" ? "h-auto min-w-(--size-bot-tile-phone-min) pt-sm pb-xs" : "h-(--size-bot-tile) flex-1 pt-xs",
     selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground",
   );
 }
 
 /**
- * What a bot tile shows: every face at the same height a step under the tile's top, its name one step under it in up to two
- * lines, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right
- * corner, cut out of it (operator 2026-12-05). `face` is the face at the tile's size, the sidebar's or the phone's.
+ * What a bot tile shows: every face at the same height a step under the tile's top, its name one step under it, on one
+ * line ending in `…` in the sidebar, where four tiles share a row and the whole name is the tile's hint (operator
+ * 2026-12-20), and in up to two lines on the phone (operator 2026-12-04, Doop BotTile); the dot sits on the face's
+ * upper-right corner, cut out of it (operator 2026-12-05). `face` is the face at the tile's size, the sidebar's or the phone's.
  */
-export function BotTileBody({ face, name, dot, children }: { face: ReactNode; name: string; dot: ReturnType<typeof botTileDot>; children?: ReactNode }) {
+export function BotTileBody({ face, name, dot, size, children }: { face: ReactNode; name: string; dot: ReturnType<typeof botTileDot>; size: "desktop" | "phone"; children?: ReactNode }) {
   return (
     <>
       <BotFaceWithDot face={face} badge={dot ? { dot } : null} />
-      <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight" data-sidebar-bot-name="true">{name}</span>
+      <span className={cn("w-full text-center text-micro leading-tight", size === "phone" ? "line-clamp-2 break-keep" : "truncate")} data-sidebar-bot-name="true">{name}</span>
       {children}
     </>
   );
