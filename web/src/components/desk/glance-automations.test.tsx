@@ -104,7 +104,7 @@ it("changes 알림 among its three values and 끝 to 계속 or a day in place, a
   await render(<AutomationsTab automations={[automation({ next_run_at_unix_ms: Date.now() + HOUR })]} bot="Creator" zone="UTC" presses={presses(acted)} />);
   await click(document.querySelector("[data-auto-row='a1']")!);
   const card = document.querySelector<HTMLElement>("[data-auto-card='a1']")!;
-  expect(card.querySelector("[data-auto-card-notify]")?.textContent).toBe("Only when there is something to see");
+  expect(card.querySelector("[data-auto-card-notify]")?.textContent).toBe("Tell me when there is something");
   expect(card.querySelector("[data-auto-card-end]")?.textContent).toBe("Until turned off");
   // An automation that names no way of checking (a call, or one an older Mac made) has no 확인 line at all.
   expect(card.querySelector("[data-auto-card-check]")).toBeNull();
@@ -190,7 +190,7 @@ it("draws the automation's line to its thread and its thread's band to it, each 
   document.body.innerHTML = "";
   await render(<AutomationThreadBand automation={automation({ schedule: { kind: "every_hours", hours: 1, time: "09:00" }, reads_as: { kind: "every_hours", hours: 1, time: "09:00" }, paused: { reason: "operator", at_unix_ms: 0 }, thread: { number: 12, bot: "b1", state: "done" } })} zone="UTC" onOpen={() => opened.push("automation")} />);
   const band = document.querySelector<HTMLElement>("[data-auto-thread-band='a1']")!;
-  expect(band.textContent).toMatch(/^Automation · .+ · Only when there is something to see · PausedOpen automation$/);
+  expect(band.textContent).toMatch(/^Automation · .+ · Tell me when there is something · PausedOpen automation$/);
   await click(band);
   expect(opened).toEqual(["thread", "automation"]);
 });

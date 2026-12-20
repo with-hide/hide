@@ -62,12 +62,12 @@ describe("the card's lines", () => {
     expect(endText(facts({ until: { done: "모든 질문이 답변완료 상태" } }), t, "ko")).toBe("모든 질문이 답변완료 상태면");
     expect(endText(facts({ until: { done: "#4139 머지됨" } }), t, "ko")).toBe("#4139 머지됨이면");
     expect(endText(facts({ until: { done: "#4139 merged" } }), t, "ko")).toBe("#4139 merged면");
-    expect(endText(facts({ schedule: { kind: "once", date: "2026-12-20", time: "09:00" }, notify: "call" }), t, "ko")).toBe("한 번 부르면 끝");
+    expect(endText(facts({ schedule: { kind: "once", date: "2026-12-20", time: "09:00" }, notify: "call" }), t, "ko")).toBe("한 번 울리면 끝");
   });
 
   it("says the call standing now, the time a call comes again, the last report, or that it has not run", () => {
-    expect(lastText(facts({ thread: thread({ question: "서류", at_ms: NOW, call: true }) }), words)).toBe("지금 부르는 중");
-    expect(lastText(facts({ again_at_unix_ms: NOW + 30 * 60_000 }), words)).toBe("오늘 00:30에 다시 불러요");
+    expect(lastText(facts({ thread: thread({ question: "서류", at_ms: NOW, call: true }) }), words)).toBe("지금 울리는 중");
+    expect(lastText(facts({ again_at_unix_ms: NOW + 30 * 60_000 }), words)).toBe("오늘 00:30에 다시 울려요");
     expect(lastText(facts({ outcomes: { last: { at_unix_ms: NOW, outcome: "found", note: "게시판 열림 · 미답변 3개" } } }), words)).toBe("게시판 열림 · 미답변 3개 · 오늘 00:00");
     expect(lastText(facts({ records: [{ kind: "run" }] }), words), "one made before reports (S20)").toBe("업데이트 뒤 아직 안 돌았어요");
     expect(lastText(facts(), words)).toBe("아직 안 돌았어요 · 첫 회차 오늘 09:00");
@@ -135,7 +135,7 @@ describe("an automation's one thread", () => {
     const later = at(132, { schedule: once("2026-12-19"), notify: "call", next_run_at_unix_ms: null, thread: { number: 132, bot: "creator", state: "done" }, again_at_unix_ms: NOW + 30 * 60_000 });
     expect(threadAuto(132, [later])).toEqual({ kind: "clock", next: NOW + 30 * 60_000 });
     expect(rowWhen(later, words)).toBe("오늘 00:30");
-    expect(whenLine(later, words)).toBe("오늘 00:30에 다시 불러요");
+    expect(whenLine(later, words)).toBe("오늘 00:30에 다시 울려요");
   });
 
   // #4177 (waits): a wait reads as its condition, with no next time; once it is ◷ and ends with its run, each time ↻; the

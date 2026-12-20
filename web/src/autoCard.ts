@@ -232,7 +232,7 @@ export function bottomAsks(automations: readonly AutoFacts[], bot: string, t: Tr
   return asks.sort((a, b) => a.at - b.at);
 }
 
-/** A bottom question's head: `↻ <name> #n이 물어요 · 09:01`, `◷ 불러 주기 · 09:00`, `↻ <name>이 멈췄어요 · 09:01`. */
+/** A bottom question's head: `↻ <name> #n이 물어요 · 09:01`, `◷ 울림 · 09:00`, `↻ <name>이 멈췄어요 · 09:01`. */
 export function bottomAskHead(ask: BottomAsk, words: Words): string {
   const { t, language, zone, now } = words;
   const time = whenText(ask.at, now, zone, language, t);
