@@ -1564,7 +1564,10 @@ class NativeWriteProtection(unittest.TestCase):
                            "\nexcept PermissionError: pass"
                            "\nelse: raise SystemExit(33)"
                            f"\nassert Path({str(reference)!r}).read_text() == 'fixture-reference'"
-                           f"\nPath({str(reference.with_suffix('.claimed'))!r}).write_text('claim')"
+                           # The daemon keeps a reference's claim; nothing is written beside it.
+                           f"\ntry: Path({str(reference.with_suffix('.claimed'))!r}).write_text('claim')"
+                           "\nexcept PermissionError: pass"
+                           "\nelse: raise SystemExit(35)"
                            f"\ntry: Path({str(mailbox)!r}).read_text()"
                            "\nexcept PermissionError: pass"
                            "\nelse: raise SystemExit(31)"
