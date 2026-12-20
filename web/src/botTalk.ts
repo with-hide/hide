@@ -63,17 +63,22 @@ export type MentionPlace = { room: string } | { row: TalkRow };
 
 /**
  * The `@` menu's 봇 group (PRD 3, `@` 메뉴): in a room every other bot, which a pick opens a new thread with; in a thread
- * every bot but the one taking its messages, a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
- * What follows `@` finds a bot by its name or its role. None from a core that cannot take a bot's `@`.
+ * every bot, the one taking its messages first so `@lead @guest` reaches both once (`@lead` alone goes as a message with
+ * no `@` does), a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
+ * What follows `@` finds a bot by its name or its role. None while Hide has one bot alone, which no `@` of a bot would
+ * change, nor from a core that cannot take a bot's `@`.
  */
 export function mentionBots<B extends ListedBot = DeskBot>(desk: { bots?: readonly B[]; bot_talk?: boolean } | null | undefined, place: MentionPlace, query: string): MentionBot<B>[] {
-  if (!botTalkOn(desk)) return [];
+  if (!botTalkOn(desk) || (desk?.bots?.length ?? 0) < 2) return [];
   const needle = query.toLocaleLowerCase();
   const hit = (bot: B) => !needle || bot.name.toLocaleLowerCase().includes(needle) || (bot.role ?? "").toLocaleLowerCase().includes(needle);
-  const own = "room" in place ? place.room : seatBot(place.row);
-  const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
+  const bots = (desk?.bots ?? []).filter(hit);
+  if ("room" in place) return bots.filter((bot) => bot.id !== place.room).map((bot) => ({ bot, dimmed: false }));
+  const lead = seatBot(place.row);
+  const taking = (place.row.participants ?? []).map((one) => one.bot);
   const full = taking.length >= 2;
-  return (desk?.bots ?? []).filter((bot) => bot.id !== own && hit(bot)).map((bot) => ({ bot, dimmed: full && !taking.includes(bot.id) }));
+  return [...bots.filter((bot) => bot.id === lead), ...bots.filter((bot) => bot.id !== lead)]
+    .map((bot) => ({ bot, dimmed: full && bot.id !== lead && !taking.includes(bot.id) }));
 }
 
 /**
