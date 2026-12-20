@@ -216,10 +216,13 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
     }
     if ((BOT_TO_BOT_PHONE as readonly string[]).includes(state)) {
       const page = talkPage(state as BotToBotPhoneScene);
-      const guest = state === "phone-bot-to-bot-at" ? { ...page.row, lead: undefined, participants: [{ bot: "hide", role: "lead" as const, state: "done" as const }, { bot: "mk", role: "guest" as const, state: "done" as const }], talk: undefined } : page.row;
+      const at = state === "phone-bot-to-bot-at";
+      const guest = at ? { ...page.row, lead: undefined, participants: [{ bot: "hide", role: "lead" as const, state: "done" as const }, { bot: "mk", role: "guest" as const, state: "done" as const }], talk: undefined } : page.row;
+      // In Hide's thread 마케팅 is the guest: its replies carry its id, as the core places a guest's.
+      const items = at ? page.items.map((item) => (item.kind === "reply" ? { ...item, bot: "mk" } : item)) : page.items;
       patch({
         tab: "agents", botOpen: "hide", threadOpen: 147, botTalks: true, bots: { bots: TALK_BOTS, rows: [guest], omitted: 0, asks: [], unreadable: false },
-        botPage: { thread: 147, page: { ...page, row: guest }, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false },
+        botPage: { thread: 147, page: { ...page, row: guest, items }, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false },
         ...(state === "phone-bot-to-bot-at" ? { botDrafts: { "thread:147": { text: "@" } } } : {}),
       });
     }

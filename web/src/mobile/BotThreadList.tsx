@@ -5,6 +5,8 @@
 // thread, whose back returns here.
 
 import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
+import { asksIn, askThread, lineFaceBot } from "../botTalk";
+import { TalkFace, useTalkNames } from "../components/desk/bot-talk";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { laterFirst } from "../activityPages";
 import { agentProductName } from "../agentAdapters";
@@ -229,7 +231,7 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
         ) : (
           <>
             <Group title={agentGroupTitle("needs_you", t)} count={now.asks.length} tag="needs_you">
-              {now.asks.map((ask) => <AskItem key={ask.id} ask={ask} bot={bot} onOpen={() => open(ask.thread)} />)}
+              {now.asks.map((ask) => <AskItem key={ask.id} ask={ask} bot={bot} onOpen={() => open(askThread(ask))} />)}
             </Group>
             <Group title={agentGroupTitle("done", t)} count={now.reads.length} tag="done">
               {now.reads.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => open(row.number)} />)}
@@ -284,16 +286,19 @@ function AskItem({ ask, bot, onOpen }: { ask: PhoneBotAsk; bot: PhoneBot; onOpen
 
 /** A thread, saying what its line in the conversation says, its mission's while nothing more pressing is said, or the words a search found in it. */
 function ThreadItem({ row, found = null, onOpen }: { row: PhoneThreadRow; found?: ThreadRowFound | null; onOpen: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const ask = usePhone((s) => s.bots?.asks?.find((one) => one.thread === row.number) ?? null);
-  const resting = usePhone((s) => s.bots?.resting?.find((one) => one.thread === row.number) ?? null);
+  const { t, i18n } = useInterfaceTranslation();
+  const ask = usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, row.number)) ?? null);
+  const resting = usePhone((s) => s.bots?.resting?.find((one) => asksIn(one, row.number)) ?? null);
   const mission = useMissionWords(row.missions);
   const desk = useMemo(() => deskRowOf(row), [row]);
-  const said = lineWords(desk, { live: null, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS }, t);
+  const names = useTalkNames();
+  // Bots talking to bots read on its line as on the desktop's, another bot leading it wearing its face (PRD bot-to-bot-talk 3).
+  const said = lineWords(desk, { live: null, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS, talk: { names, language: i18n.language } }, t);
+  const lead = lineFaceBot(desk);
   const words = mission !== null && said.tone === "quiet" && said.turn === null ? { ...said, text: mission } : said;
   return (
     <li data-scroll-anchor={row.number} data-phone-bot-item={row.number}>
-      <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} words={words} row={desk} ask={ask} found={found} onOpen={onOpen} />
+      <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} face={lead !== null ? <span className="flex h-lh shrink-0 items-center"><TalkFace bot={lead} size="line" /></span> : null} words={words} row={desk} ask={ask} found={found} onOpen={onOpen} />
     </li>
   );
 }

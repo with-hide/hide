@@ -10,6 +10,8 @@
 
 import { sameParts, takenParts, type SentParts } from "../sentParts";
 import { startBox, type BotPick, type ThreadStart } from "../deskBoxes";
+import { outgoing } from "../deskComposer";
+import type { TalkMoreAnswer } from "../components/desk/bot-talk";
 import { keepThreadWindow } from "../threadHistory";
 import type { DeskAgentId } from "../snapshot";
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, ServerFrame } from "./protocol";
@@ -59,7 +61,7 @@ type Waiting =
   /** `새 주제로 시작`, which the core settles once however often it is pressed: its divider comes back with the page. */
   | { kind: "topic" }
   /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): whether the core took it. */
-  | { kind: "more"; settle: (taken: boolean) => void }
+  | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
   /** Whether the core took the new thread's press `sent`, by its intent alone; `then` is what was pressed since, sent once it did not. */
   | { kind: "receipt"; from: StartBox; box: string; sent: Unanswered; unanswered: string; then: Pressed | null };
 
@@ -258,11 +260,10 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   return sent;
 }
 
-/** The ids of the bots picked into a box whose `@<name>` its words still hold, each once, in the order they were picked. */
+/** The ids of the bots picked into a box whose `@<name>` its words still hold, each once, in the order the words hold them. */
 export function pickedBots(picks: readonly BotPick[] | undefined, text: string): string[] {
-  const to: string[] = [];
-  for (const pick of picks ?? []) if (text.includes(`@${pick.name}`) && !to.includes(pick.id)) to.push(pick.id);
-  return to;
+  // The desktop box's own reading of its chips, longest name first and in the words' order (`outgoing`).
+  return outgoing({ text, mentions: [...(picks ?? [])] }).to;
 }
 
 /**
@@ -365,12 +366,12 @@ export function startTopic(bot: string): boolean {
 
 /**
  * `3번 더` on thread `thread`'s question once its talk between bots used its count up (PRD bot-to-bot-talk 4), the
- * desktop's own `talk_more`, to a computer whose hello says `bot_talk`; whether the core took it. The core refuses
+ * desktop's own `talk_more`, to a computer whose hello says `bot_talk`; taken, or why not. The core refuses
  * a second press once the talk has calls again, so a repeat adds nothing.
  */
-export function talkMoreFromPhone(thread: number): Promise<boolean> {
+export function talkMoreFromPhone(thread: number): Promise<TalkMoreAnswer> {
   return new Promise((settle) => {
-    if (!call(requestId(), { talk_more: { thread } }, { kind: "more", settle })) settle(false);
+    if (!call(requestId(), { talk_more: { thread } }, { kind: "more", settle })) settle({ ok: false, code: "offline" });
   });
 }
 
@@ -459,7 +460,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
     case "topic":
       return;
     case "more":
-      return pending.settle(frame.ok);
+      return pending.settle(frame.ok ? { ok: true } : { ok: false, code: frame.code ?? "failed" });
     case "send": {
       if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
       // Taken, or refused for a reason a new press would meet again: the next press is a new send.
@@ -565,7 +566,7 @@ export function refuseWaitingBotCalls(): void {
   connection += 1;
   for (const pending of waiting.values()) {
     if (pending.kind === "threads") pending.settle(null);
-    else if (pending.kind === "more") pending.settle(false);
+    else if (pending.kind === "more") pending.settle({ ok: false, code: "offline" });
   }
   waiting.clear();
   const state = usePhone.getState();

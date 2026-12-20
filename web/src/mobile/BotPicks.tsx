@@ -10,11 +10,12 @@ import { mentionAt } from "../deskComposer";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { deskRowOf } from "./botDesk";
 import type { BotBox } from "./botThreads";
-import { setBotDraft, usePhone, type BotDraft } from "./store";
+import { heldRow, setBotDraft, usePhone, type BotDraft } from "./store";
 
 /** Where box `box` writes, as the `@` list reads it: a room's conversation, or a thread the phone holds; none for any other box. */
 function usePlace(box: BotBox): MentionPlace | null {
-  const row = usePhone((s) => (box.kind !== "reply" ? null : [s.botPage, s.botTalk].find((page) => page?.thread === box.thread)?.page?.row ?? null));
+  // The thread's newest row the phone holds, its frame's before a page's, as its page reads it (`BotThread`).
+  const row = usePhone((s) => (box.kind !== "reply" ? null : (s.bots?.rows.find((one) => one.number === box.thread) ?? [s.botPage, s.botTalk].find((page) => page?.thread === box.thread)?.page?.row ?? heldRow(s, box.thread))));
   if (box.kind === "talk") return { room: box.bot };
   return row ? { row: deskRowOf(row) } : null;
 }

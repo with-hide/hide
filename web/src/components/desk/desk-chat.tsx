@@ -1224,7 +1224,7 @@ function firstPost(first: { item: number; text: string; mentions: readonly DeskM
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1246,6 +1246,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   bot?: { face: DeskBotFaceOf; name: string; agent: string | null } | null;
   /** The bots taking part when more than the room's own does (PRD bot-to-bot-talk 3): each message wears its writer bot's face and name, with its tag. */
   talk?: ChatTalk | null;
+  /** The bots' names, whose `@` the words draw in the accent while the core lets a person call a bot (PRD bot-to-bot-talk 3), in a room too. */
+  botWords?: readonly string[];
   /** The way to replies older than the page, between the first post and them. */
   earlier?: ReactNode;
   /** A thread's posts' right-click, with the name its bot's replies are written under (PRD Hide Bot 2 B12, B14); absent, posts have none. */
@@ -1482,14 +1484,14 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const faceOf = (by: { key: string; agent: string | null; author?: PostAuthor; talkBot?: string }) => (by.talkBot !== undefined && talk ? <BotFace bot={talk.faceOf(by.talkBot)} size={inWindow ? "bar" : "message"} agent={inWindow ? null : by.agent} />
     : posted(by) ? <AuthorFace author={by.author} bot={writer.face} agent={writer.agent} /> : <BotFace bot={writer.face} size={inWindow ? "bar" : "message"} agent={inWindow ? null : by.agent} />);
   // A message in a talk between bots carries its tag beside its writer's name (`@로 깨움 · 2`, `결론 · 아무도 안 부름`), the
-  // message's head taking a call among its rows first, as the call is what woke the other bot.
+  // message's head taking the call the count stopped first, then a call among its rows, as the call is what woke the other bot.
   const tagOf = new Map<number, MessageTag>();
   if (talk) {
     built.rows.forEach((row, index) => {
       const id = row.kind === "item" && row.item.kind === "user" ? row.item.id : replyOf.get(rowTurn(row) ?? "")?.id;
       const tag = id === undefined ? undefined : talk.tags.get(id);
       const head = groups[index]!.head;
-      if (tag && (!tagOf.has(head) || tag.kind === "woke")) tagOf.set(head, tag);
+      if (tag && TAG_RANK[tag.kind] > (tagOf.has(head) ? TAG_RANK[tagOf.get(head)!.kind] : -1)) tagOf.set(head, tag);
     });
   }
   const nameOf = (by: { key: string; author?: PostAuthor; talkBot?: string }, index: number) => {
@@ -1593,7 +1595,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "ask":
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
       {
-        const card = <DeskBotAskCard item={item} fold={actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : (posts?.bot || bot?.name || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        const card = <DeskBotAskCard item={item} fold={actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : talk?.asker?.item === item.id ? talk.names(talk.asker.bot) : (bot?.name || posts?.bot || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
         // Standing alone between messages, it takes the messages' inset.
         return item.id === lastAsk ? <div className="px-lg py-sm">{card}</div> : card;
       }
@@ -1606,7 +1608,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   };
   return (
     <ChatSize.Provider value={size}>
-    <BotWordNames.Provider value={talk?.words ?? NO_BOT_WORDS}>
+    <BotWordNames.Provider value={botWords}>
     <PicturePreview>
     <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead")} aria-label={t("desk.name")} data-desk-chat={items.length}>
       {first && runs.hidden.has(first.item) ? null : first && runs.heads.has(first.item) ? (
@@ -1678,6 +1680,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
 }
 
 const NO_BOT_WORDS: readonly string[] = [];
+
+/** Which tag a message of several rows wears: the one its count stopped, then its call, then its conclusion, then a guest's answer. */
+const TAG_RANK: Record<MessageTag["kind"], number> = { out: 3, woke: 2, end: 1, called: 0 };
 
 /** The reply a row is part of, by its turn's key: an answer's own rows, and an item that came inside it. */
 function rowTurn(row: DeskRow): string | undefined {

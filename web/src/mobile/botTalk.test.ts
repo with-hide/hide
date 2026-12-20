@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { chatTalkOf } from "../components/desk/bot-talk";
 import { deskItemsOf, deskRowOf } from "./botDesk";
 import { pickedBots } from "./botThreads";
-import type { PhoneItem, PhoneThreadRow } from "./protocol";
+import { botAsksOf } from "./gather";
+import type { PhoneBot, PhoneBotAsk, PhoneItem, PhoneThreadRow } from "./protocol";
 
 const ROW = { number: 147, bot: "hide", at_unix_ms: 1, last_at_unix_ms: 2, moved_at_unix_ms: 2, agent: "claude", title: "공지 문구 맞추기", files: 0, line: null, replies: 4, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 3 } as unknown as PhoneThreadRow;
 const BOTS = [{ id: "hide", default: true, name: "Hide", look: null, photo: null }, { id: "mk", default: false, name: "마케팅", look: null, photo: null }];
@@ -27,5 +28,27 @@ describe("bots talking to bots on the phone (PRD bot-to-bot-talk 3)", () => {
     expect(pickedBots(picks, "@마케팅이 줄여 줘")).toEqual(["mk"]);
     expect(pickedBots(picks, "그냥 줄여 줘")).toEqual([]);
     expect(pickedBots(undefined, "@마케팅")).toEqual([]);
+    // In the words' order, and a longer name is not read as a shorter one.
+    expect(pickedBots([...picks, { kind: "bot", id: "h2", name: "Hide2" }, { kind: "bot", id: "hide", name: "Hide" }], "@개발 @Hide2 봐 줘")).toEqual(["dev", "h2"]);
+  });
+});
+
+describe("a guest's coming and going on the phone", () => {
+  it("draws it by the bot the computer names, and passes by one from a computer that names none", () => {
+    const { items } = deskItemsOf([
+      { kind: "notice", id: 5, notice: "guest_joined", agent: null, detail: "mk" },
+      { kind: "notice", id: 6, notice: "guest_left", agent: null },
+    ] as PhoneItem[]);
+    expect(items).toEqual([{ kind: "notice", id: 5, notice: "guest_joined", agent: null, detail: "mk" }]);
+  });
+});
+
+
+describe("a guest's question in the phone's 내 차례", () => {
+  it("wears the guest's face and opens in the room its thread stands in", () => {
+    const bots = [{ id: "hide", name: "Hide", default: true, look: null }, { id: "mk", name: "마케팅", default: false, look: null }] as unknown as PhoneBot[];
+    const ask = { id: "desk:160:4", thread: 160, in_thread: 147, bot: "hide", asker: "mk", title: "공지", since_unix_ms: 1, ask: { kind: "bot", line: "?" } } as PhoneBotAsk;
+    const [row] = botAsksOf(bots, [ask], [160]);
+    expect(row).toMatchObject({ bot: { id: "mk" }, room: "hide" });
   });
 });

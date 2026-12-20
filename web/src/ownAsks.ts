@@ -18,6 +18,7 @@
 // says it rests (`listedRests`, `notices.ts`).
 
 import { missionNumber, type MissionAsk } from "./missions";
+import { askThread } from "./botTalk";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
 import type { OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
@@ -353,7 +354,8 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
       return actions.openAutomation(own.ask.automation.id, own.ask.run?.number ?? own.ask.automation.look_run ?? null);
     case "desk":
     case "desk_thread":
-      return actions.openDeskThread(own.ask.thread);
+      // A guest's card opens the thread it stands in (PRD bot-to-bot-talk 5).
+      return actions.openDeskThread(askThread(own.ask));
     case "peer_update":
       return actions.showScreen(own.ask.peer);
   }

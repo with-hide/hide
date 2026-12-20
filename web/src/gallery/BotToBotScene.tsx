@@ -26,7 +26,7 @@ export const BOT_TO_BOT_SCENES = [
   { state: "marketing-room", label: "4 · 마케팅's room: the thread it was called into is not listed; its answer links to Hide's thread" },
   { state: "count-used-up", label: "5 · The count used up: `주고받기 6 / 6`, the reply it stopped at, Hide's question with `3번 더 주고받기`, the line asking me to decide" },
   { state: "bot-settings", label: "6 · Bot settings: 역할 with its hint, and `봇끼리 주고받기 [− 6 +] 번까지`" },
-  { state: "at-in-thread", label: "7 · @마케팅 inside Hide's thread: 마케팅 joined as a guest, its answer tagged `@로 부름`, Hide's `@ 없음 → 이 스레드의 봇`, the box's hint" },
+  { state: "at-in-thread", label: "7 · @마케팅 inside Hide's thread: 마케팅 joined as a guest, its answer tagged `@로 부름`, the box's hint" },
   { state: "at-full", label: "7 · A third bot in a thread two bots already hold: dimmed with `방에서 부르면 새 스레드로 열려요`" },
 ] as const;
 
@@ -198,7 +198,8 @@ function pageOf(shown: Drawn, number: number, current: DeskThreadsSection): Desk
   const from = origin ? shown.talk[own.bot ?? HIDE]?.find((one) => one.id === origin.item) : undefined;
   return {
     ...frame, row: own, agent: "claude", items: side.items,
-    head: { item: 100, text: side.head.text, mentions: [], attachments: [], at_unix_ms: side.head.at, author },
+    // A thread opened from a message of the room starts from it: its head is that message, which the quote draws.
+    head: { item: 100, text: side.head.text, mentions: [], attachments: [], at_unix_ms: side.head.at, author, ...(own.origin?.opened_by === "operator" ? { is_start: true } : {}) },
     ...(from && (from.kind === "reply" || from.kind === "user") ? { start: { item: from.id, text: from.text, mentions: [], attachments: [], at_unix_ms: from.at_ms, author: from.kind === "reply" ? { kind: "bot" as const, id: own.bot ?? HIDE, name: name(own.bot ?? HIDE) } : { kind: "operator" as const }, agent: from.kind === "reply" ? from.agent : null } } : {}),
   };
 }

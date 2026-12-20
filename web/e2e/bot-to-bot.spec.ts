@@ -74,7 +74,7 @@ test("@마케팅 in Hide's room opens a thread 마케팅 leads, and @ inside a t
     // A thread Hide answers: an @ of 개발 there brings 개발 in as its guest.
     await room.locator("[data-desk-composer-input]").click();
     await page.keyboard.type("1.6 변경 내역 정리해 줘");
-    await page.keyboard.press("Meta+Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
     const own = room.locator("[data-desk-line]").filter({ hasNot: page.locator("[data-desk-talk-face]") }).last();
     await own.click();
     await callBot(page, side.locator("[data-desk-composer-input]"), "b2", "개", "출시 전에 점검할 것만 봐 줘");
@@ -91,21 +91,21 @@ test("@마케팅 in Hide's room opens a thread 마케팅 leads, and @ inside a t
   }
 });
 
-/** Thread 1 of Hide's room, led by 마케팅, whose talk used its six calls: the call the count held, and Hide's question. */
+/** Thread 1 of Hide's room, led by 마케팅, whose talk used its six calls: 마케팅's call to 개발 the count held, and 마케팅's question. */
 function usedUpTalk(threads: string) {
   const at = POSTED;
   const line = {
     number: 1, bot: "hide", lead: "b1", opener: { kind: "operator" }, at_ms: at, last_at_ms: at + 6_000, last_reply_at_ms: at + 6_000, agent: "claude",
     text: "출시 전 점검", replies: 3, files: 0, preview: { kind: "text", text: "결론이 안 났어요" }, last_reply: 3, seen: 3, spawned: [],
-    talk: { start: { by: "message", thread: 1, item: 1 }, starter: "hide", total: 6, used: 6, expect: "이번에 같이 내도 되는지", held: { from: "b1", to: "hide", intent: "held-7", item: 3 }, last_turn: true },
-    ask: { item: 4, at_ms: at + 6_000, question: "윈도우 빌드를 이번에 같이 낼까요?", choices: ["다음 주에 따로 내기", "갱신하고 같이 내기"], by: "hide" },
+    talk: { start: { by: "message", thread: 1, item: 1 }, starter: "b1", total: 6, used: 6, expect: "이번에 같이 내도 되는지", held: { from: "b1", to: "b2", intent: "held-7", item: 3 }, last_turn: true },
+    ask: { item: 4, at_ms: at + 6_000, question: "윈도우 빌드를 이번에 같이 낼까요?", choices: ["다음 주에 따로 내기", "갱신하고 같이 내기"] },
   };
   const body = {
     schema_version: 1, number: 1,
     head: { item: 1, text: "출시 전 점검을 한다.", mentions: [], attachments: [], at_ms: at },
     conversation: { generation: 1, dropped: 0, next_id: 5, items: [
-      { kind: "user", id: 2, text: "@Hide 오늘 갱신할 수 있나요?", at_ms: at + 4_000, mentions: [], author: { kind: "bot", id: "b1", name: "마케팅" }, call: { to: "hide", n: 6 } },
-      { kind: "user", id: 3, text: "갱신은 사람이 해야 해서 오늘 되는지는 알 수 없어요. @Hide", at_ms: at + 5_000, mentions: [], author: { kind: "bot", id: "b1", name: "마케팅" } },
+      { kind: "reply", id: 2, agent: "claude", text: "오늘 갱신할 수 있는지 개발에게 물어볼게요.", at_ms: at + 4_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "user", id: 3, text: "@개발 인증서를 오늘 갱신할 수 있나요?", at_ms: at + 5_000, mentions: [], author: { kind: "bot", id: "b1", name: "마케팅" } },
       { kind: "ask", id: 4, question: "윈도우 빌드를 이번에 같이 낼까요?", choices: ["다음 주에 따로 내기", "갱신하고 같이 내기"], session: null, at_ms: at + 6_000, answer: null },
     ] },
     queued: [],
@@ -125,9 +125,35 @@ test("3번 더 on a talk that used its count up adds three and sends the call it
     const more = side.locator("[data-desk-ask-more]");
     await expect(side.locator("[data-desk-ask-talk-out]")).toBeVisible();
     await more.click();
-    // Three more, and the held call went as the seventh: the count reads 7 of 9 and the question is answered.
+    // Three more, and the held call to 개발 went as the seventh: the count reads 7 of 9 and the question is answered.
     await expect(side.locator('[data-desk-talk-count="7/9"]')).toBeVisible();
     await expect(side.locator("[data-desk-ask-more]")).toHaveCount(0);
+  } finally {
+    stack.daemon.stop();
+    stack.engine.stop();
+  }
+});
+
+test("a bot's 역할 and its count between bots are saved from its settings", async ({ page }) => {
+  const stack = await startBots(page, "bot-to-bot-settings");
+  try {
+    await page.locator('[data-sidebar-bot="b1"]').click();
+    await page.locator("[data-desk-head-settings]").click();
+    const role = page.locator("[data-bot-settings-words]");
+    await expect(role).toHaveValue(/영상, 공지/);
+    await role.fill("영상과 공지를 맡아요. 숫자는 지어내지 않아요.");
+    await expect(page.locator("[data-bot-settings-talk-value]")).toHaveAttribute("data-bot-settings-talk-value", "6");
+    await page.locator("[data-bot-settings-talk-more]").click();
+    await page.locator("[data-bot-settings-save]").click();
+    // The core keeps both: Hide's @ menu reads the new role's first sentence, and the settings open again on 7.
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await page.locator('[data-desk-find-scope="room"] [data-desk-composer-input]').click();
+    await page.keyboard.type("@마");
+    await expect(page.locator('[data-desk-mention-bot="b1"] [data-desk-mention-bot-role]')).toHaveText("영상과 공지를 맡아요.");
+    await page.keyboard.press("Escape");
+    await page.locator('[data-sidebar-bot="b1"]').click();
+    await page.locator("[data-desk-head-settings]").click();
+    await expect(page.locator("[data-bot-settings-talk-value]")).toHaveAttribute("data-bot-settings-talk-value", "7");
   } finally {
     stack.daemon.stop();
     stack.engine.stop();

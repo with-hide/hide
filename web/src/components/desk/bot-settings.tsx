@@ -1,5 +1,5 @@
 import { MinusIcon, PlusIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
 import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
@@ -58,6 +58,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
 }) {
   const { t } = useInterfaceTranslation();
   const name = useRef<HTMLInputElement>(null);
+  // The count's label, one per open settings, so a new bot's window over a room's settings names its own.
+  const talkLabel = useId();
   // A new bot starts from its name, and `이름 바꾸기` with its name selected; `⚙` takes no keyboard of its own.
   useEffect(() => {
     if (bot && !rename) return;
@@ -158,9 +160,9 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           </section>
           {draft.talkLimit !== null ? (
             <section className="flex flex-col gap-xs" data-bot-settings-talk={draft.talkLimit}>
-              <span className="text-caption font-medium text-subtle-foreground" id="bot-settings-talk">{t("botTalk.settings.talk")}</span>
+              <span className="text-caption font-medium text-subtle-foreground" id={talkLabel}>{t("botTalk.settings.talk")}</span>
               <span className="flex items-center gap-sm">
-                <TalkCount value={draft.talkLimit} onChange={(talkLimit) => set({ talkLimit })} />
+                <TalkCount label={talkLabel} value={draft.talkLimit} onChange={(talkLimit) => set({ talkLimit })} />
                 <span className="text-body text-foreground">{t("botTalk.settings.talkUnit")}</span>
               </span>
               <Note>{t("botTalk.settings.talkHint")}</Note>
@@ -188,10 +190,10 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
 }
 
 /** `[− N +]`: how many times bots may call each other, 0 to `TALK_LIMIT_MAX`, a step a press (PRD bot-to-bot-talk 3, frame 6). */
-function TalkCount({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+function TalkCount({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <span role="group" aria-labelledby="bot-settings-talk" className="inline-flex h-(--size-form-control) items-center rounded-sm border border-border">
+    <span role="group" aria-labelledby={label} className="inline-flex h-(--size-form-control) items-center rounded-sm border border-border">
       <Button variant="ghost" size="icon-sm" aria-label={t("botTalk.settings.less")} disabled={value <= 0} onClick={() => onChange(value - 1)} data-bot-settings-talk-less="true"><MinusIcon /></Button>
       <span className="min-w-(--size-control) text-center text-body font-semibold tabular-nums" aria-live="polite" data-bot-settings-talk-value={value}>{value}</span>
       <Button variant="ghost" size="icon-sm" aria-label={t("botTalk.settings.more")} disabled={value >= TALK_LIMIT_MAX} onClick={() => onChange(value + 1)} data-bot-settings-talk-more="true"><PlusIcon /></Button>

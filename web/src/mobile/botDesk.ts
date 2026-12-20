@@ -132,6 +132,8 @@ function jobOf(item: Extract<PhoneItem, { kind: "job" }>): DeskJob {
 
 /** The notices the phone words; the others' answers (a sign-in, an install) are the desktop's, where they stay. */
 const PHONE_NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out", "restart_in_room", "switch_failed", "history_gap"]);
+/** A guest's coming and going, drawn by its bot when the computer names it (PRD bot-to-bot-talk 3). */
+const GUEST_NOTICES: ReadonlySet<string> = new Set(["guest_joined", "guest_left"]);
 
 /** A word cut at the phone's limit ends in `…`, as a cut row's post does on the desktop. */
 function cutWords(text: string, cut: boolean | undefined): string {
@@ -212,6 +214,7 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
       case "approval":
         return [{ kind: "approval", id: item.id, card: item.card, command: item.command, folder: null, reason: null, options: [], state: item.state, chosen: null, refusal: null }];
       case "notice":
+        if (GUEST_NOTICES.has(item.notice)) return item.detail ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail }] : [];
         return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null }] : [];
       case "switched":
         return [{ kind: "profile", id: item.id, name: null, agent: item.agent }];

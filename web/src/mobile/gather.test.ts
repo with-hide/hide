@@ -77,7 +77,7 @@ describe("gatherGroups", () => {
 describe("groupLines", () => {
   const face = { id: "deploy", name: "Deploy", default: false, look: null };
   const ask = (id: string, since: number): PhoneBotAsk => ({ id, thread: 1, bot: "deploy", title: id, since_unix_ms: since, ask: { kind: "bot", line: "?" } });
-  const asks = (kind: "desk_asks" | "desk_rests", group: "needs_you" | "seen", ...rows: PhoneBotAsk[]): { own: KindRows } => ({ own: { kind, group, rows: rows.map((one) => ({ ask: one, bot: face })) } });
+  const asks = (kind: "desk_asks" | "desk_rests", group: "needs_you" | "seen", ...rows: PhoneBotAsk[]): { own: KindRows } => ({ own: { kind, group, rows: rows.map((one) => ({ ask: one, bot: face, room: face.id })) } });
   const drawn = ({ runs }: ReturnType<typeof groupLines<GroupRow, { own: KindRows }>>) => runs.map((run) => ("rows" in run ? run.rows.map((r) => (r.kind === "agent" ? r.pane_id : r.sleep_id)) : run.own.own.rows.map((one) => ("ask" in one ? one.ask.id : ""))));
 
   it("stands 내 차례's items by when each row's request began, newest first, and keeps neighbours in one run", () => {

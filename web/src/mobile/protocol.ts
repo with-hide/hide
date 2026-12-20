@@ -853,7 +853,7 @@ export type PhoneItem =
   | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean; /** Hide asks it for a step in another app; absent otherwise and from an older computer. */ screen?: true }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
-  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
+  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; /** The guest bot's id on `guest_joined` and `guest_left` (PRD bot-to-bot-talk 3); absent on any other notice and from an older computer. */ detail?: string }
   /** Another agent went on with a blocked conversation or thread (contract, Q-5): the one that did. */
   | { kind: "switched"; id: number; agent: DeskAgentId }
   /** The room's new topic began here (mission-163): its divider. */

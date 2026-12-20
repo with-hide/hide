@@ -2,7 +2,6 @@
 // step bolder, with no box, in a box's words where it was picked and in a message that names it. It is only drawn: the
 // bot a person picks goes to the core by its id.
 
-import type { ReactNode } from "react";
 
 export function BotMention({ name }: { name: string }) {
   return <span className="font-semibold text-primary" data-mention-chip="bot">@{name}</span>;
@@ -32,9 +31,3 @@ export function botMentionParts(text: string, names: readonly string[]): (string
   if (plain) parts.push(plain);
   return parts;
 }
-
-/** `botMentionParts` drawn. */
-export function BotMentionText({ text, names }: { text: string; names: readonly string[] }): ReactNode {
-  return botMentionParts(text, names).map((part, index) => (typeof part === "string" ? part : <BotMention key={index} name={part.bot} />));
-}
-

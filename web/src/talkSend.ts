@@ -60,7 +60,7 @@ function stage(files: Picked) {
 function retry(sent: DeskSend, draft: DeskDraft, quote: DeskBox["quote"], ids: string[], paths: string[], way: SendWay) {
   const { call } = sent;
   return sameParts(sent, draft, ids) && sent.quote === quote && call.continue_with === way.agent
-    && (call.start === "new") === !!way.apart && (call.kept?.length ?? 0) === paths.length
+    && (call.start === "new") === (!!way.apart || (call.to?.length ?? 0) > 0) && (call.kept?.length ?? 0) === paths.length
     && paths.every((path, index) => path === call.kept?.[index]) && (call.spoken === true) === marksSpoken(way);
 }
 
@@ -193,17 +193,19 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       return false;
     }
     const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
+    // The bots picked with `@`, by id, only to a core that takes them (PRD bot-to-bot-talk 3); an older one would refuse the field.
+    const to = out.to.length > 0 && botTalkOn(useShellStore.getState().desk) ? out.to : [];
+    // In a room, a message calling another bot opens a new thread under it that bot leads, as ⌘↵ opens one.
     const place = target.kind === "thread" ? { thread: target.thread }
       : target.kind === "start" ? { bot: target.bot, start: target.start }
-      : way.apart ? { bot: target.bot, start: "new" as const }
+      : way.apart || to.length > 0 ? { bot: target.bot, start: "new" as const }
       : { bot: target.bot, source: "conversation" as const };
     const call = {
       ...place, intent: crypto.randomUUID(), text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })),
       ...(staged ? { stages: staged.stages } : {}), ...(paths.length ? { kept: paths } : {}),
       ...(way.agent ? { continue_with: way.agent } : {}),
       ...(marksSpoken(way) ? { spoken: true } : {}),
-      // The bots picked with `@`, by id, only to a core that takes them (PRD bot-to-bot-talk 3); an older one would refuse the field.
-      ...(out.to.length > 0 && botTalkOn(useShellStore.getState().desk) ? { to: out.to } : {}),
+      ...(to.length > 0 ? { to } : {}),
     };
     return deliver({ draft: words, quote, files: ids, call }, files, false);
   };

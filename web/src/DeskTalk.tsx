@@ -14,8 +14,8 @@ import { signInStart } from "./agentProfiles";
 import { AuthorFace, authorKey, authorMine, postName } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
-import { boxWords, type MentionPlace } from "./botTalk";
-import { TalkBar, useChatTalk } from "./components/desk/bot-talk";
+import { asksIn, boxWords, type MentionPlace } from "./botTalk";
+import { askerOf, TalkBar, talkMore, useBotWords, useChatTalk } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { questionFoldOf } from "./components/desk/bot-ask-card";
@@ -350,7 +350,11 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // Where its box writes, whose `@` menu offers the other bots (PRD bot-to-bot-talk 3), and the talk between bots its
   // messages carry: the bots' faces and names, each message's tag and what a used-up talk's question adds.
   const mentionPlace = useMemo<MentionPlace | null>(() => (target.kind === "conversation" ? { room: target.bot } : target.kind === "thread" && row ? { row } : null), [target.kind, target.kind === "conversation" ? target.bot : null, row]);
-  const chatTalk = useChatTalk(row, items, thread);
+  // A guest's question in it heads its card with the guest's name (PRD bot-to-bot-talk 5).
+  const asking = useShellStore((s) => (thread === null ? null : (s.deskThreads?.asks.find((one) => asksIn(one, thread) && one.asker !== undefined) ?? null)));
+  const asker = useMemo(() => askerOf(asking), [asking]);
+  const chatTalk = useChatTalk(row, items, thread, talkMore, asker);
+  const botWords = useBotWords(useShellStore((s) => s.desk?.bot_talk === true));
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, bot));
   const scroller = useRef<HTMLDivElement>(null);
@@ -546,6 +550,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               first={first}
               bot={writer}
               talk={chatTalk}
+              botWords={botWords}
               days={centre}
               lines={lines}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t(centre ? "desk.talk.earlier" : "desk.panel.earlier")}</Button> : null}

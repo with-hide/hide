@@ -7,6 +7,7 @@ import { CornerDownLeftIcon } from "lucide-react";
 import { createContext, useContext, useMemo } from "react";
 import { backTo, messageTags, secondBot, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
 import { callDeskThreads } from "../../deskThreadCall";
+import { deskAskItem } from "../../ownAsks";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { withParticle } from "../../i18n/particle";
 import { cn } from "../../lib/utils";
@@ -24,6 +25,14 @@ export type TalkBotFace = DeskBotFaceOf & { id: string };
  * which its screens provide.
  */
 export const TalkBots = createContext<{ useBots: () => readonly TalkBotFace[] }>({ useBots: () => useShellStore((s) => s.desk?.bots ?? NO_BOTS) });
+
+const NO_WORDS: readonly string[] = [];
+
+/** The bots' names whose `@` a conversation's words draw in the accent, while the core lets a person call a bot (`on`); none otherwise. */
+export function useBotWords(on: boolean): readonly string[] {
+  const bots = useContext(TalkBots).useBots();
+  return useMemo(() => (on ? bots.map((bot) => bot.name) : NO_WORDS), [on, bots]);
+}
 
 /** The bots' names, Hide's own for one no longer held. */
 export function useTalkNames(): BotNames {
@@ -57,16 +66,16 @@ export type ChatTalk = {
   tags: ReadonlyMap<number, MessageTag>;
   /** The reply that concluded the talk, and the conversation its conclusion went back to (`↩ 결론을 … 가져갔어요`). */
   back: { item: number; to: string; used: number; total: number } | null;
+  /** The question that waits in it from a bot not the one taking its messages (its guest): its card's item and that bot (`asks[].asker`). */
+  asker: { item: number; bot: string } | null;
   /** The talk used its count up: the bot whose question heads the card, and `3번 더` while the core says it stands. */
-  out: { starter: string; used: number; more: (() => Promise<boolean>) | null } | null;
-  /** Every bot's name, whose `@` the words draw. */
-  words: readonly string[];
+  out: { starter: string; used: number; more: (() => Promise<TalkMoreAnswer>) | null } | null;
 };
 
 const NO_BOTS: readonly DeskBot[] = [];
 
 /** Thread `row`'s talk as its conversation reads it; none for a thread its room's bot alone answers. */
-export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[], bots: readonly TalkBotFace[], fallback: string, more: ((thread: number) => Promise<boolean>) | null): ChatTalk | null {
+export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[], bots: readonly TalkBotFace[], fallback: string, more: ((thread: number) => Promise<TalkMoreAnswer>) | null, asker: ChatTalk["asker"] = null): ChatTalk | null {
   if (!row?.participants?.length) return null;
   const names = (id: string) => bots.find((bot) => bot.id === id)?.name || fallback;
   const talk = row.talk;
@@ -75,23 +84,33 @@ export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[]
     names,
     faceOf: (bot) => bots.find((one) => one.id === bot) ?? HIDE_FACE,
     seat: lead,
-    tags: messageTags(items, row, names),
+    tags: messageTags(items, row),
     back: talk?.ended !== undefined && secondBot(row) ? { item: talk.ended, to: backTo(row), used: talk.used, total: talk.total } : null,
+    asker,
     out: talk?.out ? { starter: talkStarter(row), used: talk.used, more: talk.more && more ? () => more(row.number) : null } : null,
-    words: bots.map((bot) => bot.name),
   };
 }
 
-/** `3번 더` (PRD 4): three more calls for the thread's talk, the call the count stopped goes; whether the core took it. */
-export async function talkMore(thread: number): Promise<boolean> {
-  return (await callDeskThreads({ talk_more: { thread } })).ok;
+/** A question of 내 차례 another bot asks in a thread, as its card there reads it: the card's item and the bot (`asker`). */
+export function askerOf(ask: { id: string; asker?: string } | null): ChatTalk["asker"] {
+  const item = ask?.asker ? deskAskItem(ask.id) : null;
+  return item !== null && ask?.asker ? { item, bot: ask.asker } : null;
+}
+
+/** What a press of `3번 더` came to: taken, or the core's refusal code. */
+export type TalkMoreAnswer = { ok: true } | { ok: false; code: string };
+
+/** `3번 더` (PRD 4): three more calls for the thread's talk, the call the count stopped goes; taken, or why not. */
+export async function talkMore(thread: number): Promise<TalkMoreAnswer> {
+  const answer = await callDeskThreads({ talk_more: { thread } });
+  return answer.ok ? { ok: true } : { ok: false, code: answer.code };
 }
 
 /** The window's thread talk, from the desk's bots. */
-export function useChatTalk(row: DeskThreadRow | null, items: readonly DeskItem[], thread: number | null, more: ((thread: number) => Promise<boolean>) | null = talkMore): ChatTalk | null {
+export function useChatTalk(row: DeskThreadRow | null, items: readonly DeskItem[], thread: number | null, more: ((thread: number) => Promise<TalkMoreAnswer>) | null = talkMore, asker: ChatTalk["asker"] = null): ChatTalk | null {
   const { t } = useInterfaceTranslation();
   const bots = useContext(TalkBots).useBots();
-  return useMemo(() => (thread === null ? null : chatTalkOf(row, items, bots, t("desk.name"), more)), [row, items, bots, thread, t, more]);
+  return useMemo(() => (thread === null ? null : chatTalkOf(row, items, bots, t("desk.name"), more, asker)), [row, items, bots, thread, t, more, asker]);
 }
 
 /** The bar over a talk's messages (frames 3, 5): what ends it at the left, `주고받기 n / N` at the right, in the warning colour once used up. */

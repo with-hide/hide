@@ -115,7 +115,8 @@ export function botTilesOf(bots: readonly PhoneBot[]): BotTileOf[] {
 
 /** A Hide Bot thread's question on a computer, with the bot that asks, as its own list draws it (`BotAskRow`). */
 /** `missions`: those its thread's row stands for (`PhoneThreadRow.missions`, mission-147), which its line wears as chips. */
-export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf; missions?: readonly string[] };
+/** `bot` the face its line wears (its asker's, PRD bot-to-bot-talk 5), `room` the bot whose room holds its thread. */
+export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf; room: string; missions?: readonly string[] };
 
 /**
  * The questions of the threads `threads` names, in its order, each with its bot, from the `bots` frame's lines (`asks`, or `resting` for
@@ -124,9 +125,10 @@ export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf; missions?: read
 export function botAsksOf(bots: readonly PhoneBot[], lines: readonly PhoneBotAsk[], threads: readonly number[], rows: readonly PhoneThreadRow[] = []): GatheredBotAsk[] {
   return threads.flatMap((thread) => {
     const ask = lines.find((one) => one.thread === thread);
-    const bot = ask && bots.find((one) => one.id === ask.bot);
+    const room = ask && bots.find((one) => one.id === ask.bot);
+    const bot = ask && room && (bots.find((one) => one.id === ask.asker) ?? room);
     const missions = rows.find((one) => one.number === thread)?.missions;
-    return ask && bot ? [{ ask, bot: botFaceOf(bot), ...(missions ? { missions } : {}) }] : [];
+    return ask && room && bot ? [{ ask, bot: botFaceOf(bot), room: room.id, ...(missions ? { missions } : {}) }] : [];
   });
 }
 

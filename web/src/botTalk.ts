@@ -5,10 +5,10 @@
 // picks go to the core by id (`DeskThreadSend.to`).
 
 import type { TFunction } from "i18next";
-import { botsOf, rowBot } from "./deskBots";
+import { rowBot } from "./deskBots";
 import { withParticle } from "./i18n/particle";
 import type { LineWords } from "./talkLines";
-import type { DeskBot, DeskItem, DeskSection, DeskThreadRow } from "./snapshot";
+import type { DeskBot, DeskItem, DeskThreadRow } from "./snapshot";
 
 /** What these rules read of a thread's row. */
 export type TalkRow = Pick<DeskThreadRow, "bot" | "lead" | "participants" | "talk">;
@@ -20,6 +20,15 @@ export type BotNames = (bot: string) => string;
 export function botTalkOn(desk: { bot_talk?: boolean } | null | undefined): boolean {
   return desk?.bot_talk === true;
 }
+
+/**
+ * Where a question of 내 차례 stands and who asks it (PRD bot-to-bot-talk 5): a guest's card stands in the thread it takes
+ * part in (`in_thread`), its own seat's number being `thread`; the face is its asker's, else its room bot's.
+ */
+export const askThread = (ask: { thread: number; in_thread?: number }): number => ask.in_thread ?? ask.thread;
+export const askBot = <A extends { bot?: string | null; asker?: string }>(ask: A): A["bot"] | string => ask.asker ?? ask.bot;
+/** Whether question `ask` stands in thread `thread`. */
+export const asksIn = (ask: { thread: number; in_thread?: number }, thread: number): boolean => askThread(ask) === thread;
 
 /** The bot that takes a thread's messages with no `@`: its lead, else its room's bot. */
 export function seatBot(row: Pick<TalkRow, "bot" | "lead">): string {
@@ -42,11 +51,6 @@ export function headFaceBot(row: TalkRow): string | null {
   return row.participants?.length ? seatBot(row) : null;
 }
 
-/** The names of this machine's bots, Hide's own name for one the screen no longer holds. */
-export function botNames(desk: Pick<DeskSection, "bots"> | null | undefined, fallback: string): BotNames {
-  const bots = botsOf(desk);
-  return (id) => bots.find((bot) => bot.id === id)?.name || fallback;
-}
 
 /** A bot as the `@` list reads it: its id, its face and name, and its role's first sentence. */
 export type ListedBot = Pick<DeskBot, "id" | "name" | "default" | "look"> & { photo?: DeskBot["photo"]; role?: string | null };
@@ -98,7 +102,7 @@ export function headWords(row: TalkRow, names: BotNames, t: TFunction<"translati
 }
 
 /** The words beside a bot's name over its message in a talk (frames 3, 5, 7). */
-export type MessageTag = { kind: "woke"; n: number } | { kind: "called" } | { kind: "noAt" } | { kind: "end" } | { kind: "out" };
+export type MessageTag = { kind: "woke"; n: number } | { kind: "called" } | { kind: "end" } | { kind: "out" };
 
 /** A tag's words. */
 export function tagWords(tag: MessageTag, t: TFunction<"translation">): string {
@@ -108,28 +112,21 @@ export function tagWords(tag: MessageTag, t: TFunction<"translation">): string {
 /**
  * Each message's tag in thread `row`, by item (frames 3, 5, 7): a bot's call `@로 깨움 · n`; the reply that concluded the
  * talk `결론 · 아무도 안 부름`; the bot's message whose call the count held `주고받기를 다 써서 멈춤`; a guest's reply
- * `@로 부름`; and, once a guest takes part, the lead's reply to a message of mine that named no bot
- * `@ 없음 → 이 스레드의 봇`. Empty for a thread its room's bot alone answers.
+ * `@로 부름`. Empty for a thread its room's bot alone answers. Which bots a person's message named is not read from its
+ * words, so the lead's reply carries no tag of its own.
  */
-export function messageTags(items: readonly DeskItem[], row: TalkRow, names: BotNames): ReadonlyMap<number, MessageTag> {
+export function messageTags(items: readonly DeskItem[], row: TalkRow): ReadonlyMap<number, MessageTag> {
   const tags = new Map<number, MessageTag>();
   if (!row.participants?.length) return tags;
   const talk = row.talk;
-  const guest = secondBot(row)?.role === "guest";
-  const known = new Set((row.participants ?? []).map((one) => `@${names(one.bot)}`));
-  let lastMine: Extract<DeskItem, { kind: "user" }> | null = null;
   for (const item of items) {
     if (item.kind === "user") {
       if (talk?.held === item.id) tags.set(item.id, { kind: "out" });
       else if (item.call) tags.set(item.id, { kind: "woke", n: item.call.n });
-      else if (!item.author || item.author.kind === "operator") lastMine = item;
-      continue;
+    } else if (item.kind === "reply") {
+      if (talk?.ended === item.id) tags.set(item.id, { kind: "end" });
+      else if (item.bot) tags.set(item.id, { kind: "called" });
     }
-    if (item.kind !== "reply") continue;
-    if (talk?.ended === item.id) tags.set(item.id, { kind: "end" });
-    else if (item.bot) tags.set(item.id, { kind: "called" });
-    else if (guest && lastMine && ![...known].some((at) => lastMine!.text.includes(at))) tags.set(item.id, { kind: "noAt" });
-    lastMine = null;
   }
   return tags;
 }

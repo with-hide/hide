@@ -14,6 +14,8 @@ import { composingKey } from "../../keys";
 import type { AskWay } from "../../deskThreadCall";
 import { deskAskItem } from "../../ownAsks";
 import { AuthorName } from "./post-author";
+import type { TalkMoreAnswer } from "./bot-talk";
+import { deskSendRefusal } from "../../deskBox";
 import type { DeskItem, DeskAskAnswer } from "../../snapshot";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
@@ -130,7 +132,7 @@ export function DeskBotAskCard({ item, fold, who, talkOut = null, onAnswer, onSe
    * A talk between bots used its count up and this is its question (PRD bot-to-bot-talk 4, frame 5): the head says so,
    * and `3번 더 주고받기` stands after the choices while the core offers it (`onMore`, false when refused).
    */
-  talkOut?: { used: number; onMore: (() => Promise<boolean>) | null } | null;
+  talkOut?: { used: number; onMore: (() => Promise<TalkMoreAnswer>) | null } | null;
   fold?: QuestionFold;
   /** The asking bot's name, which heads the card; absent, it is Hide Bot's (PRD Hide Bot 2). */
   who?: string;
@@ -149,6 +151,8 @@ export function DeskBotAskCard({ item, fold, who, talkOut = null, onAnswer, onSe
   const [own, setOwn] = useState<string | null>(defaultOwn ?? (item.choices.length === 0 ? "" : null));
   const [pressed, setPressed] = useState(false);
   const [sending, setSending] = useState(false);
+  // Why `3번 더` was not taken, said under the card's choices until the next press.
+  const [moreRefused, setMoreRefused] = useState<string | null>(null);
   if (item.answer || item.replaced) {
     const answer = item.answer;
     return <BotAskFold answered={answer !== null} question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
@@ -172,8 +176,11 @@ export function DeskBotAskCard({ item, fold, who, talkOut = null, onAnswer, onSe
   const more = onMore ? () => {
     if (sending) return;
     setSending(true);
-    void onMore().then((taken) => {
-      if (!taken) setSending(false);
+    setMoreRefused(null);
+    void onMore().then((answer) => {
+      if (answer.ok) return;
+      setSending(false);
+      setMoreRefused(deskSendRefusal(answer.code, null, t));
     });
   } : null;
   const answer = (text: string, way: AskWay) => {
@@ -215,6 +222,7 @@ export function DeskBotAskCard({ item, fold, who, talkOut = null, onAnswer, onSe
           ) : null}
         </div>
       ) : null}
+      {moreRefused ? <p role="alert" className="text-caption text-warning" data-desk-ask-more-refused="true">{moreRefused}</p> : null}
       {own !== null ? (
         <div className="flex min-w-0 items-center gap-xs pt-xxs">
           <Input

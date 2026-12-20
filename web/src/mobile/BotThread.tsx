@@ -28,16 +28,16 @@ import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePho
 import { automationOfThread } from "../autoCard";
 import { AutomationThreadBand } from "../components/desk/auto-card";
 import { ThreadAutoMark } from "../components/desk/thread-face";
-import { useTalkNames } from "../components/desk/bot-talk";
-import { boxWords } from "../botTalk";
+import { TalkFace, useTalkNames } from "../components/desk/bot-talk";
+import { asksIn, boxWords, headFaceBot, headWords } from "../botTalk";
 
 const NO_NOTICES = { items: [] };
 
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const listed = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
   const read = usePhone((s) => heldRow(s, thread));
-  const asked = usePhone((s) => s.bots?.asks?.some((ask) => ask.thread === thread) ?? false);
+  const asked = usePhone((s) => s.bots?.asks?.some((ask) => asksIn(ask, thread)) ?? false);
   const host = usePhone((s) => s.room);
   const connected = usePhone((s) => s.connected);
   const held = usePhone((s) => (s.botPage?.thread === thread ? s.botPage.page : null));
@@ -47,7 +47,10 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const title = row?.title ?? "";
   // Who an `@`-less message goes to, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
   const names = useTalkNames();
-  const talkTo = row ? boxWords(deskRowOf(row), names, t) : null;
+  const talkRow = row ? deskRowOf(row) : null;
+  const talkTo = talkRow ? boxWords(talkRow, names, t) : null;
+  const headFace = talkRow ? headFaceBot(talkRow) : null;
+  const headSays = talkRow ? headWords(talkRow, names, t, i18n.language) : null;
   // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
   // opened by its address outside the latest rows), else the room's older rows.
   const made = row?.made;
@@ -79,7 +82,13 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const origin = row?.origin ?? null;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
-      <PageHead back={back} title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>} line={made ? <ThreadMadeChips thread={thread} made={made} /> : null} />
+      <PageHead
+        back={back}
+        // The bot taking its messages, and who answers, called or joined, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
+        lead={headFace !== null ? <TalkFace bot={headFace} size="line" /> : undefined}
+        title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>}
+        line={made || headSays ? <>{headSays ? <span className="min-w-0 truncate text-body text-muted-foreground" data-desk-thread-with="true">{headSays}</span> : null}{made ? <ThreadMadeChips thread={thread} made={made} /> : null}</> : null}
+      />
       <ThreadAutomationBand thread={thread} />
       <BotTalk
         bot={bot} thread={thread} row={row} page={page} box={box} scrollKey={`phone:${host ?? ""}:thread:${thread}`}
