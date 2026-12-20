@@ -596,7 +596,12 @@ impl Runtime {
             spoken: false,
         })?;
         let from_name = self.desk_bot_name(from).unwrap_or_else(|| from.to_owned());
-        let prompt = call_prompt(&from_name, from, thread, &talk, n, ask.body);
+        let prompt = with_count_note(
+            call_prompt(&from_name, from, thread, &talk, n, ask.body),
+            &talk,
+            (thread, false),
+            Some(n),
+        );
         if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
             if let Some(head) = line.head_item {
                 talk.placed(from, ask.intent, head);
@@ -1023,9 +1028,10 @@ impl Runtime {
             }
             _ => person_prompt(thread, caller, text),
         };
-        let n = call.as_ref().map(|call| call.n);
-        let words = match talk.and_then(|talk| count_note(talk, thread, caller, n)) {
-            Some(note) if !last && !pressed => format!("{words}\n\n{note}"),
+        let words = match talk {
+            Some(talk) if !last && !pressed => {
+                with_count_note(words, talk, (thread, caller), call.as_ref().map(|call| call.n))
+            }
             _ => words,
         };
         Some(Handed {
@@ -1545,23 +1551,33 @@ fn more_prompt(thread: u64, talk: &ThreadTalk, room: bool) -> String {
     )
 }
 
-/// What a bot woken by call `n` of a talk, or by another of its items, is
-/// told about the count beyond the call's number (PRD 4), the one place
-/// that says it: on the call that uses the last of the count, how to ask
+/// `words` with what a bot woken by call `n` of a talk, or by another of
+/// its items, is told about the count beyond the call's number (PRD 4), the
+/// one place that says it: on the call that uses the last of the count, how to ask
 /// the operator in that thread, whose question carries `3번 더`; after a
 /// `3번 더` with calls left, that calls are open again, so the last turn's
 /// note that none can be called stops in its session. None otherwise.
-fn count_note(talk: &ThreadTalk, thread: u64, room: bool, n: Option<u32>) -> Option<String> {
-    if let Some(n) = n.filter(|n| *n >= talk.total) {
-        return Some(format!(
+fn with_count_note(
+    words: String,
+    talk: &ThreadTalk,
+    (thread, room): (u64, bool),
+    n: Option<u32>,
+) -> String {
+    let note = if let Some(n) = n.filter(|n| *n >= talk.total) {
+        Some(format!(
             "Call {n} of {total} is the last the count allows. To ask the operator what to do, \
              run `hide thread ask <question>{flag} --option <answer> --option <answer>`; they \
              can add three more calls from that question.",
             total = talk.total,
             flag = thread_flag(thread, room),
-        ));
+        ))
+    } else {
+        open_again(talk)
+    };
+    match note {
+        Some(note) => format!("{words}\n\n{note}"),
+        None => words,
     }
-    open_again(talk)
 }
 
 /// How the room's bot names thread `thread` from its conversation; a bot

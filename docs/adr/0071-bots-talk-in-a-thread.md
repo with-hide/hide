@@ -35,7 +35,7 @@ With the count used up, a call is held in the thread (`ThreadTalk::held`) and th
 The call that uses the last of the count tells the bot it wakes so, and how to ask the person in that thread (`hide thread ask … --thread <n>` from the room's conversation).
 A bot that the call using the last of the count woke and that asks the person at once holds no call: its question carries `3번 더` all the same; the press adds three calls and hands the bot that asked the press itself, saying it may call again (`more_stands`, `ThreadTalk::more_at`).
 A turn that asks the person once the count is used up keeps the talk open as a turn that calls a bot does, so its end concludes nothing whether the press comes before or after it, for the last turn and the bot that asked at once alike (`desk_talk_kept_open`).
-From a `3번 더` on, every bot the talk wakes is told calls are open again with the count left, so the last turn's note that no bot can be called stops in its session; what a woken bot is told about the count is said in one place (`count_note`).
+From a `3번 더` on, every bot the talk wakes is told calls are open again with the count left, so the last turn's note that no bot can be called stops in its session; what a woken bot is told about the count is said in one place (`with_count_note`).
 A count of zero refuses every call in that room's talks (`desk_talk_off`); a person's `@` still goes.
 An automation run is a talk's start, so a run whose count ran out waits on its last question as a run that asks does ([ADR 0070](0070-one-thread-per-bot-automation.md)).
 
