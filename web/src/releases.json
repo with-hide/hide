@@ -2,6 +2,164 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.5.1",
+      "date": "2026-12-20",
+      "highlights": [
+        {
+          "drawing": "bot-automation",
+          "measure": "hide_automation_created",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Hand your repeating checks to a bot's automations",
+              "line": "Tell a bot something like \"check new issues every morning at 9\". Each automation runs in its own thread and tells you only when there is something to see."
+            },
+            "ko": {
+              "title": "반복하는 확인은 봇 자동화에 맡겨 보세요",
+              "line": "봇에게 \"매일 아침 9시에 새 이슈 확인해 줘\"처럼 말하면 돼요. 자동화마다 스레드 하나에서 돌고, 볼 게 있을 때만 알려 줘요."
+            },
+            "zh-CN": {
+              "title": "把重复的检查交给机器人的自动化吧",
+              "line": "对机器人说“每天早上9点检查新的 issue”就行。每个自动化在自己的线程里运行，只在有需要你看的内容时才告诉你。"
+            },
+            "ja": {
+              "title": "くり返しの確認はボットの自動化に任せましょう",
+              "line": "ボットに「毎朝9時に新しい issue を確認して」のように話すだけです。自動化ごとにひとつのスレッドで動き、見るべきことがあるときだけ知らせます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Speak into a bot's message box: your words turn into text on this computer, and the words show live as you talk on macOS.",
+            "ko": "봇 메시지 칸에 말로 입력할 수 있어요. 음성은 이 컴퓨터 안에서 글자로 바뀌고, macOS에서는 말하는 동안 글자가 바로 보여요.",
+            "zh-CN": "可以在机器人的消息框里用语音输入。语音在这台电脑上转成文字，在 macOS 上说话时文字会实时显示。",
+            "ja": "ボットのメッセージ欄に声で入力できます。音声はこのコンピューターの中で文字になり、macOS では話している間に文字がそのまま表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Talk with a bot by voice: it sends when you pause and reads its answer aloud.",
+            "ko": "봇과 음성으로 대화할 수 있어요. 말을 멈추면 보내지고, 봇의 답을 소리로 읽어 줘요.",
+            "zh-CN": "可以和机器人语音对话。你停下来时自动发送，机器人的回答会读出来。",
+            "ja": "ボットと声で会話できます。話し終えると送られ、ボットの返事を読み上げます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "On the phone, dictate and talk in a bot's box with the phone's own voice recognition.",
+            "ko": "폰에서도 봇 입력 칸에 폰의 음성 인식으로 말하고 대화할 수 있어요.",
+            "zh-CN": "在手机上也可以用手机自带的语音识别在机器人输入框里说话和对话。",
+            "ja": "スマホでも、スマホの音声認識でボットの入力欄に話して会話できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot's room has named tabs on the right for its threads, files and automations, and its threads are listed by what is going on.",
+            "ko": "봇 방 오른쪽에 스레드, 파일, 자동화 탭이 생겼고, 스레드는 지금 무슨 일이 있는지에 따라 나뉘어 보여요.",
+            "zh-CN": "机器人房间右侧有了线程、文件、自动化标签，线程按当前进展分组显示。",
+            "ja": "ボットのルームの右側にスレッド、ファイル、自動化のタブができ、スレッドは今の状況ごとに分かれて表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Your own messages show as bubbles on the right that fold past seven lines, and a bot's steps fold into one line once it answers.",
+            "ko": "내 메시지는 오른쪽 말풍선으로 보이고 일곱 줄이 넘으면 접혀요. 봇이 거친 단계는 답이 끝나면 한 줄로 접혀요.",
+            "zh-CN": "你自己的消息显示为右侧气泡，超过七行会折叠；机器人的步骤在回答完成后折叠成一行。",
+            "ja": "自分のメッセージは右側の吹き出しで表示され、7行を超えると折りたたまれます。ボットの手順は返事が終わると1行にまとまります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Ctrl+Tab walks through the bot threads you were in.",
+            "ko": "Ctrl+Tab으로 내가 있던 봇 스레드를 차례로 오갈 수 있어요.",
+            "zh-CN": "按 Ctrl+Tab 可以依次切换你待过的机器人线程。",
+            "ja": "Ctrl+Tab で、いたことのあるボットのスレッドを順に移動できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Each sidebar section has a menu to reorder, fold or hide it, and pull requests moved into Overview with a PR filter in Tasks.",
+            "ko": "사이드바 섹션마다 순서 바꾸기, 접기, 숨기기 메뉴가 생겼어요. PR은 개요로 옮겼고 작업 목록에 PR 필터가 생겼어요.",
+            "zh-CN": "侧边栏每个分区都有菜单，可以调整顺序、折叠或隐藏。PR 移到了概览里，任务列表新增了 PR 筛选。",
+            "ja": "サイドバーの各セクションに、並べ替え・折りたたみ・非表示のメニューができました。PR は概要に移り、タスク一覧に PR フィルターが加わりました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Panes are rounded cards, the one with the keyboard has a lighter head, and focus mode no longer dims the rest and comes back to the View you last looked at.",
+            "ko": "터미널 칸이 둥근 카드가 됐고, 키보드가 있는 칸은 머리가 밝게 보여요. 집중 모드는 나머지를 어둡게 하지 않고, 돌아오면 마지막에 보던 보기를 열어요.",
+            "zh-CN": "窗格变成了圆角卡片，有键盘焦点的窗格标题更亮。专注模式不再调暗其他部分，回来时会打开你最后看的视图。",
+            "ja": "ペインは角の丸いカードになり、キーボードのあるペインは見出しが明るく表示されます。集中モードはほかを暗くせず、戻ると最後に見ていたビューを開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The viewer's list column folds from a button in its head.",
+            "ko": "뷰어의 목록 칸을 머리의 버튼으로 접을 수 있어요.",
+            "zh-CN": "查看器的列表栏可以用顶部的按钮折叠。",
+            "ja": "ビューアーの一覧の列を、上部のボタンで折りたためます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A terminal that could not be restored offers Retry and no longer stalls for seconds each time you come back to it.",
+            "ko": "복구하지 못한 터미널에 다시 시도 버튼이 생겼고, 다시 볼 때마다 몇 초씩 멈추지 않아요.",
+            "zh-CN": "无法恢复的终端有了重试按钮，再次查看时不会每次卡住几秒。",
+            "ja": "復元できなかったターミナルに再試行ボタンができ、戻るたびに数秒止まることがなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot's question card stays folded on every screen once you fold it.",
+            "ko": "봇의 질문 카드를 접으면 어느 화면에서나 접힌 채로 있어요.",
+            "zh-CN": "机器人的问题卡片折叠后，在所有界面上都保持折叠。",
+            "ja": "ボットの質問カードは、一度たたむとどの画面でもたたんだままになります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On Windows, the hide command passes its arguments unchanged, and asking for administrator rights works again.",
+            "ko": "Windows에서 hide 명령이 인자를 그대로 넘기고, 관리자 권한 요청도 다시 돼요.",
+            "zh-CN": "在 Windows 上，hide 命令会原样传递参数，请求管理员权限也恢复正常。",
+            "ja": "Windows で hide コマンドが引数をそのまま渡し、管理者権限の要求も再び動きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A hide command typed directly works beside a Hide from before 1.5.0.",
+            "ko": "1.5.0 이전 Hide가 켜져 있어도 직접 입력한 hide 명령이 동작해요.",
+            "zh-CN": "即使运行的是 1.5.0 之前的 Hide，直接输入的 hide 命令也能正常使用。",
+            "ja": "1.5.0 より前の Hide が動いていても、直接入力した hide コマンドが動きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Terminals stay responsive while slow work runs, and a failed start no longer holds a start slot.",
+            "ko": "느린 작업이 도는 동안에도 터미널이 바로 반응하고, 시작에 실패한 칸이 시작 자리를 잡고 있지 않아요.",
+            "zh-CN": "慢任务运行时终端仍能及时响应，启动失败的窗格不再占用启动名额。",
+            "ja": "重い処理の間もターミナルがすぐ反応し、起動に失敗したペインが起動枠を占めなくなりました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.5.0",
       "date": "2026-12-17",
       "highlights": [
