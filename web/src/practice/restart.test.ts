@@ -37,6 +37,7 @@ import { INVEST } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
 import { PRACTICE_COPY, type CoreEvent, type PracticeWorld } from "./world";
+import { BOT as THREADS_BOT, ITEM as THREADS_ITEM, TALK as THREADS_TALK } from "./worlds/bot-threads";
 
 // Importing the actions loads xterm; answer its canvas probe at the browser boundary.
 const browserCanvas = vi.hoisted(() => {
@@ -117,6 +118,8 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "answer/answer": [event("practice_phone_answer", { choice: "2" })],
   "attachments/attach": [event("practice_phone_attach")],
   "attachments/send": [event("practice_phone_send")],
+  "bot-threads/send": [event("desk_thread_call", { call: { send: { bot: THREADS_BOT, start: { conversation: THREADS_TALK, item: THREADS_ITEM.opens }, text: clientI18n.t("practice.bot-threads.world.followUp" as MessageKey) as string, mentions: [] } } })],
+  "bot-threads/apart": [event("desk_thread_call", { call: { send: { bot: THREADS_BOT, start: "new", text: clientI18n.t("practice.bot-threads.world.apart" as MessageKey) as string, mentions: [] } } })],
 };
 
 /** The `key` events the coach's typing sends a pane's terminal: the words after ⌃U, then ⏎ (`typeInto`, `PracticeCoach.tsx`). */
