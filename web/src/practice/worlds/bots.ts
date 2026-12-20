@@ -4,7 +4,7 @@ import type { AccessCall, MadeBot } from "../../accessCall";
 import { BOT_NAME } from "../../externalTools";
 import type { AccessSection } from "../../snapshot";
 import { PRACTICE_COPY, type PracticeWorld } from "../world";
-import { HIDE_BOTS_WORLD, INVEST, type HideBotsModel } from "./hide-bots";
+import { HIDE_BOTS_WORLD, ROOM, type HideBotsModel } from "./hide-bots";
 
 export const CONNECTION = "nightly-connection";
 export const SENT = "practice_bot_sent";
@@ -38,7 +38,7 @@ function access({ invite, joinedAt }: BotsModel): AccessSection {
 function call(model: BotsModel, asked: AccessCall) {
   const refuse = (code: string) => ({ model: null, answer: { ok: false as const, code } });
   if (asked.call === "invite") {
-    if (asked.mode.kind !== "bot" || asked.mode.bot !== INVEST || !BOT_NAME.test(asked.name)) return refuse("invalid_request");
+    if (asked.mode.kind !== "bot" || asked.mode.bot !== ROOM || !BOT_NAME.test(asked.name)) return refuse("invalid_request");
     if (model.invite) return refuse("access_name_taken");
     const invite = { id: CONNECTION, name: asked.name, mode: asked.mode, code: INVITE, expires_ms: Date.now() + CODE_MS };
     return { model: { ...model, invite }, answer: { ok: true as const, value: invite } };
@@ -52,7 +52,7 @@ function call(model: BotsModel, asked: AccessCall) {
 }
 
 export const BOTS_WORLD: PracticeWorld<BotsModel> = {
-  room: INVEST,
+  room: ROOM,
   initial: () => ({ room: HIDE_BOTS_WORLD.initial(), invite: null, copied: false, sentAt: null, joinedAt: null }),
   snapshot: (model, now) => ({ ...HIDE_BOTS_WORLD.snapshot(model.room, now), frames: { access: access(model) } }),
   panes: (model) => HIDE_BOTS_WORLD.panes(model.room),

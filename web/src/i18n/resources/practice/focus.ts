@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 7's words (`practice/chapters/focus.ts`).
+// Flow 6's words (`practice/chapters/focus.ts`).
 const en = {
   "practice.focus.title": "See an agent beside its work",
   "practice.focus.summary": "When an agent makes something, keep its terminal beside the result and watch it change as the agent works",
