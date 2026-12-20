@@ -231,10 +231,15 @@ pub enum Feature {
     /// gave a bot by running `hide bot send` or `hide bot reply` as the
     /// operator (with-hide/hide#3970).
     LocalHide,
+    /// Words spoken into a message box turned into text: a dictation or a
+    /// talk-mode turn that produced text on this computer's engine (the
+    /// daemon tells the core), or a talk-mode message spoken on a phone and
+    /// sent to a bot. Never the words, the bot or the box.
+    Voice,
 }
 
 impl Feature {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -244,6 +249,7 @@ impl Feature {
         Self::PhoneAttachments,
         Self::MissionRename,
         Self::LocalHide,
+        Self::Voice,
     ];
 
     fn name(self) -> &'static str {
@@ -257,6 +263,7 @@ impl Feature {
             Self::PhoneAttachments => "phone_attachments",
             Self::MissionRename => "mission_rename",
             Self::LocalHide => "local_hide",
+            Self::Voice => "voice",
         }
     }
 }
@@ -337,6 +344,8 @@ pub struct ActiveDays {
     mission_rename: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_hide: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice: Option<u64>,
 }
 
 impl ActiveDays {
@@ -357,6 +366,7 @@ impl ActiveDays {
             Daily::Feature(Feature::PaneConversation) => &mut self.pane_conversation,
             Daily::Feature(Feature::MissionRename) => &mut self.mission_rename,
             Daily::Feature(Feature::LocalHide) => &mut self.local_hide,
+            Daily::Feature(Feature::Voice) => &mut self.voice,
         };
         if *recorded == Some(day) {
             return false;
