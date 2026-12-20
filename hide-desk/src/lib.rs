@@ -264,7 +264,8 @@ impl Guide {
 
 /// What a thread's bot adds to the first message of its new sessions (PRD
 /// Hide Bot 2 D-09, D-15, D-17, B9, B25, B26). The default bot with
-/// nothing set adds nothing, so its sessions start as Hide Bot's always did.
+/// nothing set adds nothing of its own, so its sessions start as Hide Bot's
+/// always did but for the other bots it can call (PRD bot-to-bot-talk 4).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BotBrief {
     /// A bot the operator made: its name. None for the default bot, which
