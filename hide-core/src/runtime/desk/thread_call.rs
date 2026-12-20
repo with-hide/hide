@@ -565,20 +565,27 @@ impl Runtime {
         let (thread, item) = match send.thread {
             Some(thread) => {
                 let answering = super::Answering {
-                        ask: send.ask,
-                        way: send.way,
-                        surface,
-                        author: send.author,
-                        intent: send.intent,
-                        context: send.context,
-                        pick: pick.clone(),
-                        spoken: send.spoken,
-                        call: None,
-                        prompt: None,
-                        placed: None,
+                    ask: send.ask,
+                    way: send.way,
+                    surface,
+                    author: send.author,
+                    intent: send.intent,
+                    context: send.context,
+                    pick: pick.clone(),
+                    spoken: send.spoken,
+                    call: None,
+                    prompt: None,
+                    placed: None,
                 };
                 let item = if send.to.is_empty() {
-                    self.desk_thread_reply(thread, &text, send.mentions, files, send.again, answering)?
+                    self.desk_thread_reply(
+                        thread,
+                        &text,
+                        send.mentions,
+                        files,
+                        send.again,
+                        answering,
+                    )?
                 } else {
                     let words = super::talk::PersonWords {
                         text: &text,

@@ -2196,7 +2196,9 @@ impl Runtime {
                 .guest
                 .as_ref()
                 .and_then(|guest| threads.line(guest.line))
-                && let Some((mut ask, rest)) = self.desk_thread_ask(seat, fact(seat.number)).filter(|_| calls)
+                && let Some((mut ask, rest)) = self
+                    .desk_thread_ask(seat, fact(seat.number))
+                    .filter(|_| calls)
             {
                 ask.asker = seat.lead.clone();
                 match rest {
@@ -2475,10 +2477,9 @@ impl Runtime {
             }
             // A thread runs as its seat's bot, which recalls its own room's
             // threads, a guest the room it comes from (PRD bot-to-bot-talk).
-            Some(line) => self.desk_bot_recent_threads(
-                self.desk.bots.owner(line.seat_bot()),
-                Some(thread),
-            ),
+            Some(line) => {
+                self.desk_bot_recent_threads(self.desk.bots.owner(line.seat_bot()), Some(thread))
+            }
             None => hide_desk::Recent::default(),
         }
     }

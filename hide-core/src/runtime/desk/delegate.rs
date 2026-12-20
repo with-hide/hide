@@ -149,7 +149,9 @@ impl Runtime {
             // The room's call that opens a thread carries the room's words
             // through the person's message its turn answers, as `thread
             // open` does (PRD bot-to-bot-talk 3).
-            DeskThreadCommand::Call { thread: None, .. } if self.desk.threads.exempt(turn.thread) => {
+            DeskThreadCommand::Call { thread: None, .. }
+                if self.desk.threads.exempt(turn.thread) =>
+            {
                 let Some(super::talk::Talking::Person { item }) = &turn.talking else {
                     return Err("desk_talk_none".into());
                 };

@@ -90,7 +90,10 @@ impl Runtime {
         session: Option<&str>,
         thread: Option<u64>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
-        let place = AskPlace { thread, screen: None };
+        let place = AskPlace {
+            thread,
+            screen: None,
+        };
         self.desk_thread_ask_with(device, caller, question.trim(), choices, session, place)
     }
 
@@ -164,7 +167,10 @@ impl Runtime {
         question: &str,
         choices: &[String],
         session: Option<&str>,
-        AskPlace { thread: named, screen }: AskPlace<'_>,
+        AskPlace {
+            thread: named,
+            screen,
+        }: AskPlace<'_>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_ask_not_bot".into());
@@ -196,14 +202,8 @@ impl Runtime {
             }
             None => None,
         };
-        let (id, written) = self.desk_place_ask(
-            thread,
-            question,
-            choices,
-            session,
-            screen,
-            (None, asker),
-        )?;
+        let (id, written) =
+            self.desk_place_ask(thread, question, choices, session, screen, (None, asker))?;
         Ok((json!({"thread": thread, "item": id}), written))
     }
 
@@ -411,7 +411,11 @@ impl Runtime {
         seat_thread: u64,
         named: Option<u64>,
     ) -> Result<(u64, Option<String>), String> {
-        let line = self.desk.threads.line(seat_thread).ok_or("desk_not_running")?;
+        let line = self
+            .desk
+            .threads
+            .line(seat_thread)
+            .ok_or("desk_not_running")?;
         let asker = || self.desk.bots.owner(line.seat_bot()).to_owned();
         match (line.host, named) {
             (Some(host), _) => Ok((host, Some(asker()))),

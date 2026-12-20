@@ -385,7 +385,13 @@ impl Runtime {
     /// `room` as a receipt its next turn takes (PRD bot-to-bot-talk 3, 화면
     /// 3): `prompt` is what its agent reads, item `item` the call in the
     /// thread. Whether the room took it; once only per call.
-    pub(super) fn desk_room_receipt(&mut self, room: u64, thread: u64, item: u64, prompt: String) -> bool {
+    pub(super) fn desk_room_receipt(
+        &mut self,
+        room: u64,
+        thread: u64,
+        item: u64,
+        prompt: String,
+    ) -> bool {
         let source = Actor::desk_thread(thread, self.node.as_str());
         let Some(target) = self.desk.threads.body_mut(room) else {
             return false;

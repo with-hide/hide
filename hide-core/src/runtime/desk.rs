@@ -1637,7 +1637,9 @@ impl Runtime {
         // A person's `@` of another bot in the room makes that bot the new
         // thread's lead, on its own agent (PRD bot-to-bot-talk 3).
         let lead = match lead {
-            Some(lead) => Some(self.desk.bots.live(Some(&lead))?.id.clone()).filter(|lead| *lead != bot),
+            Some(lead) => {
+                Some(self.desk.bots.live(Some(&lead))?.id.clone()).filter(|lead| *lead != bot)
+            }
             None => None,
         };
         // A source conversation runs on the bot's own settings and leaves
@@ -2156,15 +2158,7 @@ impl Runtime {
         // A question another bot asked here goes back to it, answered (PRD
         // bot-to-bot-talk 4): its guest, or the room's bot that called.
         let asker = answers
-            .then(|| {
-                self.desk
-                    .threads
-                    .line(thread)?
-                    .ask
-                    .as_ref()?
-                    .by
-                    .clone()
-            })
+            .then(|| self.desk.threads.line(thread)?.ask.as_ref()?.by.clone())
             .flatten();
         let to_agent = if answers {
             self.desk_answer_ask(

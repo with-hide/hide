@@ -198,7 +198,12 @@ impl ThreadTalk {
     /// Bot `from` calls bot `to` with `intent`: a call this talk already
     /// counted answers as it was, else it is counted while the count has one
     /// left, the first call naming its starter. The one place a call counts.
-    pub(crate) fn call(&mut self, from: &str, to: &str, intent: &str) -> Result<Called, TalkRefused> {
+    pub(crate) fn call(
+        &mut self,
+        from: &str,
+        to: &str,
+        intent: &str,
+    ) -> Result<Called, TalkRefused> {
         if let Some(call) = self.counted(from, intent) {
             return Ok(Called::Again(call.clone()));
         }
@@ -294,13 +299,7 @@ mod tests {
     use super::*;
 
     fn talk(total: u32) -> ThreadTalk {
-        ThreadTalk::new(
-            TalkStart::Message {
-                thread: 7,
-                item: 3,
-            },
-            total,
-        )
+        ThreadTalk::new(TalkStart::Message { thread: 7, item: 3 }, total)
     }
 
     #[test]
@@ -367,7 +366,12 @@ mod tests {
             "total": 6,
         }))
         .unwrap();
-        assert_eq!(run.start, TalkStart::Run { key: "automation-a1-at9".into() });
+        assert_eq!(
+            run.start,
+            TalkStart::Run {
+                key: "automation-a1-at9".into()
+            }
+        );
         assert_eq!(run.used, 0);
     }
 
@@ -377,8 +381,14 @@ mod tests {
             role_line("공지와 출시 문구를 맡아요. 톤은 짧게.\n둘째 줄", 80).as_deref(),
             Some("공지와 출시 문구를 맡아요.")
         );
-        assert_eq!(role_line("\n  Writes notes", 80).as_deref(), Some("Writes notes"));
-        assert_eq!(role_line("v1.6 release notes. More", 80).as_deref(), Some("v1.6 release notes."));
+        assert_eq!(
+            role_line("\n  Writes notes", 80).as_deref(),
+            Some("Writes notes")
+        );
+        assert_eq!(
+            role_line("v1.6 release notes. More", 80).as_deref(),
+            Some("v1.6 release notes.")
+        );
         assert_eq!(role_line("가나다라마바사", 4).as_deref(), Some("가나다…"));
         assert_eq!(role_line("  \n ", 80), None);
     }

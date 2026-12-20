@@ -792,7 +792,11 @@ impl ThreadLine {
         (self.lead.is_some()
             && origin.opened_by == crate::model::DeskThreadOpenedBy::Bot
             && origin.asked_in == crate::model::DeskThreadAskedIn::Conversation)
-            .then(|| self.bot.as_deref().unwrap_or(crate::desk::bots::DEFAULT_BOT))
+            .then(|| {
+                self.bot
+                    .as_deref()
+                    .unwrap_or(crate::desk::bots::DEFAULT_BOT)
+            })
     }
 
     /// Whether the operator folded the question named after `item`.
