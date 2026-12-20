@@ -1485,10 +1485,13 @@ async fn relay_once(
             answer["next_action"].as_str().map(str::to_owned),
         ));
     }
-    tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path, &reference.route))
-        .await
-        .map_err(|_| ("credential_expired".to_owned(), None))?
-        .map_err(|reason| (reason, None))?;
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        claim(&mut socket, path, &reference.route),
+    )
+    .await
+    .map_err(|_| ("credential_expired".to_owned(), None))?
+    .map_err(|reason| (reason, None))?;
     let (selected, source) = relay_facts(&answer["result"]);
     // The display is shown on this machine, whose daemon relays it: the
     // CDP runs here and never crosses to the core.
@@ -1647,9 +1650,12 @@ fn run_exchange_within(
         return Ok(value);
     }
     let claimed = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path, &reference.route))
-            .await
-            .map_err(|_| "credential_expired".to_owned())?
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            claim(&mut socket, path, &reference.route),
+        )
+        .await
+        .map_err(|_| "credential_expired".to_owned())?
     });
     if let Err(reason) = claimed {
         eprintln!(
