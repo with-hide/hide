@@ -3587,9 +3587,13 @@ pub(super) mod tests {
         };
         counted();
         call(&mut runtime, json!({"send": {"text": "보통 글"}})).unwrap();
-        let check = json!({"send": {"text": "질문", "source": "hotkey", "intent": "p1", "check": true}});
+        let check =
+            json!({"send": {"text": "질문", "source": "hotkey", "intent": "p1", "check": true}});
         call(&mut runtime, check).unwrap();
-        assert!(counted().is_empty(), "a room post and a check count nothing");
+        assert!(
+            counted().is_empty(),
+            "a room post and a check count nothing"
+        );
         let ask = json!({"send": {"text": "질문", "source": "hotkey", "intent": "p1"}});
         call(&mut runtime, ask.clone()).unwrap();
         assert_eq!(
