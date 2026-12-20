@@ -34,6 +34,12 @@ describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
     expect(mentionBots(DESK, { row: LED }, "마케").map((one) => one.bot.id)).toEqual(["mk"]);
   });
 
+  it("offers no bot while Hide has one bot alone, in a room or a thread", () => {
+    const alone = { bots: [bot("hide", "Hide")], bot_talk: true };
+    expect(mentionBots(alone, { room: "hide" }, "")).toEqual([]);
+    expect(mentionBots(alone, { row: ALONE }, "")).toEqual([]);
+  });
+
   it("sends `@lead @guest` written in a thread to both, each once", () => {
     const [lead, guest] = mentionBots(DESK, { row: LED }, "");
     const first = pickMention({ text: "@", mentions: [] }, { start: 0, query: "" }, { kind: "bot", id: lead!.bot.id, name: lead!.bot.name });
