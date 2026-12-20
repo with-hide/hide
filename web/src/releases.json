@@ -134,6 +134,15 @@
           }
         },
         {
+          "kind": "change",
+          "text": {
+            "en": "Practice has a new section on using bots: a bot's room, carrying a conversation on in threads, handing jobs to automations and connecting outside tools.",
+            "ko": "연습에 봇 사용법 섹션이 생겼어요. 봇 방, 스레드로 대화 이어 가기, 자동화에 일 맡기기, 외부 도구 연결을 따라 해 볼 수 있어요.",
+            "zh-CN": "练习里新增了机器人用法一节：机器人房间、在线程里接着聊、把事交给自动化、连接外部工具，都可以跟着做一遍。",
+            "ja": "練習にボットの使い方の章が加わりました。ボットのルーム、スレッドで会話を続けること、自動化に任せること、外部ツールの接続を順に試せます。"
+          }
+        },
+        {
           "kind": "fix",
           "text": {
             "en": "A terminal that could not be restored offers Retry and no longer stalls for seconds each time you come back to it.",
