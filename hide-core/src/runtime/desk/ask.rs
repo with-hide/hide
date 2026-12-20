@@ -418,6 +418,8 @@ impl Runtime {
             .ok_or("desk_not_running")?;
         let asker = || self.desk.bots.owner(line.seat_bot()).to_owned();
         match (line.host, named) {
+            // A guest asks in the thread it takes part in, and no other.
+            (Some(host), Some(named)) if named != host => Err("thread_not_found".into()),
             (Some(host), _) => Ok((host, Some(asker()))),
             (None, Some(thread)) if line.is_conversation() => {
                 self.own_work(seat_thread, thread)?;

@@ -13235,6 +13235,16 @@ mod wire_enum_tests {
         checked.insert("desk_notice");
         assert_wire(
             &contract,
+            "desk_participant_role",
+            &[
+                DeskParticipantRole::Lead,
+                DeskParticipantRole::Guest,
+                DeskParticipantRole::Caller,
+            ],
+        );
+        checked.insert("desk_participant_role");
+        assert_wire(
+            &contract,
             "session_end",
             &[
                 SessionEnd::Done,

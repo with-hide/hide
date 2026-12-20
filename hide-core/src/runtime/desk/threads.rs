@@ -1133,6 +1133,12 @@ pub(super) struct Facts {
     /// its guest's seat's, and the calling room bot's conversation's
     /// (`Runtime::desk_join_participants`).
     pub(super) bots: super::talk::BotStates,
+    /// Its guest's seat waits in the seat line or to go on (PRD
+    /// bot-to-bot-talk 5): the thread waits while it does.
+    pub(super) guest_waits: bool,
+    /// Its guest's seat has work, which keeps the thread's words and its
+    /// row as its own work would.
+    pub(super) guest_work: bool,
 }
 
 /// Whether a thread has work (D-18): the one predicate the sweep, a body in
@@ -1150,6 +1156,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.queued > 0
         || line.stopped.is_some()
         || line.open_ask().is_some()
+        || facts.guest_work
 }
 
 /// Session `spawned` of a thread as the pass reads it for its reply bar
@@ -1268,7 +1275,12 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Asking
     } else if facts.turn && !facts.loading {
         DeskThreadState::Thinking
-    } else if facts.loading || line.line_since_ms.is_some() || line.can_go() || facts.owes {
+    } else if facts.loading
+        || line.line_since_ms.is_some()
+        || line.can_go()
+        || facts.owes
+        || facts.guest_waits
+    {
         DeskThreadState::Waiting
     } else if line.stopped == Some(crate::desk::thread_store::ThreadStopped::Failed)
         && line.reply_unread()
@@ -2593,9 +2605,13 @@ impl Runtime {
         if own && question.as_ref().is_some_and(|(_, read)| read.is_none()) {
             return question;
         }
-        if facts.approval {
-            let seat = self.desk.seats.of(line.number)?;
-            let approval = self.desk.seats.get(seat)?.approvals.first()?;
+        // Its own card or its guest's (PRD bot-to-bot-talk 5); another ask
+        // of the thread still stands when neither seat holds one.
+        if facts.approval
+            && let Some(approval) = self
+                .desk_card_seat(line.number, None)
+                .and_then(|seat| self.desk.seats.get(seat)?.approvals.first())
+        {
             let kind = DeskThreadAskKind::Approval {
                 card: approval.card,
             };

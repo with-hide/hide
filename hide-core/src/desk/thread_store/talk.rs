@@ -24,7 +24,8 @@ pub(crate) const TALK_MORE: u32 = 3;
 /// The calls a talk remembers by their intent, so a retry of the same one
 /// answers the call it made and counts nothing ([`ThreadTalk::call`]): a
 /// talk holds at most [`TALK_LIMIT_MAX`] calls and three more for each
-/// `3번 더`, so past this the oldest is let go, logged by the caller.
+/// `3번 더`, so past this the oldest is let go and logged
+/// (`desk.talk_call_dropped`).
 pub(crate) const TALK_CALLS_KEPT: usize = 64;
 /// The characters of a talk's `받으면 끝` line.
 pub(crate) const TALK_EXPECT_CHARS: usize = 120;
@@ -216,7 +217,13 @@ impl ThreadTalk {
         self.used += 1;
         self.starter.get_or_insert_with(|| from.to_owned());
         if self.calls.len() >= TALK_CALLS_KEPT {
-            self.calls.remove(0);
+            let dropped = self.calls.remove(0);
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk",
+                "kind": "desk.talk_call_dropped",
+                "call": dropped.n,
+                "kept": TALK_CALLS_KEPT,
+            }));
         }
         self.calls.push(TalkCall {
             intent: intent.to_owned(),
@@ -300,6 +307,22 @@ mod tests {
 
     fn talk(total: u32) -> ThreadTalk {
         ThreadTalk::new(TalkStart::Message { thread: 7, item: 3 }, total)
+    }
+
+    #[test]
+    fn past_its_cap_a_talk_lets_its_oldest_call_go_and_counts_a_retry_of_it_anew() {
+        let mut talk = ThreadTalk::new(TalkStart::Run { key: "run".into() }, 0);
+        talk.total = u32::try_from(TALK_CALLS_KEPT).unwrap() + 2;
+        for n in 0..=TALK_CALLS_KEPT {
+            assert!(matches!(
+                talk.call("a", "b", &format!("i{n}")),
+                Ok(Called::New(_))
+            ));
+        }
+        assert_eq!(talk.calls.len(), TALK_CALLS_KEPT);
+        assert!(talk.counted("a", "i0").is_none());
+        assert!(talk.counted("a", &format!("i{TALK_CALLS_KEPT}")).is_some());
+        assert!(matches!(talk.call("a", "b", "i0"), Ok(Called::New(n)) if n == talk.total));
     }
 
     #[test]

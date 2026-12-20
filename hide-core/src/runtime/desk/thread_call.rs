@@ -577,6 +577,13 @@ impl Runtime {
                     prompt: None,
                     placed: None,
                 };
+                // An answer to a bot's question goes on in its talk.
+                let asked_by_bot = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .and_then(|line| line.ask.as_ref())
+                    .is_some_and(|ask| ask.by.is_some());
                 let item = if send.to.is_empty() {
                     self.desk_thread_reply(
                         thread,
@@ -595,8 +602,15 @@ impl Runtime {
                     };
                     self.desk_talk_person(thread, words, answering, &send.to)?
                 };
-                // A person's word starts the thread's talk anew (PRD 4).
-                if person {
+                // A person's word starts the thread's talk anew (PRD 4), but
+                // for the answer to a bot's question, which goes on in it.
+                let answered_bot = asked_by_bot
+                    && self
+                        .desk
+                        .threads
+                        .line(thread)
+                        .is_none_or(|line| line.ask.is_none());
+                if person && !answered_bot {
                     self.desk_talk_spoke(thread, item, !send.to.is_empty());
                 }
                 (thread, Some(item))
