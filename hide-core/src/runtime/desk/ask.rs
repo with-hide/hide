@@ -204,6 +204,7 @@ impl Runtime {
         };
         let (id, written) =
             self.desk_place_ask(thread, question, choices, session, screen, (None, asker))?;
+        self.desk_talk_asked(grant, thread);
         Ok((json!({"thread": thread, "item": id}), written))
     }
 
