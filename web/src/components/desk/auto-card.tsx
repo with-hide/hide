@@ -4,6 +4,7 @@ import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyTex
 import type { DraftRegistration, DraftValues } from "../../automationDraft";
 import { onceText, scheduleText, whenText } from "../../automationWords";
 import { useWordsIn } from "../../automationMarks";
+import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import { FoldedWords } from "../conversation/folded-words";
 import type { AutomationDraftCard, AutomationMethod, AutomationNotify, AutomationSchedule, AutomationUntil } from "../../snapshot";
@@ -19,7 +20,7 @@ import { Switch } from "../ui/switch";
 // under the bot's reply that made or changed it, opens from its row in the 자동화 tab, and stands folded in 개요's 다음 자동화.
 // Its lines from the start are 언제, 할 일 (the operator's words, two lines with `더 보기` past them; `고치기` opens the edit
 // window), 확인 (`자세히` opens how it checks and when a run counts as 못 봄), 알림 (three values) and 언제까지 (끌 때까지 · 날짜까지 ·
-// 조건이면); a registered card has its switch, `마지막 확인`, `지금 한 번 해보기` and `⋯`. A menu's pick changes the card where it
+// 조건이면, the last two written in the line itself); a registered card has its switch, `마지막 확인`, `지금 한 번 해보기` and `⋯`. A menu's pick changes the card where it
 // stands through the automation's edit call; a change said in words gives a new card under the bot's answer, the older one
 // folded to `바뀜 · 새 카드 아래`.
 
@@ -33,7 +34,7 @@ export type AutoCardPresses = {
   edits?: boolean;
   /** `고치기` on a registered card: the edit window `⋯ 편집` opens, its task field focused (decision 26); null where the screen has no form (the phone), whose `고치기` puts the change into the conversation's box. */
   onEditTask: ((id: string) => void) | null;
-  /** Words put into the bot's conversation box, not sent: `조건이면…`, `직접`, the phone's `고치기`. */
+  /** Words put into the bot's conversation box, not sent: `직접`, the phone's `고치기`. */
   onCompose: (text: string) => void;
 };
 
@@ -112,7 +113,6 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
           onTask={state === "ended" ? null : presses.onEditTask ? () => presses.onEditTask!(automation.id) : () => presses.onCompose(t("autoCard.prompt.task", { name, task: automation.task ?? "" }))}
           onNotify={state === "ended" || !presses.onChange ? null : (notify) => presses.onChange!(automation.id, { notify })}
           onUntil={state === "ended" || !presses.onChange ? null : (until) => presses.onChange!(automation.id, { until })}
-          onUntilDone={() => presses.onCompose(t("autoCard.prompt.done", { name }))}
         />
       )}
       <p className={cn("min-w-0 text-caption text-muted-foreground", look === "fold" ? "mt-xxs" : "mt-sm")} data-auto-card-last="true">
@@ -146,7 +146,7 @@ export function cardFrame(size: AutoCardSize): string {
  * The card's five lines, a draft's and a registered card's alike: the label column, the value, and its action at the right.
  * `when` is the 언제 line's value (a draft's picks, a card's words); an action handed null is not drawn.
  */
-export function AutoLines({ size, dimmed, when, whenGap = false, task, method, notify, end, until, words, onTask, onNotify, onUntil, onUntilDone }: {
+export function AutoLines({ size, dimmed, when, whenGap = false, task, method, notify, end, until, words, onTask, onNotify, onUntil }: {
   size: AutoCardSize;
   dimmed: boolean;
   when: ReactNode;
@@ -161,11 +161,11 @@ export function AutoLines({ size, dimmed, when, whenGap = false, task, method, n
   onTask: (() => void) | null;
   onNotify: ((notify: AutomationNotify) => void) | null;
   onUntil: ((until: AutomationUntil | null) => void) | null;
-  onUntilDone: () => void;
 }) {
   const { t } = words;
   const [open, setOpen] = useState(false);
-  const [dating, setDating] = useState(false);
+  /** Which end the 언제까지 line is asking for in place: a last day or a condition. */
+  const [ending, setEnding] = useState<"date" | "done" | null>(null);
   const steps = method?.steps ?? [];
   return (
     <div className={cn("mt-sm grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-sm gap-y-xs text-body", size === "phone" && "gap-x-xs", dimmed && "opacity-(--opacity-dimmed)")} data-auto-card-lines="true">
@@ -198,8 +198,12 @@ export function AutoLines({ size, dimmed, when, whenGap = false, task, method, n
       <span className="min-w-0 text-foreground" data-auto-card-notify={notify}>{notifyText(notify, t)}</span>
       {onNotify ? <NotifyMenu notify={notify} words={words} onPick={onNotify} /> : <span />}
       <Label>{t("autoCard.field.end")}</Label>
-      {dating && onUntil ? <EndDay until={until} words={words} onSave={(day) => { onUntil({ date: day }); setDating(false); }} onClose={() => setDating(false)} /> : <span className="min-w-0 text-foreground" data-auto-card-end="true">{end}</span>}
-      {onUntil ? <EndMenu until={until} words={words} onPick={(next) => { setDating(false); onUntil(next); }} onDate={() => setDating(true)} onDone={() => { setDating(false); onUntilDone(); }} /> : <span />}
+      {ending && onUntil ? (
+        ending === "date"
+          ? <EndDay until={until} words={words} onSave={(day) => { onUntil({ date: day }); setEnding(null); }} onClose={() => setEnding(null)} />
+          : <EndCondition until={until} words={words} onSave={(done) => { onUntil({ done }); setEnding(null); }} onClose={() => setEnding(null)} />
+      ) : <span className="min-w-0 text-foreground" data-auto-card-end="true">{end}</span>}
+      {onUntil ? <EndMenu until={until} words={words} onPick={(next) => { setEnding(null); onUntil(next); }} onDate={() => setEnding("date")} onDone={() => setEnding("done")} /> : <span />}
     </div>
   );
 }
@@ -238,7 +242,7 @@ function NotifyMenu({ notify, words, onPick }: { notify: AutomationNotify; words
 
 /**
  * `바꾸기 ▾` on 언제까지 (S3 2, decision 25): 끌 때까지, 날짜까지…, which asks for the last day in the line itself (`onDate`), and
- * 조건이면…, which puts `~이면 끝` into the bot's box, since only words say when it is done.
+ * 조건이면…, which asks for the condition there the same way (`onDone`; operator 2026-12-20), each showing the one it has.
  */
 function EndMenu({ until, words, onPick, onDate, onDone }: { until: AutomationUntil | null; words: Words; onPick: (until: AutomationUntil | null) => void; onDate: () => void; onDone: () => void }) {
   const touch = useTouch();
@@ -261,7 +265,7 @@ function EndMenu({ until, words, onPick, onDate, onDone }: { until: AutomationUn
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="done" indicator="check" className={touch} data-auto-card-end-item="done">
             <span className="shrink-0">{t("autoCard.endMenu.done")}</span>
-            <span className="min-w-0 truncate text-caption text-muted-foreground">{t("autoCard.endMenu.doneHint")}</span>
+            <span className="min-w-0 truncate text-caption text-muted-foreground">{until && "done" in until ? until.done : t("autoCard.endMenu.doneHint")}</span>
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
@@ -277,7 +281,44 @@ function EndDay({ until, words, onSave, onClose }: { until: AutomationUntil | nu
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-xs" data-auto-card-end-date="true">
       <Input type="date" className={cn("w-auto", touch)} value={day} autoFocus aria-label={t("autoCard.endDate")} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }} onChange={(event) => setDay(event.target.value)} data-auto-card-end-day="true" />
-      <Button variant="secondary" size="sm" className={touch} disabled={day === ""} onClick={() => onSave(day)} data-auto-card-end-save="true">{t("autoCard.endDateSave")}</Button>
+      <Button variant="secondary" size="sm" className={touch} disabled={day === ""} onClick={() => onSave(day)} data-auto-card-end-save="true">{t("autoCard.endSave")}</Button>
+    </span>
+  );
+}
+
+/** The core's cap on a condition's words (`UNTIL_CAP` in `hide-core/src/automations.rs`). */
+const CONDITION_CAP = 200;
+
+/**
+ * The condition `조건이면…` asks for, in the 언제까지 line as the last day is (operator 2026-12-20): its words and `저장`, which
+ * sets it through the automation's edit call with no turn of the bot; Enter saves once the input method has finished, Escape or
+ * another pick leaves it. Each run's bot reads it and reports done when it holds.
+ */
+function EndCondition({ until, words, onSave, onClose }: { until: AutomationUntil | null; words: Words; onSave: (condition: string) => void; onClose: () => void }) {
+  const touch = useTouch();
+  const { t } = words;
+  const [condition, setCondition] = useState(until && "done" in until ? until.done : "");
+  const said = condition.trim();
+  return (
+    <span className="flex min-w-0 flex-col gap-xxs" data-auto-card-end-condition="true">
+      <span className="flex min-w-0 items-center gap-xs">
+        <Input
+          className={cn("min-w-0 flex-1", touch)}
+          value={condition}
+          autoFocus
+          maxLength={CONDITION_CAP}
+          placeholder={t("autoCard.endDonePlaceholder")}
+          aria-label={t("autoCard.endDone")}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+            else if (event.key === "Enter" && !composingKey(event) && said !== "") { event.preventDefault(); onSave(said); }
+          }}
+          onChange={(event) => setCondition(event.target.value)}
+          data-auto-card-end-words="true"
+        />
+        <Button variant="secondary" size="sm" className={touch} disabled={said === ""} onClick={() => onSave(said)} data-auto-card-end-save="true">{t("autoCard.endSave")}</Button>
+      </span>
+      <span className="min-w-0 text-caption text-muted-foreground">{t("autoCard.endMenu.doneHint")}</span>
     </span>
   );
 }
@@ -387,7 +428,6 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onEdit, o
         onTask={onEdit ? () => onEdit({ card, schedule, notify, until }) : () => onCompose(t("autoCard.prompt.task", { name: card.name, task: card.task }))}
         onNotify={setNotify}
         onUntil={setUntil}
-        onUntilDone={() => onCompose(t("autoCard.prompt.done", { name: card.name }))}
       />
       <span className={cn("mt-md flex min-w-0 items-center gap-sm", size === "phone" && "flex-wrap")} data-auto-draft-ready={schedule ? "yes" : "no"}>
         {/* Desk draws no lime button of its own (DESIGN_GUIDE): both answers are secondary, as the approval card's are. */}

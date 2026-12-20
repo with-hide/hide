@@ -99,12 +99,12 @@ it("lists the rows in 할 말 있음, 지켜보는 중, 예정 and folded 끝남
   expect(document.querySelector("[data-auto-card='quiet']")).not.toBeNull();
 });
 
-it("changes 알림 among its three values and 끝 to 계속 or a day in place, and 될 때까지 puts words in the box (S3)", async () => {
+it("changes 알림 among its three values and 끝 to 계속, a day or a condition in place (S3)", async () => {
   const acted: Acted = [];
   await render(<AutomationsTab automations={[automation({ next_run_at_unix_ms: Date.now() + HOUR })]} bot="Creator" zone="UTC" presses={presses(acted)} />);
   await click(document.querySelector("[data-auto-row='a1']")!);
   const card = document.querySelector<HTMLElement>("[data-auto-card='a1']")!;
-  expect(card.querySelector("[data-auto-card-notify]")?.textContent).toBe("Only when there is something to see");
+  expect(card.querySelector("[data-auto-card-notify]")?.textContent).toBe("Tell me when there is something");
   expect(card.querySelector("[data-auto-card-end]")?.textContent).toBe("Until turned off");
   // An automation that names no way of checking (a call, or one an older Mac made) has no 확인 line at all.
   expect(card.querySelector("[data-auto-card-check]")).toBeNull();
@@ -114,7 +114,17 @@ it("changes 알림 among its three values and 끝 to 계속 or a day in place, a
   await click(items().find((item) => item.dataset.autoCardNotifyItem === "collect")!);
   await press(card.querySelector("[data-auto-card-end-menu]")!);
   expect(items().map((item) => item.dataset.autoCardEndItem)).toEqual(["keep", "date", "done"]);
+  // 조건이면… asks for the condition in the line itself (operator 2026-12-20): Enter while an input method composes saves nothing.
   await click(items().find((item) => item.dataset.autoCardEndItem === "done")!);
+  const words = document.querySelector<HTMLInputElement>("[data-auto-card-end-words]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(words, "  200 students  ");
+    words.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { words.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })); });
+  expect(acted, "an Enter that ends a composition is not a save").toEqual([["a1", { notify: "collect" }]]);
+  await act(async () => { words.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(document.querySelector("[data-auto-card-end-condition]"), "a save closes the field").toBeNull();
   await press(card.querySelector("[data-auto-card-end-menu]")!);
   await click(items().find((item) => item.dataset.autoCardEndItem === "date")!);
   const day = document.querySelector<HTMLInputElement>("[data-auto-card-end-day]")!;
@@ -125,7 +135,7 @@ it("changes 알림 among its three values and 끝 to 계속 or a day in place, a
   await click(document.querySelector("[data-auto-card-end-save]")!);
   expect(acted).toEqual([
     ["a1", { notify: "collect" }],
-    ["compose", "End 아침 정리 if "],
+    ["a1", { until: { done: "200 students" } }],
     ["a1", { until: { date: "2026-12-31" } }],
   ]);
 });
@@ -190,7 +200,7 @@ it("draws the automation's line to its thread and its thread's band to it, each 
   document.body.innerHTML = "";
   await render(<AutomationThreadBand automation={automation({ schedule: { kind: "every_hours", hours: 1, time: "09:00" }, reads_as: { kind: "every_hours", hours: 1, time: "09:00" }, paused: { reason: "operator", at_unix_ms: 0 }, thread: { number: 12, bot: "b1", state: "done" } })} zone="UTC" onOpen={() => opened.push("automation")} />);
   const band = document.querySelector<HTMLElement>("[data-auto-thread-band='a1']")!;
-  expect(band.textContent).toMatch(/^Automation · .+ · Only when there is something to see · PausedOpen automation$/);
+  expect(band.textContent).toMatch(/^Automation · .+ · Tell me when there is something · PausedOpen automation$/);
   await click(band);
   expect(opened).toEqual(["thread", "automation"]);
 });

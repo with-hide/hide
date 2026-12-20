@@ -23,7 +23,7 @@ export const BOT_AUTOMATION_SCENES = [
   { state: "empty", label: "S4 ① · 자동화가 하나도 없는 봇: 예시 셋" },
   { state: "told", label: "S6 ① · 볼 게 있는 회차: 메인 봇의 글 아래 그 자동화의 ↻ 스레드 줄" },
   { state: "quiet", label: "S5 · 조용한 회차: 스레드 170 안에서 날짜 줄과 접힌 한 줄" },
-  { state: "call", label: "S7 ② · 불러 주기: 메인 맨 아래 ◷ 부름 카드, [했어] [30분 뒤에 다시]" },
+  { state: "call", label: "S7 ② · 매번 울리기: 메인 맨 아래 ◷ 울림 카드, [했어] [30분 뒤에 다시]" },
   { state: "asks", label: "S12 ① · 로그인 풀림: 메인 맨 아래 ↻ 물음, 스레드 170 안의 같은 물음" },
   { state: "stopped", label: "S13 ② · 못 봄 세 번: 메인 맨 아래 멈춤 물음 [다시 켜기] [스레드로]" },
   { state: "groups", label: "S16 ② · 자동화 탭: 할 말 있음 · 지켜보는 중 · 예정 · 끝남(접힘)" },
