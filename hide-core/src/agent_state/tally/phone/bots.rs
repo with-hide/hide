@@ -21,7 +21,7 @@ use crate::model::{
     DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
     DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
     DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
-    DeskThreadRow, DeskThreadState, DeskThreadsSection,
+    DeskThreadParticipant, DeskThreadRow, DeskThreadState, DeskThreadTalk, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
 
@@ -77,6 +77,12 @@ pub struct PhoneBots {
     /// be posted or read.
     #[serde(skip_serializing_if = "is_false")]
     pub unreadable: bool,
+    /// This Mac lets a person call another bot with `@` and press `3번 더`
+    /// (`DeskSnapshot::bot_talk`, PRD bot-to-bot-talk 3): a phone sends
+    /// `send.to` and `talk_more` only then. Absent from a Mac before it, and
+    /// an older phone reads past it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub bot_talk: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -124,6 +130,11 @@ pub struct PhoneBot {
     pub outside: Vec<DeskOutsidePlace>,
     /// Places left out of `outside`.
     pub outside_more: u32,
+    /// The first sentence of its words, which the box's `@` lists beside its
+    /// name (`DeskBotSnapshot::role`, PRD bot-to-bot-talk 3); absent for
+    /// empty words and from a Mac before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 /// Even a frame too full for its row identifies the room to read.
@@ -228,6 +239,17 @@ pub struct PhoneThreadRow {
     /// none, so a phone that predates it reads nothing new.
     #[serde(flatten)]
     pub work: DeskRunningWork,
+    /// The bot that leads it when not its room's bot, the bots taking part
+    /// while more than its room's bot does, and its talk between bots
+    /// (`DeskThreadRow::lead`, `participants`, `talk`; PRD bot-to-bot-talk 3),
+    /// which the phone draws as the desktop does; absent otherwise and from
+    /// a Mac before them, and an older phone reads past them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub participants: Vec<DeskThreadParticipant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talk: Option<DeskThreadTalk>,
     /// Moves on every change of the thread, so a phone holding its page
     /// reads it again.
     pub rev: u64,
@@ -454,6 +476,7 @@ impl PhoneBots {
             asks,
             resting,
             unreadable: threads.unreadable,
+            bot_talk: desk.bot_talk,
         }
     }
 
@@ -532,6 +555,7 @@ fn phone_bot(
         listed: threads.map_or(0, |of| of.listed),
         outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
         outside_more: threads.map_or(0, |of| of.outside_more),
+        role: bot.role.as_deref().map(cut),
     }
 }
 
@@ -595,6 +619,13 @@ impl PhoneThreadRow {
             made: PhoneThreadMade::of(&row.made),
             missions: row.row_missions.clone(),
             work: row.work.clone(),
+            lead: row.lead.clone(),
+            participants: row.participants.clone(),
+            // What ends a talk is a bot's own line, cut as a title is.
+            talk: row.talk.clone().map(|talk| DeskThreadTalk {
+                expect: talk.expect.as_deref().map(pathless),
+                ..talk
+            }),
             rev: row.rev,
         }
     }
@@ -744,6 +775,21 @@ mod tests {
             spoken_posts: true,
             bot_talk: true,
         }
+    }
+
+    #[test]
+    fn a_bot_s_role_and_whether_bots_may_call_bots_reach_the_phone() {
+        let mut marketing = bot("b2", false);
+        marketing.role = Some("영상, 공지, 블로그 글을 맡아요".into());
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true), marketing])), None);
+        assert!(bots.bot_talk);
+        assert_eq!(bots.bot("b2").unwrap().role.as_deref(), Some("영상, 공지, 블로그 글을 맡아요"));
+        let wire = serde_json::to_value(&bots).unwrap();
+        // A bot with no role, and a Mac that lets no bot call one, write no key an older phone would meet.
+        assert!(wire["bots"][0].get("role").is_none());
+        let mut off = desk(true, vec![bot("hide", true)]);
+        off.bot_talk = false;
+        assert!(serde_json::to_value(PhoneBots::project(Some(&off), None)).unwrap().get("bot_talk").is_none());
     }
 
     #[test]
