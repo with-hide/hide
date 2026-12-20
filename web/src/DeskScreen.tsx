@@ -716,7 +716,7 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
         top={origin && page ? (
           <>
             <OriginQuote message={page.start ?? null} opened={origin.opened_by} bot={face.name} onShow={() => onStart?.()} />
-            {page.head.author?.kind === "bot" && page.head.text ? <OpeningWords head={page.head} bot={face.name} /> : null}
+            {page.head.author?.kind === "bot" && page.head.text && !row?.talk ? <OpeningWords head={page.head} bot={face.name} /> : null}
           </>
         ) : row?.source === "hotkey" ? <PeekContinueLine row={row} /> : null}
         replies={origin === null}

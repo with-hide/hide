@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { chatTalkOf } from "../components/desk/bot-talk";
-import { deskItemsOf, deskRowOf } from "./botDesk";
+import { deskItemsOf, deskRowOf, firstPostOf, newerRow } from "./botDesk";
 import { pickedBots, sendCall } from "./botThreads";
 import { botAsksOf } from "./gather";
-import type { PhoneBot, PhoneBotAsk, PhoneItem, PhoneThreadRow } from "./protocol";
+import type { PhoneBot, PhoneBotAsk, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
 
 const ROW = { number: 147, bot: "hide", at_unix_ms: 1, last_at_unix_ms: 2, moved_at_unix_ms: 2, agent: "claude", title: "공지 문구 맞추기", files: 0, line: null, replies: 4, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 3 } as unknown as PhoneThreadRow;
 const BOTS = [{ id: "hide", default: true, name: "Hide", look: null, photo: null }, { id: "mk", default: false, name: "마케팅", look: null, photo: null }];
@@ -61,3 +61,22 @@ describe("a send from the phone's box that called a bot", () => {
   });
 });
 
+
+describe("which copy of a thread's row the phone draws", () => {
+  it("takes the frame's, which follows the row live, unless the page's was read at a later revision", () => {
+    const frame = { ...ROW, rev: 4 };
+    const page = { ...ROW, rev: 5, talk: { used: 2, total: 2, out: true, more: true } } as PhoneThreadRow;
+    expect(newerRow(frame, page)).toBe(page);
+    expect(newerRow({ ...ROW, rev: 6 }, page)?.rev).toBe(6);
+    const live = { ...ROW, rev: 5, state: "thinking" } as PhoneThreadRow;
+    expect(newerRow(live, page)).toBe(live);
+    expect(newerRow(null, page)).toBe(page);
+  });
+
+  it("heads a thread a bot's call opened with that call, and any other bot's opening stays in its quote", () => {
+    const head = { item: 1, text: "@개발 점검해 줘", mentions: [], files: [], at_unix_ms: 1, author: { kind: "bot" as const, id: "hide", name: "Hide" } };
+    const page = (row: PhoneThreadRow) => ({ row, head, items: [], more: false, queued: [] }) as unknown as PhoneThreadPage;
+    expect(firstPostOf(page({ ...ROW, talk: { used: 1, total: 6 } } as PhoneThreadRow), false, false)?.author).toEqual(head.author);
+    expect(firstPostOf(page(ROW), false, false)).toBeNull();
+  });
+});

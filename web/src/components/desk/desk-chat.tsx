@@ -1494,11 +1494,11 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       if (tag && TAG_RANK[tag.kind] > (tagOf.has(head) ? TAG_RANK[tagOf.get(head)!.kind] : -1)) tagOf.set(head, tag);
     });
   }
-  const nameOf = (by: { key: string; author?: PostAuthor; talkBot?: string }, index: number) => {
-    const name = by.talkBot !== undefined && talk ? talk.names(by.talkBot) : posted(by) ? <AuthorName author={by.author} /> : writer.name;
-    const tag = tagOf.get(index);
-    return tag ? <span className="inline-flex min-w-0 items-baseline gap-sm"><span className="min-w-0 truncate">{name}</span><span className="shrink-0 text-caption font-normal text-muted-foreground" data-desk-talk-tag={tag.kind}>{tagWords(tag, t)}</span></span> : name;
-  };
+  const tagged = (name: ReactNode, tag: MessageTag | undefined) => (tag ? <span className="inline-flex min-w-0 items-baseline gap-sm"><span className="min-w-0 truncate">{name}</span><span className="shrink-0 text-caption font-normal text-muted-foreground" data-desk-talk-tag={tag.kind}>{tagWords(tag, t)}</span></span> : name);
+  const nameOf = (by: { key: string; author?: PostAuthor; talkBot?: string }, index: number) =>
+    tagged(by.talkBot !== undefined && talk ? talk.names(by.talkBot) : posted(by) ? <AuthorName author={by.author} /> : writer.name, tagOf.get(index));
+  // A thread a bot's call opened heads with that call, the talk's first (PRD bot-to-bot-talk 3, frame 3).
+  const firstCall = talk && first?.author?.kind === "bot" ? first.author.id : null;
   // The operator's own post is a bubble at the right (`ThreadMessage` `mine`); the small window draws its own.
   const mineHere = (author: PostAuthor) => !inWindow && authorMine(author);
   const mineRow = (row: DeskRow) => row.kind === "item" && row.item.kind === "user" && mineHere(row.item.author);
@@ -1622,7 +1622,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
             <HeldMessage hold={hold} post={head}>
-            <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+            <ThreadMessage face={inWindow ? null : firstCall !== null && talk ? <BotFace bot={talk.faceOf(firstCall)} size="message" /> : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={firstCall !== null && talk ? tagged(talk.names(firstCall), { kind: "woke", n: 1 }) : postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} mine={mineHere(first.author)} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
               {lines?.under(first.item) ?? null}
             </ThreadMessage>

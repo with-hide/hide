@@ -56,6 +56,8 @@ export type ComposerMenuSource = {
    * none for a box that takes no bot (a session's, a new thread's).
    */
   bots?: MentionPlace | null;
+  /** The thread the box writes in, which its `@` does not offer as a thread to name. */
+  ownThread?: number | null;
   /** The files of the session's project that match what follows `@`, listed above the sessions. */
   files?: readonly MentionFile[];
   onCommand: (at: { query: string }, command: DeskCommand) => void;
@@ -97,7 +99,10 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   // A box that lists bots opens its menu before the core's mention list came, with the bots alone.
   const found = at && (mentions || source.bots) ? mentionTree(mentions ?? NO_MENTIONS, at.query, menu.folds) : null;
   const listed = source.threads ?? null;
-  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: listed === "all" ? found.threads : listed ? found.threads.filter((thread) => rowBot(thread) === listed.id) : [] } : found;
+  // A bot's lasting conversation is no thread to name, nor the thread the box writes in.
+  const lasting = useShellStore((s) => s.deskThreads?.bots);
+  const named = (thread: MentionThread) => thread.number !== source.ownThread && !lasting?.some((one) => one.conversation?.number === thread.number);
+  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: (listed === "all" ? found.threads : listed ? found.threads.filter((thread) => rowBot(thread) === listed.id) : []).filter(named) } : found;
   const shownFiles = at && !source.projects ? files : [];
   const desk = useShellStore((s) => (source.bots ? s.desk : null));
   const shownBots: MentionBot[] = at && source.bots ? mentionBots(desk, source.bots, at.query) : [];
@@ -149,6 +154,11 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   useEffect(() => {
     if (!inSlash && commandMenu.dismissed) setCommandMenu({ active: "", dismissed: false });
   }, [inSlash, commandMenu.dismissed]);
+  // An `@` Esc closed is forgotten once its word is gone, so the next `@` typed in the same place opens the menu again.
+  const atStart = at?.start ?? null;
+  useEffect(() => {
+    if (atStart === null && menu.dismissed !== null) setMenu((now) => ({ ...now, dismissed: null }));
+  }, [atStart, menu.dismissed]);
   // Once per opening of the `/` word, never per key typed after it.
   const hasCommands = commands !== null;
   const onCommandsOpen = useRef(source.onCommandsOpen);

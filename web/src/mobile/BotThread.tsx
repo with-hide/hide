@@ -17,7 +17,7 @@ import { missionListed } from "../notices";
 import type { SessionPull } from "../snapshot";
 import { threadTabName } from "../threadTabs";
 import { BotTalk, useBotPage } from "./BotTalk";
-import { deskItemsOf, deskRowOf, firstPostOf, startFrom, startOf } from "./botDesk";
+import { deskItemsOf, deskRowOf, firstPostOf, newerRow, startFrom, startOf } from "./botDesk";
 import { openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
 import { PageHead } from "./layout";
@@ -41,7 +41,8 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const host = usePhone((s) => s.room);
   const connected = usePhone((s) => s.connected);
   const held = usePhone((s) => (s.botPage?.thread === thread ? s.botPage.page : null));
-  const row = listed ?? held?.row ?? read;
+  // The newer of the frame's and the page's copy: a talk's count and question move on both, each at its own time.
+  const row = newerRow(listed, held?.row) ?? read;
   // A page outside the frame follows the bot's revision, even when its ask has left the list.
   const page = useBotPage(thread, listed?.rev ?? null, listed ? null : (bot.rows_rev ?? Number(asked)), row?.unread === true);
   const title = row?.title ?? "";
@@ -95,7 +96,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         lead={origin && page?.page ? (
           <>
             <OriginQuote size="phone" message={startOf(page.page)} opened={origin.opened_by} bot={bot.name} onShow={() => showInTalk(bot.id, origin.conversation, origin.item)} />
-            {page.page.head.author?.kind === "bot" && page.page.head.text ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
+            {page.page.head.author?.kind === "bot" && page.page.head.text && !row?.talk ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
           </>
         ) : null}
         placeholder={talkTo ?? (title ? t("desk.talk.toThreadTitle", { title }) : t("desk.panel.reply"))} label={t("desk.panel.replyLabel", { number: thread })}

@@ -28,7 +28,7 @@ import { answerLineSent } from "../threadMission";
 import { useConversationFoot } from "../useConversationFoot";
 import { BotBoxComposer, botRefusalText, phoneVoiceKey, useBotBar } from "./BotBox";
 import { useTalkAnswers } from "../voice/talk";
-import { deskItemsOf, deskRowOf, firstPostOf, openerOf } from "./botDesk";
+import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
 import { askerOf, TalkBar, useBotWords, useChatTalk } from "../components/desk/bot-talk";
 import { asksIn } from "../botTalk";
 import { answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
@@ -195,10 +195,14 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const voiceKey = phoneVoiceKey(box);
   useTalkAnswers(voiceKey, desk.items);
   const answering = row?.state === "working" || row?.state === "thinking" || (held?.queued.length ?? 0) > 0;
+  // The newer of the frame's and the page's copy of its row (`newerRow`).
+  const fresh = newerRow(row, held?.row);
   const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
       <ConnectionLine dim={dim} waiting={false} />
+      {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
+      {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
       <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null ? empty : !page || page.state === "reading" ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
@@ -207,9 +211,8 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
         ) : (
           <div data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
-            {!lasting && (row ?? held.row).talk ? <TalkBar talk={(row ?? held.row).talk!} size="phone" /> : null}
             {lead}
-            <Messages bot={bot} thread={thread} row={row ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
+            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
             {foot}
             {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>

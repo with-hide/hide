@@ -42,6 +42,16 @@ export function openerOf(row: { author?: DeskThreadOpener; automation?: string; 
   return row.from ? { kind: "operator", from: row.from } : { kind: "operator" };
 }
 
+/**
+ * The newer of two copies of a thread's row: the `bots` frame's, which follows the row live (its state moves without its
+ * revision), unless the page's was read at a later revision (a talk's count moves it); one when the other is missing.
+ */
+export function newerRow<R extends { rev: number }>(frame: R | null | undefined, page: R | null | undefined): R | null {
+  if (!frame) return page ?? null;
+  if (!page) return frame;
+  return page.rev > frame.rev ? page : frame;
+}
+
 /** A thread's row as the desktop's parts draw it: its post, else its title, standing for the post, its last reply's line for the preview. */
 export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
   const source = row.source ?? row.outside;
@@ -151,7 +161,8 @@ type FirstPost = { item: number; text: string; mentions: []; attachments: DeskAt
  */
 export function firstPostOf(page: PhoneThreadPage, more: boolean, lasting: boolean): FirstPost | null {
   const { head } = page;
-  if ((lasting && more) || head.is_start || head.author?.kind === "bot" || (head.text === "" && head.files.length === 0)) return null;
+  // A thread a bot's call opened heads with that call as the bot's message (PRD bot-to-bot-talk 3); any other bot's opening words stand in its quote.
+  if ((lasting && more) || head.is_start || (head.author?.kind === "bot" && !page.row.talk) || (head.text === "" && head.files.length === 0)) return null;
   return { item: head.item, text: cutWords(head.text, head.truncated), mentions: [], attachments: head.files.map(fileOf), at_ms: head.at_unix_ms, replies: lasting || page.start ? 0 : page.row.replies, author: head.author ?? openerOf(page.row) };
 }
 

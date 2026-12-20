@@ -179,6 +179,8 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
   face: Parameters<typeof useComposerMenus>[0]["threads"];
   /** Where the box writes, whose `@` menu lists the other bots first (PRD bot-to-bot-talk 3); none for a new thread's box. */
   mentionPlace: MentionPlace | null;
+  /** The thread the box writes in, which its `@` does not offer. */
+  ownThread: number | null;
   inputRef: RefObject<MentionInputHandle | null>;
   /**
    * The box has no agent to send to (`deskChosenAgent`): the line under it says to pick one before anything is
@@ -198,7 +200,7 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
  * with everything that changes per key (the caret, the `/` and `@` menus, the seat preload), so a key draws the box
  * alone and not the messages around it.
  */
-function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionPlace, inputRef, pickFirst = false, notice, hint, tray, dimmed = null, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
+function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionPlace, ownThread, inputRef, pickFirst = false, notice, hint, tray, dimmed = null, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
   const { t } = useInterfaceTranslation();
   const held = useUiStore((s) => s.deskBoxes[boxKey] ?? EMPTY_BOX);
   const draft = held.draft;
@@ -236,6 +238,7 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionP
     projects: true,
     threads: face,
     bots: mentionPlace,
+    ownThread,
     onCommand: (where, command) => writeDraft(pickCommand(draft, where, command)),
     onMention: (where, mention) => writeDraft(pickMention(draft, where, mention)),
   });
@@ -520,7 +523,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   }, [seek, pageHeld]);
   // A bot's lasting conversation holds its first message only once no earlier page remains; a thread always heads with its own.
   // One whose older posts were moved into it (the core's `rooms.rs`) starts with no words of its own.
-  const first = page && (!centre || !page.more) && !page.head.is_start && page.head.author?.kind !== "bot" && (page.head.text !== "" || page.head.attachments.length > 0)
+  // A thread a bot's call opened heads with that call, drawn as the calling bot's message (PRD bot-to-bot-talk 3, frame 3).
+  const callHead = !centre && row?.talk !== undefined && page?.head.author?.kind === "bot";
+  const first = page && (!centre || !page.more) && !page.head.is_start && (page.head.author?.kind !== "bot" || callHead) && (page.head.text !== "" || page.head.attachments.length > 0)
     ? { item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: replies ? (row?.replies ?? 0) : 0, author: page.head.author ?? row?.opener }
     : null;
   const paired = look === "open" || look === "dimmed";
@@ -535,8 +540,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     // A file dropped anywhere on the conversation attaches to its box.
     <FileDropZone tray={look === "covered" ? null : dropTray} className="flex min-h-0 min-w-0 flex-1 flex-col" {...(centre ? { "data-desk-chat-drop": "true", "data-desk-find-scope": "room", "data-desk-conversation": thread ?? "none" } : { "data-desk-thread-drop": String(thread ?? "start") })}>
       {head}
+      {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
+      {row?.talk && target.kind === "thread" ? <div className="mx-auto w-full max-w-(--size-editor-measure) shrink-0 pb-xs"><TalkBar talk={row.talk} /></div> : null}
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
-        {row?.talk && target.kind === "thread" ? <TalkBar talk={row.talk} /> : null}
         {top}
         {page === null ? (
           <>
@@ -599,6 +605,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               opening={row?.state === "thinking"}
               face={face}
               mentionPlace={mentionPlace}
+              ownThread={thread}
               inputRef={box}
               pickFirst={target.kind !== "thread" && !row && sends === null}
               label={words.label}
