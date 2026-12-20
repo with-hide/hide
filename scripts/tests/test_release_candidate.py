@@ -103,8 +103,9 @@ class ReleaseCandidate(unittest.TestCase):
         # the journey and the journey uploads none of these names.
         jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
         receipt = jobs["receipt"]
-        self.assertEqual(set(receipt["needs"]), {"validate", "phone", "packages", "macos-binaries"})
+        self.assertEqual(set(receipt["needs"]), {"verify-started", "phone", "packages", "macos-binaries"})
         self.assertNotIn("if", receipt)  # default success(), never always()
+        self.assertIn("needs.verify-started.outputs.receipt", str(receipt["steps"]))
         taken = {"hide-release-candidate", "hide-package-linux", "hide-package-windows", "hide-device-helper-linux-x86_64",
                  "hide-device-helper-linux-aarch64", "hide-windows-release-binaries", "hide-macos-release-binaries",
                  "hide-device-bundles"}
@@ -117,7 +118,11 @@ class ReleaseCandidate(unittest.TestCase):
         for job in [jobs["packages"], jobs["agent-journey"]]:
             self.assertEqual(job["with"]["source-sha"], "${{ inputs.public_sha }}")
         self.assertEqual(jobs["agent-journey"]["needs"], "validate")
-        self.assertEqual(set(jobs["packages"]["needs"]), {"validate", "phone"})
+        # The builds start once the source is checked, not after the phone
+        # site or the verify run's start, which only the receipt waits for.
+        self.assertEqual(jobs["packages"]["needs"], "validate")
+        self.assertEqual(jobs["verify-started"]["needs"], "validate")
+        self.assertEqual(jobs["phone"]["needs"], "verify-started")
         self.assertEqual(jobs["packages"]["with"]["build-order"], "${{ inputs.build_order }}")
         journey = jobs["agent-journey"]["with"]
         self.assertEqual(journey["systems"], '["linux","macos","windows"]')
@@ -169,7 +174,7 @@ class ReleaseCandidate(unittest.TestCase):
         runner = workflow[True]["workflow_dispatch"]["inputs"]["macos_runner"]
         self.assertEqual((runner["options"], runner["default"]), (["mini", "hosted"], "mini"))
         job = workflow["jobs"]["macos-binaries"]
-        self.assertEqual(set(job["needs"]), {"validate", "phone"})
+        self.assertEqual(job["needs"], "validate")
         self.assertEqual(job["runs-on"], "${{ inputs.macos_runner == 'hosted' && fromJSON('[\"macos-15\"]') "
                                          "|| fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"hide-candidate\"]') }}")
         self.assertNotIn("environment", job)
