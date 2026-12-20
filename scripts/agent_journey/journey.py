@@ -232,6 +232,8 @@ class Journey:
         self.sessions = sessions
         # The session files Hide's reader read, for the request count.
         self.paths = []
+        # The session file Hide's reader read last (conversation).
+        self.read_path = None
         # What the mode adds to the agent: arguments it passes, and the
         # environment it sets, recorded beside the spawn's own arguments.
         self.route = route
@@ -358,8 +360,9 @@ class Journey:
     def provider_refusal(self, pane=None):
         """Why the agent's provider refused its conversation's request in
         the running step, read where the agent itself records it (Codex's
-        log) or shows it (the screen of `pane`, the pane the cell measured,
-        else the agent's own), or None (provider_limit.py)."""
+        log, Grok's session file the cell read last) or shows it (the
+        screen of `pane`, the pane the cell measured, else the agent's
+        own), or None (provider_limit.py)."""
         if self.kind == "codex" and self.provider_mark is not None and self.session:
             try:
                 refused = provider_limit.codex_refusal(self.codex_home(), self.provider_mark, self.session)
@@ -368,6 +371,8 @@ class Journey:
             else:
                 if refused:
                     return refused
+        if self.kind == "grok" and self.read_path and (refused := provider_limit.grok_refusal(self.read_path)):
+            return refused
         pane = pane or self.pane
         if not pane:
             return None
@@ -434,6 +439,9 @@ class Journey:
             raise ProcessError("journey_conversation_answer_malformed: " + out[:200])
         if answer["path"] not in self.paths:
             self.paths.append(answer["path"])
+        # The cell's own session file: each cell reads its turn's
+        # conversation last, a fork's included (provider_refusal).
+        self.read_path = answer["path"]
         # A path session is the journey's own when it named one, else the
         # one reported in the pane, as a fork's is.
         return {"session": (self.session or value) if kind == "path" else value, "path": answer["path"],
@@ -489,6 +497,8 @@ class Journey:
         the agent that the run's memory cap ended during the step is kept in
         the agent's record (`capped`)."""
         self.provider_mark = self.mark_provider()
+        # A refusal is the running step's: a file an earlier step read is not this cell's.
+        self.read_path = None
         # The step's times, in the report whatever its cells read.
         times = {"step": name, "started_ms": failure.now_ms()}
         self.record.setdefault("steps", []).append(times)
