@@ -1107,6 +1107,9 @@ impl Runtime {
         self.desk.threads.changed(thread);
         self.desk_talk_hand_owed();
         self.desk_talk_hand_rooms();
+        // The call is refused, but the thread moved: its held call, its
+        // count out and its last turn reach every screen now.
+        self.desk_changed();
         Ok(())
     }
 
@@ -1671,6 +1674,17 @@ mod tests {
         );
         let out = talk(runtime, thread);
         assert_eq!(out.held.as_ref().map(|held| held.to.as_str()), Some("hide"));
+        // The refusal reaches the screens' row at once (verify, screen node):
+        // its count out and its held call, with nothing else composing it.
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let shown = section
+            .rows
+            .iter()
+            .chain(&section.live_rows)
+            .find(|row| row.number == thread)
+            .and_then(|row| row.talk.clone())
+            .expect("its talk on its row");
+        assert!(shown.out && shown.held.is_some(), "{shown:?}");
         said(runtime, seat, work.tag, "");
         assert!(!runtime.tick_desk_results(u64::MAX));
         let last = sent(received);

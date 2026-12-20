@@ -1358,8 +1358,10 @@ impl Core {
         if target.is_some() {
             lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());
         }
-        let (answer, written) = applied?;
+        // A refusal may still have moved a thread (a used-up call is held
+        // and its last turn handed), which the screens hear of as well.
         notify_change(self);
+        let (answer, written) = applied?;
         if let Some(written) = written {
             written
                 .wait(DESK_ASK_SAVED_WITHIN)
