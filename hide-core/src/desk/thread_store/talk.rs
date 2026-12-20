@@ -47,6 +47,11 @@ pub(crate) struct ThreadGuest {
     /// the items after it.
     #[serde(default)]
     pub read: u64,
+    /// The items of this thread to hand it, oldest first: a call to it or
+    /// a person's `@` of it, each handed with what came before it once both
+    /// threads' words are in memory (`Runtime::desk_talk_hand_owed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<u64>,
 }
 
 /// Where a talk began (PRD 3, 용어 `체인`): a person's message, the room's
@@ -83,8 +88,9 @@ pub(crate) struct TalkCall {
 pub(crate) struct HeldCall {
     pub from: String,
     pub to: String,
-    pub body: String,
     pub intent: String,
+    /// Its message, placed in the thread where the count stopped it.
+    pub item: u64,
 }
 
 /// A thread's talk (PRD 4, 체인과 횟수), kept on its line so a restart or
@@ -119,6 +125,11 @@ pub(crate) struct ThreadTalk {
     /// The reply that ended it, a turn of the talk that called nobody.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<u64>,
+    /// Calls to the room's bot that called from its conversation, by their
+    /// items here, oldest first, until each reaches that conversation as a
+    /// call receipt (`Runtime::desk_talk_hand_rooms`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub for_room: Vec<u64>,
 }
 
 /// What a call did to its talk.
@@ -163,6 +174,7 @@ impl ThreadTalk {
             held: None,
             last_turn: false,
             ended: None,
+            for_room: Vec::new(),
         }
     }
 
@@ -316,8 +328,8 @@ mod tests {
         talk.held = Some(HeldCall {
             from: "b2".into(),
             to: "hide".into(),
-            body: "which one?".into(),
             intent: "b".into(),
+            item: 9,
         });
         let held = talk.more().expect("a talk that ran out takes three more");
         assert_eq!(held.map(|held| held.intent), Some("b".into()));

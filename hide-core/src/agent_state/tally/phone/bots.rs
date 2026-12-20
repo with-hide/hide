@@ -966,6 +966,8 @@ mod tests {
                 },
                 screen: None,
                 more: false,
+                asker: None,
+                in_thread: None,
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
@@ -1057,6 +1059,8 @@ mod tests {
             },
             screen: None,
             more: false,
+            asker: None,
+            in_thread: None,
         };
         let threads = DeskThreadsSection {
             rows: vec![row(4, "hide")],
@@ -1333,6 +1337,8 @@ mod tests {
                 },
                 screen: None,
                 more: false,
+                asker: None,
+                in_thread: None,
             }],
             ..DeskThreadsSection::default()
         };

@@ -92,6 +92,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         turn: None,
         spoken: false,
         call: None,
+        placed: false,
     }
 }
 
@@ -2109,6 +2110,7 @@ fn a_talk_and_its_bots_are_kept_across_the_index_and_a_retry_after_counts_once()
         bot: "b3".into(),
         line: 8,
         read: 4,
+        owed: vec![5],
     });
     let mut talk = ThreadTalk::new(TalkStart::Message { thread: 1, item: 12 }, 6);
     talk.expect = Some("공지 문구 한 줄".into());

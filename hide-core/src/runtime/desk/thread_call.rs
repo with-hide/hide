@@ -422,6 +422,17 @@ impl Runtime {
         if send.new_conversation && (!hotkey || send.thread.is_some()) {
             return Err("invalid_request");
         }
+        // A person's `@` of bots comes from a window's box, in a room for
+        // one bot to lead a new thread or in a thread for at most its two
+        // (PRD bot-to-bot-talk 3); an outside program speaks to one bot.
+        if !send.to.is_empty()
+            && (source.is_some()
+                || surface.is_none()
+                || send.to.len() > 2
+                || send.thread.is_none() && send.to.len() > 1)
+        {
+            return Err("invalid_request");
+        }
         if let Some(source) = source {
             let bot = self.desk.bots.live(send.bot.as_deref())?.id.clone();
             match send.thread {
@@ -550,15 +561,10 @@ impl Runtime {
                 item: None,
             });
         }
+        let person = send.author.is_operator();
         let (thread, item) = match send.thread {
             Some(thread) => {
-                let item = self.desk_thread_reply(
-                    thread,
-                    &text,
-                    send.mentions,
-                    files,
-                    send.again,
-                    super::Answering {
+                let answering = super::Answering {
                         ask: send.ask,
                         way: send.way,
                         surface,
@@ -567,8 +573,25 @@ impl Runtime {
                         context: send.context,
                         pick: pick.clone(),
                         spoken: send.spoken,
-                    },
-                )?;
+                        call: None,
+                        prompt: None,
+                        placed: None,
+                };
+                let item = if send.to.is_empty() {
+                    self.desk_thread_reply(thread, &text, send.mentions, files, send.again, answering)?
+                } else {
+                    let words = super::talk::PersonWords {
+                        text: &text,
+                        mentions: send.mentions,
+                        files,
+                        again: send.again,
+                    };
+                    self.desk_talk_person(thread, words, answering, &send.to)?
+                };
+                // A person's word starts the thread's talk anew (PRD 4).
+                if person {
+                    self.desk_talk_spoke(thread, item, !send.to.is_empty());
+                }
                 (thread, Some(item))
             }
             None => {
@@ -598,6 +621,7 @@ impl Runtime {
                         context: send.context.as_deref(),
                         pick: pick.clone(),
                         spoken: send.spoken,
+                        lead: send.to.first().cloned(),
                     },
                 )?;
                 let item = self

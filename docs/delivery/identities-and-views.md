@@ -66,12 +66,14 @@ The refusal (`intent_conflict`) names the earlier thread so a bot can read it fi
 Bot openings share four of the eight waiting places across all bots.
 At either limit (`desk_bot_posts_full` or `desk_posts_full`), tell the operator and wait for a seat.
 Starting a session or creating a mission from the conversation returns `desk_open_thread` with the command to run first.
+To hand work to another bot, the bot runs `hide thread call <bot> --body <text> --intent <key>` instead: a thread that bot leads opens under the same reply, path and caps, and the call is the first of that thread's talk ([ADR 0071](../adr/0071-bots-talk-in-a-thread.md)).
 
 `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` addresses existing work even before the thread has a registered child.
 The sender and receiver keep the other thread's number on the letter.
 A request from a conversation brings the finished work back automatically.
 Like opening work, a new request to a thread requires a turn carrying an operator message.
 A summary alone cannot start another round of work, but a turn carrying both the message and results can.
+The one exception is a talk between bots: a turn with no operator message may answer, with `hide thread call <bot> --thread <n>`, in a thread its conversation opened while that thread's talk has calls left, each call counted ([ADR 0071](../adr/0071-bots-talk-in-a-thread.md), The talk).
 Use `--kind report` for a note or when the operator wants the answer left there.
 `hide thread stop <n>` uses the same stop as the box, or cancels a post still waiting for its first seat.
 Stopping the current turn leaves separate sessions running.

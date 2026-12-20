@@ -551,6 +551,12 @@ pub(crate) struct ThreadAsk {
     /// it and sends an answer to the thread's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<String>,
+    /// The bot that asked when it is not the thread's lead: its guest, or
+    /// the room's bot on a talk's last turn (PRD bot-to-bot-talk 4), which
+    /// the answer goes back to. An older Hide reads past it and sends an
+    /// answer to the thread's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -577,6 +583,7 @@ impl ThreadAsk {
                 screen: screen.clone(),
                 screen_host: None,
                 call: None,
+                by: None,
             }),
             _ => None,
         }

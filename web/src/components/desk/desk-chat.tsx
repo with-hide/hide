@@ -617,6 +617,8 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   restart_in_room: "desk.notice.restart_in_room",
   switch_failed: "desk.notice.switch_failed",
   history_gap: "desk.notice.history_gap",
+  guest_joined: "desk.notice.guest_joined",
+  guest_left: "desk.notice.guest_left",
 };
 
 export type DeskNoticeAction = "retry" | "restart" | "reinstall";

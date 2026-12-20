@@ -49,7 +49,7 @@ The bot's unread dot and mark-all-read include it, as does weekly cost, outside 
 
 ### Threads on disk
 
-A thread is a number, its first post, its conversation and its waiting messages, and it keeps its agent until the operator picks another (D-10, mission-163).
+A thread is a number, its first post, its conversation and its waiting messages, and keeps its agent until the operator picks another (D-10, mission-163); bots talk in it by [0071](0071-bots-talk-in-a-thread.md).
 Its line keeps who opened it (`opener`), the operator, a connection, a bot or an automation with its id, name and day then, whose thread is titled `<name> · <MM-DD>` with its task as the first post and is named by the automation in the room, the thread and the phone (PRD bot-automation D-16, B9, [ADR 0031, Bot automations](0031-automations.md#bot-automations)).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
@@ -350,9 +350,8 @@ The sessions in a bot group's tabs, a thread tab's or one the operator moved the
 
 ## Consequences
 
-Each process keeps its own grant and limits.
-Ordinary threads share the seat limits described above.
+Each process keeps its own grant and limits; ordinary threads share the seat limits above.
 A downgrade hides the threads and reads `desk.json` as it was before the move; an upgrade brings them back.
-A downgrade below many bots shows every thread as Hide Bot's; an upgrade gives a made bot back the threads the older Hide did not write again ([Bots](#bots)).
-The diagnostic log names threads and seats by number and never carries a post's words (D-23).
-ADR 0032's statements of one process and one conversation point here.
+Below many bots every thread shows as Hide Bot's; an upgrade gives a made bot back the threads the older Hide did not write again ([Bots](#bots)).
+The diagnostic log names threads and seats by number, never a post's words (D-23).
+ADR 0032's statements of one process and conversation point here.

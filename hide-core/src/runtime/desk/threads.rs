@@ -2188,6 +2188,20 @@ impl Runtime {
                 sources.push(row);
                 continue;
             }
+            // A guest's card stands in the thread it takes part in, with the
+            // guest's face, answered on its own seat (PRD bot-to-bot-talk 5).
+            if let Some(seat) = line
+                .guest
+                .as_ref()
+                .and_then(|guest| threads.line(guest.line))
+                && let Some((mut ask, rest)) = self.desk_thread_ask(seat, fact(seat.number)).filter(|_| calls)
+            {
+                ask.asker = seat.lead.clone();
+                match rest {
+                    None => asks.push(ask),
+                    Some(_) => resting.push(ask),
+                }
+            }
             if at >= newest {
                 rows.push(row);
             } else if has_work(line, facts) || row.unread || row.state == DeskThreadState::Asking {
@@ -2333,6 +2347,14 @@ impl Runtime {
                     line.is_conversation()
                         || (line.reporting && line.last_reply.is_some())
                         || has_work(line, fact(number))
+                        || super::talk::owes(line)
+                })
+                // A guest's seat keeps its words while its thread does,
+                // which hands it words (PRD bot-to-bot-talk 3).
+                || self.desk.threads.line(number).and_then(|line| line.host).is_some_and(|host| {
+                    self.desk.threads.line(host).is_some_and(|line| {
+                        has_work(line, fact(host)) || super::talk::owes(line)
+                    })
                 })
                 || self.automation_wakes(number)
         };
@@ -2812,6 +2834,11 @@ impl Runtime {
         let screen = matches!(ask, DeskThreadAskKind::Bot { .. })
             .then(|| line.ask.as_ref().and_then(|own| own.screen.clone()))
             .flatten();
+        let ask_kind = if matches!(ask, DeskThreadAskKind::Bot { .. }) {
+            AskOf::Bot
+        } else {
+            AskOf::Other
+        };
         DeskThreadAsk {
             id: ask_id(line.number, item),
             thread: line.number,
@@ -2832,6 +2859,13 @@ impl Runtime {
                 .collect(),
             screen,
             more: super::talk::more_stands(line),
+            asker: line
+                .ask
+                .as_ref()
+                .and_then(|own| own.by.clone())
+                .filter(|_| matches!(ask_kind, AskOf::Bot))
+                .or_else(|| line.lead.clone()),
+            in_thread: line.host,
         }
     }
 
@@ -2901,6 +2935,10 @@ impl Runtime {
             return false;
         }
         let mut changed = self.desk_preloads_settle();
+        // What a talk between bots owes a guest or a room's bot is handed
+        // before anything goes (PRD bot-to-bot-talk 3).
+        changed |= self.desk_talk_hand_owed();
+        changed |= self.desk_talk_hand_rooms();
         changed |= self.desk_fit_seats();
         changed |= self.desk_tell_refusals();
         // A line that can no longer go (its messages taken out) leaves the
@@ -3232,6 +3270,7 @@ impl Runtime {
                 turn: None,
                 spoken: false,
                 call: None,
+                placed: false,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
@@ -4164,4 +4203,12 @@ mod tests {
             Some(75)
         );
     }
+}
+
+/// Whether an ask line is its bot's own question (`hide thread ask`), which
+/// another bot may have asked (`ThreadAsk::by`).
+#[derive(Clone, Copy)]
+enum AskOf {
+    Bot,
+    Other,
 }
