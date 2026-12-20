@@ -1485,7 +1485,7 @@ async fn relay_once(
             answer["next_action"].as_str().map(str::to_owned),
         ));
     }
-    tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path))
+    tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path, &reference.route))
         .await
         .map_err(|_| ("credential_expired".to_owned(), None))?
         .map_err(|reason| (reason, None))?;
@@ -1647,7 +1647,7 @@ fn run_exchange_within(
         return Ok(value);
     }
     let claimed = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path))
+        tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path, &reference.route))
             .await
             .map_err(|_| "credential_expired".to_owned())?
     });
@@ -1836,7 +1836,14 @@ async fn exchange_response_with_limit(
     }
 }
 
-async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> {
+/// Claims the credential at `path` on `socket`, so it outlives its
+/// unclaimed period. This machine's daemon keeps the claim it acknowledged;
+/// a device's node reads it from the `.claimed` marker beside the reference
+/// (`hide_host::panes`), so only a reference routed through a node writes
+/// one. A command an agent's sandbox runs can read its reference but not
+/// create a file beside it (Codex CLI's Windows sandbox), and the daemon's
+/// claim needs none (with-hide/hide#4247).
+async fn claim(socket: &mut WorkspaceSocket, path: &Path, route: &Route) -> Result<(), String> {
     socket
         .send(Message::Text(
             json!({"type":"workspace_claim"}).to_string().into(),
@@ -1850,6 +1857,15 @@ async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> 
                 .is_some_and(|answer| answer["type"] == "workspace_claimed") => {}
         _ => return Err("credential_expired".to_owned()),
     }
+    if matches!(route, Route::Daemon { .. }) {
+        return Ok(());
+    }
+    mark_claimed(path)
+}
+
+/// Writes the `.claimed` marker a device's node reads beside the reference
+/// at `path`; one already there, this account's own, stands.
+fn mark_claimed(path: &Path) -> Result<(), String> {
     let marker = path.with_extension("claimed");
     match private::create_new_file(&marker) {
         Ok(_) => Ok(()),
@@ -3038,6 +3054,74 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answer["result"]["view_id"], "view-1");
+        server.join().unwrap();
+    }
+
+    /// with-hide/hide#4247: a command an agent's sandbox runs reads its
+    /// reference but cannot create a file beside it (Codex CLI's Windows
+    /// sandbox). This machine's daemon keeps the claim it acknowledged, so
+    /// a read's answer stands and nothing is written beside the reference.
+    #[test]
+    fn a_daemon_claim_stands_where_nothing_can_be_written_beside_the_reference() {
+        let (sender, receiver) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                sender.send(listener.local_addr().unwrap().port()).unwrap();
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let _ = socket.next().await;
+                let _ = socket.next().await;
+                let answer = json!({
+                    "type":"workspace_result","request_id":"1-read","ok":true,
+                    "result":{"thread":2}
+                });
+                socket
+                    .send(Message::Text(answer.to_string().into()))
+                    .await
+                    .unwrap();
+                let claim = socket.next().await;
+                assert!(
+                    matches!(&claim, Some(Ok(Message::Text(text))) if text.contains("workspace_claim")),
+                    "{claim:?}"
+                );
+                socket
+                    .send(Message::Text(
+                        json!({"type":"workspace_claimed"}).to_string().into(),
+                    ))
+                    .await
+                    .unwrap();
+                let _ = socket.next().await;
+            });
+        });
+        let port = receiver.recv().unwrap();
+        let reference = Reference {
+            token: "a".repeat(64),
+            route: Route::Daemon {
+                port,
+                origin_port: port,
+            },
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reference.json");
+        // A folder where the marker would go stands for the sandbox: no
+        // file can be created there.
+        fs::create_dir(path.with_extension("claimed")).unwrap();
+        let answer = run_exchange(
+            &path,
+            &reference,
+            json!({"type":"workspace_query","request_id":"1-read"}),
+            "1-read",
+            false,
+            AfterAnswer::Claim,
+        )
+        .unwrap();
+        assert_eq!(answer["result"]["thread"], 2);
+        assert!(path.with_extension("claimed").is_dir());
         server.join().unwrap();
     }
 }
