@@ -1537,10 +1537,19 @@ mod tests {
         assert_eq!((bot.asks(), bot.resting()), (vec![], vec![]));
         assert_eq!(bot.state(), DeskThreadState::Done);
         assert_eq!(given(&bot), None);
-        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        // Its card draws folded in every window and on the phone, from the
+        // page: the fold is the core's, not a window's.
+        let card: u64 = id.rsplit(':').next().unwrap().parse().unwrap();
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!((page.question, page.folded_asks), (None, vec![card]));
         assert!(!fold(&mut bot, &id, "dismissed"), "it is folded already");
 
         assert!(fold(&mut bot, &id, "open"));
+        assert!(
+            super::super::tests::page(&bot.runtime)
+                .folded_asks
+                .is_empty()
+        );
         assert_eq!((bot.asks(), bot.resting()), (vec![], vec![question]));
         assert_eq!(bot.state(), DeskThreadState::Asking);
         assert!(!fold(&mut bot, &id, "open"), "it is open already");

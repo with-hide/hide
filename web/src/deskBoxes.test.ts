@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { botBox, boxOf, boxStart, changeBox, conversationBot, EMPTY_BOX, foldQuestion, givenBack, isStartBox, MAX_FOLDED_QUESTIONS, questionFoldsFull, standingFolds, startBox, threadBox, type DeskBox, type QuestionFolds } from "./deskBoxes";
+import { botBox, boxOf, boxStart, changeBox, conversationBot, EMPTY_BOX, givenBack, isStartBox, startBox, threadBox, type DeskBox } from "./deskBoxes";
 import type { DeskThreadsSection } from "./snapshot";
 
 const draft = (text: string) => ({ text, mentions: [] });
@@ -53,28 +53,4 @@ describe("what a box keeps", () => {
     expect(givenBack(draft("그리고"), draft("고쳐 줘"), "after").text).toBe("그리고\n고쳐 줘");
     expect(givenBack(draft("  "), draft("고쳐 줘"), "before").text).toBe("고쳐 줘");
   });
-});
-
-it("never displaces a waiting card at the fold limit and accepts another as soon as a question ends", () => {
-  let state: QuestionFolds = { foldedQuestions: {} };
-  for (let thread = 1; thread <= MAX_FOLDED_QUESTIONS; thread++) state = foldQuestion(thread, 7)(state);
-  const next = MAX_FOLDED_QUESTIONS + 1;
-  expect(questionFoldsFull(state.foldedQuestions, next)).toBe(true);
-  expect(foldQuestion(next, 8)(state)).toBe(state);
-  expect(questionFoldsFull(state.foldedQuestions, 1)).toBe(false);
-  const waiting = { thread: 1, id: "desk:1:7", since_unix_ms: 2, ask: { kind: "bot" as const } };
-  const held = { thread: 2, id: "desk:2:19", since_unix_ms: 3, ask: { kind: "mission" as const } };
-  const foldedQuestions = standingFolds(state.foldedQuestions, { asks: [waiting, held] });
-  const added = foldQuestion(next, 8)({ foldedQuestions });
-  expect(added.foldedQuestions).toEqual({ 1: 7, 2: 7, [next]: 8 });
-  expect(foldQuestion(2, null)(added).foldedQuestions).toEqual({ 1: 7, [next]: 8 });
-});
-
-it("keeps the read card behind a blocked queue until a new bot question replaces it", () => {
-  const row = { number: 4, blocked: "signed_out" as const, at_unix_ms: 10 };
-  const ask = { thread: 4, id: "desk:4:16", since_unix_ms: 10, ask: { kind: "bot" as const } };
-  const folds = { 4: 8 };
-  expect(standingFolds(folds, { asks: [ask], rows: [row] })).toBe(folds);
-  expect(standingFolds(folds, { asks: [ask], bots: [{ conversation: { number: 4, row } }] })).toBe(folds);
-  expect(standingFolds(folds, { asks: [{ ...ask, since_unix_ms: 50 }], rows: [row] })).toEqual({});
 });

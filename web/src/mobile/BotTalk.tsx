@@ -4,8 +4,8 @@
 // held by a finger opens its tools (`MessageSheet`). The room (`BotRoom`) and the thread (`BotThread`) say what stands over it and
 // under its messages; a mission, an automation and a thread its words name open their phone pages while the phone holds them.
 
-import { foldQuestion, questionFoldsFull } from "../deskBoxes";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { questionFoldOf } from "../components/desk/bot-ask-card";
 import { contextShown } from "../components/desk/context-meter";
 import { DeskChat, DeskUserMessage, ReplyChips, TalkSpeakingTurn, type DeskChatActions, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
 import type { MentionedAutomation } from "../components/desk/glance-automations";
@@ -29,7 +29,7 @@ import { useConversationFoot } from "../useConversationFoot";
 import { BotBoxComposer, botRefusalText, phoneVoiceKey, useBotBar } from "./BotBox";
 import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, firstPostOf, openerOf } from "./botDesk";
-import { answerBot, boxKey, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
+import { answerBot, boxKey, foldAsk, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
 import { lookOutputs } from "./Looks";
 import { MessageSheet } from "./MessageSheet";
@@ -280,9 +280,10 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
   const working = useMemo(() => threadTurnLine(null, row, row.state === "asking", null), [row]);
-  const folds = usePhone((s) => s.foldedQuestions);
+  const askFolds = usePhone((s) => s.askFolds);
   const actions: DeskChatActions = {
-    questionFold: { item: folds[thread], full: questionFoldsFull(folds, thread), set: (id) => usePhone.setState(foldQuestion(thread, id)) },
+    // A computer before `ask_fold` keeps no fold, so its cards show no `×`.
+    questionFold: askFolds && page.page ? questionFoldOf(thread, page.page, foldAsk) : undefined,
     onAsk: (card, text, way) => answerBot(thread, card, text, way === "choice" ? "choice" : "direct"),
     onCopy: copyOnPhone,
     onMention: openMention,

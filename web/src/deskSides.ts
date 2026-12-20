@@ -5,7 +5,6 @@
 // (`desk_front`), so a room comes back as it was left after another bot's,
 // another screen and a restart.
 
-import { standingFolds } from "./deskBoxes";
 import { botThreads } from "./deskBots";
 import { DEFAULT_BOT, DESK_ROOM_CLOSED, keptRoom, openBot, openThread, standingThread, type DeskRoomWindow } from "./deskRoom";
 import { useShellStore } from "./store";
@@ -73,11 +72,6 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
     send({ bot, thread, desk, ...(tab === "overview" || (tab === "threads" && thread !== null) ? {} : { tab }) });
   };
   const unsubscribeShell = useShellStore.subscribe((state, previous) => {
-    if (state.deskThreads && state.deskThreads !== previous.deskThreads && state.desk?.settings?.enabled !== false) {
-      const before = useUiStore.getState().foldedQuestions;
-      const foldedQuestions = standingFolds(before, state.deskThreads);
-      if (foldedQuestions !== before) useUiStore.setState({ foldedQuestions });
-    }
     if (state.connection !== previous.connection || (!found && state.desk !== previous.desk) || state.deskThreads !== previous.deskThreads) report();
   });
   const unsubscribeUi = useUiStore.subscribe((state, previous) => {

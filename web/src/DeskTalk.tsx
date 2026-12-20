@@ -16,6 +16,7 @@ import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
+import { questionFoldOf } from "./components/desk/bot-ask-card";
 import { DeskChat, DeskUserMessage, TalkSpeakingTurn, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
 import { useTalkAnswers } from "./voice/talk";
 import { DeskComposer } from "./components/desk/desk-composer";
@@ -34,7 +35,7 @@ import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conver
 import { Button } from "./components/ui/button";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
 import { deskBoxSends } from "./deskBox";
-import { EMPTY_BOX, foldQuestion, questionFoldsFull, type DeskDraft } from "./deskBoxes";
+import { EMPTY_BOX, type DeskDraft } from "./deskBoxes";
 import type { HIDE_FACE } from "./deskBots";
 import { pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { findsIn, takeKeyboard, takeSeek, enterBox, type TalkSide } from "./deskRoom";
@@ -412,7 +413,6 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       }
     }
   };
-  const folds = useUiStore((s) => s.foldedQuestions);
   const chatActions: DeskChatActions = {
     onOpen: (job) => room.pane(job.pane_id),
     onAnswer: (job) => room.pane(job.pane_id, { answer: true }),
@@ -423,7 +423,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     onAutomation: (id) => actions.openAutomation(id, null, "bot"),
     onApproval: (id, option, text) => { if (thread !== null) actions.deskApproval(thread, id, option, text); },
     onAsk: send.answer,
-    questionFold: thread === null ? undefined : { item: folds[thread], full: questionFoldsFull(folds, thread), set: (id) => useUiStore.setState(foldQuestion(thread, id)) },
+    questionFold: thread === null || page === null ? undefined : questionFoldOf(thread, page, actions.deskAskFold),
     onNoticeAction,
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: room.mention,

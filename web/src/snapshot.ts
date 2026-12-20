@@ -4548,6 +4548,8 @@ export type DeskThreadPage = {
   question_folds?: boolean;
   /** The question the thread holds while `question` is another ask before it (a card, a mission's question, a session's call): the tray lists it second, where `×` folds it. */
   held_question?: DeskThreadAsk;
+  /** The question cards on this page the operator folded with `×` (`desk_ask_fold`), by item: each draws as its `다시 보기` line everywhere until opened, answered or replaced. */
+  folded_asks?: number[];
   /** How full the thread's session context is, which its reply box draws; absent while unknown. */
   context?: DeskContextUsage;
 };

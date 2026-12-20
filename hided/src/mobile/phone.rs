@@ -1426,6 +1426,9 @@ async fn run(
     // (`bot_thread` `send.spoken`) only for a computer that keeps the mark;
     // to one before it the turn goes unmarked, since it refuses the field.
     hello["spoken"] = json!(true);
+    // It folds a thread's question card in the core (`bot_ask_fold`), so a
+    // fold stands on every screen; to an older one the phone shows no `×`.
+    hello["ask_fold"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build
@@ -1802,6 +1805,23 @@ async fn handle(
                         "scope.refused",
                         Some(phone_id),
                         &format!("bot_select:{reason}"),
+                    );
+                }
+            }
+            None
+        }
+        "bot_ask_fold" => {
+            match super::bots::ask_fold_event(message, &mobile.bots()) {
+                Ok(event) => {
+                    if mobile.config.core.dispatch(event).is_err() {
+                        refusal_logged("scope.refused", Some(phone_id), "bot_ask_fold:unavailable");
+                    }
+                }
+                Err(reason) => {
+                    refusal_logged(
+                        "scope.refused",
+                        Some(phone_id),
+                        &format!("bot_ask_fold:{reason}"),
                     );
                 }
             }

@@ -89,6 +89,14 @@ pub struct PhoneThreadPage {
     /// it (`DeskThreadPage::held_question`), the tray's second line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_question: Option<PhoneThreadQuestion>,
+    /// `×` folds `question` (`DeskThreadPage::question_folds`); `held_question`
+    /// always folds. Absent from an older computer, which folds nothing.
+    #[serde(skip_serializing_if = "is_false")]
+    pub question_folds: bool,
+    /// The question cards on this page the operator folded
+    /// (`DeskThreadPage::folded_asks`), each drawn as its `다시 보기` line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded_asks: Vec<u64>,
 }
 
 /// A thread's question as the phone is sent it: its id, since when it
@@ -430,6 +438,10 @@ struct PageIn {
     question: Option<QuestionIn>,
     #[serde(default)]
     held_question: Option<QuestionIn>,
+    #[serde(default)]
+    question_folds: bool,
+    #[serde(default)]
+    folded_asks: Vec<u64>,
 }
 
 #[derive(Deserialize)]
@@ -701,6 +713,8 @@ impl PhoneThreadPage {
             choice: page.choice,
             question: page.question.map(PhoneThreadQuestion::from),
             held_question: page.held_question.map(PhoneThreadQuestion::from),
+            question_folds: page.question_folds,
+            folded_asks: page.folded_asks,
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,

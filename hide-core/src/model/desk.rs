@@ -3817,6 +3817,12 @@ pub struct DeskThreadPage {
     /// `×` folds it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_question: Option<DeskThreadAsk>,
+    /// The question cards (`DeskItem::Ask`) on this page the operator
+    /// folded with `×` (`desk_ask_fold`), by item: each draws as its one
+    /// `다시 보기` line, in every window, on the phone and after a restart,
+    /// until it is opened again, answered or replaced.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded_asks: Vec<u64>,
     /// How full the thread's session context is, as its agent last told
     /// it, which its reply box draws; absent while unknown.
     #[serde(skip_serializing_if = "Option::is_none")]

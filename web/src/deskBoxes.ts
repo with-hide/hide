@@ -6,7 +6,7 @@
 import type { DeskThreadCall } from "./deskThreadCall";
 import type { SentParts } from "./sentParts";
 import type { DeskQuote } from "./deskQuote";
-import type { DeskAgentId, DeskAttachment, DeskMention, DeskThreadAsk, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskMention, DeskThreadsSection } from "./snapshot";
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
@@ -35,66 +35,6 @@ export type DeskBox = {
 
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
 export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, refusal: null, next: null };
-
-/** One pending card item per thread on this computer. The phone resets these with its drafts on a host switch. */
-export type QuestionFolds = { foldedQuestions: Readonly<Record<number, number>> };
-
-/**
- * Count folded threads, up to the core's usual thread budget (MAX_THREADS). Each list update releases all finished
- * entries. If even that many are still waiting, leave the next card open with a reason. Never evict a waiting card.
- * Reopening and replacing an item in the same thread always work.
- */
-export const MAX_FOLDED_QUESTIONS = 1000;
-
-export function questionFoldsFull(folds: QuestionFolds["foldedQuestions"], thread: number): boolean {
-  return !(thread in folds) && Object.keys(folds).length >= MAX_FOLDED_QUESTIONS;
-}
-
-export function foldQuestion(thread: number, item: number | null) {
-  return (state: QuestionFolds): QuestionFolds => {
-    if (item !== null && questionFoldsFull(state.foldedQuestions, thread)) return state;
-    const foldedQuestions = { ...state.foldedQuestions };
-    if (item === null) delete foldedQuestions[thread];
-    else foldedQuestions[thread] = item;
-    return { foldedQuestions };
-  };
-}
-
-type AskLine = Pick<DeskThreadAsk, "thread" | "id" | "since_unix_ms"> & { ask: Pick<DeskThreadAsk["ask"], "kind"> };
-
-type AskRow = Pick<DeskThreadRow, "number" | "blocked" | "at_unix_ms">;
-type AskLists = {
-  asks?: AskLine[];
-  resting?: AskLine[];
-  unreadable?: boolean;
-  rows?: AskRow[];
-  live_rows?: AskRow[];
-  sources?: AskRow[];
-  bots?: { conversation?: { number: number; row?: AskRow } | AskRow | null }[];
-};
-
-/** A blocked queue also uses kind bot, keyed by the first queued message and dated to the thread's start. */
-function blockedCall(section: AskLists, thread: number, since: number): boolean {
-  const matches = (row?: AskRow) => row?.number === thread && row.blocked && row.at_unix_ms === since;
-  return !!(section.rows?.some(matches) || section.live_rows?.some(matches) || section.sources?.some(matches)
-    || section.bots?.some(({ conversation }) => conversation && matches("blocked" in conversation ? conversation : conversation.row)));
-}
-
-/** The complete ask lists decide which threads remain. A read card can be behind another call until it ends. */
-export function standingFolds(folds: QuestionFolds["foldedQuestions"], section: AskLists) {
-  const keys = Object.keys(folds);
-  if (!keys.length || section.unreadable) return folds;
-  const keep: Record<number, number> = {};
-  for (const lines of [section.asks, section.resting]) {
-    for (const { thread, id, ask, since_unix_ms } of lines ?? []) {
-      const item = folds[thread];
-      if (item === undefined || ask.kind === "question") continue;
-      // Approvals, mission and session calls may cover the card. Only another bot item supersedes it.
-      if (ask.kind !== "bot" || id === `desk:${thread}:${item}` || blockedCall(section, thread, since_unix_ms)) keep[thread] = item;
-    }
-  }
-  return keys.length === Object.keys(keep).length ? folds : keep;
-}
 
 /** The message a thread starts from: its item in a bot's conversation. */
 export type ThreadStart = { conversation: number; item: number };
