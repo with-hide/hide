@@ -10,6 +10,9 @@ import { DeskUserMessage, TalkSpeakingTurn } from "./desk-chat";
 // docs/ui-behavior/voice-input.md, Talk mode: the waveform before send and the dictation chord pressed twice turn talk
 // on in a box that sends turns; the talk bar stands in the box's place and says where the talk is; esc and `대화 끝` end
 // it and the box comes back as it was. The microphone is a fake, and no voice reads.
+// Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); these tests keep it offered, but one.
+const talkOffer = vi.hoisted(() => ({ on: true }));
+vi.mock("../../voice/talkOffer", () => ({ get TALK_OFFERED() { return talkOffer.on; } }));
 vi.mock("../../voice/microphone", async (actual) => ({
   ...(await actual<typeof import("../../voice/microphone")>()),
   microphoneSupported: () => true,
@@ -77,6 +80,18 @@ beforeEach(() => {
     configureVoice(null);
     vi.unstubAllGlobals();
   });
+});
+
+// Operator, 2026-12-20: talk mode hidden until its speed is good enough; a box that could talk offers dictation alone.
+it("offers no talk while talk mode is hidden: no waveform, 🎤's hint without it, and the chord twice staying dictation", async () => {
+  talkOffer.on = false;
+  onTestFinished(() => { talkOffer.on = true; });
+  const box = await mountBox(true);
+  expect(box.container.querySelector("[data-talk-button]")).toBeNull();
+  await box.key(box.field, CHORD);
+  await box.key(box.frame(), CHORD);
+  expect(box.bar()).toBeNull();
+  expect(sent).toEqual(["voice_start", "voice_stop"]);
 });
 
 it("draws the waveform before send only in a box that sends turns", async () => {
