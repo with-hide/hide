@@ -13227,6 +13227,9 @@ mod wire_enum_tests {
                 DeskNotice::RestartInRoom,
                 DeskNotice::SwitchFailed,
                 DeskNotice::HistoryGap,
+                DeskNotice::GuestJoined,
+                DeskNotice::GuestLeft,
+                DeskNotice::SeatsFull,
             ],
         );
         checked.insert("desk_notice");

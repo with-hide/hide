@@ -2475,11 +2475,13 @@ impl Runtime {
             {
                 hide_desk::Recent::default()
             }
-            // A thread runs as its seat's bot, which recalls its own room's
-            // threads, a guest the room it comes from (PRD bot-to-bot-talk).
-            Some(line) => {
-                self.desk_bot_recent_threads(self.desk.bots.owner(line.seat_bot()), Some(thread))
-            }
+            // A thread runs as its seat's bot as recorded, which recalls its
+            // own room's threads, a guest the room it comes from (PRD
+            // bot-to-bot-talk); a deleted bot's recalls none.
+            Some(line) => self.desk_bot_recent_threads(
+                line.seat_bot().unwrap_or(crate::desk::bots::DEFAULT_BOT),
+                Some(thread),
+            ),
             None => hide_desk::Recent::default(),
         }
     }
