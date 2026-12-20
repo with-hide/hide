@@ -487,8 +487,9 @@ struct Turn {
     /// message, the automation run or the bot's call it answers; none for a
     /// turn no message began.
     talking: Option<talk::Talking>,
-    /// The threads it called a bot in (`hide thread call`): its reply is
-    /// no conclusion of those talks.
+    /// The threads it called a bot in (`hide thread call`), or asked the
+    /// person in once their talk's count was used up: its reply is no
+    /// conclusion of those talks (`talk::desk_talk_kept_open`).
     called: Vec<u64>,
 }
 
