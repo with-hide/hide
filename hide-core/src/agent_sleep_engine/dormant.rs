@@ -154,6 +154,12 @@ pub(crate) fn spawn_dormant_start(
             if !work_is_current(&context, &work) {
                 return;
             }
+            let codex_daemon = crate::codex_launch::refresh_on_machine(
+                &context.runtime,
+                &work.record.node_id,
+                &work.record.kind,
+                codex_daemon,
+            );
             let outcome = start_dormant(
                 context.engine.gated(wake_gate(&context, &work)).as_ref(),
                 context.node.as_ref(),
@@ -315,8 +321,6 @@ fn start_dormant(
         }
     };
     let name = wake_name(work);
-    let codex_daemon =
-        crate::codex_launch::resolve_on_node(Some(node), &work.record.kind, codex_daemon);
     let start = match engine.prepare_start(AgentLaunch {
         pane_id: pane.to_owned(),
         name,
@@ -551,31 +555,6 @@ mod tests {
     fn a_dormant_codex_wake_passes_no_daemon_and_refuses_unread_capability() {
         use crate::codex_launch::CodexDaemon;
 
-        struct KitNode(Option<bool>);
-        impl NodeLink for KitNode {
-            fn call(
-                &self,
-                call: hide_node_link::protocol::Call,
-                _timeout: Duration,
-            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
-                match call {
-                    hide_node_link::protocol::Call::Directory { path } => Ok(json!(path).into()),
-                    hide_node_link::protocol::Call::AgentInstalled { .. } => Ok(json!(null).into()),
-                    hide_node_link::protocol::Call::Kit {
-                        action: hide_node_link::protocol::KitAction::Status,
-                        ..
-                    } => Ok(json!({
-                        "components": [],
-                        "codex_daemon": self.0,
-                    })
-                    .into()),
-                    other => Err(crate::node_access::LinkError::NotConnected(format!(
-                        "{other:?}"
-                    ))),
-                }
-            }
-        }
-
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().to_string_lossy().into_owned();
         let make_work = || {
@@ -589,20 +568,18 @@ mod tests {
             }
         };
 
-        for (case, cached, reported, expected) in [
+        for (case, daemon, expected) in [
             (
                 "present",
                 CodexDaemon::Present,
-                None,
                 Some(json!(["--no-daemon", "resume", "native-one"])),
             ),
             (
-                "stale Unsupported upgraded to Present",
+                "confirmed older omits flag",
                 CodexDaemon::Unsupported,
-                Some(true),
-                Some(json!(["--no-daemon", "resume", "native-one"])),
+                Some(json!(["resume", "native-one"])),
             ),
-            ("unread refuses", CodexDaemon::Unknown, None, None),
+            ("unread refuses", CodexDaemon::Unknown, None),
         ] {
             let fake = FakeEngine::start(move |method, _| match method {
                 "pane_processes" => reply(processes(&json!({
@@ -619,10 +596,10 @@ mod tests {
             let work = make_work();
             let outcome = start_dormant(
                 fake.engine().as_ref(),
-                &KitNode(reported),
+                &hide_node::Local::of_process(),
                 &work,
                 vec!["resume".into(), work.record.native_session_id.clone()],
-                cached,
+                daemon,
             );
             match expected {
                 Some(args) => {

@@ -797,6 +797,33 @@ mod tests {
     }
 
     #[test]
+    fn resume_arguments_follow_based_on_copies() {
+        let _tables = crate::test_tables::own();
+        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "mycodex.toml".to_owned(),
+                text: concat!(
+                    "schema = 1\n",
+                    "id = \"mycodex\"\n",
+                    "name = \"My Codex\"\n",
+                    "based_on = \"codex\"\n",
+                    "executables = [\"mycodex\"]\n",
+                )
+                .to_owned(),
+            },
+        ]);
+        hide_agent_adapter::replace_copies(&catalog.definitions);
+        assert_eq!(
+            resume_arguments(&ClosedAgent {
+                kind: "mycodex".into(),
+                session_id: Some("session-copy".into()),
+                ..Default::default()
+            }),
+            Some(vec!["resume".to_owned(), "session-copy".to_owned()])
+        );
+    }
+
+    #[test]
     fn resolved_panes_restore_the_recorded_label_and_cwd() {
         let layout = pane("terminal");
         let panes = BTreeMap::from([(

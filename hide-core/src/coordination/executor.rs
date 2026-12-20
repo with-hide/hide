@@ -1992,6 +1992,12 @@ fn spawn(
         }
     })?;
     let agent = agent.expect("an incomplete spawn has a launch choice");
+    let codex_daemon = crate::codex_launch::refresh_on_machine(
+        &client.runtime,
+        &child_device,
+        agent.kind(),
+        codex_daemon,
+    );
     // The start holds its profile from here, so a removal planned
     // meanwhile is refused, and one under way refuses it (B27).
     let agent = hold_start(client, &child_device, agent.with_choice(&reserved.launch))?;

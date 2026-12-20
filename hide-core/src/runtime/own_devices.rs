@@ -224,6 +224,9 @@ impl Runtime {
         if let Some(state) = self.agent_definitions.as_ref() {
             engine.set_agent_definitions(Arc::new(state.catalog.clone()));
         }
+        if self.kit_states.contains_key(device_id) {
+            engine.set_codex_daemon(self.codex_daemon(device_id));
+        }
         (changed, None)
     }
 
@@ -284,6 +287,18 @@ impl Runtime {
             device_id,
             Err(live::SessionFetchError::Unreachable(reason.to_owned())),
         ) | import_changed
+    }
+
+    /// The engine for `device_id` (this machine's own engine or a connected
+    /// device's engine), if one is open now.
+    pub(crate) fn engine_for_machine(&self, device_id: &str) -> Option<crate::engine::SharedEngine> {
+        if device_id == self.node.as_str() {
+            self.live.as_ref().map(|live| Arc::clone(&live.engine))
+        } else {
+            self.remote_controls
+                .get(device_id)
+                .map(live::RemoteControlContext::engine)
+        }
     }
 
     /// This machine's engine and every device's on the core's own engine.

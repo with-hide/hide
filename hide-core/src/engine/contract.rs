@@ -2056,13 +2056,14 @@ fn a_restart_after_every_holder_is_gone_resumes_claude_and_codex_in_their_own_co
     end_holders_of(&state_dir, &[&claude, &codex]);
 
     let (next, next_panes, _next_service) = open();
+    next.set_codex_daemon(CodexDaemon::Present);
     until_within(
         "each agent is started again",
         crate::agent_start::AGENT_START_DEADLINE,
         || runs("claude").lines().count() == 2 && runs("codex").lines().count() == 2,
     );
     assert_eq!(runs("claude"), format!("\n--resume {CLAUDE}\n"));
-    assert_eq!(runs("codex"), format!("\nresume {CODEX}\n"));
+    assert_eq!(runs("codex"), format!("\n--no-daemon resume {CODEX}\n"));
     until("each resumed agent holds its own conversation", || {
         next.agents(WAIT).is_ok_and(|agents| {
             [(&claude, CLAUDE), (&codex, CODEX)]

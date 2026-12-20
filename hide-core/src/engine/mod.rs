@@ -205,6 +205,12 @@ pub(crate) trait Engine: Send + Sync {
     /// core: what an engine that starts and reads agents itself starts,
     /// recognizes and reads them by.
     fn set_agent_definitions(&self, _catalog: Arc<hide_agent_adapter::definition::Catalog>) {}
+    /// What this engine's machine's install kit answered about its Codex CLI's
+    /// shared daemon (`CodexDaemon`). Called off the runtime lock whenever the
+    /// kit worker answers or the engine attaches; must return without blocking
+    /// the kit worker, handing any restored Codex panes waiting on this answer
+    /// to an engine restore thread.
+    fn set_codex_daemon(&self, _daemon: crate::codex_launch::CodexDaemon) {}
     /// The program a start of the `kind` agent types: its definition's first
     /// executable, as this engine reads the definitions now, which is also
     /// what the pane's node is asked how it starts (`start_prompt::program_of`).

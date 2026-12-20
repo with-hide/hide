@@ -846,7 +846,10 @@ impl Core {
             Arc::clone(&own_node),
             options.node_id.clone(),
         ) {
-            Ok(pump) => Some(pump),
+            Ok(pump) => {
+                lock_recover(&runtime).set_local_kit_running(true);
+                Some(pump)
+            }
             Err(error) => {
                 lock_recover(&runtime).set_local_kit_unavailable(
                     crate::model::KitUnavailable::InstallerUnavailable,

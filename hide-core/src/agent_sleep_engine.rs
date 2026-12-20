@@ -490,14 +490,12 @@ pub(crate) fn start_launched(
             passing: false,
         };
     }
-    let codex_daemon =
-        crate::codex_launch::resolve_on_node(Some(node), &request.kind, request.codex_daemon);
     let start = match engine.prepare_start(AgentLaunch {
         pane_id: request.pane_id.clone(),
         name: request.name.clone(),
         launch,
         args: request.args.clone(),
-        codex_daemon,
+        codex_daemon: request.codex_daemon,
         wakes: true,
         program: crate::start_prompt::start_program_of(engine, node, &request.kind),
         prompt: None,
@@ -696,11 +694,18 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
     thread::Builder::new()
         .name("hide-core-agent-wake".into())
         .spawn(move || {
+            let codex_daemon = crate::codex_launch::refresh_for_pane(
+                &context.runtime,
+                &request.pane_id,
+                &request.kind,
+                request.codex_daemon,
+            );
             let outcome = start_agent(
                 context.engine.as_ref(),
                 context.node.as_ref(),
                 &WakeRequest {
                     pane_id: context.engine_pane_id.clone(),
+                    codex_daemon,
                     ..request.clone()
                 },
             );
@@ -1687,54 +1692,37 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_wake_refreshes_stale_and_unread_capability_from_the_node() {
-        struct KitNode(Option<bool>);
-        impl NodeLink for KitNode {
-            fn call(
-                &self,
-                call: hide_node_link::protocol::Call,
-                _timeout: Duration,
-            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
-                match call {
-                    hide_node_link::protocol::Call::Kit {
-                        action: hide_node_link::protocol::KitAction::Status,
-                        ..
-                    } => Ok(json!({
-                        "components": [],
-                        "codex_daemon": self.0,
-                    })
-                    .into()),
-                    hide_node_link::protocol::Call::AgentInstalled { .. } => Ok(json!(null).into()),
-                    other => Err(crate::node_access::LinkError::NotConnected(format!(
-                        "{other:?}"
-                    ))),
-                }
-            }
-        }
+    fn a_based_on_codex_wake_carries_no_daemon_and_refuses_when_unread() {
+        let _tables = crate::test_tables::own();
+        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "mycodex.toml".to_owned(),
+                text: concat!(
+                    "schema = 1\n",
+                    "id = \"mycodex\"\n",
+                    "name = \"My Codex\"\n",
+                    "based_on = \"codex\"\n",
+                    "executables = [\"mycodex\"]\n",
+                )
+                .to_owned(),
+            },
+        ]);
+        hide_agent_adapter::replace_copies(&catalog.definitions);
 
-        for (case, cached, reported, expected_args) in [
+        for (case, daemon, expected_args) in [
             (
-                "stale Unsupported upgraded to Present",
-                crate::codex_launch::CodexDaemon::Unsupported,
-                Some(true),
+                "present passes --no-daemon",
+                crate::codex_launch::CodexDaemon::Present,
                 Some(json!(["--no-daemon", "resume", "abc"])),
             ),
             (
-                "unread Unknown resolved to Present",
-                crate::codex_launch::CodexDaemon::Unknown,
-                Some(true),
-                Some(json!(["--no-daemon", "resume", "abc"])),
-            ),
-            (
-                "confirmed older Codex stays without flag",
+                "confirmed older omits flag",
                 crate::codex_launch::CodexDaemon::Unsupported,
-                Some(false),
                 Some(json!(["resume", "abc"])),
             ),
             (
-                "stale Unsupported that became unreadable refuses",
-                crate::codex_launch::CodexDaemon::Unsupported,
-                None,
+                "unread refuses before engine call",
+                crate::codex_launch::CodexDaemon::Unknown,
                 None,
             ),
         ] {
@@ -1749,12 +1737,12 @@ mod tests {
             });
             let outcome = start_agent(
                 fake.engine().as_ref(),
-                &KitNode(reported),
+                &hide_node::Local::of_process(),
                 &WakeRequest {
-                    codex_daemon: cached,
+                    codex_daemon: daemon,
                     profile: None,
                     pane_id: "w1:p1".into(),
-                    kind: "codex".into(),
+                    kind: "mycodex".into(),
                     name: "one".into(),
                     mode: WakeMode::Resume,
                     args: vec!["resume".into(), "abc".into()],

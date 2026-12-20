@@ -1640,6 +1640,13 @@ pub struct Runtime {
     local_kit_next_status: Option<Instant>,
     /// A Settings tab asked for one read of this Mac's kit.
     local_kit_check_requested: bool,
+    /// Whether this Mac's `KitPump` worker thread is running and can answer
+    /// `ask_start_read`. False in bare runtime unit tests without a pump.
+    local_kit_running: bool,
+    /// When each machine's kit last confirmed a Codex daemon capability
+    /// (`codex_daemon.is_some()`), used to bound re-checks of `Unsupported`
+    /// (`codex_launch::UNSUPPORTED_RECHECK_INTERVAL`).
+    codex_capability_checked_at: BTreeMap<String, Instant>,
     /// The kit call each device's helper runs next, merged across requests,
     /// keyed by device id.
     device_kit_pending: BTreeMap<String, KitJob>,
@@ -2761,6 +2768,8 @@ impl Runtime {
             automations: automations::AutomationsRuntime::default(),
             local_kit_next_status: None,
             local_kit_check_requested: false,
+            local_kit_running: false,
+            codex_capability_checked_at: BTreeMap::new(),
             device_kit_pending: BTreeMap::new(),
             stores: kit_store::Stores::default(),
             store_runs: store_cli::StoreRuns::default(),
@@ -3113,6 +3122,11 @@ impl Runtime {
         self.live_generation = self.live_generation.saturating_add(1);
         for request in &mut self.tab_focus_requests {
             request.pane_focus_confirmed = false;
+        }
+        if self.kit_states.contains_key(self.node.as_str()) {
+            context
+                .engine
+                .set_codex_daemon(self.codex_daemon(self.node.as_str()));
         }
         self.live = Some(context);
         // A sleeping session can wake only over a connection.

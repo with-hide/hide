@@ -81,12 +81,11 @@ impl Runtime {
                 "agent not idle",
             );
         }
-        if crate::codex_launch::start_arguments(
-            &agent.agent_kind,
-            self.codex_daemon_for_pane(pane_id),
-            Vec::new(),
-        )
-        .is_err()
+        let codex_daemon = self.codex_daemon_for_pane(pane_id);
+        let device = crate::address::pane_device(pane_id).unwrap_or(self.node.as_str());
+        if crate::codex_launch::start_arguments(&agent.agent_kind, codex_daemon, Vec::new())
+            .is_err()
+            && !self.can_refresh_codex_kit(device)
         {
             return self.settle_pane_reopen(
                 pane_id,

@@ -1,55 +1,70 @@
-//! `--no-daemon` on every Codex Hide starts or resumes (PRD overview-request-view D-20).
+//! `--no-daemon` on every Codex CLI start and resume Hide makes (PRD
+//! overview-request-view D-20).
 //!
-//! A Codex attached to the shared app-server daemon runs its hooks in the
+//! A Codex CLI attached to the shared app-server daemon runs its hooks in the
 //! daemon's environment, so the engine never learns that pane's session and Hide
-//! cannot read it (openai/codex#48500). Every start and resume Hide makes — a
-//! new agent, a start from an issue or PR, a reopen, a fork, a wake (live or
-//! dormant), an app-restart restore and a `based_on = "codex"` copy — goes
-//! through the engine's single argv assembly (`engine::own::agents::start_argv`),
-//! which takes the machine's answer here and puts the flag first. Whether the
+//! cannot read it (openai/codex#48500). Every start and resume Hide makes (a
+//! new agent, a start from an issue or PR, a reopen, a fork, a live or dormant
+//! wake, an app-restart restore, and a `based_on = "codex"` copy) goes through
+//! the engine's single argv assembly (`engine::own::agents::start_argv`), which
+//! takes the machine's answer here and puts the flag first. Whether the
 //! machine's shared server is on does not matter to the flag: the kit no longer
 //! turns the server off by itself (PRD settings-cleanup D-14), only the
 //! operator's own request does, and a machine where it was turned off earlier
 //! keeps it off.
 //!
-//! An older Codex has no daemon and refuses the flag, so the flag goes only
-//! where the machine's kit read a Codex that has the daemon setting; a
-//! machine whose kit has not answered yet refuses a start with
-//! [`CAPABILITY_UNKNOWN`]. When a start's cached answer is not already
-//! [`CodexDaemon::Present`] (unread, or an earlier read saw an older Codex
-//! that may since have been updated while Hide stayed running),
-//! [`resolve_on_node`] reads `KitAction::Status` on the pane's node first so
-//! an updated Codex gets `--no-daemon` while a confirmed older Codex keeps
-//! starting without it.
+//! An older Codex CLI has no daemon and refuses the flag, so the flag goes only
+//! where the machine's kit read a binary that has the daemon setting; a machine
+//! whose kit has not answered yet refuses a start with [`CAPABILITY_UNKNOWN`].
+//! The machine's kit worker (`KitPump` or `DeviceKitWorker`) is the sole reader
+//! of that capability and stores it in `Runtime::kit_states`: when a start sees
+//! `Unknown`, or an `Unsupported` reading older than
+//! [`UNSUPPORTED_RECHECK_INTERVAL`], [`refresh_on_machine`] queues a read-only
+//! status pass on that worker so an upgraded Codex CLI gets `--no-daemon` while
+//! a confirmed older one keeps starting without it and without paying a status
+//! read on every start.
 //!
 //! A transition path: it goes away once openai/codex#48500 runs a daemon's
 //! hooks in each window's environment.
 
-use std::time::Duration;
+use std::sync::{Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use crate::model::KitSnapshot;
+use crate::runtime::Runtime;
 
 pub(crate) const NO_DAEMON: &str = "--no-daemon";
 
-/// How long [`resolve_on_node`] waits for a read-only kit status pass: covers
-/// Codex's `features list` and `daemon version` reads (each bounded by
-/// `hide_ai::CODEX_START_TIMEOUT`) plus the rest of the status read.
-const CAPABILITY_REFRESH_TIMEOUT: Duration = Duration::from_secs(70);
+/// How long a confirmed older Codex CLI (`CodexDaemon::Unsupported`) is reused
+/// before a Codex start asks that machine's kit worker for a fresh status read.
+/// An older binary can be upgraded while Hide stays open, and 60 s avoids
+/// running a full kit status pass on every rapid letter wake while still
+/// picking up an upgrade within a minute.
+pub(crate) const UNSUPPORTED_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+/// How long a start waits for the machine's kit worker to finish the status
+/// read it asked for (matches `coordination::executor::HOOK_READ_WAIT`). Past
+/// this bound, `Unknown` stays `Unknown` (refused) and a confirmed
+/// `Unsupported` falls back to `Unsupported` while the kit finishes in the
+/// background.
+pub(crate) const CAPABILITY_READ_WAIT: Duration = Duration::from_secs(10);
+
+const CAPABILITY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The refusal of a Codex start on a machine whose kit has not read its
-/// Codex: a stable code, worded for the operator where it is shown (the
+/// Codex CLI: a stable code, worded for the operator where it is shown (the
 /// CLI's next action in `hided`, the screen's in the web shell's catalog).
 pub(crate) const CAPABILITY_UNKNOWN: &str = "codex_capability_unknown";
 
-/// What a machine's kit last read about its Codex's shared daemon.
+/// What a machine's kit last read about its Codex CLI's shared daemon.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum CodexDaemon {
-    /// No answer, no Codex there, or a failed capability read.
+    /// No answer, no Codex CLI there, or a failed capability read.
     #[default]
     Unknown,
     /// The actual binary was read and has no shared daemon setting.
     Unsupported,
-    /// That Codex has the shared daemon and the `--no-daemon` flag.
+    /// That Codex CLI has the shared daemon and the `--no-daemon` flag.
     Present,
 }
 
@@ -59,19 +74,7 @@ impl CodexDaemon {
         if kit.unavailable.is_some() {
             return Self::Unknown;
         }
-        Self::from_option(kit.codex_daemon)
-    }
-
-    /// The machine's answer from one live `KitReport`.
-    pub(crate) fn from_report(report: &hide_kit::KitReport) -> Self {
-        if report.refused.is_some() {
-            return Self::Unknown;
-        }
-        Self::from_option(report.codex_daemon)
-    }
-
-    fn from_option(codex_daemon: Option<bool>) -> Self {
-        match codex_daemon {
+        match kit.codex_daemon {
             Some(true) => Self::Present,
             Some(false) => Self::Unsupported,
             None => Self::Unknown,
@@ -87,40 +90,140 @@ pub(crate) fn needs_kit_answer(kind: &str) -> bool {
         == Some(hide_agent_adapter::LaunchDialect::Codex)
 }
 
-/// Refreshes `kind`'s Codex capability from `node` when `known` is not already
-/// [`CodexDaemon::Present`] — both when the kit has not answered yet
-/// (`Unknown`, e.g. app-restart restore) and when an earlier read saw an older
-/// Codex (`Unsupported`) that may since have been upgraded while Hide stayed
-/// running.
+/// Whether cached capability `known`, last confirmed at `checked_at`, should
+/// be re-checked at `now`: `Present` never re-checks, `Unknown` always does,
+/// and `Unsupported` re-checks once [`UNSUPPORTED_RECHECK_INTERVAL`] has
+/// elapsed since `checked_at`.
+pub(crate) fn needs_recheck(
+    known: CodexDaemon,
+    checked_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    match known {
+        CodexDaemon::Present => false,
+        CodexDaemon::Unknown => true,
+        CodexDaemon::Unsupported => checked_at.is_none_or(|at| {
+            now.saturating_duration_since(at) >= UNSUPPORTED_RECHECK_INTERVAL
+        }),
+    }
+}
+
+/// Refreshes `kind`'s Codex capability through `machine`'s sole kit worker
+/// (`KitPump` or `DeviceKitWorker`) when `known` is `Unknown` or an
+/// `Unsupported` reading older than [`UNSUPPORTED_RECHECK_INTERVAL`].
 ///
-/// Non-Codex kinds and an already-`Present` answer return immediately with no
-/// node call. A confirmed older Codex (`Some(false)`) stays `Unsupported` so
-/// it is not broken; an unreadable Codex (`None` or a refused report) becomes
-/// `Unknown` so the start refuses rather than dropping `--no-daemon`.
-pub(crate) fn resolve_on_node(
-    node: Option<&dyn crate::node_access::NodeLink>,
+/// Non-Codex kinds and an already-`Present` answer return immediately without
+/// taking the runtime lock. When the worker answers within
+/// [`CAPABILITY_READ_WAIT`], `Runtime::kit_states` (and Settings / `OwnEngine`)
+/// is updated once and the fresh answer is returned; if the wait expires first,
+/// `Unknown` stays `Unknown` and `Unsupported` falls back to `Unsupported`.
+#[allow(clippy::disallowed_methods)] // a production wait bounded by CAPABILITY_READ_WAIT, matching coordination::executor::check_hook
+pub(crate) fn refresh_on_machine(
+    runtime: &Weak<Mutex<Runtime>>,
+    machine: &str,
+    kind: &str,
+    known: CodexDaemon,
+) -> CodexDaemon {
+    refresh_on_machine_within(runtime, machine, kind, known, CAPABILITY_READ_WAIT)
+}
+
+/// [`refresh_on_machine`] for the machine `pane_id` belongs to.
+pub(crate) fn refresh_for_pane(
+    runtime: &Weak<Mutex<Runtime>>,
+    pane_id: &str,
     kind: &str,
     known: CodexDaemon,
 ) -> CodexDaemon {
     if !needs_kit_answer(kind) || known == CodexDaemon::Present {
         return known;
     }
-    let Some(node) = node else {
+    let machine = match crate::address::pane_device(pane_id) {
+        Some(device) => device.to_owned(),
+        None => {
+            let Some(runtime_arc) = runtime.upgrade() else {
+                return known;
+            };
+            let Ok(guard) = runtime_arc.lock() else {
+                return known;
+            };
+            guard.node().to_owned()
+        }
+    };
+    refresh_on_machine(runtime, &machine, kind, known)
+}
+
+/// [`refresh_on_machine`] for this machine's own node.
+pub(crate) fn refresh_local(
+    runtime: &Weak<Mutex<Runtime>>,
+    kind: &str,
+    known: CodexDaemon,
+) -> CodexDaemon {
+    if !needs_kit_answer(kind) || known == CodexDaemon::Present {
+        return known;
+    }
+    let Some(runtime_arc) = runtime.upgrade() else {
         return known;
     };
-    let call = hide_node_link::protocol::Call::Kit {
-        action: hide_node_link::protocol::KitAction::Status,
-        cli_dir: crate::kit::LOCAL_CLI_DIR.to_owned(),
-        retirement_projects: Vec::new(),
+    let machine = match runtime_arc.lock() {
+        Ok(guard) => guard.node().to_owned(),
+        Err(_) => return known,
     };
-    match crate::node_access::call_as::<hide_kit::KitReport>(node, call, CAPABILITY_REFRESH_TIMEOUT)
-    {
-        Ok(report) => CodexDaemon::from_report(&report),
-        Err(_) => known,
+    drop(runtime_arc);
+    refresh_on_machine(runtime, &machine, kind, known)
+}
+
+#[allow(clippy::disallowed_methods)] // a production wait bounded by `wait`, matching coordination::executor::check_hook
+fn refresh_on_machine_within(
+    runtime: &Weak<Mutex<Runtime>>,
+    machine: &str,
+    kind: &str,
+    known: CodexDaemon,
+    wait: Duration,
+) -> CodexDaemon {
+    if !needs_kit_answer(kind) || known == CodexDaemon::Present {
+        return known;
+    }
+    let Some(runtime) = runtime.upgrade() else {
+        return known;
+    };
+    let started = Instant::now();
+    let (asked, fallback) = {
+        let Ok(mut locked) = runtime.lock() else {
+            return known;
+        };
+        let current = locked.codex_daemon(machine);
+        if current == CodexDaemon::Present {
+            return CodexDaemon::Present;
+        }
+        if !locked.needs_codex_recheck(machine, current, started) {
+            return current;
+        }
+        match locked.ask_start_read(machine) {
+            Ok(asked) => (asked, current),
+            Err(_) => return current,
+        }
+    };
+    let deadline = started + wait;
+    loop {
+        {
+            let Ok(locked) = runtime.lock() else {
+                return fallback;
+            };
+            if locked.start_pass_answered(machine, asked) {
+                return locked.codex_daemon(machine);
+            }
+            if !locked.kit_reachable(machine) {
+                return fallback;
+            }
+        }
+        if Instant::now() >= deadline {
+            return fallback;
+        }
+        std::thread::sleep(CAPABILITY_POLL_INTERVAL);
     }
 }
 
-/// `args` for a start of `kind`, with `--no-daemon` first for a Codex that
+/// `args` for a start of `kind`, with `--no-daemon` first for a Codex CLI that
 /// has the daemon, once (the caller may already carry it).
 pub(crate) fn start_arguments(
     kind: &str,
@@ -287,134 +390,140 @@ mod tests {
     }
 
     #[test]
-    fn resolve_on_node_refreshes_unread_and_stale_capabilities_without_breaking_older_codex() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+    fn needs_recheck_honors_the_unsupported_ttl_boundary() {
+        let checked = Instant::now();
+        assert!(!needs_recheck(CodexDaemon::Present, None, checked));
+        assert!(needs_recheck(CodexDaemon::Unknown, Some(checked), checked));
+        assert!(needs_recheck(CodexDaemon::Unsupported, None, checked));
+        assert!(
+            !needs_recheck(
+                CodexDaemon::Unsupported,
+                Some(checked),
+                checked + UNSUPPORTED_RECHECK_INTERVAL - Duration::from_secs(1),
+            ),
+            "within TTL an older Codex reuses its confirmed Unsupported reading"
+        );
+        assert!(
+            needs_recheck(
+                CodexDaemon::Unsupported,
+                Some(checked),
+                checked + UNSUPPORTED_RECHECK_INTERVAL,
+            ),
+            "at the TTL boundary an older Codex is re-checked for an upgrade"
+        );
+    }
 
-        use hide_node_link::protocol::{Call, KitAction};
+    #[test]
+    fn refresh_on_machine_uses_the_kit_worker_respects_ttl_and_falls_back_on_timeout() {
+        use std::sync::{Arc, Condvar};
 
-        struct KitAnswer {
-            calls: AtomicUsize,
-            answer: Result<serde_json::Value, &'static str>,
-        }
-        impl crate::node_access::NodeLink for KitAnswer {
-            fn call(
-                &self,
-                call: Call,
-                _timeout: Duration,
-            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
-                match call {
-                    Call::Kit {
-                        action: KitAction::Status,
-                        ..
-                    } => {
-                        self.calls.fetch_add(1, Ordering::SeqCst);
-                        match &self.answer {
-                            Ok(value) => Ok(value.clone().into()),
-                            Err(reason) => Err(crate::node_access::LinkError::NotConnected(
-                                (*reason).into(),
-                            )),
-                        }
-                    }
-                    other => panic!("unexpected node call: {other:?}"),
-                }
-            }
-        }
-
-        let report = |codex_daemon: Option<bool>| {
-            serde_json::json!({
+        let make_report = |codex_daemon: Option<bool>| -> hide_kit::KitReport {
+            serde_json::from_value(serde_json::json!({
                 "components": [],
                 "codex_daemon": codex_daemon,
-            })
+            }))
+            .unwrap()
         };
 
-        // Already-Present and non-Codex make zero node calls.
-        let present_node = KitAnswer {
-            calls: AtomicUsize::new(0),
-            answer: Ok(report(Some(false))),
-        };
-        assert_eq!(
-            resolve_on_node(Some(&present_node), "codex", CodexDaemon::Present),
-            CodexDaemon::Present
-        );
-        assert_eq!(
-            resolve_on_node(Some(&present_node), "claude", CodexDaemon::Unknown),
-            CodexDaemon::Unknown
-        );
-        assert_eq!(present_node.calls.load(Ordering::SeqCst), 0);
+        let runtime = Arc::new(Mutex::new(Runtime::new(
+            crate::node::NodeId::new(crate::node::TEST_NODE),
+            None,
+        )));
+        {
+            let mut locked = runtime.lock().unwrap();
+            locked.set_local_kit_running(true);
+            locked.ingest_kit_report(crate::node::TEST_NODE, &make_report(Some(false)));
+        }
 
-        // Unread capability and stale Unsupported both upgrade to Present after Codex update.
-        let upgraded = KitAnswer {
-            calls: AtomicUsize::new(0),
-            answer: Ok(report(Some(true))),
-        };
+        // Within the 60 s TTL, a confirmed older Codex queues no status job.
         assert_eq!(
-            resolve_on_node(Some(&upgraded), "codex", CodexDaemon::Unknown),
-            CodexDaemon::Present
-        );
-        assert_eq!(
-            resolve_on_node(Some(&upgraded), "codex", CodexDaemon::Unsupported),
-            CodexDaemon::Present
-        );
-        assert_eq!(upgraded.calls.load(Ordering::SeqCst), 2);
-
-        // Confirmed older Codex stays Unsupported so it is not given `--no-daemon`.
-        let older = KitAnswer {
-            calls: AtomicUsize::new(0),
-            answer: Ok(report(Some(false))),
-        };
-        assert_eq!(
-            resolve_on_node(Some(&older), "codex", CodexDaemon::Unsupported),
+            refresh_on_machine_within(
+                &Arc::downgrade(&runtime),
+                crate::node::TEST_NODE,
+                "codex",
+                CodexDaemon::Unsupported,
+                Duration::from_millis(200),
+            ),
             CodexDaemon::Unsupported
         );
+        assert!(
+            runtime
+                .lock()
+                .unwrap()
+                .take_local_kit_job(Instant::now())
+                .is_none(),
+            "within TTL no KitJob::Status is queued"
+        );
+
+        // Once the TTL elapses, a timeout falls back to confirmed Unsupported
+        // instead of breaking an older Codex on a slow read.
+        let stale = Instant::now() - UNSUPPORTED_RECHECK_INTERVAL - Duration::from_secs(1);
+        runtime
+            .lock()
+            .unwrap()
+            .set_codex_capability_checked_at(crate::node::TEST_NODE, stale);
         assert_eq!(
-            resolve_on_node(Some(&older), "codex", CodexDaemon::Unknown),
+            refresh_on_machine_within(
+                &Arc::downgrade(&runtime),
+                crate::node::TEST_NODE,
+                "codex",
+                CodexDaemon::Unsupported,
+                Duration::from_millis(50),
+            ),
             CodexDaemon::Unsupported
         );
-        assert_eq!(older.calls.load(Ordering::SeqCst), 2);
+        // Drain that queued job and answer it with an upgraded Codex (Some(true)).
+        let job = runtime.lock().unwrap().take_local_kit_job(Instant::now());
+        assert_eq!(job, Some(crate::runtime::KitJob::Status));
 
-        // An unreadable Codex after an earlier Unsupported fails closed to Unknown.
-        let unreadable = KitAnswer {
-            calls: AtomicUsize::new(0),
-            answer: Ok(report(None)),
-        };
+        // Reset to stale Unsupported and drive a kit worker answering Some(true)
+        // on a background thread (ordered by a condvar, no fixed delay).
+        {
+            let mut locked = runtime.lock().unwrap();
+            locked.ingest_kit_report(crate::node::TEST_NODE, &make_report(Some(false)));
+            locked.set_codex_capability_checked_at(crate::node::TEST_NODE, stale);
+        }
+        let runtime_worker = Arc::clone(&runtime);
+        let answered = Arc::new((Mutex::new(false), Condvar::new()));
+        let answered_worker = Arc::clone(&answered);
+        let worker = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let took = runtime_worker
+                    .lock()
+                    .unwrap()
+                    .take_local_kit_job(Instant::now());
+                if took == Some(crate::runtime::KitJob::Status) {
+                    runtime_worker
+                        .lock()
+                        .unwrap()
+                        .ingest_kit_report(crate::node::TEST_NODE, &make_report(Some(true)));
+                    *answered_worker.0.lock().unwrap() = true;
+                    answered_worker.1.notify_all();
+                    return;
+                }
+                assert!(Instant::now() < deadline, "kit job was never queued");
+                std::thread::yield_now();
+            }
+        });
+        let refreshed = refresh_on_machine_within(
+            &Arc::downgrade(&runtime),
+            crate::node::TEST_NODE,
+            "codex",
+            CodexDaemon::Unsupported,
+            Duration::from_secs(5),
+        );
+        worker.join().unwrap();
+        assert!(*answered.0.lock().unwrap());
+        assert_eq!(refreshed, CodexDaemon::Present);
         assert_eq!(
-            resolve_on_node(Some(&unreadable), "codex", CodexDaemon::Unsupported),
-            CodexDaemon::Unknown
+            runtime.lock().unwrap().codex_daemon(crate::node::TEST_NODE),
+            CodexDaemon::Present,
+            "kit_states is updated by the sole owner"
         );
         assert_eq!(
-            resolve_on_node(Some(&unreadable), "codex", CodexDaemon::Unknown),
-            CodexDaemon::Unknown
-        );
-
-        // An unreachable node keeps Unknown closed.
-        let offline = KitAnswer {
-            calls: AtomicUsize::new(0),
-            answer: Err("offline"),
-        };
-        assert_eq!(
-            resolve_on_node(Some(&offline), "codex", CodexDaemon::Unknown),
-            CodexDaemon::Unknown
-        );
-
-        // A based_on = "codex" copy also refreshes stale Unsupported to Present.
-        let _tables = crate::test_tables::own();
-        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
-            hide_agent_adapter::definition::UserFile::Text {
-                name: "mycodex.toml".to_owned(),
-                text: concat!(
-                    "schema = 1\n",
-                    "id = \"mycodex\"\n",
-                    "name = \"My Codex\"\n",
-                    "based_on = \"codex\"\n",
-                    "executables = [\"mycodex\"]\n",
-                )
-                .to_owned(),
-            },
-        ]);
-        hide_agent_adapter::replace_copies(&catalog.definitions);
-        assert_eq!(
-            resolve_on_node(Some(&upgraded), "mycodex", CodexDaemon::Unsupported),
-            CodexDaemon::Present
+            start_arguments("codex", refreshed, strings(&["resume", "abc"])),
+            Ok(strings(&["--no-daemon", "resume", "abc"]))
         );
     }
 }

@@ -17,10 +17,16 @@ use crate::live::{
 };
 use crate::runtime::Runtime;
 
-pub fn spawn_agent_fork(context: LiveContext, request: ForkRequest) -> Result<(), String> {
+pub fn spawn_agent_fork(context: LiveContext, mut request: ForkRequest) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-agent-fork".to_owned())
         .spawn(move || {
+            request.codex_daemon = crate::codex_launch::refresh_for_pane(
+                &context.runtime,
+                &request.parent_pane_id,
+                request.agent.kind(),
+                request.codex_daemon,
+            );
             // Includes pane creation and the start acknowledgment, so this
             // input wait never extends the engine's start deadline.
             let input_deadline =

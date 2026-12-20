@@ -71,9 +71,9 @@ pub(crate) fn reopen(
     node: &dyn crate::node_access::NodeLink,
     request: &ReopenRequest,
 ) -> Result<(), ReopenFailure> {
-    let codex_daemon =
-        crate::codex_launch::resolve_on_node(Some(node), &request.kind, request.codex_daemon);
-    if crate::codex_launch::start_arguments(&request.kind, codex_daemon, Vec::new()).is_err() {
+    if crate::codex_launch::start_arguments(&request.kind, request.codex_daemon, Vec::new())
+        .is_err()
+    {
         return Err(failure(
             PaneReopenFailure::CodexUnread,
             "the machine's Codex has not been read",
@@ -113,7 +113,7 @@ pub(crate) fn reopen(
         args,
         cwd: request.cwd.clone(),
         session_id: Some(request.session_id.clone()),
-        codex_daemon,
+        codex_daemon: request.codex_daemon,
         profile: request.profile.clone(),
     };
     let launch = agent_sleep_engine::wake_launch(node, &wake).map_err(|outcome| match outcome {
@@ -140,10 +140,16 @@ pub(crate) fn reopen(
     }
 }
 
-pub(crate) fn spawn_reopen(context: LiveContext, request: ReopenRequest) -> Result<(), String> {
+pub(crate) fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-pane-reopen".into())
         .spawn(move || {
+            request.codex_daemon = crate::codex_launch::refresh_for_pane(
+                &context.runtime,
+                &request.pane_id,
+                &request.kind,
+                request.codex_daemon,
+            );
             let result = reopen(context.engine.as_ref(), context.node.as_ref(), &request);
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
@@ -466,89 +472,6 @@ mod tests {
             starts.load(Ordering::SeqCst),
             3,
             "two refusals, then the start"
-        );
-    }
-
-    #[test]
-    fn a_reopen_refreshes_stale_codex_capability_before_ending_the_agent() {
-        struct KitNode(Option<bool>);
-        impl crate::node_access::NodeLink for KitNode {
-            fn call(
-                &self,
-                call: hide_node_link::protocol::Call,
-                _timeout: std::time::Duration,
-            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
-                match call {
-                    hide_node_link::protocol::Call::Kit {
-                        action: hide_node_link::protocol::KitAction::Status,
-                        ..
-                    } => Ok(json!({
-                        "components": [],
-                        "codex_daemon": self.0,
-                    })
-                    .into()),
-                    hide_node_link::protocol::Call::AgentInstalled { .. } => Ok(json!(null).into()),
-                    other => Err(crate::node_access::LinkError::NotConnected(format!(
-                        "{other:?}"
-                    ))),
-                }
-            }
-        }
-
-        // Stale Unsupported that is now unreadable refuses BEFORE touching the pane.
-        let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
-        let err = reopen(
-            untouched.engine().as_ref(),
-            &KitNode(None),
-            &request("codex", CodexDaemon::Unsupported),
-        )
-        .expect_err("unreadable capability must refuse before ending agent");
-        assert_eq!(err.code, PaneReopenFailure::CodexUnread);
-        assert!(!err.ended);
-        assert!(untouched.methods().is_empty());
-
-        // Stale Unsupported after Codex upgrade passes --no-daemon on reopen.
-        let mut child =
-            process::OwnedChild::spawn(Command::new("/bin/sleep").arg("60")).expect("sleep starts");
-        let pid = child.id();
-        let exited = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&exited);
-        let presses = Arc::new(AtomicUsize::new(0));
-        let fake = FakeEngine::start(move |method, _| match method {
-            "agent_state" => agent_info("codex", "idle"),
-            "pane_processes" => {
-                let shell = std::process::id();
-                let gone = !process::is_alive(pid) || seen.load(Ordering::SeqCst);
-                process_info(shell, if gone { shell } else { pid })
-            }
-            "read_screen" => screen(),
-            "send_keys" => {
-                if presses.fetch_add(1, Ordering::SeqCst) == 0 {
-                    process::terminate(pid).expect("the agent quits");
-                }
-                reply(())
-            }
-            "renew_holder" => reply(hide_node_link::holders::HolderRenewal::Current),
-            "start_agent" => started(),
-            other => panic!("unexpected {other}"),
-        });
-        let reaper = thread::spawn(move || {
-            let _ = child.wait();
-            exited.store(true, Ordering::SeqCst);
-        });
-        reopen(
-            fake.engine().as_ref(),
-            &KitNode(Some(true)),
-            &request("codex", CodexDaemon::Unsupported),
-        )
-        .expect("reopened with refreshed capability");
-        reaper.join().expect("reaped");
-        let starts = fake.calls_of("start_agent");
-        assert_eq!(starts.len(), 1);
-        assert_eq!(
-            starts[0]["args"][0],
-            json!(crate::codex_launch::NO_DAEMON),
-            "{starts:?}"
         );
     }
 }

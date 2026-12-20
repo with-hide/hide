@@ -706,7 +706,6 @@ pub(crate) fn start_agent_checked(
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<Started, crate::agent_start::StartError> {
     let profile = launch.record();
-    let codex_daemon = crate::codex_launch::resolve_on_node(node, launch.kind(), codex_daemon);
     let start = engine
         .prepare_start(crate::engine::AgentLaunch {
             pane_id: pane_id.to_owned(),
@@ -1807,64 +1806,5 @@ mod tests {
     fn an_engine_that_is_not_running_is_distinguished_from_unreachable() {
         let error = fetch_session(FakeEngine::absent().engine().as_ref()).expect_err("must fail");
         assert_eq!(error.state(), "socket_missing");
-    }
-
-    #[test]
-    fn start_agent_checked_refreshes_stale_codex_capability_from_node() {
-        struct KitNode(Option<bool>);
-        impl crate::node_access::NodeLink for KitNode {
-            fn call(
-                &self,
-                call: hide_node_link::protocol::Call,
-                _timeout: Duration,
-            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
-                match call {
-                    hide_node_link::protocol::Call::Kit {
-                        action: hide_node_link::protocol::KitAction::Status,
-                        ..
-                    } => Ok(json!({
-                        "components": [],
-                        "codex_daemon": self.0,
-                    })
-                    .into()),
-                    other => Err(crate::node_access::LinkError::NotConnected(format!(
-                        "{other:?}"
-                    ))),
-                }
-            }
-        }
-
-        let fake = FakeEngine::start(|method, _| match method {
-            "pane_processes" => reply(crate::engine::fake::processes(&json!({
-                "shell_pid": 42,
-                "foreground_process_group_id": 42,
-                "foreground_processes": [{"pid": 42, "name": "zsh"}]
-            }))),
-            "start_agent" => reply(crate::engine::StartedAgent {
-                pane_id: "w1:p1".into(),
-                terminal_id: Some("term_1".into()),
-            }),
-            other => panic!("unexpected {other}"),
-        });
-        let started = start_agent_checked(
-            fake.engine().as_ref(),
-            Some(&KitNode(Some(true))),
-            "req-1",
-            "w1:p1",
-            crate::agent_start::ShellStart::Plain,
-            Duration::from_secs(5),
-            "worker",
-            crate::launch::Launch::default_of("codex"),
-            vec!["resume".into(), "abc".into()],
-            crate::codex_launch::CodexDaemon::Unsupported,
-            None,
-            None,
-            &|| Ok(()),
-        )
-        .expect("refreshed codex start must succeed");
-        assert_eq!(started.pane_id, "w1:p1");
-        let starts = fake.calls_of("start_agent");
-        assert_eq!(starts.len(), 1);
-        assert_eq!(starts[0]["args"], json!(["--no-daemon", "resume", "abc"]));
     }
 }

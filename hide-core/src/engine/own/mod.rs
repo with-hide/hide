@@ -157,6 +157,11 @@ struct Shared {
     /// The write of the session each pane's last hook named, until the core
     /// takes it to answer that hook ([`Engine::saved_wait`]); one per pane.
     named: Mutex<BTreeMap<String, store::SaveTicket>>,
+    /// The machine's Codex CLI daemon capability as reported by its kit
+    /// worker (`Engine::set_codex_daemon`), together with any restored Codex
+    /// panes waiting for that first answer so they are never ended as
+    /// `NotResumed` before the kit answers.
+    codex_resumes: Mutex<restore::CodexResumeGate>,
 }
 
 /// A prompt file as long as a node's may name it, for the bound a start line
@@ -416,6 +421,7 @@ impl OwnEngine<'static> {
                 healed: Mutex::default(),
                 resumed: Mutex::default(),
                 named: Mutex::default(),
+                codex_resumes: Mutex::default(),
             }),
             gates: Vec::new(),
             saver: None,
@@ -1886,6 +1892,10 @@ impl<'g> Engine for OwnEngine<'g> {
             }
         }
         self.changed();
+    }
+
+    fn set_codex_daemon(&self, daemon: crate::codex_launch::CodexDaemon) {
+        self.set_codex_daemon_now(daemon);
     }
 
     fn hook_session(
@@ -4433,6 +4443,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 2,
             ..HolderRecovery::default()
@@ -4477,6 +4488,7 @@ mod tests {
         *holders.unlanded.lock().unwrap() = Some(stuck.clone());
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![stuck.clone(), kept.clone()],
@@ -5000,37 +5012,11 @@ mod tests {
     }
 
     /// A daemon's place under `root`, its machine read by a real node.
-    /// Local node wrapper for restore tests: answers `KitAction::Status` with
-    /// a confirmed Codex daemon capability (`Some(true)`) so restored Codex
-    /// panes resume with `--no-daemon`, and forwards every other call to the
-    /// real local node.
-    struct CodexCapableNode(hide_node::Local);
-
-    impl crate::node_access::NodeLink for CodexCapableNode {
-        fn call(
-            &self,
-            call: hide_node_link::protocol::Call,
-            timeout: Duration,
-        ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
-            match call {
-                hide_node_link::protocol::Call::Kit {
-                    action: hide_node_link::protocol::KitAction::Status,
-                    ..
-                } => Ok(serde_json::json!({
-                    "components": [],
-                    "codex_daemon": true,
-                })
-                .into()),
-                other => self.0.call(other, timeout),
-            }
-        }
-    }
-
     fn place(root: &std::path::Path) -> Place {
         let home = root.join("home");
         Place {
             engine_dir: hide_kit::layout::engine_dir(&root.join("state")),
-            node: Arc::new(CodexCapableNode(hide_node::Local::new(Some(home.clone())))),
+            node: Arc::new(hide_node::Local::new(Some(home.clone()))),
             windows: cfg!(windows),
             home: wire(&home),
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
@@ -7335,6 +7321,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: panes,
@@ -7822,6 +7809,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![claude.clone(), twin.clone(), gemini.clone()],
@@ -7988,6 +7976,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![working.clone(), resting.clone()],
@@ -8089,6 +8078,7 @@ mod tests {
                 self.place.clone(),
             )
             .unwrap();
+            engine.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
             holders.hand(HolderRecovery {
                 owner: 1,
                 ended: self.panes.to_vec(),
@@ -8664,6 +8654,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![kiro.clone()],
