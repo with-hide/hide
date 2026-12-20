@@ -118,19 +118,19 @@
         {
           "kind": "change",
           "text": {
-            "en": "Panes are rounded cards, the one with the keyboard has a lighter head, and focus mode no longer dims the rest and comes back to the View you last looked at.",
-            "ko": "터미널 칸이 둥근 카드가 됐고, 키보드가 있는 칸은 머리가 밝게 보여요. 집중 모드는 나머지를 어둡게 하지 않고, 돌아오면 마지막에 보던 보기를 열어요.",
-            "zh-CN": "窗格变成了圆角卡片，有键盘焦点的窗格标题更亮。专注模式不再调暗其他部分，回来时会打开你最后看的视图。",
-            "ja": "ペインは角の丸いカードになり、キーボードのあるペインは見出しが明るく表示されます。集中モードはほかを暗くせず、戻ると最後に見ていたビューを開きます。"
+            "en": "Panes are rounded cards, the one with the keyboard rings once when you arrive from elsewhere, and focus mode no longer dims the rest and comes back to the View you last looked at.",
+            "ko": "터미널 칸이 둥근 카드가 됐고, 다른 곳에서 넘어오면 키보드가 있는 칸이 한 번 빛나요. 집중 모드는 나머지를 어둡게 하지 않고, 돌아오면 마지막에 보던 보기를 열어요.",
+            "zh-CN": "窗格变成了圆角卡片，从别处切换过来时，有键盘焦点的窗格会亮一下。专注模式不再调暗其他部分，回来时会打开你最后看的视图。",
+            "ja": "ペインは角の丸いカードになり、ほかの場所から移ってくるとキーボードのあるペインが一度光ります。集中モードはほかを暗くせず、戻ると最後に見ていたビューを開きます。"
           }
         },
         {
           "kind": "change",
           "text": {
-            "en": "The viewer's list column folds from a button in its head.",
-            "ko": "뷰어의 목록 칸을 머리의 버튼으로 접을 수 있어요.",
-            "zh-CN": "查看器的列表栏可以用顶部的按钮折叠。",
-            "ja": "ビューアーの一覧の列を、上部のボタンで折りたためます。"
+            "en": "The list beside the viewer and beside a bot room's files folds from a button in its head, and the files tab gathers everything a bot opened for you to look at.",
+            "ko": "뷰어와 봇 방 파일 탭 옆의 목록 칸을 머리의 버튼으로 접을 수 있고, 파일 탭의 볼 것에 봇이 연 것이 모두 모여요.",
+            "zh-CN": "查看器和机器人房间文件标签旁的列表可以用标题上的按钮折叠，文件标签会汇集机器人为你打开的所有内容。",
+            "ja": "ビューアとボットのルームのファイルタブの横にあるリストは見出しのボタンで折りたためます。ファイルタブには、ボットが開いたものがすべて集まります。"
           }
         },
         {
