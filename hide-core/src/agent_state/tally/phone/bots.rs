@@ -782,7 +782,10 @@ mod tests {
         let mut marketing = bot("b2", false);
         marketing.role = Some("영상, 공지, 블로그 글을 맡아요".into());
         let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true), marketing])), None);
-        assert_eq!(bots.bot("b2").unwrap().role.as_deref(), Some("영상, 공지, 블로그 글을 맡아요"));
+        assert_eq!(
+            bots.bot("b2").unwrap().role.as_deref(),
+            Some("영상, 공지, 블로그 글을 맡아요")
+        );
         let wire = serde_json::to_value(&bots).unwrap();
         // A bot with no role writes no key an older phone would meet.
         assert!(wire["bots"][0].get("role").is_none());
