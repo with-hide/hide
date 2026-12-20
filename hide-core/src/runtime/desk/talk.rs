@@ -2117,7 +2117,7 @@ mod tests {
     /// three, sends the held call and closes the question, with no turn of
     /// the bot that asked.
     #[test]
-    fn a_call_back_reaches_the_room_and_a_used_up_count_leaves_only_the_ask_with_three_more_then_calls_reopen() {
+    fn a_call_back_reaches_the_room_and_a_used_up_count_leaves_only_the_ask_with_three_more() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = bots(root.path());
         runtime.desk.bots.list.bots[0].talk_limit = Some(2);
@@ -2309,7 +2309,9 @@ mod tests {
         assert_eq!(pressed.thread, room.thread);
         assert!(
             pressed.text.contains("pressed `3번 더`")
-                && pressed.text.contains("you may call again, 3 of 5 calls left")
+                && pressed
+                    .text
+                    .contains("you may call again, 3 of 5 calls left")
                 && pressed.text.contains(&format!("--thread {thread}")),
             "{}",
             pressed.text
@@ -2350,7 +2352,13 @@ mod tests {
         let lead = caller_in(&mut runtime, seat);
         let device = runtime.node.as_str().to_owned();
         runtime
-            .desk_thread_ask_in(&device, &lead, ("①과 ② 중 어느 쪽?", &[] as &[String]), None, None)
+            .desk_thread_ask_in(
+                &device,
+                &lead,
+                ("①과 ② 중 어느 쪽?", &[] as &[String]),
+                None,
+                None,
+            )
             .unwrap();
         said(&mut runtime, seat, work.tag, "");
         let out = talk(&runtime, thread);
@@ -2361,7 +2369,9 @@ mod tests {
         let pressed = sent(&received);
         assert_eq!(pressed.thread, thread);
         assert!(
-            pressed.text.contains("you may call again, 3 of 4 calls left"),
+            pressed
+                .text
+                .contains("you may call again, 3 of 4 calls left"),
             "{}",
             pressed.text
         );
