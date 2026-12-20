@@ -117,7 +117,7 @@ const ko = {
   "practice.palette.line": "이름이나 #번호를 입력하고, ⏎로 고른 걸 열고, Esc로 닫아요.",
   "practice.via.menu": "직접 우클릭하거나 ⋯를 눌러도 돼요",
   "practice.via.pick": "직접 눌러서 골라도 돼요",
-  "practice.via.fieldKey": "⏎를 누르면 대신 {{keys}}를 눌러요. 직접 눌러도 돼요",
+  "practice.via.fieldKey": "⏎를 누르면 대신 눌러요. {{keys}} 키를 직접 눌러도 돼요",
   "practice.example": "예시",
   "practice.zone.view": "① 보는 곳",
   "practice.zone.viewSub": "무엇을 볼지 고르기",
