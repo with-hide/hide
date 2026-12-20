@@ -1,4 +1,4 @@
-// Flow 8 starts in a bot overview and ends when the practice AI joins.
+// Flow 15 starts in a bot overview and ends when the practice AI joins.
 import { chapter } from "../chapter";
 import { BOTS_WORLD, CONNECTION, copied, joined, made, SENT, type BotsModel } from "../worlds/bots";
 
@@ -8,7 +8,8 @@ const NAME = "[data-access-create-name]";
 
 export default chapter<BotsModel>({
   id: "bots",
-  number: 8,
+  number: 15,
+  section: "bots",
   version: 4,
   // In v2, steps 2 through 9 ran from opening the dialog through joining, which were v3's whole chapter; the Settings
   // steps and the tour after joining have no counterpart. v4 opens 외부 대화 before all of them; since mission-168 that

@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 12's words (`practice/chapters/attachments.ts`).
+// Flow 10's words (`practice/chapters/attachments.ts`).
 const en = {
   "practice.attachments.title": "Send files from your phone",
   "practice.attachments.summary": "Attach a photo and a log on your phone, and the agent reads them on your computer",

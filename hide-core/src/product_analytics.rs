@@ -442,6 +442,7 @@ pub enum PracticeChapter {
     Attachments,
     Conversation,
     HideBots,
+    BotThreads,
 }
 
 impl PracticeChapter {
@@ -461,6 +462,7 @@ impl PracticeChapter {
             "attachments" => Self::Attachments,
             "conversation" => Self::Conversation,
             "hide-bots" => Self::HideBots,
+            "bot-threads" => Self::BotThreads,
             _ => return None,
         })
     }
@@ -702,6 +704,7 @@ impl Event {
                         PracticeChapter::Attachments => "attachments",
                         PracticeChapter::Conversation => "conversation",
                         PracticeChapter::HideBots => "hide-bots",
+                        PracticeChapter::BotThreads => "bot-threads",
                     },
                 ),
                 (

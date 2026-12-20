@@ -125,6 +125,9 @@ export const HUB_CSS = `
 .ph-chip{flex:none;font-size:var(--text-micro);font-weight:600;padding:0 var(--spacing-xs);border-radius:var(--radius-xl);color:var(--muted-foreground);box-shadow:inset 0 0 0 var(--size-hairline) color-mix(in srgb,var(--foreground) 14%,transparent)}
 .ph-chip.paused,.ph-chip.changed{color:var(--practice-accent-strong);box-shadow:inset 0 0 0 var(--size-hairline) color-mix(in srgb,var(--practice-accent-strong) 50%,transparent)}
 .ph-chip.done{color:var(--practice-accent);box-shadow:none}
+.ph-section{margin-top:var(--spacing-xxxl)}
+.ph-section h2{margin:0;font-size:var(--text-headline);font-weight:600}
+.ph-section-lead{margin:var(--spacing-xxs) 0 var(--spacing-lg);font-size:var(--text-subhead);color:var(--muted-foreground)}
 .ph-keys{margin:var(--spacing-lg) 0 0;font-size:var(--text-body);color:var(--muted-foreground)}
 .ph-note{margin:var(--spacing-xs) 0 0;font-size:var(--text-body);color:var(--practice-accent-strong)}
 .ph-detail.ph-detail{width:min(var(--size-practice-hub) * .75,100% - var(--spacing-xxl))}
