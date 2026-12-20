@@ -12,7 +12,7 @@ import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
-import { RowOverlayButton } from "../ui/row-button";
+import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Switch } from "../ui/switch";
 
