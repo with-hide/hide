@@ -653,6 +653,11 @@ impl Runtime {
                 side.stand(Some(thread), None, None, crate::model::PanelTab::default());
             });
         }
+        // A question taken from Hide & Peek's small window is that
+        // feature's use; its check and its retry returned above.
+        if hotkey && surface.is_some() {
+            self.note_feature_used(crate::product_analytics::Feature::HidePeek);
+        }
         self.desk_changed();
         // A window learns the message a source send made, which the small
         // window draws its conversation from (review S7).
@@ -3562,6 +3567,41 @@ pub(super) mod tests {
         let long = "가".repeat(crate::model::DESK_CONTEXT_BYTES);
         let past = json!({"send": {"text": "x", "source": "hotkey", "context": long}});
         assert_eq!(call(&mut runtime, past), Err("message_size".into()));
+    }
+
+    /// A question taken from Hide & Peek's small window counts `hide_peek`
+    /// once a UTC day; its check, its retry and a room post count nothing.
+    #[test]
+    fn a_hide_peek_question_counts_hide_peek_once_a_day() {
+        use crate::product_analytics::{Event, Feature};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+        runtime.install_product_analytics(statistics.clone());
+        let counted = || -> Vec<Event> {
+            statistics
+                .take()
+                .into_iter()
+                .filter(|event| matches!(event, Event::FeatureUsed { .. }))
+                .collect()
+        };
+        counted();
+        call(&mut runtime, json!({"send": {"text": "보통 글"}})).unwrap();
+        let check = json!({"send": {"text": "질문", "source": "hotkey", "intent": "p1", "check": true}});
+        call(&mut runtime, check).unwrap();
+        assert!(counted().is_empty(), "a room post and a check count nothing");
+        let ask = json!({"send": {"text": "질문", "source": "hotkey", "intent": "p1"}});
+        call(&mut runtime, ask.clone()).unwrap();
+        assert_eq!(
+            counted(),
+            [Event::FeatureUsed {
+                feature: Feature::HidePeek
+            }]
+        );
+        call(&mut runtime, ask).unwrap();
+        let next = json!({"send": {"text": "하나 더", "source": "hotkey", "intent": "p2"}});
+        call(&mut runtime, next).unwrap();
+        assert!(counted().is_empty(), "once a day");
     }
 
     /// Mission-156 review S2: a hotkey message after another thread, with
