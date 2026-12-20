@@ -354,7 +354,7 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
 });
 
 // The card's fold is the computer's (`bot_ask_fold`): the phone leaves the thread to show its list, the fold survives that
-// trip, and the box still sends to the same thread.
+// trip, and the box still sends to the same thread, as a message of its own while the card is folded.
 test("fold a question on the phone, come back, reopen it and reply from the box while folded", async ({ page, relay }) => {
   relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = true;
   relay.state.interfaceLanguage = "ko";

@@ -143,10 +143,18 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     await expect(asking).toBeVisible();
     await expect(line).toHaveCount(0);
 
-    // Folded, the card still takes the box's reply.
+    // Folded, the question is put away: a message from the box goes as it is and the card stays folded.
     await thread.locator("[data-desk-ask-collapse]").click();
     await expect(thread.locator("[data-desk-ask-reopen]")).toBeVisible();
     const input = thread.locator("[data-desk-composer-input]");
+    await input.fill("다른 얘기예요");
+    await input.press("Enter");
+    await expect(thread.getByText("다른 얘기예요", { exact: true })).toBeVisible();
+    await expect(thread.locator('[data-desk-ask-card="folded"]')).toBeVisible();
+
+    // Opened again, the box's reply answers it.
+    await thread.locator("[data-desk-ask-reopen]").click();
+    await expect(thread.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
     await input.fill("그대로 두세요");
     await input.press("Enter");
     await expect(thread.locator('[data-desk-ask-card="answered"]')).toBeVisible();
