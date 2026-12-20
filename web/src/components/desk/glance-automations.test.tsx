@@ -77,7 +77,7 @@ it("lists the rows in 할 말 있음, 켜짐 the soonest first, 꺼짐 and folde
         automation({ id: "asks", name: "광고 예산 점검", thread: thread({ item: 9, question: "메타 광고 관리자 로그인이 풀렸어요", choices: ["다시 로그인했어"], at_ms: now }) }),
         automation({ id: "quiet", name: "유튜브 댓글", thread: thread(), outcomes: { last: { at_unix_ms: now, outcome: "nothing" }, quiet: 18, found_at_unix_ms: now - 48 * HOUR }, next_run_at_unix_ms: now + 3 * HOUR }),
         automation({ id: "off", name: "강의 새소식 초안", thread: thread(), paused: { reason: "operator", at_unix_ms: now } }),
-        automation({ id: "new", name: "아침 정리", next_run_at_unix_ms: now + HOUR }),
+        automation({ id: "new", name: "아침 정리", next_run_at_unix_ms: now + 30 * 60_000 }),
         automation({ id: "ended", name: "PR 4139 챙기기", thread: thread(), ended_at_unix_ms: now }),
       ]}
     />,
@@ -92,7 +92,7 @@ it("lists the rows in 할 말 있음, 켜짐 the soonest first, 꺼짐 and folde
   expect(row("found").dataset.autoRowMark, "a found last run is green, no unread count").toBe("read");
   expect(row("off").dataset.autoRowMark).toBe("off");
   expect(row("quiet").querySelector("[data-auto-row-line]")?.textContent).toMatch(/^Weekdays 09:00 · Quiet 18 times/);
-  expect(row("new").querySelector("[data-auto-row-next]")?.textContent).toMatch(/^In (59|60) minutes · /);
+  expect(row("new").querySelector("[data-auto-row-next]")?.textContent).toMatch(/^In (30|31) minutes · \d\d:\d\d$/);
   expect(row("off").querySelector("[data-auto-row-next]"), "one that is off says no next time").toBeNull();
   expect(row("quiet").querySelector("[data-auto-row-on]"), "only one that is off offers 켜기").toBeNull();
   await click(row("off").querySelector("[data-auto-row-on]")!);
