@@ -1,5 +1,7 @@
 // Public, unsigned candidate provenance. The workflow checks main ancestry;
-// this boundary refuses unverified sources before any build or journey.
+// this boundary refuses unverified sources before any build or journey
+// (`check`), and writes the receipt only for a verify run that started
+// (`source`).
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -16,8 +18,9 @@ const DECIMAL = /^[1-9][0-9]*$/;
 // A verify run that has started, or has passed. A `pending` run waits behind
 // another main run, and the next push to main replaces it (pr.yml's
 // concurrency), so a candidate naming it could name a run that never runs:
-// the candidate waits for it to start (`awaitStartedVerification`), and a
-// replaced run ends `cancelled`, which refuses it.
+// its builds may start, but the receipt waits for it to start
+// (`awaitStartedVerification`), and a replaced run ends `cancelled`, which
+// refuses it.
 const STARTED = new Set(["queued", "in_progress"]);
 const PENDING = "pending";
 // A main merge queues its verify behind the run before it, about 15 minutes
@@ -58,7 +61,12 @@ export async function awaitStartedVerification(inputs, read, {
   }
 }
 
-export function candidateReceipt(inputs, context, verification) {
+/**
+ * Refuses a candidate whose dispatch, inputs or named verify run cannot
+ * authorize one, before any build or journey. A verify run still `pending`
+ * passes here; only the receipt needs it started.
+ */
+export function checkCandidateSource(inputs, context, verification) {
   if (context.repository !== REPOSITORY || context.event !== "workflow_dispatch"
     || context.ref !== "refs/heads/main" || !SHA.test(context.workflowSha)
     || context.sha !== context.workflowSha) {
@@ -75,9 +83,18 @@ export function candidateReceipt(inputs, context, verification) {
     }
   }
   checkVerificationIdentity(inputs, verification);
-  if (!STARTED.has(verification.status) && !(verification.status === "completed" && verification.conclusion === "success")) {
+  if (verification.status !== PENDING && !STARTED.has(verification.status)
+    && !(verification.status === "completed" && verification.conclusion === "success")) {
     throw new Error(`verify run ${verification.id} is ${verification.status}${verification.conclusion ? `/${verification.conclusion}` : ""}: `
       + "dispatch while it is pending, runs or after it passed, never after it failed or a later main run replaced it");
+  }
+}
+
+/** The source receipt, written only once the named verify run started or passed. */
+export function candidateReceipt(inputs, context, verification) {
+  checkCandidateSource(inputs, context, verification);
+  if (verification.status === PENDING) {
+    throw new Error(`verify run ${verification.id} has not started: the receipt names only a verify run that started`);
   }
   return {
     schema: 5, repository: REPOSITORY, public_sha: inputs.public_sha, tag: inputs.tag,
@@ -142,30 +159,40 @@ export function withMacosBinaries(receipt, directory) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     const [action, ...files] = process.argv.slice(2);
-    let receipt;
-    if (action === "source" && files.length === 0) {
+    const dispatch = () => {
       const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
       const inputs = event.inputs ?? {};
       if (!DECIMAL.test(inputs.verification_run_id ?? "")) throw new Error("verification_run_id must be a positive decimal integer");
       const read = () => JSON.parse(execFileSync("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${inputs.verification_run_id}`],
         { encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024 }));
+      const context = {
+        repository: process.env.GITHUB_REPOSITORY, event: process.env.GITHUB_EVENT_NAME,
+        ref: process.env.GITHUB_REF, sha: process.env.GITHUB_SHA,
+        workflowSha: process.env.GITHUB_WORKFLOW_SHA, runId: process.env.GITHUB_RUN_ID,
+        runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+      };
+      return { inputs, read, context };
+    };
+    let output;
+    if (action === "check" && files.length === 0) {
+      const { inputs, read, context } = dispatch();
+      const verification = read();
+      checkCandidateSource(inputs, context, verification);
+      output = `verify run ${verification.id} is ${verification.status}${verification.conclusion ? `/${verification.conclusion}` : ""}`;
+    } else if (action === "source" && files.length === 0) {
+      const { inputs, read, context } = dispatch();
       const { verification, waitedMs } = await awaitStartedVerification(inputs, read);
       if (waitedMs > 0 && process.env.GITHUB_STEP_SUMMARY) {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
           `Waited ${Math.round(waitedMs / 60_000)} minutes for verify run ${verification.id} to start behind another main run.\n`);
       }
-      receipt = candidateReceipt(inputs, {
-        repository: process.env.GITHUB_REPOSITORY, event: process.env.GITHUB_EVENT_NAME,
-        ref: process.env.GITHUB_REF, sha: process.env.GITHUB_SHA,
-        workflowSha: process.env.GITHUB_WORKFLOW_SHA, runId: process.env.GITHUB_RUN_ID,
-        runAttempt: process.env.GITHUB_RUN_ATTEMPT,
-      }, verification);
+      output = JSON.stringify(candidateReceipt(inputs, context, verification));
     } else if (action === "builds" && files.length === 3) {
-      receipt = withMacosBinaries(withDeviceKits(JSON.parse(fs.readFileSync(files[0], "utf8")), files[1]), files[2]);
+      output = JSON.stringify(withMacosBinaries(withDeviceKits(JSON.parse(fs.readFileSync(files[0], "utf8")), files[1]), files[2]));
     } else {
-      throw new Error("usage: node scripts/release-candidate.mjs source | builds receipt.json device-kit-artifacts-folder macos-binaries-folder");
+      throw new Error("usage: node scripts/release-candidate.mjs check | source | builds receipt.json device-kit-artifacts-folder macos-binaries-folder");
     }
-    console.log(JSON.stringify(receipt));
+    console.log(output);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

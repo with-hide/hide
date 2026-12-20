@@ -84,6 +84,6 @@ describe("the bot automation practice (UI_BEHAVIOR, Practice window, flow 6)", (
     expect(bottomAsks(automations(done), BOT, clientI18n.t)).toEqual([]);
     const groups = autoGroups(automations(done));
     expect(groups.ended.map((one) => one.id).sort()).toEqual([AUTOMATION.board, AUTOMATION.call].sort());
-    expect([...groups.say, ...groups.watch, ...groups.planned].map((one) => one.id).sort()).toEqual([AUTOMATION.daily, AUTOMATION.fare, AUTOMATION.wait].sort());
+    expect([...groups.say, ...groups.on, ...groups.off].map((one) => one.id).sort()).toEqual([AUTOMATION.daily, AUTOMATION.fare, AUTOMATION.wait].sort());
   });
 });

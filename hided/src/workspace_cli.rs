@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -203,6 +204,32 @@ const UNREACHABLE: &str = "hide_unreachable";
 /// A Hide Bot seat's command whose reference is gone: the seat ended
 /// (`HIDE_DESK_SEAT`), as the daemon says of a seat it no longer holds.
 pub(crate) const DESK_ENDED: &str = "desk_not_running";
+
+/// Whether this process's connection to Hide was refused before it was
+/// tried, by the sandbox an agent runs its commands in (`EPERM`, Operation
+/// not permitted; `EACCES` and Windows' `WSAEACCES` read the same) rather
+/// than by nothing listening. A sandbox holds the whole process, so the fact
+/// is the process's, and a seat's refusal reads it to say what to do
+/// (with-hide/hide#4247).
+static SANDBOX_REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// `hide_unreachable` for a connection that failed with `error`, noting
+/// first whether the sandbox refused it.
+fn unreachable(error: &std::io::Error) -> String {
+    if refused_by_sandbox(error) {
+        SANDBOX_REFUSED.store(true, Ordering::Relaxed);
+    }
+    UNREACHABLE.to_owned()
+}
+
+fn refused_by_sandbox(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+}
+
+/// Whether the sandbox refused a connection this process tried.
+pub(crate) fn sandbox_refused() -> bool {
+    SANDBOX_REFUSED.load(Ordering::Relaxed)
+}
 
 /// Whether a request that failed for `reason` runs again on a bare
 /// bootstrap: only a named reference that is gone. A Hide Bot seat's
@@ -1664,7 +1691,7 @@ async fn connect_with_limit(
             );
             let stream = tokio::net::TcpStream::connect(("127.0.0.1", *port))
                 .await
-                .map_err(|_| UNREACHABLE.to_owned())?;
+                .map_err(|error| unreachable(&error))?;
             (request, Box::pin(stream))
         }
         Route::Node { socket } => {
@@ -1696,7 +1723,7 @@ async fn connect_with_limit(
 /// bytes through an in-memory pipe; each ends when its side does, and the
 /// first to end closes the node's stream, which ends the other.
 fn node_stream(socket: &Path, token: Option<&str>) -> Result<tokio::io::DuplexStream, String> {
-    let stream = LocalStream::connect(socket).map_err(|_| UNREACHABLE.to_owned())?;
+    let stream = LocalStream::connect(socket).map_err(|error| unreachable(&error))?;
     stream
         .set_write_timeout(Some(TIMEOUT))
         .map_err(|_| "hide_unavailable".to_owned())?;
@@ -1857,6 +1884,32 @@ mod tests {
         assert_eq!(renews(true, "mission_not_conductor", true), Ok(false));
         assert_eq!(
             crate::cli::request_next_action(DESK_ENDED),
+            crate::pane_auth::DESK_ENDED_NEXT_ACTION
+        );
+    }
+
+    /// with-hide/hide#4247: a connection the sandbox refused (`EPERM`) is
+    /// told apart from one nothing answered, and a seat's `desk_not_running`
+    /// then says to run the command outside the sandbox; a seat that ended
+    /// keeps today's words alone.
+    #[test]
+    fn a_seat_the_sandbox_blocked_hears_to_run_the_command_outside_it() {
+        use std::io::{Error, ErrorKind};
+        assert!(refused_by_sandbox(&Error::from(
+            ErrorKind::PermissionDenied
+        )));
+        #[cfg(unix)]
+        assert!(refused_by_sandbox(&Error::from_raw_os_error(libc::EPERM)));
+        let nothing_listens = Error::from(ErrorKind::ConnectionRefused);
+        assert!(!refused_by_sandbox(&nothing_listens));
+        assert_eq!(unreachable(&nothing_listens), UNREACHABLE);
+        assert!(!sandbox_refused());
+
+        let sandboxed = crate::pane_auth::desk_ended_next_action(true);
+        assert!(sandboxed.contains("sandbox"), "{sandboxed}");
+        assert!(sandboxed.contains("outside the sandbox"), "{sandboxed}");
+        assert_eq!(
+            crate::pane_auth::desk_ended_next_action(false),
             crate::pane_auth::DESK_ENDED_NEXT_ACTION
         );
     }

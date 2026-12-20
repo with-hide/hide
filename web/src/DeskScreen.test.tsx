@@ -555,7 +555,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ automations: section }));
     await render(withBots());
     await pressTab("automations");
-    await press("[data-auto-row='a1']");
+    await press("[data-auto-row='a1'] [data-auto-row-press]");
     expect(document.body.querySelector("[data-auto-card='a1']"), "the row opens into its card in place").not.toBeNull();
     await act(async () => actions.openAutomation("a1", null, "bot"));
     expect(useUiStore.getState().screen?.kind).toBe("desk");

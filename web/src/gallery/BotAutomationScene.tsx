@@ -16,7 +16,7 @@ import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 
 export const BOT_AUTOMATION_SCENES = [
-  { state: "made", label: "S1 · 말로 다 말한 부탁: 답 아래 완성 카드, 개요의 다음 자동화가 같은 카드를 접은 모양" },
+  { state: "made", label: "S1 · 말로 다 말한 부탁: 답 아래 완성 카드, 개요의 다가오는 자동화 줄" },
   { state: "draft", label: "S2 ① · 빈칸이 있는 부탁: 초안 카드, 언제 줄만 강조, 등록 단추 흐림; 오른쪽 자동화 탭" },
   { state: "registered", label: "S2 ② · 등록하고 지금 한 번: 그 자리의 완성 카드와 ↻ 스레드 줄, 오른쪽에 스레드 170 (첫 회차)" },
   { state: "edited", label: "S3 ② · 말로 고치기: 봇의 답 아래 새 카드(긴 할 일은 두 줄과 더 보기, 자세히의 못 봄 기준), 앞 카드는 바뀜 · 새 카드 아래" },
@@ -26,8 +26,8 @@ export const BOT_AUTOMATION_SCENES = [
   { state: "call", label: "S7 ② · 매번 울리기: 메인 맨 아래 ◷ 울림 카드, [했어] [30분 뒤에 다시]" },
   { state: "asks", label: "S12 ① · 로그인 풀림: 메인 맨 아래 ↻ 물음, 스레드 170 안의 같은 물음" },
   { state: "stopped", label: "S13 ② · 못 봄 세 번: 메인 맨 아래 멈춤 물음 [다시 켜기] [스레드로]" },
-  { state: "groups", label: "S16 ② · 자동화 탭: 할 말 있음 · 지켜보는 중 · 예정 · 끝남(접힘)" },
-  { state: "overview", label: "S17 ① · 개요: 지금, 다음 자동화의 접힌 카드" },
+  { state: "groups", label: "S16 ② · 자동화 탭: 할 말 있음 · 켜짐(다음 도는 순) · 꺼짐(켜기) · 끝남(접힘)" },
+  { state: "overview", label: "S17 ① · 개요: 지금, 다가오는 자동화 셋" },
 ] as const;
 
 type SceneState = (typeof BOT_AUTOMATION_SCENES)[number]["state"];

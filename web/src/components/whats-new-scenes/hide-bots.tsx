@@ -11,10 +11,10 @@
 // The operator says 이번 주 관심 종목 뉴스 정리해 줘 in the box and
 // sends it; the bot answers in the conversation and, as the work is long,
 // opens a thread for it, one line under its answer that says what it does
-// now, while the session writes its report. 개요's 다음 자동화 is the room's
+// now, while the session writes its report. 개요's 다가오는 자동화 is the room's
 // automation, 아침 시장 브리핑, due today at 08:30 (`NextAutomationPart`, as the
 // room draws it). A clock over the room turns,
-// its minute hand and digits counting up to 08:30; then the automation's card
+// its minute hand and digits counting up to 08:30; then the automation's row
 // in 개요 rings for a moment and shows its run mark, and 어제 시장 요약해 줘
 // comes into the conversation at the bottom under the automation's
 // name and the bot's face: at its time it talks to the bot by itself. Its
@@ -103,13 +103,13 @@ const AGENTS: DeskAgent[] = [
 const FRAME_STEP_MS = 100;
 /** A message coming in, and a thread's line under it, rise in at the bottom. */
 const ROOM_CSS = `[data-whats-new-scene="hide-bots"] [data-scroll-anchor], [data-whats-new-scene="hide-bots"] [data-desk-line] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }
-[data-whats-new-scene="hide-bots"][data-scene-ring="on"] [data-desk-glance-automation] { animation: hbs-ring ${RING_MS}ms ease-out both; }
+[data-whats-new-scene="hide-bots"][data-scene-ring="on"] [data-desk-glance-upcoming] [data-auto-row] { animation: hbs-ring ${RING_MS}ms ease-out both; }
 @keyframes hbs-ring {
   0%, 55% { background: var(--accent); box-shadow: 0 0 0 calc(var(--size-hairline) * 2) var(--primary); }
   100% { background: transparent; box-shadow: 0 0 0 calc(var(--size-hairline) * 2) transparent; }
 }
 .hbs-hand { transform-box: view-box; transform-origin: center; transition: transform ${FRAME_STEP_MS}ms linear; }
-@media (prefers-reduced-motion: reduce) { [data-whats-new-scene="hide-bots"][data-scene-ring="on"] [data-desk-glance-automation] { animation: none; } .hbs-hand { transition: none; } }`;
+@media (prefers-reduced-motion: reduce) { [data-whats-new-scene="hide-bots"][data-scene-ring="on"] [data-desk-glance-upcoming] [data-auto-row] { animation: none; } .hbs-hand { transition: none; } }`;
 
 function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
   return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };

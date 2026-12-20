@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { onceText, onceTaken, pauseReasonText, scheduleText, wallDay, whenText } from "./automationWords";
+import { onceText, onceTaken, pauseReasonText, scheduleText, wallDay, wallTime, whenText } from "./automationWords";
 import type { InterfaceLanguage } from "./i18n/locale";
 import { withParticle } from "./i18n/particle";
 import type { Automation, AutomationDraftCard, AutomationRunMark, DeskItem, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
@@ -21,9 +21,9 @@ const readsAs = (automation: AutoFacts) => automation.reads_as ?? automation.sch
 /** Its mark (정한 것 16, 29): ↻ for one that repeats or waits, ◷ for a once time and a bot's follow-up. */
 export type AutoKind = "repeat" | "clock";
 
-/** The tab's groups in the order they stand (정한 것 11, 33): 할 말 있음, 지켜보는 중, 예정, 끝남 (folded). */
-export type AutoGroup = "say" | "watch" | "planned" | "ended";
-export const AUTO_GROUPS: readonly AutoGroup[] = ["say", "watch", "planned", "ended"];
+/** The tab's groups in the order they stand (정한 것 11, 33; operator 2026-12-20, option A): 할 말 있음, 켜짐, 꺼짐, 끝남 (folded). */
+export type AutoGroup = "say" | "on" | "off" | "ended";
+export const AUTO_GROUPS: readonly AutoGroup[] = ["say", "on", "off", "ended"];
 
 /** A row's dot: the operator's turn (orange), a found last run (green), at rest, off or stopped quietly (dimmed), ended. */
 export type AutoMark = "ask" | "read" | "rest" | "off" | "end";
@@ -82,21 +82,41 @@ function ranBefore(automation: AutoFacts): boolean {
 }
 
 /**
- * Its group (정한 것 11, 33): 할 말 있음 while its mark asks or says, 끝남 once ended, 예정 for a once time and one that has
- * not run yet, 지켜보는 중 for the rest; one off or stopped quietly stays in its own group, dimmed.
+ * Its group (정한 것 11, 33; operator 2026-12-20, option A): 할 말 있음 while its mark asks or says, 끝남 once ended, 꺼짐 while
+ * the operator turned it off or deleted its thread, 켜짐 for the rest, whether it ran yet or not.
  */
 export function autoGroup(automation: AutoFacts): AutoGroup {
   const mark = autoMark(automation);
   if (mark === "end") return "ended";
   if (mark === "ask" || mark === "read") return "say";
-  return autoKind(automation) === "clock" || !hasRun(automation) ? "planned" : "watch";
+  return mark === "off" ? "off" : "on";
 }
 
-/** The automations in their groups, each group in the core's order. */
+/** When it runs on its own next: a call put off's new time, else its next time; none while off, ended or waiting on a condition. */
+export function autoNext(automation: AutoFacts): number | null {
+  if (autoEnded(automation) || automation.paused) return null;
+  return automation.again_at_unix_ms ?? automation.next_run_at_unix_ms ?? null;
+}
+
+/** The soonest first; one with no next time (a wait) after them, in the core's order. */
+export function bySoonest<A extends AutoFacts>(automations: readonly A[]): A[] {
+  return automations
+    .map((automation, at) => ({ automation, at, next: autoNext(automation) }))
+    .sort((a, b) => (a.next ?? Infinity) - (b.next ?? Infinity) || a.at - b.at)
+    .map((one) => one.automation);
+}
+
+/** The automations in their groups: 켜짐 the soonest first, the others in the core's order. */
 export function autoGroups<A extends AutoFacts>(automations: readonly A[]): Record<AutoGroup, A[]> {
-  const groups: Record<AutoGroup, A[]> = { say: [], watch: [], planned: [], ended: [] };
+  const groups: Record<AutoGroup, A[]> = { say: [], on: [], off: [], ended: [] };
   for (const automation of automations) groups[autoGroup(automation)].push(automation);
+  groups.on = bySoonest(groups.on);
   return groups;
+}
+
+/** 개요's 다가오는 자동화: up to `count` that will run on their own, the soonest first. */
+export function upcomingAutomations<A extends AutoFacts>(automations: readonly A[], count: number): A[] {
+  return bySoonest(automations.filter((automation) => autoNext(automation) !== null)).slice(0, count);
 }
 
 export type Words = { t: Translate; language: InterfaceLanguage; zone: string | undefined; now: number };
@@ -178,10 +198,8 @@ export function rowLine(automation: AutoFacts, words: Words): { text: string; tu
   const { t, language, zone, now } = words;
   const ask = automation.thread?.ask;
   if (ask) return { text: ask.question, turn: true };
-  if (automation.paused) {
-    if (automation.paused.reason === "operator") return { text: t("autoCard.line.off"), turn: false };
-    return { text: pauseReasonText(automation.paused.reason, t), turn: !quietPause(automation.paused.reason) };
-  }
+  // One the operator turned off stands in 꺼짐 under its own lines; any other stop says why.
+  if (automation.paused && automation.paused.reason !== "operator") return { text: pauseReasonText(automation.paused.reason, t), turn: !quietPause(automation.paused.reason) };
   const outcomes = automation.outcomes;
   const last = outcomes?.last;
   // What one that collects found stays in its thread: its line says it kept it there, not that it was told (S8).
@@ -193,12 +211,32 @@ export function rowLine(automation: AutoFacts, words: Words): { text: string; tu
     return { text: found != null ? t(collects ? "autoCard.line.collectQuiet" : "autoCard.line.quiet", { count: outcomes!.quiet, when: dayText(found, now, zone, language, t) }) : t("autoCard.line.quietNever", { count: outcomes!.quiet }), turn: false };
   }
   if (last?.note) return { text: last.note, turn: false };
-  if (autoNotify(automation) === "call") return { text: t("autoCard.notify.callName"), turn: false };
+  if (autoNotify(automation) === "call") return { text: t(autoKind(automation) === "clock" ? "autoCard.line.call" : "autoCard.notify.callName"), turn: false };
   if (autoNotify(automation) === "collect") return { text: t("autoCard.notify.collect"), turn: false };
+  if (!hasRun(automation)) return { text: t("autoCard.last.none"), turn: false };
   return { text: "", turn: false };
 }
 
-/** A row's right end: how often it repeats, or a once time's date and time. */
+/** A row's second line before `rowLine`: how often it runs, `한 번`, or a wait's condition. */
+export function rowOften(automation: AutoFacts, words: Words): string {
+  return scheduleText(readsAs(automation), words.language, words.t);
+}
+
+/**
+ * A row's right end (operator 2026-12-20, option A): `도는 중`, its next time, `23분 뒤 · 00:00` within the hour; none while
+ * it is off, ended or waits on a condition.
+ */
+export function rowNext(automation: AutoFacts, words: Words): string | null {
+  const { t, language, zone, now } = words;
+  if (automation.running && !autoEnded(automation)) return t("automation.next.running");
+  const next = autoNext(automation);
+  if (next === null) return null;
+  const minutes = Math.ceil((next - now) / 60_000);
+  if (minutes > 0 && minutes <= 60) return t("autoCard.next.in", { count: minutes, time: wallTime(next, zone) });
+  return whenText(next, now, zone, language, t);
+}
+
+/** How often it repeats, or a once time's date and time: what a thread's band says of when. */
 export function rowWhen(automation: AutoFacts, words: Words): string {
   const { t, language, zone, now } = words;
   if (automation.schedule.kind !== "once") return scheduleText(readsAs(automation), language, t);
@@ -304,7 +342,7 @@ export function threadAuto(thread: number, automations: readonly AutoFacts[]): T
   for (const automation of automations) {
     if (automation.thread?.number !== thread) continue;
     const kind = autoKind(automation);
-    const next = autoEnded(automation) || automation.paused ? null : (automation.again_at_unix_ms ?? automation.next_run_at_unix_ms);
+    const next = autoNext(automation);
     if (found === null) found = { kind, next };
     else found = { kind: found.kind === "repeat" || kind === "repeat" ? "repeat" : "clock", next: found.next === null ? next : next === null ? found.next : Math.min(found.next, next) };
   }

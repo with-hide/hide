@@ -81,6 +81,20 @@ const DESK_NEXT_ACTION: &str = "Restart Hide Bot from its room in Hide";
 /// What a seat's command hears once the reference its seat gave it is gone
 /// (`workspace_cli::DESK_ENDED`): the seat ended and nothing ran.
 pub(crate) const DESK_ENDED_NEXT_ACTION: &str = "This Hide Bot thread's seat ended, and the credential it gave this process with it; nothing ran. The thread's next turn runs in a new seat and can run the command again";
+/// What a seat's command hears when the sandbox its agent runs commands in
+/// refused the connection to Hide (`workspace_cli::sandbox_refused`): the
+/// seat may still run, and the same command outside the sandbox reaches it.
+const DESK_SANDBOXED_NEXT_ACTION: &str = "The sandbox this command ran in blocked its connection to Hide (Operation not permitted); nothing ran. Run the same command again outside the sandbox (with escalated permissions); Hide answers that request itself";
+
+/// The words of a seat's `desk_not_running` the CLI gave: the seat ended,
+/// or the sandbox blocked the connection (`sandboxed`).
+pub(crate) fn desk_ended_next_action(sandboxed: bool) -> &'static str {
+    if sandboxed {
+        DESK_SANDBOXED_NEXT_ACTION
+    } else {
+        DESK_ENDED_NEXT_ACTION
+    }
+}
 
 #[derive(Clone)]
 pub struct Capability {
