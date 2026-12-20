@@ -1695,6 +1695,8 @@ fn launch_agent(
         }
     }
     let name = crate::fork::task_agent_name(kind, pane_id);
+    let codex_daemon =
+        crate::codex_launch::resolve_on_node(pane_node.or(agent_node), kind, codex_daemon);
     let start = match engine.prepare_start(crate::engine::AgentLaunch {
         pane_id: pane_id.to_owned(),
         name: name.clone(),
@@ -5481,5 +5483,62 @@ mod tests {
             destination
         );
         assert_eq!(start_commit(new_branch_start(&host, root, None)), folders);
+    }
+
+    #[test]
+    fn a_codex_task_start_refreshes_stale_capability_from_the_node() {
+        struct KitStarts(Option<bool>);
+        impl crate::node_access::NodeLink for KitStarts {
+            fn call(
+                &self,
+                call: hide_node_link::protocol::Call,
+                _timeout: std::time::Duration,
+            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+                match call {
+                    hide_node_link::protocol::Call::AgentInstalled { .. } => Ok(
+                        crate::node_access::LinkAnswer::Parsed(
+                            serde_json::to_value(StartForm::Program).unwrap(),
+                        ),
+                    ),
+                    hide_node_link::protocol::Call::Kit {
+                        action: hide_node_link::protocol::KitAction::Status,
+                        ..
+                    } => Ok(json!({
+                        "components": [],
+                        "codex_daemon": self.0,
+                    })
+                    .into()),
+                    other => Err(crate::node_access::LinkError::Unknown(format!("{other:?}"))),
+                }
+            }
+        }
+
+        let server = server(vec![shell_ready(), started()]);
+        let outcome = launch_with_prompt(
+            &*server,
+            Some(&KitStarts(Some(true))),
+            7,
+            PendingAgentStart {
+                resume_reference: None,
+                resume_scope: None,
+                pane_id: "w1:p1".into(),
+                kind: "codex".into(),
+                prompt: None,
+                args: vec!["resume".into(), "abc".into()],
+                codex_daemon: crate::codex_launch::CodexDaemon::Unsupported,
+                shell: crate::agent_start::ShellStart::Plain,
+                made_worktree: None,
+                profile: None,
+            },
+        );
+        assert!(matches!(outcome, TaskAgentOutcome::Started(_)), "{outcome:?}");
+        let start = requests_of(&server)
+            .into_iter()
+            .find(|req| req.method == "start_agent")
+            .expect("start_agent call");
+        assert_eq!(
+            start.params["args"],
+            json!(["--no-daemon", "resume", "abc"])
+        );
     }
 }

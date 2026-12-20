@@ -71,9 +71,9 @@ pub(crate) fn reopen(
     node: &dyn crate::node_access::NodeLink,
     request: &ReopenRequest,
 ) -> Result<(), ReopenFailure> {
-    if crate::codex_launch::start_arguments(&request.kind, request.codex_daemon, Vec::new())
-        .is_err()
-    {
+    let codex_daemon =
+        crate::codex_launch::resolve_on_node(Some(node), &request.kind, request.codex_daemon);
+    if crate::codex_launch::start_arguments(&request.kind, codex_daemon, Vec::new()).is_err() {
         return Err(failure(
             PaneReopenFailure::CodexUnread,
             "the machine's Codex has not been read",
@@ -113,7 +113,7 @@ pub(crate) fn reopen(
         args,
         cwd: request.cwd.clone(),
         session_id: Some(request.session_id.clone()),
-        codex_daemon: request.codex_daemon,
+        codex_daemon,
         profile: request.profile.clone(),
     };
     let launch = agent_sleep_engine::wake_launch(node, &wake).map_err(|outcome| match outcome {
@@ -466,6 +466,67 @@ mod tests {
             starts.load(Ordering::SeqCst),
             3,
             "two refusals, then the start"
+        );
+    }
+
+    #[test]
+    fn a_reopen_refreshes_stale_codex_capability_before_ending_the_agent() {
+        struct KitNode(Option<bool>);
+        impl crate::node_access::NodeLink for KitNode {
+            fn call(
+                &self,
+                call: hide_node_link::protocol::Call,
+                _timeout: std::time::Duration,
+            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+                match call {
+                    hide_node_link::protocol::Call::Kit {
+                        action: hide_node_link::protocol::KitAction::Status,
+                        ..
+                    } => Ok(json!({
+                        "components": [],
+                        "codex_daemon": self.0,
+                    })
+                    .into()),
+                    hide_node_link::protocol::Call::AgentInstalled { .. } => Ok(json!(null).into()),
+                    other => Err(crate::node_access::LinkError::NotConnected(format!(
+                        "{other:?}"
+                    ))),
+                }
+            }
+        }
+
+        // Stale Unsupported that is now unreadable refuses BEFORE touching the pane.
+        let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
+        let err = reopen(
+            untouched.engine().as_ref(),
+            &KitNode(None),
+            &request("codex", CodexDaemon::Unsupported),
+        )
+        .expect_err("unreadable capability must refuse before ending agent");
+        assert_eq!(err.code, PaneReopenFailure::CodexUnread);
+        assert!(!err.ended);
+        assert!(untouched.methods().is_empty());
+
+        // Stale Unsupported after Codex upgrade passes --no-daemon on reopen.
+        let fake = FakeEngine::start(|method, _| match method {
+            "agent_state" => agent_info("codex", "idle"),
+            "pane_processes" => process_info(42, 42),
+            "renew_holder" => reply(hide_node_link::holders::HolderRenewal::Current),
+            "start_agent" => started(),
+            other => panic!("unexpected {other}"),
+        });
+        reopen(
+            fake.engine().as_ref(),
+            &KitNode(Some(true)),
+            &request("codex", CodexDaemon::Unsupported),
+        )
+        .expect("reopened with refreshed capability");
+        let starts = fake.calls_of("start_agent");
+        assert_eq!(starts.len(), 1);
+        assert_eq!(
+            starts[0]["args"][0],
+            json!(crate::codex_launch::NO_DAEMON),
+            "{starts:?}"
         );
     }
 }

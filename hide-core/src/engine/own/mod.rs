@@ -2830,11 +2830,8 @@ impl<'g> Engine for OwnEngine<'g> {
         let line = launch.launch.line(agents::start_argv(
             definition,
             launch.launch.agent_file(launch.program.as_ref()),
-            crate::codex_launch::start_arguments(
-                &definition.id,
-                launch.codex_daemon,
-                launch.args.clone(),
-            )?,
+            launch.codex_daemon,
+            launch.args.clone(),
         )?)?;
         // A first input is read from a file by the node's `hide`, whose
         // words are bounded by the state folder's.
@@ -2864,16 +2861,11 @@ impl<'g> Engine for OwnEngine<'g> {
         let kind = launch.launch.kind();
         let definition = agents::definition(&catalog, kind)
             .ok_or_else(|| refused("unknown_agent", format!("no agent definition names {kind}")))?;
-        let args = crate::codex_launch::start_arguments(
-            &definition.id,
-            launch.codex_daemon,
-            launch.args.clone(),
-        )
-        .map_err(|message| refused("agent_start_refused", message))?;
         let argv = agents::start_argv(
             definition,
             launch.launch.agent_file(launch.program.as_ref()),
-            args,
+            launch.codex_daemon,
+            launch.args.clone(),
         )
         .map_err(|message| refused("agent_start_refused", message))?;
         // A start needs the shell to hold the terminal alone.
@@ -8966,5 +8958,66 @@ mod tests {
         let began = std::time::Instant::now();
         assert!(engine.pane_places(Wait::Each(bound)).is_err());
         assert!(began.elapsed() < bound * 3, "{:?}", began.elapsed());
+    }
+
+    #[test]
+    fn a_based_on_codex_copy_passes_no_daemon_through_prepare_start_and_start_agent() {
+        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "mycodex.toml".to_owned(),
+                text: concat!(
+                    "schema = 1\n",
+                    "id = \"mycodex\"\n",
+                    "name = \"My Codex\"\n",
+                    "based_on = \"codex\"\n",
+                    "executables = [\"mycodex\"]\n",
+                    "[start]\n",
+                    "args = [\"--profile\", \"work\"]\n",
+                )
+                .to_owned(),
+            },
+        ]);
+        let holders = Arc::new(Holders::default());
+        holders.idle_shell(41, "zsh");
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        engine.set_agent_definitions(Arc::new(catalog));
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+
+        // Unread Codex capability refuses the based_on = "codex" copy at prepare_start.
+        let err = engine
+            .prepare_start(AgentLaunch {
+                codex_daemon: crate::codex_launch::CodexDaemon::Unknown,
+                ..launch(&pane, "worker", "mycodex", &["resume", "s-1"])
+            })
+            .expect_err("unread capability must refuse a based_on = codex copy");
+        assert_eq!(err, crate::codex_launch::CAPABILITY_UNKNOWN);
+
+        // Present puts --no-daemon first before [start] args and resume args.
+        let resume = engine
+            .prepare_start(AgentLaunch {
+                codex_daemon: crate::codex_launch::CodexDaemon::Present,
+                ..launch(&pane, "worker", "mycodex", &["resume", "s-1"])
+            })
+            .unwrap();
+        engine.start_agent(WAIT, &resume).unwrap();
+        assert_eq!(
+            holders.typed(&pane),
+            "mycodex --no-daemon --profile work resume s-1\r"
+        );
+
+        // Confirmed older Codex omits --no-daemon so older Codex stays usable.
+        let (_, pane2) = engine
+            .create_tab(WAIT, &pane[..pane.find(':').unwrap()], "/w", "t2", false, Env::new())
+            .unwrap();
+        let older = engine
+            .prepare_start(AgentLaunch {
+                codex_daemon: crate::codex_launch::CodexDaemon::Unsupported,
+                ..launch(&pane2, "worker-old", "mycodex", &[])
+            })
+            .unwrap();
+        engine.start_agent(WAIT, &older).unwrap();
+        assert_eq!(holders.typed(&pane2), "mycodex --profile work\r");
     }
 }

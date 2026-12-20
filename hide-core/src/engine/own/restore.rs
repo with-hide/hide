@@ -225,7 +225,10 @@ pub(super) struct Resume {
     /// The name it was started under.
     name: Option<String>,
     session: Option<String>,
-    argv: Vec<String>,
+    /// The resume and launch-choice arguments handed to [`agents::start_argv`]
+    /// when the resume runs, so `[start]` and Codex `--no-daemon` rules apply
+    /// through the same path as every other start.
+    args: Vec<String>,
     /// Set when its own pane runs another command: it resumes in a new tab
     /// opened for it (PRD engine-bundle-4-herdr-removal D-8, B15).
     new_tab: Option<NewTab>,
@@ -245,7 +248,7 @@ impl Resume {
             shown: kind.to_owned(),
             name: None,
             session: Some(session.to_owned()),
-            argv: vec![kind.to_owned()],
+            args: Vec::new(),
             new_tab: None,
             profile: Some(crate::launch::LaunchProfile {
                 id: hide_agent_adapter::ProfileId("p1".to_owned()),
@@ -302,36 +305,44 @@ fn plans(
             )),
             Some(definition) => {
                 let shown = definition.name.clone();
-                match agents::resume_argv(definition, agent.session.as_deref())
-                    .map(|argv| with_launch_choice(argv, launches, restart, agent))
-                {
+                match agents::resume_args(definition, agent.session.as_deref()).map(|args| {
+                    with_launch_choice(args, launches, restart, definition, agent)
+                }) {
                     None => Plan::Shell(format!(
                         "hide: {shown} says no way to resume a conversation, so this pane is a shell now."
                     )),
                     Some(Err(why)) => Plan::Shell(format!(
                         "hide: {shown} was not resumed because {why}; this pane is a shell now."
                     )),
-                    Some(Ok(argv)) => match shell_line::check_resume(&argv) {
-                        Err(why) => Plan::Shell(format!(
-                            "hide: {shown} was not resumed because {why}; this pane is a shell now."
-                        )),
-                        Ok(()) if !running.insert(conversation(agent, &restart.cwd)) => {
-                            Plan::Shell(format!(
-                                "hide: {shown}'s conversation is open in another pane, so this pane is a shell now."
-                            ))
+                    Some(Ok(args)) => {
+                        let candidate = agents::start_argv(
+                            definition,
+                            None,
+                            crate::codex_launch::CodexDaemon::Unsupported,
+                            args.clone(),
+                        );
+                        match candidate.and_then(|argv| shell_line::check_resume(&argv)) {
+                            Err(why) => Plan::Shell(format!(
+                                "hide: {shown} was not resumed because {why}; this pane is a shell now."
+                            )),
+                            Ok(()) if !running.insert(conversation(agent, &restart.cwd)) => {
+                                Plan::Shell(format!(
+                                    "hide: {shown}'s conversation is open in another pane, so this pane is a shell now."
+                                ))
+                            }
+                            Ok(()) => Plan::Resume(Box::new(Resume {
+                                pane: restart.pane.clone(),
+                                kind: definition.id.clone(),
+                                shown,
+                                name: agent.name.clone(),
+                                session: agent.session.clone(),
+                                args,
+                                new_tab: None,
+                                profile: described(launches, restart, agent)
+                                    .and_then(|launch| launch.profile.clone()),
+                            })),
                         }
-                        Ok(()) => Plan::Resume(Box::new(Resume {
-                            pane: restart.pane.clone(),
-                            kind: definition.id.clone(),
-                            shown,
-                            name: agent.name.clone(),
-                            session: agent.session.clone(),
-                            argv,
-                            new_tab: None,
-                            profile: described(launches, restart, agent)
-                                .and_then(|launch| launch.profile.clone()),
-                        })),
-                    },
+                    }
                 }
             }
         };
@@ -340,25 +351,26 @@ fn plans(
     plans
 }
 
-/// `argv`, a resume of `agent` in `restart`'s pane, followed by the model
+/// `args`, a resume of `agent` in `restart`'s pane, followed by the model
 /// and effort its pane's launch record keeps when the record describes it
 /// (`launch_describes`, the rule a pane's row reads the record by). A saved
 /// choice the agent does not take is refused with why, rather than resumed
 /// on another model.
 fn with_launch_choice(
-    mut argv: Vec<String>,
+    mut args: Vec<String>,
     launches: &BTreeMap<String, PaneLaunch>,
     restart: &Restart,
+    definition: &hide_agent_adapter::definition::Definition,
     agent: &PaneAgent,
 ) -> Result<Vec<String>, String> {
     let Some(launch) = described(launches, restart, agent) else {
-        return Ok(argv);
+        return Ok(args);
     };
-    argv.extend(
-        choice_arguments(&agent.kind, &launch.choice)
+    args.extend(
+        choice_arguments(definition.runtime_id(), &launch.choice)
             .map_err(|why| format!("its saved model and effort do not fit it ({why})"))?,
     );
-    Ok(argv)
+    Ok(args)
 }
 
 /// The launch record of `restart`'s pane when it describes `agent`
@@ -951,6 +963,7 @@ impl OwnEngine<'_> {
     /// type is still its pane's saved agent, which the next restore resumes.
     pub(super) fn resume_agents(engine: &std::sync::Weak<super::Shared>, resumes: &[Resume]) {
         let mut shell = None;
+        let mut codex_daemon = None;
         let mut turn: Vec<Resume> = resumes.to_vec();
         for attempt in 1..=RESUME_ATTEMPTS {
             let mut again = Vec::new();
@@ -1015,7 +1028,7 @@ impl OwnEngine<'_> {
                 // report of the resumed agent: a resume that then fails is
                 // said not resumed (`leave_not_resumed`).
                 engine.say_resumed(&resume.pane, &saved);
-                match engine.resume_agent(resume, shell) {
+                match engine.resume_agent(resume, shell, &mut codex_daemon) {
                     Ok(by_name) => crate::diagnostic!(serde_json::json!({
                         "component": "own_engine",
                         "kind": "agent.resumed",
@@ -1110,11 +1123,41 @@ impl OwnEngine<'_> {
     /// (`start_prompt::start_program_file`, asked about the definition's
     /// first executable, the resume's first word); why it went by its name
     /// instead is what it answers, `None` when the file named it.
-    fn resume_agent(&self, resume: &Resume, shell: ShellStart) -> Result<Option<ByName>, String> {
+    fn resume_agent(
+        &self,
+        resume: &Resume,
+        shell: ShellStart,
+        codex_daemon: &mut Option<crate::codex_launch::CodexDaemon>,
+    ) -> Result<Option<ByName>, String> {
+        let catalog = self.shared.definitions.get();
+        let definition = agents::definition(&catalog, &resume.kind)
+            .ok_or_else(|| format!("no agent definition names {}", resume.kind))?;
+        let program = definition
+            .executables
+            .first()
+            .ok_or_else(|| format!("the {} definition names no program", definition.id))?;
         let node = self.node().ok().map(|node| &**node as &dyn NodeLink);
-        let file = match node.zip(resume.argv.first()) {
-            Some((node, program)) => crate::start_prompt::start_program_file(node, program),
+        let file = match node {
+            Some(node) => crate::start_prompt::start_program_file(node, program),
             None => Err(ByName::NodeUnanswered),
+        };
+        let daemon = if crate::codex_launch::needs_kit_answer(definition.runtime_id()) {
+            match *codex_daemon {
+                Some(resolved) => resolved,
+                None => {
+                    let resolved = crate::codex_launch::resolve_on_node(
+                        node,
+                        definition.runtime_id(),
+                        crate::codex_launch::CodexDaemon::Unknown,
+                    );
+                    if resolved != crate::codex_launch::CodexDaemon::Unknown {
+                        *codex_daemon = Some(resolved);
+                    }
+                    resolved
+                }
+            }
+        } else {
+            crate::codex_launch::CodexDaemon::Unknown
         };
         // A profile its machine no longer has, or refuses now, resumes
         // nothing: the pane stays a shell and says why (D-27, B20).
@@ -1123,9 +1166,13 @@ impl OwnEngine<'_> {
             &crate::launch::Request::recorded(&resume.kind, resume.profile.as_ref()),
         )
         .map_err(|refusal| refusal.detail)?;
-        let argv =
-            agents::named_by_file(resume.argv.clone(), launch.agent_file(file.as_ref().ok()));
-        let by_name = (argv.first() == resume.argv.first())
+        let argv = agents::start_argv(
+            definition,
+            launch.agent_file(file.as_ref().ok()),
+            daemon,
+            resume.args.clone(),
+        )?;
+        let by_name = (argv.first().map(String::as_str) == Some(program.as_str()))
             .then(|| file.as_ref().err().copied().unwrap_or(ByName::AsNamed));
         let line = launch.line(argv)?;
         let argv = line.words;
@@ -2086,6 +2133,170 @@ mod tests {
             holders.reserve_count("h1:p1"),
             before_reserves,
             "retry must not call reserve(None) when terminate() hid the incarnation"
+        );
+    }
+
+    struct KitStatusNode {
+        codex_daemon: Option<bool>,
+        kit_calls: AtomicU64,
+    }
+
+    impl NodeLink for KitStatusNode {
+        fn call(
+            &self,
+            call: Call,
+            _timeout: Duration,
+        ) -> Result<hide_node_link::link::LinkAnswer, hide_node_link::link::LinkError> {
+            match call {
+                Call::Directory { path } => Ok(serde_json::json!(path).into()),
+                Call::AgentInstalled { .. } => Ok(serde_json::json!(null).into()),
+                Call::Kit {
+                    action: hide_node_link::protocol::KitAction::Status,
+                    ..
+                } => {
+                    self.kit_calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(serde_json::json!({
+                        "components": [],
+                        "codex_daemon": self.codex_daemon,
+                    })
+                    .into())
+                }
+                _ => Err(hide_node_link::link::LinkError::NotConnected(
+                    "kit status node".to_owned(),
+                )),
+            }
+        }
+    }
+
+    #[test]
+    fn restored_codex_and_based_on_codex_panes_resume_with_no_daemon_when_present() {
+        let root = tempfile::tempdir().unwrap();
+        let node = Arc::new(KitStatusNode {
+            codex_daemon: Some(true),
+            kit_calls: AtomicU64::new(0),
+        });
+        let catalog = Catalog::read(vec![hide_agent_adapter::definition::UserFile::Text {
+            name: "mycodex.toml".to_owned(),
+            text: concat!(
+                "schema = 1\n",
+                "id = \"mycodex\"\n",
+                "name = \"My Codex\"\n",
+                "based_on = \"codex\"\n",
+                "executables = [\"mycodex\"]\n",
+            )
+            .to_owned(),
+        }]);
+        let mut place = make_place(root.path());
+        place.node = Arc::clone(&node) as Arc<dyn NodeLink>;
+        place.definitions = Arc::new(catalog);
+        let s1 = "00000000-0000-4000-8000-000000000011";
+        let s2 = "00000000-0000-4000-8000-000000000012";
+        write_saved_session(
+            &place.engine_dir,
+            &place.home,
+            &[("h1:p1", Some(("codex", s1))), ("h1:p2", Some(("mycodex", s2)))],
+        );
+        let holders = RetryHolders::new(HolderRecovery::default(), 600);
+        let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
+        engine.wait_restored(Duration::from_secs(10)).unwrap();
+
+        let line1 = holders
+            .wait_for_typed("h1:p1", s1, Duration::from_secs(10))
+            .expect("codex resume typed");
+        let line2 = holders
+            .wait_for_typed("h1:p2", s2, Duration::from_secs(10))
+            .expect("based_on = codex resume typed");
+        assert!(
+            line1.contains(&format!("codex --no-daemon resume {s1}")),
+            "restored codex must pass --no-daemon: {line1:?}"
+        );
+        assert!(
+            line2.contains(&format!("mycodex --no-daemon resume {s2}")),
+            "restored based_on = codex copy must pass --no-daemon: {line2:?}"
+        );
+        assert_eq!(
+            node.kit_calls.load(Ordering::SeqCst),
+            1,
+            "one confirmed kit status serves every Codex pane in the restore pass"
+        );
+    }
+
+    #[test]
+    fn restored_older_codex_omits_no_daemon_and_unread_codex_is_left_not_resumed() {
+        let s_old = "00000000-0000-4000-8000-000000000021";
+        let root_old = tempfile::tempdir().unwrap();
+        let mut place_old = make_place(root_old.path());
+        place_old.node = Arc::new(KitStatusNode {
+            codex_daemon: Some(false),
+            kit_calls: AtomicU64::new(0),
+        });
+        write_saved_session(
+            &place_old.engine_dir,
+            &place_old.home,
+            &[("h1:p1", Some(("codex", s_old)))],
+        );
+        let holders_old = RetryHolders::new(HolderRecovery::default(), 700);
+        let engine_old =
+            OwnEngine::open(Arc::clone(&holders_old) as Arc<dyn PaneHolders>, place_old).unwrap();
+        engine_old.wait_restored(Duration::from_secs(10)).unwrap();
+        let line_old = holders_old
+            .wait_for_typed("h1:p1", s_old, Duration::from_secs(10))
+            .expect("older codex resume typed");
+        assert!(
+            line_old.contains(&format!("codex resume {s_old}"))
+                && !line_old.contains("--no-daemon"),
+            "confirmed older codex must resume without --no-daemon: {line_old:?}"
+        );
+
+        let s_unread = "00000000-0000-4000-8000-000000000022";
+        let root_unread = tempfile::tempdir().unwrap();
+        let mut place_unread = make_place(root_unread.path());
+        place_unread.node = Arc::new(KitStatusNode {
+            codex_daemon: None,
+            kit_calls: AtomicU64::new(0),
+        });
+        write_saved_session(
+            &place_unread.engine_dir,
+            &place_unread.home,
+            &[("h1:p1", Some(("codex", s_unread)))],
+        );
+        let holders_unread = RetryHolders::new(HolderRecovery::default(), 800);
+        let engine_unread = OwnEngine::open(
+            Arc::clone(&holders_unread) as Arc<dyn PaneHolders>,
+            place_unread,
+        )
+        .unwrap();
+        let changed = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let signal = Arc::clone(&changed);
+        engine_unread.changes(crate::engine::Wake::new(move || {
+            let mut count = signal.0.lock().unwrap();
+            *count += 1;
+            signal.1.notify_all();
+        }));
+        engine_unread.wait_restored(Duration::from_secs(10)).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = changed.0.lock().unwrap();
+        loop {
+            let session = engine_unread
+                .session(Wait::Each(Duration::from_secs(5)))
+                .unwrap();
+            if let Some(left) = session.not_resumed.iter().find(|n| n.pane_id == "h1:p1") {
+                assert!(
+                    left.why.contains(crate::codex_launch::CAPABILITY_UNKNOWN),
+                    "expected codex_capability_unknown in not_resumed, got {left:?}"
+                );
+                break;
+            }
+            let left_time = deadline
+                .checked_duration_since(Instant::now())
+                .expect("unread codex must settle as not_resumed");
+            let (next, _) = changed.1.wait_timeout(seen, left_time).unwrap();
+            seen = next;
+        }
+        assert!(
+            holders_unread.typed.0.lock().unwrap().is_empty(),
+            "unread codex must never type a bare resume line"
         );
     }
 }

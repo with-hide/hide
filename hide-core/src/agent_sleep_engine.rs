@@ -490,12 +490,14 @@ pub(crate) fn start_launched(
             passing: false,
         };
     }
+    let codex_daemon =
+        crate::codex_launch::resolve_on_node(Some(node), &request.kind, request.codex_daemon);
     let start = match engine.prepare_start(AgentLaunch {
         pane_id: request.pane_id.clone(),
         name: request.name.clone(),
         launch,
         args: request.args.clone(),
-        codex_daemon: request.codex_daemon,
+        codex_daemon,
         wakes: true,
         program: crate::start_prompt::start_program_of(engine, node, &request.kind),
         prompt: None,
@@ -1682,5 +1684,103 @@ mod tests {
             WakeOutcome::Failed { ref reason, ref detail, passing: false } if reason == WAKE_FOLDER_MISSING && detail.contains("/nonexistent/agent-sleep-test")
         ));
         assert!(fake.methods().is_empty());
+    }
+
+    #[test]
+    fn a_codex_wake_refreshes_stale_and_unread_capability_from_the_node() {
+        struct KitNode(Option<bool>);
+        impl NodeLink for KitNode {
+            fn call(
+                &self,
+                call: hide_node_link::protocol::Call,
+                _timeout: Duration,
+            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+                match call {
+                    hide_node_link::protocol::Call::Kit {
+                        action: hide_node_link::protocol::KitAction::Status,
+                        ..
+                    } => Ok(json!({
+                        "components": [],
+                        "codex_daemon": self.0,
+                    })
+                    .into()),
+                    hide_node_link::protocol::Call::AgentInstalled { .. } => Ok(json!(null).into()),
+                    other => Err(crate::node_access::LinkError::NotConnected(format!(
+                        "{other:?}"
+                    ))),
+                }
+            }
+        }
+
+        for (case, cached, reported, expected_args) in [
+            (
+                "stale Unsupported upgraded to Present",
+                crate::codex_launch::CodexDaemon::Unsupported,
+                Some(true),
+                Some(json!(["--no-daemon", "resume", "abc"])),
+            ),
+            (
+                "unread Unknown resolved to Present",
+                crate::codex_launch::CodexDaemon::Unknown,
+                Some(true),
+                Some(json!(["--no-daemon", "resume", "abc"])),
+            ),
+            (
+                "confirmed older Codex stays without flag",
+                crate::codex_launch::CodexDaemon::Unsupported,
+                Some(false),
+                Some(json!(["resume", "abc"])),
+            ),
+            (
+                "stale Unsupported that became unreadable refuses",
+                crate::codex_launch::CodexDaemon::Unsupported,
+                None,
+                None,
+            ),
+        ] {
+            let fake = FakeEngine::start(|method, _| match method {
+                "renew_holder" => reply(HolderRenewal::Current),
+                "pane_processes" => process_info(42, 42),
+                "start_agent" => reply(crate::engine::StartedAgent {
+                    pane_id: "w1:p1".into(),
+                    terminal_id: Some("term_1".into()),
+                }),
+                other => panic!("unexpected {other} in {case}"),
+            });
+            let outcome = start_agent(
+                fake.engine().as_ref(),
+                &KitNode(reported),
+                &WakeRequest {
+                    codex_daemon: cached,
+                    profile: None,
+                    pane_id: "w1:p1".into(),
+                    kind: "codex".into(),
+                    name: "one".into(),
+                    mode: WakeMode::Resume,
+                    args: vec!["resume".into(), "abc".into()],
+                    cwd: None,
+                    session_id: None,
+                },
+            );
+            match expected_args {
+                Some(expected) => {
+                    assert_eq!(outcome, WakeOutcome::Started, "{case}");
+                    let starts = fake.calls_of("start_agent");
+                    assert_eq!(starts.len(), 1, "{case}");
+                    assert_eq!(starts[0]["args"], expected, "{case}");
+                }
+                None => {
+                    assert!(
+                        matches!(
+                            outcome,
+                            WakeOutcome::Failed { ref reason, .. }
+                                if reason == crate::codex_launch::CAPABILITY_UNKNOWN
+                        ),
+                        "{case}: {outcome:?}"
+                    );
+                    assert!(fake.methods().is_empty(), "{case}");
+                }
+            }
+        }
     }
 }

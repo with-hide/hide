@@ -39,7 +39,7 @@ const PUMP_TICK: Duration = Duration::from_millis(250);
 const KIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Where the core's own machine links `hide`, under its node's home.
-const LOCAL_CLI_DIR: &str = "~/.local/bin";
+pub(crate) const LOCAL_CLI_DIR: &str = "~/.local/bin";
 
 /// The hook diagnosis is two small file reads.
 const HOOK_DIAGNOSIS_TIMEOUT: Duration = Duration::from_secs(10);
