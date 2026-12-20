@@ -1278,6 +1278,9 @@ impl Runtime {
         if let Some(line) = self.desk.threads.line(thread)
             && !line.reporting
             && !threads::has_work(line, &facts)
+            // Words it still owes a bot of its talk are handed from memory
+            // (PRD bot-to-bot-talk 3).
+            && !talk::owes(line)
         {
             self.desk.threads.drop_body(thread);
         }

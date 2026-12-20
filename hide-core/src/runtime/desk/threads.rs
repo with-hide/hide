@@ -336,7 +336,9 @@ impl Threads {
     /// id never falls back to it as it does for display.
     pub(super) fn history(&self, bot: &str) -> impl DoubleEndedIterator<Item = &ThreadLine> {
         self.lines().filter(move |line| {
-            (line.source.is_none() || line.is_conversation()) && recorded_bot(line) == bot
+            (line.source.is_none() || line.is_conversation())
+                && line.listed()
+                && recorded_bot(line) == bot
         })
     }
 
@@ -2471,7 +2473,12 @@ impl Runtime {
             {
                 hide_desk::Recent::default()
             }
-            Some(line) => self.desk_bot_recent_threads(recorded_bot(line), Some(thread)),
+            // A thread runs as its seat's bot, which recalls its own room's
+            // threads, a guest the room it comes from (PRD bot-to-bot-talk).
+            Some(line) => self.desk_bot_recent_threads(
+                self.desk.bots.owner(line.seat_bot()),
+                Some(thread),
+            ),
             None => hide_desk::Recent::default(),
         }
     }
