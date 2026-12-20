@@ -1895,7 +1895,9 @@ mod tests {
     #[test]
     fn a_seat_the_sandbox_blocked_hears_to_run_the_command_outside_it() {
         use std::io::{Error, ErrorKind};
-        assert!(refused_by_sandbox(&Error::from(ErrorKind::PermissionDenied)));
+        assert!(refused_by_sandbox(&Error::from(
+            ErrorKind::PermissionDenied
+        )));
         #[cfg(unix)]
         assert!(refused_by_sandbox(&Error::from_raw_os_error(libc::EPERM)));
         let nothing_listens = Error::from(ErrorKind::ConnectionRefused);
