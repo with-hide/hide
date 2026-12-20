@@ -146,13 +146,15 @@ pub(super) fn row_talk(line: &ThreadLine) -> Option<DeskThreadTalk> {
     })
 }
 
-/// Whether `3번 더` stands on thread `line`'s question: its talk ran out
-/// with a call held and its last turn's question still waits (PRD 4). The
-/// one answer the row, the ask line and the press read.
+/// Whether `3번 더` stands on thread `line`'s question: its talk used up
+/// its count, ended in no conclusion, and a question waits in it, the last
+/// turn's or one a bot asked at once without trying another call, so with
+/// a call held or none (PRD 4). The one answer the row, the ask line and
+/// the press read.
 pub(super) fn more_stands(line: &ThreadLine) -> bool {
     line.talk
         .as_ref()
-        .is_some_and(|talk| talk.out() && talk.held.is_some() && talk.last_turn)
+        .is_some_and(|talk| talk.out() && talk.ended.is_none())
         && line.ask.is_some()
 }
 
@@ -358,12 +360,16 @@ impl Runtime {
         let target_line = self.desk.threads.line(target).ok_or("thread_not_found")?;
         let route = self.talk_route(target_line, &to)?;
         let total = self.desk_talk_total(target_line.bot.as_deref());
+        // The turn `3번 더` woke with no call held goes on in the talk the
+        // press raised.
+        let pressed = matches!(&talking, Some(Talking::Person { item })
+            if here == target && target_line.talk.as_ref().is_some_and(|talk| talk.more_at == Some(*item)));
         // A person's message or an automation run starts the talk it calls
         // in; a call answers in the talk it came from; and the room's bot
         // that called answers while its talk has calls left (the widened
         // `work_message`, PRD 4).
         let start = match (&talking, seat_of) {
-            (Some(Talking::Person { item }), None) => Some(TalkStart::Message {
+            (Some(Talking::Person { item }), None) if !pressed => Some(TalkStart::Message {
                 thread: here,
                 item: *item,
             }),
@@ -387,7 +393,7 @@ impl Runtime {
                         .calls
                         .iter()
                         .any(|one| one.n == call.n && one.from == *by && one.to == from),
-                    Some(Talking::Person { .. }) => seat_of.is_some(),
+                    Some(Talking::Person { .. }) => seat_of.is_some() || pressed,
                     // The room's bot answers a call it took from that
                     // thread this turn, the person's answer to its question
                     // included; its count decides below, so a talk that ran
@@ -987,10 +993,14 @@ impl Runtime {
         let last = talk.is_some_and(|talk| {
             talk.last_turn && talk.held.as_ref().is_some_and(|held| held.item == item)
         });
+        // `3번 더` with no call held: the press itself, to the bot that asked,
+        // never the held call it sent, which is a call by then.
+        let pressed = call.is_none() && talk.is_some_and(|talk| talk.more_at == Some(item));
         let answered = answered_question(&body.conversation.items, item);
         let caller = matches!(to, Route::Caller(_));
         let words = match (answered, author, call) {
             _ if last => last_prompt(thread, talk?.total, caller, text),
+            _ if pressed => more_prompt(thread, talk?, caller),
             (Some(question), ..) => format!(
                 "The operator answered your question in thread #{thread}: \"{question}\"\nTheir answer:\n{text}"
             ),
@@ -1001,6 +1011,13 @@ impl Runtime {
                 call_prompt(name, id, thread, talk?, call.n, text)
             }
             _ => person_prompt(thread, caller, text),
+        };
+        // Once `3번 더` raised the count, every bot woken in the talk hears
+        // that calls are open again, so the last turn's note that none can
+        // be called stops in its session (PRD 4).
+        let words = match talk.and_then(open_again) {
+            Some(open) if !last && !pressed => format!("{words}\n\n{open}"),
+            _ => words,
         };
         Some(Handed {
             author: author.clone(),
@@ -1114,59 +1131,120 @@ impl Runtime {
     }
 
     /// `3번 더` on thread `thread`'s question (PRD 3, 4): three more calls,
-    /// the call the count stopped goes as that talk's next, and the question
-    /// closes as answered; the bot that asked is not woken for the press.
-    /// Refused `desk_talk_not_out` unless its talk ran out with a call held
-    /// and its last question waits.
+    /// and the question closes as answered. The call the count stopped goes
+    /// as that talk's next, with no turn of the bot that asked for the
+    /// press; with no call held, the press goes to the bot that asked, as
+    /// the person's word that it may call again. Refused
+    /// `desk_talk_not_out` unless its talk ran out and its question waits.
     pub(super) fn desk_talk_more(&mut self, thread: u64) -> Result<u64, &'static str> {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         if !more_stands(line) {
             return Err("desk_talk_not_out");
         }
-        // The bot the held call goes to still takes it, by the way it goes
-        // now, before anything changes.
+        // The bot it goes to still takes it, by the way it goes now, before
+        // anything changes.
         let before = line.talk.clone().ok_or("desk_talk_not_out")?;
-        let to = before.held.as_ref().ok_or("desk_talk_not_out")?.to.clone();
+        let to = match &before.held {
+            Some(held) => held.to.clone(),
+            None => self.desk_asker(line).ok_or("desk_talk_not_out")?,
+        };
         self.desk.bots.live(Some(&to))?;
         let route = self.talk_route(line, &to)?;
-        let line = self
+        let talk = self
             .desk
             .threads
             .line_mut(thread)
-            .ok_or("thread_not_found")?;
-        let talk = line.talk.as_mut().ok_or("desk_talk_not_out")?;
-        let held = talk.more().flatten().ok_or("desk_talk_not_out")?;
-        let Ok(Called::New(n)) = talk.call(&held.from, &held.to, &held.intent) else {
-            line.talk = Some(before);
-            return Err("desk_talk_not_out");
-        };
-        talk.placed(&held.from, &held.intent, held.item);
-        // The held message is a call from now, which is how its bot is
-        // handed it: as a call it may answer or call back on.
-        let call = DeskCall {
-            to: held.to.clone(),
-            n,
-        };
-        self.desk_talk_mark_call(thread, held.item, Some(call));
-        if let Err(code) = self.desk_talk_hand(thread, route, &held.to, held.item) {
-            self.desk_talk_mark_call(thread, held.item, None);
-            if let Some(line) = self.desk.threads.line_mut(thread) {
-                line.talk = Some(before);
+            .and_then(|line| line.talk.as_mut())
+            .ok_or("desk_talk_not_out")?;
+        let held = talk.more().ok_or("desk_talk_not_out")?;
+        let (item, n) = match held {
+            Some(held) => {
+                let Ok(Called::New(n)) = talk.call(&held.from, &held.to, &held.intent) else {
+                    self.desk_talk_restore(thread, before);
+                    return Err("desk_talk_not_out");
+                };
+                talk.placed(&held.from, &held.intent, held.item);
+                talk.more_at = Some(held.item);
+                // The held message is a call from now, which is how its bot
+                // is handed it: as a call it may answer or call back on.
+                let call = DeskCall {
+                    to: held.to.clone(),
+                    n,
+                };
+                self.desk_talk_mark_call(thread, held.item, Some(call));
+                if let Err(code) = self.desk_talk_hand(thread, route, &held.to, held.item) {
+                    self.desk_talk_mark_call(thread, held.item, None);
+                    self.desk_talk_restore(thread, before);
+                    return Err(code);
+                }
+                (0, Some(n))
             }
-            return Err(code);
-        }
-        self.desk_ask_settled_by_more(thread);
+            None => {
+                let words = super::ask::more_words(self.interface_language());
+                let item = match self.desk_talk_place(
+                    thread,
+                    DeskThreadOpener::default(),
+                    words,
+                    None,
+                    None,
+                    (Vec::new(), Vec::new()),
+                ) {
+                    Ok(item) => item,
+                    Err(code) => {
+                        self.desk_talk_restore(thread, before);
+                        return Err(code);
+                    }
+                };
+                if let Some(talk) = self
+                    .desk
+                    .threads
+                    .line_mut(thread)
+                    .and_then(|line| line.talk.as_mut())
+                {
+                    talk.more_at = Some(item);
+                }
+                if let Err(code) = self.desk_talk_hand(thread, route, &to, item) {
+                    if let Some(body) = self.desk.threads.body_mut(thread) {
+                        body.conversation.items.retain(|one| one.id() != item);
+                    }
+                    self.desk_talk_restore(thread, before);
+                    return Err(code);
+                }
+                (item, None)
+            }
+        };
+        self.desk_ask_settled_by_more(thread, item);
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.talk_more",
             "thread": thread,
             "call": n,
+            "to": to,
         }));
         self.desk.threads.changed(thread);
         self.desk_talk_hand_owed();
         self.desk_talk_hand_rooms();
         self.desk_changed();
         Ok(thread)
+    }
+
+    /// Thread `thread`'s talk as it was before a `3번 더` that reached no one.
+    fn desk_talk_restore(&mut self, thread: u64, before: ThreadTalk) {
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.talk = Some(before);
+        }
+    }
+
+    /// The bot whose question waits in thread `line`: the one the question
+    /// names, a guest or the room's bot that called, else the bot of the
+    /// thread's own seat.
+    pub(super) fn desk_asker(&self, line: &ThreadLine) -> Option<String> {
+        let ask = line.ask.as_ref()?;
+        Some(
+            ask.by
+                .clone()
+                .unwrap_or_else(|| self.desk.bots.owner(line.seat_bot()).to_owned()),
+        )
     }
 
     /// Message `item` of thread `thread` is call `call`, or no call.
@@ -1207,8 +1285,9 @@ impl Runtime {
         }
         if room {
             for (target, item) in talked.taken {
-                if !talked.called.contains(&target) {
-                    self.desk_talk_conclude(target, item, |talk| !talk.last_turn);
+                if !talked.called.contains(&target) && !self.desk_talk_last_turn_ended(target, item)
+                {
+                    self.desk_talk_conclude(target, item, &me, |talk| !talk.last_turn);
                 }
             }
             return;
@@ -1216,29 +1295,70 @@ impl Runtime {
         if talked.called.contains(&host) {
             return;
         }
-        let Some(Talking::Call { from, call }) = talked.talking else {
-            return;
-        };
         let Some(talk) = self
             .desk
             .threads
-            .line_mut(host)
-            .and_then(|line| line.talk.as_mut())
+            .line(host)
+            .and_then(|line| line.talk.as_ref())
         else {
             return;
         };
-        let ours = talk
-            .calls
-            .iter()
-            .any(|one| one.n == call.n && one.from == from && one.to == me);
+        // A turn that answered a call, or the lead's turn `3번 더` woke with
+        // no call held, and called no one.
+        let ours = match talked.talking {
+            Some(Talking::Call { from, call }) => talk
+                .calls
+                .iter()
+                .any(|one| one.n == call.n && one.from == from && one.to == me),
+            Some(Talking::Person { item }) => host == thread && talk.more_at == Some(item),
+            _ => false,
+        };
         if ours {
-            self.desk_talk_conclude(host, reply.unwrap_or_default(), |_| true);
+            self.desk_talk_conclude(host, reply.unwrap_or_default(), &me, |_| true);
         }
     }
 
+    /// The room's turn that took item `item` of thread `thread` was that
+    /// talk's last turn, handed the call its count stopped: it ends here,
+    /// before or after a `3번 더`, and concludes nothing.
+    fn desk_talk_last_turn_ended(&mut self, thread: u64, item: u64) -> bool {
+        let Some(talk) = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .and_then(|line| line.talk.as_mut())
+            .filter(|talk| {
+                talk.last_turn
+                    && (talk.held.as_ref().is_some_and(|held| held.item == item)
+                        || talk.more_at == Some(item))
+            })
+        else {
+            return false;
+        };
+        talk.last_turn = false;
+        self.desk.threads.line_changed(thread);
+        true
+    }
+
     /// Thread `thread`'s talk ends at item `item`, once, when `ends` says
-    /// so of it.
-    fn desk_talk_conclude(&mut self, thread: u64, item: u64, ends: impl Fn(&ThreadTalk) -> bool) {
+    /// so of it, by the turn of bot `me`. A turn that asked the person in a
+    /// talk whose count is used up ends nothing: its question carries
+    /// `3번 더` (PRD 4).
+    fn desk_talk_conclude(
+        &mut self,
+        thread: u64,
+        item: u64,
+        me: &str,
+        ends: impl Fn(&ThreadTalk) -> bool,
+    ) {
+        let Some(line) = self.desk.threads.line(thread) else {
+            return;
+        };
+        if line.talk.as_ref().is_some_and(ThreadTalk::out)
+            && self.desk_asker(line).as_deref() == Some(me)
+        {
+            return;
+        }
         let Some(talk) = self
             .desk
             .threads
@@ -1421,6 +1541,36 @@ fn last_prompt(thread: u64, total: u32, room: bool, body: &str) -> String {
          <question>{thread_flag} --option <answer> --option <answer>`. No bot can be called in \
          this turn."
     )
+}
+
+/// What reaches the bot that asked when the person pressed `3번 더` on its
+/// question and no call was held (PRD 4): the count it may call within now.
+fn more_prompt(thread: u64, talk: &ThreadTalk, room: bool) -> String {
+    let thread_flag = if room {
+        format!(" --thread {thread}")
+    } else {
+        String::new()
+    };
+    format!(
+        "[Thread #{thread}: the operator pressed `3번 더` on your question]\n\
+         {open} Go on with the talk: call a bot with `hide thread call <bot>{thread_flag} --body \
+         <text> --intent <key>` and end your turn, or answer without calling to end the talk.",
+        open = open_again(talk).unwrap_or_default(),
+    )
+}
+
+/// The line that tells a bot woken after `3번 더` that calls are open again,
+/// with the count left; none before any `3번 더` or once the count is used
+/// up again. The one place a woken bot is told the count reopened.
+fn open_again(talk: &ThreadTalk) -> Option<String> {
+    (talk.more_at.is_some() && talk.left() > 0).then(|| {
+        format!(
+            "The operator added calls with `3번 더`: the earlier note that no bot can be called \
+             no longer holds, and you may call again, {left} of {total} calls left.",
+            left = talk.left(),
+            total = talk.total,
+        )
+    })
 }
 
 impl Runtime {
@@ -2066,7 +2216,11 @@ mod tests {
         assert!(ask.more);
         assert_eq!(ask.asker.as_deref(), Some("hide"));
         call(&mut runtime, json!({"talk_more": {"thread": thread}})).unwrap();
+        // The press came while the room's last turn still ran (seen live):
+        // its end concludes nothing.
+        said(&mut runtime, room_seat, last.tag, "");
         let more = talk(&runtime, thread);
+        assert!(more.ended.is_none() && !more.last_turn);
         assert_eq!((more.used, more.total, more.held.is_none()), (3, 5, true));
         assert!(runtime.desk.threads.line(thread).unwrap().ask.is_none());
         let items = runtime.test_thread_items(thread).unwrap();
@@ -2085,9 +2239,181 @@ mod tests {
             call(&mut runtime, json!({"talk_more": {"thread": thread}})),
             Err("desk_talk_not_out".into())
         );
+        // Verify finding 1 (talk-fixes): the lead calls the room's bot back
+        // within the three more, and the room's bot, whose last turn was
+        // told no bot can be called, is told calls are open again and calls.
         let lead_seat = runtime.desk.seats.of(thread).unwrap();
-        said(&mut runtime, lead_seat, again.tag, "①로 짧게 썼어요.");
+        let back = run(
+            &mut runtime,
+            &lead,
+            &calling("hide", "②도 볼까요?", "ask-hide-again", None),
+        )
+        .unwrap();
+        assert_eq!(back["call"].as_u64(), Some(4));
+        said(&mut runtime, lead_seat, again.tag, "");
+        assert!(!runtime.tick_desk_results(u64::MAX));
+        let woken = sent(&received);
+        assert_eq!(woken.thread, room.thread);
+        assert!(woken.text.contains("call 4 of 5"), "{}", woken.text);
+        assert!(
+            woken.text.contains("no longer holds")
+                && woken.text.contains("you may call again, 1 of 5 calls left"),
+            "{}",
+            woken.text
+        );
+        let last = run(
+            &mut runtime,
+            &caller,
+            &calling("b1", "①로, 짧게", "answer-again", Some(thread)),
+        )
+        .unwrap();
+        assert_eq!(last["call"].as_u64(), Some(5));
+        said(&mut runtime, room_seat, woken.tag, "");
+        runtime.desk_dispatch();
+        let fifth = sent(&received);
+        assert_eq!(fifth.thread, thread);
+        // The count is used up again: no bot is told calls are open.
+        assert!(!fifth.text.contains("no longer holds"), "{}", fifth.text);
+        said(&mut runtime, lead_seat, fifth.tag, "①로 짧게 썼어요.");
         assert!(talk(&runtime, thread).ended.is_some());
+    }
+
+    /// Verify finding 2 (talk-fixes): the call that uses the last of the
+    /// count wakes the room's bot, which asks at once without trying
+    /// another call. Nothing is held, yet its question carries `3번 더` and
+    /// its asking turn ends no talk; the press adds three, answers the card
+    /// and wakes the bot that asked, told it may call again, and it calls.
+    #[test]
+    fn a_used_up_talk_s_question_with_no_call_held_carries_three_more_that_lets_the_room_call() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        runtime.desk.bots.list.bots[0].talk_limit = Some(2);
+        let (room, room_seat, caller) = room_turn(&mut runtime, &received, "공지 맞춰 줘");
+        let opened = run(
+            &mut runtime,
+            &caller,
+            &calling("b1", "공지 한 줄", "note", None),
+        )
+        .unwrap();
+        let thread = opened["thread"].as_u64().unwrap();
+        said(&mut runtime, room_seat, room.tag, "");
+        let work = sent(&received);
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        let lead = caller_in(&mut runtime, seat);
+        run(
+            &mut runtime,
+            &lead,
+            &calling("hide", "①과 ② 중 어느 쪽?", "ask-hide", None),
+        )
+        .unwrap();
+        said(&mut runtime, seat, work.tag, "");
+        assert!(!runtime.tick_desk_results(u64::MAX));
+        let asked = sent(&received);
+        assert!(asked.text.contains("call 2 of 2"), "{}", asked.text);
+        let device = runtime.node.as_str().to_owned();
+        runtime
+            .desk_thread_ask_in(
+                &device,
+                &caller,
+                ("어느 쪽으로 낼까요?", &["①".into(), "②".into()]),
+                None,
+                Some(thread),
+            )
+            .unwrap();
+        said(&mut runtime, room_seat, asked.tag, "");
+        let out = talk(&runtime, thread);
+        assert!(out.out() && out.held.is_none() && !out.last_turn);
+        assert!(out.ended.is_none(), "the asking turn concluded the talk");
+        assert!(more_stands(runtime.desk.threads.line(thread).unwrap()));
+        runtime.compose_desk_threads();
+        let asks = &runtime.snapshot.desk_threads.as_deref().unwrap().asks;
+        assert!(asks.iter().any(|ask| ask.thread == thread && ask.more));
+        call(&mut runtime, json!({"talk_more": {"thread": thread}})).unwrap();
+        let more = talk(&runtime, thread);
+        assert_eq!((more.used, more.total), (2, 5));
+        assert!(runtime.desk.threads.line(thread).unwrap().ask.is_none());
+        runtime.desk_dispatch();
+        let pressed = sent(&received);
+        assert_eq!(pressed.thread, room.thread);
+        assert!(
+            pressed.text.contains("pressed `3번 더`")
+                && pressed
+                    .text
+                    .contains("you may call again, 3 of 5 calls left")
+                && pressed.text.contains(&format!("--thread {thread}")),
+            "{}",
+            pressed.text
+        );
+        let again = run(
+            &mut runtime,
+            &caller,
+            &calling("b1", "①로 가되 짧게", "answer", Some(thread)),
+        )
+        .unwrap();
+        assert_eq!(again["call"].as_u64(), Some(3));
+        assert_eq!(
+            call(&mut runtime, json!({"talk_more": {"thread": thread}})),
+            Err("desk_talk_not_out".into())
+        );
+    }
+
+    /// Verify finding 2 (talk-fixes), its lead: the room's only call wakes
+    /// the lead, which asks in its thread at once and so ends no talk; the
+    /// press wakes the lead in the talk it raised, never a new one, where
+    /// it calls back within the count.
+    #[test]
+    fn a_lead_that_asked_with_no_call_held_is_woken_by_three_more_and_calls_in_the_same_talk() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        runtime.desk.bots.list.bots[0].talk_limit = Some(1);
+        let (room, room_seat, caller) = room_turn(&mut runtime, &received, "공지 맞춰 줘");
+        let opened = run(
+            &mut runtime,
+            &caller,
+            &calling("b1", "공지 한 줄", "note", None),
+        )
+        .unwrap();
+        let thread = opened["thread"].as_u64().unwrap();
+        said(&mut runtime, room_seat, room.tag, "");
+        let work = sent(&received);
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        let lead = caller_in(&mut runtime, seat);
+        let device = runtime.node.as_str().to_owned();
+        runtime
+            .desk_thread_ask_in(
+                &device,
+                &lead,
+                ("①과 ② 중 어느 쪽?", &[] as &[String]),
+                None,
+                None,
+            )
+            .unwrap();
+        said(&mut runtime, seat, work.tag, "");
+        let out = talk(&runtime, thread);
+        assert!(out.out() && out.held.is_none() && out.ended.is_none());
+        let start = out.start.clone();
+        call(&mut runtime, json!({"talk_more": {"thread": thread}})).unwrap();
+        runtime.desk_dispatch();
+        let pressed = sent(&received);
+        assert_eq!(pressed.thread, thread);
+        assert!(
+            pressed
+                .text
+                .contains("you may call again, 3 of 4 calls left"),
+            "{}",
+            pressed.text
+        );
+        let back = run(
+            &mut runtime,
+            &lead,
+            &calling("hide", "①로 할까요?", "ask-hide", None),
+        )
+        .unwrap();
+        assert_eq!(back["call"].as_u64(), Some(2));
+        let raised = talk(&runtime, thread);
+        assert_eq!((raised.start, raised.used, raised.total), (start, 2, 4));
+        said(&mut runtime, seat, pressed.tag, "");
+        assert!(talk(&runtime, thread).ended.is_none());
     }
 
     /// PRD 3, 화면 7, and the Conductor's rule for the guest's seat: the

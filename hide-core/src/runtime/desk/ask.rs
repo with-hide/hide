@@ -432,9 +432,10 @@ impl Runtime {
 
     /// `3번 더` answered thread `thread`'s question (PRD bot-to-bot-talk 4):
     /// its card keeps the press as its answer and its line leaves 내 차례 and
-    /// the phone's notices, as an answer does, with no turn of the bot that
-    /// asked.
-    pub(super) fn desk_ask_settled_by_more(&mut self, thread: u64) {
+    /// the phone's notices, as an answer does. `message` is the press as
+    /// the bot that asked was handed it, 0 when the press sent a held call
+    /// and woke no one for itself.
+    pub(super) fn desk_ask_settled_by_more(&mut self, thread: u64, message: u64) {
         let words = more_words(self.interface_language()).to_owned();
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
@@ -454,7 +455,7 @@ impl Runtime {
                 choice: None,
                 text: words,
                 at_ms: crate::links::now_ms(),
-                message: 0,
+                message,
                 author: crate::model::DeskThreadOpener::default(),
             });
         }
@@ -626,7 +627,7 @@ fn screen_path_note(language: crate::model::InterfaceLanguage) -> &'static str {
 
 /// The words `3번 더` stands as on the card it answered, in the core's
 /// interface language.
-fn more_words(language: crate::model::InterfaceLanguage) -> &'static str {
+pub(super) fn more_words(language: crate::model::InterfaceLanguage) -> &'static str {
     use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
     match language {
         English => "3 more exchanges",

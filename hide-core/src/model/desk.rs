@@ -2799,8 +2799,9 @@ pub struct DeskThreadTalk {
     /// person is left.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
-    /// `3번 더` stands on its question: a press (`talk_more`) adds three
-    /// calls and sends the call the count stopped.
+    /// `3번 더` stands on its question, with a call held or none: a press
+    /// (`talk_more`) adds three calls and sends the call the count stopped,
+    /// or, with none held, wakes the bot that asked to call again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
     /// The reply that concluded it, a turn that called nobody, which went
