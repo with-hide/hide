@@ -7,7 +7,7 @@
 // its own frame document, because those layers are fixed-position and modal:
 // in the page they would cover and lock every other cell.
 
-import { ArrowRightIcon, CopyIcon, FolderIcon, FolderOpenIcon, Loader2Icon, PlusIcon, SearchIcon, SettingsIcon, TrashIcon } from "lucide-react";
+import { ArrowRightIcon, CopyIcon, FolderIcon, FolderOpenIcon, GitPullRequestIcon, Loader2Icon, PlusIcon, SearchIcon, SettingsIcon, TrashIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { DESK_SCENES } from "./DeskScene";
 import { DESK_THREAD_SCENES } from "./DeskThreadScene";
@@ -463,8 +463,9 @@ function GalleryTintChips() {
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      <ToggleChip defaultPressed variant="tint" size="xs" className="tabular-nums">PR 있는 것 3</ToggleChip>
-      <ToggleChip variant="tint" size="xs" className="tabular-nums">PR 있는 것 3</ToggleChip>
+      {/* The sidebar 태스크 list's PR filter: the PR mark and its count, its name `PR 있는 것` its hint and accessible name. */}
+      <ToggleChip defaultPressed variant="tint" size="xs" aria-label="PR 있는 것 117" className="gap-xxs tabular-nums"><GitPullRequestIcon aria-hidden="true" className="size-(--size-pr-icon)" />117</ToggleChip>
+      <ToggleChip variant="tint" size="xs" aria-label="PR 있는 것 117" className="gap-xxs tabular-nums"><GitPullRequestIcon aria-hidden="true" className="size-(--size-pr-icon)" />117</ToggleChip>
     </div>
   );
 }

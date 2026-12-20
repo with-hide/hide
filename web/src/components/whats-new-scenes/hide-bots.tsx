@@ -234,7 +234,7 @@ export function HideBotsScene({ at }: SceneProps) {
     <div ref={scene} className={cn("relative flex overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-bots" data-scene-beat={beatOf(at)} data-scene-ring={ringing ? "on" : "off"} aria-hidden inert>
       <style>{SCENE_CSS}{ROOM_CSS}</style>
       {/* The sidebar's bots as one column of tiles, so the room beside it keeps a post's whole bar at the picture's width. */}
-      <div className="flex w-(--size-bot-tile) shrink-0 flex-col border-r border-border bg-sidebar pt-sm">
+      <div className="flex w-[calc(var(--size-bot-tile-min)+2*var(--spacing-sm))] shrink-0 flex-col border-r border-border bg-sidebar pt-sm">
         <SidebarBots tiles={tiles} selected={INVEST_ID} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col" data-scene-room={INVEST_ID}>

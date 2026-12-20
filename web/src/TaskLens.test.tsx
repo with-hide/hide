@@ -125,7 +125,7 @@ it("groups the device's tasks as 내 차례 (a block included), 읽을 것 and �
   expect(heads(container)).toEqual(["내 차례2", "읽을 것1", "작업 중2"]);
   // Each group in the core's order, cut by the group each card names.
   expect(rows(container)).toEqual(["ask", "stuck", "done", "works", "waits"]);
-  expect(container.querySelector("[data-task-count]")?.textContent).toBe("태스크 5");
+  expect(container.querySelector("[data-task-count]")?.getAttribute("aria-label")).toBe("태스크 5개 묶기");
   const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`);
   const project = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-session-row-foot] [data-task-project]`)?.textContent;
   // A question says only what it asks, as the sidebar row does: its ! and colour say whose turn it is; the project stands on line three.
@@ -316,7 +316,7 @@ it.each(["status", "project"] as const)("in %s lists the 내 차례 tasks and mi
   rest.missions!.items![0] = { ...rest.missions!.items![0]!, device_id: "mini", workspace_id: "api" };
   const { container, sent } = await render(rest, agents);
   expect(rows(container)).toEqual(view === "status" ? ["ask", "far", "works"] : ["ask", "works", "far"]);
-  expect(container.querySelector("[data-task-count]")?.textContent).toBe("태스크 2");
+  expect(container.querySelector("[data-task-count]")?.getAttribute("aria-label")).toBe("태스크 2개 묶기");
   expect(container.querySelector('[data-task-row="far"] [data-device-chip]')?.textContent).toBe("Mac mini");
   expect(container.querySelector('[data-task-row="ask"] [data-device-chip]')).toBeNull();
   expect(container.querySelector('[data-mission-ask] [data-device-chip]')?.textContent).toBe("Mac mini");
@@ -959,7 +959,9 @@ it("filters 태스크 rows by the PR 있는 것 chip across 내 차례, 작업 �
   const { container, sent } = await render(base, agents);
 
   const chip = () => container.querySelector<HTMLButtonElement>("[data-task-pr-filter]")!;
-  expect(chip().textContent).toBe("PR 있는 것 3");
+  // The PR mark and its count on the chip, its name the accessible name.
+  expect(chip().textContent).toBe("3");
+  expect(chip().getAttribute("aria-label")).toBe("PR 있는 것 3");
   expect(chip().getAttribute("aria-pressed")).toBe("false");
   expect(rows(container)).toEqual(["turn-pr", "turn-plain", "work-pr", "work-plain"]);
 
