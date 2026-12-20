@@ -49,3 +49,4 @@ Come back to me only for decisions.
 - [Missions](/docs/features/missions/) explains the map, the Missions screen and the settings.
 - [Tasks and status](/docs/features/tasks-status/) explains the rows and marks the map reuses.
 - Previous guide: [Answer only what needs you](/docs/guides/answer-only-what-needs-you/).
+- Next guide: [Work with Hide Bot](/docs/guides/work-with-hide-bot/).
