@@ -2178,6 +2178,8 @@ mod tests {
                 Some(thread),
             )
             .unwrap();
+        said(&mut runtime, room_seat, last.tag, "");
+        assert!(talk(&runtime, thread).ended.is_none());
         let line = runtime.desk.threads.line(thread).unwrap();
         assert!(more_stands(line));
         assert_eq!(
