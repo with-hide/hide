@@ -66,6 +66,7 @@ impl Runtime {
     /// question to reach the disk: the agent is told it asked only once it
     /// did, so a question a stop cut before its index is one the agent
     /// knows it must ask again (review round 2, S3).
+    #[cfg(test)]
     pub(crate) fn desk_thread_ask_command(
         &mut self,
         device: &str,
@@ -74,7 +75,26 @@ impl Runtime {
         choices: &[String],
         session: Option<&str>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
-        self.desk_thread_ask_with(device, caller, question.trim(), choices, session, None)
+        self.desk_thread_ask_in(device, caller, (question, choices), session, None)
+    }
+
+    /// `hide thread ask` with the thread it stands in (PRD bot-to-bot-talk
+    /// 4): a guest's question stands in the thread it takes part in, and the
+    /// room's bot, on a talk's last turn, asks in the thread it opened
+    /// (`thread`); the answer goes back to the bot that asked.
+    pub(crate) fn desk_thread_ask_in(
+        &mut self,
+        device: &str,
+        caller: &str,
+        (question, choices): (&str, &[String]),
+        session: Option<&str>,
+        thread: Option<u64>,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        let place = AskPlace {
+            thread,
+            screen: None,
+        };
+        self.desk_thread_ask_with(device, caller, question.trim(), choices, session, place)
     }
 
     /// Hide's question for using the screen (mission-156 takeover, T1):
@@ -121,14 +141,11 @@ impl Runtime {
                     .to_owned();
             }
             let question = confirm.question(&line);
-            return self.desk_thread_ask_with(
-                device,
-                caller,
-                &question,
-                &choices,
-                None,
-                Some((id, host)),
-            );
+            let place = AskPlace {
+                thread: None,
+                screen: Some((id, host)),
+            };
+            return self.desk_thread_ask_with(device, caller, &question, &choices, None, place);
         }
         let question = if line.is_empty() {
             title.to_owned()
@@ -136,7 +153,11 @@ impl Runtime {
             format!("{title} {line}")
         };
         let choices = [allow.to_owned(), myself.to_owned()];
-        self.desk_thread_ask_with(device, caller, &question, &choices, None, Some((id, host)))
+        let place = AskPlace {
+            thread: None,
+            screen: Some((id, host)),
+        };
+        self.desk_thread_ask_with(device, caller, &question, &choices, None, place)
     }
 
     fn desk_thread_ask_with(
@@ -146,7 +167,10 @@ impl Runtime {
         question: &str,
         choices: &[String],
         session: Option<&str>,
-        screen: Option<(&str, &str)>,
+        AskPlace {
+            thread: named,
+            screen,
+        }: AskPlace<'_>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_ask_not_bot".into());
@@ -154,7 +178,8 @@ impl Runtime {
         if self.node != device || !self.desk_grant_live(grant) {
             return Err("desk_not_running".into());
         }
-        let thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
+        let seat_thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
+        let (thread, asker) = self.desk_ask_place(seat_thread, named)?;
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
         }
@@ -178,7 +203,7 @@ impl Runtime {
             None => None,
         };
         let (id, written) =
-            self.desk_place_ask(thread, question, choices, session, screen, None)?;
+            self.desk_place_ask(thread, question, choices, session, screen, (None, asker))?;
         Ok((json!({"thread": thread, "item": id}), written))
     }
 
@@ -193,7 +218,7 @@ impl Runtime {
         choices: &[String],
         session: Option<DeskAskSession>,
         screen: Option<(&str, &str)>,
-        call: Option<String>,
+        (call, by): (Option<String>, Option<String>),
     ) -> Result<(u64, Option<crate::latest_file::Written>), String> {
         // The line keeps the one question that waits (`ThreadLine::ask`);
         // the card it replaces says so.
@@ -233,6 +258,7 @@ impl Runtime {
         line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {
             screen_host: screen.map(|(_, host)| host.to_owned()),
             call,
+            by,
             ..ask
         });
         body.conversation.push(card);
@@ -367,7 +393,72 @@ impl Runtime {
     }
 }
 
+/// Where `hide thread ask` puts its question besides the caller's own
+/// thread: a talk's thread named from a room (PRD bot-to-bot-talk 4), and
+/// Hide's own screen request it is about (mission-156).
+struct AskPlace<'a> {
+    thread: Option<u64>,
+    screen: Option<(&'a str, &'a str)>,
+}
+
 impl Runtime {
+    /// The thread a seat's question stands in and the bot that asks when it
+    /// is not that thread's lead (PRD bot-to-bot-talk 3, 4): a guest asks in
+    /// the thread it takes part in, and the room's bot in a thread it opened
+    /// that it names; any other seat in its own.
+    fn desk_ask_place(
+        &self,
+        seat_thread: u64,
+        named: Option<u64>,
+    ) -> Result<(u64, Option<String>), String> {
+        let line = self
+            .desk
+            .threads
+            .line(seat_thread)
+            .ok_or("desk_not_running")?;
+        let asker = || self.desk.bots.owner(line.seat_bot()).to_owned();
+        match (line.host, named) {
+            (Some(host), _) => Ok((host, Some(asker()))),
+            (None, Some(thread)) if line.is_conversation() => {
+                self.own_work(seat_thread, thread)?;
+                Ok((thread, Some(asker())))
+            }
+            (None, Some(_)) => Err("invalid_request".into()),
+            (None, None) => Ok((seat_thread, None)),
+        }
+    }
+
+    /// `3번 더` answered thread `thread`'s question (PRD bot-to-bot-talk 4):
+    /// its card keeps the press as its answer and its line leaves 내 차례 and
+    /// the phone's notices, as an answer does, with no turn of the bot that
+    /// asked.
+    pub(super) fn desk_ask_settled_by_more(&mut self, thread: u64) {
+        let words = more_words(self.interface_language()).to_owned();
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return;
+        };
+        let Some(ask) = line.ask.take() else {
+            return;
+        };
+        line.unfold(ask.item);
+        body.settled_ask = body.settled_ask.max(ask.item);
+        if let Some(DeskItem::Ask { answer, .. }) = body
+            .conversation
+            .items
+            .iter_mut()
+            .find(|item| item.id() == ask.item)
+        {
+            *answer = Some(DeskAskAnswer {
+                choice: None,
+                text: words,
+                at_ms: crate::links::now_ms(),
+                message: 0,
+                author: crate::model::DeskThreadOpener::default(),
+            });
+        }
+        self.desk.threads.changed(thread);
+    }
+
     /// Tells the desktop host how screen request `answer.id` settled, once
     /// the index holding the answer is on disk; nothing when no host listens.
     pub(super) fn desk_screen_settled(&self, answer: crate::model::ScreenAnswer) {
@@ -528,6 +619,18 @@ fn screen_path_note(language: crate::model::InterfaceLanguage) -> &'static str {
         English => {
             "A phone shows the @project in this text without its path. Check it on this computer."
         }
+    }
+}
+
+/// The words `3번 더` stands as on the card it answered, in the core's
+/// interface language.
+fn more_words(language: crate::model::InterfaceLanguage) -> &'static str {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    match language {
+        English => "3 more exchanges",
+        Korean => "3번 더 주고받기",
+        Japanese => "あと3回やりとり",
+        SimplifiedChinese => "再交流3次",
     }
 }
 

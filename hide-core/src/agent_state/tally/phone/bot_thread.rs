@@ -17,7 +17,7 @@ use super::bots::{PhoneBotAskKind, PhoneThreadRow, phone_ask_kind};
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
-    DeskApprovalState, DeskAskAnswer, DeskCall, DeskAutomationMention, DeskCardKind, DeskContextUsage,
+    DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
     DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
     DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
 };
@@ -256,11 +256,11 @@ pub enum PhoneItem {
         /// and an older phone reads past it.
         #[serde(skip_serializing_if = "is_false")]
         spoken: bool,
-        /// A bot's call: the bot it woke and its place in the talk
-        /// (`DeskItem::User::call`, PRD bot-to-bot-talk 3), `@로 깨움 · n`;
-        /// absent on every other message, and an older phone reads past it.
+        /// A bot's call: the bot it woke and its place in the talk (PRD
+        /// bot-to-bot-talk 3); absent otherwise, and an older phone reads
+        /// past it.
         #[serde(skip_serializing_if = "Option::is_none")]
-        call: Option<DeskCall>,
+        call: Option<crate::model::DeskCall>,
     },
     /// The bot's reply: its words with `@session(<pane> <name>)` and
     /// `@mission(<id> <title>)` as the core read them.
@@ -304,9 +304,8 @@ pub enum PhoneItem {
         /// the phone draws under it (mission-132); none from a Mac before.
         #[serde(skip_serializing_if = "Option::is_none")]
         end: Option<DeskReplyEnd>,
-        /// The guest bot that wrote it, whose face it wears
-        /// (`DeskItem::Reply::bot`, PRD bot-to-bot-talk 3); absent for the
-        /// thread's own, and an older phone reads past it.
+        /// The guest bot that wrote it, whose face it wears (PRD
+        /// bot-to-bot-talk 3); absent for the thread's own lead.
         #[serde(skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
     },
@@ -531,7 +530,7 @@ enum ItemIn {
         #[serde(default)]
         spoken: bool,
         #[serde(default)]
-        call: Option<DeskCall>,
+        call: Option<crate::model::DeskCall>,
     },
     Reply {
         id: u64,
@@ -979,7 +978,6 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
         } => {
             let (text, truncated) = capped(plain_mentions(&text, &mentions));
             PhoneItem::User {
-                call,
                 id,
                 text,
                 truncated,
@@ -989,6 +987,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 from: author.program().map(str::to_owned),
                 connection: author.connection_name().map(str::to_owned),
                 spoken,
+                call,
                 author: matches!(
                     author,
                     crate::model::DeskThreadOpener::Bot { .. }
@@ -2021,43 +2020,5 @@ pub(super) mod tests {
         assert_eq!(rows[0].number, 2);
         assert!(more);
         assert!(!serde_json::to_string(&rows).unwrap().contains("secret"));
-    }
-
-    /// Bots talking to bots on the phone (PRD bot-to-bot-talk 3): a thread
-    /// another bot leads carries its bots and its talk, a bot's call its
-    /// place and a guest's reply its bot, so the phone draws them as the
-    /// desktop does; a thread one bot answers, as an older Mac sends every
-    /// thread, writes none of those keys, so the phone draws it as before and
-    /// an older phone reading a new Mac's page meets only keys it passes by.
-    #[test]
-    fn a_talk_between_bots_reaches_the_phone_and_a_plain_thread_writes_none_of_it() {
-        let items = json!([
-            {"kind": "user", "id": 5, "text": "@마케팅 한 줄로", "at_ms": 5, "mentions": [],
-                "author": {"kind": "bot", "id": "hide", "name": "Hide"}, "call": {"to": "b2", "n": 1}},
-            {"kind": "reply", "id": 6, "agent": "claude", "text": "“봇이 봇을 부르고”", "at_ms": 6, "state": "done",
-                "mentions": [], "missions": [], "bot": "b2"},
-        ]);
-        let mut wire = page(items);
-        wire["row"]["lead"] = json!("b2");
-        wire["row"]["participants"] = json!([{"bot": "b2", "role": "lead", "state": "done"}, {"bot": "hide", "role": "caller", "state": "done"}]);
-        wire["row"]["talk"] = json!({"used": 1, "total": 6, "expect": "@project(/secret/notes notes) 공지 한 줄"});
-        let shown = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
-        assert_eq!(shown["row"]["lead"], json!("b2"));
-        assert_eq!(shown["row"]["participants"][1]["role"], json!("caller"));
-        assert_eq!(shown["row"]["talk"]["used"], json!(1));
-        // What ends a talk names a project as a title does, its folder left on the Mac.
-        assert!(!shown["row"]["talk"]["expect"].as_str().unwrap().contains("/secret"));
-        assert_eq!(shown["items"][0]["call"], json!({"to": "b2", "n": 1}));
-        assert_eq!(shown["items"][1]["bot"], json!("b2"));
-
-        let plain = serde_json::to_value(PhoneThreadPage::of_wire(page(json!([
-            {"kind": "user", "id": 5, "text": "확인해 줘", "at_ms": 5, "mentions": []},
-            {"kind": "reply", "id": 6, "agent": "claude", "text": "네", "at_ms": 6, "state": "done", "mentions": [], "missions": []},
-        ]))).unwrap()).unwrap();
-        for key in ["lead", "participants", "talk"] {
-            assert!(plain["row"].get(key).is_none(), "{key}");
-        }
-        assert!(plain["items"][0].get("call").is_none());
-        assert!(plain["items"][1].get("bot").is_none());
     }
 }

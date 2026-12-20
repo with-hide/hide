@@ -21,7 +21,7 @@ use crate::model::{
     DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
     DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
     DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
-    DeskThreadParticipant, DeskThreadRow, DeskThreadState, DeskThreadTalk, DeskThreadsSection,
+    DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
 
@@ -77,12 +77,6 @@ pub struct PhoneBots {
     /// be posted or read.
     #[serde(skip_serializing_if = "is_false")]
     pub unreadable: bool,
-    /// This Mac lets a person call another bot with `@` and press `3번 더`
-    /// (`DeskSnapshot::bot_talk`, PRD bot-to-bot-talk 3): a phone sends
-    /// `send.to` and `talk_more` only then. Absent from a Mac before it, and
-    /// an older phone reads past it.
-    #[serde(skip_serializing_if = "is_false")]
-    pub bot_talk: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -239,17 +233,16 @@ pub struct PhoneThreadRow {
     /// none, so a phone that predates it reads nothing new.
     #[serde(flatten)]
     pub work: DeskRunningWork,
-    /// The bot that leads it when not its room's bot, the bots taking part
-    /// while more than its room's bot does, and its talk between bots
-    /// (`DeskThreadRow::lead`, `participants`, `talk`; PRD bot-to-bot-talk 3),
-    /// which the phone draws as the desktop does; absent otherwise and from
-    /// a Mac before them, and an older phone reads past them.
+    /// The bot that leads it when it is not its room's, the bots taking part
+    /// and its talk between bots, as the desktop's row (PRD bot-to-bot-talk);
+    /// absent while its room's bot alone takes part, so an older phone
+    /// (protocol 6) reads past them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub participants: Vec<DeskThreadParticipant>,
+    pub participants: Vec<crate::model::DeskThreadParticipant>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub talk: Option<DeskThreadTalk>,
+    pub talk: Option<crate::model::DeskThreadTalk>,
     /// Moves on every change of the thread, so a phone holding its page
     /// reads it again.
     pub rev: u64,
@@ -322,6 +315,15 @@ pub struct PhoneBotAsk {
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: PhoneBotAskKind,
+    /// The bot that asks when not the room's own, whose face the line
+    /// wears, the thread a guest's card stands in, and whether `3번 더`
+    /// stands on it (PRD bot-to-bot-talk); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_thread: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -476,7 +478,6 @@ impl PhoneBots {
             asks,
             resting,
             unreadable: threads.unreadable,
-            bot_talk: desk.bot_talk,
         }
     }
 
@@ -621,11 +622,7 @@ impl PhoneThreadRow {
             work: row.work.clone(),
             lead: row.lead.clone(),
             participants: row.participants.clone(),
-            // What ends a talk is a bot's own line, cut as a title is.
-            talk: row.talk.clone().map(|talk| DeskThreadTalk {
-                expect: talk.expect.as_deref().map(pathless),
-                ..talk
-            }),
+            talk: row.talk.clone(),
             rev: row.rev,
         }
     }
@@ -639,6 +636,9 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         title: ask.title.clone(),
         since_unix_ms: ask.since_unix_ms,
         ask: phone_ask_kind(&ask.ask),
+        asker: ask.asker.clone(),
+        in_thread: ask.in_thread,
+        more: ask.more,
     }
 }
 
@@ -778,18 +778,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bot_s_role_and_whether_bots_may_call_bots_reach_the_phone() {
+    fn a_bot_s_role_reaches_the_phone_and_an_empty_one_writes_no_key() {
         let mut marketing = bot("b2", false);
         marketing.role = Some("영상, 공지, 블로그 글을 맡아요".into());
         let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true), marketing])), None);
-        assert!(bots.bot_talk);
         assert_eq!(bots.bot("b2").unwrap().role.as_deref(), Some("영상, 공지, 블로그 글을 맡아요"));
         let wire = serde_json::to_value(&bots).unwrap();
-        // A bot with no role, and a Mac that lets no bot call one, write no key an older phone would meet.
+        // A bot with no role writes no key an older phone would meet.
         assert!(wire["bots"][0].get("role").is_none());
-        let mut off = desk(true, vec![bot("hide", true)]);
-        off.bot_talk = false;
-        assert!(serde_json::to_value(PhoneBots::project(Some(&off), None)).unwrap().get("bot_talk").is_none());
     }
 
     #[test]
@@ -1012,6 +1008,8 @@ mod tests {
                 },
                 screen: None,
                 more: false,
+                asker: None,
+                in_thread: None,
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
@@ -1103,6 +1101,8 @@ mod tests {
             },
             screen: None,
             more: false,
+            asker: None,
+            in_thread: None,
         };
         let threads = DeskThreadsSection {
             rows: vec![row(4, "hide")],
@@ -1379,6 +1379,8 @@ mod tests {
                 },
                 screen: None,
                 more: false,
+                asker: None,
+                in_thread: None,
             }],
             ..DeskThreadsSection::default()
         };

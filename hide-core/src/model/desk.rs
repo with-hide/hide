@@ -1317,6 +1317,11 @@ pub struct DeskQueuedMessage {
     /// (`DeskItem::User::call`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<DeskCall>,
+    /// It stands in the conversation already, as item `id` (a bot's call
+    /// placed when it was made, PRD bot-to-bot-talk 3): its turn places
+    /// nothing more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub placed: bool,
 }
 
 /// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
@@ -2050,6 +2055,16 @@ pub enum DeskNotice {
     SwitchFailed,
     /// An older part of this conversation could not be read.
     HistoryGap,
+    /// A bot joined the thread as its guest (PRD bot-to-bot-talk 3, 화면
+    /// 7); the detail is its id. An older reader drops it.
+    GuestJoined,
+    /// A bot that took part left, deleted (PRD bot-to-bot-talk 5); the
+    /// detail is its id, and what it said stays.
+    GuestLeft,
+    /// A call to the guest waited five minutes for a seat and was taken
+    /// back, its count returned (PRD bot-to-bot-talk 5); the detail is the
+    /// guest's id.
+    SeatsFull,
     /// A notice this build no longer makes or does not know, read from a
     /// store written by another (`blocked` and `no_ask_mode` before D-92):
     /// reading the store drops it, so it is never sent.
@@ -2772,6 +2787,14 @@ pub struct DeskThreadTalk {
     /// What ends it, as its first call said (`받으면 끝`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<String>,
+    /// The bot that made its first call, which writes the question when its
+    /// count runs out (`<starter>의 질문`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter: Option<String>,
+    /// The message of the call the count stopped (`주고받기를 다 써서
+    /// 멈춤`), which `more` sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<u64>,
     /// Its count is used up with no conclusion: only a question to the
     /// person is left.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3025,6 +3048,16 @@ pub struct DeskThreadAsk {
     /// A talk's last question, on which `3번 더` stands (PRD bot-to-bot-talk 4).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// The bot that asks when it is not the room's own: the thread's lead,
+    /// its guest, or the room's bot on a talk's last turn, whose face the
+    /// line wears (PRD bot-to-bot-talk 5); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    /// The thread a guest's card stands in, when `thread` is the guest's
+    /// own seat, which the card is answered on (PRD bot-to-bot-talk 5,
+    /// 손님 봇의 허락 카드); absent for every other line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_thread: Option<u64>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond
@@ -3293,6 +3326,9 @@ pub struct DeskLiveTurn {
 
 /// A call on Hide Bot's threads (`desk_thread_call` from a window, `hide
 /// thread` from an agent): exactly one of its kinds.
+// A call is read once from its frame and answered; its send's size is a
+// window's message, no list holds many.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeskThreadCall {
@@ -4129,6 +4165,10 @@ pub enum DeskThreadCommand {
         options: Vec<String>,
         #[serde(default)]
         pane: Option<String>,
+        /// From a room's conversation, the thread it opened whose talk ran
+        /// out, where the question stands (PRD bot-to-bot-talk 4).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
     },
 }
 
@@ -4212,8 +4252,10 @@ impl DeskThreadCommand {
                 question,
                 options,
                 pane,
+                thread,
             } => {
-                !question.trim().is_empty()
+                thread.is_none_or(|thread| thread > 0)
+                    && !question.trim().is_empty()
                     && question.trim().len() <= DESK_ASK_BYTES
                     && options.len() <= DESK_ASK_OPTIONS_MAX
                     && options.iter().all(|option| {

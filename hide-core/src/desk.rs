@@ -904,6 +904,11 @@ pub(crate) struct ThreadResult {
     /// them however long the thread's body stays in memory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    /// A bot's call to the room's bot from a thread it opened (PRD
+    /// bot-to-bot-talk 3), whose `text` is the whole prompt, rather than a
+    /// result: its thread still owes its result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub call: bool,
 }
 
 /// The conversation as Desk keeps it.
@@ -4526,6 +4531,7 @@ mod restart_tests {
             turn: None,
             spoken: false,
             call: None,
+            placed: false,
         };
         let mut stored = Stored::default();
         stored
@@ -4565,6 +4571,7 @@ mod restart_tests {
             turn: None,
             spoken: false,
             call: None,
+            placed: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4580,6 +4587,7 @@ mod restart_tests {
             turn: None,
             spoken: false,
             call: None,
+            placed: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

@@ -20,7 +20,7 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
-     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]\n\
+     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]\n\
      hide thread call <bot> --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -100,11 +100,16 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
             thread: thread_number(number).ok_or(USAGE)?,
         },
-        ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
+        ("ask", [question])
+            if allowed(&["--option", "--pane", "--thread"]) && !question.trim().is_empty() =>
+        {
             DeskThreadCommand::Ask {
                 question: (*question).to_owned(),
                 options: offered.clone(),
                 pane: option("--pane").map(str::to_owned),
+                thread: option("--thread")
+                    .map(|value| thread_number(value).ok_or(USAGE))
+                    .transpose()?,
             }
         }
         ("list", []) if allowed(&["--limit"]) => DeskThreadCommand::List {
@@ -960,6 +965,7 @@ mod tests {
                 question: "머지할까요?".into(),
                 options: vec!["네".into(), "아니요".into()],
                 pane: Some("w1:p4".into()),
+                thread: None,
             }
         );
         assert_eq!(

@@ -634,9 +634,9 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   restart_in_room: "desk.notice.restart_in_room",
   switch_failed: "desk.notice.switch_failed",
   history_gap: "desk.notice.history_gap",
-  // A guest's coming and going is drawn by `GuestLine`, which names the bot.
-  guest_joined: "botTalk.joined",
-  guest_left: "botTalk.left",
+  guest_joined: "desk.notice.guest_joined",
+  guest_left: "desk.notice.guest_left",
+  seats_full: "desk.notice.seats_full",
 };
 
 export type DeskNoticeAction = "retry" | "restart" | "reinstall";

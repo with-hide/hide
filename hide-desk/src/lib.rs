@@ -277,6 +277,19 @@ pub struct BotBrief {
     /// What the bot's Memory gives a new session, already in Memory's own
     /// envelope; none while its Memory is off or holds nothing.
     pub memory: Option<String>,
+    /// The machine's other bots, each by its id, name and role (the first
+    /// sentence of its words), so the bot knows whom it can call (PRD
+    /// bot-to-bot-talk 4, 역할과 봇 목록).
+    pub others: Vec<OtherBot>,
+}
+
+/// Another bot a seat can call (`hide thread call <id>`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherBot {
+    pub id: String,
+    pub name: String,
+    /// The first sentence of its words, cut; none when it has none.
+    pub role: Option<String>,
 }
 
 impl BotBrief {
@@ -331,6 +344,22 @@ fn bot_block(brief: &BotBrief) -> Option<String> {
         block.push_str("\nWhat this bot learned in its earlier conversations (its Memory):\n");
         block.push_str(memory);
         block.push('\n');
+    }
+    if !brief.others.is_empty() {
+        block.push_str(
+            "\nThe operator's other bots, which you can call by id with `hide thread call <id> --body <text> --intent <key>` when their role fits the work (each call counts toward the talk's limit):\n",
+        );
+        for other in &brief.others {
+            let role = other
+                .role
+                .as_deref()
+                .map_or_else(|| "no role written".to_owned(), recent_line);
+            block.push_str(&format!(
+                "- {} ({}): {role}\n",
+                recent_line(&other.name),
+                recent_line(&other.id)
+            ));
+        }
     }
     (!block.is_empty()).then_some(block)
 }
@@ -748,6 +777,18 @@ mod tests {
                 path: "/work/app".into(),
             }),
             memory: Some("<memory>runs nextest</memory>".into()),
+            others: vec![
+                OtherBot {
+                    id: "b2".into(),
+                    name: "마케팅".into(),
+                    role: Some("공지와 출시 문구를 맡아요.".into()),
+                },
+                OtherBot {
+                    id: "b3".into(),
+                    name: "개발".into(),
+                    role: None,
+                },
+            ],
         };
         let mut guide = Guide::new_session(None, Recent::default()).with_bot(brief);
         let first = guide.message(HERE, Placement::PerTask, Kind::Message, "review it");
@@ -756,6 +797,9 @@ mod tests {
             "default project: app at `/work/app`",
             "<bot-words>\nAnswer in English.\n</bot-words>",
             "(its Memory):\n<memory>runs nextest</memory>",
+            "`hide thread call <id> --body <text> --intent <key>`",
+            "- 마케팅 (b2): 공지와 출시 문구를 맡아요.\n",
+            "- 개발 (b3): no role written\n",
         ] {
             assert!(first.contains(told), "{told} in {first}");
         }

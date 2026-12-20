@@ -76,6 +76,16 @@ As one edge leaves memory, scrolling back to it reads the next items from the la
 An unreadable part stands as one notice in its place, so the operator can continue past the gap.
 A thread the sweep or `스레드 지우기…` deleted closes at the right, and a chip that names it is dimmed and does not open, on an earlier page too, by that page's own read; a sweep keeps the earlier replies where the reader is and asks which threads their chips name are gone (`desk_thread_call` `gone`), each number once, a hundred a call, one call after another, which reaches replies on pages the core cut short and replies it no longer keeps alike; a newer read of the thread does not end that check, and a failed call, such as one a closing socket refused, leaves it pending until the connection comes back, the hook reads again or an earlier page is read in, one check at a time; an earlier read asked before a sweep is dropped when it answers after it, the next scroll up asking again (`useDeskThreadPage`, review rounds 2 and 3, C3).
 
+### Two bots in a thread
+
+Two bots at most take part in a thread, which stays in its room: its lead, the room's bot unless a person's `@` or a call made another bot lead it (`row.lead`), and a guest a person's `@` or a call brought in, or the room's bot that called the lead from its conversation (`row.participants`, each with its own state; the thread's state is the two together; [ADR 0071](../../adr/0071-bots-talk-in-a-thread.md)).
+A message with no `@` goes to the lead; one whose box picked the guest or the calling room's bot goes to that bot alone, placed at once; one naming both goes to each; a bot that takes no part yet joins as the guest with `guest_joined` under the message that brought it, and a third is refused `desk_thread_two_bots` with nothing placed (`Runtime::talk_route`).
+A guest is handed what the thread said since it last read, cited, and its replies stand in the thread as its own (`reply.bot`); its seat is its own bot's and stands on no list of the operator's, and a call that waits five minutes for that seat goes back with `seats_full`, its count returned, to the bot that called.
+A bot's call is its message with the bot it woke and its place in the talk (`user.call`, `@로 깨움 · n`); a reply of a turn that called no one is the talk's conclusion (`row.talk.ended`), which goes back to the bot that called through the thread result return.
+The talk counts calls only (`row.talk.used / total`, `expect` the `받으면 끝` line); when its count runs out the call it stopped stands in the thread (`row.talk.held`), and the bot that made the first call (`starter`) asks the operator on one last turn, whose card carries `3번 더` (`row.talk.more`, the ask's `more`): its press (`talk_more`) adds three calls, sends the held call and answers the card, waking no bot for the press.
+A guest's question and permission card stand in the thread with the guest's face (`asks[].asker`; a card of its seat names that seat as `thread` and the thread as `in_thread`), and an answer to a question another bot asked goes back to that bot.
+A guest deleted leaves the thread with `guest_left`, what it said staying.
+
 ### The thread's list
 
 A thread's left, its list column of 볼 것, 미션, 작업, PR, 브라우저 and 파일 beside what it opened, is [A Hide Bot thread's list](../hide-bot-thread-list.md).

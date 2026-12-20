@@ -101,7 +101,19 @@ impl Carry {
                     self.cut = true;
                     return false;
                 }
+                // A bot's call is that bot's words, never the operator's
+                // (PRD bot-to-bot-talk 3), and a guest's reply its own.
+                DeskItem::User {
+                    text,
+                    author: crate::model::DeskThreadOpener::Bot { name, .. },
+                    ..
+                } => (name.clone().into(), text),
                 DeskItem::User { text, .. } => ("Operator".into(), text),
+                DeskItem::Reply {
+                    bot: Some(bot),
+                    text,
+                    ..
+                } if !item.holds_only_its_end() => (bot.clone().into(), text),
                 DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
                     (agent.label(), text)
                 }

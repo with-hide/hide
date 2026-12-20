@@ -4216,6 +4216,7 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             repeated("--option", Text, hide_core::DESK_ASK_OPTIONS_MAX),
             optional("--pane", Text),
+            optional("--thread", Thread),
             switch("--json"),
         ],
         rest: None,

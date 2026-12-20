@@ -19,7 +19,10 @@ impl Runtime {
         Ok(())
     }
 
-    fn own_work(&self, room: u64, target: u64) -> Result<(), String> {
+    /// Thread `target` is the room `room`'s own work: one its bot opened
+    /// from there or the operator posted in its room, never a connection's
+    /// or a source conversation.
+    pub(super) fn own_work(&self, room: u64, target: u64) -> Result<(), String> {
         let source = self
             .desk
             .threads
@@ -120,7 +123,13 @@ impl Runtime {
         if !command.valid() {
             return Err("invalid_request".into());
         }
-        let (_, turn) = self.work_turn(device, caller)?;
+        // A call is made from any seat; opening or stopping work, from the
+        // room's conversation alone.
+        let (_, turn) = if matches!(command, DeskThreadCommand::Call { .. }) {
+            self.desk_talk_turn(device, caller)?
+        } else {
+            self.work_turn(device, caller)?
+        };
         let tag = turn.tag;
         let load = match command {
             DeskThreadCommand::Open { .. } => {
@@ -137,6 +146,24 @@ impl Runtime {
                 self.own_work(turn.thread, *thread)?;
                 None
             }
+            // The room's call that opens a thread carries the room's words
+            // through the person's message its turn answers, as `thread
+            // open` does (PRD bot-to-bot-talk 3).
+            DeskThreadCommand::Call { thread: None, .. }
+                if self.desk.threads.exempt(turn.thread) =>
+            {
+                let Some(super::talk::Talking::Person { item }) = &turn.talking else {
+                    return Err("desk_talk_none".into());
+                };
+                Some(
+                    self.desk
+                        .threads
+                        .body(turn.thread)
+                        .ok_or("desk_conversation_unreadable")?
+                        .initial(Some(*item), false),
+                )
+            }
+            DeskThreadCommand::Call { .. } => None,
             _ => return Err("invalid_request".into()),
         };
         let dir = self.desk.threads.dir();
@@ -207,6 +234,22 @@ impl Runtime {
         command: &DeskThreadCommand,
         (tag, initial): (u64, Initial),
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        if let DeskThreadCommand::Call {
+            bot,
+            body,
+            intent,
+            thread,
+            expect,
+        } = command
+        {
+            let ask = super::talk::Ask {
+                to: bot,
+                body,
+                intent,
+                expect: expect.as_deref(),
+            };
+            return self.desk_talk_call((device, caller, tag), initial, ask, *thread);
+        }
         let (_, turn) = self.work_turn(device, caller)?;
         if turn.tag != tag {
             return Err("desk_not_running".into());
@@ -250,6 +293,7 @@ impl Runtime {
                 self.desk_thread_from_post(super::Post {
                     initial: Some(Box::new(initial)),
                     bot: &bot,
+                    lead: None,
                     text: brief,
                     mentions: vec![],
                     files: vec![],

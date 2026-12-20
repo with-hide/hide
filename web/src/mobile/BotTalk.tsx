@@ -286,7 +286,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   const working = useMemo(() => threadTurnLine(null, row, row.state === "asking", null), [row]);
   const askFolds = usePhone((s) => s.askFolds);
   // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
-  const talkOn = usePhone((s) => s.bots?.bot_talk === true);
+  const talkOn = usePhone((s) => s.botTalks);
   const deskRow = useMemo(() => deskRowOf(row), [row]);
   const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null);
   const actions: DeskChatActions = {

@@ -21,11 +21,12 @@ function usePlace(box: BotBox): MentionPlace | null {
 
 export function BotPicks({ box, boxKey, draft }: { box: BotBox; boxKey: string; draft: BotDraft | undefined }) {
   const { t } = useInterfaceTranslation();
+  const talks = usePhone((s) => s.botTalks);
   const frame = usePhone((s) => s.bots);
   const place = usePlace(box);
   const text = draft?.text ?? "";
   const at = mentionAt(text, text.length);
-  const rows = at && place && frame ? mentionBots(frame, place, at.query) : [];
+  const rows = at && place && frame && talks ? mentionBots({ bots: frame.bots, bot_talk: true }, place, at.query) : [];
   if (!at || rows.length === 0) return null;
   const pick = (id: string, name: string) => {
     const words = `${text.slice(0, at.start)}@${name} `;

@@ -1,0 +1,52 @@
+# 0071. Bots talk to bots in a thread
+
+- Status: Accepted
+- Date: 2026-12-20
+- Code: `hide-core/src/desk/thread_store/talk.rs`, `hide-core/src/runtime/desk/talk.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk/delegate.rs`, `hide-core/src/runtime/desk/results.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/carry.rs`, `hide-core/src/model/desk.rs`, `hide-desk/src/lib.rs`, `hided/src/thread_cli.rs`, `hided/src/cli_contract.rs`, `hided/assets/guide.md`
+
+## Context
+
+[ADR 0066](0066-hide-bot-threads.md) gave each bot its room and its threads, each thread one agent of its room's bot.
+A bot could not ask another bot, and the person could not bring another bot into a room or a thread, so with several bots the person carried words between rooms by hand.
+The PRD `bot-to-bot-talk` (mission-173) lets a bot call another bot and the person call one with `@`, two bots at most in a thread, each woken only by an explicit call, in a talk whose count always ends.
+The reasons are with-hide/hide-private `docs/desk-threads.md`, sections `Why bots talk to bots`, `Why a count ends the chain`, `Why a thread lives in one room and holds two bots` and `Why a role is the bot's own words`, and `docs/desk-automations.md`, section `Why an automation run starts a chain`.
+
+## Decision
+
+### Who takes part
+
+A thread stays in its room (`ThreadLine::bot`, unchanged), and at most two bots take part in it.
+Its lead (`ThreadLine::lead`, none for the room's bot) takes the person's messages with no `@` in the line's own seat, which runs as that bot: its folder, words, Memory, default project and agent (`ThreadLine::seat_bot`, the one answer every seat rule reads; [ADR 0068](0068-hide-bot-seat-hooks.md) as it is).
+The second is a guest (`ThreadLine::guest`) or, for a thread the room's bot opened from its conversation for another lead, that room's bot (`ThreadLine::caller`), which speaks from its conversation.
+A guest's seat is a line of its own that names the thread as its host (`ThreadLine::host`), so it opens, waits for a seat under the same caps and closes as any seat, a call that waits past an automation run's five minutes (`SEAT_WAIT_MS`) going back to its caller as `seats_full` with its count returned; that line stands on no list, count, unread, 내 차례 line, `@` menu or phone page, and leaves with its thread (`ThreadLine::listed`, the one predicate those read, and the sweep).
+A guest's reply is placed in the thread as its bot's (`DeskItem::Reply::bot`), and what it is handed is the thread's words since it last read (`ThreadGuest::read`), cited as a first prompt's handover (64 KiB), once both threads' words are in memory (`Runtime::desk_talk_hand_owed`).
+Where a message goes is decided once (`Runtime::talk_route`): the lead, the guest, the calling room bot, or a bot that takes no part yet, which joins as the guest; a third bot is refused `desk_thread_two_bots`.
+A deleted bot leaves the threads it took part in with a `guest_left` line, and one it led goes back to its room's bot.
+
+### The talk
+
+A thread's talk (`ThreadLine::talk`) begins at a person's message or an automation run and counts the calls bots make in it, up to the room bot's setting (`Bot::talk_limit`, 0 to 20, 6 when unset).
+Only a call counts: a person's `@`, a bot's question to the person and the return of a conclusion are free, and a call retried with the same intent answers the call it made (`ThreadTalk::call`).
+A person's new message starts a new talk in its place; calls under way finish and count in no talk.
+A turn may call while the message it answers is a person's, an automation run's or a call of the talk (`Talking`); the room's bot that called may answer in that thread while its talk has calls left, which is the one widening of [delegating's](../delivery/identities-and-views.md#delegating-from-the-conversation) rule that a turn with no person's message starts no work.
+A turn of the talk that calls no one is its conclusion (`ThreadTalk::ended`), and today's result return carries it to the room's bot that called; a reply of a turn that called a bot returns nothing (`awaits_conclusion`).
+A call to the room's bot reaches its conversation as a receipt of the same return, marked as a call (`ThreadResult::call`), never as a result.
+With the count used up, a call is held in the thread (`ThreadTalk::held`) and the bot that made the talk's first call gets one last turn that can only ask the person; its question carries `3번 더`, which adds three calls, sends the held call and closes the question as answered with no turn of the bot that asked (`talk_more`).
+A count of zero refuses every call in that room's talks (`desk_talk_off`); a person's `@` still goes.
+An automation run is a talk's start, so a run whose count ran out waits on its last question as a run that asks does ([ADR 0070](0070-one-thread-per-bot-automation.md)).
+
+### The command and the roster
+
+A bot calls by id with `hide thread call <bot> --body <text> --intent <key>`: from its conversation it opens a thread that bot leads through `thread open`'s path and caps, or with `--thread` speaks in one that room opened; from a thread it speaks there.
+The words' `@name` is drawn and never read.
+Every seat's first message names the machine's other bots with the first sentence of their words (`hide_desk::OtherBot`, `ROLE_CHARS`), so a bot knows whom it can call, and a change of them reaches a running session as an edit of its words does.
+
+### On the wire
+
+Every field is optional and written only where used, so an older Hide reads the thread files and the bot book as its room bot's threads, and an older phone (protocol 6) or Mac reads the snapshot: a row's `lead`, `participants` and `talk`, an item's `call` and writer `bot`, a bot's `role` and `talk_limit`, an ask's `asker`, `in_thread` and `more`, and the notices `guest_joined` and `guest_left`.
+
+## Consequences
+
+ADR 0066's thread of one agent holds for a thread no bot called in; the sentences on a thread's agent and its result return read with this record.
+A guest's seat is one more line in the index, kept within the 1,000 threads by going with its host.
+The diagnostic log names talks by thread and bot ids and never carries a message's words.

@@ -252,7 +252,7 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   unanswered.set(kept, press);
   // Talk mode's mark goes only to a computer that keeps it: an older one refuses a send field it does not know.
   // The bots picked with `@` whose name the words still hold go by id, to a computer that takes them (PRD bot-to-bot-talk 3).
-  const to = state.bots?.bot_talk ? pickedBots(press.draft?.bots, press.text) : [];
+  const to = state.botTalks ? pickedBots(press.draft?.bots, press.text) : [];
   const sent = call(id, sendCall(box, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
@@ -365,7 +365,7 @@ export function startTopic(bot: string): boolean {
 
 /**
  * `3번 더` on thread `thread`'s question once its talk between bots used its count up (PRD bot-to-bot-talk 4), the
- * desktop's own `talk_more`, to a computer whose `bots` frame says `bot_talk`; whether the core took it. The core refuses
+ * desktop's own `talk_more`, to a computer whose hello says `bot_talk`; whether the core took it. The core refuses
  * a second press once the talk has calls again, so a repeat adds nothing.
  */
 export function talkMoreFromPhone(thread: number): Promise<boolean> {
