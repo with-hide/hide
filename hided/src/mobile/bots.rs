@@ -210,7 +210,9 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
-        Call::Send(_) | Call::Topic { .. } => Ok(json!({"thread": value.get("thread")})),
+        Call::Send(_) | Call::Topic { .. } | Call::TalkMore { .. } => {
+            Ok(json!({"thread": value.get("thread")}))
+        }
     };
     shown.map_err(|_| "unavailable")
 }
