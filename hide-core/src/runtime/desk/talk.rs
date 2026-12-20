@@ -1813,16 +1813,20 @@ mod tests {
         let (id, waiting) = card(&runtime, thread).expect("the guest's card in its thread");
         assert_eq!(waiting, DeskApprovalState::Waiting);
         runtime.compose_desk_threads();
-        assert!(
-            runtime
-                .snapshot
-                .desk_threads
-                .as_deref()
-                .unwrap()
-                .asks
-                .iter()
-                .any(|ask| ask.thread == thread
-                    && matches!(ask.ask, crate::model::DeskThreadAskKind::Approval { .. }))
+        let cards: Vec<_> = runtime
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .unwrap()
+            .asks
+            .iter()
+            .filter(|ask| matches!(ask.ask, crate::model::DeskThreadAskKind::Approval { .. }))
+            .map(|ask| (ask.thread, ask.in_thread))
+            .collect();
+        assert_eq!(
+            cards,
+            [(seat_line, Some(thread))],
+            "one 내 차례 line, in the thread"
         );
         assert!(super::super::tests::event(
             &mut runtime,

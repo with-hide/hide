@@ -2605,11 +2605,14 @@ impl Runtime {
         if own && question.as_ref().is_some_and(|(_, read)| read.is_none()) {
             return question;
         }
-        // Its own card or its guest's (PRD bot-to-bot-talk 5); another ask
-        // of the thread still stands when neither seat holds one.
+        // A card of its own seat; its guest's stands on the guest seat's
+        // line (`in_thread`), so a card waiting there leaves this thread's
+        // other asks standing (PRD bot-to-bot-talk 5).
         if facts.approval
             && let Some(approval) = self
-                .desk_card_seat(line.number, None)
+                .desk
+                .seats
+                .of(line.number)
                 .and_then(|seat| self.desk.seats.get(seat)?.approvals.first())
         {
             let kind = DeskThreadAskKind::Approval {
