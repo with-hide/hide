@@ -60,6 +60,11 @@ enum Call {
     Topic {
         bot: String,
     },
+    /// `3번 더` on a talk's last question (PRD bot-to-bot-talk 4), the
+    /// desktop's own `talk_more`, settled by the core.
+    TalkMore {
+        thread: u64,
+    },
 }
 
 /// A bot's threads as the core's `DeskThreadsRead` names them, with no
@@ -105,6 +110,11 @@ struct Send {
     /// whose hello says `spoken`, since one before it refuses the field.
     #[serde(default)]
     spoken: bool,
+    /// The bots the person picked with `@`, by id (PRD bot-to-bot-talk 3,
+    /// `DeskThreadSend::to`); a phone sends it only to a computer whose
+    /// hello says `bot_talk`.
+    #[serde(default)]
+    to: Vec<String>,
 }
 
 /// What a phone's call asks the core: the call, or a send with the files
@@ -140,6 +150,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             "find": read.find, "from": read.from, "since": read.since,
         }}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
+        Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
         Call::List { .. } | Call::Threads(_) | Call::Topic { .. } => return Err("gone"),
         Call::Send(send) => {
             if send
@@ -169,7 +180,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
                 "source": send.source, "start":send.start,"continue_with":send.continue_with,
                 "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
-                "spoken": send.spoken,
+                "spoken": send.spoken, "to": send.to,
             }})
         }
     };
@@ -559,6 +570,27 @@ mod tests {
         assert!(sent(json!({"thread": 3, "text": "들려?", "spoken": true})));
         assert!(!sent(json!({"thread": 3, "text": "typed"})));
         assert!(call(json!({"send": {"thread": 3, "text": "x", "spoken": "yes"}})).is_err());
+    }
+
+    /// PRD bot-to-bot-talk: a phone's `@` of bots and its `3번 더` reach the
+    /// core as the desktop's own calls.
+    #[test]
+    fn a_phone_s_at_and_three_more_reach_the_core_as_the_desktop_s() {
+        let asked = |value: Value| core_call(&call(value).unwrap(), &bots(&["hide"])).unwrap();
+        match asked(json!({"talk_more": {"thread": 4}})) {
+            CoreCall::Call(call) => match *call {
+                hide_core::DeskThreadCall::TalkMore(more) => assert_eq!(more.thread, 4),
+                _ => panic!("three more"),
+            },
+            CoreCall::Files(_) => panic!("no files"),
+        }
+        match asked(json!({"send": {"thread": 3, "text": "봐 줘", "to": ["b1"]}})) {
+            CoreCall::Call(call) => match *call {
+                hide_core::DeskThreadCall::Send(send) => assert_eq!(send.to, ["b1"]),
+                _ => panic!("a send"),
+            },
+            CoreCall::Files(_) => panic!("no files"),
+        }
     }
 
     /// What a phone finds its bot's threads by (bot contract B17, B20): the
