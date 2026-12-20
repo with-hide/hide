@@ -1,3 +1,4 @@
+import { sidebarProjects } from "./missionProjects";
 import { badgeParts } from "./agentRow";
 import { scopeOccurrences, type AgentRef } from "./agentScope";
 import type { AgentScope } from "./agentScope";
@@ -43,8 +44,7 @@ export type ProjectRow =
   | { kind: "workspace"; workspace: Workspace; /** Nothing touched it for a week: drawn dimmed in its place, never folded away. */ quiet?: boolean }
   | { kind: "divider" };
 
-/** The device folds of the Projects list, as the core grouped them (`navigator`). */
-export type ProjectFolds = Pick<NonNullable<SnapshotRest["navigator"]>, "inactive_projects">;
+type ProjectListState = Pick<NonNullable<SnapshotRest["navigator"]>, "inactive_projects"> & Pick<SnapshotRest, "missions">;
 
 /** Whether a project's checkouts are drawn: a sleeping project follows its own fold (D-19), any other the operator's. */
 export function projectExpanded(workspace: Workspace): boolean {
@@ -63,7 +63,7 @@ export function projectExpanded(workspace: Workspace): boolean {
  */
 export function projectRows(
   workspaces: Workspace[],
-  folds: ProjectFolds,
+  state: ProjectListState,
   listed: ListedAgent[],
   scope: AgentScope | null,
   openRaised: readonly string[] = [],
@@ -92,11 +92,12 @@ export function projectRows(
   if (asksIn("done").length > 0 && !rows.some((row) => row.kind === "raised" && row.group === "done")) {
     rows.splice(rows.findIndex((row) => row.kind === "raised" && row.group === "needs_you") + 1, 0, { kind: "raised", group: "done", agents: [], more: [], expanded: openRaised.includes("done"), asks: asksIn("done") });
   }
-  const pinned = workspaces.filter((row) => row.pinned);
-  const recent = workspaces.filter((row) => !row.pinned);
+  const projects = sidebarProjects(workspaces, listed, state.missions);
+  const pinned = projects.filter((row) => row.pinned);
+  const recent = projects.filter((row) => !row.pinned);
   for (const workspace of pinned) rows.push({ kind: "workspace", workspace });
   if (pinned.length > 0 && recent.length > 0) rows.push({ kind: "divider" });
-  const quiet = new Set((folds.inactive_projects ?? []).flatMap((group) => group.project_ids));
+  const quiet = new Set((state.inactive_projects ?? []).flatMap((group) => group.project_ids));
   for (const workspace of recent) rows.push({ kind: "workspace", workspace, quiet: quiet.has(workspace.id) });
   return rows;
 }
