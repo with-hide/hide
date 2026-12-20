@@ -352,7 +352,7 @@ pub(crate) fn spawn_device_worker(
                 let Some(core) = runtime.upgrade() else {
                     return;
                 };
-                let Ok(changed) = core.lock().map(|mut locked| {
+                let Ok((changed, codex_handoff)) = core.lock().map(|mut locked| {
                     if let DeviceKitAnswer::Report(report) = &answer {
                         locked.complete_device_connect_kit(
                             &device_id,

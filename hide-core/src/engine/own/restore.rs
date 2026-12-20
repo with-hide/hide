@@ -1370,7 +1370,9 @@ impl OwnEngine<'_> {
             .processes(&resume.pane)
             .map_err(|error| error.to_string())?;
         if !group.shell_holds_terminal() {
-            return Err("the pane runs another program; the shell does not hold its terminal".to_owned());
+            return Err(
+                "the pane runs another program; the shell does not hold its terminal".to_owned(),
+            );
         }
         let shell = shell_line::shell_of(group.shell_name(), self.shared.windows)
             .ok_or_else(|| "the pane's shell is cmd.exe, which takes no resume line".to_owned())?;
@@ -2332,13 +2334,13 @@ mod tests {
             "h1:p3".to_owned(),
             PaneLaunch {
                 kind: "mycodex".to_owned(),
-                name: None,
+                name: String::new(),
                 choice: hide_agent_adapter::LaunchChoice {
                     model: Some("gpt-5.4".to_owned()),
                     effort: Some("high".to_owned()),
                 },
                 profile: None,
-                session_id: Some(s2.to_owned()),
+                session: Some(s2.to_owned()),
             },
         );
         let mut place = make_place(root.path());

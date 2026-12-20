@@ -94,17 +94,12 @@ pub(crate) fn needs_kit_answer(kind: &str) -> bool {
 /// be re-checked at `now`: `Present` never re-checks, `Unknown` always does,
 /// and `Unsupported` re-checks once [`UNSUPPORTED_RECHECK_INTERVAL`] has
 /// elapsed since `checked_at`.
-pub(crate) fn needs_recheck(
-    known: CodexDaemon,
-    checked_at: Option<Instant>,
-    now: Instant,
-) -> bool {
+pub(crate) fn needs_recheck(known: CodexDaemon, checked_at: Option<Instant>, now: Instant) -> bool {
     match known {
         CodexDaemon::Present => false,
         CodexDaemon::Unknown => true,
-        CodexDaemon::Unsupported => checked_at.is_none_or(|at| {
-            now.saturating_duration_since(at) >= UNSUPPORTED_RECHECK_INTERVAL
-        }),
+        CodexDaemon::Unsupported => checked_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= UNSUPPORTED_RECHECK_INTERVAL),
     }
 }
 
@@ -146,7 +141,7 @@ pub(crate) fn refresh_for_pane(
             let Ok(guard) = runtime_arc.lock() else {
                 return known;
             };
-            guard.node().to_owned()
+            guard.node().as_str().to_owned()
         }
     };
     refresh_on_machine(runtime, &machine, kind, known)
@@ -165,7 +160,7 @@ pub(crate) fn refresh_local(
         return known;
     };
     let machine = match runtime_arc.lock() {
-        Ok(guard) => guard.node().to_owned(),
+        Ok(guard) => guard.node().as_str().to_owned(),
         Err(_) => return known,
     };
     drop(runtime_arc);
@@ -425,10 +420,7 @@ mod tests {
             .unwrap()
         };
 
-        let runtime = Arc::new(Mutex::new(Runtime::new(
-            crate::node::NodeId::new(crate::node::TEST_NODE),
-            None,
-        )));
+        let runtime = Arc::new(Mutex::new(crate::runtime::tests::runtime()));
         {
             let mut locked = runtime.lock().unwrap();
             locked.set_local_kit_running(true);

@@ -291,7 +291,10 @@ impl Runtime {
 
     /// The engine for `device_id` (this machine's own engine or a connected
     /// device's engine), if one is open now.
-    pub(crate) fn engine_for_machine(&self, device_id: &str) -> Option<crate::engine::SharedEngine> {
+    pub(crate) fn engine_for_machine(
+        &self,
+        device_id: &str,
+    ) -> Option<crate::engine::SharedEngine> {
         if device_id == self.node.as_str() {
             self.live.as_ref().map(|live| Arc::clone(&live.engine))
         } else {
