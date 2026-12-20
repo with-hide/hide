@@ -265,6 +265,7 @@ impl Runtime {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
         });
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);

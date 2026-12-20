@@ -224,6 +224,7 @@ impl Runtime {
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
+            DeskThreadCall::TalkMore(more) => Some(more.thread),
         }
     }
 
@@ -297,6 +298,11 @@ impl Runtime {
             DeskThreadCall::BotEdit(edit) => {
                 let saved = self.desk_bot_edit(edit).map_err(str::to_owned)?;
                 Ok((encode(serde_json::to_value(saved))?, true, Vec::new()))
+            }
+            // `3번 더` on a talk's last question (PRD bot-to-bot-talk 4).
+            DeskThreadCall::TalkMore(more) => {
+                let thread = self.desk_talk_more(more.thread).map_err(str::to_owned)?;
+                Ok((json!({ "thread": thread }), true, Vec::new()))
             }
             DeskThreadCall::BotDelete(delete) => {
                 let deleted = self.desk_bot_delete(delete).map_err(str::to_owned)?;
@@ -885,6 +891,7 @@ impl Runtime {
             | DeskThreadCommand::Bots {}
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Open { .. }
+            | DeskThreadCommand::Call { .. }
             | DeskThreadCommand::Ask { .. } => None,
         }
     }
@@ -932,7 +939,7 @@ impl Runtime {
                 let lines: Vec<&ThreadLine> = self
                     .desk
                     .threads
-                    .lines()
+                    .listed()
                     .filter(|line| {
                         bot.as_deref()
                             .is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot)
@@ -1004,6 +1011,7 @@ impl Runtime {
             // `Core::desk_thread_talk` with their caller.
             DeskThreadCommand::Search { .. }
             | DeskThreadCommand::Open { .. }
+            | DeskThreadCommand::Call { .. }
             | DeskThreadCommand::Stop { .. }
             | DeskThreadCommand::Ask { .. }
             | DeskThreadCommand::Send { .. }
@@ -1216,7 +1224,7 @@ impl Runtime {
         let older: Vec<&ThreadLine> = self
             .desk
             .threads
-            .lines()
+            .listed()
             // The center list's pages hold no source conversation (E3).
             .filter(|line| line.number < list.before && !line.lasting())
             .filter(|line| {
@@ -1479,7 +1487,7 @@ impl Runtime {
                 let posts: Vec<RoomPost> = self
                     .desk
                     .threads
-                    .lines()
+                    .listed()
                     .rev()
                     .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
                     // The room's find holds what its list holds (review S6).
@@ -4147,6 +4155,7 @@ pub(super) mod tests {
                 author: Default::default(),
                 intent: None,
                 spoken: false,
+                call: None,
             }));
         body.conversation.next_id = first + 3599;
         body.conversation.trim();
@@ -4198,6 +4207,7 @@ pub(super) mod tests {
                 author: Default::default(),
                 intent: None,
                 spoken: false,
+                call: None,
             });
             ids.push(id);
         }
@@ -4249,6 +4259,7 @@ pub(super) mod tests {
                 author: Default::default(),
                 intent: None,
                 spoken: false,
+                call: None,
             });
             ids.push(id);
         }
@@ -4816,6 +4827,7 @@ pub(super) mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([]));
         call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();

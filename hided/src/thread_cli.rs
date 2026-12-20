@@ -1,5 +1,5 @@
-//! `hide thread list|search|read|open|stop|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
-//! Hide Bot 2 B18): Hide Bot's threads as the core answers them
+//! `hide thread list|search|read|open|stop|ask|call` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! Hide Bot 2 B18; PRD bot-to-bot-talk): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
 //! read that left earlier replies out says so and names the command that
@@ -20,7 +20,8 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
-     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
+     hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]\n\
+     hide thread call <bot> --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Cli {
@@ -42,14 +43,14 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 offered.push(value.clone());
             }
             name @ ("--limit" | "--before" | "--after" | "--pane" | "--device" | "--brief"
-            | "--intent" | "--bot" | "--cursor") => {
+            | "--intent" | "--bot" | "--cursor" | "--body" | "--thread" | "--expect") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
                 let value = args.next().ok_or(USAGE)?;
                 if matches!(
                     name,
-                    "--pane" | "--device" | "--intent" | "--bot" | "--cursor"
+                    "--pane" | "--device" | "--intent" | "--bot" | "--cursor" | "--expect"
                 ) && !text(value)
                 {
                     return Err(USAGE.to_owned());
@@ -75,6 +76,21 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             let command = DeskThreadCommand::Open {
                 brief: option("--brief").ok_or(USAGE)?.to_owned(),
                 intent: option("--intent").ok_or(USAGE)?.to_owned(),
+            };
+            if !command.valid() {
+                return Err(USAGE.to_owned());
+            }
+            command
+        }
+        ("call", [bot]) if allowed(&["--body", "--intent", "--thread", "--expect"]) => {
+            let command = DeskThreadCommand::Call {
+                bot: (*bot).to_owned(),
+                body: option("--body").ok_or(USAGE)?.to_owned(),
+                intent: option("--intent").ok_or(USAGE)?.to_owned(),
+                thread: option("--thread")
+                    .map(|value| thread_number(value).ok_or(USAGE))
+                    .transpose()?,
+                expect: option("--expect").map(str::to_owned),
             };
             if !command.valid() {
                 return Err(USAGE.to_owned());
@@ -234,6 +250,10 @@ pub(crate) fn draw(
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
         DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
         DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
+        DeskThreadCommand::Call { bot, .. } => format!(
+            "called {bot} in thread #{} (talk {} of {}); end your turn, its answer comes back to you\n",
+            value["thread"], value["call"], value["total"]
+        ),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]
@@ -289,6 +309,20 @@ pub fn next_action(code: &str) -> &'static str {
             "Open work when the operator next writes in this bot's conversation, or stop work from there"
         }
         "intent_conflict" => "Choose a new --intent for a different task or turn",
+        "desk_talk_off" => {
+            "This room turned bots calling bots off: tell the operator in your own words instead"
+        }
+        "desk_talk_used_up" => {
+            "The talk used its count: sum up both views and ask the operator with hide thread ask"
+        }
+        "desk_talk_none" => {
+            "Call a bot while answering the operator's message, or while answering a call of the talk"
+        }
+        "desk_thread_two_bots" => {
+            "Two bots already take part there: ask in your room conversation for a new thread instead"
+        }
+        "desk_call_self" => "Call another bot's id from hide bot list, not your own",
+        "desk_bot_unknown" => "Pick a live bot's id from hide bot list",
         "desk_bot_posts_full" => {
             "Tell the operator four bot threads are waiting and try again after one starts"
         }

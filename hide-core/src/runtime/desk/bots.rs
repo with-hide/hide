@@ -905,6 +905,7 @@ impl Runtime {
             project: None,
             words: String::new(),
             memory: false,
+            talk_limit: None,
             at_ms: crate::links::now_ms(),
             deleting: false,
             threads: Vec::new(),
@@ -1067,6 +1068,12 @@ impl Runtime {
         {
             return Err("desk_bot_value_long");
         }
+        if edit
+            .talk_limit
+            .is_some_and(|limit| limit > crate::desk::thread_store::talk::TALK_LIMIT_MAX)
+        {
+            return Err("desk_bot_talk_limit");
+        }
         let project = match &edit.project {
             Some(Some(id)) => Some(Some(self.desk_bot_project(id)?)),
             Some(None) => Some(None),
@@ -1095,6 +1102,9 @@ impl Runtime {
             if edit.profile.is_none() {
                 bot.profile = None;
             }
+        }
+        if let Some(limit) = edit.talk_limit {
+            bot.talk_limit = Some(limit);
         }
         if let Some(model) = &edit.model {
             bot.model.clone_from(model);
@@ -1464,7 +1474,7 @@ impl Runtime {
         for line in self
             .desk
             .threads
-            .lines()
+            .listed()
             .filter(|line| !line.is_conversation())
         {
             *threads
@@ -1511,6 +1521,8 @@ impl Runtime {
                 memory_problem: self.desk.bots.memory_problems.get(&bot.id).copied(),
                 threads: threads.get(bot.id.as_str()).copied().unwrap_or(0),
                 running: running.get(bot.id.as_str()).copied().unwrap_or(0),
+                role: bot.role(),
+                talk_limit: bot.talk_limit(),
             })
             .collect()
     }
@@ -1555,7 +1567,7 @@ impl Runtime {
         let shown = self
             .desk
             .threads
-            .lines()
+            .listed()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()));
         // The list's lines, counted as `newest` counts them.
         let mut at = 0;

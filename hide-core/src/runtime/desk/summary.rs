@@ -387,6 +387,7 @@ mod tests {
             author: Default::default(),
             intent: None,
             spoken: false,
+            call: None,
         }
     }
 

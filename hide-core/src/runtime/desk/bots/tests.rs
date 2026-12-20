@@ -944,6 +944,7 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
         author: Default::default(),
         intent: None,
         spoken: false,
+        call: None,
     });
     assert_eq!(
         place(&mut runtime, 2, Some("fix/rest")),

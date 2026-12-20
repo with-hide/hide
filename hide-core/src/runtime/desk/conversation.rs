@@ -584,7 +584,7 @@ impl Runtime {
         let mut left = budget.saturating_sub(items.iter().map(DeskItem::text_bytes).sum());
         let mut rows = Vec::new();
         let facts = self.desk_all_thread_facts();
-        for child in self.desk.threads.lines().filter(|child| {
+        for child in self.desk.threads.listed().filter(|child| {
             child
                 .origin
                 .is_some_and(|o| o.conversation == line.number && ids.contains(&o.item))

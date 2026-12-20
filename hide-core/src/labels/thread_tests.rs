@@ -84,6 +84,7 @@ fn user(id: u64, text: &str) -> DeskItem {
         author: DeskThreadOpener::default(),
         intent: None,
         spoken: false,
+        call: None,
     }
 }
 

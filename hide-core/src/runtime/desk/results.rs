@@ -437,7 +437,7 @@ impl Runtime {
         let mut seen = Vec::new();
         let mut updates = String::new();
         let mut count = 0;
-        for line in self.desk.threads.lines().rev().filter(|line| {
+        for line in self.desk.threads.listed().rev().filter(|line| {
             line.bot == owner.bot
                 && line.source.is_none()
                 && !matches!(

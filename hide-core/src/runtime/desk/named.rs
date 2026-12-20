@@ -438,6 +438,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
     }
 

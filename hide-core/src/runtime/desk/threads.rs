@@ -321,6 +321,12 @@ impl Threads {
         self.lines.values()
     }
 
+    /// The lines a person's lists read: every thread but a guest's seat
+    /// (`ThreadLine::listed`, PRD bot-to-bot-talk scene 4).
+    pub(super) fn listed(&self) -> impl DoubleEndedIterator<Item = &ThreadLine> {
+        self.lines.values().filter(|line| line.listed())
+    }
+
     pub(super) fn recorded_bot(&self, thread: u64) -> Option<&str> {
         self.line(thread).map(recorded_bot)
     }
@@ -363,7 +369,7 @@ impl Threads {
     pub(super) fn admit_post(&self, by_bot: bool) -> Result<(), &'static str> {
         let mut waiting = 0;
         let mut bots = 0;
-        for line in self.lines().filter(|line| {
+        for line in self.listed().filter(|line| {
             !line.is_conversation() && line.line_since_ms.is_some() && line.last_reply.is_none()
         }) {
             waiting += 1;
@@ -381,8 +387,7 @@ impl Threads {
     }
 
     pub(super) fn newest(&self) -> Option<u64> {
-        self.lines
-            .values()
+        self.listed()
             .rev()
             .find(|line| !line.is_conversation())
             .map(|line| line.number)
@@ -992,8 +997,7 @@ impl Threads {
     /// grows past it and says so.
     pub(super) fn sweep(&mut self, works: impl Fn(&ThreadLine) -> bool) -> bool {
         let over = self
-            .lines
-            .values()
+            .listed()
             .filter(|line| !line.is_conversation())
             .count()
             .saturating_sub(MAX_THREADS);
@@ -1001,16 +1005,22 @@ impl Threads {
             self.over_cap = false;
             return false;
         }
-        let gone: Vec<u64> = self
-            .lines
-            .values()
+        let swept: Vec<&ThreadLine> = self
+            .listed()
             // The bot's lasting conversation is one per bot and never goes;
             // its Hide & Peek conversations, many, leave as any thread.
             .filter(|line| !line.is_conversation() && !works(line))
             .take(over)
-            .map(|line| line.number)
             .collect();
-        let stays_over = gone.len() < over;
+        // A guest's seat is no thread of its own: it goes with the thread it
+        // takes part in, never alone (PRD bot-to-bot-talk scene 4).
+        let gone: Vec<u64> = swept
+            .iter()
+            .flat_map(|line| {
+                std::iter::once(line.number).chain(line.guest.as_ref().map(|guest| guest.line))
+            })
+            .collect();
+        let stays_over = swept.len() < over;
         if stays_over && !self.over_cap {
             crate::diagnostic!(json!({
                 "component": "desk",
@@ -1116,6 +1126,11 @@ pub(super) struct Facts {
     pub(super) asks: bool,
     /// Its sessions that still run (`Runtime::desk_running_by_thread`).
     pub(super) running: u32,
+    /// Its bots' own states while two take part (PRD bot-to-bot-talk 5,
+    /// 둘이 동시에 일함): its lead's before its guest's facts joined these,
+    /// its guest's seat's, and the calling room bot's conversation's
+    /// (`Runtime::desk_join_participants`).
+    pub(super) bots: super::talk::BotStates,
 }
 
 /// Whether a thread has work (D-18): the one predicate the sweep, a body in
@@ -1417,6 +1432,7 @@ impl Runtime {
                 facts.entry(line.number).or_default().asks = true;
             }
         }
+        self.desk_join_participants(&mut facts);
         facts
     }
 
@@ -2093,6 +2109,9 @@ impl Runtime {
                 .map(|(_, id)| id.to_owned())
                 .collect(),
             rev: self.desk.threads.rev(line.number),
+            lead: line.lead.clone(),
+            participants: self.desk_thread_participants(line, facts, state),
+            talk: super::talk::row_talk(line),
         }
     }
 
@@ -2109,7 +2128,7 @@ impl Runtime {
         let threads = &self.desk.threads;
         // A deleted bot's threads leave every list at once (B28).
         let shown: Vec<&ThreadLine> = threads
-            .lines()
+            .listed()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
             .collect();
         // The center list's rows are counted among the threads a person
@@ -2335,7 +2354,7 @@ impl Runtime {
     pub(super) fn desk_bot_records_project(&self, bot: &str, id: &str) -> bool {
         self.desk
             .threads
-            .lines()
+            .listed()
             .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
     }
 
@@ -2812,6 +2831,7 @@ impl Runtime {
                 .map(|(_, id)| id.to_owned())
                 .collect(),
             screen,
+            more: super::talk::more_stands(line),
         }
     }
 
@@ -3211,6 +3231,7 @@ impl Runtime {
                 hotkey: None,
                 turn: None,
                 spoken: false,
+                call: None,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
@@ -3256,7 +3277,7 @@ impl Runtime {
         let mut taken: HashMap<&str, usize> = HashMap::new();
         self.desk
             .threads
-            .lines()
+            .listed()
             .rev()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
             .filter_map(|line| {
@@ -3602,6 +3623,10 @@ mod tests {
             ask: None,
             folded: Vec::new(),
             ends: Default::default(),
+            lead: None,
+            guest: None,
+            host: None,
+            talk: None,
         }
     }
 

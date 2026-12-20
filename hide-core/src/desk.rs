@@ -2783,6 +2783,7 @@ mod tests {
             author: Default::default(),
             intent: None,
             spoken: false,
+            call: None,
         }
     }
 
@@ -3345,6 +3346,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         }
     }
 
@@ -3603,6 +3605,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3646,6 +3649,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3689,6 +3693,7 @@ mod tests {
             automation_drafts: Vec::new(),
             automation_threads: Vec::new(),
             changed_automations: Vec::new(),
+            bot: None,
         });
         let carried = conversation.carried().unwrap();
         assert!(carried.contains("hide thread read 1 --before 2"));
@@ -4445,6 +4450,7 @@ mod restart_tests {
             author: Default::default(),
             intent: None,
             spoken: false,
+            call: None,
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4464,6 +4470,7 @@ mod restart_tests {
             author: Default::default(),
             intent: None,
             spoken: false,
+            call: None,
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4518,6 +4525,7 @@ mod restart_tests {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
         };
         let mut stored = Stored::default();
         stored
@@ -4556,6 +4564,7 @@ mod restart_tests {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4570,6 +4579,7 @@ mod restart_tests {
             hotkey: None,
             turn: None,
             spoken: false,
+            call: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

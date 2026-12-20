@@ -11,6 +11,7 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
         author: Default::default(),
         intent: None,
         spoken: false,
+        call: None,
     }
 }
 
@@ -72,6 +73,7 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         automation_drafts: Vec::new(),
         automation_threads: Vec::new(),
         changed_automations: Vec::new(),
+        bot: None,
     }
 }
 
@@ -89,6 +91,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         hotkey: None,
         turn: None,
         spoken: false,
+        call: None,
     }
 }
 
@@ -2065,4 +2068,68 @@ fn a_single_long_reply_cannot_block_the_next_update_or_join_unrelated_quotes() {
         ]}))
     });
     assert!(spliced.is_err());
+}
+
+/// PRD bot-to-bot-talk 5 (옛 Hide가 새 스레드 파일을 읽음): a line an older
+/// Hide wrote names no lead, guest, host or talk, so it is its room bot's
+/// thread, run by that bot's seat, with no talk; and a line with none of
+/// them writes none of their keys, so the bytes an older Hide reads of every
+/// thread no bot called in stay the ones it wrote.
+#[test]
+fn an_older_line_is_its_room_bot_s_thread_and_a_plain_line_writes_no_talk() {
+    let read: ThreadIndex = decode(OLDER_INDEX.as_bytes()).unwrap();
+    for line in &read.lines {
+        assert_eq!(line.lead, None);
+        assert_eq!(line.guest, None);
+        assert_eq!(line.host, None);
+        assert_eq!(line.talk, None);
+        assert_eq!(line.seat_bot(), line.bot.as_deref());
+        assert!(!line.is_guest_seat());
+    }
+    let mut plain = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    plain.number = 1;
+    plain.bot = Some("b1".into());
+    let text = serde_json::to_string(&plain).unwrap();
+    for key in ["\"lead\"", "\"guest\"", "\"host\"", "\"talk\""] {
+        assert!(!text.contains(key), "{key} in {text}");
+    }
+}
+
+/// PRD bot-to-bot-talk 5 (재시작, 업데이트 중): a thread's lead, its guest's
+/// seat, the guest line's host and its talk with the count it used are on
+/// its index line, so a restart reads them back as they were, and the same
+/// call retried after it answers the call it made and counts nothing more.
+#[test]
+fn a_talk_and_its_bots_are_kept_across_the_index_and_a_retry_after_counts_once() {
+    use super::talk::{Called, TalkStart, ThreadGuest, ThreadTalk};
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    line.number = 7;
+    line.lead = Some("b2".into());
+    line.guest = Some(ThreadGuest {
+        bot: "b3".into(),
+        line: 8,
+        read: 4,
+    });
+    let mut talk = ThreadTalk::new(TalkStart::Message { thread: 1, item: 12 }, 6);
+    talk.expect = Some("공지 문구 한 줄".into());
+    assert_eq!(talk.call("hide", "b2", "open-1"), Ok(Called::New(1)));
+    talk.placed("hide", "open-1", 2);
+    assert_eq!(talk.call("b2", "hide", "ask-hide"), Ok(Called::New(2)));
+    line.talk = Some(talk);
+    let mut read = written(line.clone());
+    assert_eq!(read, line);
+    assert_eq!(read.seat_bot(), Some("b2"));
+    let talk = read.talk.as_mut().unwrap();
+    assert_eq!((talk.used, talk.left()), (2, 4));
+    let Ok(Called::Again(again)) = talk.call("hide", "b2", "open-1") else {
+        panic!("the call retried after a restart is the first one");
+    };
+    assert_eq!((again.n, again.item), (1, Some(2)));
+    assert_eq!(talk.used, 2);
+    let mut seat = ThreadLine::new(1, Some(AdapterId::CODEX), "", &[]);
+    seat.number = 8;
+    seat.host = Some(7);
+    let seat = written(seat);
+    assert!(seat.is_guest_seat());
+    assert_eq!(seat.host, Some(7));
 }

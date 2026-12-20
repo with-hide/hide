@@ -1,0 +1,373 @@
+//! Bots talking in one thread (PRD bot-to-bot-talk 3, 4): the bots taking
+//! part beside the room's own, and the talk, the counted chain of calls
+//! that began from one person's message or one automation run.
+//!
+//! A thread holds two bots at most: its lead, whose seat is the line's own,
+//! and a guest, whose seat runs on a line of its own that names this thread
+//! as its host ([`ThreadGuest`]), or else the room's bot that called from
+//! its conversation. A bot wakes another only by a call that names the
+//! other by id (`hide thread call`), never by reading `@name` out of words.
+//! Each call costs one from the talk's count; nothing else counts: a
+//! person's `@`, a bot's question to the person and a conclusion's return
+//! are free. A talk always ends: a turn that calls nobody is its
+//! conclusion, and once its count is used up no call goes until a person
+//! adds three more ([`ThreadTalk::more`]).
+
+use serde::{Deserialize, Serialize};
+
+/// The most calls a bot's setting allows in one talk (PRD 7).
+pub(crate) const TALK_LIMIT_MAX: u8 = 20;
+/// A bot's setting when it set none (PRD 7).
+pub(crate) const TALK_LIMIT_DEFAULT: u8 = 6;
+/// What `3번 더` adds to a talk whose count ran out (PRD 3, 4).
+pub(crate) const TALK_MORE: u32 = 3;
+/// The calls a talk remembers by their intent, so a retry of the same one
+/// answers the call it made and counts nothing ([`ThreadTalk::call`]): a
+/// talk holds at most [`TALK_LIMIT_MAX`] calls and three more for each
+/// `3번 더`, so past this the oldest is let go, logged by the caller.
+pub(crate) const TALK_CALLS_KEPT: usize = 64;
+/// The characters of a talk's `받으면 끝` line.
+pub(crate) const TALK_EXPECT_CHARS: usize = 120;
+/// The characters of a bot's role line, its words' first sentence, as the
+/// other bots' seats and the `@` menu read it (PRD 4, 역할과 봇 목록).
+pub(crate) const ROLE_CHARS: usize = 80;
+
+/// The second bot of a thread, which a person's `@` or a bot's call brought
+/// in (PRD 3, 7): its seat is line `line`, a line of its own bot's folder,
+/// Memory and agent that names this thread as its host
+/// (`ThreadLine::host`), so it opens, waits for a seat and closes as every
+/// other seat does (ADR 0068). An older Hide reads past it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadGuest {
+    /// The guest bot, by id.
+    pub bot: String,
+    /// The line its seat runs on.
+    pub line: u64,
+    /// The newest item of this thread it was handed: its next call carries
+    /// the items after it.
+    #[serde(default)]
+    pub read: u64,
+}
+
+/// Where a talk began (PRD 3, 용어 `체인`): a person's message, the room's
+/// one for a talk the room's bot opened from it, or an automation's run.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub(crate) enum TalkStart {
+    /// Item `item` of thread `thread`.
+    Message { thread: u64, item: u64 },
+    /// The run of an automation by its key in its thread
+    /// (`automation-<id>-at<due>`, ADR 0070).
+    Run { key: String },
+}
+
+/// One call of a talk, kept by its intent.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TalkCall {
+    /// The calling bot's retry key.
+    pub intent: String,
+    /// The calling bot.
+    pub from: String,
+    /// The bot it woke.
+    pub to: String,
+    /// Its place in the talk, from 1.
+    pub n: u32,
+    /// The message it placed, once placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+}
+
+/// A call refused because the count ran out, kept so `3번 더` sends it as
+/// it was asked (PRD 4, 횟수 다 씀).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct HeldCall {
+    pub from: String,
+    pub to: String,
+    pub body: String,
+    pub intent: String,
+}
+
+/// A thread's talk (PRD 4, 체인과 횟수), kept on its line so a restart or
+/// an update keeps its count. A person's new message in the thread starts
+/// a new one in its place; calls under way finish as they are.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadTalk {
+    pub start: TalkStart,
+    /// The bot that made its first call: it takes the last turn when the
+    /// count runs out, which can only ask the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter: Option<String>,
+    /// The calls it may hold: the room bot's setting when it started, and
+    /// [`TALK_MORE`] for each `3번 더`. Zero is the setting that turns
+    /// calls off in that room.
+    pub total: u32,
+    /// The calls it made.
+    #[serde(default)]
+    pub used: u32,
+    /// What ends it, as its first call said (`받으면 끝`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<String>,
+    /// Its newest calls, at most [`TALK_CALLS_KEPT`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<TalkCall>,
+    /// The call refused when the count ran out, which `3번 더` sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<HeldCall>,
+    /// The starter was handed its last turn, once a talk.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_turn: bool,
+    /// The reply that ended it, a turn of the talk that called nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<u64>,
+}
+
+/// What a call did to its talk.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Called {
+    /// It is the talk's call `n`, counted now.
+    New(u32),
+    /// The same caller's same intent was counted before: this is that call,
+    /// counted once.
+    Again(TalkCall),
+}
+
+/// Why a talk refused a call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TalkRefused {
+    /// The room's bot set its count to zero: bots do not call bots there.
+    Off,
+    /// Its count is used up: only the starter's last turn, which can only
+    /// ask the person, is left.
+    UsedUp,
+}
+
+impl TalkRefused {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Off => "desk_talk_off",
+            Self::UsedUp => "desk_talk_used_up",
+        }
+    }
+}
+
+impl ThreadTalk {
+    /// A talk that starts at `start` with `total` calls.
+    pub(crate) fn new(start: TalkStart, total: u32) -> Self {
+        Self {
+            start,
+            starter: None,
+            total,
+            used: 0,
+            expect: None,
+            calls: Vec::new(),
+            held: None,
+            last_turn: false,
+            ended: None,
+        }
+    }
+
+    /// The calls it has left.
+    pub(crate) fn left(&self) -> u32 {
+        self.total.saturating_sub(self.used)
+    }
+
+    /// Whether its count is used up while calls were on.
+    pub(crate) fn out(&self) -> bool {
+        self.total > 0 && self.used >= self.total
+    }
+
+    /// The call `from` made with `intent`, if this talk counted it.
+    pub(crate) fn counted(&self, from: &str, intent: &str) -> Option<&TalkCall> {
+        self.calls
+            .iter()
+            .find(|call| call.from == from && call.intent == intent)
+    }
+
+    /// Bot `from` calls bot `to` with `intent`: a call this talk already
+    /// counted answers as it was, else it is counted while the count has one
+    /// left, the first call naming its starter. The one place a call counts.
+    pub(crate) fn call(&mut self, from: &str, to: &str, intent: &str) -> Result<Called, TalkRefused> {
+        if let Some(call) = self.counted(from, intent) {
+            return Ok(Called::Again(call.clone()));
+        }
+        if self.total == 0 {
+            return Err(TalkRefused::Off);
+        }
+        if self.used >= self.total {
+            return Err(TalkRefused::UsedUp);
+        }
+        self.used += 1;
+        self.starter.get_or_insert_with(|| from.to_owned());
+        if self.calls.len() >= TALK_CALLS_KEPT {
+            self.calls.remove(0);
+        }
+        self.calls.push(TalkCall {
+            intent: intent.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            n: self.used,
+            item: None,
+        });
+        Ok(Called::New(self.used))
+    }
+
+    /// Call `intent` of `from` placed its message as `item`.
+    pub(crate) fn placed(&mut self, from: &str, intent: &str, item: u64) {
+        if let Some(call) = self
+            .calls
+            .iter_mut()
+            .find(|call| call.from == from && call.intent == intent)
+        {
+            call.item = Some(item);
+        }
+    }
+
+    /// Call `intent` of `from` never reached its bot (no seat came in
+    /// time): its count goes back, and a retry is a new call.
+    pub(crate) fn give_back(&mut self, from: &str, intent: &str) -> bool {
+        let Some(at) = self
+            .calls
+            .iter()
+            .position(|call| call.from == from && call.intent == intent)
+        else {
+            return false;
+        };
+        self.calls.remove(at);
+        self.used = self.used.saturating_sub(1);
+        true
+    }
+
+    /// `3번 더`: three more calls, and the call held when the count ran
+    /// out, to send now. Nothing for a talk whose count is not used up.
+    pub(crate) fn more(&mut self) -> Option<Option<HeldCall>> {
+        if !self.out() {
+            return None;
+        }
+        self.total = self.total.saturating_add(TALK_MORE);
+        self.last_turn = false;
+        Some(self.held.take())
+    }
+}
+
+/// The first sentence of a bot's words, its role as another bot and the
+/// `@` menu read it (PRD 3, `@` 메뉴): up to the first sentence end or line
+/// end, on one line, at most `chars` characters with `…` when cut; none for
+/// words with nothing in them.
+pub(crate) fn role_line(words: &str, chars: usize) -> Option<String> {
+    let line = words.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let mut end = line.len();
+    for (at, character) in line.char_indices() {
+        if matches!(character, '.' | '!' | '?' | '。' | '！' | '？') {
+            let next = at + character.len_utf8();
+            if line[next..].starts_with(char::is_whitespace) || next == line.len() {
+                end = next;
+                break;
+            }
+        }
+    }
+    let sentence: String = line[..end]
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    if sentence.chars().count() <= chars {
+        return Some(sentence);
+    }
+    let mut cut: String = sentence.chars().take(chars.saturating_sub(1)).collect();
+    cut.push('…');
+    Some(cut)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn talk(total: u32) -> ThreadTalk {
+        ThreadTalk::new(
+            TalkStart::Message {
+                thread: 7,
+                item: 3,
+            },
+            total,
+        )
+    }
+
+    #[test]
+    fn each_call_counts_once_and_the_same_intent_answers_the_first_call() {
+        let mut talk = talk(6);
+        assert_eq!(talk.call("hide", "b2", "a"), Ok(Called::New(1)));
+        talk.placed("hide", "a", 41);
+        assert_eq!(talk.call("b2", "hide", "b"), Ok(Called::New(2)));
+        let Ok(Called::Again(again)) = talk.call("hide", "b2", "a") else {
+            panic!("a retry is the first call");
+        };
+        assert_eq!((again.n, again.item), (1, Some(41)));
+        assert_eq!((talk.used, talk.left()), (2, 4));
+        assert_eq!(talk.starter.as_deref(), Some("hide"));
+        // Another bot's same key is its own call.
+        assert_eq!(talk.call("b2", "hide", "a"), Ok(Called::New(3)));
+    }
+
+    #[test]
+    fn a_used_up_count_refuses_until_three_more_and_zero_is_off() {
+        let mut talk = talk(1);
+        assert_eq!(talk.call("hide", "b2", "a"), Ok(Called::New(1)));
+        assert_eq!(talk.call("b2", "hide", "b"), Err(TalkRefused::UsedUp));
+        assert!(talk.out());
+        talk.held = Some(HeldCall {
+            from: "b2".into(),
+            to: "hide".into(),
+            body: "which one?".into(),
+            intent: "b".into(),
+        });
+        let held = talk.more().expect("a talk that ran out takes three more");
+        assert_eq!(held.map(|held| held.intent), Some("b".into()));
+        assert_eq!((talk.total, talk.left()), (4, 3));
+        assert_eq!(talk.more(), None);
+        let mut off = self::talk(0);
+        assert_eq!(off.call("hide", "b2", "a"), Err(TalkRefused::Off));
+        assert!(!off.out());
+        assert_eq!(off.more(), None);
+    }
+
+    #[test]
+    fn a_call_given_back_frees_its_count_and_a_retry_counts_anew() {
+        let mut talk = talk(2);
+        assert_eq!(talk.call("hide", "b2", "a"), Ok(Called::New(1)));
+        assert!(talk.give_back("hide", "a"));
+        assert_eq!(talk.used, 0);
+        assert_eq!(talk.call("hide", "b2", "a"), Ok(Called::New(1)));
+    }
+
+    #[test]
+    fn a_talk_keeps_its_count_and_calls_across_its_file() {
+        let mut talk = talk(6);
+        talk.expect = Some("공지 문구 한 줄".into());
+        talk.call("hide", "b2", "a").unwrap();
+        talk.placed("hide", "a", 41);
+        let read: ThreadTalk =
+            serde_json::from_str(&serde_json::to_string(&talk).unwrap()).unwrap();
+        assert_eq!(read, talk);
+        let mut read = read;
+        assert!(matches!(read.call("hide", "b2", "a"), Ok(Called::Again(_))));
+        assert_eq!(read.used, 1);
+        let run: ThreadTalk = serde_json::from_value(serde_json::json!({
+            "start": {"by": "run", "key": "automation-a1-at9"},
+            "total": 6,
+        }))
+        .unwrap();
+        assert_eq!(run.start, TalkStart::Run { key: "automation-a1-at9".into() });
+        assert_eq!(run.used, 0);
+    }
+
+    #[test]
+    fn a_role_is_the_words_first_sentence_on_one_line_cut_at_its_cap() {
+        assert_eq!(
+            role_line("공지와 출시 문구를 맡아요. 톤은 짧게.\n둘째 줄", 80).as_deref(),
+            Some("공지와 출시 문구를 맡아요.")
+        );
+        assert_eq!(role_line("\n  Writes notes", 80).as_deref(), Some("Writes notes"));
+        assert_eq!(role_line("v1.6 release notes. More", 80).as_deref(), Some("v1.6 release notes."));
+        assert_eq!(role_line("가나다라마바사", 4).as_deref(), Some("가나다…"));
+        assert_eq!(role_line("  \n ", 80), None);
+    }
+}

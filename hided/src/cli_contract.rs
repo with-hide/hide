@@ -4222,6 +4222,49 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &["desk_ask_not_bot", "desk_pane_not_own", "desk_ask_unsaved"],
     },
+    // A bot wakes another bot by its id with a message (PRD
+    // bot-to-bot-talk): from its room conversation it opens a thread that
+    // bot leads, or speaks in one that room opened (`--thread`); from a
+    // thread's seat, in that thread. Each call costs one from the talk's
+    // count, the same `--intent` once.
+    Spec {
+        words: &["thread", "call"],
+        arguments: &[Arg {
+            name: "bot",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--body", Body),
+            required("--intent", Key),
+            optional("--thread", Thread),
+            optional("--expect", Text),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_bot_unknown",
+            "desk_call_self",
+            "desk_thread_two_bots",
+            "desk_talk_off",
+            "desk_talk_used_up",
+            "desk_talk_none",
+            "thread_not_found",
+            "intent_conflict",
+            "desk_bot_posts_full",
+            "desk_posts_full",
+            "desk_threads_unreadable",
+            "desk_conversation_unreadable",
+            "message_size",
+            "desk_thread_unsaved",
+        ],
+    },
     spec(&["memory", "show"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "search"], WORDS, &[], &[]),
     spec(&["memory", "add"], TEXT, &[], &[]),
@@ -4386,6 +4429,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("assign", "give a watch to an observer"),
     ("branch", "wait for a branch, or read what links to one"),
     ("building", "say which branch builds a card's decision"),
+    (
+        "call",
+        "wake another Hide Bot bot with a message, counted in its thread's talk",
+    ),
     (
         "cancel",
         "withdraw a letter or a wait before it is answered",

@@ -219,7 +219,7 @@ impl Runtime {
         let mut lines: Vec<&ThreadLine> = self
             .desk
             .threads
-            .lines()
+            .listed()
             // The hotkey's conversations stand in the 스레드 tab with what
             // else came from outside; the room's own never does.
             .filter(|line| {
@@ -768,6 +768,7 @@ mod tests {
                     author: Default::default(),
                     intent: None,
                     spoken: false,
+                    call: None,
                 });
                 id
             })

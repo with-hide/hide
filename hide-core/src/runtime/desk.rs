@@ -42,6 +42,7 @@ mod results;
 mod seat;
 mod seats;
 mod summary;
+mod talk;
 mod thread_call;
 pub(crate) mod thread_end;
 pub(in crate::runtime) use thread_call::{DeskFindRecord, RoomPost, desk_body_hits};
@@ -1419,7 +1420,7 @@ impl Runtime {
         let owned: Vec<u64> = self
             .desk
             .threads
-            .lines()
+            .listed()
             .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
             .map(|line| line.number)
             .collect();
@@ -1898,6 +1899,7 @@ impl Runtime {
             hotkey: None,
             turn: None,
             spoken,
+            call: None,
         });
         if centre {
             line.number = conversation::number(line.bot.as_deref())?;
@@ -2079,6 +2081,7 @@ impl Runtime {
                 author,
                 intent,
                 spoken,
+                call: None,
             });
             self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
             return Ok(id);
@@ -2094,6 +2097,7 @@ impl Runtime {
                 author,
                 intent,
                 spoken,
+                call: None,
             });
             self.push_notice(thread, DeskNotice::RestartInRoom, Some(agent), None);
             return Ok(id);
@@ -2132,6 +2136,7 @@ impl Runtime {
                 author,
                 intent,
                 spoken,
+                call: None,
             });
             self.desk.threads.changed(thread);
             self.automation_call_answered(&automation, again);
@@ -2159,6 +2164,7 @@ impl Runtime {
             hotkey: None,
             turn: None,
             spoken,
+            call: None,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -2348,6 +2354,7 @@ impl Runtime {
                 hotkey,
                 turn: order,
                 spoken,
+                call: None,
             },
         );
     }
@@ -2657,6 +2664,7 @@ impl Runtime {
                 author: message.author,
                 intent: message.intent,
                 spoken: message.spoken,
+                call: message.call,
             });
             id
         });
@@ -3586,7 +3594,7 @@ impl Runtime {
         let node = self.node.as_str();
         self.desk
             .threads
-            .lines()
+            .listed()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
             .map(|line| super::bot_week::BotThread {
                 bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
@@ -3906,6 +3914,7 @@ impl Runtime {
                 automation_drafts: turn.drafts,
                 automation_threads,
                 changed_automations,
+                bot: None,
             });
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its
@@ -5005,6 +5014,7 @@ impl Runtime {
             lane: self.desk.stored.lane.clone(),
             bots,
             spoken_posts: true,
+            bot_talk: true,
         }));
         self.compose_desk_threads();
         // The section is composed once the worker stands.
@@ -9576,6 +9586,7 @@ mod tests {
                 hotkey: None,
                 turn: None,
                 spoken: false,
+                call: None,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

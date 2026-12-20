@@ -708,6 +708,8 @@ mod tests {
             memory_problem: None,
             threads: 1,
             running: 0,
+            role: None,
+            talk_limit: crate::desk::thread_store::talk::TALK_LIMIT_DEFAULT,
         }
     }
 
@@ -740,6 +742,7 @@ mod tests {
             lane: DeskLane::default(),
             bots,
             spoken_posts: true,
+            bot_talk: true,
         }
     }
 
@@ -807,6 +810,9 @@ mod tests {
             row_missions: Vec::new(),
             child_work: Default::default(),
             rev: number,
+            lead: None,
+            participants: Vec::new(),
+            talk: None,
         }
     }
 
@@ -959,6 +965,7 @@ mod tests {
                     asks: None,
                 },
                 screen: None,
+                more: false,
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
@@ -1049,6 +1056,7 @@ mod tests {
                 asks: None,
             },
             screen: None,
+            more: false,
         };
         let threads = DeskThreadsSection {
             rows: vec![row(4, "hide")],
@@ -1324,6 +1332,7 @@ mod tests {
                     card: DeskCardKind::Command,
                 },
                 screen: None,
+                more: false,
             }],
             ..DeskThreadsSection::default()
         };
