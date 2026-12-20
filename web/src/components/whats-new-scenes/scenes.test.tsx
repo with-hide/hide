@@ -366,30 +366,40 @@ describe("the mission repositories scene", () => {
 });
 
 describe("the voice scene", () => {
-  it("presses talk mode, shows the words as spoken then confirmed, sends them at the pause as a spoken message, and reads the answer aloud", async () => {
+  it("fills the message box with the words as they are spoken, sends them on the operator's press, and shows the answer", async () => {
     const beats = [];
-    for (const at of [0, 900, 1_400, 2_500, 3_300, 4_500, SCENES.voice.stillAt]) {
+    for (const at of [0, 900, 1_600, 2_400, 3_000, 4_500, 5_200, 6_500, 8_000, SCENES.voice.stillAt]) {
       const scene = await draw("voice", at);
+      const box = scene.querySelector<HTMLElement>("[data-scene-box]")!;
       beats.push([
         scene.dataset.sceneBeat,
-        scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox,
-        scene.querySelector("[data-desk-head-talking]") !== null,
-        scene.querySelector<HTMLElement>("[data-talk-speaking] [data-voice-words]")?.dataset.voiceWords ?? null,
-        scene.querySelector("[data-talk-speaking] [data-voice-live]") !== null,
-        scene.querySelector("[data-desk-spoken]") !== null,
-        scene.querySelector("[data-talk-reading]") !== null,
+        box.dataset.sceneBox,
+        box.querySelector<HTMLElement>("[data-voice-bar]")?.dataset.voiceBar ?? null,
+        box.querySelector<HTMLElement>("[data-voice-words]")?.dataset.voiceWords ?? null,
+        box.querySelector("[data-voice-live]") !== null,
+        box.querySelector("[data-scene-filled]") !== null,
+        scene.querySelector('[data-scroll-anchor="3"]') !== null,
+        scene.querySelector('[data-scroll-anchor="4"]') !== null,
       ]);
     }
     expect(beats).toEqual([
-      ["idle", "rest", false, null, false, false, false],
-      ["pressed", "listening", true, null, false, false, false],
-      ["listening", "listening", true, "0", true, false, false],
-      ["listening", "listening", true, "1", true, false, false],
-      ["converting", "converting", true, "1", true, false, false],
-      ["answering", "answering", true, null, false, true, false],
-      ["reading", "reading", true, null, false, true, true],
+      ["idle", "rest", null, null, false, false, false, false],
+      ["listening", "dictating", "listening", "0", false, false, false, false],
+      ["listening", "dictating", "listening", "0", true, false, false, false],
+      ["listening", "dictating", "listening", "1", false, false, false, false],
+      ["listening", "dictating", "listening", "1", true, false, false, false],
+      ["finishing", "dictating", "finishing", "1", true, false, false, false],
+      ["filled", "filled", null, null, false, true, false, false],
+      ["answering", "rest", null, null, false, false, true, false],
+      ["answered", "rest", null, null, false, false, true, true],
+      ["listening", "dictating", "listening", "1", true, false, false, false],
     ]);
-    // Before the press the box offers talk mode where the pointer presses it.
-    expect((await draw("voice", 0)).querySelector("[data-talk-button]")).not.toBeNull();
+    // Before the press the box offers 🎤 where the pointer presses it, and no talk mode stands in the scene.
+    const rest = await draw("voice", 0);
+    expect(rest.querySelector("[data-voice-button]")).not.toBeNull();
+    expect(rest.querySelector("[data-talk-button]")).toBeNull();
+    // The words spoken stand in the box, never in the conversation, until the operator sends them.
+    const listening = await draw("voice", SCENES.voice.stillAt);
+    expect(listening.querySelector("[data-talk-speaking]")).toBeNull();
   });
 });

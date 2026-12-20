@@ -1,14 +1,12 @@
 // A bot's lasting conversation in a What's new scene: the room's own messages and the lines of the threads started from
-// them or told by them (`DeskChat`, `ThreadLineView`), what the room holds under an answer (an automation's card), and
-// `읽는 중` under an answer talk mode reads (`ReadingMark`), drawn from the scene's example alone, with nothing to press and
-// nothing read from the window's own bots.
+// them or told by them (`DeskChat`, `ThreadLineView`), and what the room holds under an answer (an automation's card),
+// drawn from the scene's example alone, with nothing to press and nothing read from the window's own bots.
 
 import { useMemo, type ComponentProps, type ReactNode } from "react";
 import type { DeskItem, DeskJob, ThreadTurnLine } from "../../desk";
 import type { DeskAgentId, DeskBot, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
 import { DeskChat, type DeskChatActions } from "../desk/desk-chat";
 import { ThreadLineView } from "../desk/thread-lines";
-import { ReadingMark } from "../desk/voice-parts";
 
 const noop = () => undefined;
 const NO_JOBS: Readonly<Record<string, DeskJob>> = {};
@@ -39,10 +37,9 @@ export function sceneThread(number: number, bot: string, title: string, at: numb
  * are the threads' questions, `held` what stands under a message before its lines (the room's automation cards), and
  * `days` the day caption over each day's first message. With `first` it is a thread's, headed by the post that opened it.
  */
-export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null, reading = null, held = null, days = false }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"]; /** The answer talk mode reads aloud now: `🔊 읽는 중` under it, as the room draws it. */ reading?: number | null; held?: ((item: number) => ReactNode) | null; days?: boolean }) {
+export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null, held = null, days = false }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"]; held?: ((item: number) => ReactNode) | null; days?: boolean }) {
   const lines = useMemo(() => ({
     under: (item: number) => {
-      if (item === reading) return <div className="pt-xs"><ReadingMark /></div>;
       const said = items.find((one) => one.id === item);
       const told = said?.kind === "reply" ? (said.automation_threads ?? []) : [];
       const rows = threads.filter((row) => row.origin?.item === item || told.includes(row.number));
@@ -58,6 +55,6 @@ export function SceneTalk({ bot, items, threads, asks = [], working = null, firs
       );
     },
     tail: null,
-  }), [items, threads, asks, reading, held]);
+  }), [items, threads, asks, held]);
   return <DeskChat items={items} first={first} bot={{ face: bot, name: bot.name, agent: bot.agent }} days={days} lines={lines} live={working ? NOTHING_YET : null} working={working} jobs={NO_JOBS} agents={[]} {...SILENT} />;
 }
