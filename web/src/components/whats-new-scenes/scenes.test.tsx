@@ -234,40 +234,42 @@ describe("the local Hide scene", () => {
 });
 
 describe("the Hide & Peek scene", () => {
-  it("presses the chord over another app, rings the window under the pointer, drags a region into the small window's box, sends the question and reads the answer there", async () => {
+  it("presses the chord over the open apps, rings each window the pointer passes, clicks the messenger whole into the small window's box, sends the question and reads the answer there", async () => {
     const beats = [];
-    for (const at of [0, 1_000, 2_500, 3_200, 4_800, 5_500, SCENES["hide-peek"].stillAt]) {
+    for (const at of [0, 1_000, 1_800, 2_600, 3_300, 5_100, 5_800, SCENES["hide-peek"].stillAt]) {
       const scene = await draw("hide-peek", at);
       beats.push([
         scene.dataset.sceneBeat,
         scene.querySelector("[data-scene-chord]") !== null,
-        scene.querySelector<HTMLElement>("[data-scene-app]")!.dataset.sceneRinged,
+        scene.querySelector<HTMLElement>("[data-scene-ring]")?.dataset.sceneRing ?? null,
         scene.querySelector<HTMLElement>("[data-scene-label]")?.dataset.sceneLabel ?? null,
-        scene.querySelector("[data-scene-drag]") !== null,
+        scene.querySelector<HTMLElement>("[data-scene-picked]")?.dataset.scenePicked ?? null,
         scene.querySelector("[data-ask-target-name]")?.textContent ?? null,
         scene.querySelector("textarea")?.value ?? null,
         scene.querySelector<HTMLElement>("[data-scene-talk]")?.dataset.sceneTalk ?? null,
       ]);
     }
     expect(beats).toEqual([
-      ["still", false, "false", null, false, null, null, null],
-      ["pressed", true, "true", "Messenger", false, null, "", null],
-      ["dragging", false, "false", "face", true, null, "", null],
-      ["picked", false, "false", "Messenger", false, "Messenger · picked area", "", null],
-      ["typing", false, "false", "Messenger", false, "Messenger · picked area", "When and where are we meeting?", null],
-      ["sent", false, "false", null, false, null, "", "thinking"],
-      ["answered", false, "false", null, false, null, "", "answered"],
+      ["desktop", false, null, null, null, null, null, null],
+      ["pressed", true, "browser", "Browser", null, null, "", null],
+      ["over-calendar", false, "calendar", "Calendar", null, null, "", null],
+      ["over-messenger", false, "messenger", "Messenger", null, null, "", null],
+      ["picked", false, null, "Messenger · picked", "messenger", "Messenger · whole app", "", null],
+      ["typing", false, null, "Messenger · picked", "messenger", "Messenger · whole app", "List just my to-dos from this chat", null],
+      ["sent", false, null, null, null, null, "", "thinking"],
+      ["answered", false, null, null, null, null, "", "answered"],
     ]);
   });
 
-  it("stills on the answer in the small window over the desk Hide, the overlay gone", async () => {
+  it("stands three everyday apps on the desktop and stills on the answer in the small window over the desk Hide, the overlay gone", async () => {
     const scene = await draw("hide-peek", SCENES["hide-peek"].stillAt);
+    expect([...scene.querySelectorAll<HTMLElement>("[data-scene-app]")].map((app) => app.dataset.sceneApp)).toEqual(["calendar", "browser", "messenger"]);
     const ask = scene.querySelector('[data-scene-ask="talk"]')!;
-    expect(ask.textContent).toContain("When and where are we meeting?");
-    expect(ask.textContent).toContain("Next Tuesday at 7 PM, at the pasta place by the station.");
-    expect(ask.querySelector("[data-ask-talk-title]")?.textContent).toBe("Dinner plans");
+    expect(ask.textContent).toContain("List just my to-dos from this chat");
+    expect(ask.textContent).toContain("Shop before Saturday: meat and charcoal");
+    expect(ask.querySelector("[data-ask-talk-title]")?.textContent).toBe("Camping prep");
     expect(scene.querySelector<HTMLElement>("[data-scene-desk-hide]")?.dataset.sceneDeskHide).toBe("rest");
-    expect(scene.querySelector("[data-scene-region], [data-scene-label]")).toBeNull();
+    expect(scene.querySelector("[data-scene-ring], [data-scene-picked], [data-scene-label]")).toBeNull();
   });
 });
 
