@@ -3882,6 +3882,9 @@ impl Runtime {
                 }
             }
         }
+        // The thread showing the card moves and is saved, a guest's host
+        // included, whichever seat's change closed it.
+        self.desk.threads.changed(thread);
     }
 
     fn push_notice(

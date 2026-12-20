@@ -1107,6 +1107,9 @@ impl Runtime {
         self.desk.threads.changed(thread);
         self.desk_talk_hand_owed();
         self.desk_talk_hand_rooms();
+        // The call is refused, but the thread moved: its held call, its
+        // count out and its last turn reach every screen now.
+        self.desk_changed();
         Ok(())
     }
 
@@ -1138,25 +1141,21 @@ impl Runtime {
             return Err("desk_talk_not_out");
         };
         talk.placed(&held.from, &held.intent, held.item);
+        // The held message is a call from now, which is how its bot is
+        // handed it: as a call it may answer or call back on.
+        let call = DeskCall {
+            to: held.to.clone(),
+            n,
+        };
+        self.desk_talk_mark_call(thread, held.item, Some(call));
         if let Err(code) = self.desk_talk_hand(thread, route, &held.to, held.item) {
+            self.desk_talk_mark_call(thread, held.item, None);
             if let Some(line) = self.desk.threads.line_mut(thread) {
                 line.talk = Some(before);
             }
             return Err(code);
         }
         self.desk_ask_settled_by_more(thread);
-        if let Some(body) = self.desk.threads.body_mut(thread)
-            && let Some(DeskItem::User { call, .. }) = body
-                .conversation
-                .items
-                .iter_mut()
-                .find(|item| item.id() == held.item)
-        {
-            *call = Some(DeskCall {
-                to: held.to.clone(),
-                n,
-            });
-        }
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.talk_more",
@@ -1168,6 +1167,19 @@ impl Runtime {
         self.desk_talk_hand_rooms();
         self.desk_changed();
         Ok(thread)
+    }
+
+    /// Message `item` of thread `thread` is call `call`, or no call.
+    fn desk_talk_mark_call(&mut self, thread: u64, item: u64, call: Option<DeskCall>) {
+        if let Some(body) = self.desk.threads.body_mut(thread)
+            && let Some(DeskItem::User { call: own, .. }) = body
+                .conversation
+                .items
+                .iter_mut()
+                .find(|one| one.id() == item)
+        {
+            *own = call;
+        }
     }
 
     /// A turn ended (PRD 3): a guest's reply joins the thread it takes part
@@ -1662,6 +1674,17 @@ mod tests {
         );
         let out = talk(runtime, thread);
         assert_eq!(out.held.as_ref().map(|held| held.to.as_str()), Some("hide"));
+        // The refusal reaches the screens' row at once (verify, screen node):
+        // its count out and its held call, with nothing else composing it.
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let shown = section
+            .rows
+            .iter()
+            .chain(&section.live_rows)
+            .find(|row| row.number == thread)
+            .and_then(|row| row.talk.clone())
+            .expect("its talk on its row");
+        assert!(shown.out && shown.held.is_some(), "{shown:?}");
         said(runtime, seat, work.tag, "");
         assert!(!runtime.tick_desk_results(u64::MAX));
         let last = sent(received);
@@ -1837,8 +1860,41 @@ mod tests {
             card(&runtime, thread),
             Some((id, DeskApprovalState::Allowed))
         );
+        // A second card closed by ■ moves and saves the thread showing it
+        // (review round 2).
+        runtime.desk_report(Report::Seat(
+            guest_seat,
+            super::super::tests::permission_with(
+                grant,
+                "touch more.md",
+                super::super::tests::claude_options(),
+            ),
+        ));
+        let second = runtime
+            .test_thread_items(thread)
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                DeskItem::Approval { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap();
+        assert_ne!(second, id);
+        let rev = runtime.desk.threads.rev(thread);
         let _ = received.try_iter().count();
         super::super::tests::stop(&mut runtime, Some(thread));
+        assert!(runtime.desk.threads.rev(thread) > rev);
+        assert!(
+            runtime
+                .test_thread_items(thread)
+                .unwrap()
+                .iter()
+                .any(|item| matches!(
+                    item,
+                    DeskItem::Approval { id, state: DeskApprovalState::Closed, .. } if *id == second
+                ))
+        );
         assert!(received.try_iter().any(|order| matches!(
             order,
             Order::Seat(stopped, super::super::seat::SeatOrder::Cancel) if stopped == guest_seat
@@ -2022,10 +2078,16 @@ mod tests {
         let again = sent(&received);
         assert_eq!(again.thread, thread);
         assert!(again.text.contains("①로 가되 짧게"), "{}", again.text);
+        // Handed as a call (review round 2): its lead's reply that calls no
+        // one concludes the talk.
+        assert!(again.text.contains("calls you in thread"), "{}", again.text);
         assert_eq!(
             call(&mut runtime, json!({"talk_more": {"thread": thread}})),
             Err("desk_talk_not_out".into())
         );
+        let lead_seat = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, lead_seat, again.tag, "①로 짧게 썼어요.");
+        assert!(talk(&runtime, thread).ended.is_some());
     }
 
     /// PRD 3, 화면 7, and the Conductor's rule for the guest's seat: the
