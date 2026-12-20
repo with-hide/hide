@@ -2333,6 +2333,8 @@ mod tests {
         launches.insert(
             "h1:p3".to_owned(),
             PaneLaunch {
+                pending: false,
+                start: 0,
                 kind: "mycodex".to_owned(),
                 name: String::new(),
                 choice: hide_agent_adapter::LaunchChoice {
