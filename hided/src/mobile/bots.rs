@@ -361,7 +361,10 @@ pub(super) fn ask_fold_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8
     if bots.bots.is_empty() {
         return Err("desk_off");
     }
-    let id = message.get("id").and_then(Value::as_str).ok_or("invalid_request")?;
+    let id = message
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("invalid_request")?;
     let status = match message.get("status").and_then(Value::as_str) {
         Some(status @ ("open" | "dismissed")) => status,
         _ => return Err("invalid_request"),
@@ -706,9 +709,15 @@ mod tests {
         let event: Value =
             serde_json::from_slice(&ask_fold_event(&message, &bots(&["hide"])).unwrap()).unwrap();
         assert_eq!(event["kind"], "desk_ask_fold");
-        assert_eq!(event["payload"], json!({"id": "desk:4:9", "status": "dismissed"}));
+        assert_eq!(
+            event["payload"],
+            json!({"id": "desk:4:9", "status": "dismissed"})
+        );
         let bad = json!({"type": "bot_ask_fold", "id": "desk:4:9", "status": "gone"});
-        assert_eq!(ask_fold_event(&bad, &bots(&["hide"])).err(), Some("invalid_request"));
+        assert_eq!(
+            ask_fold_event(&bad, &bots(&["hide"])).err(),
+            Some("invalid_request")
+        );
         assert!(ask_fold_event(&json!({"status": "open"}), &bots(&["hide"])).is_err());
     }
 

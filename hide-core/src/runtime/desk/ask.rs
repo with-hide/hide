@@ -1545,7 +1545,11 @@ mod tests {
         assert!(!fold(&mut bot, &id, "dismissed"), "it is folded already");
 
         assert!(fold(&mut bot, &id, "open"));
-        assert!(super::super::tests::page(&bot.runtime).folded_asks.is_empty());
+        assert!(
+            super::super::tests::page(&bot.runtime)
+                .folded_asks
+                .is_empty()
+        );
         assert_eq!((bot.asks(), bot.resting()), (vec![], vec![question]));
         assert_eq!(bot.state(), DeskThreadState::Asking);
         assert!(!fold(&mut bot, &id, "open"), "it is open already");
