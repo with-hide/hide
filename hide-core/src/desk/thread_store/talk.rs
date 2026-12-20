@@ -120,7 +120,9 @@ pub(crate) struct ThreadTalk {
     /// The call refused when the count ran out, which `3번 더` sends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<HeldCall>,
-    /// The starter was handed its last turn, once a talk.
+    /// The starter was handed its last turn, once a talk, until that turn
+    /// ends: a `3번 더` pressed while it still runs leaves it set, so its
+    /// end is never read as the talk's conclusion.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub last_turn: bool,
     /// The item the latest `3번 더` sent: the held call, or, with none
@@ -274,7 +276,6 @@ impl ThreadTalk {
             return None;
         }
         self.total = self.total.saturating_add(TALK_MORE);
-        self.last_turn = false;
         Some(self.held.take())
     }
 }

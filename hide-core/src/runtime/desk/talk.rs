@@ -1285,7 +1285,8 @@ impl Runtime {
         }
         if room {
             for (target, item) in talked.taken {
-                if !talked.called.contains(&target) {
+                if !talked.called.contains(&target) && !self.desk_talk_last_turn_ended(target, item)
+                {
                     self.desk_talk_conclude(target, item, &me, |talk| !talk.last_turn);
                 }
             }
@@ -1315,6 +1316,28 @@ impl Runtime {
         if ours {
             self.desk_talk_conclude(host, reply.unwrap_or_default(), &me, |_| true);
         }
+    }
+
+    /// The room's turn that took item `item` of thread `thread` was that
+    /// talk's last turn, handed the call its count stopped: it ends here,
+    /// before or after a `3번 더`, and concludes nothing.
+    fn desk_talk_last_turn_ended(&mut self, thread: u64, item: u64) -> bool {
+        let Some(talk) = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .and_then(|line| line.talk.as_mut())
+            .filter(|talk| {
+                talk.last_turn
+                    && (talk.held.as_ref().is_some_and(|held| held.item == item)
+                        || talk.more_at == Some(item))
+            })
+        else {
+            return false;
+        };
+        talk.last_turn = false;
+        self.desk.threads.line_changed(thread);
+        true
     }
 
     /// Thread `thread`'s talk ends at item `item`, once, when `ends` says
@@ -2178,8 +2201,6 @@ mod tests {
                 Some(thread),
             )
             .unwrap();
-        said(&mut runtime, room_seat, last.tag, "");
-        assert!(talk(&runtime, thread).ended.is_none());
         let line = runtime.desk.threads.line(thread).unwrap();
         assert!(more_stands(line));
         assert_eq!(
@@ -2195,7 +2216,11 @@ mod tests {
         assert!(ask.more);
         assert_eq!(ask.asker.as_deref(), Some("hide"));
         call(&mut runtime, json!({"talk_more": {"thread": thread}})).unwrap();
+        // The press came while the room's last turn still ran (seen live):
+        // its end concludes nothing.
+        said(&mut runtime, room_seat, last.tag, "");
         let more = talk(&runtime, thread);
+        assert!(more.ended.is_none() && !more.last_turn);
         assert_eq!((more.used, more.total, more.held.is_none()), (3, 5, true));
         assert!(runtime.desk.threads.line(thread).unwrap().ask.is_none());
         let items = runtime.test_thread_items(thread).unwrap();
