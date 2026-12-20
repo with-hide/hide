@@ -37,7 +37,7 @@ const words = {
     "practice.hide-bots.world.told": "Plan the 3-day Jeju trip day by day and put it in a file.",
     "practice.hide-bots.world.threadReply": "Put it day by day in jeju-trip.md.",
     "practice.hide-bots.world.report": "jeju-trip.md",
-    "practice.hide-bots.world.request": "From yesterday's Jeju plan, tell me only what to change if it rains",
+    "practice.hide-bots.world.request": "What changes in the plan if it rains?",
     "practice.hide-bots.world.answer": "The long outdoor stops are day two's hills and beaches. If it rains, make that day indoor exhibitions and cafés, and move the hill walk to the clear morning of day three.",
   },
   "ko": {
@@ -74,7 +74,7 @@ const words = {
     "practice.hide-bots.world.told": "제주도 2박 3일 여행 일정을 날짜별로 짜서 파일로 정리해 줘.",
     "practice.hide-bots.world.threadReply": "jeju-trip.md에 날짜별로 정리했어요.",
     "practice.hide-bots.world.report": "jeju-trip.md",
-    "practice.hide-bots.world.request": "어제 짠 제주 일정에서 비 오면 바꿀 곳만 알려 줘",
+    "practice.hide-bots.world.request": "어제 일정, 비 오면 뭘 바꿀까?",
     "practice.hide-bots.world.answer": "어제 일정에서 바깥에 오래 있는 곳은 둘째 날 오름과 해변이에요. 비가 오면 그날은 실내 전시관과 카페 위주로 바꾸고, 오름은 맑은 셋째 날 아침으로 옮기면 돼요.",
   },
   "zh-CN": {
@@ -111,7 +111,7 @@ const words = {
     "practice.hide-bots.world.told": "把济州岛三天两晚的行程按天排好，整理成文件。",
     "practice.hide-bots.world.threadReply": "已按天整理到 jeju-trip.md。",
     "practice.hide-bots.world.report": "jeju-trip.md",
-    "practice.hide-bots.world.request": "昨天排的济州行程里，只告诉我下雨要换掉的地方",
+    "practice.hide-bots.world.request": "昨天的行程，下雨要改哪里？",
     "practice.hide-bots.world.answer": "昨天的行程里在户外待得久的是第二天的小山和海滩。下雨的话那天改成室内展馆和咖啡馆，小山挪到天晴的第三天早上就行。",
   },
   "ja": {
@@ -148,7 +148,7 @@ const words = {
     "practice.hide-bots.world.told": "済州島 2 泊 3 日の旅行プランを日ごとに立てて、ファイルにまとめて。",
     "practice.hide-bots.world.threadReply": "jeju-trip.md に日ごとにまとめました。",
     "practice.hide-bots.world.report": "jeju-trip.md",
-    "practice.hide-bots.world.request": "昨日の済州プランで、雨なら変える所だけ教えて",
+    "practice.hide-bots.world.request": "昨日のプラン、雨ならどこを変える？",
     "practice.hide-bots.world.answer": "昨日のプランで外に長くいるのは 2 日目の丘と浜辺です。雨ならその日は屋内の展示館とカフェ中心にして、丘は晴れる 3 日目の朝に移せば大丈夫です。",
   },
 } as const satisfies Catalogs<Record<string, string>>;
