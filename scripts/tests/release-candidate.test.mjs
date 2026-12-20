@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { awaitStartedVerification, candidateReceipt, VERIFY_START_LIMIT_MS, withDeviceKits, withMacosBinaries } from "../release-candidate.mjs";
+import { awaitStartedVerification, candidateReceipt, checkCandidateSource, VERIFY_START_LIMIT_MS, withDeviceKits, withMacosBinaries } from "../release-candidate.mjs";
 import { DEVICE_KITS, makeCandidateKits } from "../../desktop/scripts/device-helpers.mjs";
 import { recordReleaseBinaries, RELEASE_PROGRAMS } from "../../desktop/scripts/release-binaries.mjs";
 
@@ -39,20 +39,33 @@ test("a candidate may start while the named verify run runs, and the receipt nam
   }
 });
 
-test("a wrong, waiting, failed or PR verification cannot authorize a candidate", () => {
-  for (const patch of [
-    { id: 72 }, { repository: { full_name: "other/hide" } }, { path: ".github/workflows/nightly.yml" },
-    { name: "another check" }, { event: "pull_request" }, { head_branch: "feature" },
-    { head_sha: workflowSha }, { pull_requests: [{ number: 1 }] }, { pull_requests: undefined },
-  ]) {
-    assert.throws(() => candidateReceipt(inputs, context, { ...verification, ...patch }), /verify push\/main run of public_sha/);
+// The check before any build or journey, and the receipt after the wait.
+const bothChecks = [checkCandidateSource, candidateReceipt];
+
+test("a wrong, waiting, failed or PR verification is refused before any build, and never completes a receipt", () => {
+  for (const check of bothChecks) {
+    for (const patch of [
+      { id: 72 }, { repository: { full_name: "other/hide" } }, { path: ".github/workflows/nightly.yml" },
+      { name: "another check" }, { event: "pull_request" }, { head_branch: "feature" },
+      { head_sha: workflowSha }, { pull_requests: [{ number: 1 }] }, { pull_requests: undefined },
+    ]) {
+      assert.throws(() => check(inputs, context, { ...verification, ...patch }), /verify push\/main run of public_sha/);
+    }
+    for (const patch of [
+      { status: "waiting", conclusion: null }, { status: "requested", conclusion: null },
+      { conclusion: "failure" }, { conclusion: "cancelled" }, { conclusion: "skipped" }, { conclusion: "timed_out" },
+    ]) {
+      assert.throws(() => check(inputs, context, { ...verification, ...patch }), /dispatch while it is pending, runs or after it passed/);
+    }
   }
-  for (const patch of [
-    { status: "pending", conclusion: null }, { status: "waiting", conclusion: null }, { status: "requested", conclusion: null },
-    { conclusion: "failure" }, { conclusion: "cancelled" }, { conclusion: "skipped" }, { conclusion: "timed_out" },
-  ]) {
-    assert.throws(() => candidateReceipt(inputs, context, { ...verification, ...patch }), /dispatch while it is pending, runs or after it passed/);
+});
+
+test("builds may start while the named verify run is pending, and the receipt waits for it to start", () => {
+  for (const status of ["pending", "queued", "in_progress"]) {
+    assert.doesNotThrow(() => checkCandidateSource(inputs, context, { ...verification, status, conclusion: null }));
   }
+  assert.doesNotThrow(() => checkCandidateSource(inputs, context, verification));
+  assert.throws(() => candidateReceipt(inputs, context, { ...verification, status: "pending", conclusion: null }), /has not started/);
 });
 
 // GitHub's answers for the named verify run, one per read, on a clock the waits move.
@@ -95,10 +108,12 @@ test("a pending verify run that a later merge replaces, or that never starts, re
 });
 
 test("candidate provenance cannot be issued from a branch, fork or different workflow revision", () => {
-  for (const patch of [
-    { repository: "fork/hide" }, { event: "pull_request" }, { ref: "refs/heads/feature" },
-    { workflowSha: publicSha }, { workflowSha: "main" }, { runId: "0" }, { runAttempt: "0" },
-  ]) assert.throws(() => candidateReceipt(inputs, { ...context, ...patch }, verification));
+  for (const check of bothChecks) {
+    for (const patch of [
+      { repository: "fork/hide" }, { event: "pull_request" }, { ref: "refs/heads/feature" },
+      { workflowSha: publicSha }, { workflowSha: "main" }, { runId: "0" }, { runAttempt: "0" },
+    ]) assert.throws(() => check(inputs, { ...context, ...patch }, verification));
+  }
 });
 
 test("ambiguous sources, versions and build orders fail before packaging", () => {
@@ -107,7 +122,7 @@ test("ambiguous sources, versions and build orders fail before packaging", () =>
     { tag: "v1.2.3-beta.1" }, { tag: "v1.2.3-rc.0" }, { tag: "v01.2.3" },
     { build_order: "0" }, { build_order: "01" }, { build_order: "1\n2" }, { build_order: "9007199254740992" },
     { build_order: 1 }, { verification_run_id: "71/attempts/1" }, { verification_run_id: "" },
-  ]) assert.throws(() => candidateReceipt({ ...inputs, ...patch }, context, verification));
+  ]) for (const check of bothChecks) assert.throws(() => check({ ...inputs, ...patch }, context, verification));
   for (const build_order of ["1", "9007199254740991"]) {
     assert.equal(candidateReceipt({ ...inputs, build_order }, context, verification).build_order, build_order);
   }

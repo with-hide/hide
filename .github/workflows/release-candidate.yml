@@ -1,7 +1,9 @@
-# Manual unsigned preparation, with the phone site deployed first. No tag,
-# release or signing credential is written here; a consumer must verify this successful main run and receipt,
-# and that the verify run the receipt names concluded success, which this
-# workflow waits to start but not to finish.
+# Manual unsigned preparation. The builds start once the source and its verify
+# run are checked; the phone site deploys beside them, and the receipt waits for
+# both. No tag, release or signing credential is written here; a consumer must
+# verify this successful main run and receipt, and that the verify run the
+# receipt names concluded success, which this workflow waits to start but not
+# to finish.
 name: release candidate
 run-name: Candidate ${{ inputs.tag }} from ${{ inputs.public_sha }}
 
@@ -69,13 +71,14 @@ jobs:
           ALLOW_RED_NIGHTLY: ${{ inputs.allow_red_nightly }}
         run: python3 scripts/check-nightly-green.py --allow-red-nightly "$ALLOW_RED_NIGHTLY"
 
+  # Everything a candidate refuses before a build or journey: the inputs, the
+  # verify run's identity and that it did not fail or get replaced, main
+  # ancestry and the build steps. A verify run still pending behind another
+  # main run passes here; `verify started` waits for it before the receipt.
   validate:
     needs: nightly
     runs-on: ubuntu-latest
-    # Up to 45 minutes waiting for a pending verify run to start, and the checks.
-    timeout-minutes: 50
-    outputs:
-      receipt: ${{ steps.source.outputs.receipt }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,18 +87,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Require the exact main source and its started verify run
-        id: source
+      - name: Require the exact main source and its verify run
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLIC_SHA: ${{ inputs.public_sha }}
         run: |
-          # Reads the verify run named by the inputs, waiting while it is
-          # pending behind another main run, and checks every input before it
-          # reaches a build.
-          node scripts/release-candidate.mjs source > "$RUNNER_TEMP/candidate.json"
+          node scripts/release-candidate.mjs check
           git merge-base --is-ancestor "$PUBLIC_SHA" origin/main
-          echo "receipt=$(cat "$RUNNER_TEMP/candidate.json")" >> "$GITHUB_OUTPUT"
       - name: Require the build steps the source was verified with
         env:
           PUBLIC_SHA: ${{ inputs.public_sha }}
@@ -108,9 +106,36 @@ jobs:
             exit 1
           fi
 
+  # The receipt names only a verify run that started: one still pending behind
+  # another main run is read again until it starts, for up to 45 minutes, off
+  # the builds' path. The phone site waits for it too, so production takes no
+  # bundle of a source whose verify run a later merge replaced.
+  verify-started:
+    name: verify started
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    outputs:
+      receipt: ${{ steps.source.outputs.receipt }}
+    steps:
+      # The dispatch revision, as in validate.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Wait for the verify run to start and write the source receipt
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release-candidate.mjs source > "$RUNNER_TEMP/candidate.json"
+          echo "receipt=$(cat "$RUNNER_TEMP/candidate.json")" >> "$GITHUB_OUTPUT"
+
   phone:
     name: publish phone bundle
-    needs: validate
+    needs: verify-started
     if: ${{ github.repository == 'with-hide/hide' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -157,7 +182,7 @@ jobs:
         run: node scripts/phone-release.mjs confirm agents/runs/phone-release
 
   packages:
-    needs: [validate, phone]
+    needs: validate
     uses: ./.github/workflows/package.yml
     with:
       version: ${{ inputs.tag }}
@@ -175,7 +200,7 @@ jobs:
   # same binaries, which the receipt checks the same way.
   macos-binaries:
     name: compile (macos)
-    needs: [validate, phone]
+    needs: validate
     runs-on: ${{ inputs.macos_runner == 'hosted' && fromJSON('["macos-15"]') || fromJSON('["self-hosted","macOS","ARM64","hide-candidate"]') }}
     timeout-minutes: 60
     env:
@@ -256,13 +281,14 @@ jobs:
       systems: '["linux","macos","windows"]'
       fake: true
 
-  # The receipt records the builds and does not wait for the journey, which
+  # The receipt records the builds and the source receipt `verify started`
+  # wrote, after the phone site is live, and does not wait for the journey, which
   # uploads none of the artifacts a release takes: a journey-only failure is
   # retried with "Re-run failed jobs" without making this receipt or any
   # build again, so every artifact the publisher takes stays one attempt's.
   # The run, which the publisher requires to succeed, still needs the journey.
   receipt:
-    needs: [validate, phone, packages, macos-binaries]
+    needs: [verify-started, phone, packages, macos-binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -305,7 +331,7 @@ jobs:
           digest-mismatch: error
       - name: Record the candidate's source, its device kits and its Mac binaries
         env:
-          RECEIPT: ${{ needs.validate.outputs.receipt }}
+          RECEIPT: ${{ needs.verify-started.outputs.receipt }}
         run: |
           printf '%s\n' "$RECEIPT" > "$RUNNER_TEMP/source.json"
           node scripts/release-candidate.mjs builds "$RUNNER_TEMP/source.json" agents/runs/release-candidate/kits agents/runs/release-candidate/macos-binaries > agents/runs/release-candidate/candidate.json
