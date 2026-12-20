@@ -5,9 +5,10 @@
 // path of anyone's.
 
 import type { AgentGroup, AgentLayout } from "../../agentLayout";
+import type { BotWeek } from "../../generated/hided-ws";
 import type { AgentScope, AgentTreeScope, ProjectTasksScope } from "../../agentScope";
 import type { PaneMoveIntent } from "../../paneMove";
-import type { AgentRequest, AgentRow, AgentState, AsyncOperation, Checkout, DetailItem, EditorDocumentSnapshot, EditorTabSnapshot, LayoutNode, SnapshotRest, StatusTone, SuggestionsSection, ViewDisplaySnapshot, Workspace } from "../../snapshot";
+import type { AgentRequest, AgentRow, AgentState, AsyncOperation, Checkout, DeskAgent, DeskBot, DeskThreadPage, DetailItem, EditorDocumentSnapshot, EditorTabSnapshot, LayoutNode, SnapshotRest, StatusTone, SuggestionsSection, ViewDisplaySnapshot, Workspace } from "../../snapshot";
 import type { CoreEvent, WorldFrames, WorldSnapshot } from "../world";
 
 export type PracticeTab = { id: string; name: string | null; root: LayoutNode; focused: string; zoomed: boolean };
@@ -693,5 +694,31 @@ export function hideAiOn(workspaceId: string): SuggestionsSection {
       settings: { suggestions_enabled: true, quantity: "normal", apply_mode: "confirm", signals: [], dismissed: [] },
       rows: [], counts: { suggestions: 0, rail: 0 },
     },
+  };
+}
+
+// --- Hide Bot ----------------------------------------------------------------------------------
+
+/** The agent every practice bot answers with, ready and signed in. */
+export const BOT_SELECTION = { agent: "claude" as const, model: null, effort: null };
+export const BOT_AGENT: DeskAgent = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude", models: [], efforts: [] };
+
+/** A bot as the core lists it, answering with Claude Code by its settings; `part` gives its look, start folder and counts. */
+export function deskBot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
+  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: BOT_SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
+}
+
+/** What every page of a bot's thread carries besides its row, head and items: the agent it answers with, and nothing queued or recorded. */
+export const THREAD_PAGE = {
+  agent: "claude", model: null, effort: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, records: [], gone_threads: [],
+} as const satisfies Partial<DeskThreadPage>;
+
+/** A bot's last seven days as the core counts them, a little each day, so 개요's week line reads as it does for a bot at work. */
+export function botWeek(bot: string, nowMs: number): BotWeek {
+  const day = 24 * 60 * 60_000;
+  const days = [0.2, 0, 0.3, 0.1, 0, 0.2, 0.4].map((share, at) => ({ date: new Date(nowMs - (6 - at) * day).toISOString().slice(0, 10), micro_usd: Math.round(share * 1_000_000) }));
+  return {
+    bot, micro_usd: 1_200_000, tokens: 260_000, days, models: [], models_more: 0, projects: [], projects_more: 0, costly: [],
+    threads: 4, replies: 5, sessions: 3, worked_ms: 25 * 60_000, missions: 0, missions_ended: 0, unpriced_agents: [], partial: false, waiting: false, stale: false, limited: false,
   };
 }
