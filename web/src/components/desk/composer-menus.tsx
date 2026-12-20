@@ -1,7 +1,9 @@
 import { rowBot } from "../../deskBots";
 import type { DeskBotFaceOf } from "../bot-mark";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { DeskMention } from "../../desk";
+import { mentionBots, type MentionBot, type MentionPlace } from "../../botTalk";
+import type { DraftMention } from "../../deskBoxes";
+import { useShellStore } from "../../store";
 import { chipTitle, commandAt, commandRows, mentionAt, mentionTree, type MentionFile, type MentionProject, type MentionSession, type MentionThread } from "../../deskComposer";
 import { composingKey } from "../../keys";
 import type { DeskCommand, DeskCommandsUnread, DeskMentions } from "../../snapshot";
@@ -13,7 +15,7 @@ import type { DeskMenuIds } from "./desk-menu";
 export const MENTION_GROUP_CAP = 5;
 
 /** A group of the `@` menu, in the order it lists them. */
-export type MentionGroup = "files" | "sessions" | "threads" | "projects";
+export type MentionGroup = "bots" | "files" | "sessions" | "threads" | "projects";
 
 /** What a group's last row says: `더 보기 n` for the rows it holds back, `접기` once it is open, none when it shows whole. */
 export type MentionMore = number | "open";
@@ -26,6 +28,7 @@ type MenuPlace = { dismissed: number | null; entered: string | null; active: str
 
 const NO_PLACE: MenuPlace = { dismissed: null, entered: null, active: "", folds: {}, more: [] };
 const NO_COMMANDS: readonly DeskCommand[] = [];
+const NO_MENTIONS: DeskMentions = { sessions: [], projects: [], threads: [] };
 
 /** What one composer's `/` and `@` menus read, and what a pick writes into its box. */
 export type ComposerMenuSource = {
@@ -48,10 +51,17 @@ export type ComposerMenuSource = {
    * pick it types as the thread's reference (`sessionMentions` keeps them for a pane of this machine, mission-132).
    */
   threads?: (DeskBotFaceOf & { id: string }) | "all" | null;
+  /**
+   * Where a Hide Bot box writes, whose `@` lists the other bots first (PRD bot-to-bot-talk 3): a room's, or a thread's;
+   * none for a box that takes no bot (a session's, a new thread's).
+   */
+  bots?: MentionPlace | null;
+  /** The thread the box writes in, which its `@` does not offer as a thread to name. */
+  ownThread?: number | null;
   /** The files of the session's project that match what follows `@`, listed above the sessions. */
   files?: readonly MentionFile[];
   onCommand: (at: { query: string }, command: DeskCommand) => void;
-  onMention: (at: { start: number; query: string }, mention: DeskMention) => void;
+  onMention: (at: { start: number; query: string }, mention: DraftMention) => void;
   onFile?: (at: { start: number; query: string }, file: MentionFile) => void;
 };
 
@@ -86,10 +96,16 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   // The `@` menu: open while the caret ends an `@` word Esc did not close; when nothing matches it says so in one row.
   const at = mentionAt(text, caret);
   const entered = source.projects && menu.entered !== null ? mentions?.projects.find((project) => project.id === menu.entered) ?? null : null;
-  const found = at && mentions ? mentionTree(mentions, at.query, menu.folds) : null;
+  // A box that lists bots opens its menu before the core's mention list came, with the bots alone.
+  const found = at && (mentions || source.bots) ? mentionTree(mentions ?? NO_MENTIONS, at.query, menu.folds) : null;
   const listed = source.threads ?? null;
-  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: listed === "all" ? found.threads : listed ? found.threads.filter((thread) => rowBot(thread) === listed.id) : [] } : found;
+  // A bot's lasting conversation is no thread to name, nor the thread the box writes in.
+  const lasting = useShellStore((s) => s.deskThreads?.bots);
+  const named = (thread: MentionThread) => thread.number !== source.ownThread && !lasting?.some((one) => one.conversation?.number === thread.number);
+  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: (listed === "all" ? found.threads : listed ? found.threads.filter((thread) => rowBot(thread) === listed.id) : []).filter(named) } : found;
   const shownFiles = at && !source.projects ? files : [];
+  const desk = useShellStore((s) => (source.bots ? s.desk : null));
+  const shownBots: MentionBot[] = at && source.bots ? mentionBots(desk, source.bots, at.query) : [];
   const enteredSessions = entered && mentions ? mentions.sessions.filter((session) => entered.sessions.includes(session.id)) : [];
   // With nothing after `@`, each group shows its first rows and `더 보기 n`, which opens it in place, so a long list of
   // recent sessions leaves the threads, files and projects in reach; a search lists every match.
@@ -99,17 +115,20 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     searching || rows.length <= MENTION_GROUP_CAP ? { rows: [...rows], more: 0 }
       : menu.more.includes(group) ? { rows: [...rows], more: "open" }
       : { rows: rows.slice(0, MENTION_GROUP_CAP), more: rows.length - MENTION_GROUP_CAP };
+  const botRows = cap("bots", shownBots);
   const fileRows = cap("files", shownFiles);
   const sessionRows = cap("sessions", tree?.rows ?? []);
   const threadRows = cap("threads", tree?.threads ?? []);
   const projectRows = cap("projects", tree?.projects ?? []);
   const shownTree = tree ? { ...tree, rows: sessionRows.rows, threads: threadRows.rows, projects: projectRows.rows } : null;
-  const more: Record<MentionGroup, MentionMore> = { files: fileRows.more, sessions: sessionRows.more, threads: threadRows.more, projects: projectRows.more };
+  const more: Record<MentionGroup, MentionMore> = { bots: botRows.more, files: fileRows.more, sessions: sessionRows.more, threads: threadRows.more, projects: projectRows.more };
   const moreValue = (group: MentionGroup) => (more[group] !== 0 ? [`more:${group}`] : []);
   const values = entered
     ? [`new:${entered.id}`, ...enteredSessions.map((session) => `session:${session.id}`)]
     : shownTree
       ? [
+        // A third bot a thread cannot take stands dimmed and is not picked (PRD 3).
+        ...botRows.rows.filter((one) => !one.dimmed).map((one) => `bot:${one.bot.id}`), ...moreValue("bots"),
         ...fileRows.rows.map((file) => `file:${file.relative_path}`), ...moreValue("files"),
         ...[...shownTree.rows, ...shownTree.found].map((row) => `session:${row.session.id}`), ...moreValue("sessions"),
         ...shownTree.threads.map((thread) => `thread:${thread.number}`), ...moreValue("threads"),
@@ -135,6 +154,11 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   useEffect(() => {
     if (!inSlash && commandMenu.dismissed) setCommandMenu({ active: "", dismissed: false });
   }, [inSlash, commandMenu.dismissed]);
+  // An `@` Esc closed is forgotten once its word is gone, so the next `@` typed in the same place opens the menu again.
+  const atStart = at?.start ?? null;
+  useEffect(() => {
+    if (atStart === null && menu.dismissed !== null) setMenu((now) => ({ ...now, dismissed: null }));
+  }, [atStart, menu.dismissed]);
   // Once per opening of the `/` word, never per key typed after it.
   const hasCommands = commands !== null;
   const onCommandsOpen = useRef(source.onCommandsOpen);
@@ -142,7 +166,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   useEffect(() => {
     if (inSlash && hasCommands) onCommandsOpen.current?.();
   }, [inSlash, hasCommands]);
-  const menuOpen = commandOpen || (at !== null && menu.dismissed !== at.start && (values.length > 0 || tree !== null));
+  const menuOpen = commandOpen || (at !== null && menu.dismissed !== at.start && (values.length > 0 || tree !== null || botRows.rows.length > 0));
   const menuEmpty = commandOpen ? commandHits.length === 0 : menuOpen && values.length === 0;
   const active = values.includes(menu.active) ? menu.active : (values[0] ?? "");
 
@@ -152,7 +176,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     setCommandMenu({ active: "", dismissed: true });
     source.onCommand(slash, command);
   };
-  const pick = (mention: DeskMention) => {
+  const pick = (mention: DraftMention) => {
     if (!at) return;
     setMenu(NO_PLACE);
     source.onMention(at, mention);
@@ -161,6 +185,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const pickProject = (project: MentionProject) => pick({ kind: "project", id: project.id, name: project.name });
   // A thread's chip name is its title without brackets or line breaks, so the `@thread(<n> <title>)` token holds (D-14, B20).
   const pickThread = (thread: MentionThread) => pick({ kind: "thread", id: String(thread.number), name: chipTitle(thread.title) });
+  const pickBot = (one: MentionBot) => (one.dimmed ? undefined : pick({ kind: "bot", id: one.bot.id, name: one.bot.name }));
   const pickFile = (file: MentionFile) => {
     if (!at) return;
     setMenu(NO_PLACE);
@@ -170,7 +195,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   // highlighted.
   const openGroup = (group: MentionGroup) => {
     if (menu.more.includes(group)) return setMenu({ ...menu, more: menu.more.filter((one) => one !== group), active: `more:${group}` });
-    const next = group === "files" ? (shownFiles[MENTION_GROUP_CAP] ? `file:${shownFiles[MENTION_GROUP_CAP].relative_path}` : null)
+    const next = group === "bots" ? (shownBots[MENTION_GROUP_CAP] ? `bot:${shownBots[MENTION_GROUP_CAP].bot.id}` : null)
+      : group === "files" ? (shownFiles[MENTION_GROUP_CAP] ? `file:${shownFiles[MENTION_GROUP_CAP].relative_path}` : null)
       : group === "sessions" ? (tree?.rows[MENTION_GROUP_CAP] ? `session:${tree.rows[MENTION_GROUP_CAP].session.id}` : null)
       : group === "threads" ? (tree?.threads[MENTION_GROUP_CAP] ? `thread:${tree.threads[MENTION_GROUP_CAP].number}` : null)
       : (tree?.projects[MENTION_GROUP_CAP] ? `project:${tree.projects[MENTION_GROUP_CAP].id}` : null);
@@ -181,6 +207,9 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     const id = rest.join(":");
     if (kind === "more") {
       openGroup(id as MentionGroup);
+    } else if (kind === "bot") {
+      const one = shownBots.find((row) => row.bot.id === id);
+      if (one) pickBot(one);
     } else if (kind === "session") {
       const session = mentions?.sessions.find((one) => one.id === id);
       if (session) pickSession(session);
@@ -272,6 +301,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   ) : menuOpen && at && shownTree ? (
     <DeskMentionMenu
       tree={shownTree}
+      bots={botRows.rows}
+      onBot={pickBot}
       threadFace={source.threads === "all" ? null : (source.threads ?? null)}
       files={fileRows.rows}
       more={more}

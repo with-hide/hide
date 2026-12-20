@@ -1,4 +1,5 @@
 import { isOnce } from "./automationWords";
+import { askThread } from "./botTalk";
 import { MarkerType, ReactFlow, ReactFlowProvider, useReactFlow, useNodesInitialized, type Edge, type Node, type NodeTypes, type EdgeTypes } from "@xyflow/react";
 import { EyeIcon, EyeOffIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon, LocateFixedIcon, RotateCcwIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -587,7 +588,7 @@ function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
   return <div className="og-ask" data-graph-desk-ask={ask.thread}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(ask.thread)}><AskFace bot={bot} /><span>{ask.title}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ")} onClick={() => actions.openDeskThread(askThread(ask))}><AskFace bot={bot} /><span>{ask.title}</span></Button>
     <p className="text-warning">{line}</p>
   </div>;
 }

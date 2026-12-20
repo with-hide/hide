@@ -11,7 +11,7 @@ import type { Actions } from "./actions";
 import { stageDeskFiles } from "./attachments";
 import { botPhoto, pickPicture } from "./botPhoto";
 import { BotDeleteDialog, BotSettings } from "./components/desk/bot-settings";
-import { botDraft, botEditOf, botOf, botsOf, type BotDraft } from "./deskBots";
+import { botDraft, botEditOf, botOf, botsOf, type BotDraft, TALK_LIMIT_DEFAULT } from "./deskBots";
 import { DEFAULT_BOT } from "./deskRoom";
 import { comeToBot } from "./deskSides";
 import { callDeskThreads } from "./deskThreadCall";
@@ -26,6 +26,7 @@ import type { BotSettingsOpen } from "./deskRoom";
 const REFUSALS = new Set([
   "desk_bot_name_empty", "desk_bot_name_long", "desk_bots_full", "desk_bot_photo_size", "desk_bot_photo_type", "desk_bot_project_unknown",
   "desk_bot_words_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
+  "desk_bot_talk_limit",
 ]);
 
 const PROFILE_REFUSAL_WORDS = {
@@ -86,7 +87,7 @@ export function BotSettingsPanel({ open, actions, onClose, standing, back }: { o
   const rest = useShellStore((s) => s.rest);
   const bot = open ? (botsOf(desk).find((one) => one.id === open.id) ?? null) : null;
   const start = botOf(desk, "hide");
-  const [draft, setDraft] = useState<BotDraft>(() => botDraft(bot, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null }));
+  const [draft, setDraft] = useState<BotDraft>(() => botDraft(bot, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null, talkLimit: desk?.bot_talk ? TALK_LIMIT_DEFAULT : null }));
   const [picture, setPicture] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

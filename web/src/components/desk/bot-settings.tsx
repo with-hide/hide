@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { MinusIcon, PlusIcon } from "lucide-react";
+import { useEffect, useId, useRef } from "react";
 import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
 import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
-import type { BotDraft } from "../../deskBots";
+import { TALK_LIMIT_MAX, type BotDraft } from "../../deskBots";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { botConnections } from "../../externalTools";
 import { useShellStore } from "../../store";
@@ -57,6 +58,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
 }) {
   const { t } = useInterfaceTranslation();
   const name = useRef<HTMLInputElement>(null);
+  // The count's label, one per open settings, so a new bot's window over a room's settings names its own.
+  const talkLabel = useId();
   // A new bot starts from its name, and `이름 바꾸기` with its name selected; `⚙` takes no keyboard of its own.
   useEffect(() => {
     if (bot && !rename) return;
@@ -119,6 +122,12 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
               </>
             )}
           </section>
+          {/* 역할 is the words every new thread of it is told, which other bots and the `@` menu read too (PRD bot-to-bot-talk 3). */}
+          <section className="flex flex-col gap-xs">
+            <span className="text-caption font-medium text-subtle-foreground">{t("botTalk.settings.role")}</span>
+            <Textarea aria-label={t("botTalk.settings.role")} placeholder={t("botTalk.settings.rolePlaceholder")} value={draft.words} onChange={(event) => set({ words: event.target.value })} rows={3} data-bot-settings-words="true" />
+            <Note>{t("botTalk.settings.roleHint")}</Note>
+          </section>
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
             <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
@@ -149,10 +158,16 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
             </Select>
             {gone && draft.project === gone.id ? <Note tone="warn" data-bot-settings-project-gone="true">{t("deskBots.settings.projectGone")}</Note> : <Note>{t("deskBots.settings.projectNote")}</Note>}
           </section>
-          <section className="flex flex-col gap-xs">
-            <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.words")}</span>
-            <Textarea aria-label={t("deskBots.settings.words")} placeholder={t("deskBots.settings.wordsPlaceholder")} value={draft.words} onChange={(event) => set({ words: event.target.value })} rows={3} data-bot-settings-words="true" />
-          </section>
+          {draft.talkLimit !== null ? (
+            <section className="flex flex-col gap-xs" data-bot-settings-talk={draft.talkLimit}>
+              <span className="text-caption font-medium text-subtle-foreground" id={talkLabel}>{t("botTalk.settings.talk")}</span>
+              <span className="flex items-center gap-sm">
+                <TalkCount label={talkLabel} value={draft.talkLimit} onChange={(talkLimit) => set({ talkLimit })} />
+                <span className="text-body text-foreground">{t("botTalk.settings.talkUnit")}</span>
+              </span>
+              <Note>{t("botTalk.settings.talkHint")}</Note>
+            </section>
+          ) : null}
           <section className="flex items-start justify-between gap-md">
             <span className="flex min-w-0 flex-col gap-xxs">
               <span className="text-body text-foreground">{t("deskBots.settings.memory")}</span>
@@ -171,6 +186,18 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           <Button disabled={busy} onClick={onSave} data-bot-settings-save="true">{busy ? t("deskBots.settings.saving") : bot ? t("deskBots.settings.save") : t("deskBots.settings.create")}</Button>
       </div>
     </section>
+  );
+}
+
+/** `[− N +]`: how many times bots may call each other, 0 to `TALK_LIMIT_MAX`, a step a press (PRD bot-to-bot-talk 3, frame 6). */
+function TalkCount({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <span role="group" aria-labelledby={label} className="inline-flex h-(--size-form-control) items-center rounded-sm border border-border">
+      <Button variant="ghost" size="icon-sm" aria-label={t("botTalk.settings.less")} disabled={value <= 0} onClick={() => onChange(value - 1)} data-bot-settings-talk-less="true"><MinusIcon /></Button>
+      <span className="min-w-(--size-control) text-center text-body font-semibold tabular-nums" aria-live="polite" data-bot-settings-talk-value={value}>{value}</span>
+      <Button variant="ghost" size="icon-sm" aria-label={t("botTalk.settings.more")} disabled={value >= TALK_LIMIT_MAX} onClick={() => onChange(value + 1)} data-bot-settings-talk-more="true"><PlusIcon /></Button>
+    </span>
   );
 }
 

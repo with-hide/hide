@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
 import { markedMention, type AcpContentBlock, type DeskMention } from "./desk";
 import type { DeskCommand, DeskMentions } from "./snapshot";
-import { boxStart, isStartBox, type DeskDraft } from "./deskBoxes";
+import { boxStart, isStartBox, type DeskDraft, type DraftMention } from "./deskBoxes";
 
 export type MentionSession = DeskMentions["sessions"][number];
 export type MentionProject = DeskMentions["projects"][number];
@@ -119,11 +119,21 @@ export function chipTitle(title: string): string {
 }
 
 /** A mention picked into the box, where its token stands in the text. */
-export type DraftChip = { start: number; end: number; mention: DeskMention };
+export type DraftChip = { start: number; end: number; mention: DraftMention };
+
+/** The picks the core reads in the words: every one but a bot's, whose `@<name>` is plain words to it. */
+export function wireMentions(mentions: readonly DraftMention[]): DeskMention[] {
+  return mentions.filter((mention): mention is DeskMention => mention.kind !== "bot");
+}
+
+/** How a box's words hold a pick: a bot as `@<name>` (PRD bot-to-bot-talk 3), anything else as its token (`markedMention`). */
+export function draftToken(mention: DraftMention): string {
+  return mention.kind === "bot" ? `@${mention.name}` : markedMention(mention);
+}
 
 /** Where each picked mention stands in the draft as its token, the longest token first so a name inside a longer one is not taken for it. */
 export function draftChips(draft: DeskDraft): DraftChip[] {
-  const tokens = draft.mentions.map((mention) => ({ mention, token: markedMention(mention) })).sort((a, b) => b.token.length - a.token.length);
+  const tokens = draft.mentions.map((mention) => ({ mention, token: draftToken(mention) })).sort((a, b) => b.token.length - a.token.length);
   const chips: DraftChip[] = [];
   for (let at = draft.text.indexOf("@"); at >= 0; at = draft.text.indexOf("@", at + 1)) {
     const hit = tokens.find((one) => draft.text.startsWith(one.token, at));
@@ -135,9 +145,9 @@ export function draftChips(draft: DeskDraft): DraftChip[] {
 }
 
 /** The draft once a mention is picked for the `@` word: the word becomes the mention's token and one space, the caret goes after the space, and the mention is kept once. */
-export function pickMention(draft: DeskDraft, at: { start: number; query: string }, mention: DeskMention): { draft: DeskDraft; caret: number } {
+export function pickMention(draft: DeskDraft, at: { start: number; query: string }, mention: DraftMention): { draft: DeskDraft; caret: number } {
   const after = draft.text.slice(at.start + 1 + at.query.length);
-  const token = markedMention(mention);
+  const token = draftToken(mention);
   const word = `${token}${/^\s/.test(after) ? "" : " "}`;
   const text = draft.text.slice(0, at.start) + word + after;
   const known = draft.mentions.some((one) => one.kind === mention.kind && one.id === mention.id);
@@ -180,14 +190,22 @@ export function chipStep(draft: DeskDraft, caret: number, forward: boolean): num
   return chip ? (forward ? chip.end : chip.start) : null;
 }
 
-/** What a send carries (B49): the words as written, each chip as its token, and the mentions whose chips are still there, in the order they stand; one the operator deleted is not sent. */
-export function outgoing(draft: DeskDraft): { text: string; mentions: DeskMention[] } {
+/**
+ * What a send carries (B49): the words as written, each chip as its token, and the mentions whose chips are still there,
+ * in the order they stand; one the operator deleted is not sent. A bot's chip goes as its id in `to` (PRD
+ * bot-to-bot-talk 3), its `@<name>` staying in the words only to be read.
+ */
+export function outgoing(draft: DeskDraft): { text: string; mentions: DeskMention[]; to: string[] } {
   const text = draft.text.trim();
   const mentions: DeskMention[] = [];
+  const to: string[] = [];
   for (const chip of draftChips({ ...draft, text })) {
-    if (!mentions.some((one) => one.kind === chip.mention.kind && one.id === chip.mention.id)) mentions.push(chip.mention);
+    const mention = chip.mention;
+    if (mention.kind === "bot") {
+      if (!to.includes(mention.id)) to.push(mention.id);
+    } else if (!mentions.some((one) => one.kind === mention.kind && one.id === mention.id)) mentions.push(mention);
   }
-  return { text, mentions };
+  return { text, mentions, to };
 }
 
 // Attachments (PRD desk-2-ui D-27, B41, B42): what a composer's tray holds,

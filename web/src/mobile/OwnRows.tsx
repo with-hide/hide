@@ -1,6 +1,7 @@
 // The lines with no agent row on this computer's agent list, by kind: each is drawn in the group the core's notice list stands it
 // in (operator decision 2026-12-03, mission-135), with the words its own frame carries (`ownRowsOf`).
 import { AutomationAskRows, AutomationLookRows } from "./AutomationRows";
+import { askThread } from "../botTalk";
 import { BotAskRow, BotReadRow } from "./BotsScreen";
 import { MissionAskRows } from "./MissionsScreen";
 import type { KindRows } from "./gather";
@@ -17,7 +18,7 @@ export function OwnRows({ own, computer }: { own: KindRows; computer?: string })
     case "desk_rests":
       return (
         <ul data-phone-bot-asks={own.kind === "desk_asks" ? own.rows.length : undefined} data-phone-bot-rests={own.kind === "desk_rests" ? own.rows.length : undefined}>
-          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={ask.id} ask={ask} bot={bot} missions={missions} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => (ask.ask.kind === "mission" ? openMission(ask.ask.mission) : openFoldedSession(ask.pane_id, ask.device_id, ask.ask.kind === "session" ? ask.ask.name : "") || openThread(bot.id, ask.thread))} />)}
+          {own.rows.map(({ ask, bot, room, missions }) => <BotAskRow key={ask.id} ask={ask} bot={bot} missions={missions} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => (ask.ask.kind === "mission" ? openMission(ask.ask.mission) : openFoldedSession(ask.pane_id, ask.device_id, ask.ask.kind === "session" ? ask.ask.name : "") || openThread(room, askThread(ask)))} />)}
         </ul>
       );
     case "desk_reads":

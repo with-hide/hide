@@ -3,6 +3,7 @@
 // can stay dimmed under the unreachable line (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
+import type { BotPick } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -83,7 +84,8 @@ export type BotPage = {
 };
 
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
-export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId };
+/** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
+export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[] };
 
 /**
  * The open bot's threads past the frame's rows: read by `list`, from the bot's newest back, or carried by the conversation's pages
@@ -345,6 +347,8 @@ type PhoneState = {
    * so, so talk mode's turns go to a computer before it unmarked, since it refuses a send field it does not know.
    */
   spokenPosts: boolean;
+  /** Whether the open computer takes a person's `@` of bots (`send.to`) and `3번 더` (`talk_more`): `bot_talk` in its hello on this page (PRD bot-to-bot-talk 3); false until it says so, since one before it refuses both. */
+  botTalks: boolean;
   /** Whether the open computer folds a Hide Bot thread's question card in its core (`ask_fold` in its hello on this page, `bot_ask_fold`); false until it says so, so a card on a computer before it shows no `×`. */
   askFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
@@ -498,6 +502,7 @@ const initial: PhoneState = {
   sentFiles: false,
   switches: false,
   spokenPosts: false,
+  botTalks: false,
   askFolds: false,
   queues: false,
   terminalKeys: false,
@@ -608,6 +613,7 @@ export function applyFrame(frame: ServerFrame): void {
         sentFiles: frame.sent_files === true,
         switches: frame.switch === true,
         spokenPosts: frame.spoken === true,
+        botTalks: frame.bot_talk === true,
         askFolds: frame.ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
@@ -1045,9 +1051,11 @@ const NO_DRAFT: BotDraft = { text: "" };
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {
   usePhone.setState((state) => {
-    const { text, quote, next } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
+    const { text, quote, next, bots } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
     const drafts = { ...state.botDrafts };
-    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}) };
+    // The bots picked with `@` stay while there are words to hold their names; the send reads which still do (`pickedBots`).
+    const picked = text && bots?.length ? { bots } : {};
+    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}), ...picked };
     else delete drafts[box];
     return { botDrafts: drafts, botRefusal: state.botRefusal?.box === box ? null : state.botRefusal };
   });

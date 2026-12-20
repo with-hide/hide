@@ -51,6 +51,7 @@ import { HideBotScene } from "./HideBotScene";
 import { BotAutomationScene } from "./BotAutomationScene";
 import { BotGuideScene } from "./BotGuideScene";
 import { HideBotTalkScene } from "./HideBotTalkScene";
+import { BotToBotScene } from "./BotToBotScene";
 import { PracticeScene, practiceSceneParams } from "./PracticeScene";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
@@ -187,6 +188,11 @@ export function mountGallery(root: Root) {
     if (scene === "bot-guide") {
       document.title = "hide · Hide Bot guide scene";
       root.render(<StrictMode><BotGuideScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "bot-to-bot") {
+      document.title = "hide · Bots talking to bots scene";
+      root.render(<StrictMode><BotToBotScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "hide-bot-talk") {

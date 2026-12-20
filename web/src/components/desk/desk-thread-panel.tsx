@@ -7,6 +7,8 @@
 // `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
 // being written comes through `desk_live`.
 
+import { headFaceBot, headWords } from "../../botTalk";
+import { TalkFace, useTalkNames } from "./bot-talk";
 import { ThreadPostHint } from "./thread-post-hint";
 import { ArrowUpRightIcon, ChevronLeftIcon, EllipsisIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -349,6 +351,7 @@ export function ThreadHead({ thread, title, row, workspace, onBack, post = null,
       <ThreadPostHint post={post} label={name} reveals>
         <h2 className="flex min-w-0 flex-1 gap-xs truncate text-body font-semibold text-foreground" data-desk-thread-title={thread}>
           <StartPress onPress={onStart}><ThreadAutoMark thread={thread} /><span className="min-w-0 truncate">{title}</span><span className="shrink-0 font-normal text-muted-foreground">#{thread}</span></StartPress>
+          {row ? <TalkHeadWords row={row} /> : null}
         </h2>
       </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
@@ -362,8 +365,18 @@ export function ThreadHead({ thread, title, row, workspace, onBack, post = null,
 
 /** The thread's status dot and its agent's logo, drawn again only when its row changes, not as its box is typed in. */
 const HeadMarks = memo(function HeadMarks({ row }: { row: DeskThreadRow }) {
-  return <span className="flex shrink-0 items-center gap-xs" data-desk-thread-head-marks="true"><ThreadMark row={row} />{row.agent ? <AgentMark kind={row.agent} /> : null}</span>;
+  // While more than its room's bot takes part, the face of the bot that takes its messages stands for its agent (PRD bot-to-bot-talk 3).
+  const face = headFaceBot(row);
+  return <span className="flex shrink-0 items-center gap-xs" data-desk-thread-head-marks="true"><ThreadMark row={row} />{face !== null ? <TalkFace bot={face} size="line" /> : row.agent ? <AgentMark kind={row.agent} /> : null}</span>;
 });
+
+/** `· 마케팅이 답해요`, `· Hide가 불렀어요`, `· 마케팅도 함께해요` after a head's number (frames 2, 3, 7); nothing for its room's bot alone. */
+function TalkHeadWords({ row }: { row: DeskThreadRow }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const names = useTalkNames();
+  const words = headWords(row, names, t, i18n.language);
+  return words ? <span className="min-w-0 shrink truncate text-caption font-normal text-muted-foreground" data-desk-thread-with="true">· {words}</span> : null;
+}
 
 /** `‹` at a thread's head: the 스레드 tab's list again. */
 function BackButton({ onBack }: { onBack: () => void }) {

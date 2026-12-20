@@ -9,7 +9,9 @@
 // core takes it once.
 
 import { sameParts, takenParts, type SentParts } from "../sentParts";
-import { startBox, type ThreadStart } from "../deskBoxes";
+import { startBox, type BotPick, type ThreadStart } from "../deskBoxes";
+import { outgoing } from "../deskComposer";
+import type { TalkMoreAnswer } from "../components/desk/bot-talk";
 import { keepThreadWindow } from "../threadHistory";
 import type { DeskAgentId } from "../snapshot";
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, ServerFrame } from "./protocol";
@@ -58,6 +60,8 @@ type Waiting =
   | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string }
   /** `새 주제로 시작`, which the core settles once however often it is pressed: its divider comes back with the page. */
   | { kind: "topic" }
+  /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): whether the core took it. */
+  | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
   /** Whether the core took the new thread's press `sent`, by its intent alone; `then` is what was pressed since, sent once it did not. */
   | { kind: "receipt"; from: StartBox; box: string; sent: Unanswered; unanswered: string; then: Pressed | null };
 
@@ -192,11 +196,12 @@ export function refreshRoomRows(bot: string, rev: number): void {
 }
 
 /** The message a send makes, with the stages of the box's files; `fits` says whether it is one phone message hided reads. */
-function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[], agent: DeskAgentId | null = null, spoken = false): BotThreadCall {
-  const rest = { ...(intent ? { intent } : {}), ...(agent ? { continue_with: agent } : {}), ...(stages.length > 0 ? { stages: [...stages] } : {}), ...(spoken ? { spoken: true as const } : {}) };
+export function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[], agent: DeskAgentId | null = null, spoken = false, to: readonly string[] = []): BotThreadCall {
+  const rest = { ...(intent ? { intent } : {}), ...(agent ? { continue_with: agent } : {}), ...(stages.length > 0 ? { stages: [...stages] } : {}), ...(spoken ? { spoken: true as const } : {}), ...(to.length > 0 ? { to: [...to] } : {}) };
   switch (box.kind) {
     case "talk":
-      return { send: { bot: box.bot, source: "conversation", text, ...rest } };
+      // A message calling another bot opens a new thread under it that bot leads, as the desktop's room sends it (PRD bot-to-bot-talk 3).
+      return to.length > 0 ? { send: { bot: box.bot, start: "new", text, ...rest } } : { send: { bot: box.bot, source: "conversation", text, ...rest } };
     case "start":
       return { send: { bot: box.bot, start: box.start, text, ...rest } };
     case "post":
@@ -249,9 +254,17 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   const press = again ?? { text, agent, draft, files: attached.ids, requestId: id, intent, ...(spoken ? { spoken } : {}) };
   unanswered.set(kept, press);
   // Talk mode's mark goes only to a computer that keeps it: an older one refuses a send field it does not know.
-  const sent = call(id, sendCall(box, text, intent, attached.stages, agent, spoken && state.spokenPosts), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
+  // The bots picked with `@` whose name the words still hold go by id, to a computer that takes them (PRD bot-to-bot-talk 3).
+  const to = state.botTalks ? pickedBots(press.draft?.bots, press.text) : [];
+  const sent = call(id, sendCall(box, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
+}
+
+/** The ids of the bots picked into a box whose `@<name>` its words still hold, each once, in the order the words hold them. */
+export function pickedBots(picks: readonly BotPick[] | undefined, text: string): string[] {
+  // The desktop box's own reading of its chips, longest name first and in the words' order (`outgoing`).
+  return outgoing({ text, mentions: [...(picks ?? [])] }).to;
 }
 
 /**
@@ -309,7 +322,7 @@ function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | 
     const left = usePhone.getState().botDrafts[box];
     if (left) {
       const there = usePhone.getState().botDrafts[to];
-      setBotDraft(to, { text: [there?.text, left.text].filter(Boolean).join("\n"), quote: there?.quote ?? left.quote, next: there?.next ?? left.next });
+      setBotDraft(to, { text: [there?.text, left.text].filter(Boolean).join("\n"), quote: there?.quote ?? left.quote, next: there?.next ?? left.next, bots: [...(there?.bots ?? []), ...(left.bots ?? [])] });
       setBotDraft(box, EMPTIED);
     }
     moveFiles(box, to);
@@ -317,7 +330,7 @@ function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | 
   startSent(from.bot, from.start.item, thread);
 }
 
-const EMPTIED = { text: "", quote: undefined, next: undefined };
+const EMPTIED = { text: "", quote: undefined, next: undefined, bots: undefined };
 
 /**
  * A new thread not sent yet is cleared (contract B6): its words and files go. A press of it that got no answer stays known, since an
@@ -350,6 +363,17 @@ export function answerBot(thread: number, ask: number, text: string, way: "choic
 /** `새 주제로 시작` in bot `bot`'s room (mission-163), to a computer whose hello says `switch`. */
 export function startTopic(bot: string): boolean {
   return call(requestId(), { topic: { bot } }, { kind: "topic" });
+}
+
+/**
+ * `3번 더` on thread `thread`'s question once its talk between bots used its count up (PRD bot-to-bot-talk 4), the
+ * desktop's own `talk_more`, to a computer whose hello says `bot_talk`; taken, or why not. The core refuses
+ * a second press once the talk has calls again, so a repeat adds nothing.
+ */
+export function talkMoreFromPhone(thread: number): Promise<TalkMoreAnswer> {
+  return new Promise((settle) => {
+    if (!call(requestId(), { talk_more: { thread } }, { kind: "more", settle })) settle({ ok: false, code: "offline" });
+  });
 }
 
 /** `×` or `다시 보기` on a thread's question card `id` (`desk:<thread>:<item>`), kept in the computer's core. */
@@ -436,6 +460,8 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
     }
     case "topic":
       return;
+    case "more":
+      return pending.settle(frame.ok ? { ok: true } : { ok: false, code: frame.code ?? "failed" });
     case "send": {
       if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
       // Taken, or refused for a reason a new press would meet again: the next press is a new send.
@@ -539,7 +565,10 @@ export const botConnection = (): number => connection;
 /** The socket closed: no answer comes for a call still waiting, and a send on its way is said to be unsent. */
 export function refuseWaitingBotCalls(): void {
   connection += 1;
-  for (const pending of waiting.values()) if (pending.kind === "threads") pending.settle(null);
+  for (const pending of waiting.values()) {
+    if (pending.kind === "threads") pending.settle(null);
+    else if (pending.kind === "more") pending.settle({ ok: false, code: "offline" });
+  }
   waiting.clear();
   const state = usePhone.getState();
   const still = (page: BotPage | null) => (page?.olderReading ? { ...page, olderReading: false } : page);

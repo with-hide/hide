@@ -468,6 +468,7 @@ mod tests {
                     listed: 0,
                     outside: Vec::new(),
                     outside_more: 0,
+                    role: None,
                 })
                 .collect(),
             ..PhoneBots::default()

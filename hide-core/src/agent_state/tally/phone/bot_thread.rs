@@ -391,6 +391,12 @@ pub enum PhoneItem {
         id: u64,
         notice: DeskNotice,
         agent: Option<AdapterId>,
+        /// The guest bot's id on `guest_joined` and `guest_left`, which the
+        /// phone names as the desktop does (PRD bot-to-bot-talk 3); no other
+        /// notice's detail, which can hold a path, leaves the Mac. An older
+        /// phone reads past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     /// Another agent went on with a conversation or a thread whose own was
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
@@ -631,6 +637,8 @@ enum ItemIn {
         id: u64,
         notice: DeskNotice,
         agent: Option<AdapterId>,
+        #[serde(default)]
+        detail: Option<String>,
     },
     Job {
         id: u64,
@@ -1164,7 +1172,18 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             command: command.chars().take(COMMAND_CHARS).collect(),
             state,
         },
-        ItemIn::Notice { id, notice, agent } => PhoneItem::Notice { id, notice, agent },
+        ItemIn::Notice {
+            id,
+            notice,
+            agent,
+            detail,
+        } => PhoneItem::Notice {
+            id,
+            notice,
+            agent,
+            detail: detail
+                .filter(|_| matches!(notice, DeskNotice::GuestJoined | DeskNotice::GuestLeft)),
+        },
         ItemIn::Job { id, job_id } => {
             let card = cards.iter().find(|card| card.id == job_id);
             PhoneItem::Job {
@@ -2020,5 +2039,19 @@ pub(super) mod tests {
         assert_eq!(rows[0].number, 2);
         assert!(more);
         assert!(!serde_json::to_string(&rows).unwrap().contains("secret"));
+    }
+
+    /// A guest's coming and going names its bot on the phone as on the
+    /// desktop (PRD bot-to-bot-talk 3); any other notice's detail, which can
+    /// hold a path, stays on the Mac.
+    #[test]
+    fn a_guest_notice_names_its_bot_and_no_other_detail_leaves() {
+        let wire = page(json!([
+            {"kind": "notice", "id": 5, "notice": "guest_joined", "agent": null, "detail": "b2"},
+            {"kind": "notice", "id": 6, "notice": "turn_failed", "agent": null, "detail": "/secret/log.txt"},
+        ]));
+        let shown = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(shown["items"][0]["detail"], json!("b2"));
+        assert!(shown["items"][1].get("detail").is_none());
     }
 }

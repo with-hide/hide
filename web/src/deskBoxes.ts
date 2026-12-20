@@ -6,10 +6,20 @@
 import type { DeskThreadCall } from "./deskThreadCall";
 import type { SentParts } from "./sentParts";
 import type { DeskQuote } from "./deskQuote";
-import type { DeskAgentId, DeskAttachment, DeskMention, DeskThreadsSection } from "./snapshot";
+import type { DeskMention as ChipMention } from "./desk";
+import type { DeskAgentId, DeskAttachment, DeskThreadsSection } from "./snapshot";
 
-/** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
-export type DeskDraft = { text: string; mentions: DeskMention[] };
+/**
+ * A bot picked from a box's `@` menu (PRD bot-to-bot-talk 3): its words hold it as `@<name>`, which is only drawn, and a
+ * send carries its id as `to`, never as a mention the core reads.
+ */
+export type BotPick = { kind: "bot"; id: string; name: string };
+
+/** What the `@` menu puts into a box: a session, a project or a thread the core reads in the words, or a bot. */
+export type DraftMention = ChipMention | BotPick;
+
+/** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions, projects and bots picked from the `@` menu. */
+export type DeskDraft = { text: string; mentions: DraftMention[] };
 
 /** One press, including the ids the tray gave the uploads. No bytes live here beyond the tray's own lifetime. */
 export type DeskSend = SentParts<DeskDraft> & {

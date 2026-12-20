@@ -180,11 +180,17 @@ export type BotDraft = {
   project: string | null;
   words: string;
   memory: boolean;
+  /** How many times bots may call each other in a talk of its room, 0 to 20 (PRD bot-to-bot-talk 3); null from a core before it, which the window neither shows nor sends. */
+  talkLimit: number | null;
 };
 
+/** The most times bots may call each other in one talk, and a new bot's (PRD bot-to-bot-talk 3, 봇 설정). */
+export const TALK_LIMIT_MAX = 20;
+export const TALK_LIMIT_DEFAULT = 6;
+
 /** A draft as the window first shows it: the bot's own settings, or a new bot's, which starts from the default bot's agent. */
-export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null }): BotDraft {
-  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, profile: start.profile ?? null, project: null, words: "", memory: true };
+export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null; /** A new bot's count, where the core takes one (`desk.bot_talk`). */ talkLimit?: number | null }): BotDraft {
+  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, profile: start.profile ?? null, project: null, words: "", memory: true, talkLimit: start.talkLimit ?? null };
   return {
     name: bot.name,
     look: bot.look_picked ? bot.look : null,
@@ -196,6 +202,7 @@ export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null
     project: bot.project?.id ?? null,
     words: bot.words,
     memory: bot.memory,
+    talkLimit: bot.talk_limit ?? null,
   };
 }
 
@@ -219,6 +226,7 @@ export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: stri
   if (!before || draft.project !== before.project) edit.project = draft.project;
   if (!before || draft.words !== before.words) edit.words = draft.words;
   if (!before || draft.memory !== before.memory) edit.memory = draft.memory;
+  if (draft.talkLimit !== null && (!before || draft.talkLimit !== before.talkLimit)) edit.talk_limit = draft.talkLimit;
   return edit;
 }
 

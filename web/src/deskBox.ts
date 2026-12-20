@@ -48,6 +48,12 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
     case "no_agent":
       return t("desk.composer.pickAgent");
+    // Bots talking to bots (PRD bot-to-bot-talk 5): a third bot, calls turned off, `3번 더` with calls left, a bot gone.
+    case "desk_thread_two_bots":
+    case "desk_talk_off":
+    case "desk_talk_not_out":
+    case "desk_bot_unknown":
+      return t(`botTalk.refused.${code}`);
     // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
     case "profile_gone":
     case "profile_removing":

@@ -4,6 +4,7 @@
 // message with its thread's line under it, and a box whose message starts a thread, as that computer takes it.
 
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { asksIn } from "../botTalk";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
 import { RoomMenu } from "../components/desk/desk-room";
@@ -43,8 +44,8 @@ const PHONE_LINES: ThreadLineSource = {
   size: "phone",
   useFacts: (thread) => ({
     live: null,
-    ask: usePhone((s) => s.bots?.asks?.find((one) => one.thread === thread) ?? null),
-    resting: usePhone((s) => s.bots?.resting?.find((one) => one.thread === thread) ?? null),
+    ask: usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, thread)) ?? null),
+    resting: usePhone((s) => s.bots?.resting?.find((one) => asksIn(one, thread)) ?? null),
     mission: useMissionWords(usePhone((s) => heldRow(s, thread)?.missions)),
   }),
   useDraft: (start) => {

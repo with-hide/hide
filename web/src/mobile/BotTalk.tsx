@@ -28,8 +28,10 @@ import { answerLineSent } from "../threadMission";
 import { useConversationFoot } from "../useConversationFoot";
 import { BotBoxComposer, botRefusalText, phoneVoiceKey, useBotBar } from "./BotBox";
 import { useTalkAnswers } from "../voice/talk";
-import { deskItemsOf, firstPostOf, openerOf } from "./botDesk";
-import { answerBot, boxKey, foldAsk, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
+import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
+import { askerOf, TalkBar, useBotWords, useChatTalk } from "../components/desk/bot-talk";
+import { asksIn } from "../botTalk";
+import { answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
 import { lookOutputs } from "./Looks";
 import { MessageSheet } from "./MessageSheet";
@@ -193,10 +195,14 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const voiceKey = phoneVoiceKey(box);
   useTalkAnswers(voiceKey, desk.items);
   const answering = row?.state === "working" || row?.state === "thinking" || (held?.queued.length ?? 0) > 0;
+  // The newer of the frame's and the page's copy of its row (`newerRow`).
+  const fresh = newerRow(row, held?.row);
   const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
       <ConnectionLine dim={dim} waiting={false} />
+      {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
+      {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
       <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null ? empty : !page || page.state === "reading" ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
@@ -206,7 +212,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
           <div data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
-            <Messages bot={bot} thread={thread} row={row ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
+            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
             {foot}
             {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>
@@ -272,8 +278,10 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   usePressedAnswer(pressedSource, pressedAnswer, answerView(pressedSource, pressedMission?.device_label ?? null, pressedAnswer), settleMissionAnswer);
   const automations = usePhone((s) => s.automations);
   const agent = page.page!.row.agent;
-  const face = useMemo(() => ({ default: bot.default, name: bot.name, look: bot.look, photo: null }), [bot.default, bot.name, bot.look]);
-  const writer = useMemo(() => ({ face, name: bot.name, agent }), [face, bot.name, agent]);
+  // Its replies wear the bot that leads it, another bot where one does (PRD bot-to-bot-talk 3).
+  const leader = usePhone((s) => (row.lead ? s.bots?.bots.find((one) => one.id === row.lead) : undefined)) ?? bot;
+  const face = useMemo(() => ({ default: leader.default, name: leader.name, look: leader.look, photo: null }), [leader.default, leader.name, leader.look]);
+  const writer = useMemo(() => ({ face, name: leader.name, agent }), [face, leader.name, agent]);
   // The desktop thread's working line at the foot, from the row as the computer's frames carry it, as the desktop
   // draws it from its live row: `생각 중` while its agent works, Hide AI's line for the turn once it came (PRD
   // bot-thread-analysis B6, B22). The page's own row is as old as its last read, and a row's state moves without its
@@ -281,6 +289,13 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
   const working = useMemo(() => threadTurnLine(null, row, row.state === "asking", null), [row]);
   const askFolds = usePhone((s) => s.askFolds);
+  // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
+  const talkOn = usePhone((s) => s.botTalks);
+  const deskRow = useMemo(() => deskRowOf(row), [row]);
+  const asking = usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, thread) && one.asker !== undefined) ?? null);
+  const asker = useMemo(() => askerOf(asking), [asking]);
+  const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null, asker);
+  const botWords = useBotWords(talkOn);
   const actions: DeskChatActions = {
     // A computer before `ask_fold` keeps no fold, so its cards show no `×`.
     questionFold: askFolds && page.page ? questionFoldOf(thread, page.page, foldAsk) : undefined,
@@ -320,7 +335,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} days={lasting} lines={lines} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
+        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} botWords={botWords} days={lasting} lines={lines} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
         <div key={one.id} className="px-lg pb-sm">

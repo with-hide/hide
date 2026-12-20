@@ -17,7 +17,7 @@ import { missionListed } from "../notices";
 import type { SessionPull } from "../snapshot";
 import { threadTabName } from "../threadTabs";
 import { BotTalk, useBotPage } from "./BotTalk";
-import { deskItemsOf, firstPostOf, startFrom, startOf } from "./botDesk";
+import { deskItemsOf, deskRowOf, firstPostOf, newerRow, startFrom, startOf } from "./botDesk";
 import { openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
 import { PageHead } from "./layout";
@@ -28,21 +28,30 @@ import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePho
 import { automationOfThread } from "../autoCard";
 import { AutomationThreadBand } from "../components/desk/auto-card";
 import { ThreadAutoMark } from "../components/desk/thread-face";
+import { TalkFace, useTalkNames } from "../components/desk/bot-talk";
+import { asksIn, boxWords, headFaceBot, headWords } from "../botTalk";
 
 const NO_NOTICES = { items: [] };
 
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const listed = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
   const read = usePhone((s) => heldRow(s, thread));
-  const asked = usePhone((s) => s.bots?.asks?.some((ask) => ask.thread === thread) ?? false);
+  const asked = usePhone((s) => s.bots?.asks?.some((ask) => asksIn(ask, thread)) ?? false);
   const host = usePhone((s) => s.room);
   const connected = usePhone((s) => s.connected);
   const held = usePhone((s) => (s.botPage?.thread === thread ? s.botPage.page : null));
-  const row = listed ?? held?.row ?? read;
+  // The newer of the frame's and the page's copy: a talk's count and question move on both, each at its own time.
+  const row = newerRow(listed, held?.row) ?? read;
   // A page outside the frame follows the bot's revision, even when its ask has left the list.
   const page = useBotPage(thread, listed?.rev ?? null, listed ? null : (bot.rows_rev ?? Number(asked)), row?.unread === true);
   const title = row?.title ?? "";
+  // Who an `@`-less message goes to, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
+  const names = useTalkNames();
+  const talkRow = row ? deskRowOf(row) : null;
+  const talkTo = talkRow ? boxWords(talkRow, names, t) : null;
+  const headFace = talkRow ? headFaceBot(talkRow) : null;
+  const headSays = talkRow ? headWords(talkRow, names, t, i18n.language) : null;
   // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
   // opened by its address outside the latest rows), else the room's older rows.
   const made = row?.made;
@@ -74,17 +83,23 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const origin = row?.origin ?? null;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
-      <PageHead back={back} title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>} line={made ? <ThreadMadeChips thread={thread} made={made} /> : null} />
+      <PageHead
+        back={back}
+        // The bot taking its messages, and who answers, called or joined, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
+        lead={headFace !== null ? <TalkFace bot={headFace} size="line" /> : undefined}
+        title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>}
+        line={made || headSays ? <>{headSays ? <span className="min-w-0 truncate text-body text-muted-foreground" data-desk-thread-with="true">{headSays}</span> : null}{made ? <ThreadMadeChips thread={thread} made={made} /> : null}</> : null}
+      />
       <ThreadAutomationBand thread={thread} />
       <BotTalk
         bot={bot} thread={thread} row={row} page={page} box={box} scrollKey={`phone:${host ?? ""}:thread:${thread}`}
         lead={origin && page?.page ? (
           <>
             <OriginQuote size="phone" message={startOf(page.page)} opened={origin.opened_by} bot={bot.name} onShow={() => showInTalk(bot.id, origin.conversation, origin.item)} />
-            {page.page.head.author?.kind === "bot" && page.page.head.text ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
+            {page.page.head.author?.kind === "bot" && page.page.head.text && !row?.talk ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
           </>
         ) : null}
-        placeholder={title ? t("desk.talk.toThreadTitle", { title }) : t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })}
+        placeholder={talkTo ?? (title ? t("desk.talk.toThreadTitle", { title }) : t("desk.panel.reply"))} label={t("desk.panel.replyLabel", { number: thread })}
       />
     </main>
   );

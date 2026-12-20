@@ -15,6 +15,7 @@
 // session at work is.
 
 import { useMemo } from "react";
+import { askBot } from "../botTalk";
 import type { Actions } from "../actions";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { deviceScope } from "../agentScope";
@@ -68,7 +69,9 @@ export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {
  */
 export function useAskBot(ask: DeskAsk): { bot: DeskBot | null; line: string } {
   const { t } = useInterfaceTranslation();
-  const bot = useShellStore((s) => (ask.bot === undefined ? null : s.desk?.bots?.find((one) => one.id === ask.bot) ?? null));
+  // A guest's or a leading bot's question wears that bot's face (PRD bot-to-bot-talk 5).
+  const who = askBot(ask);
+  const bot = useShellStore((s) => (who === undefined ? null : s.desk?.bots?.find((one) => one.id === who) ?? null));
   return { bot, line: askBotLine(ask, bot, t) };
 }
 

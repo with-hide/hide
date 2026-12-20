@@ -763,6 +763,8 @@ export type PhoneBot = {
   /** Where its talk from outside came from (`desk_threads.bots[].outside`), and the places left out past it. */
   outside?: DeskOutsidePlace[];
   outside_more?: number;
+  /** The first sentence of its words, which the box's `@` lists beside its name (PRD bot-to-bot-talk 3); absent for empty words and from an older computer. */
+  role?: string;
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
@@ -770,7 +772,9 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   /** Its lead when not its room's bot, the bots taking part and their talk, as the desktop's row (PRD bot-to-bot-talk); absent while one bot takes part and from an older Mac. */
   Pick<DeskThreadRow, "lead" | "participants" | "talk"> &
   /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
-  Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> & {
+  Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> &
+  /** The bot leading it when not its room's, the bots taking part and its talk between bots (PRD bot-to-bot-talk 3); absent otherwise and from an older computer. */
+  Pick<DeskThreadRow, "lead" | "participants" | "talk"> & {
   bot: string;
   /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
   automation?: string;
@@ -851,7 +855,7 @@ export type PhoneItem =
   | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean; /** Hide asks it for a step in another app; absent otherwise and from an older computer. */ screen?: true }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
-  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
+  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; /** The guest bot's id on `guest_joined` and `guest_left` (PRD bot-to-bot-talk 3); absent on any other notice and from an older computer. */ detail?: string }
   /** Another agent went on with a blocked conversation or thread (contract, Q-5): the one that did. */
   | { kind: "switched"; id: number; agent: DeskAgentId }
   /** The room's new topic began here (mission-163): its divider. */

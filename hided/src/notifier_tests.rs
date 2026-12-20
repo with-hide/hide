@@ -48,6 +48,7 @@ fn bots(asks: &[&str]) -> PhoneBots {
             listed: 0,
             outside: Vec::new(),
             outside_more: 0,
+            role: None,
         }],
         asks: asks
             .iter()

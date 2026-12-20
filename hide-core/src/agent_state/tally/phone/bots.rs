@@ -124,6 +124,11 @@ pub struct PhoneBot {
     pub outside: Vec<DeskOutsidePlace>,
     /// Places left out of `outside`.
     pub outside_more: u32,
+    /// The first sentence of its words, which the box's `@` lists beside its
+    /// name (`DeskBotSnapshot::role`, PRD bot-to-bot-talk 3); absent for
+    /// empty words and from a Mac before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 /// Even a frame too full for its row identifies the room to read.
@@ -551,6 +556,7 @@ fn phone_bot(
         listed: threads.map_or(0, |of| of.listed),
         outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
         outside_more: threads.map_or(0, |of| of.outside_more),
+        role: bot.role.as_deref().map(cut),
     }
 }
 
@@ -769,6 +775,20 @@ mod tests {
             spoken_posts: true,
             bot_talk: true,
         }
+    }
+
+    #[test]
+    fn a_bot_s_role_reaches_the_phone_and_an_empty_one_writes_no_key() {
+        let mut marketing = bot("b2", false);
+        marketing.role = Some("영상, 공지, 블로그 글을 맡아요".into());
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true), marketing])), None);
+        assert_eq!(
+            bots.bot("b2").unwrap().role.as_deref(),
+            Some("영상, 공지, 블로그 글을 맡아요")
+        );
+        let wire = serde_json::to_value(&bots).unwrap();
+        // A bot with no role writes no key an older phone would meet.
+        assert!(wire["bots"][0].get("role").is_none());
     }
 
     #[test]

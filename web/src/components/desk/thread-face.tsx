@@ -4,6 +4,7 @@
 // own, each naming its parts (`name`) and saying where it stands (`place`), which is all that differs.
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { asksIn } from "../../botTalk";
 import { threadAuto, type ThreadAuto } from "../../autoCard";
 import { useWordsIn } from "../../automationMarks";
 import { whenText } from "../../automationWords";
@@ -45,7 +46,8 @@ const PLACE: Record<FacePlace, { head: string; title: string; small: string; und
   line: LINE,
   "phone-line": { ...LINE, press: "-my-md py-md" },
   row: { head: "items-start gap-sm", title: "text-body", small: "text-caption", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", logoUnder: "pl-[calc(var(--size-icon)+var(--size-agent-badge-compact)+var(--spacing-sm)*2)]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
-  phone: { head: "items-start gap-sm", title: "text-subhead", small: "text-body", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
+  // A bot's face beside the mark (PRD bot-to-bot-talk 3) moves the words under it past the face too, as the desktop row's logo does.
+  phone: { head: "items-start gap-sm", title: "text-subhead", small: "text-body", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", logoUnder: "pl-[calc(var(--size-icon)+var(--size-agent-badge-compact)+var(--spacing-sm)*2)]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
 };
 /** What a line says: as `talkLines.ts` words it, or the words of a thread not sent yet (`draft`). */
 export type FaceWords = Omit<LineWords, "tone"> & { tone: LineTone | "draft" };
@@ -171,8 +173,9 @@ export type ThreadFacts = { live: DeskLiveTurn | null; ask: DeskThreadAsk | null
 
 export function useThreadFacts(thread: number): ThreadFacts {
   const live = useShellStore((s) => s.deskLive?.threads?.[String(thread)] ?? null);
-  const ask = useShellStore((s) => s.deskThreads?.asks.find((one) => one.thread === thread) ?? null);
-  const resting = useShellStore((s) => s.deskThreads?.resting?.find((one) => one.thread === thread) ?? null);
+  // A guest's card stands in the thread it takes part in (PRD bot-to-bot-talk 5).
+  const ask = useShellStore((s) => s.deskThreads?.asks.find((one) => asksIn(one, thread)) ?? null);
+  const resting = useShellStore((s) => s.deskThreads?.resting?.find((one) => asksIn(one, thread)) ?? null);
   return { live, ask, resting };
 }
 

@@ -58,6 +58,9 @@ import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
+import { BotWordNames, GuestLine, TalkBackLine, type ChatTalk } from "./bot-talk";
+import { BotMention, botMentionParts } from "./bot-mention";
+import { guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
 import { bringToMiddle } from "../conversation/bring-to-middle";
@@ -123,6 +126,7 @@ export function MarkedText({ text, mentions = NO_MENTIONS, pressOf, found = null
 export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressOf }: { words: string; mentions?: readonly DeskMention[]; mark?: MarkdownMark | null; pressOf?: MentionPress }) {
   const here = useHere();
   const links = useMemo(() => wordsLinks(words), [words]);
+  const bots = useContext(BotWordNames);
   let at = 0;
   return (
     <>
@@ -133,6 +137,19 @@ export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressO
         }
         const from = at;
         at += part.length;
+        // A bot a talk between bots names with `@` is drawn as it was picked (PRD bot-to-bot-talk 3); only drawn, never read.
+        if (bots.length > 0 && part.includes("@")) {
+          let inner = from;
+          return <Fragment key={index}>{botMentionParts(part, bots).map((piece, at2) => {
+            const start = inner;
+            if (typeof piece !== "string") {
+              inner += piece.bot.length + 1;
+              return <BotMention key={at2} name={piece.bot} />;
+            }
+            inner += piece.length;
+            return <LinkedStretch key={at2} text={piece} from={start} links={links} mark={mark} />;
+          })}</Fragment>;
+        }
         return <LinkedStretch key={index} text={part} from={from} links={links} mark={mark} />;
       })}
     </>
@@ -1207,7 +1224,7 @@ function firstPost(first: { item: number; text: string; mentions: readonly DeskM
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1227,6 +1244,10 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** Who wrote it: an automation or an outside connection stands under its name (PRD bot-automation B9, external-connections B11); none is the operator's. */ author?: PostAuthor } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
   bot?: { face: DeskBotFaceOf; name: string; agent: string | null } | null;
+  /** The bots taking part when more than the room's own does (PRD bot-to-bot-talk 3): each message wears its writer bot's face and name, with its tag. */
+  talk?: ChatTalk | null;
+  /** The bots' names, whose `@` the words draw in the accent while the core lets a person call a bot (PRD bot-to-bot-talk 3), in a room too. */
+  botWords?: readonly string[];
   /** The way to replies older than the page, between the first post and them. */
   earlier?: ReactNode;
   /** A thread's posts' right-click, with the name its bot's replies are written under (PRD Hide Bot 2 B12, B14); absent, posts have none. */
@@ -1342,26 +1363,32 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     return bringToMiddle(() => box?.querySelector<HTMLElement>("[data-desk-found] [data-markdown-lit]") ?? box?.querySelector<HTMLElement>("[data-desk-found]") ?? null);
   }, [hitAt]);
   const writer = bot ?? { face: HIDE_FACE, name: t("desk.name"), agent: null };
+  // The question `3번 더` stands on: the newest one still waiting.
+  const lastAsk = talk?.out ? [...items].reverse().find((item) => item.kind === "ask" && !item.answer && !item.replaced)?.id : undefined;
   const replyOf = useMemo(() => new Map<string, Extract<DeskItem, { kind: "reply" }>>(items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, item] as const] : []))), [items]);
   // Each row's writer: mine, or the bot's with the agent it answered on; an answer's calls, sessions, letters, cards
   // and notices stand in the bot's message, and a model change and where the agent compacted are lines between messages.
-  const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null; author?: PostAuthor }) | null => {
+  const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null; author?: PostAuthor; talkBot?: string }) | null => {
     if (row.kind === "compaction" || row.kind === "turn_end") return null;
     if (row.kind !== "item") {
       const turn = row.kind === "segment" ? row.segment.source.key : row.source.key;
       const reply = replyOf.get(turn);
-      return { key: "bot", at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent, message: turn, messageAt: reply?.at_ms };
+      // A guest's answer is its own bot's (PRD bot-to-bot-talk 3).
+      const other = talk && reply?.bot && reply.bot !== talk.seat ? reply.bot : undefined;
+      return { key: other ? `talk:${other}` : "bot", talkBot: other, at: reply?.at_ms ?? null, agent: reply?.agent ?? writer.agent, message: turn, messageAt: reply?.at_ms };
     }
     const own = itemWriter(row.item);
     // What came inside an answer (a session's letter, a card) is that answer's message whenever it came.
     const answer = row.turn === undefined ? undefined : replyOf.get(row.turn);
     return own && row.turn !== undefined ? { ...own, agent: answer?.agent ?? own.agent, message: row.turn, messageAt: answer?.at_ms } : own;
   };
-  const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null; author?: PostAuthor }) | null => {
+  const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null; author?: PostAuthor; talkBot?: string }) | null => {
     switch (item.kind) {
       case "user":
         // A run's message in its automation's thread is drawn as the day it ran, a line between messages.
         if (runs.heads.has(item.id)) return null;
+        // A bot's message in a talk between bots (its call, or the one its count held) is that bot's: the lead's joins its answer, another bot's is its own (PRD bot-to-bot-talk 3).
+        if (talk && item.author?.kind === "bot") return item.author.id === talk.seat ? { key: "bot", at: item.at_ms, agent: null } : { key: `talk:${item.author.id}`, talkBot: item.author.id, at: item.at_ms, agent: null };
         return { key: authorKey(item.author), at: item.at_ms, agent: null, author: item.author };
       // The operator's answer to a mission is a line between messages, in time order, as a model change is.
       case "model":
@@ -1373,13 +1400,18 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         // A session the thread started that ended stands in the bot's message, as its letter does (option B).
         return { key: "bot", at: item.at_ms, agent: writer.agent };
       case "reply":
-        return { key: "bot", at: item.at_ms, agent: item.agent };
+        return talk && item.bot && item.bot !== talk.seat ? { key: `talk:${item.bot}`, talkBot: item.bot, at: item.at_ms, agent: item.agent } : { key: "bot", at: item.at_ms, agent: item.agent };
+      case "ask":
+        // A used-up talk's question is its starting bot's, standing on its own between messages (PRD bot-to-bot-talk 4, frame 5).
+        if (item.id === lastAsk) return null;
+        return { key: "bot", at: item.at_ms, agent: writer.agent };
       case "letter":
       case "answered":
-      case "ask":
         return { key: "bot", at: item.at_ms, agent: writer.agent };
-      case "approval":
       case "notice":
+        if (guestNotice(item)) return null;
+        return { key: "bot", at: null, agent: writer.agent };
+      case "approval":
       case "handed":
       case "job":
         return { key: "bot", at: null, agent: writer.agent };
@@ -1399,6 +1431,15 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     });
     for (const [item, index] of ends) under[index] = lines.under(item);
     if (lines.tail && under.length > 0) under[under.length - 1] = <>{under[under.length - 1]}{lines.tail}</>;
+  }
+  // Under the reply that concluded a talk, where its conclusion went (PRD bot-to-bot-talk 3).
+  if (talk?.back) {
+    const back = talk.back;
+    let at = -1;
+    built.rows.forEach((row, index) => {
+      if (replyOf.get(rowTurn(row) ?? "")?.id === back.item) at = index;
+    });
+    if (at >= 0) under[at] = <>{under[at]}<TalkBackLine to={talk.names(back.to)} used={back.used} total={back.total} /></>;
   }
   /** Who a post quoted is by: the bot for words it passed on, else the operator. */
   const toldBy = (author: PostAuthor) => (author?.kind === "bot" ? author.name : null);
@@ -1439,9 +1480,25 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     for (const [id, index] of lastRow) under[index] = <>{under[index]}<RunFootLine foot={runs.foots.get(id)!} size={size === "phone" ? "phone" : "desktop"} /></>;
   }
   // A post's writer is its author (the operator, an automation, an outside connection); every other row is the bot's.
-  const posted = (by: { key: string }) => by.key !== "bot";
-  const faceOf = (by: { key: string; agent: string | null; author?: PostAuthor }) => (posted(by) ? <AuthorFace author={by.author} bot={writer.face} agent={writer.agent} /> : <BotFace bot={writer.face} size={inWindow ? "bar" : "message"} agent={inWindow ? null : by.agent} />);
-  const nameOf = (by: { key: string; author?: PostAuthor }) => (posted(by) ? <AuthorName author={by.author} /> : writer.name);
+  const posted = (by: { key: string; talkBot?: string }) => by.key !== "bot" && by.talkBot === undefined;
+  const faceOf = (by: { key: string; agent: string | null; author?: PostAuthor; talkBot?: string }) => (by.talkBot !== undefined && talk ? <BotFace bot={talk.faceOf(by.talkBot)} size={inWindow ? "bar" : "message"} agent={inWindow ? null : by.agent} />
+    : posted(by) ? <AuthorFace author={by.author} bot={writer.face} agent={writer.agent} /> : <BotFace bot={writer.face} size={inWindow ? "bar" : "message"} agent={inWindow ? null : by.agent} />);
+  // A message in a talk between bots carries its tag beside its writer's name (`@로 깨움 · 2`, `결론 · 아무도 안 부름`), the
+  // message's head taking the call the count stopped first, then a call among its rows, as the call is what woke the other bot.
+  const tagOf = new Map<number, MessageTag>();
+  if (talk) {
+    built.rows.forEach((row, index) => {
+      const id = row.kind === "item" && row.item.kind === "user" ? row.item.id : replyOf.get(rowTurn(row) ?? "")?.id;
+      const tag = id === undefined ? undefined : talk.tags.get(id);
+      const head = groups[index]!.head;
+      if (tag && TAG_RANK[tag.kind] > (tagOf.has(head) ? TAG_RANK[tagOf.get(head)!.kind] : -1)) tagOf.set(head, tag);
+    });
+  }
+  const tagged = (name: ReactNode, tag: MessageTag | undefined) => (tag ? <span className="inline-flex min-w-0 items-baseline gap-sm"><span className="min-w-0 truncate">{name}</span><span className="shrink-0 text-caption font-normal text-muted-foreground" data-desk-talk-tag={tag.kind}>{tagWords(tag, t)}</span></span> : name);
+  const nameOf = (by: { key: string; author?: PostAuthor; talkBot?: string }, index: number) =>
+    tagged(by.talkBot !== undefined && talk ? talk.names(by.talkBot) : posted(by) ? <AuthorName author={by.author} /> : writer.name, tagOf.get(index));
+  // A thread a bot's call opened heads with that call, the talk's first (PRD bot-to-bot-talk 3, frame 3).
+  const firstCall = talk && first?.author?.kind === "bot" ? first.author.id : null;
   // The operator's own post is a bubble at the right (`ThreadMessage` `mine`); the small window draws its own.
   const mineHere = (author: PostAuthor) => !inWindow && authorMine(author);
   const mineRow = (row: DeskRow) => row.kind === "item" && row.item.kind === "user" && mineHere(row.item.author);
@@ -1511,7 +1568,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "approval":
         return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={actions.onApproval ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
       case "notice":
-        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
+        // A guest coming in or leaving is a line between messages, where the core placed it (PRD bot-to-bot-talk 3, 5).
+        if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;
+        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice" && !guestNotice(later))} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
       case "handed":
       case "letter": {
         const letter = item.kind === "handed" ? sentLetter(item) : receivedLetter(item);
@@ -1534,7 +1593,12 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           </div>
         );
       case "ask":
-        return <DeskBotAskCard item={item} fold={actions.questionFold} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
+      {
+        const card = <DeskBotAskCard item={item} fold={actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : talk?.asker?.item === item.id ? talk.names(talk.asker.bot) : (bot?.name || posts?.bot || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        // Standing alone between messages, it takes the messages' inset.
+        return item.id === lastAsk ? <div className="px-lg py-sm">{card}</div> : card;
+      }
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
       case "reply":
@@ -1544,6 +1608,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   };
   return (
     <ChatSize.Provider value={size}>
+    <BotWordNames.Provider value={botWords}>
     <PicturePreview>
     <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead")} aria-label={t("desk.name")} data-desk-chat={items.length}>
       {first && runs.hidden.has(first.item) ? null : first && runs.heads.has(first.item) ? (
@@ -1557,7 +1622,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
             <HeldMessage hold={hold} post={head}>
-            <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+            <ThreadMessage face={inWindow ? null : firstCall !== null && talk ? <BotFace bot={talk.faceOf(firstCall)} size="message" /> : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={firstCall !== null && talk ? tagged(talk.names(firstCall), { kind: "woke", n: 1 }) : postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} mine={mineHere(first.author)} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
               {lines?.under(first.item) ?? null}
             </ThreadMessage>
@@ -1602,15 +1667,26 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           // carry their own gaps.
           <li key={drawnKey(row, handed)} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
+            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by, index)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
         return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;
       })}
     </ol>
     </PicturePreview>
+    </BotWordNames.Provider>
     </ChatSize.Provider>
   );
+}
+
+const NO_BOT_WORDS: readonly string[] = [];
+
+/** Which tag a message of several rows wears: the one its count stopped, then its call, then its conclusion, then a guest's answer. */
+const TAG_RANK: Record<MessageTag["kind"], number> = { out: 3, woke: 2, end: 1, called: 0 };
+
+/** The reply a row is part of, by its turn's key: an answer's own rows, and an item that came inside it. */
+function rowTurn(row: DeskRow): string | undefined {
+  return row.kind === "item" ? row.turn : row.kind === "segment" ? row.segment.source.key : row.source.key;
 }
 
 const NO_OPEN: ReadonlySet<string> = new Set();

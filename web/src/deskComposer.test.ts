@@ -154,6 +154,7 @@ describe("what a Desk send carries (B49)", () => {
     expect(outgoing({ text: ` ${PROJECT} 에 ${SESSION} 붙여 ${SESSION} `, mentions: [session, project, { kind: "session", id: "w1:p9", name: "gone" }] })).toEqual({
       text: `${PROJECT} 에 ${SESSION} 붙여 ${SESSION}`,
       mentions: [project, session],
+      to: [],
     });
   });
 });

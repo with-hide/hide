@@ -40,6 +40,7 @@ describe("a bot's settings as a save sends them", () => {
   it("sends every field of a new bot, its face only when one was picked", () => {
     const draft = { ...botDraft(null, { agent: "codex", model: null, effort: null }), name: "  리뷰  " };
     expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, profile: null, project: null, words: "", memory: true });
+    expect(botEditOf(null, { ...draft, talkLimit: 6 }, null)).toMatchObject({ talk_limit: 6 });
     const picked = { ...draft, look: { animal: "fox", color: "sage" } as const };
     expect(botEditOf(null, picked, null)).toMatchObject({ look: { animal: "fox", color: "sage" } });
     expect(botEditOf(null, { ...draft, photo: { kind: "new", url: "blob:x" } }, "stage-0")).toMatchObject({ photo: "stage-0" });
@@ -56,6 +57,10 @@ describe("a bot's settings as a save sends them", () => {
   it("takes the picture away with a picked look or the name's, and keeps it while only the name changes", () => {
     const draft = botDraft(BOT, { agent: null, model: null, effort: null });
     expect(botEditOf(BOT, { ...draft, name: "배포" }, null)).toEqual({ name: "배포" });
+    // The count goes only once changed, and never to a core that keeps none (PRD bot-to-bot-talk 3).
+    expect(botEditOf({ ...BOT, talk_limit: 6 }, { ...botDraft({ ...BOT, talk_limit: 6 }, { agent: null, model: null, effort: null }), talkLimit: 9 }, null)).toEqual({ talk_limit: 9 });
+    expect(botEditOf({ ...BOT, talk_limit: 6 }, botDraft({ ...BOT, talk_limit: 6 }, { agent: null, model: null, effort: null }), null)).toEqual({});
+    expect(botEditOf(BOT, { ...draft, talkLimit: null }, null)).toEqual({});
     expect(botEditOf(BOT, { ...draft, look: { animal: "cat", color: "teal" }, photo: { kind: "none" } }, null)).toEqual({ look: { animal: "cat", color: "teal" } });
     expect(botEditOf(BOT, { ...draft, look: null, photo: { kind: "none" } }, null)).toEqual({ look: null });
   });
