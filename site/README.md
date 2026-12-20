@@ -21,7 +21,8 @@ Building or serving the site locally does not publish it or configure the domain
 | `src/components/`, `src/styles/owl-field.css` | The header, the "Used in guides" list and the theme: the landing's Owl Field variables (`public/styles.css`) mapped onto Starlight's, in dark and light, with the landing's two fonts from `public/assets/fonts/`. |
 | `scripts/add-embed.mjs` | Copies the live parts to `dist/embed/` after the site builds. |
 
-The pictures in the docs are the product's own components, not screenshots: `web/docs-embed.html?part=<id>`, built by `web/docs-embed.config.ts`, framed at `/embed/docs-embed.html?part=<id>&theme=dark|light&lang=en`; a small script in the page head keeps each frame on the page's theme.
+The pictures in the docs are the product's own components: `web/docs-embed.html?part=<id>`, built by `web/docs-embed.config.ts`, framed at `/embed/docs-embed.html?part=<id>&theme=dark|light&lang=en`; a small script in the page head keeps each frame on the page's theme.
+A guide whose story spans a whole screen over several moments, which no single part draws, shows still captures of a gallery scene instead: `public/assets/docs/<guide>/` holds them as WebP at 2x, dark, cropped to what the step talks about, and `public/assets/docs/hide-bot/` is the gallery's `bot-guide` scene (`web/src/gallery/BotGuideScene.tsx`, `/gallery?scene=bot-guide&state=<state>&theme=dark&lang=en`), so a change to the room, a card or the box is captured again from it.
 A guide names the features it uses in a `features: [id, ...]` header, and a feature page's "Used in guides" list is generated from those headers, never typed.
 `site/` is a pnpm root of its own (`pnpm-workspace.yaml`, `pnpm-lock.yaml`), not a member of the repository's web, desktop and mobile workspace, so Astro is installed by no other lane and their frozen installs do not change.
 

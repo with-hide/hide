@@ -40,7 +40,7 @@ import { messagePictures, PicturePreview, useOpenPicture } from "../conversation
 import { WorkingLine } from "./working-line";
 import { useTalkStore } from "../../voice/talk";
 import { ReadingMark, SpeakingTurn } from "./voice-parts";
-import { useVoiceStore } from "../../voice/dictation";
+import { useVoiceStore, type VoiceSession } from "../../voice/dictation";
 import { RuleLine } from "../conversation/rule-line";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
@@ -358,7 +358,11 @@ function ReadAloudMark({ reply, hint }: { reply: string; hint: boolean }) {
  */
 export function TalkSpeakingTurn({ box, inWindow = false }: { box: string; inWindow?: boolean }) {
   const session = useVoiceStore((s) => (s.session?.mode === "talk" && s.session.box === box && (s.session.phrases.some(Boolean) || Boolean(s.session.live?.trim())) ? s.session : null));
-  if (!session) return null;
+  return session ? <SpeakingBubble session={session} inWindow={inWindow} /> : null;
+}
+
+/** The turn being spoken as the operator's bubble at the conversation's foot, from the session it is given (What's new's voice scene draws one). */
+export function SpeakingBubble({ session, inWindow = false }: { session: VoiceSession; inWindow?: boolean }) {
   return (
     <div className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-end", inWindow ? "px-xs py-xs" : "px-lg py-sm")}>
       <div className={cn("min-w-0", inWindow ? WINDOW_BUBBLE : cn(MINE_BUBBLE, MINE_WIDTH, "text-subhead"))}>

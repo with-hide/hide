@@ -16,11 +16,11 @@ import { ColumnEdge } from "../column-edge";
  * (`--size-list-min`, narrower than a file tree's own floor, operator 2026-12-11), or for the bot room's 파일 tab a file
  * tree's ideal width. Past the floor the list folds to its rail (`rail`) as the
  * pointer passes the snap point, and the rail's edge dragged out unfolds it the same way, or double-clicked unfolds it
- * to its width. The tree has no rail: while it holds the column the edge stops at the floor, and a folded list's column
- * shows the tree at its width. The column never takes more than half the left, so what the left shows keeps the rest.
+ * to its width. The bot room's 파일 explorer folds to its rail the same way (operator 2026-12-20); a thread's tree has
+ * no rail: while it holds the column the edge stops at the floor, and a folded list's column shows the tree at its width. The column never takes more than half the left, so what the left shows keeps the rest.
  */
 export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, children }: {
-  /** What the column holds: the thread's list, which folds to `rail`, or the file tree. */
+  /** What the column holds: the thread's list or a file tree; either folds to `rail` when it is given one. */
   tool: "list" | "explorer";
   /**
    * Its first width, while the core keeps none and on a double-click: the floor, or a file tree's ideal width
@@ -57,8 +57,11 @@ export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, ch
     if (send === null) setLive(null);
     else onChange(send);
   };
-  const rests = tool === "list" && lane.list_folded === true;
-  const folded = live === null ? rests : tool === "list" && live.folded;
+  // A column folds when it has a rail to fold to: a thread's list, and the bot room's 파일 explorer (operator
+  // 2026-12-20); a thread's tree has none and keeps its width.
+  const folds = rail !== null;
+  const rests = folds && lane.list_folded === true;
+  const folded = live === null ? rests : folds && live.folded;
   return (
     <div
       ref={box}
@@ -78,7 +81,7 @@ export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, ch
           const within = { ...limits, max: Math.max(limits.min, Math.min(limits.max, Math.floor(left / 2))) };
           const now = stored();
           const start = rests ? now : { width: Math.round(box.current!.getBoundingClientRect().width), folded: now.folded };
-          const at = (travel: number): ListColumn => (tool === "list" ? draggedListColumn(start, travel, within) : { width: draggedSidebarWidth(start.width, travel, within), folded: start.folded });
+          const at = (travel: number): ListColumn => (folds ? draggedListColumn(start, travel, within) : { width: draggedSidebarWidth(start.width, travel, within), folded: start.folded });
           dragging.current = true;
           return {
             move: (travel) => setLive(at(travel)),
@@ -97,7 +100,7 @@ export function DeskListColumn({ tool, first = "floor", lane, rail, onChange, ch
         }}
         onReset={() => {
           const now = stored();
-          land(tool === "list" ? resetListColumn(now, tokenPx("--size-list-min")) : { width: tokenPx(start), folded: now.folded });
+          land(folds ? resetListColumn(now, tokenPx(start)) : { width: tokenPx(start), folded: now.folded });
         }}
       />
     </div>

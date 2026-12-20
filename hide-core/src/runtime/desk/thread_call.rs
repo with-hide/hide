@@ -602,6 +602,11 @@ impl Runtime {
                 (thread, item)
             }
         };
+        // A message spoken in talk mode, from a window or a phone, is voice
+        // used; a dictation that only filled a box is counted by the daemon.
+        if send.spoken {
+            self.note_feature_used(crate::product_analytics::Feature::Voice);
+        }
         // A source message carries the window it was asked over, or none,
         // in its thread's line: that becomes its conversation's for
         // `hide app` when the message's turn starts, never while it waits
@@ -652,6 +657,11 @@ impl Runtime {
             self.desk.stored.lane.change_side(bot, |side| {
                 side.stand(Some(thread), None, None, crate::model::PanelTab::default());
             });
+        }
+        // A question taken from Hide & Peek's small window is that
+        // feature's use; its check and its retry returned above.
+        if hotkey && surface.is_some() {
+            self.note_feature_used(crate::product_analytics::Feature::HidePeek);
         }
         self.desk_changed();
         // A window learns the message a source send made, which the small
@@ -2865,6 +2875,50 @@ pub(super) mod tests {
         );
     }
 
+    /// A message spoken in talk mode counts `voice` once a UTC day, with
+    /// nothing of its words; a typed one counts nothing.
+    #[test]
+    fn a_spoken_message_counts_voice_once_a_day_and_a_typed_one_does_not() {
+        use crate::product_analytics::{Event, Feature};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+        runtime.install_product_analytics(statistics.clone());
+        let counted = || -> Vec<Event> {
+            statistics
+                .take()
+                .into_iter()
+                .filter(|event| matches!(event, Event::FeatureUsed { .. }))
+                .collect()
+        };
+        counted();
+        let room = call(
+            &mut runtime,
+            json!({"send":{"text":"typed","source":"conversation","intent":"a"}}),
+        )
+        .unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        assert!(counted().is_empty(), "a typed message is no voice");
+        call(
+            &mut runtime,
+            json!({"send":{"thread":room,"text":"PR은?","intent":"b","spoken":true}}),
+        )
+        .unwrap();
+        assert_eq!(
+            counted(),
+            [Event::FeatureUsed {
+                feature: Feature::Voice
+            }]
+        );
+        call(
+            &mut runtime,
+            json!({"send":{"thread":room,"text":"그리고?","intent":"c","spoken":true}}),
+        )
+        .unwrap();
+        assert!(counted().is_empty(), "once a day");
+    }
+
     #[test]
     fn only_an_explicit_choice_after_a_login_failure_requeues_the_waiting_room_message_once() {
         let root = tempfile::tempdir().unwrap();
@@ -3562,6 +3616,45 @@ pub(super) mod tests {
         let long = "가".repeat(crate::model::DESK_CONTEXT_BYTES);
         let past = json!({"send": {"text": "x", "source": "hotkey", "context": long}});
         assert_eq!(call(&mut runtime, past), Err("message_size".into()));
+    }
+
+    /// A question taken from Hide & Peek's small window counts `hide_peek`
+    /// once a UTC day; its check, its retry and a room post count nothing.
+    #[test]
+    fn a_hide_peek_question_counts_hide_peek_once_a_day() {
+        use crate::product_analytics::{Event, Feature};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+        runtime.install_product_analytics(statistics.clone());
+        let counted = || -> Vec<Event> {
+            statistics
+                .take()
+                .into_iter()
+                .filter(|event| matches!(event, Event::FeatureUsed { .. }))
+                .collect()
+        };
+        counted();
+        call(&mut runtime, json!({"send": {"text": "보통 글"}})).unwrap();
+        let check =
+            json!({"send": {"text": "질문", "source": "hotkey", "intent": "p1", "check": true}});
+        call(&mut runtime, check).unwrap();
+        assert!(
+            counted().is_empty(),
+            "a room post and a check count nothing"
+        );
+        let ask = json!({"send": {"text": "질문", "source": "hotkey", "intent": "p1"}});
+        call(&mut runtime, ask.clone()).unwrap();
+        assert_eq!(
+            counted(),
+            [Event::FeatureUsed {
+                feature: Feature::HidePeek
+            }]
+        );
+        call(&mut runtime, ask).unwrap();
+        let next = json!({"send": {"text": "하나 더", "source": "hotkey", "intent": "p2"}});
+        call(&mut runtime, next).unwrap();
+        assert!(counted().is_empty(), "once a day");
     }
 
     /// Mission-156 review S2: a hotkey message after another thread, with

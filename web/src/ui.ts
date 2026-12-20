@@ -539,6 +539,11 @@ type UiStore = {
   focusWhenListed: string | null;
   /** A Workspace or agent asked for from All projects, an Overview or the Agents list, until it is in front or refused (S6 B2, B21). */
   opening: Opening | null;
+  /**
+   * The pane an open from the sidebar, Ctrl+Tab, a list or a link landed on, until that pane, once it holds the keyboard
+   * among other panes, draws its arrival ring, or the operator presses a key or the pointer first (`PaneArriveRing`).
+   */
+  arrival: { paneId: string; revision: number } | null;
   watchedRemoval: { deviceId: string; path: string; afterId: number } | null;
   /** True while a Shortcuts row is recording: the window listener then runs no command. */
   recordingShortcut: boolean;
@@ -634,6 +639,8 @@ type UiStore = {
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
   setOpening: (opening: Opening | null) => void;
+  /** Marks the pane an open landed on as arrived at (`arrival`), or clears it with null. */
+  setArrival: (paneId: string | null) => void;
   setWatchedRemoval: (removal: { deviceId: string; path: string; afterId: number } | null) => void;
   setRecordingShortcut: (recording: boolean) => void;
   setHint: (hint: NumberedFamily | null) => void;
@@ -770,6 +777,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   watchedTask: null,
   focusWhenListed: null,
   opening: null,
+  arrival: null,
   watchedRemoval: null,
   recordingShortcut: false,
   hint: null,
@@ -881,6 +889,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),
   setOpening: (opening) => set({ opening }),
+  setArrival: (paneId) => set({ arrival: paneId === null ? null : { paneId, revision: (get().arrival?.revision ?? 0) + 1 } }),
   setWatchedRemoval: (watchedRemoval) => set({ watchedRemoval }),
   setRecordingShortcut: (recordingShortcut) => set({ recordingShortcut }),
   setHint: (hint) => {

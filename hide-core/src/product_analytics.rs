@@ -231,10 +231,18 @@ pub enum Feature {
     /// gave a bot by running `hide bot send` or `hide bot reply` as the
     /// operator (with-hide/hide#3970).
     LocalHide,
+    /// Words spoken into a message box turned into text: a dictation or a
+    /// talk-mode turn that produced text on this computer's engine (the
+    /// daemon tells the core), or a talk-mode message spoken on a phone and
+    /// sent to a bot. Never the words, the bot or the box.
+    Voice,
+    /// A question sent from Hide & Peek's small window, the hotkey
+    /// conversation's own box, taken by the core (Labs).
+    HidePeek,
 }
 
 impl Feature {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -244,6 +252,8 @@ impl Feature {
         Self::PhoneAttachments,
         Self::MissionRename,
         Self::LocalHide,
+        Self::Voice,
+        Self::HidePeek,
     ];
 
     fn name(self) -> &'static str {
@@ -257,6 +267,8 @@ impl Feature {
             Self::PhoneAttachments => "phone_attachments",
             Self::MissionRename => "mission_rename",
             Self::LocalHide => "local_hide",
+            Self::Voice => "voice",
+            Self::HidePeek => "hide_peek",
         }
     }
 }
@@ -337,6 +349,10 @@ pub struct ActiveDays {
     mission_rename: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_hide: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hide_peek: Option<u64>,
 }
 
 impl ActiveDays {
@@ -357,6 +373,8 @@ impl ActiveDays {
             Daily::Feature(Feature::PaneConversation) => &mut self.pane_conversation,
             Daily::Feature(Feature::MissionRename) => &mut self.mission_rename,
             Daily::Feature(Feature::LocalHide) => &mut self.local_hide,
+            Daily::Feature(Feature::Voice) => &mut self.voice,
+            Daily::Feature(Feature::HidePeek) => &mut self.hide_peek,
         };
         if *recorded == Some(day) {
             return false;
@@ -948,6 +966,28 @@ mod tests {
         assert!(days.first_of_day(Daily::Feature(Feature::SkillsMcp), midnight + 4));
         // A clock set back to an earlier day counts that day again.
         assert!(days.first_of_day(desktop, midnight - 1));
+    }
+
+    /// A Hide & Peek question keeps a day of its own beside the other
+    /// features, and goes out under the name its highlight gives as its
+    /// measure, with nothing of the question in it.
+    #[test]
+    fn a_hide_peek_question_keeps_its_own_day_and_names_its_measure() {
+        let midnight = 20_402 * DAY_MS;
+        let peek = Daily::Feature(Feature::HidePeek);
+        let mut days = ActiveDays::default();
+        assert!(days.first_of_day(Daily::Feature(Feature::LocalHide), midnight));
+        assert!(days.first_of_day(peek, midnight + 1));
+        assert!(!days.first_of_day(peek, midnight + 2));
+        assert!(days.first_of_day(peek, midnight + DAY_MS));
+        assert_eq!(
+            Event::FeatureUsed {
+                feature: Feature::HidePeek
+            }
+            .properties(),
+            [("feature", "hide_peek")]
+        );
+        assert!(measures().contains(&"hide_feature_used:hide_peek".to_owned()));
     }
 
     /// The wire spells how a connection came in and its kind, and nothing

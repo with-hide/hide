@@ -74,7 +74,8 @@ test("failed terminals remain legible and keyboard reachable in a narrow native 
       await expect(page.locator("html")).toHaveAttribute("lang", "ko");
       await expect(failed).toContainText("터미널");
       expect(await failed.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
-      const close = failed.getByRole("button");
+      // The screen also offers Retry; the keyboard path under test is the close.
+      const close = failed.getByRole("button", { name: "터미널 닫기" });
       await close.focus();
       await expect(close).toBeFocused();
       // Portable renderer evidence. The run's manual native observation

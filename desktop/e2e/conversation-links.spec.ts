@@ -59,18 +59,23 @@ test("a conversation's links open in Hide on a plain click and in the browser on
     // `[address](address)` keeps its words.
     await expect(link("words")).toHaveText(`${ADDRESS}?words`);
 
-    // A drag over a link selects its words and opens nothing.
+    // A drag over a link selects its words and opens nothing. The conversation opens at its end, which can stand the
+    // link at the list's top edge, where Chromium scrolls the list under a drag that selects (20 px from an edge), so
+    // it is brought to the middle first; on a narrow window it wraps, so the drag runs along its first line, not the
+    // middle of the box around all of them, which is the gap between two lines.
+    await link("bare").evaluate((element) => element.scrollIntoView({ block: "center" }));
     const bare = (await link("bare").boundingBox())!;
-    await page.mouse.move(bare.x + 2, bare.y + bare.height / 2);
+    const line = await link("bare").evaluate((element) => [...element.getClientRects()].map(({ x, width, y, height }) => ({ x, width, y: y + height / 2 })).find(({ width }) => width > 0)!);
+    await page.mouse.move(line.x + 2, line.y);
     await page.mouse.down();
-    await page.mouse.move(bare.x + bare.width - 2, bare.y + bare.height / 2, { steps: 6 });
+    await page.mouse.move(line.x + line.width - 2, line.y, { steps: 6 });
     await page.mouse.up();
     expect(await page.evaluate(() => document.getSelection()?.toString() ?? "")).toContain("mail.naver.com");
     // A drag that starts on a link inside words already selected opens nothing either, even where the release lands on
     // the same link and the browser lets the selection go: it moved.
-    await page.mouse.move(bare.x + bare.width / 3, bare.y + bare.height / 2);
+    await page.mouse.move(line.x + line.width / 3, line.y);
     await page.mouse.down();
-    await page.mouse.move(bare.x + (bare.width * 2) / 3, bare.y + bare.height / 2);
+    await page.mouse.move(line.x + (line.width * 2) / 3, line.y);
     await page.mouse.up();
 
     // A press beside a link's words, on its row, opens nothing: past its end, and just above and below its letters.

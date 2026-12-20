@@ -19,6 +19,30 @@ export const DRAFT_ENTRY = {
         ja: { title: "外部ツールをボットに接続できます", line: "ボットの概要から接続すると、そのボットに仕事を任せて質問に答えられます。" },
       },
     },
+    {
+      drawing: "voice",
+      chapter: null,
+      settings: null,
+      measure: "hide_feature_used:voice",
+      text: {
+        en: { title: "Talk to a bot", line: "Speak into a bot’s box and your words turn into text on this computer. Talk mode sends when you pause and reads the answer aloud." },
+        ko: { title: "봇에게 말로 해요", line: "봇 입력창에 말하면 이 컴퓨터에서 글자로 바뀌어요. 대화모드는 말을 멈추면 보내고 답을 읽어 줘요." },
+        "zh-CN": { title: "直接对机器人说话", line: "对着机器人的输入框说话，文字会在这台电脑上转写出来。对话模式在你停顿时发送，并朗读回答。" },
+        ja: { title: "ボットに話しかけられます", line: "ボットの入力欄に話すと、このコンピュータで文字になります。会話モードは話し終えると送り、答えを読み上げます。" },
+      },
+    },
+    {
+      drawing: "hide-peek",
+      chapter: null,
+      settings: "labs",
+      measure: "hide_feature_used:hide_peek",
+      text: {
+        en: { title: "Hide & Peek (Labs)", line: "Call Hide from any app with a shortcut, pick the app you mean or drag over an area, and ask." },
+        ko: { title: "Hide & Peek (실험실)", line: "어디서든 단축키로 Hide를 부르고, 다루고 싶은 앱을 선택하거나 드래그로 편하게 구역을 설정해 물어보세요." },
+        "zh-CN": { title: "Hide & Peek（实验室）", line: "在任何应用中用快捷键呼出 Hide，选中想问的应用或拖动框选区域，然后提问。" },
+        ja: { title: "Hide & Peek（ラボ）", line: "どのアプリからでもショートカットで Hide を呼び、聞きたいアプリを選ぶか範囲をドラッグして質問できます。" },
+      },
+    },
   ],
   changes: [
     { kind: "change", text: {

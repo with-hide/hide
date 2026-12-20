@@ -523,6 +523,7 @@
   --motion-list-move: 0.5;
   --motion-ask-unfold: 0.18;
   --motion-pane-veil: 0.14;
+  --motion-pane-arrive: 1.5;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;

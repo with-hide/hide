@@ -15,14 +15,14 @@
 // file are invented, and no price or stock is named.
 
 import type { DeskThreadCall } from "../../deskThreadCall";
-import type { BotWeek, NodeUsage } from "../../generated/hided-ws";
+import type { NodeUsage } from "../../generated/hided-ws";
 import type { MessageKey } from "../../i18n/catalogs";
 import { clientI18n } from "../../i18n/translator";
 import { noticeItem } from "../../noticeStandIn";
-import type { DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskItem, DeskJob, DeskSection, DeskThreadPage, DeskThreadRow } from "../../snapshot";
+import type { DeskBot, DeskBotPart, DeskGlanceFile, DeskItem, DeskJob, DeskSection, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import type { CallAnswer } from "../../windowCall";
 import type { CoreEvent, HideBotSections, PracticeWorld, WorldSnapshot } from "../world";
-import { agent, applyDesk, deskSnapshot, oneTabDesk, projectPath, shellScreen, type DeskModel, type PracticePlace } from "./kit";
+import { agent, applyDesk, BOT_AGENT, BOT_SELECTION, botWeek, deskBot, deskSnapshot, oneTabDesk, projectPath, shellScreen, THREAD_PAGE, type DeskModel, type PracticePlace } from "./kit";
 
 const PLACE: PracticePlace = { project: "invest-notes", label: "invest-notes", branch: "main" };
 const PANE = "hide-bots-agent";
@@ -42,9 +42,6 @@ export const REPLIES = "practice_hide_bot_replies";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-const SELECTION = { agent: "claude" as const, model: null, effort: null };
-const CLAUDE: DeskAgent = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude", models: [], efforts: [] };
-
 /** This world's words in the learner's language. */
 const say = (key: string) => clientI18n.t(`practice.hide-bots.world.${key}` as MessageKey) as string;
 
@@ -56,15 +53,11 @@ export const posted = (model: HideBotsModel) => model.post !== null;
 /** Whether the bot's agent answered, its thread for the work open. */
 export const replied = (model: HideBotsModel) => model.replied;
 
-function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
-  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
-}
-
 /** The bots, named in the learner's language when they are drawn. */
 const bots = (): DeskBot[] => [
-  bot("hide", "Hide", { default: true }),
-  bot(INVEST, say("invest"), { look: { animal: "fox", color: "mustard" }, look_picked: true, project: { id: PLACE.project, name: PLACE.label, gone: false } }),
-  bot("marketing", say("marketing"), { look: { animal: "otter", color: "coral" }, look_picked: true }),
+  deskBot("hide", "Hide", { default: true }),
+  deskBot(INVEST, say("invest"), { look: { animal: "fox", color: "mustard" }, look_picked: true, project: { id: PLACE.project, name: PLACE.label, gone: false } }),
+  deskBot("marketing", say("marketing"), { look: { animal: "otter", color: "coral" }, look_picked: true }),
 ];
 
 function initial(): HideBotsModel {
@@ -72,17 +65,8 @@ function initial(): HideBotsModel {
   return { ...desk, openedAt: Date.now(), post: null, replied: false };
 }
 
-/** 투자's last seven days as the core counts them, so 개요's line reads as it does for a bot at work. */
-function week(nowMs: number): BotWeek {
-  const days = [0.2, 0, 0.3, 0.1, 0, 0.2, 0.4].map((share, at) => ({ date: new Date(nowMs - (6 - at) * DAY).toISOString().slice(0, 10), micro_usd: Math.round(share * 1_000_000) }));
-  return {
-    bot: INVEST, micro_usd: 1_200_000, tokens: 260_000, days, models: [], models_more: 0, projects: [], projects_more: 0, costly: [],
-    threads: 4, replies: 5, sessions: 3, worked_ms: 25 * MINUTE, missions: 0, missions_ended: 0, unpriced_agents: [], partial: false, waiting: false, stale: false, limited: false,
-  };
-}
-
 /** This machine's usage read, for 개요's week line alone. */
-const usage = (nowMs: number): NodeUsage => ({ node: "practice", agents: [], history: null, bots: [week(nowMs)] });
+const usage = (nowMs: number): NodeUsage => ({ node: "practice", agents: [], history: null, bots: [botWeek(INVEST, nowMs)] });
 
 /** 투자's lasting conversation as its row: thinking from the learner's words until the answer. */
 function talk(model: HideBotsModel): DeskThreadRow {
@@ -138,7 +122,7 @@ function sections(model: HideBotsModel): HideBotSections {
   const listed = rows(model);
   const card = session(model);
   const desk: DeskSection = {
-    selection: SELECTION, agents: [CLAUDE],
+    selection: BOT_SELECTION, agents: [BOT_AGENT],
     settings: { enabled: true, location: "desk", threads_cap: 4 },
     lane: { view_width: null, session_width: null },
     bots: bots().map((one) => (one.id === INVEST ? { ...one, threads: listed.length, running: card ? 1 : 0 } : one)),
@@ -162,13 +146,12 @@ const answer = (id: number, text: string, at_ms: number, card: DeskJob | null = 
 
 /** The conversation's page, or the thread's, as `read` answers it: the first message as the head, never among the items. */
 function page(model: HideBotsModel, thread: number): DeskThreadPage | null {
-  const frame = { agent: "claude" as const, model: null, effort: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, records: [], gone_threads: [] };
   const message = (item: number, text: string, at: number) => ({ item, text, mentions: [], attachments: [], at_unix_ms: at });
   if (thread === TALK) {
     const row = talk(model);
     const { post } = model;
     return {
-      ...frame, row, head: message(ITEM.earlier, say("earlierPost"), row.at_unix_ms), spawned: [], cards: [],
+      ...THREAD_PAGE, row, head: message(ITEM.earlier, say("earlierPost"), row.at_unix_ms), spawned: [], cards: [],
       items: [
         answer(ITEM.earlierReply, say("earlierReply"), row.at_unix_ms + MINUTE),
         ...(post ? [{ kind: "user" as const, id: ITEM.post, text: post.text, at_ms: post.at, mentions: [] }] : []),
@@ -181,7 +164,7 @@ function page(model: HideBotsModel, thread: number): DeskThreadPage | null {
   if (!row || !card) return null;
   const author = { kind: "bot" as const, id: INVEST, name: say("invest") };
   return {
-    ...frame, row, head: { ...message(1, say("told"), row.at_unix_ms), author }, start: { ...message(ITEM.reply, say("opens"), row.at_unix_ms), author, agent: "claude" },
+    ...THREAD_PAGE, row, head: { ...message(1, say("told"), row.at_unix_ms), author }, start: { ...message(ITEM.reply, say("opens"), row.at_unix_ms), author, agent: "claude" },
     items: [answer(2, say("reply"), row.at_unix_ms, card)], spawned: [{ job_id: card.id, pane_id: SESSION_PANE, card }], cards: [card],
   };
 }
