@@ -1,0 +1,74 @@
+---
+title: Hide Bot
+description: An agent you talk to in its own room, with one lasting conversation, threads for long work and automations it runs for you.
+---
+
+## What it is
+
+You tell a bot: "Every weekday at 9, tell me about new issues." It answers with an automation card, and from then on it checks and speaks only when there is something. You ask it for a long comparison, and it does the work in a thread under your message while the conversation stays short.
+
+A **bot** is an agent with its own room. Each bot keeps one lasting conversation. A **thread** is a piece of work started from one message of that conversation. An **automation** is work the bot does at a set time, or when something happens, in a thread of its own.
+
+## Where it is
+
+The sidebar's `Bots` section holds a tile per bot. `Hide` comes first and cannot be deleted. `+` makes a new bot. A tile's dot says what is going on:
+
+| Dot | Meaning |
+| --- | --- |
+| Orange | A thread asks you something. |
+| Green | A reply you have not read. |
+| Grey, breathing | A thread is at work. |
+
+Right-click a tile for `Open`, `Bot settings`, `Rename`, `Mark all as read` and `Delete bot…`.
+
+## The room
+
+| Part | What it holds |
+| --- | --- |
+| The conversation, at the left | Your messages and the bot's answers, each thread as a line under the message it started from, and the box. |
+| `Overview` | What runs now, the next automation, talk from outside and the last 7 days' cost. |
+| `Threads` | The open thread, or the list of the bot's threads. |
+| `Files` | What the bot opened for you to look at. |
+| `Automations` | The bot's automations, grouped as `Something to tell`, `Watching`, `Planned` and `Ended`. |
+
+`⚙` at the top right opens the bot's settings.
+
+## Threads
+
+The bot opens a thread by itself for long work. You can open one too: hover a message and press `Open a thread`, or send with `⌘↵` (`Ctrl+Enter` on Windows and Linux). A thread starts knowing the conversation up to its message. It can start agents in panes and run a mission; their work hangs under the thread's line.
+
+A thread that asks you stands in the sidebar's `Needs You` with the bot's face. A reply you have not read stands in `Unread`.
+
+## Automations
+
+Ask in words. The bot answers with a card: `When`, `Task`, `Check`, `Notify` and `Until`. A card with a blank comes as a `Draft` with `Register`.
+
+| `Notify` | What happens |
+| --- | --- |
+| `Tell me when there is something` | The bot says a run that found something in the conversation. No sound. |
+| `Keep in the thread` | Every run stays in its thread. Only questions come up. |
+| `Ring every time` | Each run rings in `Needs You`, on the desktop and on the phone until you press `Done`. |
+
+`When` is a time, or a wait: a pull request merged, its CI ended, a branch in the default branch, a mission done, or a check command that passes. Three runs in a row that cannot check stop the automation and ask you, with `Turn on again`.
+
+## Settings
+
+The bot's settings hold its name and face, its agent and model, `Start folder (optional)`, `Words always added for this bot` and `Use Auto memory`, which keeps what it learns across all its threads. Settings › Bots › `Use bots` turns every bot off; bot automations rest while it is off.
+
+## Voice
+
+The room's box and a thread's box take dictation (`🎤`, `⇧⌘S`, or `Alt+Shift+S` on Windows and Linux) and talk mode (the waveform beside send, or the chord pressed twice). Speech turns into text on your own computer.
+
+## Known gaps by system
+
+Quoted from the rows named below in `docs/INSTALL.md`, "What each system supports".
+
+- **Dictating into the bot room's box.** Windows: "Live grey words while speaking are not supported on Windows (`···` shows until each phrase confirms)". Linux: "unverified live for Whisper phrase-by-phrase dictation".
+- **Talk mode in the bot room's box.** Linux: "partly supported: talk listens, sends each pause and shows the answer, but reads aloud only where the system has speech-dispatcher with a voice installed".
+- **Finding in a Hide Bot conversation on the phone.** "not supported: the phone's conversation has no find".
+
+import UsedIn from "@docs/UsedIn.astro";
+
+## Used in guides
+
+<UsedIn id="hide-bot" />

@@ -233,6 +233,44 @@ describe("the local Hide scene", () => {
   });
 });
 
+describe("the Hide & Peek scene", () => {
+  it("presses the chord over another app, rings the window under the pointer, drags a region into the small window's box, sends the question and reads the answer there", async () => {
+    const beats = [];
+    for (const at of [0, 1_000, 2_500, 3_200, 4_800, 5_500, SCENES["hide-peek"].stillAt]) {
+      const scene = await draw("hide-peek", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector("[data-scene-chord]") !== null,
+        scene.querySelector<HTMLElement>("[data-scene-app]")!.dataset.sceneRinged,
+        scene.querySelector<HTMLElement>("[data-scene-label]")?.dataset.sceneLabel ?? null,
+        scene.querySelector("[data-scene-drag]") !== null,
+        scene.querySelector("[data-ask-target-name]")?.textContent ?? null,
+        scene.querySelector("textarea")?.value ?? null,
+        scene.querySelector<HTMLElement>("[data-scene-talk]")?.dataset.sceneTalk ?? null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["still", false, "false", null, false, null, null, null],
+      ["pressed", true, "true", "Messenger", false, null, "", null],
+      ["dragging", false, "false", "face", true, null, "", null],
+      ["picked", false, "false", "Messenger", false, "Messenger · picked area", "", null],
+      ["typing", false, "false", "Messenger", false, "Messenger · picked area", "When and where are we meeting?", null],
+      ["sent", false, "false", null, false, null, "", "thinking"],
+      ["answered", false, "false", null, false, null, "", "answered"],
+    ]);
+  });
+
+  it("stills on the answer in the small window over the desk Hide, the overlay gone", async () => {
+    const scene = await draw("hide-peek", SCENES["hide-peek"].stillAt);
+    const ask = scene.querySelector('[data-scene-ask="talk"]')!;
+    expect(ask.textContent).toContain("When and where are we meeting?");
+    expect(ask.textContent).toContain("Next Tuesday at 7 PM, at the pasta place by the station.");
+    expect(ask.querySelector("[data-ask-talk-title]")?.textContent).toBe("Dinner plans");
+    expect(scene.querySelector<HTMLElement>("[data-scene-desk-hide]")?.dataset.sceneDeskHide).toBe("rest");
+    expect(scene.querySelector("[data-scene-region], [data-scene-label]")).toBeNull();
+  });
+});
+
 describe("the phone scene", () => {
   it("opens on every computer's 에이전트 list, opens an agent and puts its steps on the rail one at a time", async () => {
     // The phone's conversation is the desktop's, which draws the rows its viewport reaches: it is given one.
@@ -300,5 +338,34 @@ describe("the mission repositories scene", () => {
     ]);
     const head = await draw("mission-repos", 0);
     expect([...head.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => tag.textContent)).toEqual(["be-a→main", "fe-a→main"]);
+  });
+});
+
+describe("the voice scene", () => {
+  it("presses talk mode, shows the words as spoken then confirmed, sends them at the pause as a spoken message, and reads the answer aloud", async () => {
+    const beats = [];
+    for (const at of [0, 900, 1_400, 2_500, 3_300, 4_500, SCENES.voice.stillAt]) {
+      const scene = await draw("voice", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox,
+        scene.querySelector("[data-desk-head-talking]") !== null,
+        scene.querySelector<HTMLElement>("[data-talk-speaking] [data-voice-words]")?.dataset.voiceWords ?? null,
+        scene.querySelector("[data-talk-speaking] [data-voice-live]") !== null,
+        scene.querySelector("[data-desk-spoken]") !== null,
+        scene.querySelector("[data-talk-reading]") !== null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["idle", "rest", false, null, false, false, false],
+      ["pressed", "listening", true, null, false, false, false],
+      ["listening", "listening", true, "0", true, false, false],
+      ["listening", "listening", true, "1", true, false, false],
+      ["converting", "converting", true, "1", true, false, false],
+      ["answering", "answering", true, null, false, true, false],
+      ["reading", "reading", true, null, false, true, true],
+    ]);
+    // Before the press the box offers talk mode where the pointer presses it.
+    expect((await draw("voice", 0)).querySelector("[data-talk-button]")).not.toBeNull();
   });
 });

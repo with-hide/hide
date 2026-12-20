@@ -56,7 +56,9 @@ const MIB = MAX_FILE_BYTES / (1024 * 1024);
  * rest, growing with the words up to about eight lines, then scrolling
  * inside, so the files above and the bar under them stay in view.
  */
-const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
+/** The room box's frame, beside its colour: the scenes of What's new draw the box in it too. */
+export const BOX_FRAME = "gap-xs rounded-xl border px-md py-sm";
+export const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
 /** The small window's one line, growing with the words as the box does, its line as tall as send's middle asks (`inline`). */
 const INLINE_TEXT = "min-w-0 flex-1 max-h-(--size-desk-composer-text-max) text-subhead leading-[calc(20/14)] pb-xs";
 /** The words of a box that says over them where they go (`to`): one line at rest, so the box keeps its height. */
@@ -472,7 +474,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             // A quiet border at rest, one grey step brighter while the keyboard is in the box (no ring, no accent), and the
             // ring's color only while files are dragged over it.
             // The small window's one box keeps its quiet edge: the keyboard is always in it.
-            className={cn("relative isolate flex min-w-0 flex-col bg-background outline-none", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn("gap-xs rounded-xl border px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
+            className={cn("relative isolate flex min-w-0 flex-col bg-background outline-none", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn(BOX_FRAME, over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
             data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
             onPasteCapture={paste}
             onFocus={(event) => {
