@@ -1846,8 +1846,41 @@ mod tests {
             card(&runtime, thread),
             Some((id, DeskApprovalState::Allowed))
         );
+        // A second card closed by ■ moves and saves the thread showing it
+        // (review round 2).
+        runtime.desk_report(Report::Seat(
+            guest_seat,
+            super::super::tests::permission_with(
+                grant,
+                "touch more.md",
+                super::super::tests::claude_options(),
+            ),
+        ));
+        let second = runtime
+            .test_thread_items(thread)
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                DeskItem::Approval { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap();
+        assert_ne!(second, id);
+        let rev = runtime.desk.threads.rev(thread);
         let _ = received.try_iter().count();
         super::super::tests::stop(&mut runtime, Some(thread));
+        assert!(runtime.desk.threads.rev(thread) > rev);
+        assert!(
+            runtime
+                .test_thread_items(thread)
+                .unwrap()
+                .iter()
+                .any(|item| matches!(
+                    item,
+                    DeskItem::Approval { id, state: DeskApprovalState::Closed, .. } if *id == second
+                ))
+        );
         assert!(received.try_iter().any(|order| matches!(
             order,
             Order::Seat(stopped, super::super::seat::SeatOrder::Cancel) if stopped == guest_seat
@@ -2031,10 +2064,16 @@ mod tests {
         let again = sent(&received);
         assert_eq!(again.thread, thread);
         assert!(again.text.contains("①로 가되 짧게"), "{}", again.text);
+        // Handed as a call (review round 2): its lead's reply that calls no
+        // one concludes the talk.
+        assert!(again.text.contains("calls you in thread"), "{}", again.text);
         assert_eq!(
             call(&mut runtime, json!({"talk_more": {"thread": thread}})),
             Err("desk_talk_not_out".into())
         );
+        let lead_seat = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, lead_seat, again.tag, "①로 짧게 썼어요.");
+        assert!(talk(&runtime, thread).ended.is_some());
     }
 
     /// PRD 3, 화면 7, and the Conductor's rule for the guest's seat: the
