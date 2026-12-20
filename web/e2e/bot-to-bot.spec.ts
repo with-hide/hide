@@ -84,7 +84,8 @@ test("@마케팅 in Hide's room opens a thread 마케팅 leads, and @ inside a t
     await page.keyboard.type("@");
     const third = page.locator('[data-desk-mention-bot="b1"]');
     await expect(third).toHaveAttribute("data-desk-mention-bot-dimmed", "true");
-    await expect(third).toContainText("방에서 부르면 새 스레드로 열려요");
+    // Its reason (`방에서 부르면 새 스레드로 열려요`) stands where its role would.
+    await expect(third.locator("[data-desk-mention-bot-role]")).toHaveAttribute("data-desk-mention-bot-role", "full");
   } finally {
     stack.daemon.stop();
     stack.engine.stop();
