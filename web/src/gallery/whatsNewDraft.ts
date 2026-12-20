@@ -8,6 +8,18 @@ export const DRAFT_ENTRY = {
   date: "2026-12-14",
   highlights: [
     {
+      drawing: "bot-automation",
+      chapter: "automation",
+      settings: null,
+      measure: "hide_automation_created",
+      text: {
+        en: { title: "Hand everyday jobs to Hide", line: "Say it in words: Hide watches what you asked for and tells you when it happens, or calls you at the time you named." },
+        ko: { title: "Hide에게 할 일을 맡겨요", line: "말로 부탁하면 Hide가 지켜보다가 조건이 맞으면 알려 주고, 정한 시간에 불러 줘요." },
+        "zh-CN": { title: "把日常小事交给 Hide", line: "用一句话吩咐，Hide 会帮你盯着，条件满足时告诉你，到了约定的时间叫你。" },
+        ja: { title: "日々の用事を Hide に任せられます", line: "言葉で頼むと、Hide が見張って条件を満たしたら知らせ、決めた時間に呼んでくれます。" },
+      },
+    },
+    {
       drawing: "connections",
       chapter: null,
       settings: null,

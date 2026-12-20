@@ -54,7 +54,7 @@ type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
 function story(t: Translate) {
   const now = Date.now();
   const bot: DeskBot = {
-    id: "morning", name: t("whatsNewScene.botAutomation.bot"), default: false, look: { animal: "fox", color: "mustard" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high",
+    id: "morning", name: t("whatsNewScene.voice.bot"), default: false, look: { animal: "fox", color: "mustard" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high",
     selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0,
   };
   const first = t("whatsNewScene.voice.first");
