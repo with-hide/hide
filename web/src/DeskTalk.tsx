@@ -16,6 +16,7 @@ import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
+import { questionFoldOf } from "./components/desk/bot-ask-card";
 import { DeskChat, DeskUserMessage, TalkSpeakingTurn, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
 import { useTalkAnswers } from "./voice/talk";
 import { DeskComposer } from "./components/desk/desk-composer";
