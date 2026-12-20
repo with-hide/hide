@@ -19,7 +19,9 @@ from agent_journey.contract import active_rows, load_contract
 from agent_journey.failure import FailureLogs
 from agent_journey.journey import Journey
 from agent_live_check.processes import COMMAND_SECONDS, TREE_WRITE_SECONDS, ProcessError
-from agent_journey.cli import budget_failures, hide_ai_requests, leftover_copies, measured_clone
+from agent_journey import cli
+from agent_journey.cli import budget_failures, hide_ai_requests, leftover_copies, measured_clone, wait_kit
+from agent_journey.daemon import Daemon
 from agent_journey.local import (ROUTES, agy_home, agy_login_refusal, claude_session_folders, disable_hide_ai,
                                   trust_codex, update_check, wrapper)
 from agent_live_check.protection import private_directory
@@ -149,6 +151,26 @@ class LocalStarts(unittest.TestCase):
         self.assertEqual(ROUTES["agy"]["copies"], [])
         onboarding = json.loads((home / ".gemini/antigravity-cli/cache/onboarding.json").read_text())
         self.assertTrue(onboarding["onboardingComplete"])
+        # Its settings folder is there before the kit's first pass, as a used agy's is: the kit
+        # puts the hook in only once it is, and on 2026-12-20 nothing had made it yet (#4221).
+        self.assertTrue((home / ".gemini/config").is_dir())
+
+    def test_a_hook_the_kit_still_has_not_put_in_fails_only_that_agents_start(self):
+        # The daily run of 2026-12-20 timed out whole on agy's hook, `absent` while agy's folder was
+        # not there, with every other agent's hook installed (#4221).
+        def kit(hooks):
+            return {"navigator": {"devices": [{"kind": "local", "kit": {"agents": [
+                {"id": key, "hook": hook} for key, hook in hooks.items()]}}]}}
+        absent = {"state": "absent", "reason": "Antigravity has not created ~/.gemini/config yet"}
+        daemon = SimpleNamespace(lock=threading.Condition(), cancelled=threading.Event(), closed=None)
+        daemon.wait = lambda *args: Daemon.wait(daemon, *args)
+        with mock.patch.object(cli, "KIT_SECONDS", 0.3):
+            daemon.rest = kit({"claude-code": {"state": "installed"}, "antigravity": absent, "pi": None})
+            self.assertEqual(wait_kit(daemon, ["claude-code", "antigravity", "pi"]), {
+                "antigravity": ["hook: absent after 0.3s: Antigravity has not created ~/.gemini/config yet"]})
+            # A failed hook answers at once, beside every installed one.
+            daemon.rest = kit({"claude-code": {"state": "installed"}, "codex": {"state": "failed", "reason": "r"}})
+            self.assertEqual(wait_kit(daemon, ["claude-code", "codex"]), {"codex": ["hook: r"]})
 
     def test_a_signed_in_start_runs_with_its_agents_declared_update_check_off(self):
         # The daily real-login run of 2026-11-30 measured the pinned Codex 0.163.0 through its own
