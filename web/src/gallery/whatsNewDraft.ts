@@ -19,6 +19,18 @@ export const DRAFT_ENTRY = {
         ja: { title: "外部ツールをボットに接続できます", line: "ボットの概要から接続すると、そのボットに仕事を任せて質問に答えられます。" },
       },
     },
+    {
+      drawing: "hide-peek",
+      chapter: null,
+      settings: "labs",
+      measure: "hide_feature_used:hide_peek",
+      text: {
+        en: { title: "Hide & Peek (Labs)", line: "Call Hide from any app with a shortcut, pick the app you mean or drag over an area, and ask." },
+        ko: { title: "Hide & Peek (실험실)", line: "어디서든 단축키로 Hide를 부르고, 다루고 싶은 앱을 선택하거나 드래그로 편하게 구역을 설정해 물어보세요." },
+        "zh-CN": { title: "Hide & Peek（实验室）", line: "在任何应用中用快捷键呼出 Hide，选中想问的应用或拖动框选区域，然后提问。" },
+        ja: { title: "Hide & Peek（ラボ）", line: "どのアプリからでもショートカットで Hide を呼び、聞きたいアプリを選ぶか範囲をドラッグして質問できます。" },
+      },
+    },
   ],
   changes: [
     { kind: "change", text: {

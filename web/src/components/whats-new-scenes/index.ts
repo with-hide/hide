@@ -14,6 +14,7 @@ import { CONNECTIONS_LOOP_MS, CONNECTIONS_STILL_MS, ConnectionsScene } from "./c
 import { DEVICES_LOOP_MS, DEVICES_STILL_MS, DevicesScene } from "./devices";
 import { GITLAB_LOOP_MS, GITLAB_STILL_MS, GitlabScene } from "./gitlab";
 import { HIDE_BOTS_LOOP_MS, HIDE_BOTS_STILL_MS, HideBotsScene } from "./hide-bots";
+import { HIDE_PEEK_LOOP_MS, HIDE_PEEK_STILL_MS, HidePeekScene } from "./hide-peek";
 import { LOCAL_HIDE_LOOP_MS, LOCAL_HIDE_STILL_MS, LocalHideScene } from "./local-hide";
 import { MISSION_REPOS_LOOP_MS, MISSION_REPOS_STILL_MS, MissionReposScene } from "./mission-repos";
 import { PAIR_LOOP_MS, PairScene } from "./pair";
@@ -34,6 +35,7 @@ export const SCENES = {
   devices: { Draw: DevicesScene, loopMs: DEVICES_LOOP_MS, stillAt: DEVICES_STILL_MS },
   gitlab: { Draw: GitlabScene, loopMs: GITLAB_LOOP_MS, stillAt: GITLAB_STILL_MS },
   "hide-bots": { Draw: HideBotsScene, loopMs: HIDE_BOTS_LOOP_MS, stillAt: HIDE_BOTS_STILL_MS },
+  "hide-peek": { Draw: HidePeekScene, loopMs: HIDE_PEEK_LOOP_MS, stillAt: HIDE_PEEK_STILL_MS },
   "local-hide": { Draw: LocalHideScene, loopMs: LOCAL_HIDE_LOOP_MS, stillAt: LOCAL_HIDE_STILL_MS },
   "mission-repos": { Draw: MissionReposScene, loopMs: MISSION_REPOS_LOOP_MS, stillAt: MISSION_REPOS_STILL_MS },
   pair: { Draw: PairScene, loopMs: PAIR_LOOP_MS, stillAt: 4_800 },
