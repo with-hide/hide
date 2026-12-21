@@ -103,6 +103,16 @@ impl Kit {
         payload: Option<&serde_json::Value>,
         envs: &[(&str, &str)],
     ) -> String {
+        self.run_delayed(event, payload, Duration::ZERO, envs)
+    }
+
+    fn run_delayed(
+        &self,
+        event: &str,
+        payload: Option<&serde_json::Value>,
+        stdin_delay: Duration,
+        envs: &[(&str, &str)],
+    ) -> String {
         let home: &Path = self.root.path();
         let mut command = Command::new(self.root.path().join("bin/hide-agent-hooks"));
         command
@@ -125,17 +135,23 @@ impl Kit {
         self.daemon.route(&mut command);
         let mut child = OwnedChild::spawn(&mut command).unwrap();
         let mut stdin = child.take_stdin().unwrap();
-        let _held_open = match payload {
-            Some(payload) => {
-                stdin.write_all(payload.to_string().as_bytes()).unwrap();
+        let bytes = payload.map(|payload| payload.to_string().into_bytes());
+        let writer = bytes.map(|bytes| {
+            std::thread::spawn(move || {
+                if !stdin_delay.is_zero() {
+                    std::thread::sleep(stdin_delay);
+                }
+                let _ = stdin.write_all(&bytes);
                 drop(stdin);
-                None
-            }
-            None => Some(stdin),
-        };
+            })
+        });
+        let _held_open = if writer.is_none() { Some(stdin) } else { None };
         let output = child
             .capture_until(Instant::now() + Duration::from_secs(10), 64 * 1024)
             .expect("the hook ends within its bound");
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
         assert!(output.status.success());
         String::from_utf8(output.stdout).unwrap()
     }
@@ -315,6 +331,7 @@ fn a_device_link_drop_during_confirm_keeps_the_owed_confirmation() {
         "bridge_unavailable",
         "remote_unavailable",
         "delivery_timeout",
+        "capacity",
     ] {
         let script = format!(
             r#"#!/bin/sh
@@ -348,4 +365,68 @@ esac
             "{reason}"
         );
     }
+}
+
+/// When the prompt payload arrives late on a busy machine (close to the outer
+/// hook's budget) and `letter_confirm` goes unanswered, writing the owed
+/// record right after stdout flush and passing the remaining outer deadline to
+/// the inner hook ensures the owed confirmation stays on disk so the letter is
+/// settled rather than delivered a second time.
+#[test]
+fn a_late_payload_with_an_unanswered_confirm_still_keeps_the_owed_confirmation() {
+    let script = format!(
+        r#"#!/bin/sh
+echo "$@" >> "$FAKE_HIDE_LOG"
+case "$*" in
+  *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
+  "hook letter_confirm letter-1") sleep 3; echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
+  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
+esac
+"#
+    );
+    let kit = Kit::answering(&script);
+    let pane = [("HIDE_PANE_ID", "w1:p1")];
+    let prompt = serde_json::json!({
+        "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+        "hook_event_name": "UserPromptSubmit", "prompt": LINE,
+    });
+    let stdout = kit.run_delayed(
+        "UserPromptSubmit",
+        Some(&prompt),
+        Duration::from_millis(400),
+        &pane,
+    );
+    assert!(stdout.contains("LETTER-BODY"), "{stdout}");
+    let folder = kit.daemon.records().join("owed-confirmations");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    assert_eq!(
+        hide_agent_hooks::owed::take(&folder, "w1:p1", now),
+        Some(hide_agent_hooks::owed::Owed {
+            session: "fixture-session".to_owned(),
+            ids: vec!["letter-1".to_owned()],
+        })
+    );
+}
+
+/// When `letter_confirm` succeeds normally, the owed confirmation written
+/// right after stdout flush is cleared immediately so no stale record lingers.
+#[test]
+fn a_confirmed_handover_clears_its_owed_confirmation() {
+    let kit = Kit::new();
+    let pane = [("HIDE_PANE_ID", "w1:p1")];
+    let prompt = serde_json::json!({
+        "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+        "hook_event_name": "UserPromptSubmit", "prompt": LINE,
+    });
+    let stdout = kit.hook("UserPromptSubmit", &prompt, &pane);
+    assert!(stdout.contains("LETTER-BODY"), "{stdout}");
+    let folder = kit.daemon.records().join("owed-confirmations");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    assert_eq!(hide_agent_hooks::owed::take(&folder, "w1:p1", now), None);
 }

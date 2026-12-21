@@ -3810,6 +3810,30 @@ impl Runtime {
         Some((observation.clone(), link))
     }
 
+    /// The raw pane id and node link for an ended recipient's owed
+    /// confirmation (`Doorbell::settle_owed`), only when no other live agent
+    /// now occupies that pane (so asking cannot take another live session's
+    /// owed record).
+    pub(crate) fn delivery_owed_link_for_ended(
+        &self,
+        recipient: &Actor,
+    ) -> Option<(String, Arc<dyn crate::node_access::NodeLink>)> {
+        let raw_pane_id = match self.delivery_observations.get(&recipient.pane_id) {
+            Some(observation)
+                if observation.actor.device_id == recipient.device_id
+                    && observation.actor.same_identity(recipient) =>
+            {
+                observation.raw_pane_id.clone()
+            }
+            Some(_) => return None,
+            None => crate::address::split_pane(self.node.as_str(), &recipient.pane_id)
+                .1
+                .to_owned(),
+        };
+        let (_, link) = self.linked_node(&recipient.device_id).ok()?;
+        Some((raw_pane_id, link))
+    }
+
     /// The pane as it is now, if nothing moved since `observed`: the same
     /// agent and session, status, state sequence and last input.
     pub(crate) fn delivery_pane_unmoved(
@@ -4573,6 +4597,17 @@ pub(crate) mod tests {
     /// (`the_session_read_decides_the_turn_for_the_current_state_only`).
     pub(crate) fn read_nothing_waits(observation: &mut Observation) {
         observation.reads(Waiting::Nothing);
+    }
+
+    /// Removes `recipient` from the observed snapshot so the runtime marks its
+    /// registration gone and `Effect::Upkeep` ends its pending letters
+    /// `no_recipient`.
+    pub(crate) fn observe_recipient_gone(runtime: &mut Runtime) {
+        let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+            {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+        ]})).unwrap();
+        let node = runtime.node.clone();
+        runtime.observe_delivery_laid(node.as_str(), &payload, None, None);
     }
 
     /// A hook report of `hook` for `pane`'s session, at `at`, laid by the

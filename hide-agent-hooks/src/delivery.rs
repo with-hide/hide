@@ -217,16 +217,19 @@ impl Failure {
     /// Whether the core was not reached in time, so the same request may
     /// still be taken later: the deadline passed, the hook could not form its
     /// request (`cli`), no daemon or connection answered whole
-    /// ([`refusal_cause`]'s steps), or its store was not available. The
-    /// core's own refusal (`refused`, `capacity`, `identity`), an answer that
-    /// could not be read (`format`) and one that confirmed other letters
-    /// (`confirm`) would be the same again.
+    /// ([`refusal_cause`]'s steps), its store was not available, or the
+    /// delivery worker's queue was momentarily full (`capacity`; a
+    /// `LetterConfirm` has no permanent capacity limit). The core's own
+    /// refusal (`refused`, `identity`), an answer that could not be read
+    /// (`format`) and one that confirmed other letters (`confirm`) would be
+    /// the same again.
     pub fn transient(&self) -> bool {
         matches!(
             self.code,
             "deadline"
                 | "cli"
                 | "ledger"
+                | "capacity"
                 | "unavailable"
                 | "record"
                 | "connect"
@@ -368,33 +371,50 @@ pub fn valid_letter_ids(ids: &[String]) -> bool {
 }
 
 /// Confirms the letters `ids`, which reached the agent of `session`, by
-/// `deadline`. One
-/// that did not reach the core in time ([`Failure::transient`]) is recorded
-/// and kept on this machine for the pane ([`crate::owed`]), which its node
-/// hands to the core once the pane rests; the core confirms it then. One
-/// the core refused would be refused again and is only recorded as a
-/// failure.
+/// `deadline`.
+///
+/// The owed record ([`crate::owed`]) is written right after the caller
+/// flushed stdout and *before* sending `LetterConfirm`, then cleared if the
+/// confirmation succeeds or receives a permanent core refusal. Keeping it
+/// first closes the window where a loaded machine or an outer hook deadline
+/// ends the process after stdout was flushed while `LetterConfirm` is still
+/// in flight: `LetterConfirm` and `confirm_owed` are idempotent, so a kill
+/// during confirmation still leaves the owed record on disk for the node to
+/// settle instead of ringing a second time.
 pub fn confirm_or_owe(
     home: &Path,
     ids: &[String],
     session: Option<&str>,
     deadline: Instant,
 ) -> Result<(), Failure> {
-    let Err(failure) = confirm(ids, deadline) else {
-        return Ok(());
-    };
-    diagnose_failure(home, &failure);
-    if !failure.transient() {
-        return Err(failure);
+    let target = crate::pane::from_env().zip(session);
+    let kept = target.as_ref().is_some_and(|(pane, session)| {
+        match crate::owed::owe(home, pane, session, ids, crate::hook_log::now_ms()) {
+            Ok(()) => true,
+            Err(cause) => {
+                diagnose(home, cause);
+                false
+            }
+        }
+    });
+    match confirm(ids, deadline) {
+        Ok(()) => {
+            if kept && let Some((pane, session)) = target {
+                crate::owed::clear(home, &pane, session, ids);
+            }
+            Ok(())
+        }
+        Err(failure) => {
+            diagnose_failure(home, &failure);
+            if kept
+                && !failure.transient()
+                && let Some((pane, session)) = target
+            {
+                crate::owed::clear(home, &pane, session, ids);
+            }
+            Err(failure)
+        }
     }
-    let (Some(pane), Some(session)) = (crate::pane::from_env(), session) else {
-        return Err(failure);
-    };
-    let owed = crate::owed::owe(home, &pane, session, ids, crate::hook_log::now_ms());
-    if let Err(cause) = owed {
-        diagnose(home, cause);
-    }
-    Err(failure)
 }
 
 /// Tells the daemon the letters `ids` name reached the agent, in as many
@@ -1024,6 +1044,7 @@ mod tests {
             "ledger_unavailable",
             "delivery_unavailable",
             "delivery_timeout",
+            "capacity",
             "bridge_unavailable",
             "remote_unavailable",
             "hide_unavailable",

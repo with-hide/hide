@@ -1047,6 +1047,13 @@ fn plan_refusal(
 /// How the outer prompt hook tells the inner one what became of the input
 /// it read and passed on: cut at the read limit, or not read by its budget.
 const PAYLOAD_ARGUMENT: &str = "--payload";
+/// How the outer prompt hook passes its remaining deadline budget to the
+/// inner hook so the inner hook does not outlive the outer kill timer.
+const BUDGET_ARGUMENT: &str = "--budget-ms";
+/// Headroom left between the inner hook's own intake deadline and the outer
+/// hook's kill deadline so the inner hook finishes flushing and clearing its
+/// owed confirmation cleanly before the outer supervisor terminates it.
+const INNER_HEADROOM: Duration = Duration::from_millis(150);
 
 fn run_prompt_hook(arguments: &[String], started: Instant) {
     let deadline = started + PROMPT_BUDGET;
@@ -1079,6 +1086,12 @@ fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, dea
     };
     let mut command = Command::new(executable);
     command.arg("hook-inner").args(&arguments[1..]);
+    let remaining_ms = deadline
+        .saturating_duration_since(Instant::now())
+        .saturating_sub(INNER_HEADROOM)
+        .min(INTAKE_BUDGET)
+        .as_millis();
+    command.args([BUDGET_ARGUMENT, &remaining_ms.to_string()]);
     match payload {
         None => {
             command.args([PAYLOAD_ARGUMENT, "unread"]);
@@ -1123,9 +1136,15 @@ fn run_hook(arguments: &[String], started: Instant) {
     let Some(home) = home_directory() else { return };
     // Memory and the letters are asked of the core at once, each by its own
     // hook request, and both answers are in before the one write; Memory ends where
-    // the letter pull does, so it never makes the turn wait longer.
-    let memory_deadline = started + hide_agent_hooks::memory::MEMORY_BUDGET;
-    let delivery_deadline = started + INTAKE_BUDGET;
+    // the letter pull does, so it never makes the turn wait longer. When started
+    // by the outer prompt hook, clamp to the remaining outer budget so the inner
+    // hook finishes cleanly before the outer supervisor ends it.
+    let intake_budget = argument_value(BUDGET_ARGUMENT, arguments)
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .map_or(INTAKE_BUDGET, |budget| budget.min(INTAKE_BUDGET));
+    let delivery_deadline = started + intake_budget;
+    let memory_deadline = (started + hide_agent_hooks::memory::MEMORY_BUDGET).min(delivery_deadline);
     let memory_injection = arguments
         .iter()
         .any(|argument| argument == "--memory-injection")

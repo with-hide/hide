@@ -864,8 +864,9 @@ pub fn apply_in(
 /// The letters a pane's hooks handed to `recipient` and could not confirm
 /// in time, which the node of the pane's machine handed over
 /// (`hide_agent_hooks::owed`, `doorbell::Doorbell::settle_owed`): each that
-/// is a letter to `recipient` still awaiting intake is taken in as the
-/// hook's confirmation would have taken it. A record of another session,
+/// is a letter to `recipient` without confirmed intake yet (including one
+/// whose recipient already ended `no_recipient` or `expired`) is taken in as
+/// the hook's confirmation would have taken it. A record of another session,
 /// which ended in the pane, confirms nothing. Returns the letters confirmed.
 pub(crate) fn confirm_owed(
     ledger: &mut Ledger,
@@ -883,7 +884,11 @@ pub(crate) fn confirm_owed(
     let mut reports = Vec::new();
     for letter in ledger.letters.iter_mut().filter(|letter| {
         letter.recipient.same_identity(recipient)
-            && letter.awaiting_intake()
+            && !letter.intake_confirmed()
+            && matches!(
+                letter.state,
+                State::Pending | State::Delivered | State::NoRecipient | State::Expired
+            )
             && owed.ids.contains(&letter.id)
     }) {
         reports.extend(record_intake(letter, now));

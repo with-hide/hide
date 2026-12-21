@@ -278,17 +278,17 @@ impl Ledger {
 
     /// The pending letters a bell is still to name to their recipient: one
     /// rings for them (`Ledger::rings`, with `asking` as there), none of
-    /// their own was typed, no prompt hook was handed them, and no bell was
-    /// typed into the same recipient's pane since they were queued. A bell at
-    /// rest names every letter waiting for its recipient (` · and N more`,
-    /// `doorbell::Hold::Announced`), and the prompt hook that takes it is
-    /// handed them all as one bundle; a kind with no prompt hook, or whose
-    /// line names `hide inbox` (Codex, Grok), gets the others when it runs
-    /// `hide inbox`. A bell typed while the agent works names the rest too;
-    /// no automatic sleep takes a working agent, and its hook hands the same
-    /// bundle. The bell's time is when it was typed, after its line was
-    /// worded, so a letter queued in those seconds counts as named though the
-    /// line did not count it; the hook still hands it with the rest.
+    /// their own was typed, and no bell was typed into the same recipient's
+    /// pane since they were queued. A bell at rest names every letter waiting
+    /// for its recipient (` · and N more`, `doorbell::Hold::Announced`), and
+    /// the prompt hook that takes it is handed them all as one bundle; a kind
+    /// with no prompt hook, or whose line names `hide inbox` (Codex, Grok),
+    /// gets the others when it runs `hide inbox`. A bell typed while the
+    /// agent works names the rest too; no automatic sleep takes a working
+    /// agent, and its hook hands the same bundle. The bell's time is when it
+    /// was typed, after its line was worded, so a letter queued in those
+    /// seconds counts as named though the line did not count it; the hook
+    /// still hands it with the rest.
     pub(crate) fn unannounced<'a>(
         &'a self,
         asking: impl Fn(&Actor) -> bool + 'a,
@@ -644,10 +644,10 @@ impl Letter {
 
     /// Ends the letter awaiting intake whose agent ended with no agent after
     /// it in its pane: an unconfirmed pending letter ends `no_recipient` (a
-    /// late confirmation that arrives afterwards still transitions it to
-    /// `delivered` via `mailbox::record_intake`); one an older build
-    /// acknowledged without a receipt stops awaiting intake.
-    fn recipient_ended(&mut self, now: u64) -> Option<(Actor, Actor)> {
+    /// late direct or owed confirmation that arrives afterwards still
+    /// transitions it to `delivered` via `mailbox::record_intake`); one an
+    /// older build acknowledged without a receipt stops awaiting intake.
+    fn recipient_ended(&mut self, now: u64) {
         if self.state == State::Pending {
             self.end(State::NoRecipient, now);
             crate::diagnostic!(serde_json::json!({
@@ -655,13 +655,12 @@ impl Letter {
                 "letter_id": self.id, "agent_id": self.to,
                 "pane_id": self.recipient.pane_id,
             }));
-            return None;
+            return;
         }
         self.hook_confirmed = None;
         if !self.open() {
             self.finished_at_unix_ms.get_or_insert(now);
         }
-        None
     }
 
     fn end(&mut self, state: State, now: u64) {
@@ -865,10 +864,10 @@ impl Ledger {
     }
 
     /// Ends each pending letter to the registration `id`, which ended with no
-    /// agent after it in its pane (B2): `no_recipient`, unless a hook already
-    /// handed it into that agent's session, which ends it `delivered` without
-    /// a receipt. A letter with no registration of its own addressed to the
-    /// same agent (`actor`) ends with it. A letter an older build
+    /// agent after it in its pane (B2): an unconfirmed pending letter ends
+    /// `no_recipient` (a late direct or owed confirmation still transitions it
+    /// to `delivered`). A letter with no registration of its own addressed to
+    /// the same agent (`actor`) ends with it. A letter an older build
     /// acknowledged without a receipt stops awaiting intake. Returns whether
     /// any letter ended.
     pub(crate) fn end_letters_to(&mut self, id: &str, actor: &Actor, now: u64) -> bool {
@@ -925,16 +924,12 @@ impl Ledger {
 
     fn end_letters_where(&mut self, ends: impl Fn(&Letter) -> bool, now: u64) -> bool {
         let mut ended = false;
-        let mut reports = Vec::new();
         for letter in &mut self.letters {
             if !ends(letter) || !letter.awaiting_intake() {
                 continue;
             }
-            reports.extend(letter.recipient_ended(now));
+            letter.recipient_ended(now);
             ended = true;
-        }
-        for (sender, recipient) in reports {
-            self.end_report_watch(&sender, &recipient);
         }
         ended
     }
