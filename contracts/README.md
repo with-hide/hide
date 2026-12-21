@@ -122,5 +122,11 @@ Add a case when either side's rule gains a branch; the expected values are the c
 
 # Outside reads
 
-`outside-reads.json` is the most of an outside file one read asks of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).
+`outside-reads.json` is the most of an outside file one read asks for, of hided's own reader (`hided/src/outside_files.rs`) or of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).
 Another computer's screen reads an outside page's files and an outside image, PDF or text file up to it ([docs/browser-displays/other-computer.md](../docs/browser-displays/other-computer.md#a-page-in-another-computers-screen), Its outside files); the phone asks less.
+
+# Outside judgement
+
+`outside-judgement.json` is the table of cases that holds two judgements of an outside file equal: whether a file granted in a viewer still opens in it, by its name and its first bytes, and the largest file any viewer opens.
+The desktop window judges a file it grants or wakes (`externalRoute`, `desktop/src/main/externalFiles.test.ts`), and hided judges it on every read it makes for a phone or another computer's screen (`still_shown`, `hided/src/outside_files.rs`); each test runs every case, so a rule changed on one side fails the other's.
+Add a case when either side's rule gains a branch.

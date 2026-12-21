@@ -56,6 +56,7 @@ pub mod node_pages;
 mod node_streams;
 pub mod node_uploads;
 pub mod notifier;
+mod outside_files;
 mod outside_open;
 pub mod page_forward;
 pub mod page_stills;
@@ -623,8 +624,18 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // machine's files and pages beside this machine's desktops.
     let remote_screens = remote_screen::RemoteScreens::new();
     // The desktop windows' gateways, shared by `hide browser`, the phone's
-    // screenshot of a page and the outside files a view's routes read.
+    // screenshot of a page and the opens of outside files.
     let browser_control = Arc::new(browser_control::BrowserControl::default());
+    // The outside files agents opened, which a phone and another machine's
+    // view read whether a window is open or not.
+    let outside_files = Arc::new(outside_files::OutsideFiles::new(Arc::clone(
+        &browser_control,
+    )));
+    tokio::spawn(outside_files::follow(
+        Arc::clone(&outside_files),
+        Arc::clone(&core),
+        shutdown.clone(),
+    ));
     // What the desktop host hears of its screen requests (mission-156
     // takeover): a question settled in a thread (its card, Needs You, the
     // phone) reaches the host holding the request, off the core's owner
@@ -638,7 +649,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     let browser_routes = browser_routes::BrowserRoutes::new(
         Arc::new(browser_routes::MachinePages {
             core: Arc::clone(&core),
-            windows: Arc::clone(&browser_control),
+            outside: Arc::clone(&outside_files),
         }),
         Some(Arc::clone(&remote_screens) as Arc<dyn browser_routes::ScreenViews>),
     );
@@ -687,6 +698,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         boundary: Arc::clone(&boundary),
         roots: Arc::clone(&roots),
         browser_control: Arc::clone(&browser_control),
+        outside_files: Arc::clone(&outside_files),
         attachments: Arc::clone(&attachments),
         desk_calls: Arc::clone(&desk_calls),
         desk_talk: Arc::clone(&desk_talk),
@@ -820,6 +832,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         pane_capabilities: Arc::clone(&pane_capabilities),
         browser_routes,
         browser_control,
+        outside_files,
         screen_notes,
         browser_comments: Arc::default(),
         page_stills: Arc::clone(&page_stills),

@@ -139,6 +139,16 @@ pub const fn keeps_consent_per_program() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// Whether `error`, from opening a file, says the system keeps its folder
+/// from this program alone, so another program of the same account may still
+/// read it: macOS answers `EPERM` where it withholds consent, and `EACCES`
+/// for what the file's own mode or access list refuses, which refuses every
+/// program of the account alike. No other system has the first kind.
+pub fn kept_from_this_program(error: &std::io::Error) -> bool {
+    const EPERM: i32 = 1;
+    keeps_consent_per_program() && error.raw_os_error() == Some(EPERM)
+}
+
 /// Whether an identity file is beside `program`. One look at the folder; it
 /// says nothing about whose identity the file is.
 pub fn has_identity_file(program: &Path) -> bool {
@@ -445,6 +455,14 @@ mod tests {
         assert!(verified(15));
         assert!(verified(16));
         assert!(verified(26));
+    }
+
+    #[test]
+    fn only_a_missing_consent_is_kept_from_this_program_alone() {
+        let kept = |code| kept_from_this_program(&std::io::Error::from_raw_os_error(code));
+        // 1 is `EPERM` and 13 `EACCES` on every Unix.
+        assert_eq!(kept(1), cfg!(target_os = "macos"));
+        assert!(!kept(13));
     }
 
     #[test]

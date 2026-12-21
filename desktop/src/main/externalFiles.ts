@@ -14,7 +14,8 @@
 // Where each file lies is remembered on this computer alone, in the app's
 // data folder, readable by its user only (`outsideFilesPath`), so the tabs
 // outlive a restart of the app asleep; nothing of it reaches the core, the
-// log, a phone or another computer.
+// log, a phone or another computer. hided keeps the place of a file an agent
+// opened itself, for those (`hided/src/outside_files.rs`).
 //
 // The shell names the grants its tabs use on every sync, and one no tab names
 // is forgotten, so closing a tab ends what it may read (B14). A reload of the
@@ -154,20 +155,25 @@ export async function externalRoute(real: string, source: boolean): Promise<Exte
   }
   if (stat.isDirectory()) return { action: "system", reason: "folder" };
   if (!stat.isFile()) return { action: "system", reason: "special" };
-  if (stat.size > MAX_EXTERNAL_BYTES) return { action: "system", reason: "size" };
   let head: Uint8Array;
   try {
     head = await readHead(real);
   } catch {
     return { action: "grant", kind: byExtension(ext, source) };
   }
+  return contentRoute(ext, head, stat.size, source);
+}
+
+/** The route the first bytes of a file with extension `ext` decide, `size` being the whole file's. */
+function contentRoute(ext: string, head: Uint8Array, size: number, source: boolean): ExternalRoute {
+  if (size > MAX_EXTERNAL_BYTES) return { action: "system", reason: "size" };
   // A script's `#!` is text to read; a compiled program is not.
   if (executableHeader(head) && !(head[0] === 0x23 && head[1] === 0x21)) return { action: "reveal", reason: "program" };
   if (HTML.has(ext)) return { action: "grant", kind: source ? "text" : "html" };
   if (IMAGES.has(ext)) return { action: "grant", kind: "image" };
   if (new TextDecoder().decode(head.subarray(0, PDF_SIGNATURE.length)) === PDF_SIGNATURE) return { action: "grant", kind: "pdf" };
   if (VIDEOS.has(ext)) return { action: "grant", kind: "video" };
-  if (looksLikeText(head, stat.size <= head.length)) return { action: "grant", kind: "text" };
+  if (looksLikeText(head, size <= head.length)) return { action: "grant", kind: "text" };
   return { action: "system", reason: "binary" };
 }
 
@@ -580,13 +586,14 @@ export class ExternalFiles {
   /**
    * The first `limit` bytes of the file, or with `file` (a relative name with
    * `/` between its parts) of a file in its folder that its page names, and
-   * the file's whole size: a read another computer's screen or a phone makes
-   * when it shows the agent's View, made now each time, so nothing is copied
-   * or kept (`hided/src/mobile/looks.rs`). It wakes the file as showing its
+   * the file's whole size: a read hided asks for another computer's screen or a
+   * phone when macOS keeps the file from hided itself, made now each time, so
+   * nothing is copied or kept (`hided/src/outside_files.rs`). It wakes the file as showing its
    * tab here does. A folder file is only an HTML file's, reached by the rule
    * its desktop page's files are (`within`, links resolved); the file itself
    * must still be its own physical spelling, so one swapped for a link is
-   * refused.
+   * refused, and what was read must still be what its viewer shows
+   * (`changed`).
    *
    * The host is not sandboxed on macOS (no app-sandbox entitlement, so no
    * security-scoped bookmark), and reading a remembered path needs nothing
@@ -605,10 +612,18 @@ export class ExternalFiles {
       if (reached === null) return { failure: "outside_folder" };
       target = reached;
     }
-    const read = await this.readFile(held, target, (stat) => Math.min(stat.size, limit));
+    const read = await this.readFile(held, target, (stat) => Math.min(stat.size, Math.max(limit, HEAD_BYTES)));
     if (!this.stillAwake(held, awake)) return { failure: "grant_gone" };
-    if ("total" in read) return read;
-    return "failure" in read ? read : { failure: "read_failed" };
+    if (!("total" in read)) return "failure" in read ? read : { failure: "read_failed" };
+    // An awake file may have turned into something its viewer does not show since it woke: what is judged is what was read.
+    if (file === null) {
+      const route = contentRoute(extension(held.real), read.bytes.subarray(0, HEAD_BYTES), read.total, held.kind !== "html");
+      if (route.action !== "grant" || route.kind !== held.kind) {
+        this.log("external.read_failed", { grant: held.id, kind: held.kind, reason: "changed" });
+        return { failure: "changed" };
+      }
+    }
+    return { bytes: read.bytes.subarray(0, limit), total: read.total };
   }
 
   /**
