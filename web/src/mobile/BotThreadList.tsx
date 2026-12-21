@@ -292,14 +292,14 @@ function ThreadItem({ row, found = null, onOpen }: { row: PhoneThreadRow; found?
   const resting = usePhone((s) => s.bots?.resting?.find((one) => asksIn(one, row.number)) ?? null);
   const mission = useMissionWords(row.missions);
   const desk = useMemo(() => deskRowOf(row), [row]);
-  const names = useTalkNames();
+  const names = useTalkNames(row, true);
   // Bots talking to bots read on its line as on the desktop's, another bot leading it wearing its face (PRD bot-to-bot-talk 3).
   const said = lineWords(desk, { live: null, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS, talk: { names, language: i18n.language } }, t);
   const lead = lineFaceBot(desk);
   const words = mission !== null && said.tone === "quiet" && said.turn === null ? { ...said, text: mission } : said;
   return (
     <li data-scroll-anchor={row.number} data-phone-bot-item={row.number}>
-      <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} face={lead !== null ? <span className="flex h-lh shrink-0 items-center"><TalkFace bot={lead} size="line" /></span> : null} words={words} row={desk} ask={ask} found={found} onOpen={onOpen} />
+      <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} face={lead !== null ? <span className="flex h-lh shrink-0 items-center"><TalkFace bot={lead} row={row} size="line" /></span> : null} words={words} row={desk} ask={ask} found={found} onOpen={onOpen} />
     </li>
   );
 }

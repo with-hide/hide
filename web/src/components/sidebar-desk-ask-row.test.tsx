@@ -51,6 +51,18 @@ it("wears the asking bot's face, says what it asks on line two and names no bot 
   expect(lines()).toEqual(["서명 키를 새로 만들까요?"]);
 });
 
+// PRD bot-other-device, frames 3 and 5: a bot of another device wears its own face, which the window's bots do not hold,
+// and a third line names it with its device.
+it("wears another device's bot's face and names it with its device on a third line", async () => {
+  const lines = () => [...document.querySelectorAll("[data-session-row-detail], [data-session-row-foot]")].map((line) => line.textContent);
+  const device_bot = { id: "core:mini:bot:b2", device_id: "mini", device: "맥미니", name: "빌드", look: { animal: "penguin" as const, color: "teal" as const } };
+  await render({ ...ask("hide"), asker: device_bot.id, device_bot, ask: { kind: "approval", card: "command" } }, []);
+  expect(document.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
+  expect(lines()).toEqual(["맥미니에서 할 일을 허락해 주세요", "빌드 · 맥미니"]);
+  await render({ ...ask("hide"), asker: device_bot.id, device_bot, lost: { at_unix_ms: 1 } }, []);
+  expect(lines()).toEqual(["하던 일이 멈췄어요 · 다시 시킬까요?", "빌드 · 맥미니"]);
+});
+
 // Operator 2026-12-03: a bot's line in 내 차례 is the operator's turn to answer it, so its press opens the thread with
 // the keyboard asked for in the reply box.
 it("opens its thread asking for the reply box's keyboard", async () => {

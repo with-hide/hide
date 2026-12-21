@@ -4,7 +4,9 @@
 //! decision 2026-12-04), as a press in that thread opens it. Whether the desk
 //! is drawn is the window's: a window showing that thread's desk shows it for
 //! the open (`desk_view.opened`), and one on another screen or another thread
-//! moves nothing. `hide diff open` is refused Desk: Desk's desk has no diff
+//! moves nothing. With no screen attached it lands behind the desk's tab in
+//! front, as nobody sees it come, and the desk stays as folded as it was when
+//! one is back. `hide diff open` is refused Desk: Desk's desk has no diff
 //! tab, and the core reads a diff only for the checkout in front
 //! (`changes_request`).
 //!
@@ -19,8 +21,8 @@
 //! the operator to look at, as its file is, and no agent drives it.
 //!
 //! A file outside every project Hide shows, on any machine, is a file of the
-//! core's machine, where Desk runs: hided hands its path to the desktop
-//! window there, which grants it as it grants a pane agent's outside file,
+//! core's machine, where Desk runs: the desktop window there grants it, or
+//! hided itself with no window open, as a pane agent's outside file is,
 //! and the core receives the grant alone (`open_external`) and puts it on the
 //! thread's desk as that outside file's tab.
 
@@ -352,6 +354,7 @@ impl Runtime {
         let thread = self.desk_grant_thread(grant);
         let slot = crate::desk::DeskSlot::of_thread(thread);
         let key = self.desk_key(slot);
+        let kept = (!self.ui_attached).then(|| self.keep_front(&key));
         let view = match (&shown, read) {
             (Shown::File(_), Some((target, material))) => self
                 .desk_open_read_file(&key, &target.workspace_id, &target.checkout_id, material)
@@ -376,11 +379,18 @@ impl Runtime {
                 .map_err(|_| FILE_REFUSED),
             // A file's open always has its host's read (`Shown::path`).
             (_, None) => Err(CHECKOUT_UNAVAILABLE),
-        }?;
+        };
+        if let Some(kept) = kept {
+            self.restore_front(kept);
+        }
+        let view = view?;
         // The View it landed in is Desk's agent's open, for the operator to
         // look at (한눈에), as a pane agent's open marks its View.
         let opener = self.desk_opener(thread);
         self.stamp_view_opener(&key, &view, Some(opener));
+        if matches!(shown, Shown::Outside(_)) {
+            self.mark_outside_agent_opened(&key, &view);
+        }
         self.mark_view_unseen(&key, &view);
         // The thread worked in the project whose checkout holds the file or
         // page its bot opened, recorded once; an address names no project

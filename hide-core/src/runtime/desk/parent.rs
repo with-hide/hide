@@ -1569,6 +1569,8 @@ impl Runtime {
                     // A hidden seat whose waiting messages are refused, or
                     // stopped, by its calling device.
                     || line.asked.is_some() && line.queued > 0
+                    // One a bot of another device leaves, which it says.
+                    || self.desk_away_leaves(line)
                     // A thread whose guest's seat has words waiting, which
                     // its reply or its refusal joins.
                     || line
@@ -1626,6 +1628,7 @@ impl Runtime {
             .line(number)
             .is_some_and(|line| !line.away.is_empty() || line.asked.is_some())
         {
+            self.desk_away_over();
             self.desk_peers_wake();
         }
         let changed = self.desk_dispatch();

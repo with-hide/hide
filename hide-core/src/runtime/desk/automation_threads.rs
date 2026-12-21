@@ -531,7 +531,10 @@ impl Runtime {
             &choices,
             None,
             None,
-            (Some(id.clone()), None),
+            super::ask::AskOf {
+                call: Some(id.clone()),
+                ..Default::default()
+            },
         ) {
             Ok(_) => true,
             Err(code) => {

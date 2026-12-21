@@ -8178,18 +8178,30 @@ mod tests {
             .id
         };
         let waiting = send(&mut ledger, "waiting");
-        let handed = send(&mut ledger, "handed");
+        let pulled = send(&mut ledger, "pulled");
         ledger
             .letters
             .iter_mut()
-            .find(|letter| letter.id == handed)
+            .find(|letter| letter.id == pulled)
             .unwrap()
-            .handed = true;
+            .handed_at_unix_ms = Some(4);
+        let delivered = send(&mut ledger, "delivered");
+        {
+            let letter = ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == delivered)
+                .unwrap();
+            letter.state = crate::delivery::ledger::State::Delivered;
+            letter.hook_confirmed = Some(true);
+        }
         assert!(end_record(&mut ledger, &parent.id, 9));
         use crate::delivery::ledger::State;
         assert_eq!(letter_of(&ledger, &waiting).state, State::NoRecipient);
         assert!(!letter_of(&ledger, &waiting).waiting_answer);
-        assert_eq!(letter_of(&ledger, &handed).state, State::Delivered);
+        assert_eq!(letter_of(&ledger, &pulled).state, State::NoRecipient);
+        assert!(!letter_of(&ledger, &pulled).waiting_answer);
+        assert_eq!(letter_of(&ledger, &delivered).state, State::Delivered);
         let inbox = crate::delivery::mailbox::apply(
             &mut ledger,
             &other,
@@ -8198,8 +8210,15 @@ mod tests {
             10,
         )
         .unwrap();
-        assert_eq!(inbox["returned"][0]["id"], waiting.as_str());
+        let returned_ids: Vec<&str> = inbox["returned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert_eq!(returned_ids, vec![waiting.as_str(), pulled.as_str()]);
         assert_eq!(inbox["returned"][0]["state"], "no_recipient");
+        assert_eq!(inbox["returned"][1]["state"], "no_recipient");
     }
 
     /// An answer goes to the agent that runs in its asker's place now; an

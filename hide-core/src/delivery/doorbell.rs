@@ -34,6 +34,14 @@ const RPC_TIMEOUT: Duration = Duration::from_millis(500);
 /// Prompt submission acknowledges ordered PTY writes, including the engine's
 /// input-reader boundary. It needs more time than a state read, not a turn wait.
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Timeout for `Call::OwedConfirmations`: `owed::take` removes the record on
+/// the node as it answers, so a slow connected device link needs the same
+/// headroom as a prompt call rather than `RPC_TIMEOUT` (500 ms).
+const OWED_RPC_TIMEOUT: Duration = PROMPT_TIMEOUT;
+/// Maximum consecutive failed pre-ring (or post-exit) `OwedConfirmations` asks
+/// for one handover before the doorbell stops holding and lets the bell ring
+/// (or stops retrying for an ended recipient).
+const PRE_RING_OWED_FAILURES: u8 = 3;
 /// A letter refused between its verdict and the input, or whose bell failed
 /// before anything was typed, is tried again in the same pane episode after
 /// this long, doubling up to `RETRY_LIMIT_MS`. The refusal or failure can
@@ -42,6 +50,10 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(5);
 /// episode to move could wait until the letter expires.
 pub(crate) const RETRY_FIRST_MS: u64 = 5_000;
 pub(crate) const RETRY_LIMIT_MS: u64 = 120_000;
+/// How long after a hook pull (`Letter::handed_at_unix_ms`) the doorbell waits
+/// before asking `OwedConfirmations` ahead of a retry bell, so a hook still
+/// inside its 1.85 s budget finishes confirming or writing its owed record.
+pub(crate) const OWED_SETTLE_MS: u64 = RETRY_FIRST_MS;
 /// How long a pane whose letters wait on a possible draft rests, with no
 /// input hide routed and no change of the engine's status, before the operator is
 /// shown that they wait (`docs/delivery.md`, Delivering a held letter now).
@@ -127,6 +139,10 @@ pub(crate) enum Hold {
     /// not its conversation, so nothing is typed there, and the store ends
     /// its letters (with-hide/hide#4066).
     Background,
+    /// Waiting to settle an unconfirmed pull's owed confirmation with the
+    /// pane's node before ringing a retry bell (bounded by
+    /// `PRE_RING_OWED_FAILURES`).
+    OwedConfirmations,
 }
 
 impl Hold {
@@ -170,6 +186,7 @@ impl Hold {
             Self::Rides => "rides_next_handover",
             Self::Queued => "operator_line_first",
             Self::Background => "in_background",
+            Self::OwedConfirmations => "owed_confirmations",
         }
     }
 }
@@ -596,6 +613,10 @@ pub(crate) struct Doorbell {
     /// Letters a hook handed over and did not confirm, by id, until their
     /// pane's node was asked for what its hooks owe (`settle_owed`).
     owed: HashMap<String, OwedWait>,
+    /// Per-device backoff and consecutive failure count for transient
+    /// `OwedConfirmations` failures, so one slow or unreachable device costs
+    /// at most one ask per pass and never stalls other machines' bells.
+    owed_device: HashMap<String, DeviceOwedWait>,
     /// What a pane's node handed over that the store has not taken yet, by
     /// pane: the node forgot it as it handed it over, so it is submitted
     /// again rather than asked for again.
@@ -613,7 +634,7 @@ pub(crate) struct Doorbell {
     published: super::held::Holds,
 }
 
-/// A handed letter's ask of its pane's node.
+/// A pulled letter's ask of its pane's node.
 #[derive(Default)]
 struct OwedWait {
     /// When an ask that did not get through may be made again, and its
@@ -624,9 +645,71 @@ struct OwedWait {
     /// asked about again only in a state that moved after that, once per
     /// move, since a hook of a later turn can keep what it missed then.
     answered_in: Option<u64>,
+    /// The `handed_at_unix_ms` (0 when absent on a legacy record) whose
+    /// handover was already checked cleanly against `OwedConfirmations`
+    /// after the hook settled, so a retry bell does not re-ask for the same
+    /// pull.
+    answered_handover: Option<u64>,
+    /// The `handed_at_unix_ms` whose bounded pre-ring / post-exit failure
+    /// counter `pre_ring_failures` applies to.
+    pre_ring_handover: Option<u64>,
+    /// Consecutive transient `OwedConfirmations` failures for
+    /// `pre_ring_handover`; once this reaches `PRE_RING_OWED_FAILURES`, the
+    /// doorbell stops holding the bell so a broken link never silences a pane.
+    pre_ring_failures: u8,
     /// Its pane's node refused the ask, as a node that does not know it
     /// does: it would refuse it again, so the letter is not asked about.
     refused: bool,
+}
+
+/// Per-device transient backoff for `Call::OwedConfirmations`.
+#[derive(Default)]
+struct DeviceOwedWait {
+    retry_at: u64,
+    delay: u64,
+    failures: u8,
+}
+
+/// Outcome of one `Call::OwedConfirmations` ask to a pane's node.
+enum OwedAsk {
+    /// The store confirmed at least one letter from the owed record.
+    Confirmed,
+    /// The node handed over an owed record, queued in `owed_taken` until the
+    /// store accepts it.
+    Queued,
+    /// The node answered with nothing owed (or nothing matching this session).
+    Empty,
+    /// The node refused the ask (e.g., an older node that does not know it).
+    Refused,
+    /// Transient link or node failure; backed off for retry.
+    Failed,
+}
+
+/// Whether the doorbell may ring a pane after checking any pulled letters'
+/// owed confirmations.
+enum PreRingOwed {
+    Clear,
+    Wait,
+}
+
+fn has_unconfirmed_pull(letter: &Letter) -> bool {
+    letter.state == State::Pending
+        && (letter.handed || letter.handed_at_unix_ms.is_some() || letter.tool_handovers > 0)
+}
+
+/// Whether a letter whose recipient already ended (`State::NoRecipient`) had an
+/// unconfirmed pull recently enough that its pane's node may still hold an owed
+/// confirmation for it (`OWED_KEPT_MS`).
+fn has_unconfirmed_ended_pull(letter: &Letter, now: u64) -> bool {
+    letter.state == State::NoRecipient
+        && !letter.intake_confirmed()
+        && (letter.handed || letter.handed_at_unix_ms.is_some() || letter.tool_handovers > 0)
+        && now
+            < letter
+                .finished_at_unix_ms
+                .or(letter.handed_at_unix_ms)
+                .unwrap_or(now)
+                .saturating_add(hide_agent_hooks::delivery::OWED_KEPT_MS)
 }
 
 /// How one attempt ended without failing.
@@ -652,40 +735,266 @@ pub(crate) fn run(runtime: Weak<Mutex<Runtime>>, client: Client, stop: Arc<Atomi
 }
 
 impl Doorbell {
+    /// Queries `link` for `raw_pane_id`'s owed confirmations and updates
+    /// `self.owed`, `self.owed_device`, `failed_devices`, and
+    /// `self.owed_taken` for every `(id, handed_at)` in `due`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared RPC and backoff helper for settle_owed and pre-ring owed check"
+    )]
+    fn ask_owed(
+        &mut self,
+        client: &Client,
+        recipient: &Actor,
+        raw_pane_id: &str,
+        link: &dyn crate::node_access::NodeLink,
+        due: &[(String, u64)],
+        observed_moved: Option<u64>,
+        failed_devices: &mut HashSet<String>,
+        now: u64,
+    ) -> OwedAsk {
+        let ids: Vec<&str> = due.iter().map(|(id, _)| id.as_str()).collect();
+        let answer = crate::node_access::call_as::<Option<hide_agent_hooks::owed::Owed>>(
+            link,
+            hide_node_link::protocol::Call::OwedConfirmations {
+                pane: raw_pane_id.to_owned(),
+            },
+            OWED_RPC_TIMEOUT,
+        );
+        let owed = match answer {
+            Ok(owed) => owed,
+            Err(error) => {
+                // Only an ask that did not get through is made again: a node
+                // that refused it would refuse it again.
+                let refused = matches!(error, hide_node_link::LinkError::Refused(_));
+                for (id, handed_at) in due {
+                    let wait = self.owed.entry(id.clone()).or_default();
+                    if refused {
+                        wait.refused = true;
+                    } else {
+                        wait.delay = if wait.delay == 0 {
+                            RETRY_FIRST_MS
+                        } else {
+                            wait.delay.saturating_mul(2).min(RETRY_LIMIT_MS)
+                        };
+                        wait.retry_at = now.saturating_add(wait.delay);
+                        if wait.pre_ring_handover != Some(*handed_at) {
+                            wait.pre_ring_handover = Some(*handed_at);
+                            wait.pre_ring_failures = 0;
+                        }
+                        wait.pre_ring_failures = wait.pre_ring_failures.saturating_add(1);
+                    }
+                }
+                if !refused {
+                    let device = self
+                        .owed_device
+                        .entry(recipient.device_id.clone())
+                        .or_default();
+                    device.delay = if device.delay == 0 {
+                        RETRY_FIRST_MS
+                    } else {
+                        device.delay.saturating_mul(2).min(RETRY_LIMIT_MS)
+                    };
+                    device.retry_at = now.saturating_add(device.delay);
+                    device.failures = device.failures.saturating_add(1);
+                    failed_devices.insert(recipient.device_id.clone());
+                }
+                crate::diagnostic!(json!({"component":"delivery",
+                    "kind": if refused { "delivery.owed_ask_refused" } else { "delivery.owed_ask_failed" },
+                    "pane_id":recipient.pane_id,"device_id":recipient.device_id,
+                    "letters":ids,"reason":crate::node_access::link_failure_code(&error)}));
+                return if refused {
+                    OwedAsk::Refused
+                } else {
+                    OwedAsk::Failed
+                };
+            }
+        };
+        self.owed_device.remove(&recipient.device_id);
+        crate::diagnostic!(json!({"component":"delivery","kind":"delivery.owed_asked",
+            "pane_id":recipient.pane_id,"device_id":recipient.device_id,"letters":ids,
+            "owed":owed.as_ref().map_or(0, |owed| owed.ids.len())}));
+        let mark_answered = |this: &mut Self, record_handover: bool| {
+            for (id, handed_at) in due {
+                let wait = this.owed.entry(id.clone()).or_default();
+                wait.delay = 0;
+                wait.retry_at = 0;
+                wait.pre_ring_failures = 0;
+                if let Some(moved) = observed_moved {
+                    wait.answered_in = Some(moved);
+                }
+                if record_handover {
+                    wait.answered_handover = Some(*handed_at);
+                }
+            }
+        };
+        let Some(owed) = owed else {
+            mark_answered(self, true);
+            return OwedAsk::Empty;
+        };
+        match submit_owed(client, recipient, &owed) {
+            Some(taken) if taken > 0 => {
+                mark_answered(self, true);
+                OwedAsk::Confirmed
+            }
+            Some(_) => {
+                mark_answered(self, true);
+                OwedAsk::Empty
+            }
+            None => {
+                mark_answered(self, false);
+                self.owed_taken
+                    .insert(recipient.pane_id.clone(), (recipient.clone(), owed));
+                OwedAsk::Queued
+            }
+        }
+    }
+
+    fn pre_ring_exhausted(&self, device_id: &str, id: &str, handed_at: u64) -> bool {
+        self.owed_device
+            .get(device_id)
+            .is_some_and(|device| device.failures >= PRE_RING_OWED_FAILURES)
+            || self.owed.get(id).is_some_and(|wait| {
+                wait.pre_ring_handover == Some(handed_at)
+                    && wait.pre_ring_failures >= PRE_RING_OWED_FAILURES
+            })
+    }
+
+    /// Before ringing `recipient`, ensures any letter previously pulled for
+    /// `recipient` has been checked against `Call::OwedConfirmations` once its
+    /// hook budget (`OWED_SETTLE_MS`) has passed, so a hook that printed a
+    /// letter and missed `LetterConfirm` (or a Hide restart right after pull)
+    /// confirms it instead of ringing a second time. Bounded to
+    /// `PRE_RING_OWED_FAILURES` failed asks per handover or device so a slow
+    /// or broken device link never silences the pane forever, and skips a
+    /// device that already failed an ask in this pass.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "checks pre-ring owed state with pass-scoped failed_devices and work counter"
+    )]
+    fn settle_owed_before_ring(
+        &mut self,
+        owner: &Mutex<Runtime>,
+        client: &Client,
+        ledger: &Ledger,
+        recipient: &Actor,
+        failed_devices: &mut HashSet<String>,
+        now: u64,
+        count: &mut usize,
+    ) -> PreRingOwed {
+        let due: Vec<(String, u64)> = ledger
+            .letters
+            .iter()
+            .filter(|letter| {
+                letter.recipient.same_identity(recipient) && has_unconfirmed_pull(letter)
+            })
+            .filter_map(|letter| {
+                let handed_at = letter.handed_at_unix_ms.unwrap_or_default();
+                let wait = self.owed.get(&letter.id);
+                if wait
+                    .is_some_and(|wait| wait.refused || wait.answered_handover == Some(handed_at))
+                    || self.pre_ring_exhausted(&recipient.device_id, &letter.id, handed_at)
+                {
+                    return None;
+                }
+                Some((letter.id.clone(), handed_at))
+            })
+            .collect();
+        if due.is_empty() {
+            return PreRingOwed::Clear;
+        }
+        if self.owed_taken.contains_key(&recipient.pane_id) {
+            return PreRingOwed::Wait;
+        }
+        if due
+            .iter()
+            .any(|(_, handed_at)| now < handed_at.saturating_add(OWED_SETTLE_MS))
+        {
+            return PreRingOwed::Wait;
+        }
+        if failed_devices.contains(&recipient.device_id)
+            || self
+                .owed_device
+                .get(&recipient.device_id)
+                .is_some_and(|device| now < device.retry_at)
+            || due
+                .iter()
+                .any(|(id, _)| self.owed.get(id).is_some_and(|wait| now < wait.retry_at))
+        {
+            return PreRingOwed::Wait;
+        }
+        let Some((observed, link)) = owner
+            .lock()
+            .ok()
+            .and_then(|guard| guard.delivery_owed_source(recipient))
+        else {
+            return PreRingOwed::Clear;
+        };
+        *count += 1;
+        match self.ask_owed(
+            client,
+            recipient,
+            &observed.raw_pane_id,
+            link.as_ref(),
+            &due,
+            None,
+            failed_devices,
+            now,
+        ) {
+            OwedAsk::Empty | OwedAsk::Refused => PreRingOwed::Clear,
+            OwedAsk::Failed
+                if due.iter().all(|(id, handed_at)| {
+                    self.pre_ring_exhausted(&recipient.device_id, id, *handed_at)
+                }) =>
+            {
+                PreRingOwed::Clear
+            }
+            OwedAsk::Confirmed | OwedAsk::Queued | OwedAsk::Failed => PreRingOwed::Wait,
+        }
+    }
+
     /// Asks the node of a pane's machine for the confirmations its hooks
     /// could not send in time (`hide_agent_hooks::owed`), and takes in the
     /// letters it hands over (`Effect::Owed`). Only a pane with a letter a
-    /// hook handed over unconfirmed, at its prompt or at a tool, is asked
+    /// hook pulled unconfirmed, at its prompt, tool, or turn end, is asked
     /// when it rests (the bell's rest: a turn the core does not know is not
-    /// one) in a state that moved after the handover
-    /// (`Letter::handed_at_unix_ms`): the hook that handed the letter ended
-    /// before that, so whatever it kept is there. A node that answered is
-    /// asked about the letter again once per later move of that state, not
-    /// within it. An ask that did not get
-    /// through is made again after the bell's retry delay; one the node
-    /// refused, as a node that does not know it does, is not. What the node
-    /// handed over is submitted until the store takes it. The ask runs off
-    /// the lock. Returns how many nodes were asked, which count toward the
-    /// pass's work, and whether a letter was taken in.
+    /// one) in a state that moved after the pull
+    /// (`Letter::handed_at_unix_ms`), or once after its recipient ended
+    /// `no_recipient` while no other live agent occupies the pane: the hook
+    /// that pulled the letter ended before that, so whatever it kept is there.
+    /// A node that answered is asked about the letter again once per later
+    /// move of that state, not within it. An ask that did not get through is
+    /// made again after the bell's retry delay, backed off per device so a
+    /// slow device costs at most one ask per pass; one the node refused, as a
+    /// node that does not know it does, is not. What the node handed over is
+    /// submitted until the store takes it. The ask runs off the lock. Returns
+    /// how many nodes were asked, which count toward the pass's work, and
+    /// whether a letter was taken in.
     fn settle_owed(
         &mut self,
         owner: &Mutex<Runtime>,
         client: &Client,
         stop: &AtomicBool,
         ledger: &Ledger,
+        failed_devices: &mut HashSet<String>,
         now: u64,
     ) -> (usize, bool) {
-        let handed: Vec<_> = ledger
+        let pulled: Vec<_> = ledger
             .letters
             .iter()
             .filter(|letter| {
-                letter.state == State::Pending && (letter.handed || letter.tool_handovers > 0)
+                has_unconfirmed_pull(letter) || has_unconfirmed_ended_pull(letter, now)
             })
             .collect();
         self.owed
-            .retain(|id, _| handed.iter().any(|letter| letter.id == *id));
+            .retain(|id, _| pulled.iter().any(|letter| letter.id == *id));
+        self.owed_device.retain(|device, _| {
+            pulled
+                .iter()
+                .any(|letter| letter.recipient.device_id == *device)
+        });
         self.owed_taken.retain(|pane, _| {
-            handed
+            pulled
                 .iter()
                 .any(|letter| letter.recipient.pane_id == *pane)
         });
@@ -705,7 +1014,7 @@ impl Doorbell {
         // Each recipient's letters that may be asked about now, picked
         // before the lock is taken.
         let mut due_by_recipient = Vec::<(&Actor, Vec<&Letter>)>::new();
-        for &letter in &handed {
+        for &letter in &pulled {
             let wait = self.owed.entry(letter.id.clone()).or_default();
             if wait.refused
                 || now < wait.retry_at
@@ -726,83 +1035,106 @@ impl Doorbell {
             if stop.load(Ordering::Acquire) || asked >= WORK_PER_PASS {
                 break;
             }
-            let Some((observed, link)) = owner
-                .lock()
-                .ok()
-                .and_then(|guard| guard.delivery_owed_source(recipient))
-            else {
-                continue;
-            };
-            if !observed.projected_turn().is_some_and(|projected| {
-                matches!(projected.phase, TurnPhase::Resting | TurnPhase::Waiting)
-            }) {
+            if failed_devices.contains(&recipient.device_id)
+                || self
+                    .owed_device
+                    .get(&recipient.device_id)
+                    .is_some_and(|device| now < device.retry_at)
+            {
                 continue;
             }
-            let due: Vec<_> = letters
-                .iter()
-                .filter(|letter| {
-                    let moved = observed.status_changed_at_unix_ms;
-                    moved > letter.handed_at_unix_ms.unwrap_or_default()
-                        && self
-                            .owed
-                            .get(&letter.id)
-                            .and_then(|wait| wait.answered_in)
-                            .is_none_or(|answered| moved > answered)
-                })
-                .map(|letter| letter.id.clone())
-                .collect();
-            if due.is_empty() {
-                continue;
-            }
-            asked += 1;
-            let answer = crate::node_access::call_as::<Option<hide_agent_hooks::owed::Owed>>(
-                link.as_ref(),
-                hide_node_link::protocol::Call::OwedConfirmations {
-                    pane: observed.raw_pane_id.clone(),
-                },
-                RPC_TIMEOUT,
-            );
-            let owed = match answer {
-                Ok(owed) => owed,
-                Err(error) => {
-                    // Only an ask that did not get through is made again: a
-                    // node that refused it would refuse it again.
-                    let refused = matches!(error, hide_node_link::LinkError::Refused(_));
-                    for id in &due {
-                        let wait = self.owed.entry(id.clone()).or_default();
-                        if refused {
-                            wait.refused = true;
-                        } else {
-                            wait.delay = if wait.delay == 0 {
-                                RETRY_FIRST_MS
-                            } else {
-                                wait.delay.saturating_mul(2).min(RETRY_LIMIT_MS)
-                            };
-                            wait.retry_at = now.saturating_add(wait.delay);
-                        }
-                    }
-                    crate::diagnostic!(json!({"component":"delivery",
-                        "kind": if refused { "delivery.owed_ask_refused" } else { "delivery.owed_ask_failed" },
-                        "pane_id":recipient.pane_id,"device_id":recipient.device_id,
-                        "letters":due,"reason":crate::node_access::link_failure_code(&error)}));
+            let has_pending = letters.iter().any(|letter| letter.state == State::Pending);
+            if has_pending {
+                let Some((observed, link)) = owner
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.delivery_owed_source(recipient))
+                else {
+                    continue;
+                };
+                if !observed.projected_turn().is_some_and(|projected| {
+                    matches!(projected.phase, TurnPhase::Resting | TurnPhase::Waiting)
+                }) {
                     continue;
                 }
-            };
-            for id in &due {
-                self.owed.entry(id.clone()).or_default().answered_in =
-                    Some(observed.status_changed_at_unix_ms);
-            }
-            crate::diagnostic!(json!({"component":"delivery","kind":"delivery.owed_asked",
-                "pane_id":recipient.pane_id,"device_id":recipient.device_id,"letters":due,
-                "owed":owed.as_ref().map_or(0, |owed| owed.ids.len())}));
-            let Some(owed) = owed else {
-                continue;
-            };
-            match submit_owed(client, recipient, &owed) {
-                Some(taken) => confirmed |= taken > 0,
-                None => {
-                    self.owed_taken
-                        .insert(recipient.pane_id.clone(), (recipient.clone(), owed));
+                let due: Vec<(String, u64)> = letters
+                    .iter()
+                    .filter(|letter| letter.state == State::Pending)
+                    .filter_map(|letter| {
+                        let moved = observed.status_changed_at_unix_ms;
+                        let handed_at = letter.handed_at_unix_ms.unwrap_or_default();
+                        (moved > handed_at
+                            && self
+                                .owed
+                                .get(&letter.id)
+                                .and_then(|wait| wait.answered_in)
+                                .is_none_or(|answered| moved > answered))
+                        .then(|| (letter.id.clone(), handed_at))
+                    })
+                    .collect();
+                if due.is_empty() {
+                    continue;
+                }
+                asked += 1;
+                if matches!(
+                    self.ask_owed(
+                        client,
+                        recipient,
+                        &observed.raw_pane_id,
+                        link.as_ref(),
+                        &due,
+                        Some(observed.status_changed_at_unix_ms),
+                        failed_devices,
+                        now,
+                    ),
+                    OwedAsk::Confirmed
+                ) {
+                    confirmed = true;
+                }
+            } else {
+                let due: Vec<(String, u64)> = letters
+                    .iter()
+                    .filter_map(|letter| {
+                        let handed_at = letter.handed_at_unix_ms.unwrap_or_default();
+                        if now < handed_at.saturating_add(OWED_SETTLE_MS) {
+                            return None;
+                        }
+                        if self
+                            .owed
+                            .get(&letter.id)
+                            .is_some_and(|wait| wait.answered_handover == Some(handed_at))
+                            || self.pre_ring_exhausted(&recipient.device_id, &letter.id, handed_at)
+                        {
+                            return None;
+                        }
+                        Some((letter.id.clone(), handed_at))
+                    })
+                    .collect();
+                if due.is_empty() {
+                    continue;
+                }
+                let Some((raw_pane_id, link)) = owner
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.delivery_owed_link_for_ended(recipient))
+                else {
+                    continue;
+                };
+                asked += 1;
+                if matches!(
+                    self.ask_owed(
+                        client,
+                        recipient,
+                        &raw_pane_id,
+                        link.as_ref(),
+                        &due,
+                        None,
+                        failed_devices,
+                        now,
+                    ),
+                    OwedAsk::Confirmed
+                ) {
+                    confirmed = true;
                 }
             }
         }
@@ -831,7 +1163,9 @@ impl Doorbell {
         };
         // A letter its pane's node owes a confirmation of is taken in before
         // any bell is judged: the next pass rings from the ledger it left.
-        let (asked, confirmed) = self.settle_owed(owner, client, stop, &ledger, now);
+        let mut failed_devices = HashSet::new();
+        let (asked, confirmed) =
+            self.settle_owed(owner, client, stop, &ledger, &mut failed_devices, now);
         if confirmed {
             return;
         }
@@ -839,11 +1173,7 @@ impl Doorbell {
         let pending: Vec<_> = ledger
             .letters
             .iter()
-            .filter(|letter| {
-                // A letter its recipient took is never belled again
-                // (`Letter::handed`), even without the hook's confirmation.
-                letter.state == State::Pending && !letter.handed
-            })
+            .filter(|letter| letter.state == State::Pending)
             .collect();
         end_interrupted(client, &pending);
         let ids: HashSet<_> = pending.iter().map(|letter| letter.id.as_str()).collect();
@@ -1020,6 +1350,21 @@ impl Doorbell {
                 }
                 _ => RETRY_FIRST_MS,
             };
+            if matches!(
+                self.settle_owed_before_ring(
+                    owner,
+                    client,
+                    &ledger,
+                    &letter.recipient,
+                    &mut failed_devices,
+                    now,
+                    &mut count,
+                ),
+                PreRingOwed::Wait
+            ) {
+                self.hold(&letter.id, pane, Hold::OwedConfirmations);
+                continue;
+            }
             count += 1;
             let others = pending
                 .iter()
@@ -3353,13 +3698,31 @@ mod tests {
         }
     }
 
-    /// A bell its recipient's prompt hook took is never typed again though
-    /// the hook's confirmation never came, as when that second process
-    /// missed its last 400 ms under load (letter-19680, 2026-11-01): the
-    /// resting pane is not belled, its sender is told nothing, and the
-    /// operator's next prompt carries no body.
+    /// Confirms `ids` for `bell`'s recipient, as a prompt hook does after
+    /// flushing the letter bodies to stdout.
+    fn prompt_confirm(bell: &Bell, ids: Vec<String>) -> Value {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed};
+        let recipient = observed(&bell.runtime.lock().unwrap(), "recipient").actor;
+        bell.client
+            .submit(
+                Effect::Command {
+                    authority: authority(&recipient),
+                    actor: recipient,
+                    target: None,
+                    command: Box::new(Command::Confirm { ids }),
+                    language: crate::model::InterfaceLanguage::English,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap()
+    }
+
+    /// A timely prompt hook pulls the letter, prints it, and confirms it: the
+    /// letter is delivered once, never belled again, tells its sender nothing,
+    /// and the operator's next prompt promises no waiting letter.
     #[test]
-    fn a_bell_its_hook_took_is_never_typed_again_without_the_confirmation() {
+    fn a_confirmed_bell_is_delivered_once_and_never_typed_again() {
         let bell = Bell::start(json!({}));
         bell.runtime
             .lock()
@@ -3369,8 +3732,10 @@ mod tests {
         let start = now();
         bell.pass(&mut doorbell, start);
         assert_eq!(bell.typed().len(), 1);
-        let handed = prompt_pull(&bell, &bell.line().unwrap());
-        assert_eq!(handed["ids"], json!([bell.letter]));
+        let pulled = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(pulled["ids"], json!([bell.letter]));
+        prompt_confirm(&bell, vec![bell.letter.clone()]);
+        assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
         passes_after_the_turn(&bell, &mut doorbell, start);
         assert_eq!(bell.typed().len(), 1, "no second bell");
         assert!(input_notices(&bell).is_empty(), "no sender is told");
@@ -3378,6 +3743,405 @@ mod tests {
         let operator = prompt_pull(&bell, "the operator's own prompt");
         assert_eq!(operator["ids"], json!([]));
         assert_eq!(operator["context"], "");
+    }
+
+    /// When the store processes a prompt hook's pull after the hook timed out,
+    /// was killed, or lost its connection before printing the letter (so no
+    /// `Command::Confirm` and no owed confirmation file exists), the letter
+    /// stays pending and unconfirmed and is belled again without `hide inbox`,
+    /// then delivered once when the retry bell's hook confirms.
+    #[test]
+    fn an_unconfirmed_pull_does_not_mark_the_letter_delivered_and_rings_again() {
+        let bell = Bell::start(json!({}));
+        let home = tempfile::tempdir().unwrap();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            guard.install_delivery_client(bell.client.clone());
+            guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                home.path().to_path_buf(),
+            ))));
+        }
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(bell.typed().len(), 1);
+        // The store processes the prompt hook's pull, while the hook itself
+        // gave up before printing (no Command::Confirm and no owed record).
+        let pulled = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(pulled["ids"], json!([bell.letter]));
+        assert_eq!(letter_state(&bell), (State::Pending, Some(false)));
+        // The bell's turn ends and the quiet period has settled (dated in the
+        // past so the store's wall clock also reads the pane quiet when
+        // reserving bell #2).
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 60_000,
+        );
+        let settled = start + crate::delivery::INPUT_QUIET_MS + 1_000;
+        bell.pass(&mut doorbell, settled);
+        assert_eq!(
+            bell.typed().len(),
+            2,
+            "an unconfirmed pull must not suppress the next bell"
+        );
+        assert_eq!(letter_state(&bell), (State::Pending, Some(false)));
+        // The retry bell's hook succeeds and confirms: no third bell ever rings.
+        let retry_pull = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(retry_pull["ids"], json!([bell.letter]));
+        prompt_confirm(&bell, vec![bell.letter.clone()]);
+        assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
+        passes_after_the_turn(&bell, &mut doorbell, settled);
+        assert_eq!(bell.typed().len(), 2, "delivered once after retry");
+    }
+
+    /// The same rule holds for a `reply` letter (the exact case reported in
+    /// review-4257-r2.md): an unconfirmed pull leaves the reply pending and
+    /// rings again without `hide inbox`.
+    #[test]
+    fn an_unconfirmed_pull_for_a_reply_rings_again_until_confirmed() {
+        let bell = Bell::start(json!({}));
+        let home = tempfile::tempdir().unwrap();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            guard.install_delivery_client(bell.client.clone());
+            guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                home.path().to_path_buf(),
+            ))));
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == bell.letter)
+                .unwrap()
+                .kind = "reply".into();
+            guard.publish_delivery(Arc::new(ledger), false);
+        }
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(bell.typed().len(), 1);
+        let pulled = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(pulled["ids"], json!([bell.letter]));
+        assert_eq!(letter_state(&bell), (State::Pending, Some(false)));
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 60_000,
+        );
+        let settled = start + crate::delivery::INPUT_QUIET_MS + 1_000;
+        bell.pass(&mut doorbell, settled);
+        assert_eq!(bell.typed().len(), 2, "unconfirmed reply rings again");
+        let retry_pull = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(retry_pull["ids"], json!([bell.letter]));
+        prompt_confirm(&bell, vec![bell.letter.clone()]);
+        assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
+    }
+
+    /// Even if the recipient's pane never changes episode after an unconfirmed
+    /// pull (as in the reviewer's probe), the letter still rings again after
+    /// `BELL_ROUND_MS` instead of staying silent forever.
+    #[test]
+    fn an_unconfirmed_pull_in_an_unchanged_episode_rings_again_after_a_round() {
+        let bell = Bell::start(json!({}));
+        let home = tempfile::tempdir().unwrap();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            guard.install_delivery_client(bell.client.clone());
+            guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                home.path().to_path_buf(),
+            ))));
+        }
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(bell.typed().len(), 1);
+        let pulled = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(pulled["ids"], json!([bell.letter]));
+        bell.pass(&mut doorbell, start + BELL_ROUND_MS - 1);
+        assert_eq!(bell.typed().len(), 1, "still announced within the round");
+        bell.pass(&mut doorbell, start + BELL_ROUND_MS);
+        assert_eq!(
+            bell.typed().len(),
+            2,
+            "rings again after a round when the pull was never confirmed"
+        );
+    }
+
+    /// An older hook that sends `bundle: false` works both ways with the new
+    /// core: timely confirmation delivers once, while a pull that never
+    /// confirms stays pending and rings again.
+    #[test]
+    fn a_legacy_hook_pull_rings_again_when_unconfirmed_and_delivers_once_when_confirmed() {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed};
+        let bell = Bell::start(json!({}));
+        let home = tempfile::tempdir().unwrap();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            guard.install_delivery_client(bell.client.clone());
+            guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                home.path().to_path_buf(),
+            ))));
+        }
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(bell.typed().len(), 1);
+        let legacy_pull = |prompt: &str| {
+            let recipient = observed(&bell.runtime.lock().unwrap(), "recipient").actor;
+            bell.client
+                .submit(
+                    Effect::Command {
+                        authority: authority(&recipient),
+                        actor: recipient,
+                        target: None,
+                        command: Box::new(Command::Pull {
+                            prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                            session: Some("recipient-native".into()),
+                            point: hide_node_link::panes::PullPoint::Prompt,
+                            bundle: false,
+                        }),
+                        language: crate::model::InterfaceLanguage::English,
+                    },
+                    Duration::from_secs(5),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            legacy_pull(&bell.line().unwrap())["ids"],
+            json!([bell.letter])
+        );
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 60_000,
+        );
+        let settled = start + crate::delivery::INPUT_QUIET_MS + 1_000;
+        bell.pass(&mut doorbell, settled);
+        assert_eq!(bell.typed().len(), 2, "unconfirmed legacy pull rings again");
+        assert_eq!(
+            legacy_pull(&bell.line().unwrap())["ids"],
+            json!([bell.letter])
+        );
+        prompt_confirm(&bell, vec![bell.letter.clone()]);
+        assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
+        passes_after_the_turn(&bell, &mut doorbell, settled);
+        assert_eq!(bell.typed().len(), 2, "no third bell after legacy confirm");
+    }
+
+    /// After an upgrade from an earlier build that persisted `handed: true`
+    /// without confirmation: if an owed confirmation file exists on disk, the
+    /// doorbell settles it to `delivered` without ringing again; if none
+    /// exists, the doorbell rescues the letter and rings again.
+    #[test]
+    fn a_legacy_handed_pending_letter_is_settled_if_owed_and_rescued_otherwise() {
+        for with_owed in [true, false] {
+            let bell = Bell::start(json!({}));
+            let home = tempfile::tempdir().unwrap();
+            {
+                let mut guard = bell.runtime.lock().unwrap();
+                guard.install_delivery_client(bell.client.clone());
+                guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                    home.path().to_path_buf(),
+                ))));
+            }
+            let start = now();
+            // Simulate a ledger upgraded from an earlier build where a bell
+            // pull set `handed: true` while `hook_confirmed` remained false.
+            bell.pass(&mut Doorbell::default(), start);
+            assert_eq!(bell.typed().len(), 1);
+            {
+                let mut guard = bell.runtime.lock().unwrap();
+                let mut ledger = (*guard.delivery_state().unwrap()).clone();
+                let letter = ledger
+                    .letters
+                    .iter_mut()
+                    .find(|letter| letter.id == bell.letter)
+                    .unwrap();
+                letter.handed = true;
+                letter.handed_at_unix_ms = Some(start);
+                guard.publish_delivery(Arc::new(ledger), false);
+            }
+            if with_owed {
+                let records =
+                    hide_agent_hooks::route::records_of_state(home.path(), None, None).unwrap();
+                let folder = hide_agent_hooks::owed::folder_in(&records);
+                hide_agent_hooks::owed::owe_in(
+                    &folder,
+                    "recipient",
+                    "recipient-native",
+                    std::slice::from_ref(&bell.letter),
+                    start,
+                )
+                .unwrap();
+            }
+            let mut restarted = Doorbell::default();
+            bell.pass(&mut restarted, start + OWED_SETTLE_MS + 1);
+            if with_owed {
+                assert_eq!(
+                    letter_state(&bell),
+                    (State::Delivered, Some(true)),
+                    "owed confirmation settles legacy handed letter"
+                );
+                assert_eq!(bell.typed().len(), 1, "no duplicate bell");
+            } else {
+                assert_eq!(
+                    bell.typed().len(),
+                    2,
+                    "legacy handed letter without owed confirmation is rescued"
+                );
+            }
+        }
+    }
+
+    /// If Hide restarts right after a prompt pull: within `OWED_SETTLE_MS` the
+    /// doorbell waits for the hook to finish confirming or writing its owed
+    /// record; once past `OWED_SETTLE_MS`, it settles an owed record without
+    /// ringing again, and rings again when no owed record exists (e.g. Hide
+    /// exited before the reply reached the hook).
+    #[test]
+    fn a_restarted_doorbell_waits_then_settles_owed_or_rings_if_unowed() {
+        for with_owed in [true, false] {
+            let owing = Owing::start(Vec::new());
+            if !with_owed {
+                let folder = hide_agent_hooks::owed::folder_in(&owing.records);
+                std::fs::remove_file(folder.join("recipient.json")).unwrap();
+            }
+            let handed_at = {
+                let guard = owing.bell.runtime.lock().unwrap();
+                let ledger = guard.delivery_state().unwrap();
+                ledger
+                    .letters
+                    .iter()
+                    .find(|letter| letter.id == owing.bell.letter)
+                    .unwrap()
+                    .handed_at_unix_ms
+                    .unwrap()
+            };
+            let mut restarted = Doorbell::default();
+            // Inside OWED_SETTLE_MS, the restarted doorbell neither rings nor
+            // assumes the hook failed.
+            owing
+                .bell
+                .pass(&mut restarted, handed_at + OWED_SETTLE_MS - 1);
+            assert_eq!(owing.bell.typed().len(), 1, "waits for hook budget");
+            // Past OWED_SETTLE_MS, it checks OwedConfirmations first.
+            owing.bell.pass(&mut restarted, handed_at + OWED_SETTLE_MS);
+            if with_owed {
+                assert_eq!(
+                    letter_state(&owing.bell),
+                    (State::Delivered, Some(true)),
+                    "settled from owed confirmation after restart"
+                );
+                assert!(!owing.kept());
+                assert_eq!(owing.bell.typed().len(), 1, "no duplicate bell");
+            } else {
+                assert_eq!(
+                    owing.bell.typed().len(),
+                    2,
+                    "rings again when nothing was owed after restart"
+                );
+            }
+        }
+    }
+
+    /// A `--now` letter whose prompt hook printed it and missed `LetterConfirm`
+    /// (writing an owed confirmation) is settled before a mid-turn retry bell
+    /// can ring while the recipient keeps working past the quiet period.
+    #[test]
+    fn a_working_now_letter_with_an_owed_confirmation_is_settled_before_ringing_again() {
+        let mut owing = Owing::start(Vec::new());
+        // Mark the letter immediate (`--now`), as letters to a mission
+        // Conductor are, and move the recipient into a long working turn.
+        {
+            let mut guard = owing.bell.runtime.lock().unwrap();
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == owing.bell.letter)
+                .unwrap()
+                .immediate = true;
+            guard.publish_delivery(Arc::new(ledger), false);
+        }
+        owing.bell.working_since(owing.later);
+        // Past the 30s quiet period while still working, the doorbell checks
+        // OwedConfirmations before ringing mid-turn and confirms the letter.
+        owing.bell.pass(
+            &mut owing.doorbell,
+            owing.later + crate::delivery::INPUT_QUIET_MS + 1_000,
+        );
+        assert_eq!(letter_state(&owing.bell), (State::Delivered, Some(true)));
+        assert!(!owing.kept());
+        assert_eq!(owing.bell.typed().len(), 1, "no mid-turn duplicate bell");
+    }
+
+    /// When all three bells fail to confirm (even if the agent's session file
+    /// recorded the bell line each time), the doorbell stops ringing for the
+    /// round and notifies the sender once via the existing unconfirmed-input
+    /// status cell.
+    #[test]
+    fn three_unconfirmed_bells_notify_the_sender_once_even_when_bell_lines_are_recorded() {
+        use crate::delivery::typed::{RECORD_WAIT_MS, REREAD_WAIT_MS};
+        let bell = Bell::start(json!({}));
+        let home = tempfile::tempdir().unwrap();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            guard.install_delivery_client(bell.client.clone());
+            guard.install_worker_context(
+                Arc::downgrade(&bell.runtime),
+                crate::handle::ChangeNotifier::noop(),
+            );
+            guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                home.path().to_path_buf(),
+            ))));
+        }
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        let mut at = start;
+        for expected in 1..=3 {
+            bell.pass(&mut doorbell, at);
+            assert_eq!(bell.typed().len(), expected);
+            let line = bell.line().unwrap();
+            let pulled = prompt_pull(&bell, &line);
+            assert_eq!(pulled["ids"], json!([bell.letter]));
+            let typed_at = {
+                let guard = bell.runtime.lock().unwrap();
+                let ledger = guard.delivery_state().unwrap();
+                ledger
+                    .letters
+                    .iter()
+                    .find(|letter| letter.id == bell.letter)
+                    .unwrap()
+                    .bell_typed_at_unix_ms
+                    .unwrap()
+            };
+            crate::runtime::typed_input::tests::record_request(
+                &mut bell.runtime.lock().unwrap(),
+                "recipient",
+                "codex",
+                &line,
+                typed_at + 500,
+            );
+            crate::runtime::delivery::tests::observe_turn_ended(
+                &mut bell.runtime.lock().unwrap(),
+                "recipient",
+                start - 60_000 + (expected as u64) * 100,
+            );
+            at += crate::delivery::INPUT_QUIET_MS + 1_000;
+        }
+        // Exhausted: no 4th bell rings before BELL_ROUND_MS, and the sender is
+        // told once after the record wait and reread settle.
+        bell.pass(&mut doorbell, at);
+        assert_eq!(bell.typed().len(), 3, "bounded at 3 bells per round");
+        let after_reread = at + RECORD_WAIT_MS + REREAD_WAIT_MS + 1_000;
+        bell.pass(&mut doorbell, after_reread);
+        until(|| !input_notices(&bell).is_empty());
+        assert_eq!(input_notices(&bell).len(), 1, "sender notified once");
+        bell.pass(&mut doorbell, after_reread + RETRY_LIMIT_MS);
+        assert_eq!(bell.typed().len(), 3, "no endless ringing");
+        assert_eq!(input_notices(&bell).len(), 1, "not spammed");
     }
 
     /// The state of `bell`'s letter and whether its receipt came.
@@ -3423,6 +4187,8 @@ mod tests {
     /// with first.
     struct Owing {
         bell: Bell,
+        /// The doorbell that typed the first bell (running daemon, not restarted).
+        doorbell: Doorbell,
         /// The account the node answers for, kept alive for the folder below.
         _home: tempfile::TempDir,
         /// The records folder this machine's node reads: it answers for the
@@ -3450,7 +4216,8 @@ mod tests {
                     failures: Mutex::new(failures),
                 }));
             let start = now();
-            bell.pass(&mut Doorbell::default(), start);
+            let mut doorbell = Doorbell::default();
+            bell.pass(&mut doorbell, start);
             let handed = prompt_pull(&bell, &bell.line().unwrap());
             assert_eq!(handed["ids"], json!([bell.letter]));
             // The hook writes where its own daemon reads: it names no state
@@ -3469,6 +4236,7 @@ mod tests {
             .unwrap();
             Self {
                 bell,
+                doorbell,
                 _home: home,
                 records,
                 later: now() + 60_000,
@@ -3496,16 +4264,13 @@ mod tests {
     /// The letter is delivered with its receipt once its pane rests after
     /// the handover, with no prompt after it, and the pane's machine keeps
     /// nothing; not while the pane works, nor in the rest it was handed in.
-    /// A doorbell that never saw the letter before, as after a restart,
-    /// asks at once.
     #[test]
     fn a_handed_letter_no_hook_confirmed_is_delivered_when_its_pane_rests() {
-        let owing = Owing::start(Vec::new());
-        let mut doorbell = Doorbell::default();
-        owing.bell.pass(&mut doorbell, owing.later);
+        let mut owing = Owing::start(Vec::new());
+        owing.bell.pass(&mut owing.doorbell, owing.later);
         assert!(owing.kept(), "the rest the letter was handed in");
         owing.bell.working_since(owing.later);
-        owing.bell.pass(&mut doorbell, owing.later + 1);
+        owing.bell.pass(&mut owing.doorbell, owing.later + 1);
         assert!(owing.kept(), "the pane works");
         assert_eq!(letter_state(&owing.bell), (State::Pending, Some(false)));
         crate::runtime::delivery::tests::end_turn(
@@ -3514,7 +4279,7 @@ mod tests {
             owing.later + 2,
         );
         *owing.bell.flags.lock().unwrap() = json!({"agent_status": "idle"});
-        owing.bell.pass(&mut doorbell, owing.later + 3);
+        owing.bell.pass(&mut owing.doorbell, owing.later + 3);
         assert_eq!(letter_state(&owing.bell), (State::Delivered, Some(true)));
         assert!(!owing.kept());
         assert_eq!(owing.bell.typed().len(), 1, "no second bell");
@@ -7438,5 +8203,320 @@ mod tests {
             .find(|letter| letter.id == progress)
             .unwrap();
         assert!(letter.state == State::Pending && !letter.handed && !letter.bell_sent);
+    }
+
+    /// A node that keeps failing `OwedConfirmations` holds the retry bell with
+    /// `Hold::OwedConfirmations` for at most `PRE_RING_OWED_FAILURES` asks
+    /// rather than silencing the pane forever; once those tries are spent, the
+    /// doorbell rings the bell.
+    #[test]
+    fn a_failing_owed_ask_is_bounded_and_still_rings_the_bell() {
+        let owing = Owing::start(vec![
+            hide_node_link::LinkError::Unknown("slow".into()),
+            hide_node_link::LinkError::Unknown("slow".into()),
+            hide_node_link::LinkError::Unknown("slow".into()),
+        ]);
+        // Simulate a daemon restart (fresh doorbell) with no owed file on disk.
+        let folder = hide_agent_hooks::owed::folder_in(&owing.records);
+        let _ = hide_agent_hooks::owed::take(&folder, "recipient", owing.later);
+        let mut restarted = Doorbell::default();
+        let start = owing.later;
+        // 1st failed ask: held with Hold::OwedConfirmations.
+        owing.bell.pass(&mut restarted, start);
+        assert_eq!(owing.bell.typed().len(), 1);
+        assert_eq!(
+            restarted.held.get(&owing.bell.letter),
+            Some(&Hold::OwedConfirmations)
+        );
+        // 2nd failed ask after first retry backoff (5 s): still held.
+        owing.bell.pass(&mut restarted, start + RETRY_FIRST_MS);
+        assert_eq!(owing.bell.typed().len(), 1);
+        assert_eq!(
+            restarted.held.get(&owing.bell.letter),
+            Some(&Hold::OwedConfirmations)
+        );
+        // 3rd failed ask after doubled backoff (10 s): cap reached, bell rings!
+        owing
+            .bell
+            .pass(&mut restarted, start + RETRY_FIRST_MS + RETRY_FIRST_MS * 2);
+        assert_eq!(
+            owing.bell.typed().len(),
+            2,
+            "a persistently failing OwedConfirmations ask must not silence the pane forever"
+        );
+    }
+
+    /// In the ordinary case where the recipient's turn ended after the pull
+    /// (`status_changed_at > handed_at`), `settle_owed` runs before
+    /// `settle_owed_before_ring` in every pass; its failures must count toward
+    /// `PRE_RING_OWED_FAILURES` so a persistently failing node still lets the
+    /// bell ring after the cap instead of holding the pane forever.
+    #[test]
+    fn a_failing_owed_ask_after_turn_end_is_bounded_and_still_rings_the_bell() {
+        let mut owing = Owing::start(vec![
+            hide_node_link::LinkError::Unknown("slow".into()),
+            hide_node_link::LinkError::Unknown("slow".into()),
+            hide_node_link::LinkError::Unknown("slow".into()),
+        ]);
+        // Drop the owed file so we test failure-cap recovery rather than settlement.
+        let folder = hide_agent_hooks::owed::folder_in(&owing.records);
+        let _ = hide_agent_hooks::owed::take(&folder, "recipient", owing.later);
+        // Date `handed_at_unix_ms` and the subsequent turn end in the past
+        // (`pulled_at < turn_ended <= real_now - INPUT_QUIET_MS`) so
+        // `settle_owed` runs FIRST in every pass AND the real-clock
+        // `delivery_bell_current` check accepts Bell #2 once the cap clears.
+        let start = now();
+        let pulled_at = start - 120_000;
+        let turn_ended = start - 60_000;
+        {
+            let mut guard = owing.bell.runtime.lock().unwrap();
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == owing.bell.letter)
+                .unwrap()
+                .handed_at_unix_ms = Some(pulled_at);
+            guard.publish_delivery(Arc::new(ledger), false);
+            crate::runtime::delivery::tests::observe_turn_ended(
+                &mut guard,
+                "recipient",
+                turn_ended,
+            );
+        }
+        // 1st failure (from `settle_owed`): held with Hold::OwedConfirmations.
+        owing.bell.pass(&mut owing.doorbell, start);
+        assert_eq!(owing.bell.typed().len(), 1);
+        assert_eq!(
+            owing.doorbell.held.get(&owing.bell.letter),
+            Some(&Hold::OwedConfirmations)
+        );
+        // 2nd failure after 5 s backoff: still held.
+        owing.bell.pass(&mut owing.doorbell, start + RETRY_FIRST_MS);
+        assert_eq!(owing.bell.typed().len(), 1);
+        assert_eq!(
+            owing.doorbell.held.get(&owing.bell.letter),
+            Some(&Hold::OwedConfirmations)
+        );
+        // 3rd failure after doubled 10 s backoff: cap reached in `settle_owed`,
+        // `settle_owed_before_ring` clears, and Bell #2 rings in the same pass.
+        owing.bell.pass(
+            &mut owing.doorbell,
+            start + RETRY_FIRST_MS + RETRY_FIRST_MS * 2,
+        );
+        assert_eq!(
+            owing.bell.typed().len(),
+            2,
+            "failures counted in settle_owed must also cap pre-ring waiting"
+        );
+    }
+
+    /// A failing `OwedConfirmations` ask skips further asks to that same
+    /// device for the rest of the pass (at most one ask per failing device per
+    /// pass across multiple pulled panes) and never blocks another pane's bell
+    /// from ringing in the same pass.
+    #[test]
+    fn a_failing_device_owed_ask_runs_once_per_pass_and_does_not_block_other_bells() {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observe_panes_at_rest, observed};
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        struct CountingFailingNode {
+            node: hide_node::Local,
+            calls: Arc<std::sync::atomic::AtomicUsize>,
+        }
+        impl crate::node_access::NodeLink for CountingFailingNode {
+            fn call(
+                &self,
+                call: hide_node_link::protocol::Call,
+                timeout: Duration,
+            ) -> Result<crate::node_access::LinkAnswer, hide_node_link::LinkError> {
+                if matches!(
+                    call,
+                    hide_node_link::protocol::Call::OwedConfirmations { .. }
+                ) {
+                    self.calls.fetch_add(1, Ordering::Relaxed);
+                    return Err(hide_node_link::LinkError::Unknown("slow".into()));
+                }
+                self.node.call(call, timeout)
+            }
+        }
+        let bell = Bell::start(json!({}));
+        bell.runtime
+            .lock()
+            .unwrap()
+            .install_delivery_client(bell.client.clone());
+        let home = tempfile::tempdir().unwrap();
+        bell.runtime
+            .lock()
+            .unwrap()
+            .use_own_node(Arc::new(CountingFailingNode {
+                node: hide_node::Local::new(Some(home.path().to_path_buf())),
+                calls: Arc::clone(&calls),
+            }));
+        let start = now();
+        let pulled_at = start - 120_000;
+        let turn_ended = start - 60_000;
+        // Observe two pulled panes (`pulled-a`, `pulled-b`) alongside Bell's
+        // normal unpulled `recipient` pane on the same machine, all resting
+        // past `pulled_at` and past the 30 s quiet period.
+        observe_panes_at_rest(
+            &mut bell.runtime.lock().unwrap(),
+            &[
+                ("pulled-a", "done", 2, "pulled-a-native"),
+                ("pulled-b", "done", 2, "pulled-b-native"),
+                ("recipient", "idle", 2, "recipient-native"),
+            ],
+            turn_ended,
+        );
+        // Send real letters to `pulled-a` and `pulled-b` through the worker so
+        // the ledger stays valid when `recipient`'s bell reserves in the store.
+        let (sender, pulled_a, pulled_b) = {
+            let guard = bell.runtime.lock().unwrap();
+            (
+                observed(&guard, "sender").actor,
+                observed(&guard, "pulled-a"),
+                observed(&guard, "pulled-b"),
+            )
+        };
+        let mut pulled_ids = Vec::new();
+        for (target_name, target_obs, intent) in [
+            ("pulled-a", pulled_a, "pulled-a-intent"),
+            ("pulled-b", pulled_b, "pulled-b-intent"),
+        ] {
+            let sent = bell
+                .client
+                .submit(
+                    Effect::Command {
+                        authority: authority(&sender),
+                        actor: sender.clone(),
+                        target: Some(Box::new(target_obs)),
+                        command: Box::new(Command::Send {
+                            target: target_name.into(),
+                            intent: intent.into(),
+                            body: "body".into(),
+                            kind: "report".into(),
+                            now: false,
+                            force: false,
+                        }),
+                        language: crate::model::InterfaceLanguage::English,
+                    },
+                    Duration::from_secs(5),
+                )
+                .unwrap();
+            pulled_ids.push(sent["id"].as_str().unwrap().to_owned());
+        }
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            for letter in &mut ledger.letters {
+                if pulled_ids.contains(&letter.id) {
+                    letter.handed_at_unix_ms = Some(pulled_at);
+                }
+            }
+            guard.publish_delivery(Arc::new(ledger), false);
+        }
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            1,
+            "a failing device must cost at most one OwedConfirmations ask across all its panes in a pass"
+        );
+        assert_eq!(
+            bell.typed().len(),
+            1,
+            "a failing OwedConfirmations ask must not block another pane's bell in the same pass"
+        );
+        // A subsequent pass inside the per-device backoff window spends 0 asks.
+        bell.pass(&mut doorbell, start + 1_000);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            1,
+            "per-device backoff suppresses extra asks until retry_at"
+        );
+    }
+
+    /// If a hook dies after `LetterConfirm` succeeded and before `owed::clear`
+    /// removed the file, a later `settle_owed` pass takes the leftover record
+    /// cleanly, changes nothing on the already-delivered letter, rings no
+    /// second bell, and sends no unconfirmed-input notice.
+    #[test]
+    fn a_leftover_owed_record_for_an_already_confirmed_letter_changes_nothing() {
+        let mut owing = Owing::start(Vec::new());
+        // Direct confirm succeeded before the hook could call `owed::clear`.
+        prompt_confirm(&owing.bell, vec![owing.bell.letter.clone()]);
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut owing.bell.runtime.lock().unwrap(),
+            "recipient",
+            owing.later,
+        );
+        let after = owing.later + crate::delivery::INPUT_QUIET_MS + 1_000;
+        owing.bell.pass(&mut owing.doorbell, after);
+        assert_eq!(owing.bell.typed().len(), 1, "no second bell");
+        let guard = owing.bell.runtime.lock().unwrap();
+        let ledger = guard.delivery_state().unwrap();
+        let letter = ledger
+            .letters
+            .iter()
+            .find(|letter| letter.id == owing.bell.letter)
+            .unwrap();
+        assert_eq!(letter.state, State::Delivered);
+        assert_eq!(letter.hook_confirmed, Some(true));
+        assert_eq!(letter.input_noticed, 0);
+    }
+
+    /// A pulled letter whose hook saved an owed confirmation and whose
+    /// recipient then exited (`State::NoRecipient`) is still settled into
+    /// `State::Delivered` by `Doorbell::settle_owed` when no other live agent
+    /// occupies its pane.
+    #[test]
+    fn an_owed_confirmation_settles_a_pulled_letter_after_its_recipient_ended() {
+        let owing = Owing::start(Vec::new());
+        let recipient = crate::runtime::delivery::tests::observed(
+            &owing.bell.runtime.lock().unwrap(),
+            "recipient",
+        )
+        .actor;
+        // Recipient exits before `settle_owed` runs: the runtime drops its
+        // observation and the store ends its unconfirmed pending letter as
+        // `no_recipient` via `Effect::EndClosed`.
+        crate::runtime::delivery::tests::observe_recipient_gone(
+            &mut owing.bell.runtime.lock().unwrap(),
+        );
+        owing
+            .bell
+            .client
+            .submit(
+                Effect::EndClosed(vec![crate::agent_sleep::DormantRegistration {
+                    id: "agent-recipient".into(),
+                    actor: recipient,
+                }]),
+                Duration::from_secs(1),
+            )
+            .unwrap();
+        {
+            let guard = owing.bell.runtime.lock().unwrap();
+            let ledger = guard.delivery_state().unwrap();
+            let ended = ledger
+                .letters
+                .iter()
+                .find(|letter| letter.id == owing.bell.letter)
+                .unwrap();
+            assert_eq!(ended.state, State::NoRecipient);
+            assert_eq!(ended.hook_confirmed, Some(false));
+        }
+        // `Doorbell::pass` asks the node for the ended pane's owed
+        // confirmation and settles `no_recipient` -> `delivered`.
+        let mut doorbell = Doorbell::default();
+        owing.bell.pass(&mut doorbell, owing.later + OWED_SETTLE_MS);
+        let guard = owing.bell.runtime.lock().unwrap();
+        let ledger = guard.delivery_state().unwrap();
+        let settled = ledger
+            .letters
+            .iter()
+            .find(|letter| letter.id == owing.bell.letter)
+            .unwrap();
+        assert_eq!(settled.state, State::Delivered);
+        assert_eq!(settled.hook_confirmed, Some(true));
     }
 }

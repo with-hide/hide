@@ -501,7 +501,11 @@ impl Runtime {
                 }
                 continue;
             };
-            if self.bell_line_recorded(letter) {
+            // A recorded bell line skips the unconfirmed notice while retries
+            // remain; once all bells are spent without hook confirmation, the
+            // sender is still told once on the last bell.
+            if letter.attempts() < crate::delivery::ledger::BELLS && self.bell_line_recorded(letter)
+            {
                 continue;
             }
             // Judged once the result of its last bell is recorded: until
@@ -905,7 +909,10 @@ impl Runtime {
             else {
                 continue;
             };
-            if self.bell_line_recorded(letter) || letter.bell_in_flight() {
+            if (letter.attempts() < crate::delivery::ledger::BELLS
+                && self.bell_line_recorded(letter))
+                || letter.bell_in_flight()
+            {
                 continue;
             }
             let Standing::Unconfirmed { since } =

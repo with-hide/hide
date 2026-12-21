@@ -117,7 +117,7 @@ function HeldRow({ row, ask, live, resting, mission, jobs, numbered, found, proj
   const { t, i18n } = useInterfaceTranslation();
   const thread = row.number;
   const action = useFaceAction(row, presses);
-  const names = useTalkNames();
+  const names = useTalkNames(row, true);
   // Another bot leading it wears that bot's face in place of its agent's logo (PRD bot-to-bot-talk 3, `ThreadListRow` `by`).
   const face = lineFaceBot(row);
   const reads = useContext(ThreadAutos);
@@ -128,7 +128,7 @@ function HeldRow({ row, ask, live, resting, mission, jobs, numbered, found, proj
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(picked) => presses.onMenu(row, picked)} data-desk-thread-menu={String(thread)}>
       <ThreadRowView
-        number={thread} title={row.title} mark={<ThreadMark row={row} />} face={face !== null ? <span className="flex h-lh shrink-0 items-center"><TalkFace bot={face} size="line" /></span> : null} logo={row.agent ? <span className="flex h-lh shrink-0 items-center" data-desk-thread-row-agent={row.agent}><AgentMark kind={row.agent} /></span> : null} words={words} row={row} ask={ask} numbered={numbered} found={found} projects={projects} action={action}
+        number={thread} title={row.title} mark={<ThreadMark row={row} />} face={face !== null ? <span className="flex h-lh shrink-0 items-center"><TalkFace bot={face} row={row} size="line" /></span> : null} logo={row.agent ? <span className="flex h-lh shrink-0 items-center" data-desk-thread-row-agent={row.agent}><AgentMark kind={row.agent} /></span> : null} words={words} row={row} ask={ask} numbered={numbered} found={found} projects={projects} action={action}
         failure={presses.failure?.thread === thread ? presses.failure.text : null} onOpen={() => presses.onOpen(thread)}
       />
     </EntryContextMenu>

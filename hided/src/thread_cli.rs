@@ -365,7 +365,7 @@ pub fn next_action(code: &str) -> &'static str {
             "That bot has as many messages waiting as it may: go on without it, or call it again after its next reply"
         }
         "desk_ask_other_device" => {
-            "You work for a conversation on another device, where no question crosses yet: write the question in your reply"
+            "You work for a conversation on another device, and this question cannot stand there: its Hide is too old to show one, or it is about using this computer's screen. Write it in your reply"
         }
         "desk_bot_unknown" => "Pick a live bot's id from hide bot list",
         "desk_bot_posts_full" => {

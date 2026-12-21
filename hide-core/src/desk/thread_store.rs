@@ -892,6 +892,16 @@ impl ThreadLine {
         self.folded.retain(|folded| *folded != item);
     }
 
+    /// The line lets go of the question it waits with, `body` saying so
+    /// first ([`ThreadBody::settled_ask`]); its card there is the caller's to
+    /// settle.
+    pub(crate) fn take_ask(&mut self, body: &mut ThreadBody) -> Option<ThreadAsk> {
+        let ask = self.ask.take()?;
+        self.unfold(ask.item);
+        body.settled_ask = body.settled_ask.max(ask.item);
+        Some(ask)
+    }
+
     /// Its agent's own question (`hide thread ask`) while it waits and the
     /// operator did not fold it.
     pub(crate) fn open_ask(&self) -> Option<&ThreadAsk> {
@@ -1111,6 +1121,19 @@ impl ThreadLine {
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
             || self.ask.is_some()
+            // A hidden seat's turn a stop cut, and what a thread waits on a
+            // bot of another device for (PRD bot-other-device).
+            || self
+                .asked
+                .as_ref()
+                .is_some_and(|asked| {
+                    asked.behind || asked.said.iter().any(|said| said.end.is_none())
+                })
+            || self
+                .away
+                .iter()
+                .filter_map(|bot| bot.seat.as_ref())
+                .any(|seat| !seat.said.is_empty() || !seat.cards.is_empty())
     }
 
     /// Reads what the row shows of the body: the replies, the last reply
@@ -1365,7 +1388,13 @@ pub(crate) struct ThreadBody {
 }
 
 impl ThreadBody {
-    /// Keeps that the reply to message `said` is item `item` here.
+    /// Whether `said` was heard and is over here ([`Self::hear`]).
+    pub(crate) fn heard(&self, said: &str) -> bool {
+        self.heard.iter().any(|heard| heard.said == said)
+    }
+
+    /// Keeps that what `said` names is over here, as item `item`: a message
+    /// by its reply, a card by its answer, lost work by what the person said.
     pub(crate) fn hear(&mut self, said: &str, item: Option<u64>) {
         let over = (self.heard.len() + 1).saturating_sub(2 * away::AWAY_SAID_MAX);
         self.heard.drain(..over);
@@ -1896,13 +1925,18 @@ pub(crate) fn restore(
                         continue;
                     }
                 }
-                if line.settle_ask(&mut body) {
+                if line.settle_ask(&mut body)
+                    | line.settle_asked(&body, None)
+                    | line.settle_away(&body)
+                {
                     rebuilt.push(line.number);
                 }
                 bodies.insert(line.number, body);
             }
             Ok(None) => {
-                bodies.insert(line.number, ThreadBody::lost(line));
+                let body = ThreadBody::lost(line);
+                line.settle_asked(&body, None);
+                bodies.insert(line.number, body);
                 rebuilt.push(line.number);
             }
             Err(reason) => crate::diagnostic!(serde_json::json!({

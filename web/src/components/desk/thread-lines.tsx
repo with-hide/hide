@@ -155,7 +155,7 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const { t, i18n } = useInterfaceTranslation();
   const number = row.number;
   const source = useContext(ThreadLineReads);
-  const names = useTalkNames();
+  const names = useTalkNames(row, true);
   // Another bot leading it wears that bot's face in place of its agent's logo (PRD bot-to-bot-talk 3, frames 2, 3).
   const face = lineFaceBot(row);
   const phone = source.size === "phone";
@@ -175,7 +175,7 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
     <LineFrame first={first} last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
       <ThreadFace
         name="desk-line" place={phone ? "phone-line" : "line"} mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />} title={row.title} weight={strong ? "bold" : back ? "back" : "plain"}
-        logo={face !== null ? <TalkFace bot={face} size="line" /> : logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null}
+        logo={face !== null ? <TalkFace bot={face} row={row} size="line" /> : logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null}
         number={number} row={row} ask={ask}
         beside={pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
         says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} action={action} end={<On shown={selected || phone || mine} />} mine={mine}

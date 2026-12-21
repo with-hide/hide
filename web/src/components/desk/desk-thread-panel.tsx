@@ -367,13 +367,13 @@ export function ThreadHead({ thread, title, row, workspace, onBack, post = null,
 const HeadMarks = memo(function HeadMarks({ row }: { row: DeskThreadRow }) {
   // While more than its room's bot takes part, the face of the bot that takes its messages stands for its agent (PRD bot-to-bot-talk 3).
   const face = headFaceBot(row);
-  return <span className="flex shrink-0 items-center gap-xs" data-desk-thread-head-marks="true"><ThreadMark row={row} />{face !== null ? <TalkFace bot={face} size="line" /> : row.agent ? <AgentMark kind={row.agent} /> : null}</span>;
+  return <span className="flex shrink-0 items-center gap-xs" data-desk-thread-head-marks="true"><ThreadMark row={row} />{face !== null ? <TalkFace bot={face} row={row} size="line" /> : row.agent ? <AgentMark kind={row.agent} /> : null}</span>;
 });
 
 /** `· 마케팅이 답해요`, `· Hide가 불렀어요`, `· 마케팅도 함께해요` after a head's number (frames 2, 3, 7); nothing for its room's bot alone. */
 function TalkHeadWords({ row }: { row: DeskThreadRow }) {
   const { t, i18n } = useInterfaceTranslation();
-  const names = useTalkNames();
+  const names = useTalkNames(row, true);
   const words = headWords(row, names, t, i18n.language);
   return words ? <span className="min-w-0 shrink truncate text-caption font-normal text-muted-foreground" data-desk-thread-with="true">· {words}</span> : null;
 }

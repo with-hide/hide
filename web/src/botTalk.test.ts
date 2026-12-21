@@ -28,9 +28,9 @@ describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
   });
 
   it("in a thread offers the bot taking its messages first and dims a third once two bots take part", () => {
-    expect(mentionBots(DESK, { row: ALONE }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["mk", false], ["dev", false], ["ops", false]]);
-    expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", false], ["hide", false], ["dev", false], ["ops", false]]);
-    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["mk", false], ["dev", true], ["ops", true]]);
+    expect(mentionBots(DESK, { row: ALONE }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", null], ["mk", null], ["dev", null], ["ops", null]]);
+    expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", null], ["hide", null], ["dev", null], ["ops", null]]);
+    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", null], ["mk", null], ["dev", "full"], ["ops", "full"]]);
     expect(mentionBots(DESK, { row: LED }, "마케").map((one) => one.bot.id)).toEqual(["mk"]);
   });
 

@@ -1434,9 +1434,13 @@ impl Runtime {
 
     /// Desk's agent's `hide file open` or `hide browser open` placed a View
     /// on the desk `slot` (B35): the window that shows that desk shows it, by
-    /// its number moving.
+    /// its number moving. With no screen attached the number stays, so the
+    /// next window finds the desk as it was left, with one more tab on it.
     pub(in crate::runtime) fn note_desk_agent_open(&mut self, slot: DeskSlot) {
         self.desk.views_opened += 1;
+        if !self.ui_attached {
+            return;
+        }
         let number = self.desk_number(slot);
         self.desk
             .opened_on

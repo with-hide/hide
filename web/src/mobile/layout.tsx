@@ -174,7 +174,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   stopping?: boolean;
 }) {
   const { t } = useInterfaceTranslation();
-  const tall = useGrowingField(lines ? value : null);
+  const tall = useGrowingField(lines ? value : null, placeholder);
   const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
     // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
@@ -226,9 +226,9 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
 
 /**
  * Grows a text area with what is written in it, up to `COMPOSER_LINES` lines, and says whether it is past one line; `value` null
- * leaves the field alone.
+ * leaves the field alone. Empty, it stands as tall as its hint, which a long device name wraps.
  */
-function useGrowingField(value: string | null) {
+function useGrowingField(value: string | null, placeholder: string | undefined) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [grown, setGrown] = useState(false);
   useLayoutEffect(() => {
@@ -243,6 +243,6 @@ function useGrowingField(value: string | null) {
     // Once the field has taken its own row it stays there until it is emptied: measured full-width, a line and a half may fit one line, and the field would flip between the two layouts.
     // Measured again once the field has moved rows, so its height is that of its words at its new width.
     setGrown((was) => (value === "" ? false : was || (line > 0 && content > line * 1.5)));
-  }, [value, grown]);
+  }, [value, grown, placeholder]);
   return { ref, grown };
 }

@@ -19,7 +19,9 @@ import { askBot } from "../botTalk";
 import type { Actions } from "../actions";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { deviceScope } from "../agentScope";
-import { BotFace, HideBotFace } from "./bot-mark";
+import { deviceBotFace } from "../deviceBots";
+import { AskPlace } from "./desk/bot-talk";
+import { BotFace, HideBotFace, type DeskBotFaceOf } from "./bot-mark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, frontDeskReads, pressOwnAsk, type DeskAsk, type DeskThreadLine } from "../ownAsks";
@@ -67,16 +69,18 @@ export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {
  * The bot whose thread asks and the ask's line under its name (PRD Hide Bot 2 B18): `배포 점검 · 서명 키를 새로
  * 만들까요?`; on a core before many bots, Hide Bot's line as it was, with no bot.
  */
-export function useAskBot(ask: DeskAsk): { bot: DeskBot | null; line: string } {
+export function useAskBot(ask: DeskAsk): { bot: DeskBotFaceOf | null; line: string } {
   const { t } = useInterfaceTranslation();
   // A guest's or a leading bot's question wears that bot's face (PRD bot-to-bot-talk 5).
   const who = askBot(ask);
   const bot = useShellStore((s) => (who === undefined ? null : s.desk?.bots?.find((one) => one.id === who) ?? null));
-  return { bot, line: askBotLine(ask, bot, t) };
+  // A bot of another device comes with the line, which stands for it while its device is away (PRD bot-other-device).
+  const face = useMemo(() => (ask.device_bot ? deviceBotFace(ask.device_bot) : bot), [ask.device_bot, bot]);
+  return { bot: face, line: askBotLine(ask, face, t) };
 }
 
 /** The face an ask's line wears: its bot's, else Hide's. */
-export function AskFace({ bot }: { bot: DeskBot | null }) {
+export function AskFace({ bot }: { bot: DeskBotFaceOf | null }) {
   return bot ? <BotFace bot={bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
 }
 
@@ -99,7 +103,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
   const items = () => (row ? threadRowMenu(row, t) : []);
   const select = (action: ThreadRowAction) => (row ? menu.select(row, action) : undefined);
   // A thread is a session whose parent is the bot: its row is a session's, its question on line two and no third line,
-  // since the bot's face says which bot (operator 2026-12-06).
+  // since the bot's face says which bot (operator 2026-12-06), but for a bot of another device.
   const question = deskAskLine(ask, t);
   const lineItem = (
     <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
@@ -133,6 +137,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           {task ? null : <FoldLane />}
         </>}
         detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-desk-ask-line="true">{question}</span>}
+        foot={ask.device_bot ? <AskPlace bot={ask.device_bot} /> : undefined}
       />
       {number !== null ? <Keycap number={number} /> : null}
     </li>

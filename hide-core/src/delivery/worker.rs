@@ -1143,7 +1143,6 @@ fn apply(
                 letter.id == *id
                     && letter.recipient.same_identity(recipient)
                     && letter.state == super::ledger::State::Pending
-                    && !letter.handed
                     && letter.attempts() >= super::ledger::BELLS
                     && !letter.bell_in_flight()
             });

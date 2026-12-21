@@ -20,6 +20,7 @@ import { QuoteBand, withQuote } from "../components/desk/post-menu";
 import type { DeskSelection } from "../desk";
 import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "../deskBox";
 import { answeredThread } from "../deskQuote";
+import type { TalkBotFace } from "../deviceBots";
 import { withParticle } from "../i18n/particle";
 import { cn } from "../lib/utils";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -76,7 +77,7 @@ function namedAgent(id: DeskAgentId, model: string | null, effort: string | null
  * the box asks for one before a send, and with one the core takes no message to now send waits, the bar saying why. A
  * computer that takes no pick from the phone sends no agents: its bar shows the names alone.
  */
-export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice; switch?: DeskSelection }): BotBar {
+export function useBotBar(target: { bot: PhoneBot } | { /** The bot of another device that leads the thread, whose agent is set there. */ away: TalkBotFace; agent: DeskAgentId | null; selection: DeskSelection | null } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice; switch?: DeskSelection }): BotBar {
   const { t } = useInterfaceTranslation();
   const agents = usePhone((s) => s.bots?.agents);
   const switches = usePhone((s) => s.switches);
@@ -94,6 +95,13 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     }
     if (!bot.agent) return OLDER;
     return { ...OLDER, bar: <DeskAgentBar size="phone" agents={[namedAgent(bot.agent, bot.model, bot.effort)]} selection={{ agent: bot.agent, model: bot.model, effort: bot.effort }} still={t("mobile.bots.modelHint")} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
+  }
+  if ("away" in target) {
+    const { away, agent, selection } = target;
+    if (!agent) return OLDER;
+    const model = selection?.model ?? null;
+    const effort = selection?.effort ?? null;
+    return { ...OLDER, bar: <DeskAgentBar size="phone" agents={agents?.some((one) => one.id === agent) ? agents : [namedAgent(agent, model, effort)]} selection={{ agent, model, effort }} still={t("deviceBot.bar.still", { name: away.name, device: away.device ?? "" })} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
   }
   const { thread, choice } = target;
   // Another agent picked for the thread's next turn shows in its place (mission-163), on a computer that takes it.

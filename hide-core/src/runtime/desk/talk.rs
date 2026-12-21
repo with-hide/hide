@@ -156,7 +156,8 @@ pub(super) fn more_stands(line: &ThreadLine) -> bool {
     line.talk
         .as_ref()
         .is_some_and(|talk| talk.out() && talk.ended.is_none())
-        && line.ask.is_some()
+        // Hide's own question about lost work adds no calls.
+        && line.ask.as_ref().is_some_and(|ask| ask.lost.is_none())
 }
 
 impl Facts {
@@ -249,6 +250,9 @@ struct Hand {
     /// item: what came after goes with it, and nothing it is told points it
     /// at a thread its own device does not have (PRD bot-other-device).
     away: Option<u64>,
+    /// Its work went with a stop of its device, and the person said to go on
+    /// with it.
+    again: bool,
 }
 
 /// The turn that calls: which it is, so its reply concludes nothing, and
@@ -538,7 +542,7 @@ impl Runtime {
             .desk
             .threads
             .line(target)
-            .map_or(Ok(()), |line| line.away_room(to));
+            .map_or(Ok(()), |line| self.desk_away_takes(line, to));
         let sent = room
             .and_then(|()| {
                 self.desk_talk_place(
@@ -625,7 +629,7 @@ impl Runtime {
         if self.peer_keyed(key).is_ok_and(|machine| {
             !matches!(
                 machine.opens,
-                Some(PeerOpens::Confirming | PeerOpens::Active | PeerOpens::PausedThere)
+                Some(PeerOpens::Confirming | PeerOpens::Active)
             )
         }) {
             return Err(crate::access::MACHINE_NOT_PERMITTED.into());
@@ -657,7 +661,7 @@ impl Runtime {
             .ok_or("desk_not_running")?;
         let guest = line.lead.as_deref() != Some(from.as_str());
         let talking = self.desk_talk_item(thread, said.item);
-        let reached = self.desk_callable(&to).map(drop);
+        let reached = self.desk_away_called_reach(thread, &to);
         self.desk_talk_call_in(
             thread,
             (&from, &to),
@@ -680,6 +684,33 @@ impl Runtime {
             },
             reached,
         )
+    }
+
+    /// Whether a call a bot of another device makes in thread `thread` goes
+    /// to bot `to` now. What this machine's Hide has not read yet after its
+    /// start, its paired devices or whether the bot's agent runs, refuses it
+    /// as a device that is away does, for the bot to call again.
+    fn desk_away_called_reach(&self, thread: u64, to: &str) -> Result<(), &'static str> {
+        const AWAY: &str = "machine_unavailable";
+        if crate::desk::thread_store::away::is_away(to) {
+            return match self.desk_callable(to) {
+                Err(_) if !self.core_machines_known() => Err(AWAY),
+                reached => reached.map(drop),
+            };
+        }
+        self.desk_callable(to)?;
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+        let seat = match self.talk_route(line, to)? {
+            Route::Lead => Some(line),
+            Route::Guest(seat) => self.desk.threads.line(seat),
+            Route::NewGuest => None,
+            // The room's bot takes it on its next turn, whenever that is.
+            Route::Caller(_) => return Ok(()),
+        };
+        if self.desk_bot_starting(seat, to) {
+            return Err(AWAY);
+        }
+        Ok(())
     }
 
     /// What item `item` of thread `thread` lets the turn that answers it do
@@ -921,6 +952,7 @@ impl Runtime {
                         Hand {
                             route: Route::Lead,
                             away: None,
+                            again: false,
                         },
                     )
                     .ok_or("item_not_found")?;
@@ -1014,7 +1046,7 @@ impl Runtime {
             // A bot of another device that takes part already is written to
             // while its device is away too: the message waits for it.
             let id = if line.away_seat(bot).is_some() {
-                line.away_room(bot)?;
+                self.desk_away_takes(line, bot)?;
                 bot.clone()
             } else {
                 self.desk_callable(bot)?
@@ -1168,12 +1200,21 @@ impl Runtime {
             .collect();
         let mut changed = false;
         for (host, seat_line, items) in owed {
+            // Handed once its agent is known to run or not: refused before,
+            // it would go to no one.
+            if self.desk.threads.line(seat_line).is_some_and(|line| {
+                let bot = self.desk.bots.owner(line.seat_bot()).to_owned();
+                self.desk_bot_starting(Some(line), &bot)
+            }) {
+                continue;
+            }
             for item in items {
                 // A message the lead's line still holds goes once its turn
                 // placed it.
                 let hand = Hand {
                     route: Route::Guest(seat_line),
                     away: None,
+                    again: false,
                 };
                 let Some(handed) = self.talk_handed(host, item, hand) else {
                     break;
@@ -1230,7 +1271,11 @@ impl Runtime {
     /// turn that can only ask the person. None while the item is not in
     /// the conversation yet.
     fn talk_handed(&self, thread: u64, item: u64, hand: Hand) -> Option<Handed> {
-        let Hand { route: to, away } = hand;
+        let Hand {
+            route: to,
+            away,
+            again,
+        } = hand;
         let line = self.desk.threads.line(thread)?;
         let body = self.desk.threads.body(thread)?;
         let at = body
@@ -1352,10 +1397,23 @@ impl Runtime {
             Some(_) => self.desk_named_from_away(id),
             None => named_with_device(id),
         };
+        // The person said to go on with what a finished turn had left running,
+        // so there is no message to hand again.
+        let left_running = again && self.desk_lost_answer(thread, item) == Some(Some(0));
         let words = match (answered, author, call) {
             _ if last => last_prompt(thread, talk?.total, caller, text),
             _ if pressed => more_prompt(thread, talk?, caller),
-            (Some(question), ..) => format!(
+            _ if left_running => format!(
+                "[This machine stopped while work you had left running for thread #{thread} went \
+                 on, and it went with it. The operator asks you to go on: look at how far it got \
+                 before you do anything over.]"
+            ),
+            // Hide asked it, not the bot, which hears what became of its work.
+            (Some((_, true)), ..) => format!(
+                "[This machine stopped while you worked for thread #{thread}, and that work went \
+                 with it. The operator writes to you:]\n{text}"
+            ),
+            (Some((question, false)), ..) => format!(
                 "The operator answered your question in thread #{thread}: \"{question}\"\nTheir answer:\n{text}"
             ),
             (None, DeskThreadOpener::Bot { id, name }, Some(call)) if caller => room_prompt(
@@ -1369,6 +1427,15 @@ impl Runtime {
                 call_prompt((name, id, &calls_back(id)), thread, talk?, call.n, text)
             }
             _ => person_prompt(thread, caller, text),
+        };
+        let words = if again && !left_running {
+            format!(
+                "[This machine stopped while you worked on the message below, and that work went \
+                 with it. The operator asks you to go on: look at how far it got before you do \
+                 anything over.]\n{words}"
+            )
+        } else {
+            words
         };
         // A file stays on the device it was sent from: its name alone goes.
         let words = match away.filter(|_| !attachments.is_empty()) {
@@ -1423,6 +1490,7 @@ impl Runtime {
                 let hand = Hand {
                     route: Route::Caller(room),
                     away: None,
+                    again: false,
                 };
                 let Some(handed) = self.talk_handed(thread, item, hand) else {
                     break;
@@ -1756,6 +1824,7 @@ impl Runtime {
         let hand = Hand {
             route,
             away: Some(said.since),
+            again: said.lost.is_some(),
         };
         let handed = self.talk_handed(line.number, said.item, hand)?;
         let (_, there) = crate::desk::thread_store::away::away_parts(bot)?;
@@ -1919,12 +1988,10 @@ impl Runtime {
         Some(id)
     }
 
-    /// Bot `bot` is deleted (PRD 5, 손님 봇을 지우거나 끔): where it is a
-    /// thread's guest it leaves, its seat's line going with a line in the
-    /// thread that it left, the record kept; where it leads, the room's bot
-    /// takes the thread's next message.
+    /// Bot `bot` is deleted (PRD 5, 손님 봇을 지우거나 끔): it leaves every
+    /// thread it takes part in.
     pub(super) fn desk_talk_bot_left(&mut self, bot: &str) {
-        let hosts: Vec<(u64, Option<u64>)> = self
+        let hosts: Vec<u64> = self
             .desk
             .threads
             .lines()
@@ -1932,49 +1999,71 @@ impl Runtime {
                 line.guest.as_ref().is_some_and(|guest| guest.bot == bot)
                     || line.lead.as_deref() == Some(bot) && !line.is_guest_seat()
             })
-            .map(|line| {
-                (
-                    line.number,
-                    line.guest
-                        .as_ref()
-                        .filter(|guest| guest.bot == bot)
-                        .map(|guest| guest.line),
-                )
-            })
+            .map(|line| line.number)
             .collect();
-        for (host, seat_line) in hosts {
-            if let Some(line) = self.desk.threads.line_mut(host) {
-                if seat_line.is_some() {
-                    line.guest = None;
-                } else {
-                    // The thread goes back to its room's bot: the deleted
-                    // bot's process and session go with it.
-                    line.lead = None;
-                    line.session = None;
-                    line.guide = None;
-                }
-            }
-            match seat_line {
-                Some(seat_line) => {
-                    let _ = self.desk_threads_leave(&[seat_line], super::seats::Close::BotDeleted);
-                }
-                None => {
-                    if let Some(seat) = self.desk.seats.of(host) {
-                        if self
-                            .desk
-                            .seats
-                            .get(seat)
-                            .is_some_and(|held| held.turn.is_some())
-                        {
-                            self.order(super::Order::Seat(seat, super::SeatOrder::Cancel));
-                        }
-                        self.desk_seat_close(seat, super::seats::Close::BotDeleted);
-                    }
-                }
-            }
-            self.desk.threads.line_changed(host);
-            self.push_notice(host, DeskNotice::GuestLeft, None, Some(bot.to_owned()));
+        for host in hosts {
+            self.desk_talk_left(host, bot);
         }
+    }
+
+    /// Bot `bot` leaves thread `host`: a guest's seat goes with a line in the
+    /// thread that it left, the record kept; where it leads, the room's bot
+    /// takes the thread's next message. The seat of a bot of another device
+    /// is that device's to let go.
+    pub(super) fn desk_talk_left(&mut self, host: u64, bot: &str) {
+        let Some(line) = self.desk.threads.line_mut(host) else {
+            return;
+        };
+        let guest = line
+            .guest
+            .take_if(|guest| guest.bot == bot)
+            .map(|guest| guest.seat_line());
+        if guest.is_none() {
+            // The thread goes back to its room's bot: the bot that left's
+            // process and session go with it.
+            line.lead = None;
+            line.session = None;
+            line.guide = None;
+        }
+        for left in line.away.iter_mut().filter(|left| left.id == bot) {
+            left.seat = None;
+        }
+        match guest {
+            Some(Some(seat_line)) => {
+                let _ = self.desk_threads_leave(&[seat_line], super::seats::Close::BotDeleted);
+            }
+            Some(None) => {}
+            None => {
+                if let Some(seat) = self.desk.seats.of(host) {
+                    if self
+                        .desk
+                        .seats
+                        .get(seat)
+                        .is_some_and(|held| held.turn.is_some())
+                    {
+                        self.order(super::Order::Seat(seat, super::SeatOrder::Cancel));
+                    }
+                    self.desk_seat_close(seat, super::seats::Close::BotDeleted);
+                }
+            }
+        }
+        self.desk.threads.line_changed(host);
+        self.push_notice(host, DeskNotice::GuestLeft, None, Some(bot.to_owned()));
+    }
+
+    /// What the person chose, when item `item` of thread `thread` answers
+    /// Hide's question about lost work: a choice's place, or none for words
+    /// of their own.
+    fn desk_lost_answer(&self, thread: u64, item: u64) -> Option<Option<u32>> {
+        let body = self.desk.threads.body(thread)?;
+        body.conversation.items.iter().find_map(|one| match one {
+            DeskItem::Ask {
+                answer: Some(answer),
+                lost: Some(_),
+                ..
+            } if answer.message == item => Some(answer.choice),
+            _ => None,
+        })
     }
 }
 
@@ -2138,6 +2227,9 @@ impl Runtime {
         asker: &str,
         item: u64,
     ) -> Result<(), &'static str> {
+        if let Some(choice) = self.desk_lost_answer(thread, item) {
+            return self.desk_away_lost_answered(thread, asker, item, choice);
+        }
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         let route = self.talk_route(line, asker)?;
         self.desk_talk_hand(thread, route, asker, item)?;
@@ -2147,14 +2239,16 @@ impl Runtime {
     }
 }
 
-/// The question item `item` of `items` answers, and that question.
-fn answered_question(items: &[DeskItem], item: u64) -> Option<&str> {
+/// The question item `item` of `items` answers, and whether it was Hide's
+/// about lost work.
+fn answered_question(items: &[DeskItem], item: u64) -> Option<(&str, bool)> {
     items.iter().find_map(|one| match one {
         DeskItem::Ask {
             question,
             answer: Some(answer),
+            lost,
             ..
-        } if answer.message == item => Some(question.as_str()),
+        } if answer.message == item => Some((question.as_str(), lost.is_some())),
         _ => None,
     })
 }

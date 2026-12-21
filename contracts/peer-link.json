@@ -622,7 +622,8 @@
       "agent_catalog",
       "project_kind",
       "peer_update",
-      "bot_talk"
+      "bot_talk",
+      "bot_asks"
     ],
     "fields": [
       "build",

@@ -1418,12 +1418,14 @@ impl Core {
     }
 
     /// What of this machine's bots waits to go to the core of machine `key`
-    /// (PRD bot-other-device).
-    pub fn bot_outbox(&self, key: &str) -> crate::core_calls::BotOutbox {
+    /// (PRD bot-other-device). `granted` is what [`Self::bot_message`] takes:
+    /// nothing a bot did here for a machine goes to one that may not open
+    /// this one now.
+    pub fn bot_outbox(&self, key: &str, granted: bool) -> crate::core_calls::BotOutbox {
         if !check_owner_thread(self, "core_calls.bot_outbox") {
             return crate::core_calls::BotOutbox::default();
         }
-        lock_recover(&self.runtime).desk_bot_outbox(key)
+        lock_recover(&self.runtime).desk_bot_outbox(key, granted)
     }
 
     /// Takes in a message about bots of the core of machine `key`; its
@@ -2439,13 +2441,14 @@ impl Core {
         lock_recover(&self.runtime).browser_route_source(device_id, checkout_path, view_id, load)
     }
 
-    /// The grants of the outside files an agent opened whose View is open
-    /// now (`Runtime::agent_outside_grants`). One short read under the lock.
-    pub fn agent_outside_grants(&self) -> std::collections::HashSet<String> {
-        if !check_owner_thread(self, "agent_outside_grants") {
-            return std::collections::HashSet::new();
+    /// The grants of the outside files whose View is open now, each with
+    /// whether an agent opened it (`Runtime::outside_grants`). One short read
+    /// under the lock.
+    pub fn outside_grants(&self) -> std::collections::HashMap<String, bool> {
+        if !check_owner_thread(self, "outside_grants") {
+            return std::collections::HashMap::new();
         }
-        lock_recover(&self.runtime).agent_outside_grants()
+        lock_recover(&self.runtime).outside_grants()
     }
 
     /// Daemon-only pane query. The daemon validates the process that asked;

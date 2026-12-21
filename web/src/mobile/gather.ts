@@ -5,6 +5,7 @@
 // them, each computer's rows in its own order, and says, per computer, why
 // its rows are not there yet. Pure, so every rule is tested without a socket.
 
+import { deviceBotFace } from "../deviceBots";
 import { isOnce } from "../automationWords";
 import { missionAskSince } from "../missions";
 import { deskReadSince, lookRunSince } from "../ownAsks";
@@ -126,14 +127,14 @@ export function botAsksOf(bots: readonly PhoneBot[], lines: readonly PhoneBotAsk
   return threads.flatMap((thread) => {
     const ask = lines.find((one) => one.thread === thread);
     const room = ask && bots.find((one) => one.id === ask.bot);
-    const bot = ask && room && (bots.find((one) => one.id === ask.asker) ?? room);
+    const bot = ask && room && (ask.device_bot ? deviceBotFace(ask.device_bot) : bots.find((one) => one.id === ask.asker) ?? room);
     const missions = rows.find((one) => one.number === thread)?.missions;
     return ask && room && bot ? [{ ask, bot: botFaceOf(bot), room: room.id, ...(missions ? { missions } : {}) }] : [];
   });
 }
 
 /** What a bot's line draws of it. */
-function botFaceOf(bot: PhoneBot): BotFaceOf {
+function botFaceOf(bot: BotFaceOf): BotFaceOf {
   return { id: bot.id, name: bot.name, default: bot.default, look: bot.look };
 }
 

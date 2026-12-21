@@ -4,6 +4,7 @@
 // own, each naming its parts (`name`) and saying where it stands (`place`), which is all that differs.
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { deviceAtWork } from "../../deviceBots";
 import { asksIn } from "../../botTalk";
 import { threadAuto, type ThreadAuto } from "../../autoCard";
 import { useWordsIn } from "../../automationMarks";
@@ -179,10 +180,10 @@ export function useThreadFacts(thread: number): ThreadFacts {
   return { live, ask, resting };
 }
 
-/** `취소` on a thread that waits for a seat, `다시 시도` on one whose answer did not finish; none where its list offers neither. */
+/** `취소` on a thread that waits for a seat here, `다시 시도` on one whose answer did not finish; none where its list offers neither. */
 export function useFaceAction(row: DeskThreadRow, presses: { onCancel?: (thread: number) => void; onRetry?: (thread: number) => void }): FaceAction | null {
   const { t } = useInterfaceTranslation();
   const { onCancel, onRetry } = presses;
-  if (row.state === "waiting" && row.blocked === null) return onCancel ? { name: "cancel", label: t("desk.list.cancel"), onPress: () => onCancel(row.number) } : null;
+  if (row.state === "waiting" && row.blocked === null && !deviceAtWork(row)) return onCancel ? { name: "cancel", label: t("desk.list.cancel"), onPress: () => onCancel(row.number) } : null;
   return lineRetries(row) && onRetry ? { name: "retry", label: t("desk.action.retry"), onPress: () => onRetry(row.number) } : null;
 }

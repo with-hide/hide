@@ -7,6 +7,7 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import { rowBot, rowBotFace } from "../../deskBots";
+import { deviceAtWork } from "../../deviceBots";
 import { threadRowReference } from "../../agentReference";
 import { threadQuote } from "../../deskQuote";
 import { botBox } from "../../deskBoxes";
@@ -29,7 +30,7 @@ type DeleteFailure = "thread" | "sessions";
 export type ThreadRowAction = "open" | "repeat" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
 type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
-  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending" | "source">>;
+  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending" | "source" | "participants" | "device_bots" | "reconnecting">>;
 
 /**
  * What a bot's lasting conversation leaves out where it stands in a list as its bot's own work (operator 2026-12-18):
@@ -46,6 +47,11 @@ export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterf
   return row.source === "conversation" ? entries.filter((entry) => !THREAD_ONLY.has(entry.id)) : entries;
 }
 
+/** Whether a card of a bot of another device stands in thread `number`: its turn waits on it, and only this menu stops it while that device is away. */
+function deviceApproval(number: number): boolean {
+  return useShellStore.getState().deskThreads?.asks.some((one) => one.thread === number && one.ask.kind === "approval" && one.device_bot !== undefined) === true;
+}
+
 function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
   return [
     { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
@@ -57,8 +63,8 @@ function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterface
     // The words a session row's `이름·ID 복사` copies, in a thread's shape, which an agent reads with `hide thread read`.
     { id: "reference", label: t("panes.menu.copyReference"), unavailable: null },
     { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
-    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" ? null : t("deskBots.row.stopNone"), separated: true },
-    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" ? null : t("deskBots.row.cancelNone") },
+    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" || deviceAtWork(row, deviceApproval(row.number)) ? null : t("deskBots.row.stopNone"), separated: true },
+    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" && !deviceAtWork(row) ? null : t("deskBots.row.cancelNone") },
     { id: "delete", label: t("deskBots.row.delete"), unavailable: null, separated: true, destructive: true },
   ];
 }

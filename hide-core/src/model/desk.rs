@@ -3056,6 +3056,12 @@ pub struct DeskRunningWork {
 }
 
 impl DeskRunningWork {
+    /// Whether a piece of it is named by its start, which its end takes off:
+    /// work only counted may have ended without saying which it was.
+    pub fn named(&self) -> bool {
+        !self.subagent_rows.is_empty() || !self.background_rows.is_empty()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.subagents == 0 && self.background == 0
     }

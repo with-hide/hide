@@ -1,4 +1,5 @@
-// A file outside every project that an agent opened reads on the phone with no Hide window open (mission-177): the desktop
+// What an agent opens reads on the phone with no Hide window open (mission-177), whether the window closed since or none ever
+// was: a paired phone is someone to see it. First, a file outside every project opened in the window: the desktop
 // window grants the file and shows its tab, the operator closes the app, and the phone's 볼 것 opens the file from this
 // computer's daemon, which kept where it lies. A file the operator clicked in the agent's terminal is the window's alone and
 // says the app is closed, and one that went away or sits behind a swapped link says why with nothing of what is there now. Only this flow crosses the
@@ -13,7 +14,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { agentPane } from "./agent-pane";
-import { startFixture } from "./engine-fixture";
+import { startCaller, startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
 import { startLoopbackRelay, type LoopbackRelay } from "./loopback-relay";
@@ -47,7 +48,7 @@ async function desktopGateway(daemon: Daemon): Promise<{ reads: string[]; close:
   });
   const say = async (method: "POST" | "DELETE") => {
     const answer = await fetch(`${daemon.origin}/browser-control`, { method, headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" }, body: registration });
-    expect(answer.status).toBe(204);
+    expect(answer.ok).toBe(true);
   };
   await say("POST");
   return {
@@ -116,6 +117,54 @@ test("a file outside every project that the agent opened reads on the phone afte
     });
     await onPhone(phone, "clicked.txt", () => expect(phone.locator('[data-phone-look-state="no_window"]')).toBeVisible());
     expect(gateway.reads, "the window was asked for no file").toEqual([]);
+  } finally {
+    await context?.close();
+    daemon?.stop();
+    engine.stop();
+    await relay?.stop();
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("with no Hide window open, what the agent opens comes onto the phone as it opens", async ({ browser }) => {
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hide-phone-no-window-")));
+  const engine = await startCaller();
+  let relay: LoopbackRelay | null = null;
+  let daemon: Daemon | null = null;
+  let context: Awaited<ReturnType<typeof pairPhone>>["context"] | null = null;
+  try {
+    relay = await startLoopbackRelay();
+    daemon = await startHided(engine, "phone-no-window", undefined, relay.env);
+    const paired = await pairPhone(browser, daemon, relay);
+    context = paired.context;
+    const phone = paired.phone;
+    const { pane } = engine;
+    const agent = engine.runAs(pane);
+    const health = async () => ((await (await fetch(`${daemon!.origin}/health`)).json()) as { renderers: number }).renderers;
+    await expect.poll(health, "the pairing's window is gone").toBe(0);
+    await (await phoneRow(phone, pane)).tap();
+
+    const project = path.join(engine.root, "fixture");
+    fs.writeFileSync(path.join(project, "plan.txt"), "the plan of the project");
+    fs.writeFileSync(path.join(project, "page.html"), "<!doctype html><title>Page</title><p>the project's page</p>");
+    fs.writeFileSync(path.join(scratch, "mockup.html"), "<!doctype html><title>Mockup</title><p>the mockup beside no project</p>");
+    const open = async (...args: string[]) => {
+      const opened = await agent(args);
+      expect(opened.status, opened.out).toBe(0);
+    };
+    await open("file", "open", path.join(project, "plan.txt"));
+    await phone.locator('[data-phone-view="looks"]').tap();
+    await expect(phone.locator("[data-phone-look]")).toHaveCount(1);
+    // The list is on the phone's screen, and each open comes onto it.
+    await open("browser", "open", path.join(project, "page.html"));
+    await expect(phone.locator("[data-phone-look]", { hasText: "page.html" })).toBeVisible();
+    await open("diff", "open", path.join(project, "plan.txt"));
+    await expect(phone.locator("[data-phone-look]")).toHaveCount(3);
+    await open("browser", "open", path.join(scratch, "mockup.html"));
+    await expect(phone.locator("[data-phone-look]", { hasText: "mockup.html" })).toBeVisible();
+    await phone.locator("[data-phone-look]", { hasText: "mockup.html" }).tap();
+    await expect(phone.frameLocator("[data-phone-look-state] iframe").getByText("the mockup beside no project")).toBeVisible();
+    expect(await health(), "no window opened for any of it").toBe(0);
   } finally {
     await context?.close();
     daemon?.stop();

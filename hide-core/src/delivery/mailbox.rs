@@ -797,7 +797,10 @@ pub fn apply_in(
             {
                 // Every own-session submission replaces the previous turn's
                 // claim. Letters arriving later still obey the normal wait.
+                // A fresh bell turn also resets earlier failed tool/turn-end
+                // handovers so the new bell can deliver the letter.
                 letter.bell_turn = digest.filter(|_| letter.awaiting_intake()).map(|digest| {
+                    letter.tool_handovers = 0;
                     super::ledger::BellTurn {
                         session: session.clone(),
                         digest: digest.to_owned(),
@@ -811,19 +814,20 @@ pub fn apply_in(
             ..
         } if rang(ledger, actor, digest) => {
             let intake = pull_in(ledger, actor, language, Bundling::of(command))?;
-            // Handed over now, whether or not the hook's confirmation, a
-            // second process inside its last 400 ms, ever arrives.
-            mark_handed(ledger, &intake, now);
+            // Record only when the hook pulled so `Doorbell` knows to check
+            // `OwedConfirmations` before ringing again or at rest; delivery is
+            // recorded only when confirmation arrives after the hook actually
+            // printed and flushed the letter to the agent.
+            note_pull_handover(ledger, &intake, now);
             Ok(json!(intake))
         }
         // An agent no bell rings for takes its letters on its next prompt,
         // whoever typed it: no turn of Hide's own will ever bring them.
-        Command::Pull { .. } if next_prompt_letters(&actor.kind) => Ok(json!(pull_in(
-            ledger,
-            actor,
-            language,
-            Bundling::of(command)
-        )?)),
+        Command::Pull { .. } if next_prompt_letters(&actor.kind) => {
+            let intake = pull_in(ledger, actor, language, Bundling::of(command))?;
+            note_pull_handover(ledger, &intake, now);
+            Ok(json!(intake))
+        }
         Command::Pull { prompt_digest, .. } => {
             if prompt_digest.is_none() {
                 note_unidentified_prompt(ledger, actor);
@@ -860,8 +864,9 @@ pub fn apply_in(
 /// The letters a pane's hooks handed to `recipient` and could not confirm
 /// in time, which the node of the pane's machine handed over
 /// (`hide_agent_hooks::owed`, `doorbell::Doorbell::settle_owed`): each that
-/// is a letter to `recipient` still awaiting intake is taken in as the
-/// hook's confirmation would have taken it. A record of another session,
+/// is a letter to `recipient` without confirmed intake yet (including one
+/// whose recipient already ended `no_recipient` or `expired`) is taken in as
+/// the hook's confirmation would have taken it. A record of another session,
 /// which ended in the pane, confirms nothing. Returns the letters confirmed.
 pub(crate) fn confirm_owed(
     ledger: &mut Ledger,
@@ -879,7 +884,9 @@ pub(crate) fn confirm_owed(
     let mut reports = Vec::new();
     for letter in ledger.letters.iter_mut().filter(|letter| {
         letter.recipient.same_identity(recipient)
-            && letter.awaiting_intake()
+            && (letter.awaiting_intake()
+                || (!letter.intake_confirmed()
+                    && matches!(letter.state, State::NoRecipient | State::Expired)))
             && owed.ids.contains(&letter.id)
     }) {
         reports.extend(record_intake(letter, now));
@@ -1089,7 +1096,6 @@ fn rang(ledger: &Ledger, actor: &Actor, digest: &str) -> bool {
 fn bell_pending(ledger: &Ledger, letter: &Letter) -> bool {
     letter.state == State::Pending
         && ledger.rings(letter, |_| false)
-        && !letter.handed
         && letter.attempts() < super::ledger::BELLS
         && super::doorbell::bell_target(&letter.recipient.kind)
 }
@@ -1239,15 +1245,17 @@ pub(crate) fn record_tool_handover(ledger: &mut Ledger, intake: &Intake, now: u6
     changed
 }
 
-/// Marks the pending letters `intake` hands over as handed: no bell is typed
-/// for them again.
-fn mark_handed(ledger: &mut Ledger, intake: &Intake, now: u64) {
+/// Notes when a prompt hook last pulled the pending letters `intake` carries,
+/// so `Doorbell` checks `Call::OwedConfirmations` once the pane rests or
+/// before ringing again. This never marks a letter delivered or suppresses
+/// retry if the hook timed out, crashed, or lost its connection before
+/// printing the body to the agent.
+fn note_pull_handover(ledger: &mut Ledger, intake: &Intake, now: u64) {
     for letter in ledger
         .letters
         .iter_mut()
         .filter(|letter| letter.state == State::Pending && intake.ids.contains(&letter.id))
     {
-        letter.handed = true;
         letter.handed_at_unix_ms = Some(now);
     }
 }
@@ -2050,22 +2058,25 @@ mod tests {
     }
 
     /// with-hide/hide#3760: a retry that forces a letter whose three bells
-    /// are spent gives it its next three; one its recipient was handed, or
-    /// forced already, is answered as it stands.
+    /// are spent gives it its next three, including one whose earlier pull was
+    /// unconfirmed; one already delivered, or forced already, is answered as it
+    /// stands.
     #[test]
     fn a_forced_retry_renews_spent_bells_only_as_it_forces_the_letter() {
-        for (handed, forced_before, forced, bells) in [
-            (false, false, true, 0),
-            (true, false, false, 3),
-            (false, true, true, 3),
+        for (state, pulled, forced_before, forced, bells) in [
+            (State::Pending, false, false, true, 0),
+            (State::Pending, true, false, true, 0),
+            (State::Delivered, true, false, false, 3),
+            (State::Pending, false, true, true, 3),
         ] {
             let mut ledger = Ledger::default();
             let a = actor("a");
             let b = actor("b");
             send(&mut ledger, &a, &b, "first", "work", "request", None, 1).unwrap();
+            ledger.letters[0].state = state;
             ledger.letters[0].bell_attempts = Some(3);
             ledger.letters[0].bell_ended = Some(3);
-            ledger.letters[0].handed = handed;
+            ledger.letters[0].handed_at_unix_ms = pulled.then_some(1);
             ledger.letters[0].forced = forced_before;
             let retry = apply(
                 &mut ledger,
@@ -2082,7 +2093,7 @@ mod tests {
                 2,
             )
             .unwrap();
-            let case = (handed, forced_before);
+            let case = (state, pulled, forced_before);
             assert_eq!(retry["forced"], forced, "{case:?}");
             assert_eq!(retry["bell_attempts"], bells, "{case:?}");
             assert_eq!(ledger.letters.len(), 1);
@@ -2733,13 +2744,15 @@ mod tests {
         assert!(counted(pull_for(&mut ledger, &recipient, LINE)));
         let bell = pull_for(&mut ledger, &recipient, second);
         assert_eq!(bell.ids, [ledger.letters[0].id.clone()]);
-        // The bell's pull handed it over: no bell is typed for it again.
-        assert!(ledger.letters[0].handed);
-        assert_eq!(
-            ledger.letters[0].reserve_bell(LINE.into()),
-            Err("letter_handed".into())
-        );
-        // Once the letter is taken in, its line opens nothing.
+        // Pulling alone records when the pull happened so owed confirmations
+        // can be checked, but does not mark the letter delivered or block a
+        // retry bell before real confirmation arrives.
+        assert!(!ledger.letters[0].handed);
+        assert!(ledger.letters[0].handed_at_unix_ms.is_some());
+        assert_eq!(ledger.letters[0].state, State::Pending);
+        assert_eq!(ledger.letters[0].hook_confirmed, Some(false));
+        assert!(ledger.letters[0].reserve_bell(LINE.into()).is_ok());
+        // Once the letter is confirmed, it leaves pending and its line opens nothing.
         let id = ledger.letters[0].id.clone();
         apply(
             &mut ledger,
@@ -2749,17 +2762,21 @@ mod tests {
             100,
         )
         .unwrap();
+        assert_eq!(
+            ledger.letters[0].reserve_bell(LINE.into()),
+            Err("letter_not_pending".into())
+        );
         let after = pull_for(&mut ledger, &recipient, "🦉 sender 보고: body-0 · 외 1통");
         assert!(after.ids.is_empty() && after.context.is_empty());
     }
 
-    /// A letter the bell's pull handed over but no confirmation took in
-    /// rides the next bell's batch for the same recipient, is not counted as
-    /// a bell still coming, and when its agent ends ends delivered without a
-    /// receipt, never with no recipient; a letter never handed ends with no
-    /// recipient.
+    /// A letter whose prompt pull was never confirmed still awaits intake: it
+    /// stays counted as waiting, rides the next bell's batch, and when its
+    /// recipient ends with no successor it ends `no_recipient` (returned to
+    /// its sender) rather than `delivered`; a late confirmation still records
+    /// delivery.
     #[test]
-    fn a_handed_letter_rides_the_next_bell_and_never_ends_with_no_recipient() {
+    fn an_unconfirmed_pull_stays_pending_and_ends_no_recipient_until_confirmed() {
         let mut ledger = Ledger::default();
         let recipient = actor("recipient");
         let first = pending_for(&mut ledger, &recipient, 1).remove(0);
@@ -2783,7 +2800,7 @@ mod tests {
         let counted = pull_for(&mut ledger, &recipient, "the operator's own prompt");
         assert!(counted.ids.is_empty());
         assert!(
-            counted.context.contains("waiting: 1,"),
+            counted.context.contains("waiting: 2,"),
             "{}",
             counted.context
         );
@@ -2793,20 +2810,18 @@ mod tests {
             pull_for(&mut ledger, &recipient, line).ids,
             [first.clone(), next.clone()]
         );
-        let unrung = send(
+        // Confirming `next` marks only `next` delivered; `first` stays pending.
+        apply(
             &mut ledger,
-            &actor("sender"),
-            &actor("other-recipient"),
-            "unrung",
-            "body-unrung",
-            "request",
+            &recipient,
             None,
-            61,
+            &Command::Confirm {
+                ids: vec![next.clone()],
+            },
+            100,
         )
-        .unwrap()
-        .id;
+        .unwrap();
         assert!(ledger.end_letters_to("agent-recipient", &recipient, 1_000));
-        assert!(ledger.end_letters_to("agent-other", &actor("other-recipient"), 1_000));
         let state = |ledger: &Ledger, id: &str| {
             let letter = ledger
                 .letters
@@ -2819,10 +2834,13 @@ mod tests {
                 letter.intake_confirmed(),
             )
         };
-        assert_eq!(state(&ledger, &first), (State::Delivered, None, false));
-        assert_eq!(state(&ledger, &next), (State::Delivered, None, false));
-        assert_eq!(state(&ledger, &unrung).0, State::NoRecipient);
-        // A confirmation that comes late still takes it in.
+        assert_eq!(
+            state(&ledger, &first),
+            (State::NoRecipient, Some(false), false)
+        );
+        assert_eq!(state(&ledger, &next), (State::Delivered, Some(true), true));
+        // A confirmation that arrives late still transitions `no_recipient` to
+        // `delivered` with its receipt.
         apply(
             &mut ledger,
             &recipient,
@@ -2893,12 +2911,11 @@ mod tests {
         assert!(confirm_owed(&mut ledger, &parent, &owed("parent-native"), 5).is_empty());
     }
 
-    /// A report a prompt hook handed over ends its parent's watch when the
-    /// parent ends, as a confirmation would; one no hook handed ends with no
-    /// recipient and leaves the watch.
+    /// Only a confirmed report ends its parent's watch; an unconfirmed pull
+    /// ends with `no_recipient` when its parent ends and leaves the watch intact.
     #[test]
-    fn a_handed_report_ends_its_watch_when_its_parent_ends_and_an_unhanded_one_does_not() {
-        for handed in [true, false] {
+    fn only_a_confirmed_report_ends_its_watch_and_an_unconfirmed_pull_ends_no_recipient() {
+        for confirmed in [true, false] {
             let mut ledger = Ledger::default();
             let parent = actor("parent");
             let child = actor("child");
@@ -2917,20 +2934,68 @@ mod tests {
             .id;
             let line = "🦉 child 보고: body-0";
             ring(&mut ledger, 0, line);
-            if handed {
-                assert_eq!(pull_for(&mut ledger, &parent, line).ids, [report.as_str()]);
+            assert_eq!(pull_for(&mut ledger, &parent, line).ids, [report.as_str()]);
+            if confirmed {
+                apply(
+                    &mut ledger,
+                    &parent,
+                    None,
+                    &Command::Confirm {
+                        ids: vec![report.clone()],
+                    },
+                    50,
+                )
+                .unwrap();
             }
-            assert!(ledger.end_letters_to("agent-parent", &parent, 1_000));
+            ledger.end_letters_to("agent-parent", &parent, 1_000);
             let state = ledger.letters[0].state;
             assert_eq!(
                 (state, ledger.watches.is_empty()),
-                if handed {
+                if confirmed {
                     (State::Delivered, true)
                 } else {
                     (State::NoRecipient, false)
                 }
             );
         }
+    }
+
+    /// On Grok (observe-only prompt hook + tool/turn-end delivery), a fresh
+    /// bell turn resets `tool_handovers` from earlier failed tool/turn-end
+    /// hooks so the new bell turn can deliver the letter instead of returning
+    /// empty forever.
+    #[test]
+    fn a_new_bell_turn_on_grok_resets_exhausted_tool_handovers() {
+        let mut ledger = Ledger::default();
+        let mut grok = actor("grok");
+        grok.kind = "grok".into();
+        grok.session = crate::engine::tokens::session_digest("grok-native");
+        let id = pending_for(&mut ledger, &grok, 1).remove(0);
+        // Simulate 3 failed tool/turn-end handovers before the new bell.
+        ledger.letters[0].tool_handovers = TOOL_HANDOVERS;
+        let line = "🦉 sender 요청: body-0";
+        ring(&mut ledger, 0, line);
+        let prompt = Command::Pull {
+            prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(line)),
+            session: Some("grok-native".into()),
+            point: PullPoint::Prompt,
+            bundle: true,
+        };
+        apply(&mut ledger, &grok, None, &prompt, 100).unwrap();
+        assert_eq!(ledger.letters[0].tool_handovers, 0);
+        assert!(ledger.letters[0].bell_turn.is_some());
+        let turn_end = gap_pull(
+            &ledger,
+            &grok,
+            PullPoint::TurnEnd,
+            None,
+            false,
+            101,
+            InterfaceLanguage::English,
+            Bundling::PerSender,
+        )
+        .unwrap();
+        assert_eq!(turn_end.ids, [id]);
     }
 
     #[test]

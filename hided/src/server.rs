@@ -494,7 +494,11 @@ async fn register_browser_control(
     match state.browser_control.register(request) {
         Ok(()) => {
             withdraw_screen_asks(&state);
-            StatusCode::NO_CONTENT.into_response()
+            // The window takes over the outside files held here, those hided
+            // granted while none was open among them, before it says which
+            // files it holds. Their paths go to the desktop app of this
+            // machine alone; one older than this reads no answer.
+            axum::Json(json!({"outside_files": state.outside_files.places()})).into_response()
         }
         Err(failure) => browser_control_failure(failure),
     }
@@ -3113,11 +3117,13 @@ async fn scoped_client_loop(
                                         })?
                                     }
                                     ScopedRequest::Action(action) => {
+                                        use crate::outside_open::Place;
                                         // A file outside every checkout of this
-                                        // machine is the window's to grant; the
-                                        // core gets the grant alone. Desk's
-                                        // path may be a device's, which the core
-                                        // places there, so only one outside
+                                        // machine is the window's to grant, or
+                                        // hided's with none open and a phone to
+                                        // see it; the core gets the grant alone.
+                                        // Desk's path may be a device's, which the
+                                        // core places there, so only one outside
                                         // every machine's checkouts is granted.
                                         let boundary = roots.boundary();
                                         let outside = (caller_node.is_none()
@@ -3132,24 +3138,23 @@ async fn scoped_client_loop(
                                             )
                                         })
                                         .flatten();
+                                        // Kept to the end of the open: hided's own
+                                        // grant holds its place by it.
                                         let mut placed = None;
                                         let action = match outside {
                                             Some((path, page)) => {
-                                                if desktop_renderers.load(Ordering::SeqCst) == 0 {
-                                                    return Err((
-                                                        "outside_file_no_window".to_owned(),
-                                                        "Open the Hide desktop app on this computer and retry",
-                                                    ));
-                                                }
                                                 let granted = crate::outside_open::grant(
                                                     &browser_control,
+                                                    &outside_files,
                                                     &path,
                                                     page,
+                                                    || desktop_renderers.load(Ordering::SeqCst) > 0,
+                                                    || seen.phone(),
                                                 )
                                                 .map_err(|(reason, next_action)| {
                                                     (reason.to_owned(), next_action)
                                                 })?;
-                                                placed = granted.place;
+                                                placed = Some(granted.place);
                                                 granted.action
                                             }
                                             None => action,
@@ -3202,10 +3207,16 @@ async fn scoped_client_loop(
                                         // The View is open: other screens of
                                         // this machine read an agent's file
                                         // by where it lies.
-                                        if let Some((grant, real, kind)) = placed {
-                                            outside_files.hold(grant, real, kind, || {
-                                                core.agent_outside_grants()
-                                            });
+                                        match placed {
+                                            Some(Place::Window(Some((grant, real, kind)))) => {
+                                                outside_files.hold(grant, real, kind, || {
+                                                    core.outside_grants()
+                                                });
+                                            }
+                                            Some(Place::Here(opening)) => {
+                                                forget_outside(&core, &opening.placed());
+                                            }
+                                            Some(Place::Window(None)) | None => {}
                                         }
                                         if result.context != cap.context {
                                             let (reason, next_action) = cap.changed_refusal();
@@ -4000,11 +4011,48 @@ fn handle_client_text(
             reply.to_string().into(),
         )]));
     }
+    if event["kind"] == "external_grants" {
+        keep_held_grants(&state.outside_files, &mut event);
+    }
     let bytes = serde_json::to_vec(&event).map_err(|error| format!("event encode: {error}"))?;
     state
         .core
         .dispatch_from(bytes, look_screen.clone())
         .map(|()| ClientAction::Replies(Vec::new()))
+}
+
+/// A window names the outside files its app holds, and the core closes every
+/// other's tab. One hided holds stays: a phone reads it here, and an app
+/// older than the registration's answer does not know it, whose tab says so.
+fn keep_held_grants(files: &crate::outside_files::OutsideFiles, event: &mut Value) {
+    if let Some(live) = event
+        .pointer_mut("/payload/live")
+        .and_then(Value::as_array_mut)
+    {
+        for grant in files.grants() {
+            if !live.iter().any(|named| *named == grant) {
+                live.push(grant.into());
+            }
+        }
+    }
+}
+
+/// Closes the tabs of the outside files hided forgot to make room for
+/// another, as a window's `external_forgotten` does.
+fn forget_outside(core: &CoreHandle, grants: &[String]) {
+    if grants.is_empty() {
+        return;
+    }
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "external_forgotten",
+        "payload": { "grants": grants },
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "outside_files", "kind": "forget.dispatch_failed", "message": error,
+        }));
+    }
 }
 
 /// One of the operator's comments or Sends, with the screenshot a page's
@@ -6995,24 +7043,30 @@ pub struct Screens {
     /// What draws its browser displays now (`AppState::page_renderers`).
     pub(crate) page_renderers: Arc<AtomicUsize>,
     pub(crate) peers: Arc<crate::peer_host::PeerHost>,
+    /// Whether a phone that is still let in is paired
+    /// (`Mobile::phone_let_in`).
+    pub(crate) phone_let_in: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl Screens {
     pub(crate) fn of(state: &AppState) -> Self {
+        let mobile = Arc::clone(&state.mobile);
         Self {
             renderers: Arc::clone(&state.renderers),
             desktop_renderers: Arc::clone(&state.desktop_renderers),
             page_renderers: Arc::clone(&state.page_renderers),
             peers: Arc::clone(&state.peers),
+            phone_let_in: Arc::new(move || mobile.phone_let_in()),
         }
     }
 
-    /// One command's look at them: the paired machines are read at most
-    /// once, and only when nothing attached answers.
+    /// One command's look at them: the paired machines and phones are read
+    /// at most once, and only when nothing attached answers.
     pub(crate) fn now(&self) -> Seen<'_> {
         Seen {
             screens: self,
             viewer: std::cell::OnceCell::new(),
+            phone: std::cell::OnceCell::new(),
         }
     }
 }
@@ -7021,15 +7075,17 @@ impl Screens {
 pub(crate) struct Seen<'a> {
     screens: &'a Screens,
     viewer: std::cell::OnceCell<bool>,
+    phone: std::cell::OnceCell<bool>,
 }
 
 impl Seen<'_> {
-    /// Whether anyone can see this machine's screen: a screen of it is
-    /// attached, or a paired computer that opens it is connected and shows
-    /// it once its operator turns to it. That computer's desktop closes a
-    /// hidden screen's socket (PRD device-connect-iroh B63), so the attached
-    /// count alone reads a machine watched only from another computer as
-    /// watched by nobody. What is recorded meanwhile is drawn when that
+    /// Whether anyone can see what an agent of this machine opens: a screen
+    /// of it is attached, a phone is paired with it, connected now or not,
+    /// since the operator opens the app later, or a paired computer that
+    /// opens it is connected and shows it once its operator turns to it. That
+    /// computer's desktop closes a hidden screen's socket (PRD
+    /// device-connect-iroh B63), so the attached count alone reads a machine
+    /// watched only from another computer as watched by nobody. What is recorded meanwhile is drawn when that
     /// screen shows it. The work only a drawn screen starts
     /// (`renderers_drawn`) keeps reading the count.
     pub(crate) fn screen(&self) -> bool {
@@ -7037,18 +7093,24 @@ impl Seen<'_> {
     }
 
     /// Whether anyone can see this machine's pages: a desktop window or a
-    /// view that draws them, or the same connected paired computer, whose
-    /// app may turn out unable to draw them; the page then waits until a
-    /// screen that can shows it.
+    /// view that draws them, a paired phone, which draws an HTML file itself,
+    /// or the same connected paired computer, whose app may turn out unable
+    /// to draw them; the page then waits until a screen that can shows it.
     pub(crate) fn pages(&self) -> bool {
         self.attached_or_viewer(&self.screens.page_renderers)
     }
 
     fn attached_or_viewer(&self, attached: &AtomicUsize) -> bool {
         attached.load(Ordering::SeqCst) > 0
+            || self.phone()
             || *self
                 .viewer
                 .get_or_init(|| self.screens.peers.viewer_connected())
+    }
+
+    /// Whether a phone that is still let in is paired.
+    pub(crate) fn phone(&self) -> bool {
+        *self.phone.get_or_init(|| (self.screens.phone_let_in)())
     }
 
     /// A pane's query told only what can show its pages now.
