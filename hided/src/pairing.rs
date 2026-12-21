@@ -3346,6 +3346,7 @@ fn rows(
                 usage_days: link.as_ref().is_some_and(counts_usage),
                 agent_catalog: link.as_ref().is_some_and(answers_catalog),
                 project_kind: link.as_ref().is_some_and(answers_project_kind),
+                bot_talk: link.as_ref().is_some_and(talks_with_bots),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
@@ -3402,6 +3403,7 @@ fn rows(
                 usage_days: link.as_ref().is_some_and(counts_usage),
                 agent_catalog: link.as_ref().is_some_and(answers_catalog),
                 project_kind: link.as_ref().is_some_and(answers_project_kind),
+                bot_talk: link.as_ref().is_some_and(talks_with_bots),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
@@ -3500,6 +3502,12 @@ fn answers_project_kind(link: &Link) -> bool {
     link.agreed().has(hide_peer::protocol::hello::PROJECT_KIND)
 }
 
+/// Whether both builds of a connection named `bot_talk`: only then does a
+/// thread of one talk with a bot of the other (PRD bot-other-device).
+fn talks_with_bots(link: &Link) -> bool {
+    link.agreed().has(hide_peer::protocol::hello::BOT_TALK)
+}
+
 fn path_of(path: PathKind) -> PeerPath {
     match path {
         PathKind::Direct => PeerPath::Direct,
@@ -3545,6 +3553,7 @@ mod tests {
             usage_days: false,
             agent_catalog: false,
             project_kind: false,
+            bot_talk: false,
             path: None,
             reason: None,
             update: None,

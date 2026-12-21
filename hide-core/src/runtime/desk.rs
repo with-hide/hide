@@ -19,7 +19,9 @@
 //! end closes a waiting card as a refusal.
 
 mod ask;
+mod asked;
 pub(super) mod automation_threads;
+mod away;
 mod bot_files;
 pub(super) mod bots;
 mod conducting;
@@ -225,6 +227,13 @@ pub(super) struct Desk {
     agents: BTreeMap<AdapterId, (DeskAgentState, Option<String>)>,
     /// This machine's bots (`desk/bots.rs`).
     bots: bots::Bots,
+    /// What the devices that open this one were last told of its bots and
+    /// of the hidden seats they work in (`desk/asked.rs`); never stored.
+    asked: asked::Asked,
+    /// The bots each device told last, by its connection, held whether or not
+    /// this core knows the device yet (`away::desk_peer_bots_told`); never
+    /// stored, since a device tells them on every connection.
+    peer_told: BTreeMap<String, Vec<hide_peer_protocol::bots::Bot>>,
     /// What the catalog said of each agent when the bar was last composed.
     catalog: Vec<CatalogAgent>,
     threads: threads::Threads,
@@ -414,6 +423,9 @@ fn signed_in(provider: &crate::model::BackgroundAiProviderSnapshot) -> Option<bo
     }
 }
 
+pub use asked::AskedCall;
+pub(crate) use asked::passes as bot_message_passes;
+pub(crate) use away::{PeerBots, SeatGone};
 use seats::Host;
 
 /// The last turn that ended, for a read of the agent's record that lands
@@ -1083,7 +1095,10 @@ impl Runtime {
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
             DeskEvent::Approval(payload) => match self.desk_event_thread(payload.thread) {
-                Some(thread) => self.desk_answer(thread, payload),
+                Some(thread) => match self.desk_answer(thread, payload) {
+                    Ok(()) => true,
+                    Err(code) => refused(code),
+                },
                 None => refused("approval_unknown"),
             },
             DeskEvent::Restart(payload) => {
@@ -1638,9 +1653,7 @@ impl Runtime {
         // A person's `@` of another bot in the room makes that bot the new
         // thread's lead, on its own agent (PRD bot-to-bot-talk 3).
         let lead = match lead {
-            Some(lead) => {
-                Some(self.desk.bots.live(Some(&lead))?.id.clone()).filter(|lead| *lead != bot)
-            }
+            Some(lead) => Some(self.desk_callable(&lead)?).filter(|lead| *lead != bot),
             None => None,
         };
         // A source conversation runs on the bot's own settings and leaves
@@ -1832,17 +1845,28 @@ impl Runtime {
             return Err(code);
         }
         let centre = source == Some(crate::model::DeskThreadSource::Conversation);
-        let agent = selection.agent.ok_or("no_agent")?;
-        let stopped = self.desk_message_agent(
-            agent,
-            selection.profile.as_deref(),
-            centre,
-            opener.automation().is_some(),
-        )?;
+        // A bot of another device runs the thread there, on its own agent:
+        // no agent of this machine is asked (PRD bot-other-device).
+        let away = lead.filter(|lead| crate::desk::thread_store::away::is_away(lead));
+        let agent = match away {
+            Some(_) => None,
+            None => Some(selection.agent.ok_or("no_agent")?),
+        };
+        let selection = away.map_or(selection, |_| crate::model::DeskSelection::default());
+        let stopped = match agent {
+            Some(agent) => self.desk_message_agent(
+                agent,
+                selection.profile.as_deref(),
+                centre,
+                opener.automation().is_some(),
+            )?,
+            None => None,
+        };
         // A command Hide Bot keeps from this agent never goes (B32).
-        if hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
-            == hide_desk::commands::Kind::LeftOut
-        {
+        if agent.is_some_and(|agent| {
+            hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
+                == hide_desk::commands::Kind::LeftOut
+        }) {
             return Err("desk_command_left_out");
         }
         if !centre {
@@ -1867,6 +1891,7 @@ impl Runtime {
             conversation: Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            heard: Vec::new(),
         };
         let id = body.conversation.next_id();
         let named = if centre {
@@ -1891,7 +1916,7 @@ impl Runtime {
         let profile_name = selection
             .profile
             .as_deref()
-            .map(|id| self.desk_profile_name(agent, id));
+            .and_then(|id| Some(self.desk_profile_name(agent?, id)));
         let mut line = ThreadLine {
             bot: named_bot,
             intent,
@@ -1907,12 +1932,14 @@ impl Runtime {
             profile: selection.profile,
             profile_name,
             lead: lead.filter(|lead| *lead != bot).map(str::to_owned),
-            ..ThreadLine::new(at_ms, Some(agent), &named, &files)
+            ..ThreadLine::new(at_ms, agent, &named, &files)
         };
         // The thread belongs to the project its bot works in as it starts,
         // and keeps it whatever the bot's settings say later (operator
         // decision 2026-12-04); a thread another bot leads, that bot's.
-        if let Some(workspace) = self.desk_bot_working(line.seat_bot()) {
+        if away.is_none()
+            && let Some(workspace) = self.desk_bot_working(line.seat_bot())
+        {
             // A new line records nothing yet, so nothing need make room.
             line.record_project(
                 crate::desk::thread_store::ThreadProject {
@@ -1925,23 +1952,39 @@ impl Runtime {
         // The first post's author is the head message's, written here from
         // the one `opener` that the line's `opener` above copies for the
         // index, so the two never differ (D-29).
-        body.queued.push(DeskQueuedMessage {
-            id,
-            text: text.to_owned(),
-            at_ms,
-            mentions,
-            attachments: files,
-            once: false,
-            to_agent,
-            author: opener,
-            // A post's key is its thread's line's (`ThreadLine::intent`).
-            intent: None,
-            hotkey: None,
-            turn: None,
-            spoken,
-            call: None,
-            placed: false,
-        });
+        if away.is_some() {
+            // It waits for no seat here: it stands in the conversation from
+            // now, as a call placed when it was made does.
+            body.conversation.push(DeskItem::User {
+                id,
+                text: text.to_owned(),
+                at_ms,
+                mentions,
+                attachments: files,
+                author: opener,
+                intent: None,
+                spoken,
+                call: None,
+            });
+        } else {
+            body.queued.push(DeskQueuedMessage {
+                id,
+                text: text.to_owned(),
+                at_ms,
+                mentions,
+                attachments: files,
+                once: false,
+                to_agent,
+                author: opener,
+                // A post's key is its thread's line's (`ThreadLine::intent`).
+                intent: None,
+                hotkey: None,
+                turn: None,
+                spoken,
+                call: None,
+                placed: false,
+            });
+        }
         if centre {
             line.number = conversation::number(line.bot.as_deref())?;
         }
@@ -1949,7 +1992,13 @@ impl Runtime {
             self.desk_place_post(&mut line, &mut body, *initial)?;
         }
         let thread = self.desk.threads.create(line, body);
-        self.desk_fetch_adapter(thread, agent);
+        if let Some(away) = away {
+            self.desk_away_join(thread, away)?;
+            self.desk_away_hand(thread, away, id)?;
+        }
+        if let Some(agent) = agent {
+            self.desk_fetch_adapter(thread, agent);
+        }
         self.desk_threads_sweep();
         self.drop_left_thread_desks();
         Ok(thread)
@@ -2166,7 +2215,10 @@ impl Runtime {
         let asker = answers
             .then(|| self.desk.threads.line(thread)?.ask.as_ref()?.by.clone())
             .flatten()
-            .filter(|by| self.desk.bots.live(Some(by)).is_ok());
+            .filter(|by| {
+                self.desk.bots.live(Some(by)).is_ok()
+                    || crate::desk::thread_store::away::is_away(by)
+            });
         let to_agent = if answers {
             self.desk_answer_ask(
                 thread,
@@ -2353,6 +2405,7 @@ impl Runtime {
                 // Its notice says why it failed; the reply draws no end line.
                 self.finish_turn(seat, DeskReplyState::Stopped, None);
                 if let Some((thread, agent)) = turn {
+                    self.desk_asked_failed(thread, reason.as_deref());
                     self.push_notice(thread, DeskNotice::TurnFailed, Some(agent), reason);
                     if let Some(line) = self.desk.threads.line_mut(thread) {
                         line.stopped = Some(ThreadStopped::Failed);
@@ -2943,7 +2996,10 @@ impl Runtime {
             .and_then(|line| line.guest.as_ref())
             .map(|guest| guest.line);
         let guest = guest.and_then(|guest| self.desk_stop_seat(guest));
-        self.desk_stop_seat(thread).or(guest.map(|_| None))
+        let away = self.desk_away_stop(thread);
+        self.desk_stop_seat(thread)
+            .or(guest.map(|_| None))
+            .or(away.then_some(None))
     }
 
     fn desk_stop_seat(&mut self, thread: u64) -> Option<Option<DeskThreadCancelled>> {
@@ -3029,32 +3085,52 @@ impl Runtime {
         })
     }
 
+    /// The answer a phone gave a card of a thread, the window's own event
+    /// asked as a call ([`crate::model::DeskThreadApproval`]).
+    pub(super) fn desk_answer_card(
+        &mut self,
+        answer: crate::model::DeskThreadApproval,
+    ) -> Result<u64, &'static str> {
+        let thread = answer.thread;
+        self.desk_answer(
+            thread,
+            ApprovalPayload {
+                thread: Some(thread),
+                id: answer.id,
+                option: answer.option,
+                text: answer.text,
+            },
+        )?;
+        self.desk_changed();
+        Ok(thread)
+    }
+
     /// The operator's answer to a card of thread `thread` (D-92): the
     /// agent's option they pressed goes back to the agent as it is. A
     /// refusing one may carry `거절…`'s line, which stops the turn so the
     /// line reaches Hide Bot as the next message.
-    fn desk_answer(&mut self, thread: u64, payload: ApprovalPayload) -> bool {
+    fn desk_answer(&mut self, thread: u64, payload: ApprovalPayload) -> Result<(), &'static str> {
         let Some(seat) = self.desk_card_seat(thread, Some(payload.id)) else {
-            return refused("approval_unknown");
+            return Err("approval_unknown");
         };
         let Some(held) = self.desk.seats.get_mut(seat) else {
-            return refused("approval_unknown");
+            return Err("approval_unknown");
         };
         let Some(index) = held
             .approvals
             .iter()
             .position(|approval| approval.item == payload.id)
         else {
-            return refused("approval_unknown");
+            return Err("approval_unknown");
         };
         let options = &held.approvals[index].options;
         let pressed = match payload.option.as_deref() {
             Some(id) => match options.iter().find(|option| option.id == id) {
                 Some(option) => Some(option.clone()),
-                None => return refused("approval_option"),
+                None => return Err("approval_option"),
             },
             None if options.iter().any(|option| option.kind.rejects()) => {
-                return refused("approval_option");
+                return Err("approval_option");
             }
             None => None,
         };
@@ -3068,7 +3144,7 @@ impl Runtime {
             .as_ref()
             .is_some_and(|text| text.len() > MAX_REFUSAL_BYTES || !rejects)
         {
-            return refused("approval_text");
+            return Err("approval_text");
         }
         let approval = held.approvals.remove(index);
         if rejects {
@@ -3112,7 +3188,7 @@ impl Runtime {
         };
         self.set_approval(thread, payload.id, state, pressed, text);
         self.desk.threads.changed(thread);
-        true
+        Ok(())
     }
 
     /// `다시 시작` on thread `thread`: the agents are looked at again, the
@@ -3827,7 +3903,7 @@ impl Runtime {
         self.desk
             .threads
             .line(thread)
-            .and_then(|line| line.host)
+            .and_then(ThreadLine::host_here)
             .unwrap_or(thread)
     }
 
@@ -3904,6 +3980,7 @@ impl Runtime {
             notice,
             agent,
             detail,
+            bot: None,
         });
         // The notice is the read mark even if no reply was written.
         if matches!(
@@ -3911,6 +3988,26 @@ impl Runtime {
             DeskNotice::TurnFailed | DeskNotice::HostStopped | DeskNotice::SwitchFailed
         ) && let Some(line) = self.desk.threads.line_mut(thread)
         {
+            line.mark_for_reading(id);
+        }
+        self.desk.threads.changed(thread);
+    }
+
+    /// Thread `thread` says that a message never reached `bot`, a bot of
+    /// another device, and why (`DeskNotice::BotRefused`).
+    fn push_bot_refused(&mut self, thread: u64, bot: &str, code: &str) {
+        let Some(body) = self.desk.threads.body_mut(thread) else {
+            return;
+        };
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Notice {
+            id,
+            notice: DeskNotice::BotRefused,
+            agent: None,
+            detail: Some(code.to_owned()),
+            bot: Some(bot.to_owned()),
+        });
+        if let Some(line) = self.desk.threads.line_mut(thread) {
             line.mark_for_reading(id);
         }
         self.desk.threads.changed(thread);
@@ -4073,9 +4170,18 @@ impl Runtime {
         // A guest's reply joins the thread it takes part in, and a turn of a
         // talk that called nobody ends that talk (PRD bot-to-bot-talk).
         let reply = self.desk.ended.back().and_then(|ended| ended.reply);
+        self.desk_asked_turn_ended(thread, turn.message, reply, talked.done);
         self.desk_talk_turn_ended(thread, reply, talked);
-        // The turn's end is read by Hide AI as a session's (D-01, D-03).
-        self.desk_label_turn(thread, false);
+        // The turn's end is read by Hide AI as a session's (D-01, D-03); a
+        // hidden seat's where its thread is, on the device that called.
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_none_or(|line| line.asked.is_none())
+        {
+            self.desk_label_turn(thread, false);
+        }
         self.compose_desk_live();
     }
 
@@ -4865,6 +4971,9 @@ impl Runtime {
                     ));
                     return false;
                 }
+                if self.desk_asked_refuses(seat, thread, &rpc_id, &options) {
+                    return false;
+                }
                 // A guest's card stands in the thread it takes part in
                 // (PRD bot-to-bot-talk 5), answered there.
                 let thread = self.desk_card_thread(thread);
@@ -4891,6 +5000,7 @@ impl Runtime {
                     refusal: None,
                     runs: card.runs,
                     plan_runs: card.plan_runs,
+                    bot: None,
                 });
                 self.desk_mark_item(thread, id);
                 if let Some(held) = self.desk.seats.get_mut(seat) {
@@ -5164,6 +5274,7 @@ impl Runtime {
             bots,
             spoken_posts: true,
             bot_talk: true,
+            device_bots: self.desk_device_bots(),
         }));
         self.compose_desk_threads();
         // The section is composed once the worker stands.
@@ -5910,6 +6021,7 @@ impl Runtime {
                 conversation: Conversation::default(),
                 queued: Vec::new(),
                 settled_ask: 0,
+                heard: Vec::new(),
             },
         )
     }
@@ -6234,10 +6346,16 @@ mod tests {
     /// A runtime whose Desk worker is a channel the test reads, with every
     /// agent switched on in the catalog and ready.
     pub(super) fn runtime(root: &std::path::Path) -> (Runtime, Receiver<Order>) {
+        runtime_on(root, "test-node")
+    }
+
+    /// [`runtime`] of the machine whose own node is `node`: a second
+    /// machine's core beside the first.
+    pub(super) fn runtime_on(root: &std::path::Path, node: &str) -> (Runtime, Receiver<Order>) {
         let state = root.join("state");
         hide_platform::fs::private::create_dir_all(&state).unwrap();
         let options: crate::model::CoreOptions = serde_json::from_value(json!({
-            "schema_version": crate::model::SCHEMA_VERSION, "node_id": "test-node", "home": root,
+            "schema_version": crate::model::SCHEMA_VERSION, "node_id": node, "home": root,
             "app_state_path": state.join("app.json"),
         }))
         .unwrap();
@@ -7798,6 +7916,7 @@ mod tests {
                 refusal: None,
                 runs: Vec::new(),
                 plan_runs: Vec::new(),
+                bot: None,
             }
         );
 
@@ -7811,6 +7930,64 @@ mod tests {
                 state: DeskApprovalState::Waiting,
                 ..
             }
+        ));
+    }
+
+    /// A phone's answer to a card of the test's thread, as hided asks it.
+    fn phone_answer(
+        runtime: &mut Runtime,
+        mut answer: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        answer["thread"] = json!(runtime.test_thread());
+        let call = serde_json::from_value(json!({ "approval": answer })).expect("an answer");
+        runtime
+            .desk_thread_call(call, crate::product_analytics::ActiveSurface::Phone)
+            .map(|(value, _, _)| value)
+    }
+
+    /// PRD bot-other-device 6: a phone's answer goes to the agent as the
+    /// window's does, its refusing line with it, and one the card cannot take
+    /// says why and leaves the card waiting.
+    #[test]
+    fn a_phones_answer_goes_to_the_agent_as_the_windows_does() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, _) = talking(root.path());
+        let id = ask(&mut runtime);
+        for (answer, code) in [
+            (
+                json!({"id": id, "option": "allow-forever"}),
+                "approval_option",
+            ),
+            (json!({"id": id}), "approval_option"),
+            (
+                json!({"id": id, "option": "allow-once", "text": "go"}),
+                "approval_text",
+            ),
+            (
+                json!({"id": id + 1, "option": "allow-once"}),
+                "approval_unknown",
+            ),
+        ] {
+            assert_eq!(phone_answer(&mut runtime, answer), Err(code.to_owned()));
+        }
+        assert_eq!(answers(&received), Vec::<Value>::new());
+        let thread = runtime.test_thread();
+        assert_eq!(
+            phone_answer(
+                &mut runtime,
+                json!({"id": id, "option": "reject-once", "text": "keep it"})
+            ),
+            Ok(json!({ "thread": thread }))
+        );
+        assert_eq!(answers(&received), [selected("reject-once")]);
+        assert!(matches!(
+            card(&runtime, id),
+            DeskItem::Approval {
+                state: DeskApprovalState::Rejected,
+                chosen: Some(ChoiceKind::RejectOnce),
+                refusal: Some(line),
+                ..
+            } if line == "keep it"
         ));
     }
 
@@ -7848,6 +8025,10 @@ mod tests {
             "desk_approval",
             json!({"id": id, "option": "reject-once"})
         ));
+        assert_eq!(
+            phone_answer(&mut runtime, json!({"id": id, "option": "reject-once"})),
+            Err("approval_unknown".to_owned())
+        );
         assert!(request(&mut runtime, "rm -rf /tmp/x").is_some());
 
         let once = request(&mut runtime, "touch y").unwrap();

@@ -1227,6 +1227,14 @@ pub fn usage_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'
     }
 }
 
+/// Whether `machine` may read this machine's bots and call them (PRD
+/// bot-other-device): only while it holds an active grant to open this one,
+/// which already lets it write to and read every thread here on its screen.
+/// A grant paused or taken back takes the bots with it.
+pub fn bots_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    usage_admit(machine)
+}
+
 /// What a delivery command another core's agent asks is, to a machine that
 /// only answers ([`CoreStanding::Answers`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1881,6 +1889,7 @@ mod tests {
             usage_days: false,
             agent_catalog: false,
             project_kind: false,
+            bot_talk: false,
             path: None,
             reason: None,
             update: None,

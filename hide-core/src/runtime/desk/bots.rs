@@ -421,7 +421,18 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(crate::desk::thread_store::ThreadLine::seat_bot);
-        self.desk_bot_seat_of(self.desk.bots.owner(named))
+        let mut seat = self.desk_bot_seat_of(self.desk.bots.owner(named));
+        // At work for another device it calls no bot of a third, so it is
+        // told of none (`desk_asked_call`).
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.asked.is_some())
+        {
+            seat.brief.others.retain(|other| other.device.is_none());
+        }
+        seat
     }
 
     /// What a session of bot `bot` takes from it, a new post's opened ahead
@@ -447,10 +458,29 @@ impl Runtime {
             .live()
             .filter(|other| other.id != bot.id)
             .map(|other| hide_desk::OtherBot {
+                device: None,
                 id: other.id.clone(),
                 name: other.name.clone(),
                 role: other.role(),
             })
+            // And the bots of the devices this one opens, which it calls by
+            // their device too (PRD bot-other-device), whether or not each is
+            // connected now: a call to one that is not says so. At most as
+            // many again, whatever the devices; `hide bot list` names all.
+            .chain(
+                self.desk_device_bots()
+                    .into_iter()
+                    .filter_map(|other| {
+                        let (device, id) = crate::desk::thread_store::away::away_parts(&other.id)?;
+                        Some(hide_desk::OtherBot {
+                            device: Some((device.to_owned(), other.device.clone())),
+                            id: id.to_owned(),
+                            name: other.name.clone(),
+                            role: other.role.clone(),
+                        })
+                    })
+                    .take(hide_peer_protocol::bots::MAX_BOTS),
+            )
             .collect();
         let brief = hide_desk::BotBrief {
             name: (!bot.is_default()).then(|| bot.name.clone()),
@@ -1306,11 +1336,12 @@ impl Runtime {
         // A thread's guest seat goes with it (PRD bot-to-bot-talk 3).
         let guests: Vec<u64> = numbers
             .iter()
-            .filter_map(|number| Some(self.desk.threads.line(*number)?.guest.as_ref()?.line))
+            .filter_map(|number| self.desk.threads.line(*number)?.guest.as_ref()?.seat_line())
             .filter(|guest| !numbers.contains(guest))
             .collect();
         let joined: Vec<u64> = numbers.iter().copied().chain(guests).collect();
         let numbers = joined.as_slice();
+        self.desk_away_gone(numbers);
         let seats: Vec<(usize, bool)> = self
             .desk
             .seats

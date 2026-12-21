@@ -44,6 +44,7 @@ An automation run is a talk's start, so a run whose count ran out waits on its l
 A bot calls by id with `hide thread call <bot> --body <text> --intent <key>`: from its conversation it opens a thread that bot leads through `thread open`'s path and caps, or with `--thread` speaks in one that room opened; from a thread it speaks there.
 The words' `@name` is drawn and never read.
 Every seat's first message names the machine's other bots with the first sentence of their words (`hide_desk::OtherBot`, `ROLE_CHARS`), so a bot knows whom it can call, and a change of them reaches a running session as an edit of its words does.
+A bot of another device, which the roster names too, takes part and is called by [ADR 0072](0072-bots-of-another-device.md).
 
 ### On the wire
 

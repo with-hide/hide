@@ -1212,6 +1212,15 @@ pub(crate) struct Stored {
         deserialize_with = "named_leniently"
     )]
     pub named: Vec<NamedSession>,
+    /// The bots each device this one opens last told (PRD
+    /// bot-other-device), at most the devices it is paired with, 32 bots
+    /// each. An older Hide reads past the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_bots: Vec<crate::runtime::PeerBots>,
+    /// The hidden seats of other devices whose thread here is gone, until
+    /// each device has heard it. An older Hide reads past the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seats_gone: Vec<crate::runtime::SeatGone>,
     /// Migration input only. Older builds left unowned tabs under `views`.
     /// Never opened on directly, omitted once drained.
     #[serde(
@@ -3883,6 +3892,7 @@ mod tests {
                 refusal: None,
                 runs: Vec::new(),
                 plan_runs: Vec::new(),
+                bot: None,
             }]
         );
         // What this build writes, an older one reads past: no value it
@@ -3903,6 +3913,7 @@ mod tests {
                         refusal: None,
                         runs: Vec::new(),
                         plan_runs: Vec::new(),
+                        bot: None,
                     }],
                     ..Conversation::default()
                 },
@@ -3952,6 +3963,7 @@ mod tests {
             refusal: None,
             runs: Vec::new(),
             plan_runs: Vec::new(),
+            bot: None,
         };
         assert!(card.text_bytes() > MAX_OPTIONS * MAX_OPTION_ID_BYTES);
         let mut stored = Stored::default();

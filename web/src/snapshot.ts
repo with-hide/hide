@@ -3659,7 +3659,7 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener; /** Spoken in talk mode; absent when typed and from an older core. */ spoken?: boolean };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent; `restart_in_room`: in a bot's conversation it starts with a command that starts the agent's session over (`[desk] restart`), so it was not sent and the room starts over with `새 주제로 시작` (mission-163); `switch_failed`: the agent picked for the thread could not open, so it stays on its own agent, held, `agent` naming the one that failed. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap" | "guest_joined" | "guest_left" | "seats_full";
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap" | "guest_joined" | "guest_left" | "seats_full" | "bot_refused";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 /**
  * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
@@ -3729,9 +3729,9 @@ export type DeskItem =
    * pressed (null on a card kept from before it was sent), and `refusal` the
    * line the operator sent with 거절.
    */
-  | { kind: "approval"; id: number; card: DeskCardKind; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null; /** The command lines the line would have Hide run in `folder`, each whole (a `hide wait run`, a plan's run waits, mission-151); absent when none and from an older core. */ runs?: string[]; /** The command lines the plan the line reads would have Hide run in the mission's checkout, each whole; absent when none and from an older core. */ plan_runs?: string[] }
+  | { kind: "approval"; id: number; card: DeskCardKind; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null; /** The command lines the line would have Hide run in `folder`, each whole (a `hide wait run`, a plan's run waits, mission-151); absent when none and from an older core. */ runs?: string[]; /** The command lines the plan the line reads would have Hide run in the mission's checkout, each whole; absent when none and from an older core. */ plan_runs?: string[]; /** The bot of another device whose agent asks (`DeskDeviceBot.id`): the command runs there and the answer (`desk_approval`, as any card's) applies there; absent for this machine's bots and from an older core. */ bot?: string }
   /** `detail` is the install's last line, the sign-in command for `login_needed`, or the agent's own reason for `turn_failed` when it gave one. */
-  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
+  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null; /** On `bot_refused`, the bot of another device the message never reached (`DeskDeviceBot.id`), `detail` its code (`desk_bot_unknown`, `desk_off`, `agent_not_ready`, `machine_not_permitted`, `update_needed`); absent on every other and from an older core. */ bot?: string }
   /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
   | { kind: "handed"; id: number; thread?: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
   /** A letter a session the thread started sent the thread, its parent (PRD Hide Bot 2 B16): the sender's line, not the operator's post; `body` the whole letter, absent when it is its first line. */
@@ -3753,7 +3753,7 @@ export type DeskItem =
    * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
    * their own words.
    */
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean; /** Hide's own question for using the screen: the desktop host's request its mini binds to (mission-156 takeover); absent for the agent's own. */ screen?: string }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean; /** Hide's own question for using the screen: the desktop host's request its mini binds to (mission-156 takeover); absent for the agent's own. */ screen?: string; /** The bot of another device that asks, or whose work Hide asks about (`DeskDeviceBot.id`); absent for this machine's bots and from an older core. */ bot?: string; /** Hide's own question about work that went when that bot's device stopped: `choices` holds the two answers (go on, stop), answered as any question's (`send` with `ask`, `way` `choice`). */ lost?: DeskLostWork }
   /**
    * The operator answered a question of a mission the thread records (mission-149), written by the core where it was
    * given: `question` the decision's own words (cut at 512 bytes), `answer` as the mission took it, `option` the one
@@ -4139,7 +4139,34 @@ export type DeskSection = {
   spoken_posts?: boolean;
   /** This core lets bots call bots and a person call another bot with `@` (PRD bot-to-bot-talk): a window sends `send.to` and `talk_more` only then, since an older core refuses them. */
   bot_talk?: boolean;
+  /** The bots of the devices this one opens that run a Hide of their own (PRD bot-other-device), which the `@` menu lists after `bots`, the ones that cannot be reached now included; `id` is what `send.to` takes. Absent while there are none and from an older core. */
+  device_bots?: DeskDeviceBot[];
 };
+
+/** Why a bot of another device cannot be called now (`desk_bot_unreachable`): its device is not connected, may not be opened, runs a Hide too old for it, or keeps no such bot now. */
+export type DeskBotUnreachable = "not_connected" | "not_permitted" | "update_needed" | "gone";
+
+/**
+ * A bot of another device, as the `@` menu lists it and as a thread it takes part in names it (PRD bot-other-device). `id` is
+ * `core:<device id>:bot:<its id there>`: what a row's `lead` and `participants`, a reply's `bot`, a call's `to`, a card's `bot`,
+ * an ask's `asker` and a send's `to` name it by, so one lookup over `bots` and this answers all of them.
+ */
+export type DeskDeviceBot = {
+  id: string;
+  device_id: string;
+  /** The device's name, drawn beside the bot's. */
+  device: string;
+  name: string;
+  /** Its face; absent for that device's default bot, which wears Hide's icon, and for one this build cannot draw. */
+  look?: DeskBotLook;
+  /** The first sentence of its words, in the menu's list alone. */
+  role?: string;
+  /** Absent while a message reaches it. */
+  unreachable?: DeskBotUnreachable;
+};
+
+/** The work of a bot of another device that went when its device stopped, on the question Hide asks about it (PRD bot-other-device, 화면 5): when this machine heard of it. */
+export type DeskLostWork = { at_unix_ms: number };
 
 /** A bot's drawn face (D-19): one of seven animals (`desk_bot_animal`) on one of seven tile colours (`desk_bot_color`). */
 export type DeskBotAnimal = "fox" | "cat" | "otter" | "penguin" | "rabbit" | "frog" | "koala";
@@ -4430,6 +4457,10 @@ export type DeskThreadRow = {
   participants?: DeskThreadParticipant[];
   /** Its talk between bots (`주고받기 used / total`, `받으면 끝`); absent while bots never called each other in it and from an older core. */
   talk?: DeskThreadTalk;
+  /** The bots of other devices that take or took part in it, by the id its lead, participants, replies, calls and cards name (PRD bot-other-device), kept once one left; absent while there are none and from an older core. */
+  device_bots?: DeskDeviceBot[];
+  /** The device whose connection it waits for: a bot of it has work, an answer or a card of this thread under way there while the two are not connected (화면 4). It goes on by itself, and a card of that device takes no answer meanwhile; absent otherwise. */
+  reconnecting?: { device_id: string; device: string };
   rev: number;
 };
 
@@ -4484,6 +4515,10 @@ export type DeskThreadAsk = {
   asker?: string;
   /** The thread a guest's card stands in, when `thread` is the guest's own seat (PRD bot-to-bot-talk 5); absent for every other line. */
   in_thread?: number;
+  /** `asker` when it is a bot of another device (PRD bot-other-device): its name, face and device, and why no answer reaches it now; absent for this machine's bots. */
+  device_bot?: DeskDeviceBot;
+  /** Hide asks about work that went when that bot's device stopped (화면 5), the card's own `lost`; absent for every other line. */
+  lost?: DeskLostWork;
 };
 
 /**

@@ -669,6 +669,7 @@ mod tests {
                         screen_host: None,
                         call: None,
                         by: None,
+                        lost: None,
                     })
                 }
                 3 => line.line_since_ms = Some(17),

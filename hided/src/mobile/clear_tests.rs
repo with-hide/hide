@@ -486,6 +486,8 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
                 },
                 asker: None,
                 in_thread: None,
+                device_bot: None,
+                lost: None,
                 more: false,
             })
             .collect(),

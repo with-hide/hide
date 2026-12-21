@@ -63,6 +63,8 @@ fn bots(asks: &[&str]) -> PhoneBots {
                 },
                 asker: None,
                 in_thread: None,
+                device_bot: None,
+                lost: None,
                 more: false,
             })
             .collect(),

@@ -284,9 +284,12 @@ pub struct BotBrief {
     pub others: Vec<OtherBot>,
 }
 
-/// Another bot a seat can call (`hide thread call <id>`).
+/// Another bot a seat can call (`hide thread call <id>`), one of another
+/// device with `--device <device id>` (PRD bot-other-device).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OtherBot {
+    /// The device it is on, by its id and its name; none for this machine's.
+    pub device: Option<(String, String)>,
     pub id: String,
     pub name: String,
     /// The first sentence of its words, cut; none when it has none.
@@ -348,15 +351,22 @@ fn bot_block(brief: &BotBrief) -> Option<String> {
     }
     if !brief.others.is_empty() {
         block.push_str(
-            "\nThe operator's other bots, which you can call by id with `hide thread call <id> --body <text> --intent <key>` when their role fits the work (each call counts toward the talk's limit):\n",
+            "\nThe operator's other bots, which you can call by id with `hide thread call <id> --body <text> --intent <key>` when their role fits the work (each call counts toward the talk's limit), one on another device with the `--device` written beside it:\n",
         );
         for other in &brief.others {
             let role = other
                 .role
                 .as_deref()
                 .map_or_else(|| "no role written".to_owned(), recent_line);
+            let device = other
+                .device
+                .as_ref()
+                .map(|(id, name)| {
+                    format!(" --device {}) on {}", recent_line(id), recent_line(name))
+                })
+                .unwrap_or_else(|| ")".to_owned());
             block.push_str(&format!(
-                "- {} ({}): {role}\n",
+                "- {} ({}{device}: {role}\n",
                 recent_line(&other.name),
                 recent_line(&other.id)
             ));
@@ -780,11 +790,13 @@ mod tests {
             memory: Some("<memory>runs nextest</memory>".into()),
             others: vec![
                 OtherBot {
+                    device: None,
                     id: "b2".into(),
                     name: "마케팅".into(),
                     role: Some("공지와 출시 문구를 맡아요.".into()),
                 },
                 OtherBot {
+                    device: None,
                     id: "b3".into(),
                     name: "개발".into(),
                     role: None,

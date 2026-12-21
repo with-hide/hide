@@ -101,7 +101,28 @@ impl Runtime {
             .filter(|bot| own.is_none_or(|own| bot.id == own))
             .map(|bot| json!({"id": bot.id, "name": bot.name, "agent": bot.agent}))
             .collect();
-        Ok(json!({"bots": bots}))
+        let mut answer = json!({"bots": bots});
+        // A caller of this machine calls the bots of the devices it opens
+        // too; an outside connection talks with its own bot alone.
+        let on_devices = match talker {
+            None => self.desk_device_bots(),
+            Some(_) => Vec::new(),
+        };
+        if !on_devices.is_empty() {
+            answer["device_bots"] = on_devices
+                .iter()
+                .map(|bot| {
+                    json!({
+                        "id": crate::desk::thread_store::away::away_parts(&bot.id)
+                            .map(|(_, id)| id),
+                        "device_id": bot.device_id, "device": bot.device,
+                        "name": bot.name, "role": bot.role,
+                        "unreachable": bot.unreachable,
+                    })
+                })
+                .collect();
+        }
+        Ok(answer)
     }
 
     /// Why a wait on thread `thread`, read through item `after`, ends now

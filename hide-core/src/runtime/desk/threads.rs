@@ -1019,7 +1019,8 @@ impl Threads {
         let gone: Vec<u64> = swept
             .iter()
             .flat_map(|line| {
-                std::iter::once(line.number).chain(line.guest.as_ref().map(|guest| guest.line))
+                std::iter::once(line.number)
+                    .chain(line.guest.as_ref().and_then(|guest| guest.seat_line()))
             })
             .collect();
         let stays_over = swept.len() < over;
@@ -2064,7 +2065,9 @@ impl Runtime {
                 })
                 .max(),
             last_reply_at_unix_ms: line.last_reply_at_ms,
-            agent: line.agent,
+            agent: line
+                .agent
+                .or_else(|| self.desk_away_runs(line).and_then(|(agent, ..)| agent)),
             title: shown_title(line, self.agent_summary()),
             text: line.text.clone(),
             text_cut: line.text_cut,
@@ -2126,6 +2129,8 @@ impl Runtime {
             lead: line.lead.clone(),
             participants: self.desk_thread_participants(line, facts, state),
             talk: super::talk::row_talk(line),
+            device_bots: self.desk_thread_device_bots(line),
+            reconnecting: self.desk_thread_reconnecting(line),
         }
     }
 
@@ -2367,7 +2372,7 @@ impl Runtime {
                 })
                 // A guest's seat keeps its words while its thread does,
                 // which hands it words (PRD bot-to-bot-talk 3).
-                || self.desk.threads.line(number).and_then(|line| line.host).is_some_and(|host| {
+                || self.desk.threads.line(number).and_then(ThreadLine::host_here).is_some_and(|host| {
                     self.desk.threads.line(host).is_some_and(|line| {
                         has_work(line, fact(host)) || super::talk::owes(line)
                     })
@@ -2382,6 +2387,7 @@ impl Runtime {
             .filter(|number| keep(*number))
             .collect();
         self.desk.threads.evict(|number| kept.contains(&number));
+        self.desk_asked_moved();
     }
 
     /// The newest threads but `thread`, which a new session of it is told
@@ -2868,6 +2874,12 @@ impl Runtime {
         } else {
             AskOf::Other
         };
+        let asker = line
+            .ask
+            .as_ref()
+            .and_then(|own| own.by.clone())
+            .filter(|_| matches!(ask_kind, AskOf::Bot))
+            .or_else(|| line.lead.clone());
         DeskThreadAsk {
             id: ask_id(line.number, item),
             thread: line.number,
@@ -2888,13 +2900,14 @@ impl Runtime {
                 .collect(),
             screen,
             more: super::talk::more_stands(line),
-            asker: line
+            device_bot: self.desk_line_device_bot(line, asker.as_deref()),
+            asker,
+            in_thread: line.host_here(),
+            lost: line
                 .ask
                 .as_ref()
-                .and_then(|own| own.by.clone())
                 .filter(|_| matches!(ask_kind, AskOf::Bot))
-                .or_else(|| line.lead.clone()),
-            in_thread: line.host,
+                .and_then(|own| own.lost),
         }
     }
 
@@ -3327,11 +3340,26 @@ impl Runtime {
         // would go first: it stays while its automation does (round-3
         // decision 15).
         let woken = self.automation_threads();
+        // The hidden seats of a thread that goes are told so (PRD
+        // bot-other-device), read before its line is gone.
+        let away: Vec<(u64, Vec<super::away::SeatGone>)> = self
+            .desk
+            .threads
+            .listed()
+            .map(|line| (line.number, super::away::seats_of(line)))
+            .filter(|(_, seats)| !seats.is_empty())
+            .collect();
         self.desk.threads.sweep(|line| {
             (line.reporting && line.last_reply.is_some())
                 || has_work(line, facts.get(&line.number).unwrap_or(&none))
                 || woken.contains(&line.number)
         });
+        let gone = away
+            .into_iter()
+            .filter(|(number, _)| self.desk.threads.line(*number).is_none())
+            .flat_map(|(_, seats)| seats)
+            .collect();
+        self.desk_away_seats_gone(gone);
     }
 
     /// The `@` menu's threads (D-14): each bot's newest
@@ -3695,6 +3723,8 @@ mod tests {
             guest: None,
             host: None,
             talk: None,
+            away: Vec::new(),
+            asked: None,
         }
     }
 
@@ -4025,6 +4055,7 @@ mod tests {
                 conversation: crate::desk::Conversation::default(),
                 queued: Vec::new(),
                 settled_ask: 0,
+                heard: Vec::new(),
             };
             let source =
                 (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);
