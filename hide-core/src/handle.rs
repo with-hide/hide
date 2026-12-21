@@ -1428,10 +1428,13 @@ impl Core {
 
     /// Takes in a message about bots of the core of machine `key`; its
     /// answer is written once what it changed is on disk
-    /// ([`crate::core_calls::BotTaking::settle`]).
+    /// ([`crate::core_calls::BotTaking::settle`]). `granted` is whether this
+    /// machine's record of its grants lets that machine open it now, which
+    /// the paired machines' list may say later.
     pub fn bot_message(
         &self,
         key: &str,
+        granted: bool,
         message: hide_peer_protocol::core::CoreMessage,
     ) -> crate::core_calls::BotTaking {
         use hide_peer_protocol::core::CoreMessage;
@@ -1453,7 +1456,9 @@ impl Core {
             };
         }
         let target = lock_recover(&self.runtime).desk_bot_message_thread(key, &message);
-        let taken = self.desk_with_words(target, |runtime| runtime.desk_bot_message(key, &message));
+        let taken = self.desk_with_words(target, |runtime| {
+            runtime.desk_bot_message(key, granted, &message)
+        });
         notify_change(self);
         crate::core_calls::BotTaking { id, taken }
     }

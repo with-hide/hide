@@ -208,8 +208,10 @@ pub trait Cores: Send + Sync + 'static {
     fn bots(&self, key: &str) -> BotOutbox;
     /// Takes in a message about bots machine `key` sent: the answer to write
     /// back once it is on disk, and none when the message takes none or this
-    /// core's own store failed and it is to come again.
-    fn bot_message(&self, key: &str, message: CoreMessage) -> Option<CoreMessage>;
+    /// core's own store failed and it is to come again. `granted` is whether
+    /// that machine holds an active grant to open this one, read from the
+    /// record as the message comes: the core is told of a pairing later.
+    fn bot_message(&self, key: &str, granted: bool, message: CoreMessage) -> Option<CoreMessage>;
     /// A bot of machine `key` at work for a thread here calls a bot in it.
     fn bot_call(&self, key: &str, call: Value) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
@@ -266,8 +268,8 @@ impl Cores for CoreHandle {
         self.bot_outbox(key)
     }
 
-    fn bot_message(&self, key: &str, message: CoreMessage) -> Option<CoreMessage> {
-        CoreHandle::bot_message(self, key, message)?.settle(LETTER_WITHIN)
+    fn bot_message(&self, key: &str, granted: bool, message: CoreMessage) -> Option<CoreMessage> {
+        CoreHandle::bot_message(self, key, granted, message)?.settle(LETTER_WITHIN)
     }
 
     fn bot_call(&self, key: &str, call: Value) -> Result<Value, String> {
@@ -1227,10 +1229,16 @@ impl PeerCore {
                 }
                 None
             }
+            // Bots of a machine this one opened no stream to are no answer
+            // to anything, and are held nowhere, as its work is not.
+            CoreMessage::Bots { .. } if !mine => {
+                record("peer_core.bots_refused", &key, Value::Null);
+                None
+            }
             // What two machines say about each other's bots: the core judges
-            // each by how the machine stands and by the seat it names. Taken
-            // in order, one at a time, as a letter is, since a later one can
-            // rest on what an earlier one made.
+            // each by the grant this machine's record holds now and by the
+            // seat it names. Taken in order, one at a time, as a letter is,
+            // since a later one can rest on what an earlier one made.
             message @ (CoreMessage::Bots { .. }
             | CoreMessage::BotSaid { .. }
             | CoreMessage::BotTaken { .. }
@@ -1246,9 +1254,13 @@ impl PeerCore {
                     }
                     _ => None,
                 };
+                let granted = self
+                    .host
+                    .peers()
+                    .is_some_and(|peers| peers.granting(&key).state == GrantState::Active);
                 let core = Arc::clone(&self.core);
                 let answer = match tokio::task::spawn_blocking(move || {
-                    core.bot_message(&hex, message)
+                    core.bot_message(&hex, granted, message)
                 })
                 .await
                 {
@@ -1455,26 +1467,28 @@ impl PeerCore {
         }
     }
 
-    /// Tells machine `key` this machine's bots on the stream it opened, when
-    /// that stream was not told them so: whole, on each stream and on a
-    /// change. Whether they still have to be told, the stream being full.
-    fn tell_bots(&self, key: &PeerKey, bots: Vec<hide_peer::protocol::bots::Bot>) -> bool {
+    /// Tells machine `key` this machine's bots on each stream it opened that
+    /// was not told them so: whole, on each stream and on a change. More than
+    /// one stands while the connection before a restart there has not ended
+    /// here yet. Whether they still have to be told, a stream being full.
+    fn tell_bots(&self, key: &PeerKey, bots: &[hide_peer::protocol::bots::Bot]) -> bool {
         let mut open = lock(&self.open);
-        let Some(stream) = open
-            .get_mut(key)
-            .and_then(|streams| streams.iter_mut().find(|stream| !stream.mine))
-            .filter(|stream| stream.bots.as_ref() != Some(&bots))
-        else {
-            return false;
-        };
-        let told = stream
-            .out
-            .try_send(CoreMessage::Bots { bots: bots.clone() })
-            .is_ok();
-        if told {
-            stream.bots = Some(bots);
+        let mut waits = false;
+        for stream in open.get_mut(key).into_iter().flatten() {
+            if stream.mine || stream.bots.as_deref() == Some(bots) {
+                continue;
+            }
+            let bots = bots.to_vec();
+            let told = stream
+                .out
+                .try_send(CoreMessage::Bots { bots: bots.clone() })
+                .is_ok();
+            if told {
+                stream.bots = Some(bots);
+            }
+            waits |= !told;
         }
-        !told
+        waits
     }
 
     async fn send_waiting(&self, key: PeerKey) {
@@ -1488,7 +1502,7 @@ impl PeerCore {
         let Some(out) = self.out(&key) else {
             return;
         };
-        let retold = bots.bots.is_some_and(|told| self.tell_bots(&key, told));
+        let retold = bots.bots.is_some_and(|told| self.tell_bots(&key, &told));
         let mut waiting: Vec<(String, CoreMessage)> = letters
             .into_iter()
             .map(|letter| (letter.id.clone(), letter_out(letter)))
@@ -1848,6 +1862,8 @@ mod tests {
         /// ones, past which it keeps every one.
         bots: Mutex<HashMap<String, BotOutbox>>,
         bot_messages: Mutex<Vec<(String, CoreMessage)>>,
+        /// What the record said of each of their machines' grants.
+        bot_grants: Mutex<Vec<bool>>,
         bot_keeps: Mutex<VecDeque<bool>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
@@ -1955,7 +1971,13 @@ mod tests {
             lock(&self.bots).get(key).cloned().unwrap_or_default()
         }
 
-        fn bot_message(&self, key: &str, message: CoreMessage) -> Option<CoreMessage> {
+        fn bot_message(
+            &self,
+            key: &str,
+            granted: bool,
+            message: CoreMessage,
+        ) -> Option<CoreMessage> {
+            lock(&self.bot_grants).push(granted);
             let id = bot_message_id(&message);
             // An answered message waits no longer, as in the core.
             if let CoreMessage::BotTaken { id } = &message
@@ -3203,6 +3225,37 @@ mod tests {
             .until("the renamed bot", |core| told(core) == ["빌드", "밤 빌드"])
             .await;
         assert!(told(&pair.pc_core).is_empty());
+
+        // The Mac's Hide started again: it opened another stream before the
+        // one it had ended here, and is told on that one too.
+        let mac = PeerKey::from_hex(&pair.mac_key).unwrap();
+        let (again, mut heard) = mpsc::channel(OUTBOUND);
+        lock(&pair.pc_service.open)
+            .get_mut(&mac)
+            .expect("the Mac's stream")
+            .push(Open {
+                id: u64::MAX,
+                out: again,
+                standing: Arc::default(),
+                mine: false,
+                bots: None,
+            });
+        pair.pc_service.outbox_moved();
+        assert_eq!(
+            within("the bots on the new stream", heard.recv()).await,
+            Some(CoreMessage::Bots {
+                bots: vec![a_bot("밤 빌드")]
+            })
+        );
+        assert_eq!(told(&pair.mac_core), ["빌드", "밤 빌드"]);
+
+        // Bots of a machine this one opened no stream to are held nowhere.
+        let (out, _answers) = mpsc::channel(OUTBOUND);
+        let stray = CoreMessage::Bots {
+            bots: vec![a_bot("낯선 봇")],
+        };
+        assert_eq!(pair.pc_service.take(mac, stray, &out, false).await, None);
+        assert!(told(&pair.pc_core).is_empty());
     }
 
     /// PRD bot-other-device 5: a message to a bot goes again under the same id
@@ -3248,6 +3301,10 @@ mod tests {
                 (pair.mac_key.clone(), stop)
             ]
         );
+        // Each is handed on with what the record says of its machine: the
+        // Mac may open the PC, and the PC opens no one's Mac.
+        assert_eq!(*lock(&pair.pc_core.bot_grants), [true, true]);
+        assert_eq!(*lock(&pair.mac_core.bot_grants), [false]);
 
         lock(&pair.mac_core.calls).push_back(Ok(json!({"thread": 151, "call": 2})));
         let (service, to) = (Arc::clone(&pair.pc_service), pair.mac_key.clone());

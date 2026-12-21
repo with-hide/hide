@@ -230,6 +230,10 @@ pub(super) struct Desk {
     /// What the devices that open this one were last told of its bots and
     /// of the hidden seats they work in (`desk/asked.rs`); never stored.
     asked: asked::Asked,
+    /// The bots each device told last, by its connection, held whether or not
+    /// this core knows the device yet (`away::desk_peer_bots_told`); never
+    /// stored, since a device tells them on every connection.
+    peer_told: BTreeMap<String, Vec<hide_peer_protocol::bots::Bot>>,
     /// What the catalog said of each agent when the bar was last composed.
     catalog: Vec<CatalogAgent>,
     threads: threads::Threads,

@@ -671,10 +671,11 @@ impl CoreHandle {
     pub fn bot_message(
         &self,
         key: &str,
+        granted: bool,
         message: hide_peer::protocol::core::CoreMessage,
     ) -> Option<hide_core::core_calls::BotTaking> {
         let key = key.to_owned();
-        self.on_owner(move |core| core.bot_message(&key, message))
+        self.on_owner(move |core| core.bot_message(&key, granted, message))
             .ok()
     }
 

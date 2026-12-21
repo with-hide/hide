@@ -84,6 +84,9 @@ impl CoreLink for Wire {
 
 struct Side {
     runtime: Arc<Mutex<Runtime>>,
+    /// Whether this machine's own record lets the other open it, which its
+    /// daemon reads as each message comes.
+    granted: std::cell::Cell<bool>,
     orders: Receiver<Order>,
     _root: tempfile::TempDir,
 }
@@ -95,6 +98,7 @@ impl Side {
         runtime.desk.stored.settings.threads_cap = None;
         Self {
             runtime: Arc::new(Mutex::new(runtime)),
+            granted: std::cell::Cell::new(false),
             orders,
             _root: root,
         }
@@ -106,6 +110,34 @@ impl Side {
 
     fn call(&self, asked: Value) -> Result<Value, String> {
         self.with(|runtime| call(runtime, asked))
+    }
+
+    /// This core is told the machines it is paired with, as its daemon does
+    /// whenever one's standing or connection moved; none before the first.
+    fn told(&self, machines: Vec<Value>) {
+        let event = serde_json::to_vec(&json!({
+            "schema_version": crate::model::SCHEMA_VERSION,
+            "kind": "peer_machines",
+            "payload": { "machines": machines },
+        }))
+        .unwrap();
+        self.with(|runtime| {
+            runtime.dispatch_json(&event);
+            assert_eq!(runtime.snapshot.navigator.peers.len(), machines.len());
+        });
+    }
+
+    /// The bots of other devices the `@` menu names, with why each cannot be
+    /// called.
+    fn menu(&self) -> Vec<(String, Option<crate::model::DeskBotUnreachable>)> {
+        self.with(|runtime| {
+            runtime.compose_desk();
+            let desk = runtime.snapshot.desk.clone().unwrap();
+            desk.device_bots
+                .iter()
+                .map(|bot| (bot.name.clone(), bot.unreachable))
+                .collect()
+        })
     }
 
     /// The next turn a seat was ordered to run.
@@ -235,6 +267,14 @@ impl Pair {
     /// The MacBook opens the Mac mini, on which bot 빌드 (`b1`) works. The
     /// MacBook has a bot of its own under that same id.
     fn start() -> Self {
+        let pair = Self::apart();
+        pair.paired(true, true, true);
+        pair.carry();
+        pair
+    }
+
+    /// The same two before either core is told of the other.
+    fn apart() -> Self {
         let (mac, mini) = (Side::start(MAC), Side::start(MINI));
         for (here, there, key) in [(&mac, &mini, mac_key()), (&mini, &mac, mini_key())] {
             let wire = Wire {
@@ -247,41 +287,34 @@ impl Pair {
         mini.call(json!({"bot_create": {"name": "빌드",
             "words": "밤마다 빌드하고 결과를 알려요. 비밀번호는 금고에 있어요."}}))
             .unwrap();
-        let pair = Self { mac, mini };
-        pair.paired(true, true, true);
-        pair.carry();
-        pair
+        Self { mac, mini }
     }
 
     /// Tells both cores the pairing, as their daemons do: the MacBook opens
     /// the Mac mini, or, not `mac_opens`, the Mac mini paused that.
     fn paired(&self, mac_opens: bool, connected: bool, bot_talk: bool) {
-        let told =
-            |side: &Side, key: String, device: &str, name: &str, opens: Value, opened_by: Value| {
-                let event = serde_json::to_vec(&json!({
-                    "schema_version": crate::model::SCHEMA_VERSION,
-                    "kind": "peer_machines",
-                    "payload": { "machines": [{
-                        "key": key, "device_id": device, "name": name,
-                        "opens": opens, "opened_by": opened_by, "connected": connected,
-                        "path": if connected { json!("direct") } else { Value::Null },
-                        "bot_talk": connected && bot_talk,
-                        "reason": null, "update": null,
-                    }]},
-                }))
-                .unwrap();
-                side.with(|runtime| {
-                    runtime.dispatch_json(&event);
-                    assert_eq!(runtime.snapshot.navigator.peers[0].connected, connected);
-                });
-            };
         let (opens, opened_by) = if mac_opens {
-            (json!("active"), json!("active"))
+            ("active", "active")
         } else {
-            (json!("paused_there"), json!("paused"))
+            ("paused_there", "paused")
         };
-        told(&self.mac, mini_key(), MINI, "맥미니", opens, Value::Null);
-        told(&self.mini, mac_key(), MAC, "맥북", Value::Null, opened_by);
+        self.mac_told(json!(opens), connected, bot_talk);
+        self.mini_told(json!(opened_by), connected, bot_talk);
+    }
+
+    /// The MacBook's core is told where its opening of the Mac mini stands.
+    fn mac_told(&self, opens: Value, connected: bool, bot_talk: bool) {
+        let machine = json!({"key": mini_key(), "device_id": MINI, "name": "맥미니",
+            "opens": opens, "opened_by": null});
+        self.mac.told(vec![standing(machine, connected, bot_talk)]);
+    }
+
+    /// The Mac mini's core is told where the MacBook's grant stands.
+    fn mini_told(&self, opened_by: Value, connected: bool, bot_talk: bool) {
+        self.mini.granted.set(opened_by == json!("active"));
+        let machine = json!({"key": mac_key(), "device_id": MAC, "name": "맥북",
+            "opens": null, "opened_by": opened_by});
+        self.mini.told(vec![standing(machine, connected, bot_talk)]);
     }
 
     /// One message of `from` handed to `to`, once on `to`'s disk: its answer.
@@ -300,7 +333,8 @@ impl Pair {
         let taken = to.with(|runtime| {
             let thread = runtime.desk_bot_message_thread(from_key, message);
             let loaded = thread.and_then(|thread| runtime.load_for_call(Some(thread)));
-            let taken = runtime.desk_bot_message(from_key, message);
+            let granted = to.granted.get();
+            let taken = runtime.desk_bot_message(from_key, granted, message);
             if thread.is_some() {
                 runtime.desk_thread_end_call(loaded);
             }
@@ -373,6 +407,16 @@ impl Pair {
             .unwrap();
         made["thread"].as_u64().unwrap()
     }
+}
+
+/// A paired machine with where its connection stands.
+fn standing(mut machine: Value, connected: bool, bot_talk: bool) -> Value {
+    machine["connected"] = json!(connected);
+    machine["path"] = json!(connected.then_some("direct"));
+    machine["bot_talk"] = json!(connected && bot_talk);
+    machine["reason"] = Value::Null;
+    machine["update"] = Value::Null;
+    machine
 }
 
 /// The Mac mini's bot 빌드 as the MacBook names it.
@@ -458,15 +502,7 @@ fn a_device_s_bots_reach_the_machine_that_opens_it_by_four_facts_alone() {
 #[test]
 fn the_list_follows_the_bots_and_ends_with_hide_bot_the_grant_or_an_older_hide() {
     let pair = Pair::start();
-    let listed = |pair: &Pair| -> Vec<(String, Option<crate::model::DeskBotUnreachable>)> {
-        pair.mac.with(|runtime| {
-            runtime
-                .desk_device_bots()
-                .into_iter()
-                .map(|bot| (bot.name, bot.unreachable))
-                .collect()
-        })
-    };
+    let listed = |pair: &Pair| pair.mac.menu();
     pair.mini
         .call(json!({"bot_edit": {"id": "b1", "name": "밤 빌드"}}))
         .unwrap();
@@ -505,6 +541,103 @@ fn the_list_follows_the_bots_and_ends_with_hide_bot_the_grant_or_an_older_hide()
     assert_eq!(
         pair.mini.with(|runtime| runtime.desk_bots_told(&mac_key())),
         None
+    );
+}
+
+/// The two daemons tell their cores of a pairing on their own time, so a
+/// device's bots can come before the core they come to knows the device, or
+/// that it opens it (mission-175, the first pairing): the menu names them as
+/// soon as it does, and never before. The device tells its list once and on a
+/// change, so no later one makes up for it.
+#[test]
+fn bots_told_before_their_device_is_registered_are_named_once_it_is() {
+    let pair = Pair::apart();
+    pair.mini_told(json!("active"), true, true);
+    let tells = |pair: &Pair| {
+        let bots = pair
+            .mini
+            .with(|runtime| runtime.desk_bot_outbox(&mac_key()).bots)
+            .expect("the MacBook may open it");
+        assert_eq!(
+            Pair::hand(&pair.mac, &mini_key(), &CoreMessage::Bots { bots }),
+            None
+        );
+    };
+    let names = |pair: &Pair| -> Vec<String> {
+        pair.mac.menu().into_iter().map(|(name, _)| name).collect()
+    };
+    let unreached = |pair: &Pair| {
+        assert_eq!(names(pair), Vec::<String>::new());
+        assert_eq!(
+            pair.mac
+                .call(json!({"send": {"bot": "hide", "text": "안녕", "to": [build()]}})),
+            Err("machine_not_permitted".into())
+        );
+    };
+    tells(&pair);
+    unreached(&pair);
+    pair.mac.told(Vec::new());
+    unreached(&pair);
+    pair.mac_told(json!("confirming"), true, true);
+    unreached(&pair);
+    pair.mac_told(json!("active"), true, true);
+    assert_eq!(names(&pair)[1..], ["빌드"]);
+    pair.asked_build("이제 돼?");
+
+    // Paused there and given again, with a list in between: the last one.
+    pair.mac_told(json!("paused_there"), true, true);
+    pair.mini
+        .call(json!({"bot_edit": {"id": "b1", "name": "밤 빌드"}}))
+        .unwrap();
+    tells(&pair);
+    unreached(&pair);
+    pair.mac_told(json!("active"), true, true);
+    assert_eq!(names(&pair)[1..], ["밤 빌드"]);
+}
+
+/// The same order with a message and its reply: each comes on a connection
+/// its core has not been told of yet, as after a start, and each is taken by
+/// what the machine's own record and the thread say, once.
+#[test]
+fn a_message_and_its_reply_are_taken_before_their_core_is_told_of_the_other() {
+    let pair = Pair::start();
+    let thread = pair.asked_build("어젯밤 빌드 왜 실패했어?");
+    let waiting = pair
+        .mac
+        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
+        .messages;
+    pair.mini.told(Vec::new());
+    let taken = Pair::hand(&pair.mini, &mac_key(), &waiting[0]);
+    assert!(
+        matches!(taken, Some(CoreMessage::BotTaken { .. })),
+        "{taken:?}"
+    );
+    pair.mini_told(json!("active"), true, true);
+    pair.carry();
+    let turn = pair.mini.sent();
+    let (seat, _) = pair.mini.opened(&turn);
+    pair.mini
+        .ends(seat, &turn, "디스크가 꽉 찼어요.", TurnOutcome::Done);
+    let ends = pair
+        .mini
+        .with(|runtime| runtime.desk_bot_outbox(&mac_key()))
+        .messages;
+    assert!(!ends.is_empty());
+    pair.mac.told(Vec::new());
+    for message in &ends {
+        let taken = Pair::hand(&pair.mac, &mini_key(), message);
+        assert!(
+            matches!(taken, Some(CoreMessage::BotTaken { .. })),
+            "{taken:?}"
+        );
+    }
+    assert_eq!(
+        replies(&pair.mac.items(thread)),
+        [(
+            Some(build()),
+            "디스크가 꽉 찼어요.".to_owned(),
+            DeskReplyState::Done
+        )]
     );
 }
 

@@ -20,6 +20,7 @@ use crate::model::{
 };
 use crate::peer_machines::{PeerMachine, PeerOpens};
 use crate::runtime::Runtime;
+use crate::runtime::peer_devices::MAX_TOLD;
 
 /// The bots of other devices a thread remembers: the two that may take part
 /// and the ones that left, the oldest of those going past it.
@@ -64,15 +65,22 @@ pub(super) fn look_of(look: Option<&bots::Look>) -> Option<DeskBotLook> {
 }
 
 impl Runtime {
-    /// The device `key` told its bots (`CoreMessage::Bots`), whole: kept
-    /// only of a device this one opens, and only a list within its bounds.
-    /// Whether anything moved.
+    /// The device `key` told its bots (`CoreMessage::Bots`), whole. The
+    /// daemon hands on a list only from a device it opened a stream to, and
+    /// that device tells it once and on a change, so it is held whatever this
+    /// core knows of the device yet: the paired machines' list, which can say
+    /// it is registered or opened after its bots came, decides only when they
+    /// are named ([`Self::desk_peer_bots_settle`]). Whether anything moved.
     pub(in crate::runtime) fn desk_peer_bots_told(&mut self, key: &str, told: Vec<Bot>) -> bool {
-        let refused = match self.peer_keyed(key) {
-            Ok(machine) if machine.opens == Some(PeerOpens::Active) => {
-                (!bots::valid_bots(&told)).then_some("out_of_bounds")
-            }
-            _ => Some("machine_not_permitted"),
+        let peers = &self.snapshot.navigator.peers;
+        let held = &mut self.desk.peer_told;
+        if !held.contains_key(key) && held.len() >= MAX_TOLD {
+            held.retain(|held, _| peers.iter().any(|machine| machine.key == *held));
+        }
+        let refused = if !bots::valid_bots(&told) {
+            Some("out_of_bounds")
+        } else {
+            (!held.contains_key(key) && held.len() >= MAX_TOLD).then_some("too_many_devices")
         };
         if let Some(reason) = refused {
             crate::diagnostic!(json!({
@@ -84,23 +92,37 @@ impl Runtime {
             }));
             return false;
         }
-        let kept = &mut self.desk.stored.peer_bots;
-        let moved = match kept.iter_mut().find(|of| of.key == key) {
-            Some(of) if of.bots == told => false,
-            Some(of) => {
-                of.bots = told;
-                true
-            }
-            None => {
-                kept.push(PeerBots {
-                    key: key.to_owned(),
-                    bots: told,
-                });
-                true
-            }
-        };
+        held.insert(key.to_owned(), told);
+        let moved = self.desk_peer_bots_settle();
         if moved {
             self.desk_peer_bots_changed();
+        }
+        moved
+    }
+
+    /// Keeps what each device this one opens told last as its bots. Whether
+    /// any list moved.
+    fn desk_peer_bots_settle(&mut self) -> bool {
+        let kept = &mut self.desk.stored.peer_bots;
+        let mut moved = false;
+        for machine in &self.snapshot.navigator.peers {
+            let Some(told) = self
+                .desk
+                .peer_told
+                .get(&machine.key)
+                .filter(|_| machine.opens == Some(PeerOpens::Active))
+            else {
+                continue;
+            };
+            match kept.iter_mut().find(|of| of.key == machine.key) {
+                Some(of) if of.bots == *told => continue,
+                Some(of) => of.bots.clone_from(told),
+                None => kept.push(PeerBots {
+                    key: machine.key.clone(),
+                    bots: told.clone(),
+                }),
+            }
+            moved = true;
         }
         moved
     }
@@ -116,7 +138,9 @@ impl Runtime {
         if kept.len() != before {
             self.save_desk();
         }
-        if before > 0 || self.desk.threads.lines().any(|line| !line.away.is_empty()) {
+        if self.desk_peer_bots_settle() {
+            self.desk_peer_bots_changed();
+        } else if before > 0 || self.desk.threads.lines().any(|line| !line.away.is_empty()) {
             self.compose_desk();
         }
         // The stream to a device can open before this core is told the two
@@ -539,16 +563,6 @@ impl Runtime {
         })
     }
 
-    /// Whether device `key` may still answer for the seats of its bots here:
-    /// this machine opens it. A grant taken back since the message was sent
-    /// refuses it where it applies.
-    fn desk_away_heard(&self, key: &str) -> Result<(), String> {
-        match self.peer_keyed(key)?.opens {
-            Some(PeerOpens::Active) => Ok(()),
-            _ => Err(crate::access::MACHINE_NOT_PERMITTED.into()),
-        }
-    }
-
     /// Device `key` has message `id` of this core, or keeps nothing of it and
     /// says why. Whether one of the threads here waited for it, and moved.
     pub(super) fn desk_away_acked(&mut self, key: &str, id: &str, refused: Option<&str>) -> bool {
@@ -628,6 +642,9 @@ impl Runtime {
     /// The turn that answered `said` ended with `reply` on device `key`: it
     /// joins the thread as that bot's, and ends the talk it was a turn of as a
     /// bot of this machine's does. The same reply again changes nothing.
+    /// The message it answers, still open on that device's seat, is what lets
+    /// it in, whatever this core was told of the device yet: refused, it
+    /// would never come again and the thread would wait for good.
     pub(super) fn desk_away_replied(
         &mut self,
         key: &str,
@@ -635,7 +652,6 @@ impl Runtime {
         said: &str,
         reply: &bots::Reply,
     ) -> Result<(), String> {
-        self.desk_away_heard(key)?;
         let agent = crate::desk::AdapterId::named(&reply.agent)
             .filter(|_| reply.valid())
             .ok_or("invalid_request")?;
@@ -734,7 +750,6 @@ impl Runtime {
         seat: &str,
         now: &bots::SeatNow,
     ) -> Result<(), String> {
-        self.desk_away_heard(key)?;
         if !now.valid() {
             return Err("invalid_request".into());
         }

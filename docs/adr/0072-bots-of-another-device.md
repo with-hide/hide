@@ -58,7 +58,16 @@ Each seat's first message names the bots of the devices this machine opens after
 
 ### Admission
 
-A machine tells its bots to, and takes a message for them from, only a machine that holds an active grant to open it (`access::bots_admit`), judged where each message applies; the calling side hears a seat only of a machine it opens and only for a seat it named.
+A machine tells its bots to, and takes a message for them from, only a machine that holds an active grant to open it (`access::bots_admit`), judged where each message applies; the calling side hears a seat only for one it named, on the connection it named it on.
+
+The two daemons open their stream as soon as they are connected, and each tells its core of the pairing on its own time, so a message can come before the core it is for knows the machine, or knows that it opens it.
+Nothing waits or is tried again for that; what decides is read where it is already true:
+
+- A list of bots is held by its connection whatever the core knows of the machine (`Desk::peer_told`, from a stream this machine opened alone), as a machine's work is, and is named and called from only while the paired machines' list says this machine opens it.
+- A message to a bot is admitted by the record of this machine's grants, which its daemon reads as the message comes (`Peers::granting`), since the calling machine can know of a grant only after it stands there.
+- A reply, and what a seat does, are taken for the seat and the message that still wait for them: a refusal is final, and the thread would wait for good.
+- A bot's call is refused only where this machine opens the device no more.
+
 The seat's agent works under the working machine's own settings: its permission, its account, its caps.
 
 ### On the wire to a screen

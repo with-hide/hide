@@ -234,14 +234,19 @@ impl Runtime {
     /// waits in its hidden seat's line, made by the first one, as a message to
     /// a guest does. The same message again changes nothing. The writes to
     /// wait for before it is answered, or the code it is refused with.
+    /// `granted` is what this machine's own record says of the device's grant
+    /// as the message comes ([`Self::desk_bot_message`]).
     pub(super) fn desk_asked_said(
         &mut self,
         key: &str,
+        granted: bool,
         id: &str,
         seat: &str,
         said: &bots::Said,
     ) -> Result<Vec<Written>, String> {
-        self.desk_calling_device(key)?;
+        if !granted {
+            return Err(crate::access::MACHINE_NOT_PERMITTED.into());
+        }
         if !bots::valid_id(id) || !bots::valid_id(seat) || !said.valid() {
             return Err("invalid_request".into());
         }
@@ -902,9 +907,18 @@ impl Runtime {
     /// One bot message of device `key`, taken in: the writes to wait for
     /// before it is answered, or the code it is refused with. None for one
     /// that takes no answer.
+    ///
+    /// The two daemons and their cores hear of a pairing at different
+    /// moments, so nothing here is judged by the paired machines' list, which
+    /// may say a device is registered, opened or connected after its first
+    /// message came: a refusal is final, and one made too early loses the
+    /// message. `granted`, whether the device holds an active grant to open
+    /// this machine, is read by the daemon from the record itself; what a
+    /// seat answers is taken by the seat.
     pub(crate) fn desk_bot_message(
         &mut self,
         key: &str,
+        granted: bool,
         message: &CoreMessage,
     ) -> Option<Result<Vec<Written>, String>> {
         Some(match message {
@@ -922,7 +936,9 @@ impl Runtime {
                 self.desk_peer_bots_told(key, bots.clone());
                 return None;
             }
-            CoreMessage::BotSaid { id, seat, said } => self.desk_asked_said(key, id, seat, said),
+            CoreMessage::BotSaid { id, seat, said } => {
+                self.desk_asked_said(key, granted, id, seat, said)
+            }
             CoreMessage::BotStop { seat, gone, .. } => self.desk_asked_stop(key, seat, *gone),
             CoreMessage::BotReply {
                 seat, said, reply, ..
