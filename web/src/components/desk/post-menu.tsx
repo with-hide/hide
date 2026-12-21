@@ -5,7 +5,7 @@
 import { CopyIcon, EllipsisIcon, MessageSquarePlusIcon, ReplyIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { DeskMention } from "../../desk";
-import type { DeskQuote, SentQuote } from "../../deskQuote";
+import { quotedText, type DeskQuote, type SentQuote } from "../../deskQuote";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
@@ -14,6 +14,7 @@ import type { DeskAttachment } from "../../snapshot";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { useEscapeLayer } from "../ui/layer";
 import { Hint } from "../ui/tooltip";
 
 /** A post of a thread as its menu and its quote read it; `who` is null for the operator's own. */
@@ -114,7 +115,7 @@ export function PostTools({ actions = POST_ACTIONS, starts = false, over = "mess
 }
 
 /** A post's quote over its words (B14): the quoted post's head and line; a press finds that post, or opens its thread. */
-export function QuoteBlock({ quote, onFind }: { quote: SentQuote; onFind?: () => void }) {
+export function QuoteBlock({ quote, onFind }: { quote: Pick<SentQuote, "head" | "line"> & { item?: number }; onFind?: () => void }) {
   const { t } = useInterfaceTranslation();
   const body = (
     <>
@@ -125,7 +126,7 @@ export function QuoteBlock({ quote, onFind }: { quote: SentQuote; onFind?: () =>
   const className = "mb-xs block w-full min-w-0 border-l-2 border-border pl-sm text-left whitespace-normal";
   return onFind ? (
     <Button variant="text" size="inline" className={`${className} h-auto justify-start`} aria-label={t("deskBots.quote.find", { head: quote.head })} onClick={onFind} data-desk-quote={quote.item}>{body}</Button>
-  ) : <span className={className} data-desk-quote={quote.item}>{body}</span>;
+  ) : <span className={className} data-desk-quote={quote.item ?? "answer"}>{body}</span>;
 }
 
 /**
@@ -134,6 +135,7 @@ export function QuoteBlock({ quote, onFind }: { quote: SentQuote; onFind?: () =>
  */
 export function QuoteBand({ quote, size = "desktop", onRemove }: { quote: DeskQuote; size?: "desktop" | "phone"; onRemove: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
+  if (quote.asks !== undefined) return <AnswerBand thread={quote.thread} line={quote.line} size={size} onRemove={onRemove} />;
   const head = postHead(t, i18n.language, quote.who, quote.at_ms);
   return (
     <div className="flex min-w-0 items-start gap-xs border-l-2 border-border pl-sm" data-desk-quote-band={quote.item} data-desk-quote-thread={quote.thread}>
@@ -144,4 +146,34 @@ export function QuoteBand({ quote, size = "desktop", onRemove }: { quote: DeskQu
       <Button variant="ghost" size="icon-xs" className={cn(size === "phone" && "size-(--size-touch-target) shrink-0")} aria-label={t("deskBots.quote.remove")} onClick={onRemove} data-desk-quote-remove="true"><XIcon /></Button>
     </div>
   );
+}
+
+/**
+ * The question the box's next message answers (`답하기`), in the question's colour: `질문에 답하기`, or `#n 질문에 답하기`
+ * for a question asked in another thread, and its words. `✕` and Esc take it out, the words written staying.
+ */
+export function AnswerBand({ thread, line, size = "desktop", onRemove }: { thread?: number; line: string; size?: "desktop" | "phone"; onRemove: () => void }) {
+  const { t } = useInterfaceTranslation();
+  useEscapeLayer(true, onRemove, false, true);
+  return (
+    <div className="flex min-w-0 items-start gap-xs border-l-2 border-open-ask pl-sm" data-answer-band={thread ?? "here"}>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-micro text-open-ask">{thread === undefined ? t("desk.asks.answering") : t("desk.asks.answeringThread", { thread })}</span>
+        <span className="block truncate text-caption text-subtle-foreground">{line}</span>
+      </span>
+      <Button variant="ghost" size="icon-xs" className={cn(size === "phone" && "size-(--size-touch-target) shrink-0")} aria-label={t("desk.asks.answerCancel")} onClick={onRemove} data-answer-cancel="true"><XIcon /></Button>
+    </div>
+  );
+}
+
+/** An answer to thread `quote.thread`'s question as the conversation it was written in draws it: which thread it answered, then its words. */
+export function answeredElsewhere(quote: DeskQuote, t: Parameters<typeof postHead>[0], words: string): string {
+  return quotedText(quote, `#${quote.thread} ${t("desk.asks.answered")}`, words);
+}
+
+/** The words a post sends with what its box quotes: a post by its writer and time, a question it answers as `질문에 답함`. */
+export function withQuote(quote: DeskQuote, t: Parameters<typeof postHead>[0], language: string, words: string): string {
+  if (quote.asks === undefined) return quotedText(quote, postHead(t, language, quote.who, quote.at_ms), words);
+  // The answer goes to the question's own thread, whose items the link counts in.
+  return quotedText({ ...quote, thread: undefined }, t("desk.asks.answered"), words);
 }

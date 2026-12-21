@@ -376,10 +376,10 @@ function connect(): void {
       if (onStillFrame(frame, confirm)) return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
-      onLookTransfer(frame, confirm);
+      const ended = onLookTransfer(frame, confirm);
       markLookSeen();
       // A read that ended lets the changed files and the pictures waiting behind it go.
-      if (frame.type === "look_end") nextLookRead();
+      if (ended || frame.type === "look_end") nextLookRead();
       return;
     }
     if (frame.type === "input_result") {
@@ -1024,6 +1024,11 @@ export function sendReply(text: string): boolean {
   const sent = send(replyMessage(detail.key, text, requestId, attached.stages));
   patch(sent ? { pendingInput: { requestId, kind: "text" }, inputError: null } : { inputError: inputFailure("offline") });
   return sent;
+}
+
+/** `×` or `되돌리기` on question `id` agent `key`'s session put to the operator, kept by the computer. */
+export function foldSessionAsk(key: AgentKey, id: string, status: "open" | "dismissed"): void {
+  send({ type: "session_ask_fold", device_id: key.device_id, pane_id: key.pane_id, id, status });
 }
 
 /**

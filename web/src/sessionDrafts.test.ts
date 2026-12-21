@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, SESSION_DRAFT_BYTES, SESSION_DRAFTS_KEPT, sessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, uncertainSessionSends, visitSessionTerminal } from "./sessionDrafts";
+import { answerInSession, keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, SESSION_DRAFT_BYTES, SESSION_DRAFTS_KEPT, sessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, uncertainSessionSends, visitSessionTerminal } from "./sessionDrafts";
 import type { RemoteStatus } from "./snapshot";
 
 // Operator request 2026-11-27 (mission-109): a session's input keeps its words per pane, capped, the pane written in
@@ -74,4 +74,23 @@ it("preserves words and marks lost completions uncertain, including a model chan
   const model = sendSessionDraft(keepSessionDraft(NO_SESSION_DRAFTS, "p", null, "unsent"), "p", null, "model", "", true);
   expect(sessionDraft(settleSessionSend(model, "model", false), "p")).toBe("unsent");
   expect(uncertainSessionSends(model)).toEqual([{ pane: "p", device: null, text: "unsent", uncertain: true }]);
+});
+
+describe("the question a session's box answers", () => {
+  const QUESTION = { id: "q1", text: "다시 돌릴까요?" };
+  const answering = () => keepSessionDraft(answerInSession(NO_SESSION_DRAFTS, "w1:p2", null, QUESTION), "w1:p2", null, "응");
+  const held = (drafts: ReturnType<typeof answering>) => drafts.find((draft) => draft.pane === "w1:p2");
+
+  it("goes with the send, is gone once taken and comes back with refused words", () => {
+    const sent = sendSessionDraft(answering(), "w1:p2", null, "r1", "응");
+    expect(held(sent)?.answers).toBeUndefined();
+    expect(settleSessionSend(sent, "r1", true)).toEqual([]);
+    expect(held(settleSessionSend(sent, "r1", false))).toMatchObject({ text: "응", answers: QUESTION });
+    expect(held(uncertainSessionSends(sent, "r1"))).toMatchObject({ text: "응", answers: QUESTION });
+  });
+
+  it("stays while ■ is sent, and taken out leaves the words", () => {
+    expect(held(settleSessionSend(sendSessionDraft(answering(), "w1:p2", null, "r2", "", true), "r2", true))).toMatchObject({ text: "응", answers: QUESTION });
+    expect(answerInSession(answering(), "w1:p2", null, null)).toEqual([{ pane: "w1:p2", device: null, text: "응", answers: undefined }]);
+  });
 });

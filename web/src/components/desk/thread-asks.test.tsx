@@ -214,3 +214,17 @@ it("draws one counted and unnamed piece of work as its count with nothing to unf
   expect(one.tagName).not.toBe("BUTTON");
   expect(one.querySelector("[data-tray-end]")?.getAttribute("data-tray-end")).toBe("empty");
 });
+
+it("offers 답하기 on a question the box answers, and none on one answered where it stands", async () => {
+  const onAnswer = vi.fn();
+  const { element, root } = host();
+  const there: AskLine = { id: "missed-2-0", text: "세션이 물은 것", at_unix_ms: 2_000, answeredThere: true };
+  const card: AskLine = { id: "missed-3-0", text: "승인 카드", at_unix_ms: 3_000, untilAnswered: true };
+  await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[ASK, there, card]} onGo={vi.fn()} onSet={vi.fn()} onAnswer={onAnswer} answering={ASK.id} views={null} running={null} /></TooltipProvider>));
+  await act(async () => element.querySelector<HTMLElement>("[data-desk-thread-asks-head]")!.click());
+  const buttons = Array.from(element.querySelectorAll<HTMLElement>("[data-desk-thread-ask-answer]"));
+  expect(buttons.map((one) => one.dataset.deskThreadAskAnswer)).toEqual([ASK.id]);
+  expect(element.querySelector(`[data-desk-thread-ask-row="${ASK.id}"]`)?.getAttribute("data-lit")).toBe("true");
+  await act(async () => buttons[0]!.click());
+  expect(onAnswer).toHaveBeenCalledWith(ASK);
+});

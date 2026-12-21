@@ -2280,6 +2280,11 @@ pub struct AutomationThread {
 /// stands; nothing rewrites it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct AutomationQuestion {
+    /// The question's own id (`desk:<thread>:<item>`), which `×` folds and
+    /// an answer in words quotes; none for Hide's own question for using the
+    /// screen, which only its two choices answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// The card's item, which an answer from its buttons names; none for a
     /// reply Hide AI read as a question, which any reply answers.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4015,6 +4020,7 @@ mod tests {
         let mut book = plain.clone();
         book.automations[0].bot_run.thread = Some(170);
         let ask = AutomationQuestion {
+            id: Some("desk:170:9".into()),
             item: Some(9),
             question: "인프런 로그인이 풀려서 오늘은 못 봤어요".into(),
             choices: vec!["다시 로그인했어".into()],
@@ -4039,6 +4045,7 @@ mod tests {
         assert_eq!(thread.ask.as_ref(), Some(&ask));
         let item = serde_json::to_value(&section.items[0]).unwrap();
         assert_eq!(item["thread"]["ask"]["item"], 9);
+        assert_eq!(item["thread"]["ask"]["id"], "desk:170:9");
         assert!(item["thread"]["ask"].get("call").is_none());
     }
 }

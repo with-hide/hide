@@ -251,7 +251,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
       // The bot's automations (round-3): a card, a draft and a question at the foot, and the list's 자동화 tab.
       const auto = state.startsWith("phone-bot-auto") ? phoneBotAutomations(said) : null;
       const talk = auto?.talk ?? said;
-      if (auto) patch({ automations: auto.automations, automationsZone: undefined, threadsOpen: state === "phone-bot-auto-list" });
+      if (auto) patch({ askFolds: true, automations: auto.automations, automationsZone: undefined, threadsOpen: state === "phone-bot-auto-list" });
       patch({
         tab: "agents", botOpen: bot.id, threadOpen: null, bots, notices, botTalk: talk, botPage: state === "phone-bot-talk-thread" ? thread : null, missions: [...missions, trailerMission(missions[0]!)],
         botDrafts: state === "phone-bot-talk-start" ? { [`start:${TALK}:${START_ITEM}`]: { text: "이 질문으로 영상 제목 세 개만 뽑아 줘. 평소 말투로." } } : state === "phone-bot-voice-filled" ? { [`bot:${bot.id}`]: { text: PHONE_FILLED } } : {},

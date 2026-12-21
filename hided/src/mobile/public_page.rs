@@ -79,8 +79,9 @@ fn local_v6(address: Ipv6Addr) -> bool {
     {
         return true;
     }
-    // An IPv4-mapped address and the NAT64 prefix carry an IPv4 address.
-    let carries_v4 = address.to_ipv4_mapped().is_some() || (first == 0x64 && groups[1] == 0xff9b);
+    // An IPv4-mapped or IPv4-compatible address and the NAT64 prefix carry an
+    // IPv4 address.
+    let carries_v4 = address.to_ipv4().is_some() || (first == 0x64 && groups[1] == 0xff9b);
     let [.., a, b, c, d] = address.octets();
     carries_v4 && local_v4(Ipv4Addr::new(a, b, c, d))
 }

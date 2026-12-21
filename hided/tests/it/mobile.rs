@@ -1730,10 +1730,13 @@ async fn changed_lines_and_a_pdf_read_on_the_phone_that_draws_them() {
     git(&["init", "-q"]);
     std::fs::write(work.join("logo.bin"), [0, 1, 2, 3]).unwrap();
     std::fs::write(work.join("total.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(work.join("huge.txt"), "").unwrap();
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "first"]);
     std::fs::write(work.join("logo.bin"), [0, 9, 9, 9]).unwrap();
     std::fs::write(work.join("total.txt"), "one\nTWO\nthree\n").unwrap();
+    // Past the host's cap for one diff, 256 KiB.
+    std::fs::write(work.join("huge.txt"), "a line of ten\n".repeat(30_000)).unwrap();
     let mut pdf = b"%PDF-1.7\n".to_vec();
     pdf.resize(200_000, 7);
     std::fs::write(work.join("report.pdf"), &pdf).unwrap();
@@ -1798,6 +1801,15 @@ async fn changed_lines_and_a_pdf_read_on_the_phone_that_draws_them() {
     );
     send_phone(&mut newer, code("c-2", "list-1", at("logo.bin"))).await;
     assert_eq!(look_read(&mut newer, "c-2").await.0["state"], "binary");
+    send_phone(&mut newer, code("c-6", "list-1", at("huge.txt"))).await;
+    let (head, lines) = look_read(&mut newer, "c-6").await;
+    assert_eq!(head["truncated"], true, "{head}");
+    // The first part of it, in whole lines.
+    let lines = String::from_utf8(lines).unwrap();
+    assert!(lines.len() > 200 * 1024 && lines.len() <= 256 * 1024);
+    let mut rows = lines.lines();
+    assert!(rows.next().unwrap().starts_with("@@ "));
+    assert!(rows.all(|row| row == "+a line of ten") && lines.ends_with('\n'));
     // A list the phone was not sent last, and a file taken back since.
     send_phone(&mut newer, code("c-3", "list-0", 0)).await;
     assert_eq!(

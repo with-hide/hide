@@ -179,7 +179,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, talkSend, talkCompact = false, busy = false, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, band = null, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, talkSend, talkCompact = false, busy = false, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -192,6 +192,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   tray?: ComposerTray;
   /** Files a cancelled post gave back, which Hide holds for the box (PRD hide-bot-threads B24): drawn before the tray's, each with its `✕`. */
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
+  /** The question the next message answers (`AnswerBand`), at the box's top. */
+  band?: ReactNode;
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
   /** What leads the row under the words, before the paperclip of a box that takes files (the small ask window's `앱 붙이기`). */
@@ -483,6 +485,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             }}
             onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
           >
+            {band}
             {/* A spoken turn takes no files: while it talks only what the words are about stands over the bar. */}
             {(!talking && files.length + kept.length > 0) || target !== null ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.

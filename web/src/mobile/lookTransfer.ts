@@ -18,35 +18,38 @@ function current(requestId: string): boolean {
   return look?.requestId === requestId || look?.reading?.requestId === requestId;
 }
 
-/** Applies a head, a chunk or an end of the read in flight; `confirm` sends the phone's `look_ack` for a chunk it took. */
-export function onLookTransfer(frame: ServerFrame, confirm: (requestId: string, seq: number) => void): void {
+/**
+ * Applies a head, a chunk or an end of the read in flight; `confirm` sends the phone's `look_ack` for a chunk it took. True when
+ * the frame ended the read, whole or as one that failed, so the next may be asked.
+ */
+export function onLookTransfer(frame: ServerFrame, confirm: (requestId: string, seq: number) => void): boolean {
   switch (frame.type) {
     case "look_head": {
-      if (!current(frame.request_id)) return;
+      if (!current(frame.request_id)) return false;
       assembly = beginAssembly(frame);
       if (!assembly) showLook(frame.request_id, { state: "failed" });
-      return;
+      return !assembly;
     }
     case "look_chunk": {
-      if (!assembly || assembly.requestId !== frame.request_id) return;
+      if (!assembly || assembly.requestId !== frame.request_id) return false;
       const next = addChunk(assembly, frame.seq, frame.data);
       if (!next) {
         assembly = null;
         showLook(frame.request_id, { state: "failed" });
-        return;
+        return true;
       }
       assembly = next;
       confirm(frame.request_id, frame.seq);
-      return;
+      return false;
     }
     case "look_end": {
-      if (!assembly || assembly.requestId !== frame.request_id) return;
+      if (!assembly || assembly.requestId !== frame.request_id) return false;
       const done = assembly;
       assembly = null;
       showLook(frame.request_id, finishAssembly(done) ?? { state: "failed" });
-      return;
+      return true;
     }
     default:
-      return;
+      return false;
   }
 }

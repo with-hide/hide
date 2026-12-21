@@ -195,3 +195,16 @@ it("sends a room message that names a bot picked with @ as a new thread that bot
   expect(last().to).toBeUndefined();
   patch({ botTalks: false });
 });
+
+it("sends an answer written in the conversation's box to the thread that asked, and keeps the box's words when it is refused", () => {
+  const quote = { item: 24, who: null, at_ms: 5, line: "이슈로 남길까요?", thread: 43, asks: "desk:43:24" };
+  setBotDraft(boxKey(TALK), { text: "응", quote });
+  press(TALK);
+  expect(last()).toEqual({ thread: 43, text: "응", intent: expect.any(String) });
+  answer({ ok: false, code: "busy" });
+  expect(draftOf(boxKey(TALK))).toEqual({ text: "응", quote });
+  press(TALK);
+  answer({ ok: true, value: { thread: 43 } });
+  expect(draftOf(boxKey(TALK))).toBeUndefined();
+  expect(usePhone.getState().answeredHere.at(-1)).toMatchObject({ box: boxKey(TALK), thread: 43 });
+});

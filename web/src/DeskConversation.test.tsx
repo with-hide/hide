@@ -873,6 +873,39 @@ describe("a bot's lasting conversation", () => {
     expect(sends()[0]?.again).toBe(asked_in === "conversation" ? 1 : 3);
   });
 
+  it("answers an automation's thread question from the conversation's box, and puts it away and back with ×", async () => {
+    const question = { id: "desk:7:24", question: "이슈로 남길까요?", at_ms: 5 };
+    const automation = (id: string) => ({ id, name: id, task: "", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, done: false, records: [], bot: { id: BOT }, thread: { number: 7, bot: BOT, state: "asking", ask: question } });
+    const asking = (items: unknown[]) => act(async () => useShellStore.setState({ automations: { zone: "UTC", items } as never }));
+    await open();
+    await asking([automation("a"), automation("b")]);
+    expect(document.querySelectorAll("[data-auto-bottom-ask]"), "one question, one card").toHaveLength(1);
+    await type(CENTRE, "쓰던 말");
+    await press("[data-auto-bottom-ask-write]");
+    expect(find(`${CENTRE} [data-desk-composer-frame] [data-answer-band='7']`)?.textContent).toContain("이슈로 남길까요?");
+    expect(input(CENTRE).textContent).toBe("쓰던 말");
+    await press("[data-auto-bottom-ask-dismiss]");
+    expect(find("[data-answer-band]"), "a question put away is answered no more").toBeNull();
+    expect(events.filter((event) => event.kind === "desk_ask_fold").map((event) => event.payload)).toEqual([{ id: "desk:7:24", status: "dismissed" }]);
+    await asking([]);
+    expect(find("[data-auto-bottom-ask-away]")?.textContent).toContain("이슈로 남길까요?");
+    await press("[data-auto-bottom-ask-undo]");
+    await asking([automation("a")]);
+    await press("[data-auto-bottom-ask-write]");
+    await type(CENTRE, "응, 남겨 줘");
+    // ⌘↵ opens a new thread for a message, never for an answer.
+    await enter(CENTRE, FIELD);
+    expect(sends()).toEqual([{ thread: 7, text: "> [질문에 답함](#item-24)\n> 이슈로 남길까요?\n\n응, 남겨 줘", mentions: [], intent: expect.any(String) }]);
+    await asking([]);
+    expect(find("[data-answered-here='7']")?.textContent).toContain("#7 질문에 답함");
+    expect(box(botBox(BOT))?.quote ?? null).toBeNull();
+    // The answer is thread 7's message: here it stands only until the conversation goes on.
+    talk.push(me(3, "다음 일"));
+    talkRow = { rev: 2 };
+    await draw();
+    expect(find("[data-answered-here]")).toBeNull();
+  });
+
   it("shows a late refusal in the box that sent it after a trip to another thread", async () => {
     rows = [row(7, "첫째"), row(8, "둘째")];
     await open();
