@@ -967,7 +967,7 @@ pub(crate) mod tests {
         let grant = shown.grant.clone();
         drop((shown, again, source));
         assert!(files.forget_closed(|| live));
-        assert_eq!(files.grants(), [grant.clone()]);
+        assert_eq!(files.grants(), std::slice::from_ref(&grant));
         assert_eq!(
             files.read(&grant, false, None, 1024).err().as_deref(),
             Some("outside_file_no_window")
