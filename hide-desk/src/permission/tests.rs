@@ -743,6 +743,54 @@ fn a_shell_or_a_quoting_hide_does_not_know_is_the_operator_s() {
     assert!(asked_by(AdapterId::CLAUDE, "hide show 'x'").1);
 }
 
+/// A later adapter, or a Codex that joins otherwise, may send the script as
+/// it is: a quoting of its own never hides a second command from the
+/// operator.
+#[test]
+fn a_script_sent_as_it_is_is_read_as_it_is_or_asked() {
+    for text in [
+        // zsh runs `touch y` in each, and a pair of quotes put around the
+        // text would hide it.
+        r#"hide !'"';touch y;: '"'!"#,
+        r#"hide $a'"';touch y;: '"'$b"#,
+        "hide show 'x'; touch y; hide show 'x'",
+        "hide show x; touch y",
+        "hide show \"x\" && touch y",
+        "hide show `touch y`",
+    ] {
+        let (card, answered) = asked_by(AdapterId::CODEX, text);
+        assert!(!answered, "{text}");
+        assert_eq!(card.command, text);
+    }
+    assert!(asked_by(AdapterId::CODEX, "hide show \"x\" && hide ps").1);
+    // The join of a script whose cut took a quote from each end's piece.
+    let [cut_twice, _] = asked_as("hide a! 'b' c!");
+    assert!(!asked_by(AdapterId::CODEX, &cut_twice).1, "{cut_twice}");
+}
+
+/// The words Codex starts, as codex-acp 2.3 announced them, name the script
+/// already: nothing more comes off it.
+#[test]
+fn a_command_given_as_words_is_unwrapped_once() {
+    let asked = |script: &str| {
+        let params = json!({"toolCall": {"toolCallId": "exec-1", "kind": "execute",
+            "rawInput": {"command": ["/bin/zsh", "-lc", script], "cwd": "/r"}}, "options": []});
+        read_request(&params, None)
+            .run_by(AdapterId::CODEX)
+            .ask(&place())
+    };
+    assert!(asked("hide show 'x'").1);
+    for script in [
+        "hide show 'x'; touch y",
+        "\"hide show 'x'\"",
+        "/usr/bin/bash -lc \"hide show 'x'\"",
+    ] {
+        let (card, answered) = asked(script);
+        assert!(!answered, "{script}");
+        assert_eq!(card.command, script);
+    }
+}
+
 /// The lines Codex 0.165.0 ran on macOS for scripts of every quoting, as it
 /// named them (2026-12-21, its own `item/started`).
 #[test]
