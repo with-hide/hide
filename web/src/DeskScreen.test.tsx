@@ -1652,6 +1652,24 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(`${OPEN} [data-desk-attachments]`)).toBeNull();
   });
 
+  // PRD bot-other-device 3, 5 (Doop page `다른 기기 봇과 대화 (12-21)`, frame 4): the box of a thread a bot of another device
+  // leads waits with its device, keeps what was written, and goes on by itself once the two are connected.
+  it("holds a reply to a bot whose device is away with its words kept, and sends it once the device is back", async () => {
+    const build = { id: "core:mini:bot:b2", device_id: "mini", device: "Mac mini", name: "Build" };
+    const led = (over: Partial<DeskThreadRow> = {}) => thread([], { row: { lead: build.id, participants: [{ bot: build.id, role: "lead", state: "done" }], device_bots: [build], ...over } });
+    await render(desk(), undefined, led({ device_bots: [{ ...build, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } }));
+    const said = () => document.body.querySelector<HTMLElement>(`${OPEN} [aria-placeholder]`)?.getAttribute("aria-placeholder");
+    expect(said()).toBe("You can send once Mac mini is connected");
+    await act(async () => setReplyDraft("Clear it and run again"));
+    await press(`${OPEN} [data-desk-composer-send]`);
+    expect(posts()).toEqual([]);
+    expect(replyDraft().text).toBe("Clear it and run again");
+    await show(desk(), led());
+    expect(replyDraft().text).toBe("Clear it and run again");
+    await press(`${OPEN} [data-desk-composer-send]`);
+    expect(posts()).toEqual([{ thread: 1, text: "Clear it and run again", intent: expect.any(String), mentions: [] }]);
+  });
+
   it("lets a reply the agent could not take go from the box, since the core keeps it first in the held line (B6)", async () => {
     setReplyDraft("ask @session(w1:p2 fixer)", [fixer]);
     await render(desk("ready", false), undefined, thread());
