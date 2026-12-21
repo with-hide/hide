@@ -1112,6 +1112,52 @@ impl Runtime {
             .map(|group| group.map(str::to_owned))
     }
 
+    /// A spawn that names a group (`hide agent spawn --group`) opened its
+    /// tab `tab` on `device`, in `checkout`: the tab goes in the operator's
+    /// group of that name there, made when missing, by the placement a
+    /// created tab's group is applied by (`agent_placements`), at once when
+    /// the tab is already listed. The group in front stays; once placed the
+    /// tab is the operator's to move like any other.
+    pub(crate) fn place_spawned_tab_in_group(
+        &mut self,
+        device: &str,
+        checkout: &str,
+        tab: &str,
+        group: &str,
+    ) -> Result<(), String> {
+        let key: WorkspaceKey = (device.to_owned(), checkout.to_owned());
+        let tab = if device == self.node.as_str() {
+            tab.to_owned()
+        } else {
+            crate::address::scoped_tab_id(device, tab)
+        };
+        let placement_capacity = self.agent_placement_capacity(None);
+        let store = self
+            .workspace_views
+            .as_mut()
+            .ok_or("the checkout's groups are not read yet")?;
+        let view = store.views.entry(&key.0, &key.1);
+        let group = view
+            .ensure_own_group(group)
+            .map_err(|error| format!("{error:?}"))?;
+        if view.agent_tab_group(&tab).is_some() {
+            let selected = view.agent_groups.selected.clone();
+            let moved = view.move_agent_to_group(&tab, Some(&group), unix_milliseconds());
+            view.agent_groups.selected = selected;
+            moved.map_err(|error| format!("{error:?}"))?;
+            self.prune_agent_group_canvases(&key);
+        } else if placement_capacity {
+            store
+                .agent_placements
+                .insert(tab, (key, Some(group), String::new(), None));
+        } else {
+            self.persist_workspace_views();
+            return Err("Too many pending Agent tab placements".into());
+        }
+        self.persist_workspace_views();
+        Ok(())
+    }
+
     /// Root membership changes invalidate only canvases belonging to that
     /// root. The delegated tab stays alive and explicit navigation reveals it
     /// in its root's new group; the move itself keeps showing the moved root.

@@ -445,6 +445,7 @@ pub(crate) mod tests {
             brief: None,
             task,
             beside: false,
+            group: None,
             profile: None,
         };
         let reserved = apply(
@@ -644,6 +645,7 @@ pub(crate) mod tests {
                     brief: None,
                     task: None,
                     beside: false,
+                    group: None,
                     profile: None,
                 },
             },
@@ -1102,6 +1104,7 @@ pub(crate) mod tests {
                 brief: None,
                 task,
                 beside: false,
+                group: None,
                 profile: None,
             },
         };

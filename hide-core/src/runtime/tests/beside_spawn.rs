@@ -546,6 +546,7 @@ impl Spawner {
                 task: None,
                 brief: ask.brief.map(str::to_owned),
                 beside: ask.beside,
+                group: None,
                 profile: None,
             },
         )
@@ -1090,6 +1091,7 @@ impl Spawner {
                         task,
                         brief: None,
                         beside,
+                        group: None,
                         profile: None,
                     },
                 },
@@ -1140,6 +1142,7 @@ impl Spawner {
                 }),
                 brief: Some("the run's prompt".into()),
                 beside: false,
+                group: None,
                 profile: None,
             },
         )
@@ -1398,6 +1401,7 @@ impl Spawner {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 profile: None,
             },
         )

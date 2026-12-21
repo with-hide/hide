@@ -1022,6 +1022,7 @@ fn a_thread_s_session_in_its_bot_s_git_project_is_admitted_on_its_branch() {
             task: None,
             brief: None,
             beside: false,
+            group: None,
             profile: None,
         },
     };

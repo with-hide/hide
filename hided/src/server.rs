@@ -1982,6 +1982,12 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "beside_with_parent" => {
             "An agent opened with --beside is the operator's to watch and has no parent; leave out --parent to open it beside you, or leave out --beside to supervise it in a new tab"
         }
+        "group_with_beside" => {
+            "--group puts the agent's own tab in a sidebar group, and --beside opens it in your tab instead; leave out one of them"
+        }
+        "invalid_group_name" => {
+            "--group takes a group name of 1 to 80 characters without line breaks or control characters"
+        }
         // A spawn's agent profile (docs/ARCHITECTURE.md, Starting an agent
         // with a profile): only an unanswered machine is worth the same
         // intent again as it is.
@@ -7537,6 +7543,7 @@ mod tests {
                     launch: Default::default(),
                     task: None,
                     beside: false,
+                    group: None,
                     profile: None,
                 },
             }),
@@ -8052,6 +8059,8 @@ mod tests {
             "beside_tab_busy",
             "beside_with_parent",
             "beside_pane_unavailable",
+            "group_with_beside",
+            "invalid_group_name",
             "spawn_incomplete",
         ] {
             let (reason, next) = refusal_answer(code.to_owned(), delivery_next_action(code));

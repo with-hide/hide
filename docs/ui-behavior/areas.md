@@ -6,6 +6,10 @@
 ## Agent areas
 
 Each checkout has an ungrouped collection and up to 32 named groups, one level deep.
+A spawn's tab goes among the ungrouped tabs unless `hide agent spawn --group <name>` names one of the operator's groups ([Registering and spawning](../delivery/registration.md#agent-registration-and-spawning)): its tab goes in the operator's group of that name in the child's checkout, on this machine or a device, found by name and never a bot's group, and made when missing as the group menu makes one, so a long-lived agent a script respawns lands in the group made for it (with-hide/hide#4265).
+The group in front stays, and the tab goes there by the placement a created tab's group is applied by (`Runtime::place_spawned_tab_in_group`, `agent_placements`), at once when its tab is already listed; it is placed once, when the spawn opens the tab, so a later move of the operator's stands and a retry that finds the pane made places nothing.
+`--group` with `--beside`, whose child opens in the caller's tab, is refused `group_with_beside`, and a name a group cannot take `invalid_group_name`, both before anything is registered, reserved or created; a checkout whose groups cannot take the tab once the agent started (32 groups) leaves it ungrouped, with the diagnostic `spawn.group_refused`.
+Moving a tab to another group is its menu's Move to group; a drag moves a tab only between the areas of the group on screen.
 Existing tabs, named or unnamed, stay ungrouped; a tab name never creates a group.
 The group selector, actual tabs and New tab share the existing tab-bar row, with no Add agent button and no additional group header above the canvas, on local and connected devices.
 Each group owns its Agent area tree, tab order and selection; selecting a group restores that tree, while Files keeps the checkout's own View tree and per-tab bookmarks.

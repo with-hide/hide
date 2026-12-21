@@ -2292,6 +2292,7 @@ pub(super) mod tests {
             brief: None,
             task: None,
             beside: false,
+            group: None,
             profile: None,
         }
     }

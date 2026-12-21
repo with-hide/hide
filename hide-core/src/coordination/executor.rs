@@ -1684,6 +1684,7 @@ fn spawn(
         plan_node,
         plan,
         beside,
+        group,
         pick,
     } = &command
     else {
@@ -1708,6 +1709,18 @@ fn spawn(
     // opens in a tab of its own (docs/delivery.md).
     if *beside && parent.is_some() {
         return Err("beside_with_parent".into());
+    }
+    // A group holds tabs, and a spawn beside its caller opens in the
+    // caller's own tab, so the two are refused together before anything is
+    // made, as an invalid group name is.
+    if group.is_some() && *beside {
+        return Err("group_with_beside".into());
+    }
+    if group
+        .as_deref()
+        .is_some_and(|group| crate::agent_groups::group_name_text(group).is_err())
+    {
+        return Err("invalid_group_name".into());
     }
     if brief
         .as_ref()
@@ -2065,7 +2078,8 @@ fn spawn(
             };
             // `made`: this spawn made the worktree, now or in an attempt whose
             // reply was lost.
-            let (checkout, pane, seed_tab, made) = if let Some(existing) = existing {
+            // `opened`: the tab of its own the spawn opened the child in.
+            let (checkout, pane, seed_tab, made, opened) = if let Some(existing) = existing {
                 if path.as_ref().is_some_and(|path| path != &existing) {
                     return Err("checkout_path_conflict".into());
                 }
@@ -2146,6 +2160,7 @@ fn spawn(
                         .map(|pane| (pane.pane_id.clone(), false))
                 });
                 let mut seed_tab = None;
+                let mut opened = None;
                 let pane = match (beside_of.as_deref(), existing_pane) {
                     // The engine's own shell runs in the split, as in a fork's.
                     (Some(caller), _) => {
@@ -2178,6 +2193,11 @@ fn spawn(
                     }
                     (None, Some((pane, launched))) => {
                         shell = ShellStart::of_tab(launched, launch.as_ref());
+                        opened = snapshot
+                            .panes
+                            .iter()
+                            .find(|listed| listed.pane_id == pane)
+                            .map(|listed| listed.tab_id.clone());
                         pane
                     }
                     (None, None) => {
@@ -2203,6 +2223,7 @@ fn spawn(
                             _ => failure.message().to_owned(),
                         })?;
                         shell = ShellStart::of_tab(tab.launched, launch.as_ref());
+                        opened = Some(tab.tab_id.clone());
                         seed_tab = tab.initial_label.map(|label| super::naming::SeedTab {
                             id: tab.tab_id,
                             label,
@@ -2210,7 +2231,7 @@ fn spawn(
                         tab.pane_id
                     }
                 };
-                (existing, pane, seed_tab, made)
+                (existing, pane, seed_tab, made, opened)
             } else if beside_of.is_some() {
                 // The caller's worktree was listed a moment ago and is gone
                 // now; a spawn beside never makes one.
@@ -2272,11 +2293,12 @@ fn spawn(
                     launch.as_ref().map(|launch| launch.command.as_slice()),
                 );
                 shell = ShellStart::of_tab(tab.launched, launch.as_ref());
+                let opened = Some(tab.tab_id.clone());
                 let seed_tab = tab.initial_label.map(|label| super::naming::SeedTab {
                     id: tab.tab_id,
                     label,
                 });
-                (created.path, tab.pane_id, seed_tab, true)
+                (created.path, tab.pane_id, seed_tab, true, opened)
             };
             // Nobody answers a spawned agent's own question whether to trust
             // its folder, so the spawn records that trust before it starts
@@ -2336,6 +2358,27 @@ fn spawn(
                 },
             )?)
             .map_err(|_| "spawn_unavailable")?;
+            // A spawn that names a group puts the tab it opened there, once:
+            // a later move of the operator's stands (with-hide/hide#4265).
+            // The agent is started either way, so a group that cannot take
+            // the tab leaves it among the ungrouped tabs, with a diagnostic.
+            if let (Some(group), Some(tab), Some(checkout)) = (
+                group.as_deref(),
+                opened.as_deref(),
+                reserved.path.as_deref(),
+            ) && let Some(runtime) = client.runtime.upgrade()
+            {
+                let placed = runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .place_spawned_tab_in_group(&child_device, checkout, tab, group);
+                if let Err(detail) = placed {
+                    crate::diagnostic!(json!({
+                        "component": "spawn", "kind": "spawn.group_refused",
+                        "spawn": reserved.id, "tab_id": tab, "detail": detail,
+                    }));
+                }
+            }
             // The record names the split now, so its label has done its work
             // and leaves the engine's own title of the pane.
             if let (Some(_), Some(pane)) = (beside_of.as_ref(), reserved.pane.as_deref()) {
@@ -4103,6 +4146,7 @@ mod tests {
                         task: None,
                         brief: None,
                         beside: false,
+                        group: None,
                         profile: None,
                     },
                 },
@@ -4360,6 +4404,7 @@ mod tests {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 profile: None,
             };
             let spawn = super::super::apply(
