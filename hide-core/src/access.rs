@@ -1159,7 +1159,7 @@ pub enum CoreStanding {
 pub const MACHINE_NOT_PERMITTED: &str = "machine_not_permitted";
 
 /// What an agent refused with [`MACHINE_NOT_PERMITTED`] does next.
-pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a local agent or Hide Bot thread on a machine it opened itself to: an agent on the machine that connected (hide device list) lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; an agent there answers with hide letter reply and reports to the agent that started it, and writes nothing first. An agent on a connected device, a direct terminal or an external caller cannot use --device";
+pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a machine it opened itself to (hide device list): an agent on the machine that connected lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; a Hide Bot thread there lists, shows, reads and writes to them, and starts agents with --parent here; an agent on the opened machine answers with hide letter reply and reports to the agent that started it, and writes nothing first. A direct terminal or external caller cannot list, show, read, write to or type into another machine's own agents, and an agent on a connected device cannot use --device";
 
 /// Where `machine` stands: it opens this machine while its grant here is
 /// active, and otherwise it only answers while this machine's grant there

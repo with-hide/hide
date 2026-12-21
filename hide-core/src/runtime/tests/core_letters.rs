@@ -1503,44 +1503,47 @@ fn what_a_ledger_keeps_of_another_machine_over_a_released_state_folder_is_the_sa
     }
 }
 
+fn desk_delivery(fixture: &Fixture, node: &str, command: Command) -> Result<Value, String> {
+    let prepared = fixture.runtime.lock().unwrap().prepare_delivery(
+        node,
+        &crate::runtime::desk::test_desk_caller(),
+        &crate::desk::desk_context(node),
+        None,
+        command,
+    )?;
+    prepared.run(WITHIN)
+}
+
+fn desk_pane(
+    fixture: &Fixture,
+    node: &str,
+    command: crate::pane_command::PaneCommand,
+) -> Result<crate::pane_command::Step, String> {
+    fixture
+        .runtime
+        .lock()
+        .unwrap()
+        .prepare_pane_command(
+            node,
+            &crate::runtime::desk::test_desk_caller(),
+            &crate::desk::desk_context(node),
+            command,
+        )
+        .map(|prepared| prepared.step)
+}
+
 /// Issue #4183: a Hide Bot work thread on a machine that opens a paired
-/// machine reads that machine's agents and panes and writes letters to its
-/// agents on the same path as a pane agent, while keeping Desk's own
-/// spawn-parent and pane-send boundaries and refusing when this machine does
-/// not open the peer.
+/// machine reads that machine's agents and panes on the same path as a pane
+/// agent, while keeping Desk's own-pane send boundary and the peer direction
+/// refusal.
 #[test]
-fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
+fn a_hide_bot_thread_reads_agents_and_panes_of_a_paired_machine_it_opens() {
     use crate::coordination::Command as Agents;
     use crate::pane_command::{PaneCommand, Step};
-    use crate::runtime::desk::test_desk_caller;
 
     let pair = Pair::start();
     pair.mac.runtime.lock().unwrap().open_test_desk();
     pair.mini.runtime.lock().unwrap().open_test_desk();
-
-    let desk_delivery = |fixture: &Fixture, node: &str, command: Command| {
-        let prepared = fixture.runtime.lock().unwrap().prepare_delivery(
-            node,
-            &test_desk_caller(),
-            &crate::desk::desk_context(node),
-            None,
-            command,
-        )?;
-        prepared.run(WITHIN)
-    };
-    let desk_pane = |fixture: &Fixture, node: &str, command: PaneCommand| {
-        fixture
-            .runtime
-            .lock()
-            .unwrap()
-            .prepare_pane_command(
-                node,
-                &test_desk_caller(),
-                &crate::desk::desk_context(node),
-                command,
-            )
-            .map(|prepared| prepared.step)
-    };
 
     let list = |machine: &str| Command::Agents {
         command: Agents::List {
@@ -1595,7 +1598,7 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
                 &pair.mac,
                 crate::node::TEST_NODE,
                 PaneCommand::AgentRead {
-                    agent: worker_there.clone(),
+                    agent: worker_there,
                     lines: 10,
                 },
             ),
@@ -1620,9 +1623,47 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
         .as_deref(),
         Some(crate::access::DESK_NOT_OWN_PANE)
     );
+    // A Hide Bot thread on the machine that does NOT open the peer is still
+    // refused by the connection direction.
+    assert_eq!(
+        desk_delivery(&pair.mini, MINI, list(MAC)).unwrap_err(),
+        "machine_not_permitted"
+    );
+}
 
-    // Sending a letter from a Hide Bot thread registers the thread as its
-    // sender and delivers across the peer link.
+/// Issue #4183: sending a letter from an unregistered local Hide Bot thread
+/// registers the thread as its sender (for local letters as well as across a
+/// paired machine) and delivers replies back to the thread.
+#[test]
+fn a_hide_bot_thread_sends_letters_locally_and_across_a_paired_machine() {
+    let pair = Pair::start();
+    pair.mac.runtime.lock().unwrap().open_test_desk();
+
+    // First letter to a local agent lazily registers the thread itself.
+    let local = desk_delivery(
+        &pair.mac,
+        crate::node::TEST_NODE,
+        send(&pair.mac.ids["worker"], "local-note", "report"),
+    )
+    .unwrap();
+    let local_id = local["id"].as_str().unwrap().to_owned();
+    let local_letter = letter(&pair.mac, &local_id);
+    assert!(local_letter.from.is_some());
+    assert!(
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .delivery_state()
+            .unwrap()
+            .agents
+            .iter()
+            .any(|record| !record.ended && record.actor.desk_thread_number() == Some(1)),
+        "local letter registers the sending Hide Bot thread"
+    );
+
+    // Sending across the peer link reuses that registration and delivers replies.
+    let worker_there = agent_there(MINI, &pair.mini.ids["worker"]);
     let sent = desk_delivery(
         &pair.mac,
         crate::node::TEST_NODE,
@@ -1639,7 +1680,6 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
     let kept = letters(&pair.mini);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].core_id.as_deref(), Some(sent_id.as_str()));
-    // The paired machine's reply comes back to the Hide Bot thread.
     pair.mini
         .agent(
             "worker",
@@ -1660,10 +1700,26 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
                 && letter.recipient.desk_thread_number().is_some()),
         "reply reaches the Hide Bot thread"
     );
+}
 
-    // Desk's parentless spawn refusal stays: a Hide Bot thread cannot hand off
-    // a parentless spawn to a paired machine (admit_seat refuses it and
-    // core_delivery_forward never forwards it).
+/// Issue #4183: non-thread code-owned callers (direct terminal, external tool,
+/// internal Hide roles, foreign-node threads, and foreign-core agents) stay
+/// refused across paired machines, and a Hide Bot thread's parentless spawn
+/// stays refused through the full delivery path.
+#[test]
+fn non_thread_code_owned_callers_and_parentless_thread_spawns_stay_refused_across_machines() {
+    use crate::coordination::Command as Agents;
+    use crate::pane_command::PaneCommand;
+
+    let pair = Pair::start();
+    pair.mac.runtime.lock().unwrap().open_test_desk();
+
+    let list = |machine: &str| Command::Agents {
+        command: Agents::List {
+            live: true,
+            machine: Some(machine.into()),
+        },
+    };
     let handoff = Command::Agents {
         command: Agents::Spawn {
             pick: None,
@@ -1686,9 +1742,11 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
             profile: None,
         },
     };
+    // Asking through `prepare_delivery` as the Hide Bot thread refuses a
+    // parentless spawn on a paired machine before anything is forwarded.
     assert_eq!(
-        crate::access::admit_seat(crate::access::delivery_need(&handoff)),
-        Err("mission_spawn_parent_required")
+        desk_delivery(&pair.mac, crate::node::TEST_NODE, handoff.clone()).unwrap_err(),
+        "mission_spawn_parent_required"
     );
     assert!(
         pair.mac
@@ -1704,9 +1762,10 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
         "parentless spawn from a Hide Bot thread is not forwarded to the paired core"
     );
 
-    // A direct local terminal (`Actor::operator`), Hide's own internal roles,
-    // a thread belonging to another machine, and another core's agent are all
-    // still refused across paired machines (no third-machine transit).
+    // A direct local terminal (`Actor::operator`), an external tool
+    // (`Actor::access`), Hide's own internal roles, a thread belonging to
+    // another machine, and another core's agent are all still refused across
+    // paired machines (no third-machine transit).
     let whole = crate::access::LOCAL.to_owned();
     assert_eq!(
         pair.mac.tool(&whole, list(MINI)).unwrap_err(),
@@ -1767,11 +1826,4 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
             blocked.pane_id
         );
     }
-
-    // A Hide Bot thread on the machine that does NOT open the peer is still
-    // refused by the connection direction.
-    assert_eq!(
-        desk_delivery(&pair.mini, MINI, list(MAC)).unwrap_err(),
-        "machine_not_permitted"
-    );
 }
