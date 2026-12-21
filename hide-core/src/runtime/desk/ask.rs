@@ -255,6 +255,8 @@ impl Runtime {
             answer: None,
             replaced: false,
             screen: screen.map(|(id, _)| id.to_owned()),
+            bot: None,
+            lost: None,
         };
         line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {
             screen_host: screen.map(|(_, host)| host.to_owned()),
@@ -417,6 +419,11 @@ impl Runtime {
             .threads
             .line(seat_thread)
             .ok_or("desk_not_running")?;
+        // A question of a hidden seat stands in its thread on another
+        // device; the bot is told to ask in its reply until one crosses.
+        if line.asked.is_some() {
+            return Err("desk_ask_other_device".into());
+        }
         let asker = || self.desk.bots.owner(line.seat_bot()).to_owned();
         match (line.host, named) {
             // A guest asks in the thread it takes part in, and no other.
@@ -1487,6 +1494,7 @@ mod tests {
                 notice: crate::model::DeskNotice::CommandLeftOut,
                 agent: None,
                 detail: None,
+                bot: None,
             });
         }
         assert_eq!(card_of(&bot.items(), QUESTION), card, "the card stayed");

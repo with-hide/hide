@@ -33,6 +33,55 @@ pub struct DeskSnapshot {
     /// `@` (PRD bot-to-bot-talk): a screen sends `DeskThreadSend::to` and
     /// `desk_talk_more` only then, since an older core refuses them.
     pub bot_talk: bool,
+    /// The bots of the devices this one opens that run a Hide of their own
+    /// (PRD bot-other-device), which the `@` menu lists after this machine's
+    /// `bots`: by device, each device's in its own order, those that cannot
+    /// be reached now included. Its `id` is what `DeskThreadSend::to` takes
+    /// and what a thread names the bot by. Absent while there are none and
+    /// from a core before them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub device_bots: Vec<DeskDeviceBot>,
+}
+
+/// A bot of another device, as the `@` menu lists it and as a thread it
+/// takes part in names it (PRD bot-other-device): never its instructions,
+/// its Memory or its projects.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskDeviceBot {
+    /// `core:<device id>:bot:<its id there>`: what `lead`, `participants`,
+    /// a reply's `bot`, a call's `to`, an ask's `asker` and a send's `to`
+    /// name it by.
+    pub id: String,
+    pub device_id: String,
+    /// The device's name, drawn beside the bot's.
+    pub device: String,
+    pub name: String,
+    /// Its face; none for that device's default bot, which wears Hide's
+    /// icon, and for one this build cannot draw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<DeskBotLook>,
+    /// The first sentence of its words, in the menu's list alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Why no message reaches it now; absent while one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreachable: Option<DeskBotUnreachable>,
+}
+
+/// Why a bot of another device cannot be called now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskBotUnreachable {
+    /// Its device is not connected: it can be called once it is.
+    NotConnected,
+    /// This machine may not open that device now: the pairing is paused or
+    /// ended.
+    NotPermitted,
+    /// The Hide there is too old to talk with a bot of another device.
+    UpdateNeeded,
+    /// That device keeps no such bot now: it was deleted, or Hide Bot is off
+    /// there.
+    Gone,
 }
 
 /// The most bots one machine keeps (PRD Hide Bot 2 D-36): the 33rd is
@@ -1615,6 +1664,18 @@ pub enum DeskItem {
         /// None for the agent's own questions.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<String>,
+        /// The bot of another device that asks (`DeskDeviceBot::id`, PRD
+        /// bot-other-device), or whose work Hide asks about (`lost`); none
+        /// for a question of this machine's bots, and a reader from before
+        /// it reads past it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        /// Hide's own question, not the bot's: its device stopped while it
+        /// worked and the work went with it. `choices` holds the two answers
+        /// (go on, stop), answered as any question's are; a reader from
+        /// before it draws a plain question with the same two.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lost: Option<DeskLostWork>,
     },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },
@@ -1670,6 +1731,12 @@ pub enum DeskItem {
         /// The line the operator sent Desk with `거절…` (D-83).
         #[serde(default)]
         refusal: Option<String>,
+        /// The bot of another device whose agent asks (`DeskDeviceBot::id`,
+        /// PRD bot-other-device): the command runs, and the answer applies,
+        /// on that device. None for this machine's bots, and a reader from
+        /// before it reads past it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     Notice {
         id: u64,
@@ -1680,7 +1747,20 @@ pub enum DeskItem {
         /// command for `login_needed`, the call that was blocked, the
         /// agent's own reason for `turn_failed` when it gave one.
         detail: Option<String>,
+        /// The bot of another device `bot_refused` is about
+        /// (`DeskDeviceBot::id`, PRD bot-other-device); none on every other
+        /// notice, and a reader from before it reads past it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
+}
+
+/// The work of a bot of another device that went when its device stopped
+/// (PRD bot-other-device, 화면 5): on the question Hide asks about it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskLostWork {
+    /// When this machine heard of it.
+    pub at_unix_ms: u64,
 }
 
 /// The session a bot's ask is about (PRD Hide Bot 2 B18: `세션으로 가기`).
@@ -2065,6 +2145,11 @@ pub enum DeskNotice {
     /// back, its count returned (PRD bot-to-bot-talk 5); the detail is the
     /// guest's id.
     SeatsFull,
+    /// A message never reached `bot`, a bot of another device (PRD
+    /// bot-other-device 5): the detail is the code its device, or this one,
+    /// refused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,
+    /// `machine_not_permitted`). A call's count went back.
+    BotRefused,
     /// A notice this build no longer makes or does not know, read from a
     /// store written by another (`blocked` and `no_ask_mode` before D-92):
     /// reading the store drops it, so it is never sent.
@@ -2750,9 +2835,29 @@ pub struct DeskThreadRow {
     /// it, and from a core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub talk: Option<DeskThreadTalk>,
+    /// The bots of other devices that take or took part in it (PRD
+    /// bot-other-device), each by the id its lead, participants, replies,
+    /// calls and cards name it by: its name, face and device, and why it
+    /// cannot be reached now. Kept once it left, so what it wrote stays its
+    /// own. Absent while there are none and from a core before them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub device_bots: Vec<DeskDeviceBot>,
+    /// The device whose connection it waits for (화면 4): a bot of that
+    /// device has work, an answer or a card of this thread under way there
+    /// while the two are not connected. It goes on by itself, and a card of
+    /// that device takes no answer meanwhile. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnecting: Option<DeskReconnecting>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
+}
+
+/// The device a thread waits for ([`DeskThreadRow::reconnecting`]).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskReconnecting {
+    pub device_id: String,
+    pub device: String,
 }
 
 /// A bot taking part in a thread (PRD bot-to-bot-talk 3, 4).
@@ -3059,6 +3164,15 @@ pub struct DeskThreadAsk {
     /// 손님 봇의 허락 카드); absent for every other line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_thread: Option<u64>,
+    /// `asker` when it is a bot of another device (PRD bot-other-device):
+    /// its name, face and device, and why no answer reaches it now. Absent
+    /// for this machine's bots.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_bot: Option<DeskDeviceBot>,
+    /// Hide asks about work that went when its device stopped
+    /// (`DeskItem::Ask::lost`); absent for every other line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost: Option<DeskLostWork>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond
@@ -3373,6 +3487,27 @@ pub enum DeskThreadCall {
     /// answered with the thread, refused `desk_talk_not_out` when its talk
     /// has calls left or none.
     TalkMore(DeskThreadTalkMore),
+    /// An answer to an approval card in a thread (`desk_approval`, the
+    /// window's own event, asked as a call so its refusal comes back): a
+    /// phone answers a card with it. Answered with the thread, or refused as
+    /// the event is: `approval_unknown` for a card already answered or
+    /// closed, `approval_option`, `approval_text`.
+    Approval(DeskThreadApproval),
+}
+
+/// The answer to approval card `id` of thread `thread`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadApproval {
+    pub thread: u64,
+    pub id: u64,
+    /// The option of the agent's pressed, by its id; none is `거절…` on a
+    /// card that offers no refusing option.
+    #[serde(default)]
+    pub option: Option<String>,
+    /// The line written with a refusal.
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -3525,8 +3660,9 @@ pub struct DeskThreadSend {
     /// older core refuses a field it does not know.
     #[serde(default)]
     pub spoken: bool,
-    /// The bots the person picked with `@` in the box, by id (PRD
-    /// bot-to-bot-talk 3): in a room, a new thread led by the first; in a
+    /// The bots the person picked with `@` in the box, by id, a bot of
+    /// another device by its `DeskDeviceBot::id` (PRD bot-to-bot-talk 3, PRD
+    /// bot-other-device): in a room, a new thread led by the first; in a
     /// thread, each of them, its lead or its guest, or a bot brought in as
     /// its guest. None is the thread's lead, or the room's own bot. The
     /// words' `@name` is drawn, never read. A screen sends it only to a core
@@ -4146,8 +4282,11 @@ pub enum DeskThreadCommand {
     /// that bot leads, or with `thread` one that room opened; from a
     /// thread's seat, in that thread. Counted once per `intent` in the
     /// thread's talk; `expect` is what ends the talk (`받으면 끝`), taken
-    /// from the talk's first call.
+    /// from the talk's first call. `device` names the device whose bot it
+    /// is, none this one (PRD bot-other-device).
     Call {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
         bot: String,
         body: String,
         intent: String,
@@ -4212,6 +4351,7 @@ impl DeskThreadCommand {
             }
             Self::Stop { thread } => *thread > 0,
             Self::Call {
+                device,
                 bot,
                 body,
                 intent,
@@ -4219,6 +4359,9 @@ impl DeskThreadCommand {
                 expect,
             } => {
                 !bot.trim().is_empty()
+                    && device
+                        .as_ref()
+                        .is_none_or(|device| !device.trim().is_empty())
                     && !body.trim().is_empty()
                     && body.len() <= crate::desk::MAX_MESSAGE_BYTES
                     && !intent.starts_with('-')

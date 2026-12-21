@@ -23,8 +23,10 @@ use crate::model::{
 };
 use hide_desk::AdapterId;
 
-/// The longest command an approval line shows, in characters: the phone
-/// only says what waits (B36); the card is answered on the Mac.
+/// The longest command an approval line shows once it is answered or closed,
+/// in characters. One that waits is shown as a message is ([`TEXT_CHARS`]),
+/// with a mark when it was cut: a phone answers it, and a person allows only
+/// what they can read.
 const COMMAND_CHARS: usize = 200;
 
 /// The characters a queued post keeps when the queue alone passes the
@@ -379,13 +381,51 @@ pub enum PhoneItem {
         /// its card draws what goes with the step apart from its line.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         screen: bool,
+        /// The bot of another device that asks, or whose work Hide asks
+        /// about (`DeskItem::Ask::bot`, `lost`, PRD bot-other-device);
+        /// absent otherwise, and an older phone reads past both.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lost: Option<crate::model::DeskLostWork>,
     },
-    /// A request of the bot's own agent that waits for the Mac's card.
+    /// A request of the bot's own agent, which a phone answers as the Mac
+    /// does (`bot_thread` `approval`) on a computer whose hello says
+    /// `bot_approval`.
     Approval {
         id: u64,
         card: DeskCardKind,
         command: String,
+        /// `command`, `folder`, `reason` or a line of `runs` or `plan_runs`
+        /// was cut; on a waiting card alone.
+        #[serde(skip_serializing_if = "is_false")]
+        truncated: bool,
         state: DeskApprovalState,
+        /// The agent's own options while it waits, and what else the card
+        /// says then: the folder, the reason and the command lines it would
+        /// have Hide run; absent once it is answered or closed.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        options: Vec<crate::model::DeskOption>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        plan_runs: Vec<String>,
+        /// The kind of the option pressed, the agent's own name for it and
+        /// the line written with a refusal; absent while it waits.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chosen: Option<crate::model::DeskOptionKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refusal: Option<String>,
+        /// The bot of another device whose agent asks
+        /// (`DeskItem::Approval::bot`); absent otherwise.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     Notice {
         id: u64,
@@ -397,6 +437,11 @@ pub enum PhoneItem {
         /// phone reads past it.
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+        /// The bot of another device a message never reached, on
+        /// `bot_refused`, whose `detail` is the code (PRD bot-other-device);
+        /// absent on every other notice.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     /// Another agent went on with a conversation or a thread whose own was
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
@@ -626,12 +671,34 @@ enum ItemIn {
         replaced: bool,
         #[serde(default)]
         screen: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
+        #[serde(default)]
+        lost: Option<crate::model::DeskLostWork>,
     },
     Approval {
         id: u64,
         card: DeskCardKind,
         command: String,
         state: DeskApprovalState,
+        #[serde(default)]
+        folder: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        runs: Vec<String>,
+        #[serde(default)]
+        plan_runs: Vec<String>,
+        #[serde(default)]
+        options: Vec<crate::model::DeskOption>,
+        #[serde(default)]
+        chosen: Option<crate::model::DeskOptionKind>,
+        #[serde(default)]
+        answer: Option<String>,
+        #[serde(default)]
+        refusal: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
     },
     Notice {
         id: u64,
@@ -639,6 +706,8 @@ enum ItemIn {
         agent: Option<AdapterId>,
         #[serde(default)]
         detail: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
     },
     Job {
         id: u64,
@@ -899,6 +968,11 @@ impl PhoneItem {
             }
             | PhoneItem::Reply {
                 text, truncated, ..
+            }
+            | PhoneItem::Approval {
+                command: text,
+                truncated,
+                ..
             } => Some((text, truncated)),
             _ => None,
         }
@@ -1151,6 +1225,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             answer,
             replaced,
             screen,
+            bot,
+            lost,
         } => PhoneItem::Ask {
             id,
             question: pathless(&question),
@@ -1160,29 +1236,85 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             answer,
             replaced,
             screen: screen.is_some(),
+            bot,
+            lost,
         },
         ItemIn::Approval {
             id,
             card,
             command,
             state,
-        } => PhoneItem::Approval {
-            id,
-            card,
-            command: command.chars().take(COMMAND_CHARS).collect(),
-            state,
-        },
+            folder,
+            reason,
+            runs,
+            plan_runs,
+            options,
+            chosen,
+            answer,
+            refusal,
+            bot,
+        } => {
+            let waits = state == DeskApprovalState::Waiting;
+            // Together no longer than one message, so the card fits a frame
+            // beside the head as any newest item does.
+            let (mut left, mut truncated) = (TEXT_CHARS, false);
+            let mut shown = |text: String| {
+                let kept: String = text.chars().take(left).collect();
+                truncated |= kept.len() < text.len();
+                left -= kept.chars().count();
+                kept
+            };
+            let (command, folder, reason, runs, plan_runs) = if waits {
+                (
+                    shown(command),
+                    folder.map(&mut shown),
+                    reason.map(&mut shown),
+                    runs.into_iter().map(&mut shown).collect(),
+                    plan_runs.into_iter().map(&mut shown).collect(),
+                )
+            } else {
+                (
+                    command.chars().take(COMMAND_CHARS).collect(),
+                    None,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            };
+            PhoneItem::Approval {
+                id,
+                card,
+                command,
+                truncated,
+                state,
+                options: if waits { options } else { Vec::new() },
+                folder,
+                reason,
+                runs,
+                plan_runs,
+                chosen,
+                answer,
+                refusal: refusal.map(|line| line.chars().take(COMMAND_CHARS).collect()),
+                bot,
+            }
+        }
         ItemIn::Notice {
             id,
             notice,
             agent,
             detail,
+            bot,
         } => PhoneItem::Notice {
             id,
             notice,
             agent,
-            detail: detail
-                .filter(|_| matches!(notice, DeskNotice::GuestJoined | DeskNotice::GuestLeft)),
+            detail: detail.filter(|_| {
+                matches!(
+                    notice,
+                    DeskNotice::GuestJoined | DeskNotice::GuestLeft | DeskNotice::BotRefused
+                )
+            }),
+            bot,
         },
         ItemIn::Job { id, job_id } => {
             let card = cards.iter().find(|card| card.id == job_id);
@@ -1795,6 +1927,46 @@ pub(super) mod tests {
         for private in ["secret", "/desk/", "\"lines\"", "body"] {
             assert!(!wire.contains(private), "{private} in {wire}");
         }
+    }
+
+    /// PRD bot-other-device 6: a waiting card says to a phone all the
+    /// computer's says, what its options are among them, and marks words it
+    /// cut; an answered one keeps its short line and what was pressed.
+    #[test]
+    fn a_waiting_card_reaches_the_phone_with_its_options_and_an_answered_one_with_the_pick() {
+        let options = json!([
+            {"id": "allow-once", "kind": "allow_once", "name": "Yes"},
+            {"id": "reject-once", "kind": "reject_once", "name": "No"},
+        ]);
+        let long = "x".repeat(300);
+        let card = |id: u64, state: &str, command: &str| {
+            json!({"kind": "approval", "id": id, "card": "command", "command": command,
+                "folder": "/work/site", "reason": "to clean up", "options": options, "state": state,
+                "runs": ["pnpm build"], "plan_runs": ["pnpm test"]})
+        };
+        let mut answered = card(4, "rejected", &long);
+        answered["chosen"] = json!("reject_once");
+        answered["answer"] = json!("No");
+        answered["refusal"] = json!("그 폴더는 두세요");
+        let sent = |items: Value| {
+            serde_json::to_value(PhoneThreadPage::of_wire(page(items)).unwrap()).unwrap()["items"]
+                .clone()
+        };
+        let items = sent(json!([answered, card(5, "waiting", &long)]));
+        assert_eq!(
+            items[0],
+            json!({"kind": "approval", "id": 4, "card": "command", "command": "x".repeat(200),
+                "state": "rejected", "chosen": "reject_once", "answer": "No", "refusal": "그 폴더는 두세요"})
+        );
+        assert_eq!(
+            items[1],
+            json!({"kind": "approval", "id": 5, "card": "command", "command": long,
+                "state": "waiting", "options": options, "folder": "/work/site", "reason": "to clean up",
+                "runs": ["pnpm build"], "plan_runs": ["pnpm test"]})
+        );
+        let items = sent(json!([card(6, "waiting", &"가".repeat(TEXT_CHARS + 1))]));
+        assert_eq!(items[0]["truncated"], true);
+        assert_eq!(items[0]["options"], options);
     }
 
     /// The reply box's context share reaches the phone as the computer's

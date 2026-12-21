@@ -13230,6 +13230,7 @@ mod wire_enum_tests {
                 DeskNotice::GuestJoined,
                 DeskNotice::GuestLeft,
                 DeskNotice::SeatsFull,
+                DeskNotice::BotRefused,
             ],
         );
         checked.insert("desk_notice");
@@ -13243,6 +13244,17 @@ mod wire_enum_tests {
             ],
         );
         checked.insert("desk_participant_role");
+        assert_wire(
+            &contract,
+            "desk_bot_unreachable",
+            &[
+                DeskBotUnreachable::NotConnected,
+                DeskBotUnreachable::NotPermitted,
+                DeskBotUnreachable::UpdateNeeded,
+                DeskBotUnreachable::Gone,
+            ],
+        );
+        checked.insert("desk_bot_unreachable");
         assert_wire(
             &contract,
             "session_end",

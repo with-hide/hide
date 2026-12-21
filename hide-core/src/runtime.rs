@@ -38,8 +38,10 @@ mod closed_registrations;
 pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
+pub use desk::AskedCall;
 pub(crate) use desk::DeskBodyRead;
 pub(crate) use desk::labels::ThreadRead;
+pub(crate) use desk::{PeerBots, SeatGone, bot_message_passes};
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
 pub(crate) use session_thread::{

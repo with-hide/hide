@@ -1432,6 +1432,10 @@ async fn run(
     // It takes a person's `@` of bots and `3번 더` (`to`, `talk_more`; PRD
     // bot-to-bot-talk), which a computer before it refuses.
     hello["bot_talk"] = json!(true);
+    // It answers a Hide Bot thread's approval card from the phone
+    // (`bot_thread` `approval`) and sends a waiting card's options with it;
+    // from an older one the phone shows the card alone.
+    hello["bot_approval"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build
@@ -1778,7 +1782,9 @@ async fn handle(
         "automation" => Some(automation_request(mobile, phone_id, message).await),
         "queue" => Some(queue_request(mobile, phone_id, message, projection).await),
         "bot_thread" => {
-            if message.pointer("/call/send").is_some() {
+            if message.pointer("/call/send").is_some()
+                || message.pointer("/call/approval").is_some()
+            {
                 mobile.note_phone_active(connection);
             }
             super::bots::bot_thread(mobile, phone_id, message, frames, &mut open.bot_calls)

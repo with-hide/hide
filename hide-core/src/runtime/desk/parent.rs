@@ -1565,7 +1565,10 @@ impl Runtime {
                     // and a guest's seat its thread owes them to (PRD
                     // bot-to-bot-talk 3).
                     || super::talk::owes(line)
-                    || line.host.and_then(|host| self.desk.threads.line(host)).is_some_and(super::talk::owes)
+                    || line.host_here().and_then(|host| self.desk.threads.line(host)).is_some_and(super::talk::owes)
+                    // A hidden seat whose waiting messages are refused, or
+                    // stopped, by its calling device.
+                    || line.asked.is_some() && line.queued > 0
                     // A thread whose guest's seat has words waiting, which
                     // its reply or its refusal joins.
                     || line
@@ -1615,6 +1618,15 @@ impl Runtime {
         };
         if self.desk_thread_read_in(Some(read)).is_none() {
             return false;
+        }
+        // What waited for its words to go to another device goes now.
+        if self
+            .desk
+            .threads
+            .line(number)
+            .is_some_and(|line| !line.away.is_empty() || line.asked.is_some())
+        {
+            self.desk_peers_wake();
         }
         let changed = self.desk_dispatch();
         if changed {

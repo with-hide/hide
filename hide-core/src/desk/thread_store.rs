@@ -18,6 +18,7 @@
 //! between two of the move's writes, moves nothing again (B43).
 
 pub(crate) mod archive;
+pub(crate) mod away;
 pub(crate) mod talk;
 
 use std::collections::BTreeMap;
@@ -456,6 +457,15 @@ pub(crate) struct ThreadLine {
     /// Its talk between bots, with the count left (PRD 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub talk: Option<talk::ThreadTalk>,
+    /// The bots of other devices that take or took part in it, `lead` and
+    /// `guest` naming each by its id (PRD bot-other-device, ADR 0072).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<away::AwayBot>,
+    /// On a hidden seat's line that works for a thread of another device:
+    /// whose it is, and how each message it was handed ended. Its `host` is
+    /// [`away::ELSEWHERE`], so it stands on no list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<away::AskedSeat>,
 }
 
 /// The ends a thread's record keeps unread that its conversation draws
@@ -557,6 +567,12 @@ pub(crate) struct ThreadAsk {
     /// answer to the thread's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// Hide asks it about the work of `by`, a bot of another device, that
+    /// went when its device stopped (`DeskItem::Ask::lost`): its two answers
+    /// are Hide's own. An older Hide reads past it and sends an answer to
+    /// the thread's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<crate::model::DeskLostWork>,
 }
 
 /// A first line's length, in characters.
@@ -573,6 +589,8 @@ impl ThreadAsk {
                 session,
                 at_ms,
                 screen,
+                bot,
+                lost,
                 ..
             } => Some(Self {
                 item: *id,
@@ -583,7 +601,8 @@ impl ThreadAsk {
                 screen: screen.clone(),
                 screen_host: None,
                 call: None,
-                by: None,
+                by: bot.clone(),
+                lost: *lost,
             }),
             _ => None,
         }
@@ -612,6 +631,8 @@ impl ThreadAsk {
             answer: None,
             replaced: false,
             screen: self.screen.clone(),
+            bot: self.by.clone().filter(|by| away::is_away(by)),
+            lost: self.lost,
         }
     }
 }
@@ -762,6 +783,8 @@ impl ThreadLine {
             guest: None,
             host: None,
             talk: None,
+            away: Vec::new(),
+            asked: None,
         }
     }
 
@@ -774,6 +797,31 @@ impl ThreadLine {
     /// Whether it is a guest's seat in another thread, on no list.
     pub(crate) fn is_guest_seat(&self) -> bool {
         self.host.is_some()
+    }
+
+    /// The thread of this machine a guest's seat takes part in; none for a
+    /// hidden seat that works for another device's thread.
+    pub(crate) fn host_here(&self) -> Option<u64> {
+        self.host.filter(|host| *host != away::ELSEWHERE)
+    }
+
+    /// The bot of another device `id` names, while it takes part.
+    pub(crate) fn away_seat(&self, id: &str) -> Option<&away::AwaySeat> {
+        self.away.iter().find(|bot| bot.id == id)?.seat.as_ref()
+    }
+
+    pub(crate) fn away_seat_mut(&mut self, id: &str) -> Option<&mut away::AwaySeat> {
+        self.away.iter_mut().find(|bot| bot.id == id)?.seat.as_mut()
+    }
+
+    /// Whether one more message fits what waits for bot `id` of another
+    /// device: asked before anything is placed, so a refused message stands
+    /// nowhere. Any other bot has its own line.
+    pub(crate) fn away_room(&self, id: &str) -> Result<(), &'static str> {
+        match self.away_seat(id) {
+            Some(seat) if seat.said.len() >= away::AWAY_SAID_MAX => Err("desk_queued_full"),
+            _ => Ok(()),
+        }
     }
 
     /// Whether it stands on the lists a person reads (PRD bot-to-bot-talk,
@@ -1307,6 +1355,25 @@ pub(crate) struct ThreadBody {
     /// from the conversation ([`ThreadLine::settle_ask`]).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub settled_ask: u64,
+    /// The replies of bots of other devices these words hold (PRD
+    /// bot-other-device): written with the reply, before the index lets the
+    /// message it answers go, so one that comes again after a stop between
+    /// the two writes is placed once. The newest [`away::AWAY_SAID_MAX`] of
+    /// each of the two bots a thread has, past which none can come again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard: Vec<away::HeardReply>,
+}
+
+impl ThreadBody {
+    /// Keeps that the reply to message `said` is item `item` here.
+    pub(crate) fn hear(&mut self, said: &str, item: Option<u64>) {
+        let over = (self.heard.len() + 1).saturating_sub(2 * away::AWAY_SAID_MAX);
+        self.heard.drain(..over);
+        self.heard.push(away::HeardReply {
+            said: said.to_owned(),
+            item,
+        });
+    }
 }
 
 /// The move of `desk.json`'s one conversation (D-17): what it held when it
@@ -2009,6 +2076,7 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         conversation: stored.conversation.clone(),
         queued: stored.queued.clone(),
         settled_ask: 0,
+        heard: Vec::new(),
     };
     let mut line = ThreadLine {
         number,
@@ -2148,6 +2216,7 @@ impl ThreadBody {
             conversation: Default::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            heard: Vec::new(),
         }
     }
 

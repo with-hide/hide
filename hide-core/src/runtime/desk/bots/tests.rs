@@ -1135,6 +1135,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
         send.bot.brief,
         hide_desk::BotBrief {
             others: vec![hide_desk::OtherBot {
+                device: None,
                 id: "b1".into(),
                 name: "Writer".into(),
                 role: Some("Keep it short.".into()),

@@ -1815,6 +1815,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_bot_other_device" => {
+            "That thread's bot works on another device and reads no letter here: speak to it with hide thread call <bot> --device <device id> --thread <n>"
+        }
         "desk_conversation_only" => {
             "Wait for the operator's next message to request work, or use --kind report for a note"
         }

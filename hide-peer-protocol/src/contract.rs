@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::bots;
 use crate::build::{self, BuildFile, FileMessage};
 use crate::core::{self, Agent, Ask, CoreMessage, Item, Party};
 use crate::event::{self, Acked, Event};
@@ -268,7 +269,16 @@ fn core_messages() -> Vec<CoreMessage> {
             | CoreMessage::NoticeAnswer { .. }
             | CoreMessage::NoticeClear { .. }
             | CoreMessage::PhonePaired { .. }
-            | CoreMessage::WorkNames { .. } => {}
+            | CoreMessage::WorkNames { .. }
+            | CoreMessage::Bots { .. }
+            | CoreMessage::BotSaid { .. }
+            | CoreMessage::BotTaken { .. }
+            | CoreMessage::BotRefused { .. }
+            | CoreMessage::BotReply { .. }
+            | CoreMessage::BotLost { .. }
+            | CoreMessage::BotSeat { .. }
+            | CoreMessage::BotAnswer { .. }
+            | CoreMessage::BotStop { .. } => {}
         }
     }
     let _ = exhaustive;
@@ -333,7 +343,151 @@ fn core_messages() -> Vec<CoreMessage> {
             names: vec![sample_work_name()],
             work: vec![sample_work()],
         },
+        CoreMessage::Bots {
+            bots: vec![sample_bot()],
+        },
+        CoreMessage::BotSaid {
+            id: text(),
+            seat: text(),
+            said: sample_said(),
+        },
+        CoreMessage::BotTaken { id: text() },
+        CoreMessage::BotRefused {
+            id: text(),
+            reason: text(),
+        },
+        CoreMessage::BotReply {
+            id: text(),
+            seat: text(),
+            said: text(),
+            reply: sample_reply(),
+        },
+        CoreMessage::BotLost {
+            id: text(),
+            seat: text(),
+            said: text(),
+        },
+        CoreMessage::BotSeat {
+            id: text(),
+            seat: text(),
+            now: sample_seat_now(),
+        },
+        CoreMessage::BotAnswer {
+            id: text(),
+            seat: text(),
+            answer: sample_answer(),
+        },
+        CoreMessage::BotStop {
+            id: text(),
+            seat: text(),
+            gone: true,
+        },
     ]
+}
+
+fn sample_look() -> bots::Look {
+    bots::Look {
+        animal: String::new(),
+        color: String::new(),
+    }
+}
+
+fn sample_bot() -> bots::Bot {
+    bots::Bot {
+        id: String::new(),
+        name: String::new(),
+        look: Some(sample_look()),
+        role: Some(String::new()),
+    }
+}
+
+fn sample_speaker() -> bots::Speaker {
+    bots::Speaker {
+        id: String::new(),
+        name: String::new(),
+    }
+}
+
+fn sample_said() -> bots::Said {
+    bots::Said {
+        bot: String::new(),
+        thread: 1,
+        from: Some(sample_speaker()),
+        call: Some(1),
+        text: String::new(),
+        prompt: String::new(),
+    }
+}
+
+fn sample_reply() -> bots::Reply {
+    bots::Reply {
+        agent: String::new(),
+        text: String::new(),
+        state: bots::ReplyState::Done,
+        worked_ms: Some(0),
+        reason: Some(String::new()),
+    }
+}
+
+fn sample_choice() -> bots::Choice {
+    bots::Choice {
+        id: String::new(),
+        kind: bots::ChoiceKind::AllowOnce,
+        name: String::new(),
+    }
+}
+
+fn sample_card() -> bots::Card {
+    bots::Card {
+        id: String::new(),
+        kind: bots::CardKind::Command,
+        command: String::new(),
+        folder: Some(String::new()),
+        reason: Some(String::new()),
+        runs: vec![String::new()],
+        plan_runs: vec![String::new()],
+        options: vec![sample_choice()],
+    }
+}
+
+fn sample_question() -> bots::Question {
+    bots::Question {
+        id: String::new(),
+        text: String::new(),
+        choices: vec![String::new()],
+    }
+}
+
+fn sample_seat_now() -> bots::SeatNow {
+    bots::SeatNow {
+        state: bots::SeatState::Resting,
+        agent: Some(String::new()),
+        model: Some(String::new()),
+        effort: Some(String::new()),
+        words: Some(String::new()),
+        cards: vec![sample_card()],
+        question: Some(sample_question()),
+    }
+}
+
+fn sample_answer() -> bots::Answer {
+    bots::Answer {
+        to: String::new(),
+        option: Some(String::new()),
+        text: Some(String::new()),
+    }
+}
+
+fn sample_bot_call() -> bots::Call {
+    bots::Call {
+        seat: String::new(),
+        said: String::new(),
+        bot: String::new(),
+        there: true,
+        body: String::new(),
+        intent: String::new(),
+        expect: Some(String::new()),
+    }
 }
 
 /// A told list with every field it can carry.
@@ -516,6 +670,45 @@ fn hex_byte(byte: u8) -> String {
     format!("0x{byte:02x}")
 }
 
+/// The messages about the two machines' bots ([`bots`]): their parts and
+/// their bounds.
+fn bots_shape() -> Value {
+    json!({
+        "bot_fields": fields(&sample_bot()),
+        "look_fields": fields(&sample_look()),
+        "said_fields": fields(&sample_said()),
+        "speaker_fields": fields(&sample_speaker()),
+        "reply_fields": fields(&sample_reply()),
+        "reply_states": names!(bots::ReplyState: Done, Stopped),
+        "seat_now_fields": fields(&sample_seat_now()),
+        "seat_states": names!(bots::SeatState: Waiting, Thinking, Asking, Resting),
+        "card_fields": fields(&sample_card()),
+        "card_kinds": names!(bots::CardKind: Command, Edit, Read, Other),
+        "choice_fields": fields(&sample_choice()),
+        "choice_kinds": names!(
+            bots::ChoiceKind: AllowOnce, AllowAlways, RejectOnce, RejectAlways, Other
+        ),
+        "question_fields": fields(&sample_question()),
+        "answer_fields": fields(&sample_answer()),
+        "call_fields": fields(&sample_bot_call()),
+        "max_bots": bots::MAX_BOTS,
+        "max_id_bytes": bots::MAX_ID_BYTES,
+        "max_option_id_bytes": bots::MAX_OPTION_ID_BYTES,
+        "max_name_chars": bots::MAX_NAME_CHARS,
+        "max_role_chars": bots::MAX_ROLE_CHARS,
+        "max_words_bytes": bots::MAX_WORDS_BYTES,
+        "max_prompt_bytes": bots::MAX_PROMPT_BYTES,
+        "max_reply_bytes": bots::MAX_REPLY_BYTES,
+        "max_live_bytes": bots::MAX_LIVE_BYTES,
+        "max_card_text_bytes": bots::MAX_CARD_TEXT_BYTES,
+        "max_card_runs": bots::MAX_CARD_RUNS,
+        "max_options": bots::MAX_OPTIONS,
+        "max_cards": bots::MAX_CARDS,
+        "max_answer_bytes": bots::MAX_ANSWER_BYTES,
+        "max_code_bytes": bots::MAX_CODE_BYTES,
+    })
+}
+
 /// What `contracts/peer-link.json` must say.
 pub fn shape() -> Value {
     let sample_hello = Hello {
@@ -646,8 +839,9 @@ pub fn shape() -> Value {
                 "line_missions_budget": crate::told::LINE_MISSIONS_BUDGET,
             },
             "items": names!(Item: Agent, Pane),
-            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog, Project),
+            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog, Project, BotCall),
             "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),
+            "bots": bots_shape(),
         },
         "file": {
             "messages": messages(&FileMessage::TYPES, &file_messages()),

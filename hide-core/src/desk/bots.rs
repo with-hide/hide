@@ -519,7 +519,7 @@ impl BotList {
     /// a bot an older or newer build named or one a delete has not reached,
     /// is the default bot's, so a thread is never left without a room.
     pub(crate) fn owner<'a>(&'a self, bot: Option<&'a str>) -> &'a str {
-        bot.filter(|bot| self.get(bot).is_some())
+        bot.filter(|bot| self.get(bot).is_some() || crate::desk::thread_store::away::is_away(bot))
             .unwrap_or(DEFAULT_BOT)
     }
 

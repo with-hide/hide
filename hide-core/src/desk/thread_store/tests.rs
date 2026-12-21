@@ -561,6 +561,7 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
         conversation: Conversation::default(),
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     });
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
@@ -589,6 +590,7 @@ fn a_reply_preview_keeps_its_time_after_a_newer_operator_message() {
         },
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     };
     line.last_at_ms = 1;
     line.summarize(&body);
@@ -630,6 +632,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         conversation,
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     });
     assert_eq!(
         line.preview,
@@ -654,6 +657,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         },
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     });
     assert_eq!(
         line.preview,
@@ -690,6 +694,8 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         }),
         replaced,
         screen: None,
+        bot: None,
+        lost: None,
     };
     let line_asking = |asked: Option<u64>| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
@@ -716,6 +722,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             conversation,
             queued: Vec::new(),
             settled_ask,
+            heard: Vec::new(),
         }
     };
     // Thread 1's index and body as a stop left them, read at a start.
@@ -1506,6 +1513,8 @@ fn an_open_question_stays_answerable_in_place_across_parts_and_a_restart() {
         answer: None,
         replaced: false,
         screen: None,
+        bot: None,
+        lost: None,
     });
     for id in 3..=599 {
         body.conversation.push(user(id, "next", id));
@@ -1777,6 +1786,8 @@ fn a_stale_index_cannot_restore_a_replaced_question_already_in_a_part() {
         answer: None,
         replaced: true,
         screen: None,
+        bot: None,
+        lost: None,
     };
     line.ask = ThreadAsk::of(&card);
     body.conversation.keep(card);
@@ -2084,6 +2095,7 @@ fn an_older_line_is_its_room_bot_s_thread_and_a_plain_line_writes_no_talk() {
         assert_eq!(line.guest, None);
         assert_eq!(line.host, None);
         assert_eq!(line.talk, None);
+        assert!(line.away.is_empty() && line.asked.is_none());
         assert_eq!(line.seat_bot(), line.bot.as_deref());
         assert!(!line.is_guest_seat());
     }
@@ -2091,9 +2103,113 @@ fn an_older_line_is_its_room_bot_s_thread_and_a_plain_line_writes_no_talk() {
     plain.number = 1;
     plain.bot = Some("b1".into());
     let text = serde_json::to_string(&plain).unwrap();
-    for key in ["\"lead\"", "\"guest\"", "\"host\"", "\"talk\""] {
+    for key in [
+        "\"lead\"",
+        "\"guest\"",
+        "\"host\"",
+        "\"talk\"",
+        "\"away\"",
+        "\"asked\"",
+    ] {
         assert!(!text.contains(key), "{key} in {text}");
     }
+}
+
+/// PRD bot-other-device 4 (옛 형식): a thread with a bot of another device and
+/// the hidden seat of one, each across its file; and what a Hide from before
+/// them reads of both: a lead that is no bot of its own machine, which it
+/// shows as the room's, a guest with no seat here, and a seat of no thread it
+/// has, which it lists nowhere.
+#[test]
+fn a_thread_with_a_bot_of_another_device_is_kept_and_an_older_hide_reads_past_it() {
+    use super::away::{
+        AskedEnd, AskedSaid, AskedSeat, AwayBot, AwaySaid, AwaySeat, ELSEWHERE, away_id,
+    };
+    let mut line = ThreadLine::new(1, None, "글", &[]);
+    line.number = 7;
+    line.lead = Some(away_id("mini", "b1"));
+    line.away = vec![
+        AwayBot {
+            id: away_id("mini", "b1"),
+            device: "맥미니".into(),
+            name: "빌드".into(),
+            look: None,
+            seat: Some(AwaySeat {
+                key: "a1".repeat(32),
+                seat: "7.1".into(),
+                read: 2,
+                handed: 1,
+                said: vec![AwaySaid {
+                    id: "7.1/2".into(),
+                    item: 2,
+                    since: 0,
+                    taken: true,
+                    called: false,
+                }],
+                state: Some(hide_peer_protocol::bots::SeatState::Thinking),
+                agent: Some("claude".into()),
+                model: Some("Sonnet 5.5".into()),
+                effort: None,
+                cards: Vec::new(),
+                stop: None,
+            }),
+        },
+        AwayBot {
+            id: away_id("pc", "b1"),
+            device: "PC".into(),
+            name: "시험".into(),
+            look: None,
+            seat: None,
+        },
+    ];
+    assert_eq!(written(line.clone()), line);
+
+    let mut seat = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+    seat.number = 8;
+    seat.host = Some(ELSEWHERE);
+    seat.asked = Some(AskedSeat {
+        key: "b2".repeat(32),
+        seat: "151.1".into(),
+        thread: 151,
+        said: vec![
+            AskedSaid {
+                id: "151.1/1".into(),
+                item: 1,
+                end: Some(AskedEnd::Told),
+            },
+            AskedSaid {
+                id: "151.1/3".into(),
+                item: 3,
+                end: Some(AskedEnd::Reply {
+                    id: "151.1/3/end".into(),
+                    item: Some(4),
+                    reason: None,
+                    cut: false,
+                }),
+            },
+        ],
+        stopped: Some("151.1/stop/1".into()),
+    });
+    assert_eq!(written(seat.clone()), seat);
+    assert!(!seat.listed() && seat.host_here().is_none());
+
+    /// The fields a Hide from before bots of other devices reads a line by.
+    #[derive(serde::Deserialize)]
+    struct Earlier {
+        lead: Option<String>,
+        host: Option<u64>,
+        agent: Option<AdapterId>,
+    }
+    let earlier =
+        |line: &ThreadLine| serde_json::from_value::<Earlier>(serde_json::to_value(line).unwrap());
+    let read = earlier(&line).unwrap();
+    let own = crate::desk::bots::BotList::of(&crate::desk::Stored::default());
+    assert!(
+        own.get(read.lead.as_deref().unwrap()).is_none(),
+        "it names no bot of the reader's own"
+    );
+    assert_eq!(read.agent, None);
+    assert!(earlier(&seat).unwrap().host.is_some(), "on no list there");
 }
 
 /// PRD bot-to-bot-talk 5 (재시작, 업데이트 중): a thread's lead, its guest's
@@ -2140,4 +2256,104 @@ fn a_talk_and_its_bots_are_kept_across_the_index_and_a_retry_after_counts_once()
     let seat = written(seat);
     assert!(seat.is_guest_seat());
     assert_eq!(seat.host, Some(7));
+}
+
+/// A thread with a bot of another device keeps that device's id and the key
+/// of its connection, the hidden seat it asked for keeps the calling one's,
+/// and `desk.json` keeps the bots each told and the seats to let go: written
+/// by this build over every folder a release wrote, a second start changes
+/// none of it and the loaders read it back (docs/TESTING.md, Upgrading a
+/// released state folder). No release writes them yet.
+#[test]
+fn a_bot_of_another_device_over_a_released_state_folder_is_the_same_at_the_next_start() {
+    use super::away::{AskedSeat, AwayBot, AwaySeat, ELSEWHERE, away_id};
+    use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+    use crate::runtime::{PeerBots, SeatGone};
+    let key = "a1".repeat(32);
+    let device = "de510000000000000000000000000002";
+    let folders = fixtures();
+    assert!(!folders.is_empty(), "no released state folder was found");
+    for folder in folders {
+        let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+        let state = started(&folder);
+        let desk = hide_kit::layout::desk_store(state.path());
+        let threads = hide_kit::layout::desk_threads_dir(state.path());
+        hide_platform::fs::private::create_dir_all(&threads).unwrap();
+
+        let mut stored = crate::desk::DeskStore::new(desk.clone()).restore();
+        stored.peer_bots = vec![PeerBots {
+            key: key.clone(),
+            bots: vec![hide_peer_protocol::bots::Bot {
+                id: "b1".into(),
+                name: "빌드".into(),
+                look: None,
+                role: Some("밤마다 빌드해요.".into()),
+            }],
+        }];
+        stored.seats_gone = vec![SeatGone {
+            key: key.clone(),
+            seat: "3.1".into(),
+        }];
+        hide_platform::fs::atomic::write_file(
+            &desk,
+            &crate::desk::encode(&stored).unwrap(),
+            hide_platform::fs::Access::Private,
+        )
+        .unwrap();
+
+        let path = hide_kit::layout::desk_threads_index(&threads);
+        let mut index: ThreadIndex = match std::fs::read(&path) {
+            Ok(bytes) => decode(&bytes).unwrap(),
+            Err(_) => ThreadIndex::default(),
+        };
+        let mut thread = ThreadLine::new(1, None, "글", &[]);
+        thread.number = index.next_number;
+        thread.lead = Some(away_id(device, "b1"));
+        thread.away = vec![AwayBot {
+            id: away_id(device, "b1"),
+            device: "맥미니".into(),
+            name: "빌드".into(),
+            look: None,
+            seat: Some(AwaySeat {
+                key: key.clone(),
+                seat: "7.1".into(),
+                read: 0,
+                handed: 0,
+                said: Vec::new(),
+                state: None,
+                agent: None,
+                model: None,
+                effort: None,
+                cards: Vec::new(),
+                stop: None,
+            }),
+        }];
+        let mut seat = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+        seat.number = index.next_number + 1;
+        seat.host = Some(ELSEWHERE);
+        seat.asked = Some(AskedSeat {
+            key: key.clone(),
+            seat: "151.1".into(),
+            thread: 151,
+            said: Vec::new(),
+            stopped: None,
+        });
+        let mut body = ThreadBody::lost(&mut thread);
+        body.hear("7.1/1", Some(4));
+        let file = hide_kit::layout::desk_thread_file(&threads, thread.number);
+        write(&file, &ThreadFile::Body(Box::new(body.clone()))).unwrap();
+        index.next_number += 2;
+        index.lines.extend([thread.clone(), seat.clone()]);
+        write(&path, &ThreadFile::index(index)).unwrap();
+
+        assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+        let read = crate::desk::DeskStore::new(desk).restore();
+        assert_eq!(read.peer_bots, stored.peer_bots, "{tag}");
+        assert_eq!(read.seats_gone, stored.seats_gone, "{tag}");
+        let read: ThreadIndex = decode(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(read.lines.contains(&thread), "{tag}: the thread");
+        assert!(read.lines.contains(&seat), "{tag}: the hidden seat");
+        let read = decode_body(&std::fs::read(&file).unwrap(), thread.number).unwrap();
+        assert_eq!(read.heard, body.heard, "{tag}");
+    }
 }

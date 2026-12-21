@@ -63,6 +63,10 @@ impl Runtime {
             return Err("thread_not_found".into());
         }
         self.own_work(room, n)?;
+        // No seat here would read it: its bot is spoken to by a call.
+        if self.desk_away_leads(n) {
+            return Err("desk_bot_other_device".into());
+        }
         Ok(Some(recipient))
     }
 
@@ -257,6 +261,7 @@ impl Runtime {
         (tag, initial): (u64, Initial),
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         if let DeskThreadCommand::Call {
+            device: named,
             bot,
             body,
             intent,
@@ -264,8 +269,13 @@ impl Runtime {
             expect,
         } = command
         {
+            // A bot of another device, by its own id there and the device's.
+            let away = named
+                .as_deref()
+                .filter(|named| self.node != *named)
+                .map(|named| crate::desk::thread_store::away::away_id(named, bot));
             let ask = super::talk::Ask {
-                to: bot,
+                to: away.as_deref().unwrap_or(bot),
                 body,
                 intent,
                 expect: expect.as_deref(),
@@ -333,9 +343,10 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
-    use super::super::seat::{SeatReport, TurnOutcome};
+    use super::super::seat::{SeatOrder, SeatReport, TurnOutcome};
     use super::super::tests::{opened, sent};
     use super::super::thread_call::tests::{call, started};
+    use super::super::worker::Order;
     use super::*;
     use crate::model::{DeskThreadAskedIn, DeskThreadOpenedBy};
 
@@ -395,8 +406,16 @@ mod tests {
         };
         let first = send();
         assert_eq!(first["id"], send()["id"]);
+        // A thread whose words were saved and let go is read in first, on a
+        // thread of its own that takes the core's lock to hand them over: the
+        // turn's order is what to wait for, with the lock free.
+        let work = loop {
+            let order = rx.recv_timeout(std::time::Duration::from_secs(5));
+            if let Order::Seat(_, SeatOrder::Send(send)) = order.expect("the letter's turn") {
+                break *send;
+            }
+        };
         let mut runtime = core.lock().unwrap();
-        let work = sent(&rx);
         assert_eq!(work.thread, thread);
         assert!(work.text.contains("recheck the file"));
         let id = first["id"].as_str().unwrap();

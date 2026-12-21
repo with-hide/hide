@@ -326,7 +326,7 @@ hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
 hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]
-hide thread call <bot> --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]
+hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]
 ```
 
 - When the operator asks you to look through past work, narrow it in three steps instead of opening session files: `list` to scan one line per session (the last 7 days and 50 sessions unless you ask for more, 200 at most), `show` to read the one you picked as its session record shows it, and `read` only for the few requests whose exact words or tool output you need.
@@ -357,6 +357,7 @@ hide thread call <bot> --body <text> --intent <key> [--thread <n>] [--expect <li
   Stopping a thread stops a waiting start or the current turn. Its sessions run on.
   Start sessions and missions in the work thread, and do its work there. Use `hide thread ask` there to ask the operator.
 - `hide thread call <bot> --body <text> --intent <key>` wakes another bot by its id from `hide bot list`; the `@name` in words wakes no one.
+  A bot of a connected device that runs its own Hide is listed with its `--device <device id>`: give both. It works on its device with that device's files, and its answer comes back to the thread. A call that cannot reach it says why and costs nothing.
   From your conversation it opens a thread that bot leads, with `--expect <line>` saying what ends the talk; answer in that thread later with `--thread <n>`. From a thread it speaks in that thread, the second bot joining as its guest.
   Each call costs one from the talk's count; the same `--intent` counts once. End your turn after calling: the answer comes back to you.
   A turn that calls nobody ends the talk, and its words go back to the bot that called. When the count is used up, sum up both views and ask the operator with `hide thread ask`.
