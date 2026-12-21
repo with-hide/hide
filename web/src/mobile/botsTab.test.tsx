@@ -2346,13 +2346,13 @@ it("sends a refusal with its line, says why one was not taken and reads a card a
 });
 
 it.each([
-  ["to a computer that takes no answer to it", {}, { options: undefined }],
-  ["whose words were cut on the way", { bot_approval: true }, { truncated: true as const }],
-] as const)("only shows a card %s", async (_, hello, over) => {
+  ["to a computer that takes no answer to it", {}, { options: undefined }, "Answer it on the desktop"],
+  ["whose words were cut on the way", { bot_approval: true }, { truncated: true as const }, "Too long to show whole here · read and answer it on the desktop"],
+] as const)("only shows a card %s", async (_, hello, over, says) => {
   const phone = await connect(false, hello);
   try {
     await openBuild(phone, started(12, 3), [{ ...CARD, ...over }]);
-    expect(phone.q('[data-desk-approval="waiting"]')!.textContent).toContain("Answer it on the desktop");
+    expect(phone.q('[data-desk-approval="waiting"]')!.textContent).toContain(says);
     expect(cardButtons()).toHaveLength(0);
   } finally {
     await phone.unmount();

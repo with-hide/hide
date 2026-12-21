@@ -800,7 +800,7 @@ const BUTTON_WORD: Record<ApprovalWord, MessageKey> = {
  * dimmed and says it can be answered once it is back (PRD bot-other-device,
  * frame 3). On the phone (`size` `touch`) every press is a finger's height.
  */
-export function DeskApprovalCard({ item, place = null, waits = null, size = "compact", onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The bot of another device whose agent asks. */ place?: { name: string; device: string } | null; /** The device the card waits for, which no answer reaches now. */ waits?: string | null; size?: "compact" | "touch"; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (a phone whose computer takes no answer to it, or was sent it cut), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
+export function DeskApprovalCard({ item, place = null, waits = null, size = "compact", cut = false, onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The bot of another device whose agent asks. */ place?: { name: string; device: string } | null; /** The device the card waits for, which no answer reaches now. */ waits?: string | null; size?: "compact" | "touch"; /** This screen was sent its words cut, which the card says in place of its buttons. */ cut?: boolean; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (a phone whose computer takes no answer to it, or was sent it cut), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
   const title = place ? cardWords("approval", place, t, i18n.language) : t("desk.approval.title");
   const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
@@ -832,7 +832,7 @@ export function DeskApprovalCard({ item, place = null, waits = null, size = "com
         {place ? <ApprovalFact label={t("deviceBot.approval.device")} value={place.device} tag="device" /> : null}
         <ApprovalRuns runs={item.runs} where="folder" />
         <ApprovalRuns runs={item.plan_runs} where="mission" />
-        <p className="break-keep text-caption text-subtle-foreground" data-desk-approval-desktop="true">{t("desk.approval.onDesktop")}</p>
+        <p className="break-keep text-caption text-subtle-foreground" data-desk-approval-desktop={cut ? "cut" : "true"}>{t(cut ? "desk.approval.cut" : "desk.approval.onDesktop")}</p>
       </section>
     );
   }
@@ -1607,7 +1607,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           </RuleLine>
         );
       case "approval":
-        return <DeskApprovalCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} size={size === "phone" ? "touch" : "compact"} hideOnly={outsideReaches} onAnswer={actions.onApproval && !actions.approvalsCut?.has(item.id) ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
+        return <DeskApprovalCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} size={size === "phone" ? "touch" : "compact"} cut={actions.approvalsCut?.has(item.id)} hideOnly={outsideReaches} onAnswer={actions.onApproval && !actions.approvalsCut?.has(item.id) ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
       case "notice":
         // A guest coming in or leaving is a line between messages, where the core placed it (PRD bot-to-bot-talk 3, 5).
         if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} row={threadRow} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;
