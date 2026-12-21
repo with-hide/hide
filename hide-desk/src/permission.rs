@@ -15,6 +15,8 @@ use hide_shell::Syntax;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::adapter::AdapterId;
+
 /// What a permission request asks to run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
@@ -501,6 +503,58 @@ pub fn read_request(params: &Value, announced: Option<&Value>) -> Request {
         tool_call_id,
         choices,
         action,
+    }
+}
+
+impl Request {
+    /// The request with its command as the shell `adapter`'s agent starts
+    /// reads it, for an agent that announces that shell
+    /// ([`AdapterId::announces_its_shell`]); any other as it came. A command
+    /// whose announcement names no shell Hide knows ([`shell_script`]) stays
+    /// as it was asked, for the operator's card.
+    pub fn run_by(mut self, adapter: AdapterId, announced: Option<&Value>) -> Self {
+        if adapter.announces_its_shell()
+            && let Action::Command { command, .. } = &mut self.action
+            && let Some(script) = announced
+                .and_then(|call| call.pointer("/rawInput/command"))
+                .and_then(Value::as_str)
+                // The text asked for is a cut of the announced one.
+                .filter(|line| line.contains(command.as_str()))
+                .and_then(shell_script)
+        {
+            *command = script;
+        }
+        self
+    }
+}
+
+/// The script of `line`, the words `[shell, flag, script]` joined as one
+/// POSIX line, which is how Codex names a command on every system. Read as
+/// words and never by its outer quotes: a script that holds both kinds of
+/// quote is joined of several quoted pieces. One layer only, since the
+/// script is what that shell reads, and only a shell of the system's own
+/// ([`hide_platform::host::is_system_shell`]): the model may name the shell.
+fn shell_script(line: &str) -> Option<String> {
+    let read = hide_shell::shell_line(line, Syntax::Posix);
+    let [words] = read.commands.as_slice() else {
+        return None;
+    };
+    let plain = read.targets.is_empty()
+        && read.substitutions.is_empty()
+        && read.backquoted.is_empty()
+        && !read.functions
+        && !read.missing_target;
+    let (shell, given) = words.split_first()?;
+    if !plain || !hide_platform::host::is_system_shell(shell) {
+        return None;
+    }
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    match (Syntax::of_program(shell)?, given.as_slice()) {
+        (Syntax::Posix, ["-lc" | "-c", script])
+        | (Syntax::PowerShell, ["-Command", script] | ["-NoProfile", "-Command", script]) => {
+            Some((*script).to_owned())
+        }
+        _ => None,
     }
 }
 

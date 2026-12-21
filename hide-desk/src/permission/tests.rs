@@ -596,3 +596,173 @@ fn a_plan_with_a_run_wait_is_asked_and_one_it_cannot_read_too() {
         assert!(!answered && card.plan_runs.is_empty());
     }
 }
+
+/// A script as Codex announces it in the system's own shell, in each way a
+/// POSIX join may quote one word.
+fn announced_as(script: &str) -> [String; 2] {
+    let shell = if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap().replace('\\', r"\\");
+        format!(r#""{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command"#)
+    } else {
+        "/bin/zsh -lc".to_owned()
+    };
+    let mut double = String::new();
+    for c in script.chars() {
+        if ['\\', '"', '$', '`'].contains(&c) {
+            double.push('\\');
+        }
+        double.push(c);
+    }
+    [
+        format!("{shell} {}", Syntax::Posix.single_quoted(script)),
+        format!("{shell} \"{double}\""),
+    ]
+}
+
+/// What codex-acp 2.5.0 asks for a line Codex announced: `/bin/zsh -lc` and
+/// an outer pair of single quotes cut off.
+fn asked_for(line: &str) -> &str {
+    let rest = line.strip_prefix("/bin/zsh -lc ").unwrap_or(line);
+    rest.strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+        .unwrap_or(rest)
+}
+
+/// The card of `line` announced to `adapter`'s seat and then asked for, and
+/// whether Hide answers it itself.
+fn asked_by(adapter: AdapterId, line: &str) -> (Card, bool) {
+    let announced = json!({"sessionUpdate": "tool_call", "toolCallId": "exec-1",
+        "kind": "execute", "rawInput": {"type": "commandExecution", "command": line}});
+    let params = json!({"toolCall": {"toolCallId": "exec-1", "kind": "execute",
+        "rawInput": {"command": asked_for(line), "cwd": "/r"}}, "options": []});
+    let request = read_request(&params, Some(&announced)).run_by(adapter, Some(&announced));
+    ask(&request.action, &place())
+}
+
+#[test]
+fn a_hide_line_codex_runs_in_its_shell_is_hide_s_to_answer_however_it_is_quoted() {
+    for script in [
+        "hide thread call b2 --body '금요일 출시가 괜찮은지 봐 주세요.' --intent k",
+        r#"hide thread call b2 --body "금요일 출시가 괜찮은지 봐 주세요." --intent k"#,
+        "hide thread call b2 --body '첫 줄이에요.\n둘째 줄이에요.' --intent k",
+        r#"hide thread call b2 --body '"빠르다"는 말을 써도 돼요?' --intent k"#,
+        r#"hide thread call b2 --body "it's fine; ship && rest" --intent k"#,
+        "hide ps && hide inbox",
+    ] {
+        for line in announced_as(script) {
+            let (card, answered) = asked_by(AdapterId::CODEX, &line);
+            assert!(answered, "{line}");
+            assert_eq!(card.command, script);
+        }
+    }
+}
+
+#[test]
+fn a_wrapped_line_that_does_more_than_hide_stays_the_operator_s() {
+    for script in [
+        // A second program, however it is joined, and after a body that
+        // closes early.
+        "hide letter send a --body 'x'; touch y",
+        "hide letter send a --body 'x' && touch y",
+        "hide letter send a --body 'x' || touch y",
+        "hide letter send a --body 'x' | sh",
+        "hide letter send a --body 'x'\ntouch y",
+        "hide letter send a --body 'it's done; touch y; echo '",
+        // What the shell runs inside a double-quoted body.
+        r#"hide letter send a --body "it's $(touch y)""#,
+        "hide letter send a --body \"it's `touch y`\"",
+        // A file written, and another program of a like name.
+        "hide letter show 'x' > out.txt",
+        "/tmp/hide letter show 'x'",
+        "./hide letter show 'x'",
+        "hidex letter show 'x'",
+        "'hide ps'",
+        // A second shell inside the first.
+        "/bin/zsh -lc 'hide ps'",
+        r#"zsh -lc "hide ps""#,
+    ] {
+        for line in announced_as(script) {
+            let (card, answered) = asked_by(AdapterId::CODEX, &line);
+            assert!(!answered, "{line}");
+            assert_eq!(card.command, script);
+        }
+    }
+    // A command line the agent would have Hide run is asked, and shown.
+    for (script, runs, plan_runs) in [
+        ("hide wait run 'touch y'", vec!["touch y"], vec![]),
+        (
+            "hide automation add --name 'x' --wait-run 'touch y'",
+            vec!["touch y"],
+            vec![],
+        ),
+        (
+            r#"hide mission plan --inline '{"nodes":[{"wait":{"run":"touch y"}}]}'"#,
+            vec![],
+            vec!["touch y"],
+        ),
+    ] {
+        for line in announced_as(script) {
+            let (card, answered) = asked_by(AdapterId::CODEX, &line);
+            assert!(!answered, "{line}");
+            assert_eq!(
+                (card.runs, card.plan_runs),
+                (
+                    runs.iter().map(|run| (*run).to_owned()).collect(),
+                    plan_runs.iter().map(|run| (*run).to_owned()).collect(),
+                )
+            );
+        }
+    }
+}
+
+/// The model may name the shell, and only Codex announces one.
+#[test]
+fn only_the_system_s_own_shell_and_only_codex_s_wrapping_come_off() {
+    for line in [
+        "/tmp/zsh -lc \"hide show 'x'\"",
+        "zsh -lc \"hide show 'x'\"",
+        "/bin/../tmp/zsh -lc \"hide show 'x'\"",
+        "/usr/bin/env -lc \"hide show 'x'\"",
+        "/bin/zsh -lc \"hide show 'x'\" y",
+        "/bin/zsh -lc \"hide show 'x'\" > y",
+        "/bin/zsh -xc \"hide show 'x'\"",
+        r#""C:\\Windows\\System32\\cmd.exe" /c "hide show 'x'""#,
+        r#""C:\\Users\\u\\powershell.exe" -Command "hide show 'x'""#,
+    ] {
+        assert!(!asked_by(AdapterId::CODEX, line).1, "{line}");
+    }
+    let [_, line] = announced_as("hide show 'x'");
+    assert!(asked_by(AdapterId::CODEX, &line).1);
+    assert!(!asked_by(AdapterId::CLAUDE, &line).1);
+}
+
+/// Lines Codex 0.165.0 announced on macOS for scripts of every quoting,
+/// kept as they came (2026-12-21); a join of several pieces included.
+#[cfg(unix)]
+#[test]
+fn the_lines_codex_announced_read_as_the_scripts_it_was_given() {
+    for (line, script) in [
+        (r#"/bin/zsh -lc "hide a 'b'""#, "hide a 'b'"),
+        (r#"/bin/zsh -lc 'hide a "b"'"#, r#"hide a "b""#),
+        (
+            r#"/bin/zsh -lc "hide a 'b' \""'$HOME"'"#,
+            r#"hide a 'b' "$HOME""#,
+        ),
+        (
+            r#"/bin/zsh -lc "hide a \"it's "'`id`"'"#,
+            r#"hide a "it's `id`""#,
+        ),
+        (
+            r#"/bin/zsh -lc "'hide' a "'$HOME '"'b'""#,
+            "'hide' a $HOME 'b'",
+        ),
+        ("/bin/zsh -lc \"hide 'one\ntwo'\"", "hide 'one\ntwo'"),
+        (
+            r#"/bin/zsh -lc "hide 'a"'!b'"' \"c\"""#,
+            r#"hide 'a!b' "c""#,
+        ),
+        (r#"/bin/zsh -lc "hide 'back\\slash'""#, r"hide 'back\slash'"),
+    ] {
+        assert_eq!(asked_by(AdapterId::CODEX, line).0.command, script);
+    }
+}

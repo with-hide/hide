@@ -1614,7 +1614,8 @@ impl SeatWorker {
             .pointer("/toolCall/toolCallId")
             .and_then(Value::as_str);
         let announced = call_id.and_then(|id| running.announced.get(id));
-        let request = permission::read_request(params, announced);
+        let request =
+            permission::read_request(params, announced).run_by(running.adapter, announced);
         let places = self.platform.places();
         let hide = places.hide_dir.join(hide_program());
         let cwd = hide_platform::path::to_wire_lossy(&running.work);

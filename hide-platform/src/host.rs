@@ -350,6 +350,29 @@ pub(crate) fn is_program(candidate: &Path) -> bool {
     candidate.is_file() && crate::fs::permissions::is_executable(candidate).unwrap_or(false)
 }
 
+/// Whether `program` is a shell the system itself holds, where no agent can
+/// put a program of its own under a shell's name: `zsh`, `bash` or `sh` of
+/// `/bin` or `/usr/bin` on macOS and Linux; Windows PowerShell and
+/// PowerShell 7 where Windows and its installer put them. cmd.exe is none:
+/// it reads quotes as neither a POSIX shell nor PowerShell does.
+pub fn is_system_shell(program: &str) -> bool {
+    if cfg!(windows) {
+        let at = |folder: &str, rest: &str| {
+            std::env::var(folder)
+                .is_ok_and(|folder| program.eq_ignore_ascii_case(&format!("{folder}{rest}")))
+        };
+        at(
+            "SystemRoot",
+            r"\System32\WindowsPowerShell\v1.0\powershell.exe",
+        ) || at("ProgramFiles", r"\PowerShell\7\pwsh.exe")
+    } else {
+        ["/bin/", "/usr/bin/"]
+            .iter()
+            .filter_map(|folder| program.strip_prefix(folder))
+            .any(|name| ["zsh", "bash", "sh"].contains(&name))
+    }
+}
+
 /// The shell the account runs commands in by default: `$SHELL` on macOS and
 /// Linux, `%ComSpec%` (cmd.exe) on Windows.
 pub fn default_shell() -> io::Result<PathBuf> {

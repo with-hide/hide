@@ -505,6 +505,16 @@ impl AdapterId {
     pub fn context_in_reply(self) -> bool {
         self.key() == Some(AgentId::Grok)
     }
+
+    /// Whether the agent announces a command as the words it starts, its
+    /// shell among them (`/bin/zsh -lc "hide ps"`), and asks for it in a
+    /// text its adapter cut from them ([`crate::permission::Request::run_by`]):
+    /// Codex, whose codex-acp 2.5.0 takes off `/bin/zsh -lc` and an outer
+    /// pair of single quotes and leaves any other quoting on (2026-12-21).
+    /// Every other agent sends the line as it wrote it.
+    pub fn announces_its_shell(self) -> bool {
+        self.key() == Some(AgentId::Codex)
+    }
 }
 
 /// Where a profile's own program takes the agent's place in its Desk
