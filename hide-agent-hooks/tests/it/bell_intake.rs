@@ -135,17 +135,20 @@ impl Kit {
         self.daemon.route(&mut command);
         let mut child = OwnedChild::spawn(&mut command).unwrap();
         let mut stdin = child.take_stdin().unwrap();
-        let bytes = payload.map(|payload| payload.to_string().into_bytes());
-        let writer = bytes.map(|bytes| {
-            std::thread::spawn(move || {
-                if !stdin_delay.is_zero() {
-                    std::thread::sleep(stdin_delay);
-                }
-                let _ = stdin.write_all(&bytes);
-                drop(stdin);
-            })
-        });
-        let _held_open = if writer.is_none() { Some(stdin) } else { None };
+        let (writer, _held_open) = match payload {
+            Some(payload) => {
+                let bytes = payload.to_string().into_bytes();
+                let handle = std::thread::spawn(move || {
+                    if !stdin_delay.is_zero() {
+                        std::thread::sleep(stdin_delay);
+                    }
+                    let _ = stdin.write_all(&bytes);
+                    drop(stdin);
+                });
+                (Some(handle), None)
+            }
+            None => (None, Some(stdin)),
+        };
         let output = child
             .capture_until(Instant::now() + Duration::from_secs(10), 64 * 1024)
             .expect("the hook ends within its bound");
