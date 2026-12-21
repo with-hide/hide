@@ -17,13 +17,13 @@
 //! one document with the files it names folded in (`html_look.rs`), which the
 //! phone draws itself.
 //!
-//! A file outside every checkout that an agent opened is the desktop window's
-//! to read: the core holds only the window's grant for it (`outside_open.rs`),
-//! so the bytes are asked of that window by the grant, now, each time the
-//! phone opens the View (`BrowserControl::external_read`), and nothing is
-//! copied or kept. A grant the window no longer holds, a file gone or swapped
-//! for something else, and no window to ask are each answered as their own
-//! state, as a checkout file that is gone is.
+//! A file outside every checkout that an agent opened has only its grant in
+//! the core (`outside_open.rs`), so the bytes are read by that grant, now,
+//! each time the phone opens the View, whether the desktop window is open or
+//! not (`OutsideFiles::read`), and nothing is copied. A grant no longer held
+//! and a file gone or swapped for something else are each answered as their
+//! own state, as a checkout file that is gone is; one the operator clicked
+//! is not read for a phone at all.
 //!
 //! Content leaves as JSON text, so bytes travel as base64 chunks of one relay
 //! frame each (`CHUNK`). A transfer is paced by the phone and never by a
@@ -537,7 +537,7 @@ async fn send(
             };
             let image = shown == Shown::Image;
             let read = match &view.external {
-                Some(file) => read_outside(mobile, view, &file.grant, None, cap, image).await,
+                Some(file) => read_outside(mobile, view, file, None, cap, image).await,
                 None => read(mobile, request_id, view, &view.path, cap, image).await,
             };
             match read {
@@ -749,9 +749,9 @@ async fn html_page(
     view: &LookView,
 ) -> Result<Read, &'static str> {
     let origin = match &view.external {
-        // An outside page's files are the ones in its folder, which the
-        // window's grant covers; the page is that folder's root.
-        Some(file) => Origin::Outside(&file.grant),
+        // An outside page's files are the ones in its folder, which its
+        // grant covers; the page is that folder's root.
+        Some(file) => Origin::Outside(file),
         None => {
             let path = html_path(view).ok_or("failed")?;
             Origin::Checkout(Place::of(&view.checkout_path, &path).ok_or("failed")?)
@@ -824,8 +824,8 @@ async fn html_page(
 enum Origin<'a> {
     /// A file of the View's checkout, through the desktop's file readers.
     Checkout(Place),
-    /// A file outside every checkout, through the window that granted it.
-    Outside(&'a str),
+    /// A file outside every checkout, by its grant.
+    Outside(&'a hide_core::ExternalFile),
 }
 
 impl Origin<'_> {
@@ -843,32 +843,35 @@ impl Origin<'_> {
                 let path = place.wire(file.unwrap_or(&place.page));
                 read(mobile, request_id, view, &path, cap, true).await
             }
-            Self::Outside(grant) => {
+            Self::Outside(page) => {
                 let file = file.map(hide_platform::path::RelPath::as_str);
-                read_outside(mobile, view, grant, file, cap, true).await
+                read_outside(mobile, view, page, file, cap, true).await
             }
         }
     }
 }
 
-/// Reads an outside file through the window that granted it, now: the
-/// granted file, or with `file` one in its folder. The error is the
+/// Reads the outside file `opened` that an agent opened, now, or with `file`
+/// one in its folder. One the operator clicked, in a list since the click
+/// was in the agent's terminal, is not a phone's to read. The error is the
 /// `look_result` state to answer, and why is logged.
 async fn read_outside(
     mobile: &Arc<Mobile>,
     view: &LookView,
-    grant: &str,
+    opened: &hide_core::ExternalFile,
     file: Option<&str>,
     cap: u64,
     refuse_past_cap: bool,
 ) -> Result<Read, &'static str> {
-    let control = Arc::clone(mobile.browser_control());
-    let (grant, file) = (grant.to_owned(), file.map(str::to_owned));
+    if !opened.agent_opened {
+        return Err("outside_roots");
+    }
+    let files = Arc::clone(mobile.outside_files());
+    let (grant, file) = (opened.grant.clone(), file.map(str::to_owned));
     let answer =
-        tokio::task::spawn_blocking(move || control.external_read(&grant, file.as_deref(), cap))
-            .await;
+        tokio::task::spawn_blocking(move || files.read(&grant, file.as_deref(), cap)).await;
     let reason = match answer {
-        Ok(Ok(Ok(read))) => {
+        Ok(Ok(read)) => {
             if refuse_past_cap && read.total > cap {
                 return Err("too_large");
             }
@@ -878,8 +881,7 @@ async fn read_outside(
                 page: None,
             });
         }
-        Ok(Ok(Err(reason))) => reason,
-        Ok(Err((reason, _))) => reason.to_owned(),
+        Ok(Err(reason)) => reason,
         Err(_) => "worker_lost".to_owned(),
     };
     hide_core::diagnostic!(json!({
@@ -889,16 +891,16 @@ async fn read_outside(
     Err(outside_state(&reason))
 }
 
-/// The `look_result` state for why an outside file could not be read: the
-/// window no longer holds its grant (it restarted since the agent opened the
-/// file), the file is gone, it was swapped for a link or something that is
-/// not a file, or there is no window to ask. The phone shows each as its
-/// reason with nothing to retry; anything else is a read that failed.
+/// The `look_result` state for why an outside file could not be read: its
+/// grant is no longer held (its View closed since), the file is gone, it was
+/// swapped for a link or something its viewer does not show, or only the
+/// desktop window may read its folder and none is open. The phone shows each
+/// as its reason with nothing to retry; anything else is a read that failed.
 fn outside_state(reason: &str) -> &'static str {
     match reason {
         "grant_gone" => "grant_expired",
-        // An asleep file the read woke is judged again: `missing` and
-        // `changed` are its reasons (desktop/src/main/externalFiles.ts, `wake`).
+        // A reason is `OutsideFiles::read`'s, or the window's own where the
+        // window read it (desktop/src/main/externalFiles.ts, `readPart`).
         "ENOENT" | "ENOTDIR" | "missing" => "not_found",
         "not_physical" | "not_a_file" | "changed" => "file_replaced",
         "outside_file_no_window" => "no_window",
@@ -1702,71 +1704,6 @@ mod tests {
         assert!(sent.try_recv().is_err(), "nothing follows the answer");
     }
 
-    /// What a scripted desktop window answers `/external-read` with: the
-    /// bytes and the file's size, or `ExternalFiles.readPart`'s reason.
-    enum WindowRead {
-        Bytes(Vec<u8>, u64),
-        Refused(&'static str),
-    }
-
-    /// A desktop window's gateway that answers `/external-read` by `answer`
-    /// for each request body, and keeps every body it was asked with.
-    fn scripted_window(
-        answer: fn(&Value) -> WindowRead,
-    ) -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
-        use std::io::{Read as _, Write as _};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let seen = Arc::clone(&bodies);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let body = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            break body.to_owned();
-                        }
-                    }
-                };
-                let body: Value = serde_json::from_str(&body).unwrap();
-                let (kind, extra, bytes) = match answer(&body) {
-                    WindowRead::Bytes(bytes, total) => (
-                        "application/octet-stream",
-                        format!("X-Hide-Total: {total}\r\n"),
-                        bytes,
-                    ),
-                    WindowRead::Refused(reason) => (
-                        "application/json",
-                        String::new(),
-                        json!({"failure": reason}).to_string().into_bytes(),
-                    ),
-                };
-                seen.lock().unwrap().push(body);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
-                    bytes.len()
-                );
-                let _ = stream.write_all(&bytes);
-            }
-        });
-        (endpoint, bodies)
-    }
-
     /// An agent's View of a file outside every checkout: the core's grant
     /// for it and its name, never a path.
     fn outside(grant: char, name: &str, kind: ExternalKind) -> LookView {
@@ -1954,61 +1891,42 @@ mod tests {
         );
     }
 
-    /// Doop 10: a file outside every checkout is read through the desktop
-    /// window that granted it, now, on each open, and drawn like any other
-    /// file; an HTML page has the files of its folder that it names folded
-    /// in. A window that no longer holds the grant, a file gone or swapped
-    /// for a link, and no window at all are each answered with their reason;
-    /// so is a page with no window to take its picture.
+    /// Doop 10, mission-177: a file outside every checkout that an agent
+    /// opened is read with no desktop window open, now, on each open, and
+    /// drawn like any other file; an HTML page has the files of its folder
+    /// that it names folded in. A file gone or swapped for something else, a
+    /// View closed since, and a file the operator clicked are each answered
+    /// with their reason and no content. A page still needs a window to take
+    /// its picture.
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_outside_file_is_read_through_the_window_that_granted_it() {
+    async fn an_agents_outside_file_is_read_with_no_window_open() {
+        use crate::outside_files::tests::hold;
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = super::super::test_mobile(directory.path(), &gate);
-        let state = |frames: &[Value]| frames.last().unwrap()["state"].clone();
-
-        // No desktop window: the file has no one to read it, and a page no
-        // one to take its picture.
-        let looked = outside('a', "shot.png", ExternalKind::Image);
-        assert_eq!(state(&answered(&mobile, looked).await), "no_window");
-        let mut page = view("landing", DisplayKind::Browser);
-        page.url = Some("https://example.com/".into());
-        let frames = answered(&mobile, page).await;
-        assert_eq!(frames[0]["state"], "page");
-        assert_eq!(frames[0]["reason"], "no_window");
-        assert_eq!(frames[0]["url"], "https://example.com/");
-
-        const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
-        let (endpoint, bodies) = scripted_window(|body| {
-            let grant = body["grant"].as_str().unwrap();
-            match (&grant[..1], body["file"].as_str()) {
-                ("a", None) => WindowRead::Bytes(PNG.to_vec(), PNG.len() as u64),
-                ("b", None) => WindowRead::Refused("grant_gone"),
-                ("c", None) => WindowRead::Refused("not_physical"),
-                ("d", None) => WindowRead::Refused("ENOENT"),
-                ("e", None) => {
-                    let page = b"<img src=\"art/logo.png\"><img src=\"gone.png\">".to_vec();
-                    let total = page.len() as u64;
-                    WindowRead::Bytes(page, total)
-                }
-                ("e", Some("art/logo.png")) => WindowRead::Bytes(PNG.to_vec(), PNG.len() as u64),
-                ("e", Some(_)) => WindowRead::Refused("ENOENT"),
-                ("f", None) => WindowRead::Bytes(b"# notes".to_vec(), 7),
-                ("g", None) => WindowRead::Bytes(PNG.to_vec(), IMAGE_CAP + 1),
-                // An asleep file the read woke, judged gone or changed since.
-                ("h", None) => WindowRead::Refused("missing"),
-                ("i", None) => WindowRead::Refused("changed"),
-                _ => WindowRead::Refused("read_failed"),
-            }
-        });
-        mobile
-            .browser_control()
-            .register(crate::browser_control::Registration {
-                owner_pid: std::process::id() as i32,
-                endpoint,
-                token: "t".repeat(40),
-            })
-            .unwrap();
+        let answer = |frames: &[Value]| {
+            assert_eq!(frames.len(), 1, "content went out: {frames:?}");
+            frames[0]["state"].clone()
+        };
+        let place = tempfile::tempdir().unwrap();
+        let put = |name: &str, bytes: &[u8]| {
+            let path = place.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        std::fs::create_dir(place.path().join("art")).unwrap();
+        put("art/logo.png", PNG);
+        let shot = put("shot.png", PNG);
+        let notes = put("notes.md", b"# notes");
+        let mock = put(
+            "mock.html",
+            b"<img src=\"art/logo.png\"><img src=\"gone.png\">",
+        );
+        let files = mobile.outside_files();
+        hold(files, 'a', &shot, ExternalKind::Image);
+        hold(files, 'b', &notes, ExternalKind::Text);
+        hold(files, 'c', &mock, ExternalKind::Html);
 
         let frames = answered(&mobile, outside('a', "shot.png", ExternalKind::Image)).await;
         assert_eq!(frames[0]["mode"], "image");
@@ -2021,31 +1939,14 @@ mod tests {
         );
         assert_eq!(frames.last().unwrap()["type"], "look_end");
         // Each open reads again: nothing was kept from the first.
-        answered(&mobile, outside('a', "shot.png", ExternalKind::Image)).await;
-        let asked = bodies.lock().unwrap().clone();
-        assert_eq!(asked.len(), 2);
-        assert_eq!(
-            asked[0],
-            json!({"grant": "a".repeat(32), "file": null, "limit": IMAGE_CAP})
-        );
+        put("shot.png", b"\x89PNG again");
+        let frames = answered(&mobile, outside('a', "shot.png", ExternalKind::Image)).await;
+        assert_eq!(frames[0]["total"], 10);
 
-        for (grant, reason) in [
-            ('b', "grant_expired"),
-            ('c', "file_replaced"),
-            ('d', "not_found"),
-            ('h', "not_found"),
-            ('i', "file_replaced"),
-        ] {
-            let looked = outside(grant, "notes.txt", ExternalKind::Text);
-            assert_eq!(state(&answered(&mobile, looked).await), reason, "{grant}");
-        }
-        let looked = outside('g', "huge.png", ExternalKind::Image);
-        assert_eq!(state(&answered(&mobile, looked).await), "too_large");
-
-        let frames = answered(&mobile, outside('f', "notes.md", ExternalKind::Text)).await;
+        let frames = answered(&mobile, outside('b', "notes.md", ExternalKind::Text)).await;
         assert_eq!(frames[0]["mode"], "markdown");
 
-        let frames = answered(&mobile, outside('e', "mock.html", ExternalKind::Html)).await;
+        let frames = answered(&mobile, outside('c', "mock.html", ExternalKind::Html)).await;
         assert_eq!(frames[0]["mode"], "html");
         let document: String = frames
             .iter()
@@ -2055,5 +1956,56 @@ mod tests {
         assert!(document.contains("data:image/png;base64,"), "{document}");
         // A file its folder does not have stays as its address.
         assert!(document.contains("src=\"gone.png\""), "{document}");
+
+        put("notes.md", b"\x7fELF\x02\x01");
+        let looked = || outside('b', "notes.md", ExternalKind::Text);
+        assert_eq!(answer(&answered(&mobile, looked()).await), "file_replaced");
+        std::fs::remove_file(&notes).unwrap();
+        assert_eq!(answer(&answered(&mobile, looked()).await), "not_found");
+        std::fs::File::create(&shot)
+            .unwrap()
+            .set_len(IMAGE_CAP + 1)
+            .unwrap();
+        let looked = outside('a', "shot.png", ExternalKind::Image);
+        assert_eq!(answer(&answered(&mobile, looked).await), "too_large");
+
+        // No agent's open View stands on this grant, and the operator's click
+        // on a file an agent opened too stays the desktop's.
+        let closed = outside('d', "shot.png", ExternalKind::Image);
+        assert_eq!(answer(&answered(&mobile, closed).await), "grant_expired");
+        for (grant, name, kind) in [
+            ('a', "shot.png", ExternalKind::Image),
+            ('c', "mock.html", ExternalKind::Html),
+        ] {
+            let mut clicked = outside(grant, name, kind);
+            clicked.external.as_mut().unwrap().agent_opened = false;
+            assert_eq!(answer(&answered(&mobile, clicked).await), "outside_roots");
+        }
+
+        let mut page = view("landing", DisplayKind::Browser);
+        page.url = Some("https://example.com/".into());
+        let frames = answered(&mobile, page).await;
+        assert_eq!(frames[0]["state"], "page");
+        assert_eq!(frames[0]["reason"], "no_window");
+        assert_eq!(frames[0]["url"], "https://example.com/");
+    }
+
+    /// Every reason a read can give is a state the phone words, a folder only
+    /// the closed desktop app may read among them.
+    #[test]
+    fn an_outside_files_reason_becomes_the_state_the_phone_words() {
+        for (reason, state) in [
+            ("grant_gone", "grant_expired"),
+            ("missing", "not_found"),
+            ("ENOENT", "not_found"),
+            ("not_physical", "file_replaced"),
+            ("not_a_file", "file_replaced"),
+            ("changed", "file_replaced"),
+            ("outside_file_no_window", "no_window"),
+            ("no_answer", "failed"),
+            ("read_failed", "failed"),
+        ] {
+            assert_eq!(outside_state(reason), state, "{reason}");
+        }
     }
 }
