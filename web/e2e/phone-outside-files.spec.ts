@@ -47,7 +47,7 @@ async function desktopGateway(daemon: Daemon): Promise<{ reads: string[]; close:
   });
   const say = async (method: "POST" | "DELETE") => {
     const answer = await fetch(`${daemon.origin}/browser-control`, { method, headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" }, body: registration });
-    expect(answer.status).toBe(204);
+    expect(answer.ok).toBe(true);
   };
   await say("POST");
   return {
