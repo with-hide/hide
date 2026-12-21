@@ -884,11 +884,9 @@ pub(crate) fn confirm_owed(
     let mut reports = Vec::new();
     for letter in ledger.letters.iter_mut().filter(|letter| {
         letter.recipient.same_identity(recipient)
-            && !letter.intake_confirmed()
-            && matches!(
-                letter.state,
-                State::Pending | State::Delivered | State::NoRecipient | State::Expired
-            )
+            && (letter.awaiting_intake()
+                || (!letter.intake_confirmed()
+                    && matches!(letter.state, State::NoRecipient | State::Expired)))
             && owed.ids.contains(&letter.id)
     }) {
         reports.extend(record_intake(letter, now));

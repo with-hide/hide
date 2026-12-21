@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::hook_request::{Caller, HookCommand, PullPoint, Timing};
 
 const CONTEXT_LIMIT: usize = 8 * 1024;
-const CONFIRM_RESERVE: Duration = Duration::from_millis(400);
+pub const CONFIRM_RESERVE: Duration = Duration::from_millis(400);
 /// How long a hook keeps a confirmation it owes the core ([`crate::owed`])
 /// before it drops it: a letter whose confirmation was dropped stays its
 /// recipient's until its agent ends, which ends it delivered.
@@ -374,13 +374,13 @@ pub fn valid_letter_ids(ids: &[String]) -> bool {
 /// `deadline`.
 ///
 /// The owed record ([`crate::owed`]) is written right after the caller
-/// flushed stdout and *before* sending `LetterConfirm`, then cleared if the
-/// confirmation succeeds or receives a permanent core refusal. Keeping it
-/// first closes the window where a loaded machine or an outer hook deadline
-/// ends the process after stdout was flushed while `LetterConfirm` is still
-/// in flight: `LetterConfirm` and `confirm_owed` are idempotent, so a kill
-/// during confirmation still leaves the owed record on disk for the node to
-/// settle instead of ringing a second time.
+/// flushed stdout and *before* sending `LetterConfirm`, then cleared only
+/// when `LetterConfirm` answers `Ok(())`. Keeping it first closes the window
+/// where a loaded machine or an outer hook deadline ends the process after
+/// stdout was flushed while `LetterConfirm` is still in flight; keeping it on
+/// any failed confirmation (even `identity` or `refused`) avoids a second bell
+/// for a letter that was already printed, and is safe because the core checks
+/// session and recipient identity and drops expired records after an hour.
 pub fn confirm_or_owe(
     home: &Path,
     ids: &[String],
@@ -406,12 +406,6 @@ pub fn confirm_or_owe(
         }
         Err(failure) => {
             diagnose_failure(home, &failure);
-            if kept
-                && !failure.transient()
-                && let Some((pane, session)) = target
-            {
-                crate::owed::clear(home, &pane, session, ids);
-            }
             Err(failure)
         }
     }

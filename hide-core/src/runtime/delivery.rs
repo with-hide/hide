@@ -4610,6 +4610,34 @@ pub(crate) mod tests {
         runtime.observe_delivery_laid(node.as_str(), &payload, None, None);
     }
 
+    /// Observes `sender` plus each `(pane, status, seq)` at rest with a turn
+    /// ended at `turn_at` and nothing waiting for the operator.
+    pub(crate) fn observe_panes_at_rest(
+        runtime: &mut Runtime,
+        panes: &[(&str, &str, u64)],
+        turn_at: u64,
+    ) {
+        let mut agents = vec![json!({
+            "id":"sender","pane_id":"sender","agent":"codex",
+            "agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"
+        })];
+        for (pane, status, seq) in panes {
+            agents.push(json!({
+                "id": pane, "pane_id": pane, "agent": "codex",
+                "agent_status": status, "state_change_seq": seq,
+                "lineage_session": format!("{pane}-session"),
+            }));
+        }
+        let payload: SessionSnapshotPayload =
+            serde_json::from_value(json!({ "agents": agents })).unwrap();
+        let node = runtime.node.clone();
+        runtime.observe_delivery_laid(node.as_str(), &payload, None, None);
+        for (pane, _, _) in panes {
+            read_nothing_waits(runtime.delivery_observations.get_mut(*pane).unwrap());
+            observe_turn_ended(runtime, pane, turn_at);
+        }
+    }
+
     /// A hook report of `hook` for `pane`'s session, at `at`, laid by the
     /// next ingest while the engine's state stays as observed: the turn moves on
     /// the hook alone.

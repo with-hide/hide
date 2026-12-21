@@ -26,6 +26,12 @@
 //! never handed over, replaced or removed for being unreadable, only once
 //! the file is older than a letter's deadline, when no build has a letter
 //! left to confirm by it.
+//!
+//! `owe` and `clear` use atomic replacement with `WriteOptions::UntilReboot`
+//! without a per-pane lock; if two tool hooks of the same pane race, or a new
+//! session's first letter overwrites an ended session's uncollected record,
+//! the worst outcome is a single repeated delivery of the same letter id (or
+//! the ended letter remaining `no_recipient`), never a lost letter.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -150,9 +156,13 @@ pub fn owe_in(
         return Err("owed_record");
     }
     hide_platform::fs::private::create_dir_all(folder).map_err(|_| "owed_record")?;
-    hide_platform::fs::atomic::write_file(&path, &bytes, hide_platform::fs::Access::Private)
-        .map(drop)
-        .map_err(|_| "owed_record")
+    hide_platform::fs::atomic::write_file(
+        &path,
+        &bytes,
+        hide_platform::fs::atomic::WriteOptions::UntilReboot(hide_platform::fs::Access::Private),
+    )
+    .map(drop)
+    .map_err(|_| "owed_record")
 }
 
 /// Removes `ids` from what `pane` owes for `session` once the hook's direct
@@ -190,7 +200,9 @@ pub fn clear_in(folder: &Path, pane: &str, session: &str, ids: &[String]) {
         let _ = hide_platform::fs::atomic::write_file(
             &path,
             &bytes,
-            hide_platform::fs::Access::Private,
+            hide_platform::fs::atomic::WriteOptions::UntilReboot(
+                hide_platform::fs::Access::Private,
+            ),
         );
     }
 }
