@@ -73,6 +73,14 @@ export function nextTurn(seat: string, turn: SeatTurn): void {
   fs.writeFileSync(path.join(seat, "next-turn.json"), JSON.stringify(turn));
 }
 
+/** Whether the seat at `seat` was handed the message `nextTurn` waited for; one that was not does nothing special for its next. For a daemon that is down. */
+export function tookTurn(seat: string): boolean {
+  const file = path.join(seat, "next-turn.json");
+  if (!fs.existsSync(file)) return true;
+  fs.unlinkSync(file);
+  return false;
+}
+
 /** Hide Bot on, on Claude Code, in the state folder `stateDir` before its daemon starts. */
 export function seedDeskStore(stateDir: string): void {
   fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });

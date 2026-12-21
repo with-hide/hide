@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { DeskSection, DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
-import { nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
+import { nextTurn, prepareBotSeat, tookTurn, type SeatTurn } from "./bot-seat";
 import { bundledExecutable } from "./bundled-app";
 import { startFixture } from "./engine-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
@@ -145,7 +145,7 @@ test("@ calls another device's bot, and its answer, its card and its question co
   }
 });
 
-test("work that went with the other device is asked about once, and goes on with one press", async ({ page }) => {
+test("a device that stops right after a message went to it leaves no wait: work that went is asked about and goes on with one press", async ({ page }) => {
   test.setTimeout(120_000); // wait-ok: two private daemons start, pair and connect, and one of them stops and starts again
   const stack = await startPaired(page);
   try {
@@ -153,18 +153,27 @@ test("work that went with the other device is asked about once, and goes on with
     const { line, side } = await callBuild(page, here, build, "1.6 빌드 준비됐어?");
     nextTurn(seat, { goesOn: true });
     await say(page, side, "그럼 다시 돌려 줘");
-    await expect(line).toHaveAttribute("data-desk-line-state", "thinking", { timeout: 30_000 }); // wait-ok: the seat on the other device takes the message
+    // Stopped at once, whether or not its answer that it has the message crossed; the bot had it, or finds it once it is back.
+    let took = false;
     await stack.away(async () => {
+      took = tookTurn(seat);
       await expect(side.locator("[data-desk-drop]")).toBeVisible({ timeout: 30_000 }); // wait-ok: this Hide sees the other one gone
       await screenshot(page, "device-bot-4-drop");
     });
+    test.info().annotations.push({ type: "the bot had the message before the stop", description: String(took) });
     const card = side.locator('[data-desk-ask-card="waiting"]');
+    const done = side.locator("[data-conversation-text]").filter({ hasText: "Done" });
+    if (!took) {
+      await expect(done, "it only waited, so nothing is asked").toHaveCount(2, { timeout: 60_000 }); // wait-ok: the device is back and its seat answers the message that waited
+      await expect(card).toHaveCount(0);
+      return;
+    }
     await expect(card.locator("[data-desk-ask-lost]")).toContainText(`${build.device}`, { timeout: 60_000 }); // wait-ok: the device is back and tells what its stop cut
     await expect(line).toContainText("하던 일이 멈췄어요 · 다시 시킬까요?");
     await expect(card.locator("[data-desk-ask-choice]")).toHaveText(["이어서 시키기", "그만하기"]);
     await screenshot(page, "device-bot-5-lost");
     await card.locator('[data-desk-ask-choice="0"]').click();
-    await expect(side.locator("[data-conversation-text]").filter({ hasText: "Done" })).toHaveCount(2, { timeout: 30_000 }); // wait-ok: the same message goes again and the seat answers
+    await expect(done).toHaveCount(2, { timeout: 30_000 }); // wait-ok: the same message goes again and the seat answers
     await expect(side.locator('[data-desk-ask-card="waiting"]')).toHaveCount(0);
   } finally {
     stack.stop();
