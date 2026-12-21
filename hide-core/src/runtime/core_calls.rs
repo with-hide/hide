@@ -862,15 +862,16 @@ impl Runtime {
         }))
     }
 
-    /// What of a pane command another core runs for `caller` on `device`:
-    /// a read of a pane or an agent it names as that core's
+    /// What of a pane command another core runs for `caller_pane` (or an
+    /// already-admitted `broad_actor`, such as a Hide Bot thread): a read of
+    /// a pane or an agent it names as that core's
     /// (`core:<device>:pane|agent:<id>`), or typing into a pane it names.
     /// A send names a pane, as it does on this machine, so one to an agent's
     /// address is refused as a screen read of one is.
     pub(super) fn core_pane_forward(
         &self,
-        device: &str,
-        caller: &str,
+        caller_pane: &str,
+        broad_actor: Option<&Actor>,
         command: &crate::pane_command::PaneCommand,
     ) -> Result<Option<Forward>, String> {
         use crate::pane_command::PaneCommand;
@@ -926,20 +927,14 @@ impl Runtime {
                 unreachable!("answered above")
             }
         };
-        let actor = match crate::workspace_control::Caller::parse(caller) {
-            crate::workspace_control::Caller::Pane(caller_pane) => self
+        let actor = match broad_actor {
+            Some(actor) => actor.clone(),
+            None => self
                 .delivery_observations
                 .get(caller_pane)
                 .ok_or("agent_pane_required")?
                 .actor
                 .clone(),
-            crate::workspace_control::Caller::Desk { grant } => {
-                self.desk_authority(device, grant)?.1
-            }
-            crate::workspace_control::Caller::Access { connection, .. } => {
-                self.access_authority(device, connection, crate::access::pane_need(command))?
-            }
-            _ => return Err("agent_pane_required".into()),
         };
         self.core_forward(address.device, &actor, Asked::Pane(there))
             .map(Some)

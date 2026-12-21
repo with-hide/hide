@@ -1704,13 +1704,69 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
         "parentless spawn from a Hide Bot thread is not forwarded to the paired core"
     );
 
-    // A direct local terminal (`Actor::operator`) is still refused across
-    // paired machines (not an agent or Hide Bot thread).
+    // A direct local terminal (`Actor::operator`), Hide's own internal roles,
+    // a thread belonging to another machine, and another core's agent are all
+    // still refused across paired machines (no third-machine transit).
     let whole = crate::access::LOCAL.to_owned();
     assert_eq!(
         pair.mac.tool(&whole, list(MINI)).unwrap_err(),
         "machine_not_permitted"
     );
+    let operator_context = crate::workspace_control::Context {
+        device_id: crate::node::TEST_NODE.into(),
+        workspace_id: "access".into(),
+        checkout_id: "access".into(),
+        checkout_path: String::new(),
+    };
+    assert_eq!(
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .prepare_pane_command(
+                crate::node::TEST_NODE,
+                &crate::workspace_control::access_caller_id(&whole, 1),
+                &operator_context,
+                PaneCommand::Read {
+                    pane: format!("core:{MINI}:pane:worker"),
+                    lines: 10,
+                },
+            )
+            .err()
+            .as_deref(),
+        Some("machine_not_permitted"),
+        "direct terminal pane read across paired machines stays refused"
+    );
+    let foreign_core_actor = crate::delivery::Actor::core(
+        crate::address::CoreAddress {
+            device: MINI,
+            item: crate::address::CoreItem::Agent,
+            id: &pair.mini.ids["worker"],
+        },
+        &mini_key(),
+        "Mac mini",
+        "worker",
+        crate::node::TEST_NODE,
+    );
+    for blocked in [
+        crate::delivery::Actor::access("ext-1", "external-tool", crate::node::TEST_NODE),
+        crate::delivery::Actor::hide("memory", crate::node::TEST_NODE),
+        crate::delivery::Actor::desk_thread(1, MINI),
+        foreign_core_actor,
+    ] {
+        assert_eq!(
+            pair.mac
+                .runtime
+                .lock()
+                .unwrap()
+                .core_delivery_forward(&blocked, &list(MINI))
+                .err()
+                .as_deref(),
+            Some("machine_not_permitted"),
+            "non-local or non-thread code-owned caller stays refused: {:?}",
+            blocked.pane_id
+        );
+    }
 
     // A Hide Bot thread on the machine that does NOT open the peer is still
     // refused by the connection direction.
