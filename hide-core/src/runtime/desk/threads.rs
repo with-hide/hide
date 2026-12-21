@@ -309,6 +309,11 @@ impl Threads {
         self.unreadable.is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn set_unreadable(&mut self, why: Option<String>) {
+        self.unreadable = why;
+    }
+
     pub(super) fn line(&self, number: u64) -> Option<&ThreadLine> {
         self.lines.get(&number)
     }
@@ -319,6 +324,14 @@ impl Threads {
 
     pub(super) fn lines(&self) -> impl DoubleEndedIterator<Item = &ThreadLine> {
         self.lines.values()
+    }
+
+    /// The turn of message `item` of hidden seat `number` went with a stop
+    /// ([`ThreadLine::settle_asked`]).
+    pub(super) fn settle_asked(&mut self, number: u64, item: u64) {
+        if let Some((line, body)) = self.parts_mut(number) {
+            line.settle_asked(body, Some(item));
+        }
     }
 
     /// The lines a person's lists read: every thread but a guest's seat
@@ -1140,6 +1153,10 @@ pub(super) struct Facts {
     /// Its guest's seat has work, which keeps the thread's words and its
     /// row as its own work would.
     pub(super) guest_work: bool,
+    /// Work a bot of another device left running after its turn goes on
+    /// there (PRD bot-other-device): the thread reads at work, while its
+    /// result returns once the turn ended, as any thread's does.
+    pub(super) behind: bool,
 }
 
 /// Whether a thread has work (D-18): the one predicate the sweep, a body in
@@ -1293,11 +1310,21 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Working
     } else if line.stopped.is_some() || line.paused {
         DeskThreadState::Stopped
-    } else if facts.spawned_working {
+    } else if facts.spawned_working || facts.behind {
         DeskThreadState::Working
     } else {
         DeskThreadState::Done
     }
+}
+
+/// Whether thread `line` rests with its result to return: nothing of it goes
+/// on but what a bot of another device left running ([`Facts::behind`]).
+pub(super) fn result_returns(line: &ThreadLine, facts: &Facts) -> bool {
+    let facts = Facts {
+        behind: false,
+        ..*facts
+    };
+    desk_thread_state(line, &facts) == DeskThreadState::Done
 }
 
 fn blocked_words(
@@ -1397,6 +1424,12 @@ impl Runtime {
         }
         for (place, number) in self.desk_seat_line().into_iter().enumerate() {
             facts.entry(number).or_default().wait = u32::try_from(place + 1).ok();
+        }
+        // A card of a bot of another device stands in the thread itself.
+        for line in self.desk.threads.lines() {
+            if !line.away.is_empty() && self.desk_away_approval(line).is_some() {
+                facts.entry(line.number).or_default().approval = true;
+            }
         }
         // What their sessions do is the last pass's read (review S2), never
         // a read of the ledger for each caller.
@@ -2329,9 +2362,12 @@ impl Runtime {
         let now = crate::links::now_ms();
         let threads = &mut self.desk.threads;
         for &(number, state) in &states {
-            if state == DeskThreadState::Done
+            if matches!(state, DeskThreadState::Done | DeskThreadState::Working)
                 && threads.line(number).is_some_and(|line| {
-                    line.reporting && line.last_reply.is_some() && !line.last_reply_cut
+                    line.reporting
+                        && line.last_reply.is_some()
+                        && !line.last_reply_cut
+                        && result_returns(line, facts.get(&number).unwrap_or(&none))
                 })
             {
                 threads
@@ -2626,6 +2662,18 @@ impl Runtime {
             };
             return Some((
                 self.desk_thread_ask_line(line, facts, approval.item, approval.since_ms, kind),
+                None,
+            ));
+        }
+        if let Some((bot, item, since_ms, card)) = self.desk_away_approval(line) {
+            let kind = DeskThreadAskKind::Approval { card };
+            let ask = self.desk_thread_ask_line(line, facts, item, since_ms, kind);
+            return Some((
+                DeskThreadAsk {
+                    device_bot: self.desk_line_device_bot(line, Some(&bot)),
+                    asker: Some(bot),
+                    ..ask
+                },
                 None,
             ));
         }
@@ -2981,6 +3029,9 @@ impl Runtime {
         // before anything goes (PRD bot-to-bot-talk 3).
         changed |= self.desk_talk_hand_owed();
         changed |= self.desk_talk_hand_rooms();
+        // Work of a bot of another device that went is asked about once its
+        // thread holds no other question (PRD bot-other-device).
+        changed |= self.desk_away_ask_lost();
         changed |= self.desk_fit_seats();
         changed |= self.desk_tell_refusals();
         // A line that can no longer go (its messages taken out) leaves the

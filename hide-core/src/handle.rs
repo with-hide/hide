@@ -1418,12 +1418,14 @@ impl Core {
     }
 
     /// What of this machine's bots waits to go to the core of machine `key`
-    /// (PRD bot-other-device).
-    pub fn bot_outbox(&self, key: &str) -> crate::core_calls::BotOutbox {
+    /// (PRD bot-other-device). `granted` is what [`Self::bot_message`] takes:
+    /// nothing a bot did here for a machine goes to one that may not open
+    /// this one now.
+    pub fn bot_outbox(&self, key: &str, granted: bool) -> crate::core_calls::BotOutbox {
         if !check_owner_thread(self, "core_calls.bot_outbox") {
             return crate::core_calls::BotOutbox::default();
         }
-        lock_recover(&self.runtime).desk_bot_outbox(key)
+        lock_recover(&self.runtime).desk_bot_outbox(key, granted)
     }
 
     /// Takes in a message about bots of the core of machine `key`; its

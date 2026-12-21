@@ -72,6 +72,9 @@ pub(super) enum Close {
     BotDeleted,
     /// Its thread was deleted from its row's right-click.
     ThreadDeleted,
+    /// The device it worked for had its grant to open this machine paused
+    /// (PRD bot-other-device): what it left running ends with it.
+    GrantPaused,
     /// It rested past the session sleep setting (mission-132).
     Slept,
     /// It was opened ahead of a post whose box is no longer written in
@@ -92,6 +95,7 @@ impl Close {
             Close::LabsOff => "labs_off",
             Close::BotDeleted => "bot_deleted",
             Close::ThreadDeleted => "thread_deleted",
+            Close::GrantPaused => "grant_paused",
             Close::Slept => "slept",
             Close::Abandoned => "abandoned",
             Close::Changed => "changed",

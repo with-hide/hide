@@ -19,7 +19,7 @@
 use hide_peer_protocol::bots::SeatState;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{DeskBotLook, DeskDeviceBot};
+use crate::model::{DeskBotLook, DeskDeviceBot, DeskItem, DeskLostWork, DeskReplyState};
 
 /// The host a hidden seat for another device's thread names: no thread of
 /// this machine has the number 0.
@@ -133,6 +133,43 @@ pub(crate) struct AwaySeat {
     /// A stop still to tell it, by its message id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<String>,
+    /// The start of its machine's Hide and the number of the doing it told
+    /// last ([`hide_peer_protocol::bots::seat_now_order`]). Two machines that
+    /// open each other hold two streams, each read on its own, so an earlier
+    /// doing can come after a later one. In memory only: no stream outlives
+    /// this Hide.
+    #[serde(skip)]
+    pub told: Option<(u64, u64)>,
+}
+
+impl AwaySeat {
+    /// Whether a message of it is on its way or under way there: every one
+    /// but those whose work went, which wait for the person.
+    pub(crate) fn works(&self) -> bool {
+        self.said.iter().any(|said| !said.gone())
+    }
+
+    /// Whether it told that its agent has a turn under way, one its agent
+    /// began by itself included.
+    pub(crate) fn runs(&self) -> bool {
+        matches!(self.state, Some(SeatState::Thinking | SeatState::Asking))
+    }
+
+    /// Whether work its last turn left running goes on there: it tells that
+    /// it waits, with no message of this thread to wait on.
+    pub(crate) fn behind(&self) -> bool {
+        self.state == Some(SeatState::Waiting) && !self.works()
+    }
+
+    /// Whether message `id` of this machine waits for the seat's answer.
+    pub(crate) fn sent(&self, id: &str) -> bool {
+        self.stop.as_deref() == Some(id)
+            || self.said.iter().any(|said| said.id == id)
+            || self
+                .cards
+                .iter()
+                .any(|card| card.answer.as_ref().is_some_and(|(answer, _)| answer == id))
+    }
 }
 
 /// One message to a bot of another device, not ended yet.
@@ -153,15 +190,31 @@ pub(crate) struct AwaySaid {
     /// (`desk_talk_kept_open`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub called: bool,
+    /// Its work went with a stop of its device, heard then: the person is
+    /// asked about it, and once they said to go on it is on its way again,
+    /// under an id of its own, until its device has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<DeskLostWork>,
 }
 
-/// A card or a question of an [`AwaySeat`] that stands in this thread.
+impl AwaySaid {
+    /// Its work went, and no one said yet whether to go on.
+    pub(crate) fn gone(&self) -> bool {
+        self.taken && self.lost.is_some()
+    }
+}
+
+/// A card or a question of an [`AwaySeat`] that stands in this thread: one
+/// the seat told last, until it tells that it is over.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AwayCard {
     /// Its id there.
     pub id: String,
     /// The item it is here.
     pub item: u64,
+    /// When it came here.
+    #[serde(default)]
+    pub since_ms: u64,
     /// The answer pressed here and not taken there yet, by its message id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<(String, hide_peer_protocol::bots::Answer)>,
@@ -184,6 +237,11 @@ pub(crate) struct AskedSeat {
     /// stops nothing that came after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
+    /// Work of the last message goes on after its turn ended: its agent left
+    /// some running, or began a turn by itself. A start of this machine that
+    /// finds it set tells that it went.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub behind: bool,
 }
 
 /// The reply of a bot of another device a thread's words hold already.
@@ -228,8 +286,9 @@ pub(crate) enum AskedEnd {
     },
     /// Its work went with a stop of this machine.
     Lost { id: String },
-    /// It never started, and why (`seats_full`).
-    Refused { id: String, reason: String },
+    /// It never started, and why (`seats_full`), told under the message's
+    /// own id.
+    Refused { reason: String },
     /// The calling core has its end.
     Told,
 }
@@ -238,6 +297,88 @@ impl AskedSeat {
     /// Message `id`, when the seat was handed it before.
     pub(crate) fn taken(&self, id: &str) -> Option<&AskedSaid> {
         self.said.iter().find(|said| said.id == id)
+    }
+
+    /// The message whose turn is under way: the one with no end that waits
+    /// no more in `body`'s line. A turn that goes on after a refusal is
+    /// still its turn.
+    pub(crate) fn under_way(&self, body: &super::ThreadBody) -> Option<&AskedSaid> {
+        self.said.iter().find(|said| {
+            said.end.is_none() && !body.queued.iter().any(|message| message.id == said.item)
+        })
+    }
+
+    /// Item `item`, a reply the seat's agent wrote by itself after its turn,
+    /// waits to be told as the last message's. `false` with no message to
+    /// tell it by, or none of the [`ASKED_KEPT`] told yet.
+    pub(crate) fn wrote(&mut self, item: u64, cut: bool) -> bool {
+        self.after_end(item, |said| AskedEnd::Reply {
+            id: format!("{said}/own/{item}"),
+            item: Some(item),
+            reason: None,
+            cut,
+        })
+    }
+
+    /// Keeps `end`, told of the last message that ended already, as what
+    /// became of the seat's work since; `item` is the seat's item it is, if
+    /// any.
+    fn after_end(&mut self, item: u64, end: impl FnOnce(&str) -> AskedEnd) -> bool {
+        let Some(said) = self
+            .said
+            .iter()
+            .rfind(|said| said.end.is_some())
+            .map(|said| said.id.clone())
+        else {
+            return false;
+        };
+        let end = end(&said);
+        if !self.keep(said, item) {
+            return false;
+        }
+        if let Some(own) = self.said.last_mut() {
+            own.end = Some(end);
+        }
+        true
+    }
+
+    /// Ends the message `item` a stop of this machine cut, as the seat's
+    /// words `body` say: with the reply that stands in them already, its end
+    /// lost between the two writes, and as lost with none. `asks` is a
+    /// question of the seat that still waits, whose answer goes on with the
+    /// work. Nothing for one that still waits its turn.
+    fn settle(&mut self, body: &super::ThreadBody, item: u64, asks: bool) {
+        if body.queued.iter().any(|message| message.id == item) {
+            return;
+        }
+        let items = body.placed_after(item).unwrap_or_default();
+        let next = items
+            .iter()
+            .position(|one| self.said.iter().any(|said| said.item == one.id()))
+            .unwrap_or(items.len());
+        let done = items[..next].iter().find_map(|one| match one {
+            DeskItem::Reply {
+                id,
+                state: DeskReplyState::Done,
+                ..
+            } => Some(*id),
+            _ => None,
+        });
+        for said in self.said.iter_mut().filter(|said| said.item == item) {
+            if said.end.is_none() {
+                let id = hide_peer_protocol::bots::end_id(&said.id);
+                said.end = Some(if done.is_some() || asks {
+                    AskedEnd::Reply {
+                        id,
+                        item: done,
+                        reason: None,
+                        cut: done.is_none(),
+                    }
+                } else {
+                    AskedEnd::Lost { id }
+                });
+            }
+        }
     }
 
     /// Keeps message `id`, which became the seat's message `item`; past
@@ -260,6 +401,37 @@ impl AskedSeat {
             end: None,
         });
         true
+    }
+}
+
+impl super::ThreadLine {
+    /// Ends the messages of a hidden seat a stop cut the turn of: message
+    /// `item`, or each with no end at a start, before any turn runs.
+    /// Whether it had one.
+    pub(crate) fn settle_asked(&mut self, body: &super::ThreadBody, item: Option<u64>) -> bool {
+        let asks = self.ask.is_some();
+        let Some(asked) = self.asked.as_mut() else {
+            return false;
+        };
+        let before = asked.clone();
+        // What went on after the last turn had ended went too; a question of
+        // the seat that still waits goes on with it by its answer.
+        if item.is_none() && std::mem::take(&mut asked.behind) && !asks {
+            let at = crate::links::now_ms();
+            asked.after_end(0, |said| AskedEnd::Lost {
+                id: format!("{said}/behind/{at}"),
+            });
+        }
+        let cut: Vec<u64> = asked
+            .said
+            .iter()
+            .filter(|said| said.end.is_none() && item.is_none_or(|item| item == said.item))
+            .map(|said| said.item)
+            .collect();
+        for item in cut {
+            asked.settle(body, item, asks);
+        }
+        *asked != before
     }
 }
 
@@ -292,6 +464,7 @@ mod tests {
             thread: 151,
             said: Vec::new(),
             stopped: None,
+            behind: false,
         };
         for n in 0..ASKED_KEPT {
             assert!(seat.keep(format!("m{n}"), n as u64));
@@ -302,5 +475,97 @@ mod tests {
         assert_eq!(seat.said.len(), ASKED_KEPT);
         assert!(seat.taken("m0").is_some() && seat.taken("m1").is_none());
         assert_eq!(seat.taken("late").map(|said| said.item), Some(99));
+    }
+
+    /// What a start finds of a hidden seat's turns: one its agent never took
+    /// waits on, one whose reply reached the seat's words alone ended with
+    /// it, one a stop cut is lost, and so is what a turn had left running;
+    /// none is where a question of the seat still waits, whose answer the
+    /// work goes on with.
+    #[test]
+    fn a_start_finds_what_went_with_the_stop_and_what_had_ended() {
+        use super::super::{ThreadBody, ThreadLine};
+        use crate::model::DeskItem;
+        let user = |id: u64| DeskItem::User {
+            id,
+            text: "일".into(),
+            at_ms: 1,
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            author: crate::model::DeskThreadOpener::default(),
+            intent: None,
+            spoken: false,
+            call: None,
+        };
+        let reply = |id: u64, state: &str| -> DeskItem {
+            serde_json::from_value(serde_json::json!({"kind": "reply", "id": id,
+                "agent": "claude", "text": "답", "at_ms": 1, "state": state}))
+            .unwrap()
+        };
+        let ended = |items: Vec<DeskItem>, behind: bool, asks: bool| {
+            let mut line = ThreadLine::new(1, None, "", &[]);
+            let mut body = ThreadBody::lost(&mut line);
+            body.conversation.items = items;
+            line.asked = Some(AskedSeat {
+                key: "a1".into(),
+                seat: "s".into(),
+                thread: 1,
+                said: vec![AskedSaid {
+                    id: "s/1".into(),
+                    item: 1,
+                    end: behind.then_some(AskedEnd::Told),
+                }],
+                stopped: None,
+                behind,
+            });
+            if asks {
+                line.ask = super::super::ThreadAsk::of(&DeskItem::Ask {
+                    id: 9,
+                    question: "?".into(),
+                    choices: Vec::new(),
+                    session: None,
+                    at_ms: 1,
+                    answer: None,
+                    replaced: false,
+                    screen: None,
+                    bot: None,
+                    lost: None,
+                });
+            }
+            let moved = line.settle_asked(&body, None);
+            let asked = line.asked.unwrap();
+            assert!(!asked.behind);
+            (moved, asked.said.last().unwrap().end.clone())
+        };
+        let end = |item: Option<u64>| {
+            Some(AskedEnd::Reply {
+                id: "s/1/end".into(),
+                item,
+                reason: None,
+                cut: item.is_none(),
+            })
+        };
+        let lost = Some(AskedEnd::Lost {
+            id: "s/1/end".into(),
+        });
+        assert_eq!(
+            ended(vec![user(1), reply(2, "done")], false, false),
+            (true, end(Some(2)))
+        );
+        assert_eq!(ended(vec![user(1)], false, false), (true, lost.clone()));
+        // A turn a refusal cut goes on in the next, which went too.
+        assert_eq!(
+            ended(vec![user(1), reply(2, "stopped")], false, false),
+            (true, lost)
+        );
+        assert_eq!(ended(vec![user(1)], false, true), (true, end(None)));
+        assert!(matches!(
+            ended(vec![user(1), reply(2, "done")], true, false),
+            (true, Some(AskedEnd::Lost { id })) if id.starts_with("s/1/behind/")
+        ));
+        assert_eq!(
+            ended(vec![user(1), reply(2, "done")], true, true),
+            (true, Some(AskedEnd::Told))
+        );
     }
 }

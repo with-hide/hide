@@ -9,7 +9,7 @@ use crate::desk::{
     MAX_LETTER_BYTES, cut_text,
     thread_store::{ThreadLine, first_line},
 };
-use crate::model::{DeskItem, DeskReplyState, DeskThreadState};
+use crate::model::{DeskItem, DeskReplyState};
 use crate::runtime::Runtime;
 
 pub(super) const SETTLE_MS: u64 = 1000;
@@ -135,7 +135,7 @@ impl Runtime {
                     .unwrap_or_default();
                 if facts.owed
                     || self.desk_owes(line)
-                    || desk_thread_state(line, &facts) != DeskThreadState::Done
+                    || !super::threads::result_returns(line, &facts)
                 {
                     return None;
                 }
@@ -572,6 +572,7 @@ mod tests {
     use super::super::thread_call::tests::{call, started};
     use super::super::worker::Order;
     use super::*;
+    use crate::model::DeskThreadState;
     use serde_json::json;
 
     const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;

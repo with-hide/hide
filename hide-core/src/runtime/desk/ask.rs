@@ -179,7 +179,7 @@ impl Runtime {
             return Err("desk_not_running".into());
         }
         let seat_thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
-        let (thread, asker) = self.desk_ask_place(seat_thread, named)?;
+        let (thread, asker) = self.desk_ask_place(seat_thread, named, screen.is_some())?;
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
         }
@@ -202,16 +202,25 @@ impl Runtime {
             }
             None => None,
         };
-        let (id, written) =
-            self.desk_place_ask(thread, question, choices, session, screen, (None, asker))?;
+        let of = AskOf {
+            by: asker,
+            ..AskOf::default()
+        };
+        let (id, written) = self.desk_place_ask(thread, question, choices, session, screen, of)?;
         self.desk_talk_asked(grant, thread);
-        Ok((json!({"thread": thread, "item": id}), written))
+        // A hidden seat's thread is the calling device's, by its number there.
+        let there = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.asked.as_ref())
+            .map_or(thread, |asked| asked.thread);
+        Ok((json!({"thread": there, "item": id}), written))
     }
 
     /// Thread `thread`'s question card, placed: the one question that waits
-    /// on its line (`ThreadLine::ask`), a card it replaces saying so; with
-    /// `call`, an automation's call whose answers are Hide's (round-3
-    /// 불러 주기). Its item, and the wait for the index holding it.
+    /// on its line (`ThreadLine::ask`), a card it replaces saying so. Its
+    /// item, and the wait for the index holding it.
     pub(super) fn desk_place_ask(
         &mut self,
         thread: u64,
@@ -219,7 +228,7 @@ impl Runtime {
         choices: &[String],
         session: Option<DeskAskSession>,
         screen: Option<(&str, &str)>,
-        (call, by): (Option<String>, Option<String>),
+        AskOf { call, by, lost }: AskOf,
     ) -> Result<(u64, Option<crate::latest_file::Written>), String> {
         // The line keeps the one question that waits (`ThreadLine::ask`);
         // the card it replaces says so.
@@ -233,7 +242,7 @@ impl Runtime {
         if let Some(waiting) = &waiting {
             line.unfold(waiting.item);
         }
-        if let Some(waiting) = waiting
+        if let Some(waiting) = &waiting
             && let Some(DeskItem::Ask { replaced, .. }) = body
                 .conversation
                 .items
@@ -255,8 +264,10 @@ impl Runtime {
             answer: None,
             replaced: false,
             screen: screen.map(|(id, _)| id.to_owned()),
-            bot: None,
-            lost: None,
+            bot: by
+                .clone()
+                .filter(|by| crate::desk::thread_store::away::is_away(by)),
+            lost,
         };
         line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {
             screen_host: screen.map(|(_, host)| host.to_owned()),
@@ -273,6 +284,9 @@ impl Runtime {
                 allow: false,
                 how: "replaced",
             });
+        }
+        if let Some(waiting) = &waiting {
+            self.desk_away_ask_left(thread, waiting, None);
         }
         let written = self.desk.threads.changed_written(thread);
         self.desk_changed();
@@ -332,6 +346,7 @@ impl Runtime {
                 author: author.clone(),
             });
         }
+        self.desk_away_ask_left(thread, &ask, Some((chosen, text)));
         // Counted once the index that let the question go is on disk, so
         // an answer a stop lost and the operator gave again counts once
         // (B52); a connection's answer, from no surface, is counted as its
@@ -396,6 +411,19 @@ impl Runtime {
     }
 }
 
+/// Whose question a card is, when it is not the thread's own agent's.
+#[derive(Default)]
+pub(super) struct AskOf {
+    /// The automation whose call it is, whose answers are Hide's (round-3
+    /// 불러 주기).
+    pub(super) call: Option<String>,
+    /// The bot that asks when it is not the thread's lead, or one of another
+    /// device ([`ThreadAsk::by`]).
+    pub(super) by: Option<String>,
+    /// Hide asks it about work of `by` that went ([`ThreadAsk::lost`]).
+    pub(super) lost: Option<crate::model::DeskLostWork>,
+}
+
 /// Where `hide thread ask` puts its question besides the caller's own
 /// thread: a talk's thread named from a room (PRD bot-to-bot-talk 4), and
 /// Hide's own screen request it is about (mission-156).
@@ -408,21 +436,30 @@ impl Runtime {
     /// The thread a seat's question stands in and the bot that asks when it
     /// is not that thread's lead (PRD bot-to-bot-talk 3, 4): a guest asks in
     /// the thread it takes part in, and the room's bot in a thread it opened
-    /// that it names; any other seat in its own.
+    /// that it names; any other seat in its own. A hidden seat's question
+    /// waits on its own line, from which it crosses to the thread it works
+    /// for on another device (PRD bot-other-device): refused where that
+    /// device's Hide would show none, and for using the screen (`screen`),
+    /// which is this machine's to be asked at.
     fn desk_ask_place(
         &self,
         seat_thread: u64,
         named: Option<u64>,
+        screen: bool,
     ) -> Result<(u64, Option<String>), String> {
         let line = self
             .desk
             .threads
             .line(seat_thread)
             .ok_or("desk_not_running")?;
-        // A question of a hidden seat stands in its thread on another
-        // device; the bot is told to ask in its reply until one crosses.
-        if line.asked.is_some() {
-            return Err("desk_ask_other_device".into());
+        if let Some(asked) = &line.asked {
+            if screen || !self.desk_asks_cross(&asked.key) {
+                return Err("desk_ask_other_device".into());
+            }
+            if named.is_some_and(|named| named != asked.thread) {
+                return Err("thread_not_found".into());
+            }
+            return Ok((seat_thread, None));
         }
         let asker = || self.desk.bots.owner(line.seat_bot()).to_owned();
         match (line.host, named) {
@@ -467,6 +504,7 @@ impl Runtime {
                 author: crate::model::DeskThreadOpener::default(),
             });
         }
+        self.desk_away_ask_left(thread, &ask, None);
         self.desk.threads.changed(thread);
     }
 

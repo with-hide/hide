@@ -1111,6 +1111,19 @@ impl ThreadLine {
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
             || self.ask.is_some()
+            // A hidden seat's turn a stop cut, and what a thread waits on a
+            // bot of another device for (PRD bot-other-device).
+            || self
+                .asked
+                .as_ref()
+                .is_some_and(|asked| {
+                    asked.behind || asked.said.iter().any(|said| said.end.is_none())
+                })
+            || self
+                .away
+                .iter()
+                .filter_map(|bot| bot.seat.as_ref())
+                .any(|seat| !seat.said.is_empty() || !seat.cards.is_empty())
     }
 
     /// Reads what the row shows of the body: the replies, the last reply
@@ -1896,13 +1909,15 @@ pub(crate) fn restore(
                         continue;
                     }
                 }
-                if line.settle_ask(&mut body) {
+                if line.settle_ask(&mut body) | line.settle_asked(&body, None) {
                     rebuilt.push(line.number);
                 }
                 bodies.insert(line.number, body);
             }
             Ok(None) => {
-                bodies.insert(line.number, ThreadBody::lost(line));
+                let body = ThreadBody::lost(line);
+                line.settle_asked(&body, None);
+                bodies.insert(line.number, body);
                 rebuilt.push(line.number);
             }
             Err(reason) => crate::diagnostic!(serde_json::json!({
