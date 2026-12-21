@@ -1,5 +1,8 @@
 //! The entire external usage vocabulary. No caller can attach content or IDs.
 
+use crate::automations::{Automation, Notify, Outcome, Schedule, Trigger};
+use crate::waits::WaitTarget;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     Connected,
@@ -45,18 +48,27 @@ pub enum Event {
         road: Option<PhoneRoad>,
     },
     /// An automation was made, with the example its form started from and
-    /// whether it runs once or repeats (mission-104).
+    /// whether it runs once or repeats (mission-104). `bot` is what wakes a
+    /// bot automation and how it notifies; none for one an agent runs.
     AutomationCreated {
         start: AutomationStart,
         schedule: AutomationSchedule,
-        runner: AutomationRunner,
+        bot: Option<BotAutomation>,
     },
-    /// A run of an automation ended, once per run: a bot automation's the
-    /// moment its post was placed (PRD bot-automation D-28).
+    /// A run of an automation ended, once per run (PRD bot-automation D-28).
     AutomationRunEnded {
         outcome: AutomationOutcome,
         trigger: AutomationTrigger,
         runner: AutomationRunner,
+    },
+    /// A bot automation's run was concluded by what its agent reported,
+    /// once per run and beside its [`Event::AutomationRunEnded`]; `result`
+    /// is none for a run that ended without reporting, which the automation
+    /// itself counts as found. A run that failed or was stopped sends none.
+    AutomationRunResult {
+        result: Option<Outcome>,
+        trigger: AutomationTrigger,
+        bot: BotAutomation,
     },
     /// A main feature was used for the first time in a UTC day
     /// ([`ActiveDays`]).
@@ -105,6 +117,92 @@ pub enum Event {
 pub enum AutomationRunner {
     Agent,
     Bot,
+}
+
+/// What wakes a bot automation and how it notifies, as it stands when the
+/// event is sent: an automation made by an earlier build, or edited since,
+/// is counted by what it is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BotAutomation {
+    pub wake: AutomationWake,
+    pub notify: Notify,
+}
+
+impl BotAutomation {
+    /// None for an automation an agent runs.
+    pub(crate) fn of(automation: &Automation) -> Option<Self> {
+        automation.bot().map(|_| Self {
+            wake: AutomationWake::of(&automation.schedule),
+            notify: automation.bot_run.notify,
+        })
+    }
+
+    fn properties(self) -> [(&'static str, &'static str); 2] {
+        [
+            (
+                "wake",
+                match self.wake {
+                    AutomationWake::Time => "time",
+                    AutomationWake::Pr => "pr",
+                    AutomationWake::Ci => "ci",
+                    AutomationWake::Branch => "branch",
+                    AutomationWake::Mission => "mission",
+                    AutomationWake::Node => "node",
+                    AutomationWake::Command => "command",
+                    AutomationWake::Memory => "memory",
+                },
+            ),
+            (
+                "notify",
+                match self.notify {
+                    Notify::Found => "found",
+                    Notify::Collect => "collect",
+                    Notify::Call => "call",
+                },
+            ),
+        ]
+    }
+}
+
+/// What a bot automation's schedule wakes it by: a set time, or the kind of
+/// wait it holds, never the wait's own number, name or command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomationWake {
+    Time,
+    Pr,
+    Ci,
+    Branch,
+    Mission,
+    Node,
+    /// A check command of the operator's own.
+    Command,
+    /// Free memory, which no automation can hold: a make and an edit refuse
+    /// it (`automation_wait_memory`). Named all the same, so that one that
+    /// ever got past them would be counted as what it is.
+    Memory,
+}
+
+impl AutomationWake {
+    fn of(schedule: &Schedule) -> Self {
+        match schedule {
+            Schedule::Daily { .. }
+            | Schedule::Weekdays { .. }
+            | Schedule::Weekly { .. }
+            | Schedule::EveryMinutes { .. }
+            | Schedule::EveryHours { .. }
+            | Schedule::Cron { .. }
+            | Schedule::Once { .. } => Self::Time,
+            Schedule::Wait { target, .. } => match target {
+                WaitTarget::Pr(_) => Self::Pr,
+                WaitTarget::Ci(_) => Self::Ci,
+                WaitTarget::Branch(_) => Self::Branch,
+                WaitTarget::Mission(_) => Self::Mission,
+                WaitTarget::Node { .. } => Self::Node,
+                WaitTarget::Run(_) => Self::Command,
+                WaitTarget::Memory(_) => Self::Memory,
+            },
+        }
+    }
 }
 
 /// Who opened a Hide Bot thread (PRD bot-automation D-25).
@@ -202,6 +300,24 @@ pub enum AutomationTrigger {
     Manual,
 }
 
+impl AutomationTrigger {
+    pub(crate) fn of(trigger: Trigger) -> Self {
+        match trigger {
+            Trigger::Scheduled => Self::Scheduled,
+            Trigger::Missed => Self::Missed,
+            Trigger::Manual => Self::Manual,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::Missed => "missed",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 /// A main feature whose daily use is counted by [`Event::FeatureUsed`].
 /// A feature the What's new window names is measured by one of these or by
 /// an event of its own ([`MEASURES`]).
@@ -288,6 +404,7 @@ pub fn measures() -> Vec<String> {
         "hide_active",
         "hide_automation_created",
         "hide_automation_run_ended",
+        "hide_automation_run_result",
         "hide_bot_connected",
         "hide_bot_connection_posted",
         "hide_desk_bot_created",
@@ -592,6 +709,7 @@ impl Event {
             Self::Active { .. } => "hide_active",
             Self::AutomationCreated { .. } => "hide_automation_created",
             Self::AutomationRunEnded { .. } => "hide_automation_run_ended",
+            Self::AutomationRunResult { .. } => "hide_automation_run_result",
             Self::FeatureUsed { .. } => "hide_feature_used",
             Self::BotConnected => "hide_bot_connected",
             Self::BotConnectionPosted => "hide_bot_connection_posted",
@@ -732,26 +850,36 @@ impl Event {
             Self::AutomationCreated {
                 start,
                 schedule,
-                runner,
-            } => vec![
-                (
-                    "start",
-                    match start {
-                        AutomationStart::Report => "report",
-                        AutomationStart::Briefing => "briefing",
-                        AutomationStart::Ci => "ci",
-                        AutomationStart::Own => "own",
-                    },
-                ),
-                (
-                    "schedule",
-                    match schedule {
-                        AutomationSchedule::Once => "once",
-                        AutomationSchedule::Repeat => "repeat",
-                    },
-                ),
-                ("runner", runner_name(runner)),
-            ],
+                bot,
+            } => {
+                let runner = match bot {
+                    Some(_) => AutomationRunner::Bot,
+                    None => AutomationRunner::Agent,
+                };
+                let mut properties = vec![
+                    (
+                        "start",
+                        match start {
+                            AutomationStart::Report => "report",
+                            AutomationStart::Briefing => "briefing",
+                            AutomationStart::Ci => "ci",
+                            AutomationStart::Own => "own",
+                        },
+                    ),
+                    (
+                        "schedule",
+                        match schedule {
+                            AutomationSchedule::Once => "once",
+                            AutomationSchedule::Repeat => "repeat",
+                        },
+                    ),
+                    ("runner", runner_name(runner)),
+                ];
+                if let Some(bot) = bot {
+                    properties.extend(bot.properties());
+                }
+                properties
+            }
             Self::AutomationRunEnded {
                 outcome,
                 trigger,
@@ -765,16 +893,30 @@ impl Event {
                         AutomationOutcome::Stopped => "stopped",
                     },
                 ),
-                (
-                    "trigger",
-                    match trigger {
-                        AutomationTrigger::Scheduled => "scheduled",
-                        AutomationTrigger::Missed => "missed",
-                        AutomationTrigger::Manual => "manual",
-                    },
-                ),
+                ("trigger", trigger.name()),
                 ("runner", runner_name(runner)),
             ],
+            Self::AutomationRunResult {
+                result,
+                trigger,
+                bot,
+            } => {
+                let mut properties = vec![
+                    (
+                        "result",
+                        match result {
+                            Some(Outcome::Found) => "found",
+                            Some(Outcome::Nothing) => "nothing",
+                            Some(Outcome::Unchecked) => "unchecked",
+                            Some(Outcome::Done) => "done",
+                            None => "unreported",
+                        },
+                    ),
+                    ("trigger", trigger.name()),
+                ];
+                properties.extend(bot.properties());
+                properties
+            }
             Self::FeatureUsed { feature } => vec![("feature", feature.name())],
             Self::BotConnected => vec![("way", "made"), ("mode", "bot")],
             Self::BotConnectionPosted => Vec::new(),
@@ -1002,6 +1144,55 @@ mod tests {
             [("way", "made"), ("mode", "bot")]
         );
         assert!(Event::BotConnectionPosted.properties().is_empty());
+    }
+
+    /// Each schedule goes out as the kind of what wakes it and nothing of
+    /// the wait itself: no number, branch, mission, node or command. Free
+    /// memory is refused when an automation is made or edited, and is named
+    /// here only so it could never go out as another kind.
+    #[test]
+    fn a_bot_automation_says_the_kind_of_its_wake_and_nothing_of_its_target() {
+        let wait = |target| serde_json::json!({"kind": "wait", "target": target});
+        for (schedule, wake) in [
+            (
+                serde_json::json!({"kind": "cron", "expr": "0 9 * * *"}),
+                "time",
+            ),
+            (wait(serde_json::json!({"pr": 4242})), "pr"),
+            (wait(serde_json::json!({"ci": 4242})), "ci"),
+            (wait(serde_json::json!({"branch": "feat/secret"})), "branch"),
+            (wait(serde_json::json!({"mission": "mission-7"})), "mission"),
+            (
+                wait(serde_json::json!({"mission": "mission-7", "node": "secret"})),
+                "node",
+            ),
+            (
+                wait(serde_json::json!({"run": "test -f secret"})),
+                "command",
+            ),
+            (wait(serde_json::json!({"memory": true})), "memory"),
+        ] {
+            let schedule: Schedule = serde_json::from_value(schedule).unwrap();
+            let event = Event::AutomationRunResult {
+                result: Some(Outcome::Found),
+                trigger: AutomationTrigger::Scheduled,
+                bot: BotAutomation {
+                    wake: AutomationWake::of(&schedule),
+                    notify: Notify::Found,
+                },
+            };
+            assert_eq!(event.name(), "hide_automation_run_result");
+            assert_eq!(
+                event.properties(),
+                [
+                    ("result", "found"),
+                    ("trigger", "scheduled"),
+                    ("wake", wake),
+                    ("notify", "found"),
+                ]
+            );
+        }
+        assert!(measures().contains(&"hide_automation_run_result".to_owned()));
     }
 
     /// PRD Hide Bot 2 D-48: the bot events spell their closed values and

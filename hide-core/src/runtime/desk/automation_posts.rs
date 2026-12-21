@@ -12,10 +12,7 @@ use super::tests::{event, opened, opened_in, sent};
 use super::thread_call::tests::{call as thread_call, rows, started};
 use super::{OpenError, SeatReport};
 use crate::desk::AdapterId;
-use crate::product_analytics::{
-    AutomationOutcome, AutomationRunner, AutomationSchedule, AutomationStart, AutomationTrigger,
-    DeskBotKind, Event, ThreadOpener,
-};
+use crate::product_analytics::{DeskBotKind, Event, ThreadOpener};
 use crate::runtime::Runtime;
 use crate::runtime::tests::{RecordedStatistics, wait_for};
 
@@ -133,13 +130,23 @@ fn answer_to(
     report: Option<crate::automations::Outcome>,
     at: u64,
 ) {
+    reports_to(runtime, (seat, send), report.as_slice(), at);
+}
+
+/// `answer_to` with each of `reports` made in turn.
+fn reports_to(
+    runtime: &mut Runtime,
+    (seat, send): (usize, &super::seat::Send),
+    reports: &[crate::automations::Outcome],
+    at: u64,
+) {
     let grant = opened_in(runtime, seat, send.adapter);
-    if let Some(outcome) = report {
+    for outcome in reports {
         let caller = crate::workspace_control::desk_caller_id(grant);
         runtime
             .automation_call_by(
                 crate::automations::Call::Report {
-                    outcome,
+                    outcome: *outcome,
                     note: Some("미답변 0개".into()),
                 },
                 Some(&caller),
@@ -167,6 +174,57 @@ fn answer_to(
     // go of every body nothing holds, before the clock follows the run.
     runtime.compose_desk_threads();
     runtime.tick_automations(at);
+}
+
+/// A usage event as it goes out: its name and its properties.
+pub(super) type Sent = (&'static str, Vec<(&'static str, &'static str)>);
+
+/// The statistics of `runtime` from here on.
+pub(super) fn statistics_of(runtime: &mut Runtime) -> Arc<RecordedStatistics> {
+    let statistics = Arc::new(RecordedStatistics::default());
+    runtime.install_product_analytics(statistics.clone());
+    statistics
+}
+
+/// What went out about automations since the last read, as it goes out.
+pub(super) fn counted(statistics: &RecordedStatistics) -> Vec<Sent> {
+    statistics
+        .take()
+        .into_iter()
+        .map(|event| (event.name(), event.properties()))
+        .filter(|(name, _)| name.starts_with("hide_automation_"))
+        .collect()
+}
+
+/// A bot run that ended `outcome`, by `trigger`.
+pub(super) fn ended(outcome: &'static str, trigger: &'static str) -> Sent {
+    (
+        "hide_automation_run_ended",
+        vec![
+            ("outcome", outcome),
+            ("trigger", trigger),
+            ("runner", "bot"),
+        ],
+    )
+}
+
+/// The result of a bot run, by `trigger`, of an automation that wakes by
+/// `wake` and notifies `notify`.
+pub(super) fn result(
+    result: &'static str,
+    trigger: &'static str,
+    wake: &'static str,
+    notify: &'static str,
+) -> Sent {
+    (
+        "hide_automation_run_result",
+        vec![
+            ("result", result),
+            ("trigger", trigger),
+            ("wake", wake),
+            ("notify", notify),
+        ],
+    )
 }
 
 /// The 스레드 tab's rows for `read`, by number, and its count.
@@ -1669,6 +1727,7 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
 fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
+    let statistics = statistics_of(&mut runtime);
     let added = automations(
         &mut runtime,
         json!({
@@ -1722,6 +1781,12 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
         )),
         "calling again wakes no agent"
     );
+    assert!(
+        counted(&statistics)
+            .iter()
+            .all(|(name, _)| *name == "hide_automation_created"),
+        "a run whose call stands has no result yet"
+    );
     let due = added["next_run_at_unix_ms"].as_u64().unwrap();
     assert!(runtime.tick_automations(due));
     assert_eq!(
@@ -1744,6 +1809,14 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
         .unwrap();
     assert_eq!(run["state"], "succeeded", "{shown}");
     assert!(shown["thread"].get("ask").is_none(), "{shown}");
+    runtime.tick_automations(due + 2_000);
+    assert_eq!(
+        counted(&statistics),
+        [
+            ended("succeeded", "manual"),
+            result("unreported", "manual", "time", "call")
+        ]
+    );
 }
 
 /// Round-3 불러 주기 in a Korean interface (scenario S7): the call's two
@@ -1798,6 +1871,7 @@ fn a_call_words_its_answers_in_the_interface_language() {
 fn a_folded_call_ends_its_run_and_rings_no_more() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
+    let statistics = statistics_of(&mut runtime);
     let added = automations(
         &mut runtime,
         json!({
@@ -1836,6 +1910,14 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
     );
     let run = &records(&mut runtime, &id)[0];
     assert_eq!(run["state"], "succeeded", "{run}");
+    assert_eq!(
+        counted(&statistics)[1..],
+        [
+            ended("succeeded", "manual"),
+            result("unreported", "manual", "time", "call")
+        ],
+        "the folded call's run is counted once, whatever the clock reads after"
+    );
 
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, now + 30_000);
@@ -2475,50 +2557,189 @@ fn a_bot_automation_s_project_is_shown_as_its_folder() {
     assert_eq!(show(&mut runtime, &by_folder)["bot"]["project"], "w-shop");
 }
 
-/// D-25, D-27: a bot automation is counted with its runner, its run with
-/// its runner, and its post as a thread an automation opened, with no
-/// surface.
+/// D-25, D-27: a bot automation is counted with its runner, what wakes it
+/// and how it notifies, and nothing of its name, task or note; its post is
+/// counted as a thread an automation opened, with no surface.
 #[test]
 fn a_bot_automation_and_its_post_are_counted_with_their_runner_and_opener() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let statistics = Arc::new(RecordedStatistics::default());
-    runtime.install_product_analytics(statistics.clone());
-    statistics.take();
+    let statistics = statistics_of(&mut runtime);
+    for (name, notify) in [
+        ("Finds", "found"),
+        ("Collects", "collect"),
+        ("Calls", "call"),
+    ] {
+        automations(
+            &mut runtime,
+            json!({
+                "call": "add", "name": name, "task": TASK, "bot": {"id": "hide"},
+                "schedule": {"kind": "daily", "time": later()}, "notify": notify,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            counted(&statistics),
+            [(
+                "hide_automation_created",
+                vec![
+                    ("start", "own"),
+                    ("schedule", "repeat"),
+                    ("runner", "bot"),
+                    ("wake", "time"),
+                    ("notify", notify),
+                ]
+            )]
+        );
+    }
     let (id, _) = add_bot(&mut runtime, json!({"id": "hide"}));
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     let now = super::super::unix_milliseconds();
     settle(&mut runtime, now);
     answer(&mut runtime, &received, None, now + 2_000);
     drop(runtime);
-    let seen = std::cell::RefCell::new(Vec::new());
-    wait_for("the counts", || {
-        seen.borrow_mut().extend(
-            statistics
-                .take()
-                .into_iter()
-                .filter(|event| !matches!(event, Event::Active { .. })),
-        );
-        seen.borrow().len() >= 3
-    });
-    let seen = seen.into_inner();
-    for expected in [
-        Event::AutomationCreated {
-            start: AutomationStart::Own,
-            schedule: AutomationSchedule::Repeat,
-            runner: AutomationRunner::Bot,
-        },
-        Event::AutomationRunEnded {
-            outcome: AutomationOutcome::Succeeded,
-            trigger: AutomationTrigger::Manual,
-            runner: AutomationRunner::Bot,
-        },
-        Event::DeskThreadStarted {
-            bot: DeskBotKind::Hide,
-            opener: ThreadOpener::Automation,
-            surface: None,
-        },
+    // The thread is counted once its file is on disk.
+    let thread = Event::DeskThreadStarted {
+        bot: DeskBotKind::Hide,
+        opener: ThreadOpener::Automation,
+        surface: None,
+    };
+    wait_for("the thread's count", || statistics.take().contains(&thread));
+}
+
+/// Each run its agent concluded sends one result beside its end: what it
+/// reported last, or that it ended without reporting, which the automation
+/// itself still counts as found. The result reads the automation as it
+/// stands then, and a restart sends nothing again.
+#[test]
+fn a_concluded_run_sends_the_result_it_reported_last_once() {
+    use crate::automations::Outcome::{Done, Found, Nothing, Unchecked};
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    automations(
+        &mut runtime,
+        json!({"call": "edit", "id": id, "until": {"done": "the issues are sorted"}, "notify": "collect"}),
+    )
+    .unwrap();
+    let statistics = statistics_of(&mut runtime);
+    let mut at = due;
+    for (reports, sent_as) in [
+        (&[Found][..], "found"),
+        (&[Unchecked], "unchecked"),
+        (&[Nothing], "nothing"),
+        (&[Found, Unchecked, Nothing], "nothing"),
+        (&[], "unreported"),
+        (&[Nothing, Done], "done"),
     ] {
-        assert!(seen.contains(&expected), "{expected:?} in {seen:?}");
+        automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+        settle(&mut runtime, at);
+        let send = sent(&received);
+        reports_to(&mut runtime, (0, &send), reports, at + 10_000);
+        runtime.tick_automations(at + 12_000);
+        assert_eq!(
+            counted(&statistics),
+            [
+                ended("succeeded", "manual"),
+                result(sent_as, "manual", "time", "collect")
+            ],
+            "{reports:?}"
+        );
+        at += 20_000;
     }
+    let kept = runtime.automation_book();
+    drop(runtime);
+    let (mut runtime, _received) = started(root.path());
+    book(
+        &mut runtime,
+        root.path(),
+        crate::automations::Stored {
+            automations: kept,
+            ..Default::default()
+        },
+    );
+    let statistics = statistics_of(&mut runtime);
+    runtime.tick_automations(at);
+    runtime.tick_automations(at + 2_000);
+    assert_eq!(counted(&statistics), []);
+}
+
+/// A run nobody concluded has an end and no result, whatever it reported
+/// before: one the operator stopped, and one whose thread they deleted.
+#[test]
+fn a_run_that_was_never_concluded_sends_no_result() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let statistics = statistics_of(&mut runtime);
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, due);
+    let send = sent(&received);
+    let grant = opened(&mut runtime, send.adapter);
+    let caller = crate::workspace_control::desk_caller_id(grant);
+    runtime
+        .automation_call_by(
+            crate::automations::Call::Report {
+                outcome: crate::automations::Outcome::Found,
+                note: None,
+            },
+            Some(&caller),
+        )
+        .0
+        .unwrap();
+    automations(
+        &mut runtime,
+        json!({"call": "run_stop", "id": id, "run": 1}),
+    )
+    .unwrap();
+    runtime.tick_automations(due + 10_000);
+    assert_eq!(counted(&statistics), [ended("stopped", "manual")]);
+
+    let (other, _) = add_named(&mut runtime, "Papers", &later());
+    counted(&statistics);
+    automations(&mut runtime, json!({"call": "run", "id": other})).unwrap();
+    settle(&mut runtime, due + 20_000);
+    let thread = show(&mut runtime, &other)["thread"]["number"]
+        .as_u64()
+        .unwrap();
+    runtime.automations_thread_deleted(thread);
+    runtime.tick_automations(due + 30_000);
+    assert_eq!(counted(&statistics), [ended("stopped", "manual")]);
+}
+
+/// With the statistics turned off a make, an end and a result send nothing,
+/// then or once they are on again.
+#[test]
+fn a_bot_automation_sends_nothing_while_statistics_are_off() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let statistics = statistics_of(&mut runtime);
+    assert!(event(
+        &mut runtime,
+        "product_analytics_set",
+        json!({"enabled": false})
+    ));
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let found = Some(crate::automations::Outcome::Found);
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, due);
+    answer(&mut runtime, &received, found, due + 10_000);
+    assert_eq!(records(&mut runtime, &id)[0]["state"], "succeeded");
+    assert!(event(
+        &mut runtime,
+        "product_analytics_set",
+        json!({"enabled": true})
+    ));
+    assert_eq!(counted(&statistics), []);
+
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, due + 20_000);
+    answer(&mut runtime, &received, found, due + 30_000);
+    assert_eq!(
+        counted(&statistics),
+        [
+            ended("succeeded", "manual"),
+            result("found", "manual", "time", "found")
+        ]
+    );
 }
