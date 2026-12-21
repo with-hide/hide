@@ -124,7 +124,7 @@ final class NavigationPolicyTests: XCTestCase {
         for outside in ["https://github.com", "https://my_app.example.com/", "https://user@example.com:443/x", "https://[2001:db8::1]/"] {
             XCTAssertTrue(NavigationPolicy.opensOutside(URL(string: outside)), outside)
         }
-        for inside in ["capacitor://localhost/", "about:blank", "tel:1", "http://example.com", "https:", "https:github.com", "https:///x", "https://:443/x", "https://user@/x", "https://@/x", "https://user@:443/x"] {
+        for inside in ["capacitor://localhost/", "about:blank", "tel:1", "http://example.com", "https:", "https:github.com", "https:///x", "https://:443/x", "https://user@/x", "https://@/x", "https://user@:443/x", "https://user:pass@/x", "https://a@b@/x", "https://[]/x"] {
             XCTAssertFalse(NavigationPolicy.opensOutside(URL(string: inside)), inside)
         }
         for refused in ["tel:+821012345678", "sms:1", "http://example.com", "capacitor://other/x", "file:///etc/passwd",

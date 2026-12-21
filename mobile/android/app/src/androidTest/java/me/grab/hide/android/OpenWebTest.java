@@ -30,7 +30,7 @@ import org.junit.runner.RunWith;
 /**
  * {@code HideApp.openWeb} as the page reaches it, through Capacitor's real bridge in the app's own activity: what the app
  * asks Android to open, on the emulator's image, whose one browser (Chrome) has Custom Tabs. A monitor takes the request in
- * the browser's place, so no test waits on Chrome's first start or on the internet.
+ * the browser's place, so no test waits on the internet, except where the browser has to cover the app.
  */
 @RunWith(AndroidJUnit4.class)
 public class OpenWebTest {
@@ -45,12 +45,14 @@ public class OpenWebTest {
 
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     private final List<Intent> asked = new CopyOnWriteArrayList<>();
+    private volatile boolean browserStarts;
     private final Instrumentation.ActivityMonitor browser = new Instrumentation.ActivityMonitor() {
         @Override
         public Instrumentation.ActivityResult onStartActivity(Intent intent) {
             // The scenario covers the app with an activity of its own, which starts as always.
             if (!Intent.ACTION_VIEW.equals(intent.getAction())) return null;
             asked.add(intent);
+            if (browserStarts) return null;
             return new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null);
         }
     };
@@ -108,16 +110,19 @@ public class OpenWebTest {
 
     @Test
     public void aSecondPageIsRefusedWhileTheAppIsCovered() throws Exception {
-        // The monitor keeps the browser from covering the app, so the app stays as it is right after a start.
-        assertEquals("opened", ask("'https://example.com/first'"));
-        assertEquals("busy", ask("'https://example.com/second'"));
+        // Two presses at once: the second comes before Android has paused the app for the browser it is starting.
+        browserStarts = true;
+        PageScript.run(webView, "ask('https://localhost:9/first'); ask('https://localhost:9/second')");
+        until("answers.length === 2");
+        assertEquals("\"opened,busy\"", PageScript.read(webView, "answers.join()"));
+        untilFront(false);
+        assertEquals("busy", ask("'https://localhost:9/second'"));
         assertEquals(1, asked.size());
 
-        scenario.moveToState(Lifecycle.State.STARTED);
-        assertEquals("busy", ask("'https://example.com/second'"));
-        assertEquals(1, asked.size());
-        scenario.moveToState(Lifecycle.State.RESUMED);
-        assertEquals("opened", ask("'https://example.com/second'"));
+        browserStarts = false;
+        shell("am force-stop " + BROWSER);
+        untilFront(true);
+        assertEquals("opened", ask("'https://localhost:9/second'"));
     }
 
     @Test
@@ -140,6 +145,15 @@ public class OpenWebTest {
         PageScript.run(webView, "window.answers = []; ask(" + url + ")");
         until("answers.length === 1");
         return new JSONObject("{\"v\":" + PageScript.read(webView, "answers[0]") + "}").getString("v");
+    }
+
+    /** Until the app is in front, or no longer is. */
+    private void untilFront(boolean front) {
+        long deadline = SystemClock.uptimeMillis() + 30_000;
+        while ((scenario.getState() == Lifecycle.State.RESUMED) != front) {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the app never " + (front ? "came to the front" : "was covered"));
+            SystemClock.sleep(100); // wait-ok: the next look at the app's own state
+        }
     }
 
     private void until(String condition) throws Exception {

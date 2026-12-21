@@ -44,6 +44,9 @@ public class NavigationTest {
             "https://user@/x",
             "https://@/x",
             "https://user@:443/x",
+            "https://user:pass@/x",
+            "https://a@b@/x",
+            "https://[]/x",
             "not a url",
             "",
         };
