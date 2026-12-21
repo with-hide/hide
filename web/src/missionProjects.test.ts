@@ -48,6 +48,53 @@ describe("mission worktrees in Projects", () => {
     expect(rows()).toEqual(["lead", "studio"]);
   });
 
+  it("keeps an earlier worker under the conductor when its replacement starts in a different worktree", () => {
+    const { repo, mission, agents, child, rows } = sidebar();
+    repo.checkouts.push(checkout("next", "replacement"));
+    agents.push(child("replacement"));
+    mission.nodes[0]!.pane_id = "replacement";
+    expect(rows()).toEqual(["lead", "studio"]);
+
+    // Losing the old pane's route must restore the project even though its replacement still has one.
+    agents[1]!.lineage_path_pane_ids = ["unrelated"];
+    expect(rows()).toContain("web");
+  });
+
+  it("keeps the previous worker under its conductor only in a repository the mission works in", () => {
+    const { repo, mission, rows } = sidebar();
+    mission.nodes[0]!.pane_id = null;
+    mission.repos = [{ key: "ui", label: "web", root: "/web", git: true, workspace_id: repo.id, worked: false }];
+    expect(rows()).toContain("web");
+    mission.repos[0]!.worked = true;
+    expect(rows()).toEqual(["lead", "studio"]);
+  });
+
+  it("keeps an ended worker under its conductor only while the pane still holds that child", () => {
+    const { mission, agents, rows } = sidebar();
+    mission.nodes[0]!.agent_runtime = "ended";
+    expect(rows()).toEqual(["lead", "studio"]);
+
+    // A new root session or a shell in the same pane must keep the project.
+    agents[1]!.delegated = false;
+    expect(rows()).toContain("web");
+    agents.pop();
+    expect(rows()).toContain("web");
+  });
+
+  it("does not use a mission in another project to hide the same conductor's unrelated children", () => {
+    const { repo, home, agents, child, rows } = sidebar();
+    home.checkouts.push(repo.checkouts.pop()!);
+    repo.checkouts.push(checkout("independent", "extra"));
+    agents.push(child("extra"));
+    expect(rows()).toContain("web");
+  });
+
+  it("leaves a Hide Bot thread's project visible even if a pane has the conductor's id", () => {
+    const { mission, rows } = sidebar();
+    mission.conductor.thread = { thread: 1 };
+    expect(rows()).toContain("web");
+  });
+
   it("keeps two missions sharing one repository under their respective conductors", () => {
     const { repo, home, mission, missions, agents, child, rows } = sidebar();
     home.checkouts[0]!.agent_scope.sidebar_tree.rows.push({ pane_id: "second", occurrence: 0, depth: 0 });
@@ -56,8 +103,10 @@ describe("mission worktrees in Projects", () => {
     expect(rows()).toContain("web");
     missions.items.push({
       ...mission, id: "two", conductor: { ...mission.conductor, pane_id: "second" },
-      nodes: [{ ...mission.nodes[0]!, pane_id: "other" }],
+      nodes: [{ ...mission.nodes[0]!, pane_id: "elsewhere" }],
     });
+    expect(rows()).toContain("web");
+    missions.items[1]!.nodes[0]!.pane_id = "other";
     expect(rows()).toEqual(["lead", "studio"]);
     expect(repo.checkouts.map((one) => one.id)).toEqual(["main", "branch", "another-branch"]);
   });
@@ -93,9 +142,6 @@ describe("mission worktrees in Projects", () => {
     mission.conductor.present = false;
     expect(rows()).toContain("web");
     mission.conductor.present = true;
-    mission.nodes[0]!.agent_runtime = "ended";
-    expect(rows()).toContain("web");
-    mission.nodes[0]!.agent_runtime = "running";
     mission.nodes[0]!.machine = "other";
     expect(rows()).toContain("web");
     mission.nodes[0]!.machine = "local";
