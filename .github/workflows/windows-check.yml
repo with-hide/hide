@@ -347,6 +347,13 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         timeout-minutes: 5
         run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-desk) & kind(lib) & test(/^adapter::/)'
+      - name: The command lines Hide Bot approves by itself
+        # On Windows a line is read by PowerShell's wrapping and `hide.exe`
+        # too, and one of these tests is compiled for Windows alone.
+        # It stands on its own, so it runs whatever the step above answered.
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        timeout-minutes: 5
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-desk) & kind(lib) & test(/^permission::/)'
       - name: Install kit, its Windows command shim and its pieces in profile accounts
         # hide-kit/src/tests/profile_cases.rs runs here too: a profile
         # account's folder made private, its hook, skills and trust put in
