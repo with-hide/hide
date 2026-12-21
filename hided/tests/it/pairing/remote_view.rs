@@ -1759,7 +1759,7 @@ async fn a_paired_phone_is_someone_to_see_what_opens_with_no_window() {
     assert_eq!(refusal(&missing).as_deref(), Some("file_missing"));
     for drawn in [
         &["browser", "connect", "--display", &page][..],
-        &["browser", "screenshot", &page],
+        &["browser", "screenshot", &page, "page.png"],
         &["browser", "snapshot", &page],
     ] {
         let ran = in_checkout(&host, &project, drawn);
