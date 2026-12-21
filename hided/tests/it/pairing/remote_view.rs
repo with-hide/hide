@@ -1659,22 +1659,10 @@ fn refusal(ran: &super::Ran) -> Option<String> {
     })
 }
 
-/// A machine with no window of its own, which a paired computer opens
-/// (`docs/BROWSER_DISPLAYS.md`, A machine with no window of its own): its
-/// screen can be seen while that computer is connected, though the computer
-/// keeps its screen's socket closed until its operator turns to its tile, so
-/// an agent there opens Views, which the screen shows once it opens; nobody
-/// can see it before the computer connects and after it leaves, and the
-/// Views are refused then as before. A file outside every checkout still
-/// needs this machine's own desktop window, which grants it, and the
-/// connection alone turns no screen-only read on.
-// The checkout binds its caller by the working directory, which Windows
-// does not let a process read (`docs/ARCHITECTURE.md`, `cwd_of`).
+/// A registered project of the machine of `env`, holding a page and a note
+/// that is committed and then edited, so there is a change to show.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_connected() {
-    let root = crate::fixtures::fixture_root("sg");
-    let env = host_env(root.path());
+fn changed_project(env: &hided::env::Env) -> std::path::PathBuf {
     let project = hide_platform::fs::identity::canonical(&env.home)
         .unwrap()
         .join("projects")
@@ -1720,6 +1708,143 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
         assert!(status.success(), "git {args:?}");
     }
     std::fs::write(project.join("notes.md"), "# notes\nchanged\n").unwrap();
+    project
+}
+
+/// A phone that is still let in is someone to see what an agent opens,
+/// connected or not (`docs/browser-displays/other-computer.md`, A machine with
+/// no window of its own): with no window open a file, a page and a change of
+/// the project open, and a file outside it by hided's own grant, one grant
+/// for the same file. A window that registers is handed that grant with its
+/// place, and one whose app does not know it closes no tab by naming its own
+/// files. What needs a drawn page still asks for the window, and once the
+/// phone is let go nobody can see the screen again.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_phone_is_someone_to_see_what_opens_with_no_window() {
+    let root = crate::fixtures::fixture_root("sp");
+    let env = host_env(root.path());
+    let project = changed_project(&env);
+    std::fs::write(
+        env.state_dir.join("phones.json"),
+        json!({"phones": [{"id": "phone", "name": "iPhone",
+            "credential_sha256": hided::mobile::phones::credential_hash("credential"),
+            "paired_at_ms": 0, "last_seen_ms": hided::mobile::now_ms(), "origin": "relay"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let outside = root.path().join("mockup.html");
+    std::fs::write(&outside, "<p>mockup</p>\n").unwrap();
+    let running = hided::start_daemon(env).await.unwrap();
+    let host = Terminal::new(
+        root.path().join("host-home"),
+        root.path().join("host-state"),
+        None,
+    );
+
+    let info = in_checkout(&host, &project, &["checkout", "show"]);
+    assert!(info.ok, "{}", info.text());
+    let outside_path = outside.to_str().unwrap();
+    let opened = |args: &[&str]| {
+        let ran = in_checkout(&host, &project, args);
+        assert!(ran.ok, "{args:?}: {}", ran.text());
+        ran.json()["value"]["view_id"].as_str().unwrap().to_owned()
+    };
+    opened(&["file", "open", "notes.md"]);
+    let page = opened(&["browser", "open", "page.html"]);
+    opened(&["diff", "open", "notes.md"]);
+    let mockup = opened(&["browser", "open", outside_path]);
+    assert_eq!(opened(&["browser", "open", outside_path]), mockup);
+    let missing = in_checkout(&host, &project, &["file", "open", "/no/such/file.txt"]);
+    assert_eq!(refusal(&missing).as_deref(), Some("file_missing"));
+    for drawn in [
+        &["browser", "connect", "--display", &page][..],
+        &["browser", "screenshot", &page, "page.png"],
+        &["browser", "snapshot", &page],
+    ] {
+        let ran = in_checkout(&host, &project, drawn);
+        assert_eq!(
+            refusal(&ran).as_deref(),
+            Some("browser_unsupported"),
+            "{drawn:?}: {}",
+            ran.text()
+        );
+    }
+
+    // The desktop app registers, and is told of the file it did not grant.
+    let registered = ureq::post(format!("http://127.0.0.1:{}/browser-control", running.port))
+        .header("Authorization", format!("Bearer {}", running.token))
+        .header("Content-Type", "application/json")
+        .send(
+            json!({"owner_pid": std::process::id(), "endpoint": "http://127.0.0.1:9322",
+                "token": "0123456789abcdef0123456789abcdef"})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap()
+        .into_body()
+        .read_to_string()
+        .unwrap();
+    let handed: Value = serde_json::from_str(&registered).unwrap();
+    let files = handed["outside_files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{handed}");
+    let real = hide_platform::fs::identity::canonical(&outside).unwrap();
+    assert_eq!(
+        (&files[0]["path"], &files[0]["kind"]),
+        (&json!(real.to_str().unwrap()), &json!("html"))
+    );
+    assert_eq!(files[0]["id"].as_str().unwrap().len(), 32);
+
+    // An app that takes nothing over names the files it holds: none.
+    let mut window = Window::open(&running, "desktop").await;
+    window.send("external_grants", json!({"live": []})).await;
+    window.read_through().await;
+    let listed = in_checkout(&host, &project, &["view", "list"]);
+    assert!(
+        listed.json()["value"]["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|view| view["view_id"] == mockup.as_str()),
+        "{}",
+        listed.text()
+    );
+    drop(window);
+    counted_becomes(&running, "renderers", 0).await;
+
+    running.mobile.revoke("phone", "operator");
+    for args in [
+        &["file", "open", "notes.md"][..],
+        &["file", "open", outside_path],
+    ] {
+        let gone = in_checkout(&host, &project, args);
+        assert_eq!(
+            refusal(&gone).as_deref(),
+            Some("renderer_unavailable"),
+            "{args:?}: {}",
+            gone.text()
+        );
+    }
+    running.stop();
+}
+
+/// A machine with no window of its own, which a paired computer opens
+/// (`docs/BROWSER_DISPLAYS.md`, A machine with no window of its own): its
+/// screen can be seen while that computer is connected, though the computer
+/// keeps its screen's socket closed until its operator turns to its tile, so
+/// an agent there opens Views, which the screen shows once it opens; nobody
+/// can see it before the computer connects and after it leaves, and the
+/// Views are refused then as before. A file outside every checkout still
+/// needs this machine's own desktop window, which grants it, and the
+/// connection alone turns no screen-only read on.
+// The checkout binds its caller by the working directory, which Windows
+// does not let a process read (`docs/ARCHITECTURE.md`, `cwd_of`).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_connected() {
+    let root = crate::fixtures::fixture_root("sg");
+    let env = host_env(root.path());
+    let project = changed_project(&env);
     let outside = root.path().join("outside.txt");
     std::fs::write(&outside, "outside\n").unwrap();
     let running = hided::start_daemon(env).await.unwrap();
@@ -1895,7 +2020,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
             .as_bytes(),
         )
         .unwrap();
-    assert_eq!(registered.status().as_u16(), 204);
+    assert_eq!(registered.status().as_u16(), 200);
     let url = "http://127.0.0.1:9/race";
     let opening = host
         .command(&["browser", "open", url])

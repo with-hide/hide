@@ -204,7 +204,7 @@ pub struct ExternalFile {
     /// `stamp_control_opener`), not only a link pressed in a terminal or a
     /// plain shell's open. Only such a file of this machine a
     /// phone and another machine's screen of it show (`browser_route_source`,
-    /// `agent_outside_grants`); a later click
+    /// `outside_grants`); a later click
     /// on the same file keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_opened: bool,

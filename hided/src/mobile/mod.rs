@@ -1129,6 +1129,18 @@ impl Mobile {
         self.phone_paired() || self.bot_relay_demand.borrow().keeps_running(now_ms())
     }
 
+    /// Whether a phone is paired that the door still lets in, connected now
+    /// or not: what an agent opens with no window waits on its list. One past
+    /// the seven-day rule is not, whether or not the sweep has come by.
+    pub fn phone_let_in(&self) -> bool {
+        let live: Vec<String> = self
+            .live()
+            .values()
+            .map(|phone| phone.phone_id.clone())
+            .collect();
+        self.lock().phones.let_in(now_ms(), &live)
+    }
+
     /// Whether a phone that can connect is paired.
     fn phone_paired(&self) -> bool {
         !self.lock().phones.none_current()
@@ -2004,7 +2016,7 @@ impl Mobile {
             .ok_or("revoked")?;
         // The seven-day rule holds at the door too, not only at the hourly
         // sweep, whose timer does not run while the Mac sleeps.
-        if now_ms().saturating_sub(phone.last_seen_ms) >= phones::INACTIVE_REVOKE_MS {
+        if phones::lapsed(&phone, now_ms()) {
             drop(inner);
             self.revoke(&phone.id, "inactive_7_days");
             return Err("revoked");

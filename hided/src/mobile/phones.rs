@@ -61,6 +61,11 @@ fn current(phone: &PhoneRecord) -> bool {
     phone.origin == PhoneOrigin::Relay
 }
 
+/// Whether a phone was last seen seven days ago or earlier, which ends it.
+pub fn lapsed(phone: &PhoneRecord, now_ms: u64) -> bool {
+    now_ms.saturating_sub(phone.last_seen_ms) >= INACTIVE_REVOKE_MS
+}
+
 fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0_u8; N];
     getrandom::getrandom(&mut bytes).expect("getrandom");
@@ -120,6 +125,13 @@ impl Phones {
     /// Whether no phone can connect, so neither road needs to run.
     pub fn none_current(&self) -> bool {
         self.current().next().is_none()
+    }
+
+    /// Whether a phone that can connect was seen in the last seven days, or
+    /// is among `connected`, as `sweep` keeps one.
+    pub fn let_in(&self, now_ms: u64, connected: &[String]) -> bool {
+        self.current()
+            .any(|phone| connected.contains(&phone.id) || !lapsed(phone, now_ms))
     }
 
     pub fn get(&self, id: &str) -> Option<&PhoneRecord> {
@@ -261,10 +273,11 @@ impl Phones {
     /// Revokes every phone not seen for seven days, except the ones in
     /// `connected` (a phone on a live connection is being seen now).
     pub fn sweep(&mut self, now_ms: u64, connected: &[String]) -> Vec<PhoneRecord> {
-        let (stale, kept): (Vec<_>, Vec<_>) = self.file.phones.drain(..).partition(|phone| {
-            !connected.contains(&phone.id)
-                && now_ms.saturating_sub(phone.last_seen_ms) >= INACTIVE_REVOKE_MS
-        });
+        let (stale, kept): (Vec<_>, Vec<_>) = self
+            .file
+            .phones
+            .drain(..)
+            .partition(|phone| !connected.contains(&phone.id) && lapsed(phone, now_ms));
         self.file.phones = kept;
         if !stale.is_empty() {
             self.save();
@@ -400,6 +413,25 @@ mod tests {
     fn pair_one(phones: &mut Phones, now: u64) -> (PhoneRecord, String) {
         let (code, _) = phones.new_code(now);
         phones.pair(&code, UA, now).unwrap()
+    }
+
+    /// Someone to see what opens with no window: a paired phone seen within
+    /// seven days or connected now; one the sweep has yet to end, one to scan
+    /// again and one revoked are nobody.
+    #[test]
+    fn a_phone_is_let_in_until_seven_days_unseen_or_revoked() {
+        let (_dir, mut phones) = phones();
+        assert!(!phones.let_in(1000, &[]));
+        let (phone, _) = pair_one(&mut phones, 1000);
+        assert!(phones.let_in(1000 + INACTIVE_REVOKE_MS - 1, &[]));
+        assert!(!phones.let_in(1000 + INACTIVE_REVOKE_MS, &[]));
+        assert!(phones.let_in(1000 + INACTIVE_REVOKE_MS, std::slice::from_ref(&phone.id)));
+        let tailnet = PhoneOrigin::Paired("mac.tailnet.ts.net".into());
+        let paired = std::mem::replace(&mut phones.file.phones[0].origin, tailnet);
+        assert!(!phones.let_in(1000, &[]));
+        phones.file.phones[0].origin = paired;
+        phones.revoke(&phone.id);
+        assert!(!phones.let_in(1000, &[]));
     }
 
     /// A phone is reached one way at a time: a Web Push subscription, an iOS

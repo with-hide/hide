@@ -107,7 +107,11 @@ async fn desktop_registration_requires_daemon_auth_and_local_origin() {
         registration.clone(),
     )
     .await;
-    assert_eq!(accepted.0, 204);
+    assert_eq!(
+        (accepted.0, accepted.1.as_str()),
+        (200, r#"{"outside_files":[]}"#),
+        "no outside file is held to take over"
+    );
     let let_go = request(
         running.port,
         "/browser-control/screens-ended",
@@ -117,7 +121,6 @@ async fn desktop_registration_requires_daemon_auth_and_local_origin() {
     )
     .await;
     assert_eq!(let_go.0, 204);
-    assert!(accepted.1.is_empty());
     let mut external = registration;
     external["endpoint"] = json!("http://external.invalid:9322");
     let rejected = request(

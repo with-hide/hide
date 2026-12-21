@@ -3,8 +3,9 @@
 //! Bot's agent's included. The core never holds such a path (AGENTS.md), so
 //! hided, which has it from the agent's own command, hands it to the desktop
 //! window on this machine, which grants it as it grants a file the operator
-//! clicks, and the core receives the grant alone in an `open_external` action
-//! from the same caller. That action then takes the same prepare and commit
+//! clicks, or with none open and a phone paired to see it grants it itself
+//! (`OutsideFiles::grant`), and the core receives the grant alone in an
+//! `open_external` action from the same caller. That action then takes the same prepare and commit
 //! as any open, so its tab is recorded with its opener and waits for the
 //! operator as theirs do; Desk's lands on its thread's desk.
 //!
@@ -13,6 +14,7 @@
 //! reads it for the screens that are not that window.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use hide_core::workspace_control::{Action, ExternalKind};
 use serde::Deserialize;
@@ -20,6 +22,7 @@ use serde_json::Value;
 
 use crate::boundary::Boundary;
 use crate::browser_control::{BrowserControl, Failure};
+use crate::outside_files::{NotGranted, Opening as Here, OutsideFiles};
 
 /// The file a caller's open names outside every registered checkout of this
 /// machine, in its wire spelling, and whether it asks for a page; None for
@@ -76,20 +79,65 @@ enum Answer {
     Refused { refused: String },
 }
 
-/// A file the window granted: the action that opens it, and, for
-/// `OutsideFiles::hold` once it opened, its grant, where it lies and its
-/// viewer.
+/// A granted file: the action that opens it, and who holds where it lies.
 pub(crate) struct Opening {
     pub action: Action,
-    pub place: Option<(String, PathBuf, ExternalKind)>,
+    pub place: Place,
 }
 
-/// The `open_external` action for `path`, once this machine's window has
-/// granted it, or the refusal its caller acts on. The links of `path` are
+pub(crate) enum Place {
+    /// The window granted it: its grant, where it lies and its viewer, for
+    /// `OutsideFiles::hold` once it opened; none for a path that did not
+    /// resolve.
+    Window(Option<(String, PathBuf, ExternalKind)>),
+    /// hided granted it and holds the place already, kept through the open
+    /// by this.
+    Here(Here),
+}
+
+const NO_WINDOW: Failure = (
+    "outside_file_no_window",
+    "Open the Hide desktop app on this computer and retry",
+);
+
+/// The `open_external` action for `path`, granted by this machine's desktop
+/// window, or by hided itself when none is attached (`window`) and a paired
+/// phone can see it (`phone`), or the refusal its caller acts on.
+pub(crate) fn grant(
+    control: &BrowserControl,
+    files: &Arc<OutsideFiles>,
+    path: &str,
+    page: bool,
+    window: impl Fn() -> bool,
+    phone: impl FnOnce() -> bool,
+) -> Result<Opening, Failure> {
+    if !window() {
+        if !phone() {
+            return Err(NO_WINDOW);
+        }
+        match files.grant(path, page, window) {
+            Ok(granted) => {
+                return Ok(Opening {
+                    action: Action::OpenExternal {
+                        grant: granted.grant,
+                        name: granted.name,
+                        kind: granted.kind,
+                    },
+                    place: Place::Here(granted.opening),
+                });
+            }
+            Err(NotGranted::Because(reason)) => return Err(refusal(reason)),
+            Err(NotGranted::WindowCame) => {}
+        }
+    }
+    grant_in_window(control, path, page)
+}
+
+/// The grant of this machine's window. The links of `path` are
 /// resolved here first (`/tmp` is one on macOS), so the file the window
 /// judges is the one whose place is kept; a path that does not resolve goes
 /// as it is written, for the window to say why.
-pub(crate) fn grant(control: &BrowserControl, path: &str, page: bool) -> Result<Opening, Failure> {
+fn grant_in_window(control: &BrowserControl, path: &str, page: bool) -> Result<Opening, Failure> {
     let real = hide_platform::path::from_wire(path)
         .ok()
         .and_then(|native| hide_platform::fs::identity::canonical(native).ok());
@@ -99,7 +147,7 @@ pub(crate) fn grant(control: &BrowserControl, path: &str, page: bool) -> Result<
     let answer: Value = control.external_open(physical.as_deref().unwrap_or(path), page)?;
     match serde_json::from_value::<Answer>(answer) {
         Ok(Answer::Grant { grant }) => Ok(Opening {
-            place: real.map(|real| (grant.id.clone(), real, grant.kind)),
+            place: Place::Window(real.map(|real| (grant.id.clone(), real, grant.kind))),
             action: Action::OpenExternal {
                 grant: grant.id,
                 name: grant.name,
@@ -111,7 +159,7 @@ pub(crate) fn grant(control: &BrowserControl, path: &str, page: bool) -> Result<
     }
 }
 
-/// What the agent reads for the window's refusal `reason`.
+/// What the agent reads for the refusal `reason`, the window's or hided's.
 fn refusal(reason: &str) -> Failure {
     match reason {
         "file_missing" => ("file_missing", "Check the path and retry"),
@@ -130,6 +178,8 @@ fn refusal(reason: &str) -> Failure {
             "outside_files_full",
             "Hide shows the operator that too many outside files are open; retry once they close an outside file's tab",
         ),
+        // A folder macOS keeps from hided, which the app may read.
+        "outside_file_no_window" => NO_WINDOW,
         "invalid_path" => ("invalid_path", "Use an absolute path and retry"),
         _ => (
             "browser_control_unavailable",
@@ -259,6 +309,7 @@ mod tests {
             "unsupported_kind",
             "not_html",
             "outside_files_full",
+            "outside_file_no_window",
         ] {
             assert_eq!(refusal(reason).0, reason);
         }
