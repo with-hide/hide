@@ -93,6 +93,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       const asked = spawnSync(cli, ["thread", "ask", next.ask, ...next.choices.flatMap((choice) => ["--option", choice])], { encoding: "utf8", timeout: 60_000 });
       if (asked.status !== 0) return end("ask failed: " + asked.stderr);
     }
+    // An agent writes on after it asked, once its question is out.
+    if (next?.ask) return void setTimeout(() => end("Done"), 1500);
     // Work that goes on until the seat is stopped.
     if (next?.goesOn) return undefined;
     return end("Done");

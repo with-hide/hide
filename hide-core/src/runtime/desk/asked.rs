@@ -1068,6 +1068,9 @@ impl Runtime {
             said.end = Some(end(bots::end_id(&said.id)));
         }
         self.desk.threads.line_changed(line);
+        // What it ended with goes now: a seat whose doing did not move, as
+        // one whose question still stands, tells nothing else that would.
+        self.desk_peers_wake();
     }
 
     /// The turn of hidden seat `line` ended with item `reply`; `done` when
@@ -1098,6 +1101,7 @@ impl Runtime {
                 }));
             }
             self.desk.threads.line_changed(line);
+            self.desk_peers_wake();
         }
     }
 

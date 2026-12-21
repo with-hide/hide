@@ -143,10 +143,12 @@ test("@ calls another device's bot, and its answer, its card and its question co
     await expect(asked.locator("[data-desk-ask-question]")).toHaveText("로그도 지울까요?", { timeout: 30_000 }); // wait-ok: the seat on the other device asks
     await expect(asked).toContainText("빌드");
     await screenshot(page, "device-bot-3-question");
-    const before = await answer.filter({ hasText: "Done" }).count();
+    // The turn that asked writes on after its question went out, and that reply stands before it is answered.
+    const done = answer.filter({ hasText: "Done" });
+    await expect(done).toHaveCount(2, { timeout: 30_000 }); // wait-ok: the asking turn's reply crosses
     await asked.locator('[data-desk-ask-choice="1"]').click();
     await expect(side.locator('[data-desk-ask-card="answered"]')).toHaveCount(1);
-    await expect(answer.filter({ hasText: "Done" })).toHaveCount(before + 1, { timeout: 30_000 }); // wait-ok: the choice crosses as a message and the seat answers
+    await expect(done).toHaveCount(3, { timeout: 30_000 }); // wait-ok: the choice crosses as a message and the seat answers
   } finally {
     stack.stop();
   }
