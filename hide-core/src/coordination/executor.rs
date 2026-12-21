@@ -1234,18 +1234,13 @@ fn own_registration(
         .ok_or_else(|| "parent_unavailable".into())
 }
 
-/// Registers a code-owned identity, a Factory's or Hide's own, as the
-/// parent or origin of the agents it starts (D-14); converges on the
-/// existing record.
-pub(crate) fn register_code_owned(
-    client: &Client,
-    authority: &Authority,
-    actor: &Actor,
-) -> Result<String, String> {
+/// The registration record for a code-owned identity (`Actor::code_owned`),
+/// shared by `register_code_owned` and local Hide Bot thread letters.
+pub(crate) fn code_owned_record(actor: &Actor, caller: &str) -> Result<AgentRecord, String> {
     if !actor.code_owned() {
         return Err("reserved_name".into());
     }
-    let record = AgentRecord {
+    Ok(AgentRecord {
         id: String::new(),
         name: Some(actor.name.clone()),
         machine: actor.device_id.clone(),
@@ -1256,7 +1251,7 @@ pub(crate) fn register_code_owned(
         // connection id and its address (`Actor::core_caller`), which stay
         // whatever the agent or its machine is called later.
         session: match actor.core_address() {
-            Some(_) => authority.caller.clone(),
+            Some(_) => caller.to_owned(),
             // Actor::operator binds its session to its stable screen id.
             None if actor.operator_owned() => actor.pane_id.clone(),
             None => actor.name.clone(),
@@ -1274,7 +1269,18 @@ pub(crate) fn register_code_owned(
         end: None,
         said_at: None,
         child_turn: None,
-    };
+    })
+}
+
+/// Registers a code-owned identity, a Factory's or Hide's own, as the
+/// parent or origin of the agents it starts (D-14); converges on the
+/// existing record.
+pub(crate) fn register_code_owned(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+) -> Result<String, String> {
+    let record = code_owned_record(actor, &authority.caller)?;
     let registered = mutate(
         client,
         authority,

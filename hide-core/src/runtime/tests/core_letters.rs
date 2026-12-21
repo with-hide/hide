@@ -1502,3 +1502,220 @@ fn what_a_ledger_keeps_of_another_machine_over_a_released_state_folder_is_the_sa
         assert_eq!(carried(&pair, second), taken, "{tag}");
     }
 }
+
+/// Issue #4183: a Hide Bot work thread on a machine that opens a paired
+/// machine reads that machine's agents and panes and writes letters to its
+/// agents on the same path as a pane agent, while keeping Desk's own
+/// spawn-parent and pane-send boundaries and refusing when this machine does
+/// not open the peer.
+#[test]
+fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
+    use crate::coordination::Command as Agents;
+    use crate::pane_command::{PaneCommand, Step};
+    use crate::runtime::desk::test_desk_caller;
+
+    let pair = Pair::start();
+    pair.mac.runtime.lock().unwrap().open_test_desk();
+    pair.mini.runtime.lock().unwrap().open_test_desk();
+
+    let desk_delivery = |fixture: &Fixture, node: &str, command: Command| {
+        let prepared = fixture.runtime.lock().unwrap().prepare_delivery(
+            node,
+            &test_desk_caller(),
+            &crate::desk::desk_context(node),
+            None,
+            command,
+        )?;
+        prepared.run(WITHIN)
+    };
+    let desk_pane = |fixture: &Fixture, node: &str, command: PaneCommand| {
+        fixture
+            .runtime
+            .lock()
+            .unwrap()
+            .prepare_pane_command(
+                node,
+                &test_desk_caller(),
+                &crate::desk::desk_context(node),
+                command,
+            )
+            .map(|prepared| prepared.step)
+    };
+
+    let list = |machine: &str| Command::Agents {
+        command: Agents::List {
+            live: true,
+            machine: Some(machine.into()),
+        },
+    };
+    let listed = desk_delivery(&pair.mac, crate::node::TEST_NODE, list(MINI)).unwrap();
+    let mut ids: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    ids.sort();
+    let mut there: Vec<&str> = pair.mini.ids.values().map(String::as_str).collect();
+    there.sort();
+    assert_eq!(ids, there, "the Hide Bot thread sees the Mac mini's agents");
+
+    let worker_there = agent_there(MINI, &pair.mini.ids["worker"]);
+    let shown = desk_delivery(
+        &pair.mac,
+        crate::node::TEST_NODE,
+        Command::Agents {
+            command: Agents::Show {
+                id: worker_there.clone(),
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(shown["id"], pair.mini.ids["worker"]);
+    assert_eq!(shown["pane"], "core:mac-mini:pane:worker");
+
+    let pane_there = format!("core:{MINI}:pane:worker");
+    assert!(
+        matches!(
+            desk_pane(
+                &pair.mac,
+                crate::node::TEST_NODE,
+                PaneCommand::Read {
+                    pane: pane_there.clone(),
+                    lines: 10,
+                },
+            ),
+            Ok(Step::Core(_))
+        ),
+        "a Hide Bot thread reads a paired machine's pane"
+    );
+    assert!(
+        matches!(
+            desk_pane(
+                &pair.mac,
+                crate::node::TEST_NODE,
+                PaneCommand::AgentRead {
+                    agent: worker_there.clone(),
+                    lines: 10,
+                },
+            ),
+            Ok(Step::Core(_))
+        ),
+        "a Hide Bot thread reads a paired machine's agent"
+    );
+    // Desk's pane-send boundary stays: a thread types only into panes it owns.
+    assert_eq!(
+        desk_pane(
+            &pair.mac,
+            crate::node::TEST_NODE,
+            PaneCommand::Send {
+                pane: pane_there,
+                text: Some("hi".into()),
+                keys: Vec::new(),
+                enter: true,
+                paste: false,
+            },
+        )
+        .err()
+        .as_deref(),
+        Some(crate::access::DESK_NOT_OWN_PANE)
+    );
+
+    // Sending a letter from a Hide Bot thread registers the thread as its
+    // sender and delivers across the peer link.
+    let sent = desk_delivery(
+        &pair.mac,
+        crate::node::TEST_NODE,
+        send(&worker_there, "bot-ask", "request"),
+    )
+    .unwrap();
+    let sent_id = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        pair.mac_to_mini(),
+        [Outcome::Taken {
+            recipient: agent(&pair.mini)
+        }]
+    );
+    let kept = letters(&pair.mini);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].core_id.as_deref(), Some(sent_id.as_str()));
+    // The paired machine's reply comes back to the Hide Bot thread.
+    pair.mini
+        .agent(
+            "worker",
+            Command::Reply {
+                id: kept[0].id.clone(),
+                intent: "bot-reply".into(),
+                body: "on it".into(),
+                now: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(pair.mini_to_mac().len(), 1);
+    assert!(
+        letters(&pair.mac)
+            .iter()
+            .any(|letter| letter.kind == "reply"
+                && letter.reply_to.as_deref() == Some(sent_id.as_str())
+                && letter.recipient.desk_thread_number().is_some()),
+        "reply reaches the Hide Bot thread"
+    );
+
+    // Desk's parentless spawn refusal stays: a Hide Bot thread cannot hand off
+    // a parentless spawn to a paired machine (admit_seat refuses it and
+    // core_delivery_forward never forwards it).
+    let handoff = Command::Agents {
+        command: Agents::Spawn {
+            pick: None,
+            mission: None,
+            plan_node: None,
+            plan: None,
+            parent: None,
+            machine: Some(MINI.into()),
+            name: "remote-helper".into(),
+            intent: "bot-handoff".into(),
+            kind: "codex".into(),
+            repo: Some("/checkouts/fixture".into()),
+            branch: None,
+            path: None,
+            args: Vec::new(),
+            launch: Default::default(),
+            task: None,
+            brief: None,
+            beside: false,
+            profile: None,
+        },
+    };
+    assert_eq!(
+        crate::access::admit_seat(crate::access::delivery_need(&handoff)),
+        Err("mission_spawn_parent_required")
+    );
+    assert!(
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .core_delivery_forward(
+                &crate::delivery::Actor::desk_thread(1, crate::node::TEST_NODE),
+                &handoff,
+            )
+            .unwrap()
+            .is_none(),
+        "parentless spawn from a Hide Bot thread is not forwarded to the paired core"
+    );
+
+    // A direct local terminal (`Actor::operator`) is still refused across
+    // paired machines (not an agent or Hide Bot thread).
+    let whole = crate::access::LOCAL.to_owned();
+    assert_eq!(
+        pair.mac.tool(&whole, list(MINI)).unwrap_err(),
+        "machine_not_permitted"
+    );
+
+    // A Hide Bot thread on the machine that does NOT open the peer is still
+    // refused by the connection direction.
+    assert_eq!(
+        desk_delivery(&pair.mini, MINI, list(MAC)).unwrap_err(),
+        "machine_not_permitted"
+    );
+}

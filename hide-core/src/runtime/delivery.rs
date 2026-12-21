@@ -1237,6 +1237,24 @@ impl Runtime {
         self.registration_successions.clone()
     }
 
+    /// Like [`Self::party_registration`], plus registering an unregistered
+    /// local Hide Bot thread when it is the sender of a letter (so its
+    /// registration id stands as `from`, including for letters across paired
+    /// machines).
+    pub(super) fn sender_party_registration(
+        &self,
+        ledger: &Ledger,
+        actor: &Actor,
+    ) -> Option<crate::coordination::AgentRecord> {
+        if crate::coordination::registered_id(ledger, actor).is_some() {
+            return None;
+        }
+        if actor.desk_thread_on(self.node.as_str()).is_some() {
+            return crate::coordination::executor::code_owned_record(actor, &actor.pane_id).ok();
+        }
+        self.party_registration(ledger, actor)
+    }
+
     /// The registration of the agent `actor`, the one the core observes in
     /// its pane now, when it has none: the record a letter between it and
     /// another agent registers it with first, so the letter names its
@@ -2959,10 +2977,14 @@ impl Runtime {
         // parties are registered first when they have none (B3).
         let registers = match (&command, self.delivery_ledger.as_ref(), &target) {
             (Command::Send { .. }, Ok(ledger), Some(target)) if !repeated => {
-                [&actor, &target.actor]
-                    .into_iter()
-                    .filter_map(|party| self.party_registration(ledger, party))
-                    .collect()
+                let mut records = Vec::new();
+                if let Some(record) = self.sender_party_registration(ledger, &actor) {
+                    records.push(record);
+                }
+                if let Some(record) = self.party_registration(ledger, &target.actor) {
+                    records.push(record);
+                }
+                records
             }
             _ => Vec::new(),
         };

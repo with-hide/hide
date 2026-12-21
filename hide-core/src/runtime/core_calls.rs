@@ -329,15 +329,25 @@ impl Runtime {
         self.core_send_admitted(sender, recipient, command).is_ok()
     }
 
+    /// Whether `actor` may initiate calls and letters to another machine's
+    /// core: a local pane agent or a local Hide Bot thread
+    /// (`hide:thread:<n>`), never an external tool, Hide's own internal roles,
+    /// the direct terminal operator, or another machine's agent (so nothing
+    /// is passed on through a third machine).
+    fn may_reach_other_core(&self, actor: &Actor) -> bool {
+        !actor.code_owned() || actor.desk_thread_on(self.node.as_str()).is_some()
+    }
+
     fn core_send_admitted(
         &self,
         sender: &Actor,
         recipient: &Actor,
         command: &Command,
     ) -> Result<(), String> {
-        // Only an agent writes to another core: a tool hears only what it
-        // asked for here, and another core's agent is not passed on.
-        if sender.code_owned() {
+        // Only a local agent or Hide Bot thread writes to another core: a
+        // tool hears only what it asked for here, and another core's agent is
+        // not passed on.
+        if !self.may_reach_other_core(sender) {
             return Err(MACHINE_NOT_PERMITTED.into());
         }
         // The machine on the connection the recipient's identity was made
@@ -426,7 +436,7 @@ impl Runtime {
         if crate::coordination::registered_id(ledger, actor).is_some() {
             return Ok(None);
         }
-        self.party_registration(ledger, actor)
+        self.sender_party_registration(ledger, actor)
             .map(Some)
             .ok_or_else(|| SENDER_NOT_REGISTERED.to_owned())
     }
@@ -703,9 +713,10 @@ impl Runtime {
     /// The connection a command of `actor` goes over to the core on
     /// `device`, which this machine opens and is connected to now.
     fn core_forward(&self, device: &str, actor: &Actor, asked: Asked) -> Result<Forward, String> {
-        // A tool's work is its core's, and another core's agent is not
-        // passed on.
-        if actor.code_owned() {
+        // Only a local agent or Hide Bot thread crosses to another core: a
+        // tool's work is its core's, and another core's agent is not passed
+        // on.
+        if !self.may_reach_other_core(actor) {
             return Err(MACHINE_NOT_PERMITTED.into());
         }
         let machine = self.peer_on(device)?;
@@ -851,14 +862,15 @@ impl Runtime {
         }))
     }
 
-    /// What of a pane command another core runs for the agent in
-    /// `caller_pane`: a read of a pane or an agent it names as that core's
+    /// What of a pane command another core runs for `caller` on `device`:
+    /// a read of a pane or an agent it names as that core's
     /// (`core:<device>:pane|agent:<id>`), or typing into a pane it names.
     /// A send names a pane, as it does on this machine, so one to an agent's
     /// address is refused as a screen read of one is.
     pub(super) fn core_pane_forward(
         &self,
-        caller_pane: &str,
+        device: &str,
+        caller: &str,
         command: &crate::pane_command::PaneCommand,
     ) -> Result<Option<Forward>, String> {
         use crate::pane_command::PaneCommand;
@@ -914,12 +926,21 @@ impl Runtime {
                 unreachable!("answered above")
             }
         };
-        let actor = self
-            .delivery_observations
-            .get(caller_pane)
-            .ok_or("agent_pane_required")?
-            .actor
-            .clone();
+        let actor = match crate::workspace_control::Caller::parse(caller) {
+            crate::workspace_control::Caller::Pane(caller_pane) => self
+                .delivery_observations
+                .get(caller_pane)
+                .ok_or("agent_pane_required")?
+                .actor
+                .clone(),
+            crate::workspace_control::Caller::Desk { grant } => {
+                self.desk_authority(device, grant)?.1
+            }
+            crate::workspace_control::Caller::Access { connection, .. } => {
+                self.access_authority(device, connection, crate::access::pane_need(command))?
+            }
+            _ => return Err("agent_pane_required".into()),
+        };
         self.core_forward(address.device, &actor, Asked::Pane(there))
             .map(Some)
     }

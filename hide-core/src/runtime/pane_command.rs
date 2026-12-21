@@ -66,7 +66,7 @@ impl Runtime {
         };
         // A pane or an agent of another machine's core is read by that
         // core (PRD device-connect-iroh D-72).
-        if let Some(forward) = self.core_pane_forward(caller_pane, &command)? {
+        if let Some(forward) = self.core_pane_forward(device, caller, &command)? {
             return Ok(Prepared {
                 engine: None,
                 step: Step::Core(Box::new(forward)),
