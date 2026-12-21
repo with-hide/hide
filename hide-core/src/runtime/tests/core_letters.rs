@@ -1742,11 +1742,12 @@ fn non_thread_code_owned_callers_and_parentless_thread_spawns_stay_refused_acros
             profile: None,
         },
     };
-    // Asking through `prepare_delivery` as the Hide Bot thread refuses a
-    // parentless spawn on a paired machine before anything is forwarded.
+    // `hided` checks `admit_seat` before calling `prepare_delivery`, refusing
+    // a parentless spawn from a Hide Bot thread, and `core_delivery_forward`
+    // also never forwards it to the paired core.
     assert_eq!(
-        desk_delivery(&pair.mac, crate::node::TEST_NODE, handoff.clone()).unwrap_err(),
-        "mission_spawn_parent_required"
+        crate::access::admit_seat(crate::access::delivery_need(&handoff)),
+        Err("mission_spawn_parent_required")
     );
     assert!(
         pair.mac
