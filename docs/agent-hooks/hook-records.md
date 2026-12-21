@@ -81,7 +81,7 @@ A hook's request to its daemon (the letter pull, Memory) answers a reason for th
 | Only a daemon or node of another installation answered, refusing the pane before anything ran | `other_install` | `other_install` |
 
 The daemon's own refusals keep the causes a hook acts on (`ledger`, `capacity`, `identity`), and any other reason is `refused`; an answer with no reason is `format`, and `cli` means the helper could not form its request.
-A letter confirmation the hook owes the core and could not keep is recorded as `owed_record` (its file could not be written, or would pass 64 KiB) or `owed_capacity` (64 panes already owe one) ([delivery.md](../delivery.md#a-confirmation-that-missed-its-hook)).
+A record of the letters a hook printed ([delivery.md](../delivery.md#a-confirmation-that-missed-its-hook)) that could not be kept is recorded as `owed_record` (its file could not be written, or would pass 64 KiB); `owed_capacity` is an earlier build's.
 The `hide` whose request failed also writes `hook.request_failed` on its standard error, with the request id, the reason and the system's error kind.
 Memory's request records an answer that did not come in time (the hook's deadline or the request's `timeout`) as `memory_deadline` and every other failure as `memory_unavailable`, with the step's cause kept beside it under `step`, so the file says where it stopped; a file an earlier helper wrote has no `step` and is read as it is.
 A pane record that could not keep what a session's start owes it is `memory_owed_record`: the session goes on without what its start missed.

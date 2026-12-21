@@ -1986,30 +1986,23 @@ pub fn handle_with_progress(
             ))
         }
         Call::OwedConfirmations { pane } => {
-            let home = env.home("HOME is not set, so the agent hooks keep no records")?;
             // The hooks keep their records in the folder of the installation
             // that started their pane, which is this node's own, and that
             // folder is the one this node's daemon reads. It is resolved from
             // the state folder this node serves, never from this process's
             // environment, and the installation is applied once, by the route.
-            let records = hide_agent_hooks::route::records_of_state(
-                &home,
-                env.state.as_deref(),
-                env.install.id(),
-            )
-            .map_err(|error| {
-                HostError::new(
-                    ErrorCode::Io,
-                    format!("the hooks' records folder could not be read: {error}"),
+            // Where it resolves to none, no hook kept a record either, so
+            // every node answers: a letter waits for the answer.
+            let owed = env.home.as_deref().and_then(|home| {
+                let records = hide_agent_hooks::route::records_of_state(
+                    home,
+                    env.state.as_deref(),
+                    env.install.id(),
                 )
-            })?;
-            let folder = hide_kit::layout::owed_confirmations_in(&records);
-            let owed = hide_agent_hooks::owed::take(&folder, &pane).map_err(|error| {
-                HostError::new(
-                    ErrorCode::Io,
-                    format!("the pane's owed confirmations could not be read: {error}"),
-                )
-            })?;
+                .ok()?;
+                let folder = hide_kit::layout::owed_confirmations_in(&records);
+                hide_agent_hooks::owed::owed(&folder, &pane)
+            });
             to_value(owed)
         }
         Call::HerdrSave => {
@@ -2361,13 +2354,13 @@ mod tests {
         }))
     }
 
-    /// A node hands over, once, what its pane's hooks could not confirm,
+    /// A node tells what its pane's hooks printed and did not see confirmed,
     /// from the records of the account it runs as, on every system and on
-    /// a device alike. The record is written where the route resolves this
+    /// a device alike, and tells it again when an answer was lost. The record is written where the route resolves this
     /// node's daemon's records, which is the folder the answer reads, so the
     /// writer and the reader agree on one folder (engineering rule 5).
     #[test]
-    fn owed_confirmations_are_handed_over_once_from_the_accounts_hook_records() {
+    fn owed_confirmations_are_read_from_the_accounts_hook_records() {
         let home = tempfile::tempdir().unwrap();
         let env = Env::standalone(Some(home.path().to_path_buf()));
         let now = std::time::SystemTime::now()
@@ -2376,8 +2369,9 @@ mod tests {
             .as_millis() as u64;
         let records = hide_agent_hooks::route::records_of_state(home.path(), None, None).unwrap();
         let folder = hide_kit::layout::owed_confirmations_in(&records);
-        hide_agent_hooks::owed::owe_in(&folder, "h2:p2", "s1", &["letter-12".to_owned()], now)
-            .unwrap();
+        let kept =
+            hide_agent_hooks::owed::keep_in(&folder, "h2:p2", "s1", &["letter-12".to_owned()], now)
+                .unwrap();
         let ask = || {
             handle_in(
                 Call::OwedConfirmations {
@@ -2387,15 +2381,14 @@ mod tests {
             )
             .unwrap()
         };
-        let owed: Option<hide_agent_hooks::owed::Owed> = serde_json::from_value(ask()).unwrap();
-        assert_eq!(
-            owed,
-            Some(hide_agent_hooks::owed::Owed {
-                session: "s1".to_owned(),
-                ids: vec!["letter-12".to_owned()],
-            })
-        );
-        assert!(ask().is_null(), "handed over once");
+        for _ in 0..2 {
+            assert_eq!(
+                ask(),
+                serde_json::json!({"session": "s1", "ids": ["letter-12"]})
+            );
+        }
+        kept.confirmed();
+        assert!(ask().is_null());
     }
 
     /// A helper answers the hook diagnosis the same way on every system:

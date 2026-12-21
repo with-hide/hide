@@ -527,9 +527,13 @@ pub(crate) enum Effect {
     /// that wait for them now end, before anything starts (B2, B7; see
     /// `Runtime::delivery_closed`). The store answers once they are saved.
     EndClosed(Vec<crate::agent_sleep::DormantRegistration>),
-    /// What the node of `recipient`'s machine answered about the handovers
-    /// it was asked of (`mailbox::settle_owed`).
-    Owed(super::doorbell::OwedAnswer),
+    /// What the node of `recipient`'s machine owes for the handovers it was
+    /// `asked` about, or none (`mailbox::settle_owed`).
+    Owed {
+        recipient: Actor,
+        owed: Option<hide_agent_hooks::owed::Owed>,
+        asked: Vec<mailbox::Handover>,
+    },
     /// The core on connection `key` took letter `id` for the agent it
     /// calls `name` (`Ledger::settle_core`).
     CoreSettled {
@@ -1101,14 +1105,13 @@ fn apply(
             }
             return Ok((json!({"ended": ended}), ended));
         }
-        Effect::Owed(answer) => {
-            let (confirmed, released) = mailbox::settle_owed(
-                ledger,
-                &answer.recipient,
-                answer.owed.as_ref(),
-                &answer.asked,
-                now,
-            );
+        Effect::Owed {
+            recipient,
+            owed,
+            asked,
+        } => {
+            let (confirmed, released) =
+                mailbox::settle_owed(ledger, recipient, owed.as_ref(), asked, now);
             let changed = !confirmed.is_empty() || !released.is_empty();
             return Ok((
                 json!({ "confirmed": confirmed, "released": released }),
@@ -1148,8 +1151,7 @@ fn apply(
             let renewed = ledger.letters.iter_mut().find(|letter| {
                 letter.id == *id
                     && letter.recipient.same_identity(recipient)
-                    && letter.state == super::ledger::State::Pending
-                    && !letter.handed
+                    && letter.waits_for_intake()
                     && letter.attempts() >= super::ledger::BELLS
                     && !letter.bell_in_flight()
             });

@@ -70,7 +70,7 @@ The `UserPromptSubmit` hook of a bell target reads the submitted prompt from its
 The core alone knows which line its doorbell typed, so it alone decides whether the prompt was the bell ([Recognizing the bell](bell-and-composer.md#recognizing-the-bell)).
 When it was, the pull takes the pending letters as one bundle ([One bundle per handover](#one-bundle-per-handover)), each sender's pending letters before the letters an earlier build acknowledged without a receipt (`hook_confirmed: false`), which stop awaiting intake once their agent ends, so such a backlog never displaces the letter the bell rang for; it emits their context, flushes stdout, then confirms those IDs.
 Every pull that hands letters over marks them handed, saved before it answers, and each handover is then checked ([A handover is checked](#a-handover-is-checked)).
-The confirmation is a second hook request inside the hook's last 400 ms (`CONFIRM_RESERVE`), which a loaded machine can miss, and on 2026-11-01 one such miss had the doorbell type the same letter three times (letter-19680, load 110 to 140), so a missing confirmation alone never rings.
+The confirmation is a second hook request inside the hook's last 400 ms (`CONFIRM_RESERVE`), which a loaded machine can miss: on 2026-11-01 one such miss had the doorbell type the same letter three times (letter-19680, load 110 to 140), so what a hook printed is kept on its machine until it is confirmed.
 The hook starts no `hide` to confirm, on any system: on Windows a `hide` start took one second warm and 18 to 25 seconds the first time a new copy ran, inside a call no deadline ends, and Codex dropped the hook's whole answer at its eight-second limit (with-hide/hide-private#663).
 The confirmation is taken only from the letters' recipient, its own pane and session, as every confirmation (`LetterConfirm`) is (`mailbox::recipient_of_all`); a bundle whose ids do not fit one hook request is confirmed in as many as they take, each whole.
 While its handover is checked, a letter rides the next bell's batch for the same recipient and `hide inbox`; it is not counted in the waiting line below and its sender is not told it was not taken ([Input an agent did not take](input-ladder.md#input-an-agent-did-not-take)).
@@ -141,35 +141,49 @@ A handover is no receipt, only something to check.
 #### A handover is checked
 
 Every handover, at a prompt, a tool or a turn end, by a hook or by an extension, marks its letters handed (`Letter::handed`, `Letter::handed_at_unix_ms`; `mailbox::hand_over`).
-While a letter is handed no bell is typed for it and no tool or turn end is handed it again.
-The mark ends in one of two ways, and nothing else reads it as a receipt:
+Half a minute later the doorbell asks the node of the pane's machine what the pane's hooks printed and did not see confirmed (`Call::OwedConfirmations`, `Doorbell::settle_owed`), whether the agent works, rests or sleeps by then.
+Until that answer the letter is being checked (`Letter::being_checked`, the one judgment of it): no bell is typed for it, no tool or turn end is handed it, it wakes no one and its sender is told nothing.
 
 | What is known | What follows |
 | --- | --- |
-| A confirmation came, from the hook or from the pane's machine | the letter is `delivered` with its receipt |
-| The pane's machine answered that it owes none for this handover | the letter is again as one never handed over: bells, tools and prompts bring it, within the bells it has left |
-| No answer: the link is down, or the machine could not read its record | neither; the ask is made again after the bell's retry delay (5 s doubling to 2 minutes) |
+| A confirmation came, from the hook, the extension or the agent | the letter is `delivered` with its receipt |
+| The machine's records name the letter | the same: it was printed |
+| The machine's records do not name it | the letter is again as one never handed over: bells, tools and prompts bring it within the bells it has left, and one whose kind wakes a sleeper wakes it |
+| No answer: the link is down, or the store did not take the answer | neither; the ask is made again after the bell's retry delay (5 s doubling to 2 minutes) |
 
-The doorbell asks the node of the pane's machine (`Call::OwedConfirmations`, answered by `owed::take`, which forgets what it hands over) once the pane has rested, or waits on work of its own, through the bell's quiet period (30 s) since the handover (`Doorbell::settle_owed`).
-Whatever handed the letter over has ended by then: a prompt hook, a turn-end hook and an extension, which confirms after its turn's last reply; so the answer is whole, and the rest needs no move after the handover, since a pull that waited in a loaded store can be marked after its turn ended.
-A state the engine does not know is not a rest.
+Half a minute (`INPUT_QUIET_MS`, the bell's quiet period) is far longer than any hook lives after its handover, so its record is there by then; what each agent does in that time:
+
+| Agent | What prints the letter | When it is on record |
+| --- | --- | --- |
+| Claude Code, Codex | the prompt hook, ended at 1.85 s | as it prints |
+| Antigravity | the prompt's and each later model call's hook, 1.65 s | as it prints |
+| Grok | the tool hook and the `Stop` hook, 2.5 s | as it prints |
+| Pi, omp | the extension, which writes the letter with the prompt or the tool's result | when the reply after it ended, which can take longer than the half minute |
+
+So a Pi or omp letter can be released while the model still reads it, and that hands it over no second time by itself: no bell rings for these agents, and the extension asks for no letters at a tool while one it wrote waits for its reply; the confirmation that follows the reply is then the letter's receipt as any is.
+Only a prompt submitted before that reply ended carries the letter again, as it did before there was a check.
+
 The answer ends only the handovers that were asked about, each by its letter and its time (`mailbox::settle_owed`), so a letter handed over again since, and one whose confirmation came first, are left as they are; a confirmation that comes after the letter was released is still its receipt.
-An answer the store did not take is kept by the doorbell and submitted again at its next pass, since the node has forgotten it.
+The node only reads its records, so an answer that is lost, to the store or to a restart, is asked for again.
 The node is asked off the runtime's lock on the doorbell's thread, never on the session-sync thread, and the same path serves this machine and every device, on every system.
 
-A hook's pull can time out while the store still answers it: the letter is handed, the hook prints nothing and keeps no confirmation, and before this check the letter was never rung for again (found in the review of with-hide/hide#4257).
-The cost is that a letter whose hook printed it and could neither confirm it nor keep its confirmation (its process ended first, 64 panes already owed one, or the core refused it) reaches its agent once more, under the same id.
+A hook's pull can time out while the store still answers it: the letter is handed, the hook prints nothing and records nothing, and before this check the letter was never rung for again (found in the review of with-hide/hide#4257).
 
 #### What a hook keeps
 
-A hook lives only as long as the agent waits for it, so a confirmation that does not reach the core in time is kept on the pane's machine and the core asks that machine for it rather than waiting for another hook.
-A command hook (Claude Code, Codex, Grok, Cursor, Antigravity), or the helper of Pi's and omp's extension, whose confirmation did not reach the core in time after its letters reached the agent (its deadline passed, or no daemon or connection answered: `Failure::transient`) keeps their ids and the session they reached in a record for its pane (`hide_agent_hooks::owed`, `delivery::confirm_or_owe`).
-The core takes in each letter of the record's session that still waits for its receipt, which ends the watch a report ends; a record of another session, which ended in the pane, confirms nothing.
-On 2026-11-08 a first letter to a resting Claude Code on a device whose helper had just been placed missed its confirmation this way and stayed pending; the confirmation is a hook request now (with-hide/hide-private#663), and the record keeps the misses a loaded machine or a slow link still has.
-The record is one small file per pane under the hooks' own records (`hide_kit::layout::owed_confirmations`, `owed-confirmations/` in the records folder of the daemon the hook asks, [agent-hooks.md](../agent-hooks.md#where-the-hooks-keep-their-records), or an installation's own folder in it; a node resolves the records folder of the state folder and installation it serves and names only what sits below it, `hide_kit::layout::owed_confirmations_in`), holding one bundle of ids (at most 1024, 64 KiB read) and the session they reached.
-A record is handed over however old it is; one an hour old from its first miss (`OWED_KEPT_MS`) gives up its place at any pane's next miss.
-Two builds of one installation read these records, the one that wrote a record and the one an update or a rollback put in its place, so a field a build does not know is kept when it writes the record again, and a record a build cannot read (another version, or not a record) is the other build's: the ask of it is refused rather than answered with nothing owed, a new miss for its pane is not kept (`owed_record`) rather than written over it, and it is removed only once its file is an hour old.
-At most 64 panes owe at once: past that a new miss is not kept and is recorded under the cause `owed_capacity`.
+A hook that printed letters keeps a record of them on its machine before it asks the core to confirm them, and drops the record once the core did (`delivery::confirm_printed`, `hide_agent_hooks::owed`).
+Why a confirmation failed does not matter, nor whether the hook lived to see it: refused, unanswered, or cut off by the hook's own end, the record stays, and the core takes its letters in when it asks.
+So a letter with no record was not printed, with these exceptions, in which the letter reaches its agent again with each bell it has left (three in a round, a round every half hour, as any letter), under the same id, until one of its handovers is confirmed or recorded:
+
+- the hook is ended between its output and the record, a few milliseconds of one small file's write;
+- the record cannot be written (cause `owed_record`: a full or refusing disk, or a bundle past 64 KiB of ids), or 256 newer ones pushed it out;
+- the pane's agent moves to another pane within the half minute, which has no record of what the first one printed.
+
+Each handover has a file of its own under the hooks' own records (`hide_kit::layout::owed_confirmations`, `owed-confirmations/` in the records folder of the daemon the hook asks, [agent-hooks.md](../agent-hooks.md#where-the-hooks-keep-their-records), or an installation's own folder in it; a node resolves the records folder of the state folder and installation it serves and names only what sits below it, `hide_kit::layout::owed_confirmations_in`), named by its pane, session and letters, so two hooks of one pane never write or drop each other's.
+The node answers with the letters of the newest session among the pane's records, at most one bundle; the core confirms them only for a recipient of that session.
+A handover drops every file an hour old (`OWED_KEPT_MS`) and, past 256 (`OWED_RECORDS`), the oldest.
+A record a build cannot read, written by the one an update or a rollback put in its place, names no letter to it and holds up none; it goes by its age.
+The write skips the full disk barrier a file that must outlive a power loss needs, since every pane ends then, and costs what the other small records a prompt hook writes cost.
 
 ### One bundle per handover
 

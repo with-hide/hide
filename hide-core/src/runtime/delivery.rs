@@ -3791,23 +3791,17 @@ impl Runtime {
         Ok(current.clone())
     }
 
-    /// The pane `recipient` runs in while it still hosts the recipient's
-    /// session, with the node of its machine, which keeps what the pane's
-    /// hooks could not confirm (`Doorbell::settle_owed`). Asking starts no
-    /// helper; the node is asked off the lock.
+    /// The node of `recipient`'s machine, which keeps what its pane's hooks
+    /// printed, and the pane's id there (`Doorbell::settle_owed`). The pane
+    /// need not run its agent now: what was printed stands while it sleeps.
+    /// Asking starts no helper; the node is asked off the lock.
     pub(crate) fn delivery_owed_source(
         &self,
         recipient: &Actor,
-    ) -> Option<(Observation, Arc<dyn crate::node_access::NodeLink>)> {
-        let observation =
-            self.delivery_observations
-                .get(&recipient.pane_id)
-                .filter(|observation| {
-                    observation.actor.device_id == recipient.device_id
-                        && observation.actor.same_identity(recipient)
-                })?;
+    ) -> Option<(String, Arc<dyn crate::node_access::NodeLink>)> {
         let (_, link) = self.linked_node(&recipient.device_id).ok()?;
-        Some((observation.clone(), link))
+        let (_, pane) = crate::address::split_pane(self.node.as_str(), &recipient.pane_id);
+        Some((pane.to_owned(), link))
     }
 
     /// The pane as it is now, if nothing moved since `observed`: the same
@@ -4529,6 +4523,12 @@ pub(crate) mod tests {
         observation.state_change_seq = Some(observation.state_change_seq.unwrap_or(0) + 2);
         observation.status_changed_at_unix_ms = at;
         observation.engine(status);
+    }
+
+    /// The engine no longer lists the pane's agent, as of one Hide put to
+    /// sleep.
+    pub(crate) fn agent_left(runtime: &mut Runtime, pane: &str) {
+        runtime.delivery_observations.remove(pane).unwrap();
     }
 
     /// The pane's turn ends at `at`: the engine reports it idle from then on.

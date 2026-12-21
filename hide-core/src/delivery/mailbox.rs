@@ -889,7 +889,7 @@ pub(crate) fn settle_owed(
         if owed.is_some_and(|owed| owed.ids.contains(&letter.id)) {
             reports.extend(record_intake(letter, now));
             confirmed.push(letter.id.clone());
-        } else if letter.handed
+        } else if letter.being_checked()
             && asked
                 .iter()
                 .any(|(id, at)| *id == letter.id && *at == letter.handed_at_unix_ms)
@@ -1100,9 +1100,8 @@ fn rang(ledger: &Ledger, actor: &Actor, digest: &str) -> bool {
 /// the operator's own prompt promises it nothing. The recipient's turn the
 /// operator's prompt starts asks nothing of its parent.
 fn bell_pending(ledger: &Ledger, letter: &Letter) -> bool {
-    letter.state == State::Pending
+    letter.waits_for_intake()
         && ledger.rings(letter, |_| false)
-        && !letter.handed
         && letter.attempts() < super::ledger::BELLS
         && super::doorbell::bell_target(&letter.recipient.kind)
 }
@@ -1175,7 +1174,7 @@ pub(crate) fn tool_pull(
 
 /// At a safe gap, take this session's bell batch immediately, then letters
 /// whose wait during uninterrupted work is over, but none whose last
-/// handover is still being checked (`Letter::handed`).
+/// handover is still being checked (`Letter::being_checked`).
 /// A turn end continues the agent's turn for what it hands over, so it takes
 /// letters only when one of them rings (`Ledger::rings`), the rest riding
 /// with it: a `progress` letter alone starts no turn there, as it rings no
@@ -1211,7 +1210,7 @@ pub(crate) fn gap_pull(
         .filter(|letter| {
             letter.recipient.same_identity(actor)
                 && letter.awaiting_intake()
-                && !letter.handed
+                && !letter.being_checked()
                 && (letter
                     .bell_turn
                     .as_ref()
@@ -1234,7 +1233,9 @@ pub(crate) fn gap_pull(
 
 /// Marks the letters `intake` carries as handed over (`Letter::handed`), the
 /// one rule of every handover: a prompt's, a tool event's and a turn end's
-/// (`at_gap` for the last two, which are counted).
+/// (`at_gap` for the last two, which are counted). A letter an earlier build
+/// acknowledged without a receipt is marked too: it rides these handovers,
+/// and unmarked it would ride every tool event.
 pub(crate) fn hand_over(ledger: &mut Ledger, intake: &Intake, at_gap: bool, now: u64) {
     for letter in ledger
         .letters

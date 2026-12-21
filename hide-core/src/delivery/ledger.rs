@@ -143,16 +143,16 @@ pub struct Letter {
     #[serde(default)]
     pub bell_turn: Option<BellTurn>,
     /// A hook or extension of the recipient's own session was handed the
-    /// letter's body, and whether it reached the agent is being checked: no
-    /// bell is typed and no tool is handed it meanwhile. The recipient's
-    /// receipt ends it, and so does its machine's answer that it owes none
+    /// letter's body, and whether it reached the agent is being checked
+    /// (`Letter::being_checked`). The recipient's receipt ends the check, and
+    /// so does its machine's answer that no hook printed the letter there
     /// (`Doorbell::settle_owed`), after which the letter is as one never
     /// handed over.
     #[serde(default)]
     pub handed: bool,
     /// When the letter was last handed over (`handed`), on the core's
-    /// clock: its check is made once the pane rested past it, and ends only
-    /// that handover. Null while it is not handed, and for a letter an older
+    /// clock: its check is made half a minute later, and ends only that
+    /// handover. Null while it is not handed, and for a letter an older
     /// build handed.
     #[serde(default)]
     pub handed_at_unix_ms: Option<u64>,
@@ -306,10 +306,9 @@ impl Ledger {
             }
         }
         self.letters.iter().filter(move |letter| {
-            letter.state == State::Pending
+            letter.waits_for_intake()
                 && self.rings(letter, &asking)
                 && !letter.bell_sent
-                && !letter.handed
                 && last_bell
                     .get(&recipient(letter))
                     .is_none_or(|typed| *typed < letter.created_at_unix_ms)
@@ -392,7 +391,15 @@ impl Letter {
     /// before the store applies it, and the doorbell drops `forced` in
     /// between, while neither fact here comes back for the same recipient.
     pub(crate) fn waits_for_intake(&self) -> bool {
-        self.state == State::Pending && !self.handed
+        self.state == State::Pending && !self.being_checked()
+    }
+
+    /// Whether the letter was handed over and what became of that is not
+    /// known yet (`handed`), the one judgment of it: until then nothing
+    /// rings for it, hands it over at a tool, wakes its agent or tells its
+    /// sender.
+    pub(crate) fn being_checked(&self) -> bool {
+        self.handed && self.awaiting_intake()
     }
 
     /// Whether its kind rings a bell for this letter while its recipient is
@@ -489,7 +496,7 @@ impl Letter {
             typed_at_unix_ms: self.bell_typed_at_unix_ms?,
             first_typed_at_unix_ms: 0,
             // A bell its recipient took is recorded, confirmed or not.
-            confirmed_at_unix_ms: (self.state != State::Pending || self.handed).then_some(0),
+            confirmed_at_unix_ms: (!self.waits_for_intake()).then_some(0),
             noticed: self.input_noticed,
             noticed_at_unix_ms: self.input_noticed_at_unix_ms,
             route: self.bell_route,
@@ -553,7 +560,7 @@ impl Letter {
         if self.state != State::Pending {
             return Err("letter_not_pending".into());
         }
-        if self.handed {
+        if self.being_checked() {
             return Err("letter_handed".into());
         }
         if self.attempts() >= BELLS {
@@ -578,8 +585,7 @@ impl Letter {
     /// Whether the letter waits for its agent with its three bells spent, none
     /// on its way, and a round since the last (`BELL_ROUND_MS`).
     pub(crate) fn bell_round_due(&self, now: u64) -> bool {
-        self.state == State::Pending
-            && !self.handed
+        self.waits_for_intake()
             && self.attempts() >= BELLS
             && !self.bell_in_flight()
             && now.saturating_sub(self.last_bell_at()) >= BELL_ROUND_MS

@@ -16,8 +16,8 @@ use crate::hook_request::{Caller, HookCommand, PullPoint, Timing};
 
 const CONTEXT_LIMIT: usize = 8 * 1024;
 const CONFIRM_RESERVE: Duration = Duration::from_millis(400);
-/// How long a confirmation a hook owes the core ([`crate::owed`]) keeps its
-/// place when no core asks for it: any pane's next miss drops an older one.
+/// How long a printed handover that was not confirmed is kept
+/// ([`crate::owed`]): any later handover drops an older one.
 pub const OWED_KEPT_MS: u64 = 60 * 60 * 1_000;
 
 #[derive(Deserialize)]
@@ -192,7 +192,7 @@ pub struct Intake {
     #[serde(default)]
     pub plan_context: Option<serde_json::Value>,
     /// The native session the letters were pulled for, which a confirmation
-    /// that misses its hook is kept under ([`confirm_or_owe`]).
+    /// is kept under until it is taken ([`confirm_printed`]).
     #[serde(skip)]
     pub session: Option<String>,
 }
@@ -209,30 +209,6 @@ impl From<&'static str> for Failure {
             code,
             cleanup: None,
         }
-    }
-}
-
-impl Failure {
-    /// Whether the core was not reached in time, so the same request may
-    /// still be taken later: the deadline passed, the hook could not form its
-    /// request (`cli`), no daemon or connection answered whole
-    /// ([`refusal_cause`]'s steps), or its store was not available. The
-    /// core's own refusal (`refused`, `capacity`, `identity`), an answer that
-    /// could not be read (`format`) and one that confirmed other letters
-    /// (`confirm`) would be the same again.
-    pub fn transient(&self) -> bool {
-        matches!(
-            self.code,
-            "deadline"
-                | "cli"
-                | "ledger"
-                | "unavailable"
-                | "record"
-                | "connect"
-                | "unsent"
-                | "timeout"
-                | "answer"
-        )
     }
 }
 
@@ -366,34 +342,34 @@ pub fn valid_letter_ids(ids: &[String]) -> bool {
         })
 }
 
-/// Confirms the letters `ids`, which reached the agent of `session`, by
-/// `deadline`. One
-/// that did not reach the core in time ([`Failure::transient`]) is recorded
-/// and kept on this machine for the pane ([`crate::owed`]), which its node
-/// hands to the core once the pane rests; the core confirms it then. One
-/// the core refused would be refused again and is only recorded as a
-/// failure.
-pub fn confirm_or_owe(
+/// Confirms the letters `ids`, which were just printed to the agent of
+/// `session`, by `deadline`. That they were printed is kept on this machine
+/// first ([`crate::owed`]) and dropped once the core confirmed them, so a
+/// confirmation that fails, for whatever reason, or that this process does
+/// not live to see is still found there when the core asks.
+pub fn confirm_printed(
     home: &Path,
     ids: &[String],
     session: Option<&str>,
     deadline: Instant,
 ) -> Result<(), Failure> {
-    let Err(failure) = confirm(ids, deadline) else {
-        return Ok(());
+    let kept = match (crate::pane::from_env(), session) {
+        (Some(pane), Some(session)) => {
+            crate::owed::keep(home, &pane, session, ids, crate::hook_log::now_ms())
+                .inspect_err(|cause| {
+                    diagnose(home, cause);
+                })
+                .ok()
+        }
+        _ => None,
     };
-    diagnose_failure(home, &failure);
-    if !failure.transient() {
-        return Err(failure);
+    confirm(ids, deadline).inspect_err(|failure| {
+        diagnose_failure(home, failure);
+    })?;
+    if let Some(kept) = kept {
+        kept.confirmed();
     }
-    let (Some(pane), Some(session)) = (crate::pane::from_env(), session) else {
-        return Err(failure);
-    };
-    let owed = crate::owed::owe(home, &pane, session, ids, crate::hook_log::now_ms());
-    if let Err(cause) = owed {
-        diagnose(home, cause);
-    }
-    Err(failure)
+    Ok(())
 }
 
 /// Tells the daemon the letters `ids` name reached the agent, in as many
@@ -602,7 +578,8 @@ pub struct Stages {
 /// `guardrails_words`: a shell call named more words than are checked;
 /// `guardrails_failed`: the hook failed or ran out of time before it judged a
 /// call), the plan record's two, and an owed confirmation's two
-/// (`crate::owed`: its record could not be written, or too many panes owe).
+/// (`crate::owed`: its record could not be written, and an earlier build's
+/// too many panes owing).
 const CAUSES: [&str; 31] = [
     "session_conflict",
     "cli",
@@ -634,6 +611,7 @@ const CAUSES: [&str; 31] = [
     "plan_record",
     "plan_context_format",
     "owed_record",
+    // No longer recorded; an earlier build's file may name it.
     "owed_capacity",
 ];
 

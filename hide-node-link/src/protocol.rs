@@ -348,7 +348,7 @@ use crate::error::HostError;
 /// asleep; a helper on an earlier protocol would refuse both calls, so it
 /// upgrades.
 /// 84: `owed_confirmations` hands the core the letter confirmations a pane's
-/// hooks could not send in time (`hide_agent_hooks::owed::take`), which the
+/// hooks could not send in time (`hide_agent_hooks::owed`), which the
 /// core asks once the pane rests (`docs/delivery.md`, A confirmation that
 /// missed its hook); a helper on 83 would refuse it, so it upgrades.
 /// 85: the home folder is a project (PRD home-folder-project). `Registrable`
@@ -1002,10 +1002,11 @@ pub enum Call {
     /// Whether the node's account has Hide's agent hooks in place, read from
     /// that account's own configuration (`hide_agent_hooks::Diagnosis`).
     HookDiagnosis,
-    /// Hands over and forgets the letter confirmations the hooks of the
-    /// pane `pane` (the engine's id on this machine) could not send in time
-    /// (`hide_agent_hooks::owed::take`): `null`, or the session the letters
-    /// reached and their ids (`hide_agent_hooks::owed::Owed`).
+    /// The letters the hooks of the pane `pane` (the engine's id on this
+    /// machine) printed and did not see confirmed
+    /// (`hide_agent_hooks::owed::owed`): `null`, or the session they reached
+    /// and their ids (`hide_agent_hooks::owed::Owed`). Only read, so it may
+    /// be asked again.
     OwedConfirmations {
         pane: String,
     },

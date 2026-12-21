@@ -94,6 +94,23 @@ impl Kit {
         self.run(event, Some(payload), envs)
     }
 
+    /// [`hook`](Self::hook) in pane `w1:p1`, its input written `late`
+    /// seconds after it started, as a loaded machine hands it over.
+    fn hook_fed_after(&self, late: &str, event: &str, payload: &serde_json::Value) -> String {
+        let mut feeder = OwnedChild::spawn(
+            Command::new("/bin/sh")
+                .args(["-c", "sleep \"$0\"; printf %s \"$1\"", late])
+                .arg(payload.to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
+        let mut command = self.command(event, &[("HIDE_PANE_ID", "w1:p1")]);
+        command.stdin(Stdio::from(feeder.take_stdout().unwrap()));
+        let mut child = OwnedChild::spawn(&mut command).unwrap();
+        finished(&mut child)
+    }
+
     /// [`hook`](Self::hook), or with no `payload` the hook whose input stays
     /// open and empty until it ends, as a stalled machine holds it past the
     /// hook's read budget.
@@ -103,6 +120,23 @@ impl Kit {
         payload: Option<&serde_json::Value>,
         envs: &[(&str, &str)],
     ) -> String {
+        let mut command = self.command(event, envs);
+        let mut child = OwnedChild::spawn(&mut command).unwrap();
+        let mut stdin = child.take_stdin().unwrap();
+        let _held_open = match payload {
+            Some(payload) => {
+                stdin.write_all(payload.to_string().as_bytes()).unwrap();
+                drop(stdin);
+                None
+            }
+            None => Some(stdin),
+        };
+        finished(&mut child)
+    }
+
+    /// The hook for `event`, its input a pipe, with `envs` and none of this
+    /// process's own panes.
+    fn command(&self, event: &str, envs: &[(&str, &str)]) -> Command {
         let home: &Path = self.root.path();
         let mut command = Command::new(self.root.path().join("bin/hide-agent-hooks"));
         command
@@ -123,22 +157,17 @@ impl Kit {
         }
         command.envs(envs.iter().copied());
         self.daemon.route(&mut command);
-        let mut child = OwnedChild::spawn(&mut command).unwrap();
-        let mut stdin = child.take_stdin().unwrap();
-        let _held_open = match payload {
-            Some(payload) => {
-                stdin.write_all(payload.to_string().as_bytes()).unwrap();
-                drop(stdin);
-                None
-            }
-            None => Some(stdin),
-        };
-        let output = child
-            .capture_until(Instant::now() + Duration::from_secs(10), 64 * 1024)
-            .expect("the hook ends within its bound");
-        assert!(output.status.success());
-        String::from_utf8(output.stdout).unwrap()
+        command
     }
+}
+
+/// The stdout of a hook that ended well within its bound.
+fn finished(child: &mut OwnedChild) -> String {
+    let output = child
+        .capture_until(Instant::now() + Duration::from_secs(10), 64 * 1024)
+        .expect("the hook ends within its bound");
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
 }
 
 #[test]
@@ -200,62 +229,85 @@ fn a_prompt_that_only_starts_like_the_bell_is_another_prompt() {
     assert!(!asked[0].contains(LINE_DIGEST), "{asked:?}");
 }
 
-/// A stand-in `hide` whose letter confirmation fails while the file
-/// `<FAKE_HIDE_LOG>.late` exists, as a confirmation that reaches the core too
-/// late for the hook's deadline does, and is taken otherwise. It is a file,
-/// not a variable of the hook, because the stand-in daemon runs it, not the
-/// hook.
-fn late_confirm_hide() -> String {
-    format!(
-        r#"#!/bin/sh
+/// What the prompt hook printed stays on record on the pane's machine, where
+/// its node finds it (`owed::owed`), whenever the confirmation did not come
+/// back: refused for whatever reason, or never answered, also when the hook's
+/// input came so late that the outer hook ends it before the confirmation's
+/// own deadline. One that was confirmed leaves nothing, and neither does a
+/// hook whose pull was refused, which printed nothing.
+#[test]
+fn a_printed_letter_stays_on_record_until_the_core_confirms_it() {
+    let confirmed = r#"echo '{"ok":true,"result":{"confirmed":["letter-1"]}}'"#;
+    let refused = |reason: &str| format!(r#"echo '{{"ok":false,"reason":"{reason}"}}'"#);
+    let bundle =
+        r#"echo '{"ok":true,"result":{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}'"#;
+    let never = "exec sleep 5";
+    let cases = [
+        (bundle.to_owned(), confirmed.to_owned(), "0", true, false),
+        (bundle.to_owned(), refused("capacity"), "0", true, true),
+        (
+            bundle.to_owned(),
+            refused("delivery_unavailable"),
+            "0",
+            true,
+            true,
+        ),
+        (
+            bundle.to_owned(),
+            refused("delivery_timeout"),
+            "0",
+            true,
+            true,
+        ),
+        (
+            bundle.to_owned(),
+            refused("request_timeout"),
+            "0",
+            true,
+            true,
+        ),
+        (bundle.to_owned(), never.to_owned(), "0", true, true),
+        (bundle.to_owned(), never.to_owned(), "0.35", true, true),
+        (
+            refused("delivery_timeout"),
+            confirmed.to_owned(),
+            "0",
+            false,
+            false,
+        ),
+    ];
+    // Each case is its own hook and daemon, most of it waiting.
+    std::thread::scope(|scope| {
+        for (pull, confirm, late, prints, kept) in cases {
+            scope.spawn(move || {
+                let case = format!("{pull} / {confirm} / {late}");
+                let kit = Kit::answering(&format!(
+                    r#"#!/bin/sh
 echo "$@" >> "$FAKE_HIDE_LOG"
 case "$*" in
-  *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "hook letter_confirm letter-1")
-    if [ -e "$FAKE_HIDE_LOG.late" ]; then echo '{{"ok":false,"reason":"request_timeout"}}'
-    else echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}'; fi ;;
+  "hook letter_pull "*) {pull} ;;
+  "hook letter_confirm "*) {confirm} ;;
   *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
 esac
 "#
-    )
-}
-
-/// The letters the prompt hook handed the agent but could not confirm in
-/// time are kept on the pane's machine, where its node hands them to the
-/// core once the pane rests (`owed::take`): no later hook, which has the
-/// same deadline, sends them, so a turn end asks nothing.
-#[test]
-fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_it() {
-    let kit = Kit::answering(&late_confirm_hide());
-    let late = kit.log().with_extension("log.late");
-    std::fs::write(&late, "").unwrap();
-    let pane = [("HIDE_PANE_ID", "w1:p1")];
-    let prompt = serde_json::json!({
-        "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
-        "hook_event_name": "UserPromptSubmit", "prompt": LINE,
+                ));
+                let payload = serde_json::json!({
+                    "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+                    "hook_event_name": "UserPromptSubmit", "prompt": LINE,
+                });
+                let stdout = kit.hook_fed_after(late, "UserPromptSubmit", &payload);
+                assert_eq!(stdout.contains("LETTER-BODY"), prints, "{case}: {stdout}");
+                let folder = kit.daemon.records().join("owed-confirmations");
+                let expected = kept.then(|| hide_agent_hooks::owed::Owed {
+                    session: "fixture-session".to_owned(),
+                    ids: vec!["letter-1".to_owned()],
+                });
+                assert_eq!(
+                    hide_agent_hooks::owed::owed(&folder, "w1:p1"),
+                    expected,
+                    "{case}"
+                );
+            });
+        }
     });
-    let stdout = kit.hook("UserPromptSubmit", &prompt, &pane);
-    assert!(stdout.contains("LETTER-BODY"), "{stdout}");
-    let confirms = || {
-        kit.asked()
-            .into_iter()
-            .filter(|asked| asked.starts_with("hook letter_confirm"))
-            .count()
-    };
-    assert_eq!(confirms(), 1, "{:?}", kit.asked());
-    std::fs::remove_file(&late).unwrap();
-    let stop = serde_json::json!({
-        "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
-        "hook_event_name": "Stop", "stop_hook_active": false,
-    });
-    kit.hook("Stop", &stop, &pane);
-    assert_eq!(confirms(), 1, "a turn end sends nothing: {:?}", kit.asked());
-    let folder = kit.daemon.records().join("owed-confirmations");
-    assert_eq!(
-        hide_agent_hooks::owed::take(&folder, "w1:p1").unwrap(),
-        Some(hide_agent_hooks::owed::Owed {
-            session: "fixture-session".to_owned(),
-            ids: vec!["letter-1".to_owned()],
-        })
-    );
 }

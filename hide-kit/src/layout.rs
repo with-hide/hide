@@ -143,9 +143,8 @@ pub fn state_dir_choice_from_process(home: &Path) -> (PathBuf, Option<StateVaria
 /// sit above.
 pub use hide_agent_hooks::hook_request::workspace_bridges;
 
-/// The letter confirmations a pane's hook could not send in time, kept for
-/// the pane's node to hand the core, one record per pane, at most 64 and
-/// none past a letter's deadline; named beside the hooks that keep them,
+/// The letters each pane's hooks printed and did not see confirmed, kept for
+/// the pane's node to tell the core; named beside the hooks that keep them,
 /// which the kit's crates sit above (`docs/delivery.md`, A confirmation that
 /// missed its hook). `owed_confirmations` is the folder a hook writes, for
 /// its own pane, and `owed_confirmations_in` the one a node reads, under the

@@ -322,6 +322,30 @@ fn a_request_wakes_a_sleeping_agent_and_a_report_waits() {
     assert_eq!(runtime.letter_wakes_running(), 1);
 }
 
+/// A letter whose handover is being checked when its recipient sleeps wakes
+/// no one until the check says it was lost, and then only if its kind wakes.
+#[test]
+fn a_lost_handover_wakes_its_sleeping_recipient_as_a_new_letter_of_its_kind_does() {
+    for (kind, wakes) in [("request", true), ("progress", false)] {
+        let mut runtime = sleepers(&[WORKER]);
+        let id = letter(&mut runtime, WORKER, kind);
+        edit_letter(&mut runtime, &id, |letter| {
+            letter.bell_sent = true;
+            letter.handed = true;
+        });
+        runtime.drive_letter_wakes();
+        assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+        edit_letter(&mut runtime, &id, |letter| letter.end_handover());
+        runtime.drive_letter_wakes();
+        let expected = if wakes {
+            SleepPhase::Waking
+        } else {
+            SleepPhase::Sleeping
+        };
+        assert_eq!(phase(&runtime, WORKER), Some(expected), "{kind}");
+    }
+}
+
 /// A request nobody takes in wakes its recipient once: after the agent
 /// sleeps again it waits as a letter to an awake agent does, so a sleep and
 /// a wake cannot follow each other for the same letter, while a new request

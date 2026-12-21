@@ -315,7 +315,7 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
     if let Some(intake) = intake.filter(|_| printed)
         && let Some(home) = home_directory()
     {
-        let _ = hide_agent_hooks::delivery::confirm_or_owe(
+        let _ = hide_agent_hooks::delivery::confirm_printed(
             &home,
             &intake.ids,
             intake.session.as_deref(),
@@ -728,7 +728,7 @@ fn antigravity_prompt(
     }
     if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty()) {
         if flushed {
-            let _ = hide_agent_hooks::delivery::confirm_or_owe(
+            let _ = hide_agent_hooks::delivery::confirm_printed(
                 home,
                 &intake.ids,
                 intake.session.as_deref(),
@@ -776,7 +776,7 @@ fn antigravity_tool_gap(home: &std::path::Path, conversation: &str, started: Ins
         return;
     }
     if flushed {
-        let _ = hide_agent_hooks::delivery::confirm_or_owe(
+        let _ = hide_agent_hooks::delivery::confirm_printed(
             home,
             &intake.ids,
             intake.session.as_deref(),
@@ -1324,7 +1324,7 @@ fn run_hook(arguments: &[String], started: Instant) {
         // A count-only answer has no letter to confirm.
         if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty()) {
             if flushed {
-                let _ = hide_agent_hooks::delivery::confirm_or_owe(
+                let _ = hide_agent_hooks::delivery::confirm_printed(
                     &home,
                     &intake.ids,
                     intake.session.as_deref(),

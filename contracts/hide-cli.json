@@ -2409,12 +2409,12 @@
                         },
                         "handed": {
                             "default": false,
-                            "description": "A hook or extension of the recipient's own session was handed the letter's body, and whether it reached the agent is being checked: no bell is typed and no tool is handed it meanwhile. The recipient's receipt ends it, and so does its machine's answer that it owes none (`Doorbell::settle_owed`), after which the letter is as one never handed over.",
+                            "description": "A hook or extension of the recipient's own session was handed the letter's body, and whether it reached the agent is being checked (`Letter::being_checked`). The recipient's receipt ends the check, and so does its machine's answer that no hook printed the letter there (`Doorbell::settle_owed`), after which the letter is as one never handed over.",
                             "type": "boolean"
                         },
                         "handed_at_unix_ms": {
                             "default": null,
-                            "description": "When the letter was last handed over (`handed`), on the core's clock: its check is made once the pane rested past it, and ends only that handover. Null while it is not handed, and for a letter an older build handed.",
+                            "description": "When the letter was last handed over (`handed`), on the core's clock: its check is made half a minute later, and ends only that handover. Null while it is not handed, and for a letter an older build handed.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -3030,12 +3030,12 @@
                 },
                 "handed": {
                     "default": false,
-                    "description": "A hook or extension of the recipient's own session was handed the letter's body, and whether it reached the agent is being checked: no bell is typed and no tool is handed it meanwhile. The recipient's receipt ends it, and so does its machine's answer that it owes none (`Doorbell::settle_owed`), after which the letter is as one never handed over.",
+                    "description": "A hook or extension of the recipient's own session was handed the letter's body, and whether it reached the agent is being checked (`Letter::being_checked`). The recipient's receipt ends the check, and so does its machine's answer that no hook printed the letter there (`Doorbell::settle_owed`), after which the letter is as one never handed over.",
                     "type": "boolean"
                 },
                 "handed_at_unix_ms": {
                     "default": null,
-                    "description": "When the letter was last handed over (`handed`), on the core's clock: its check is made once the pane rested past it, and ends only that handover. Null while it is not handed, and for a letter an older build handed.",
+                    "description": "When the letter was last handed over (`handed`), on the core's clock: its check is made half a minute later, and ends only that handover. Null while it is not handed, and for a letter an older build handed.",
                     "format": "uint64",
                     "minimum": 0.0,
                     "type": [
@@ -15337,7 +15337,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:31f56243766b82f885784be0ce18aa0435211ebc60fa3803bfc482e22134dbc4",
+    "digest": "sha256:0c65129179c25e00c64d473163e48c980c33fcd15f007b8afd35e06d5f833646",
     "envelopes": {
         "access": {
             "answer": "value",
