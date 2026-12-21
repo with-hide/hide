@@ -343,6 +343,27 @@ test("outside files opened with no window, for a paired phone to see, go on as t
   for (const line of hostLog(run.env).filter((line) => line.event.startsWith("external."))) expect(JSON.stringify(line)).not.toMatch(/unwatched|mockup|hide-outside-/);
 });
 
+// macOS keeps the app running, registered with the daemon, after its window closed; the other systems quit it with its last window.
+test("a file opened while the app runs with its window closed is a tab of the window reopened", { tag: PAIRED }, async () => {
+  test.skip(process.platform !== "darwin", "only macOS keeps the app running with no window");
+  const { page } = await start();
+  await showExplorer(page);
+  const closed = page.waitForEvent("close");
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  await closed;
+  const notes = path.join(scratch!, "between.txt");
+  fs.writeFileSync(notes, "opened between two windows");
+  // hided counts the window until its connection is gone, and until then the open is the window's to grant.
+  await expect.poll(async () => ((await (await fetch(`${stack.daemon.origin}/health`)).json()) as { renderers: number }).renderers).toBe(0);
+  expect(await shellHide(["file", "open", notes])).toMatchObject({ ok: true });
+
+  const reopened = app!.waitForEvent("window");
+  await app!.evaluate(({ app: running }) => { running.emit("activate"); });
+  const again = await reopened;
+  await outsideTab(again, "between.txt").click({ timeout: 20_000 });
+  await expect(again.locator("[data-external-text] .cm-content")).toHaveText("opened between two windows");
+});
+
 // macOS only: the fixture agent (`agentPane`) has not been started in a
 // Windows pane yet; the system-specific path is the test above.
 test("an agent's outside file is its open: it waits in Needs You, view list names the agent, the row goes to the agent, and the chip opens it in focus mode", async () => {
