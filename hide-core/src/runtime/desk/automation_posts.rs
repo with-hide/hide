@@ -2625,14 +2625,15 @@ fn a_concluded_run_sends_the_result_it_reported_last_once() {
     use crate::automations::Outcome::{Done, Found, Nothing, Unchecked};
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let (id, _) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let now = super::super::unix_milliseconds();
     automations(
         &mut runtime,
         json!({"call": "edit", "id": id, "until": {"done": "the issues are sorted"}, "notify": "collect"}),
     )
     .unwrap();
     let statistics = statistics_of(&mut runtime);
-    let mut at = due;
+    let mut at = now;
     for (reports, sent_as) in [
         (&[Found][..], "found"),
         (&[Unchecked], "unchecked"),
@@ -2679,10 +2680,11 @@ fn a_concluded_run_sends_the_result_it_reported_last_once() {
 fn a_run_that_was_never_concluded_sends_no_result() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
-    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let (id, _) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let now = super::super::unix_milliseconds();
     let statistics = statistics_of(&mut runtime);
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
-    settle(&mut runtime, due);
+    settle(&mut runtime, now);
     let send = sent(&received);
     let grant = opened(&mut runtime, send.adapter);
     let caller = crate::workspace_control::desk_caller_id(grant);
@@ -2701,18 +2703,18 @@ fn a_run_that_was_never_concluded_sends_no_result() {
         json!({"call": "run_stop", "id": id, "run": 1}),
     )
     .unwrap();
-    runtime.tick_automations(due + 10_000);
+    runtime.tick_automations(now + 10_000);
     assert_eq!(counted(&statistics), [ended("stopped", "manual")]);
 
     let (other, _) = add_named(&mut runtime, "Papers", &later());
     counted(&statistics);
     automations(&mut runtime, json!({"call": "run", "id": other})).unwrap();
-    settle(&mut runtime, due + 20_000);
+    settle(&mut runtime, now + 20_000);
     let thread = show(&mut runtime, &other)["thread"]["number"]
         .as_u64()
         .unwrap();
     runtime.automations_thread_deleted(thread);
-    runtime.tick_automations(due + 30_000);
+    runtime.tick_automations(now + 30_000);
     assert_eq!(counted(&statistics), [ended("stopped", "manual")]);
 }
 
@@ -2724,18 +2726,19 @@ fn a_bot_automation_sends_nothing_while_statistics_are_off() {
     let (mut runtime, received) = core(root.path());
     let statistics = statistics_of(&mut runtime);
     share_statistics(&mut runtime, false);
-    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let (id, _) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let now = super::super::unix_milliseconds();
     let found = Some(crate::automations::Outcome::Found);
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
-    settle(&mut runtime, due);
-    answer(&mut runtime, &received, found, due + 10_000);
+    settle(&mut runtime, now);
+    answer(&mut runtime, &received, found, now + 10_000);
     assert_eq!(records(&mut runtime, &id)[0]["state"], "succeeded");
     share_statistics(&mut runtime, true);
     assert_eq!(counted(&statistics), []);
 
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
-    settle(&mut runtime, due + 20_000);
-    answer(&mut runtime, &received, found, due + 30_000);
+    settle(&mut runtime, now + 20_000);
+    answer(&mut runtime, &received, found, now + 30_000);
     assert_eq!(
         counted(&statistics),
         [
