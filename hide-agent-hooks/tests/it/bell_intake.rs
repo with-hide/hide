@@ -140,6 +140,10 @@ impl Kit {
                 let bytes = payload.to_string().into_bytes();
                 let handle = std::thread::spawn(move || {
                     if !stdin_delay.is_zero() {
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "deliberately delays stdin delivery inside PROMPT_PAYLOAD_BUDGET to exercise the outer/inner deadline race"
+                        )]
                         std::thread::sleep(stdin_delay);
                     }
                     let _ = stdin.write_all(&bytes);
