@@ -33,7 +33,7 @@ use hide_core::workspace_control::ExternalKind;
 use hide_platform::fs::identity::{canonical, file_id_nofollow, file_id_of};
 use hide_platform::path::RelPath;
 use serde_json::json;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::browser_control::{BrowserControl, OutsideBytes};
 
@@ -73,6 +73,8 @@ enum Unread {
 pub struct OutsideFiles {
     windows: Arc<BrowserControl>,
     held: Mutex<HashMap<String, Held>>,
+    /// Told of a place held, for `follow`, which rests while there is none.
+    placed: Notify,
     reads: Arc<Semaphore>,
 }
 
@@ -81,6 +83,7 @@ impl OutsideFiles {
         Self {
             windows,
             held: Mutex::default(),
+            placed: Notify::new(),
             reads: Arc::new(Semaphore::new(MAX_READS)),
         }
     }
@@ -105,16 +108,19 @@ impl OutsideFiles {
         held.insert(grant, Held { real, kind });
         let live = live();
         held.retain(|grant, _| live.contains(grant));
+        drop(held);
+        self.placed.notify_one();
     }
 
-    /// Forgets every place whose View `live` no longer names.
-    fn forget_closed(&self, live: impl FnOnce() -> HashSet<String>) {
+    /// Forgets every place whose View `live` no longer names, and answers
+    /// whether any is left.
+    fn forget_closed(&self, live: impl FnOnce() -> HashSet<String>) -> bool {
         let mut held = self.held();
-        if held.is_empty() {
-            return;
+        if !held.is_empty() {
+            let live = live();
+            held.retain(|grant, _| live.contains(grant));
         }
-        let live = live();
-        held.retain(|grant, _| live.contains(grant));
+        !held.is_empty()
     }
 
     /// The first `limit` bytes of `grant`'s file, or with `file` of a file
@@ -190,21 +196,26 @@ impl OutsideFiles {
     }
 }
 
-/// Forgets the places of closed Views until `shutdown`. It asks the core
-/// only while a place is held.
+/// Forgets the places of closed Views until `shutdown`. While no place is
+/// held it rests and asks the core nothing.
 pub async fn follow(
     files: Arc<OutsideFiles>,
     core: Arc<crate::core::CoreHandle>,
     shutdown: crate::ending::Ending,
 ) {
-    let mut tick = tokio::time::interval(FORGET_EVERY);
+    let mut any = false;
     loop {
-        tokio::select! { () = shutdown.ended() => return, _ = tick.tick() => {} }
+        tokio::select! {
+            () = shutdown.ended() => return,
+            () = files.placed.notified(), if !any => {}
+            () = tokio::time::sleep(FORGET_EVERY), if any => {}
+        }
         let (files, core) = (Arc::clone(&files), Arc::clone(&core));
-        let _ = tokio::task::spawn_blocking(move || {
-            files.forget_closed(|| core.agent_outside_grants());
+        any = tokio::task::spawn_blocking(move || {
+            files.forget_closed(|| core.agent_outside_grants())
         })
-        .await;
+        .await
+        .unwrap_or(false);
     }
 }
 
@@ -420,7 +431,8 @@ pub(crate) mod tests {
         );
         assert_eq!(read(&files, 'c', None), said("grant_gone"));
         assert_eq!(read(&files, 'a', None), Ok(b"second, longer".to_vec()));
-        files.forget_closed(HashSet::new);
+        assert!(files.forget_closed(|| HashSet::from(["a".repeat(32)])));
+        assert!(!files.forget_closed(HashSet::new));
         assert_eq!(read(&files, 'a', None), said("grant_gone"));
     }
 
