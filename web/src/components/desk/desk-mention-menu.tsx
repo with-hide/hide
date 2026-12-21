@@ -148,7 +148,7 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
               <CommandGroup className={GROUP} heading={t("botTalk.menu.group")} data-desk-mention-group="bots">
                 {moreOf("bots")}
                 {bots.map((one) => (
-                  <CommandItem key={one.bot.id} value={`bot:${one.bot.id}`} disabled={one.dimmed !== null} onSelect={() => onBot?.(one)} className={cn(one.dimmed && "opacity-(--opacity-disabled)")} data-desk-mention-bot={one.bot.id} data-desk-mention-bot-dimmed={one.dimmed ?? undefined}>
+                  <CommandItem key={one.bot.id} value={`bot:${one.bot.id}`} disabled={one.dimmed !== null} onSelect={() => onBot?.(one)} className={cn(one.dimmed && "opacity-(--opacity-disabled)")} data-desk-mention-bot={one.bot.id} data-desk-mention-bot-dimmed={one.dimmed ? "true" : undefined}>
                     <BotFace bot={one.bot} size="line" />
                     <span className="min-w-0 shrink-0 truncate font-medium">{one.bot.name}</span>
                     <span className="min-w-0 flex-1 truncate text-right text-caption text-muted-foreground" data-desk-mention-bot-role={one.dimmed ?? "role"}>{mentionBotWords(one, t, i18n.language)}</span>
