@@ -1081,6 +1081,12 @@ fn run_prompt_hook(arguments: &[String], started: Instant) {
     });
 }
 
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+}
+
 fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, deadline: Instant) {
     let Ok(executable) = std::env::current_exe() else {
         return;
@@ -1091,7 +1097,7 @@ fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, dea
         .saturating_duration_since(Instant::now())
         .saturating_sub(INNER_HEADROOM)
         .min(INTAKE_BUDGET);
-    let target_ms = hide_agent_hooks::hook_log::now_ms()
+    let target_ms = now_unix_ms()
         .saturating_add(u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
     command.args([DEADLINE_ARGUMENT, &target_ms.to_string()]);
     match payload {
@@ -1144,9 +1150,7 @@ fn run_hook(arguments: &[String], started: Instant) {
     // target so inner process start time does not shrink the headroom.
     let intake_budget = argument_value(DEADLINE_ARGUMENT, arguments)
         .and_then(|value| value.parse::<u64>().ok())
-        .map(|target_ms| {
-            Duration::from_millis(target_ms.saturating_sub(hide_agent_hooks::hook_log::now_ms()))
-        })
+        .map(|target_ms| Duration::from_millis(target_ms.saturating_sub(now_unix_ms())))
         .map_or(INTAKE_BUDGET, |budget| budget.min(INTAKE_BUDGET));
     let delivery_deadline = started + intake_budget;
     let pull_cutoff = delivery_deadline
