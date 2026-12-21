@@ -234,7 +234,11 @@ pub enum CoreMessage {
     /// sending one, which holds an active grant to open the reader. `seat`
     /// names the hidden seat it goes to, made by the first message to it;
     /// the sending core makes that name and it is never used again.
-    BotSaid { id: String, seat: String, said: Said },
+    BotSaid {
+        id: String,
+        seat: String,
+        said: Said,
+    },
     /// What message `id` asked is on the reader's disk: it is not sent
     /// again. The answer to every bot message with an id.
     BotTaken { id: String },
