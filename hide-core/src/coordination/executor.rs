@@ -1710,11 +1710,15 @@ fn spawn(
     if *beside && parent.is_some() {
         return Err("beside_with_parent".into());
     }
-    // A group holds tabs, and a spawn beside its caller opens in the
-    // caller's own tab, so the two are refused together before anything is
-    // made, as an invalid group name is.
+    // A group holds the operator's own tabs: a spawn beside its caller
+    // opens in the caller's tab, and a supervised child's tab is drawn under
+    // its parent's with no place of its own in a group, so either is refused
+    // with a group before anything is made, as an invalid group name is.
     if group.is_some() && *beside {
         return Err("group_with_beside".into());
+    }
+    if group.is_some() && parent.is_some() {
+        return Err("group_with_parent".into());
     }
     if group
         .as_deref()
@@ -2338,6 +2342,26 @@ fn spawn(
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .worktree_made_here();
             }
+            // A spawn that names a group puts the tab it opened, or found from
+            // an attempt that stopped before recording its pane, there before
+            // the record names the pane, so no stop between the two loses it;
+            // a later move of the operator's stands (with-hide/hide#4265).
+            // The agent is started either way, so a group that cannot take
+            // the tab leaves it among the ungrouped tabs, with a diagnostic.
+            if let (Some(group), Some(tab)) = (group.as_deref(), opened.as_deref())
+                && let Some(runtime) = client.runtime.upgrade()
+            {
+                let placed = runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .place_spawned_tab_in_group(&child_device, &checkout, tab, group);
+                if let Err(detail) = placed {
+                    crate::diagnostic!(json!({
+                        "component": "spawn", "kind": "spawn.group_refused",
+                        "spawn": reserved.id, "tab_id": tab, "detail": detail,
+                    }));
+                }
+            }
             // The terminal is recorded with the pane, so a later attempt can
             // tell this pane from another terminal that later answers to the same id.
             let terminal = pane_terminal(engine.as_ref(), &pane)?;
@@ -2358,27 +2382,6 @@ fn spawn(
                 },
             )?)
             .map_err(|_| "spawn_unavailable")?;
-            // A spawn that names a group puts the tab it opened there, once:
-            // a later move of the operator's stands (with-hide/hide#4265).
-            // The agent is started either way, so a group that cannot take
-            // the tab leaves it among the ungrouped tabs, with a diagnostic.
-            if let (Some(group), Some(tab), Some(checkout)) = (
-                group.as_deref(),
-                opened.as_deref(),
-                reserved.path.as_deref(),
-            ) && let Some(runtime) = client.runtime.upgrade()
-            {
-                let placed = runtime
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .place_spawned_tab_in_group(&child_device, checkout, tab, group);
-                if let Err(detail) = placed {
-                    crate::diagnostic!(json!({
-                        "component": "spawn", "kind": "spawn.group_refused",
-                        "spawn": reserved.id, "tab_id": tab, "detail": detail,
-                    }));
-                }
-            }
             // The record names the split now, so its label has done its work
             // and leaves the engine's own title of the pane.
             if let (Some(_), Some(pane)) = (beside_of.as_ref(), reserved.pane.as_deref()) {

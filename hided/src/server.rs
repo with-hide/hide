@@ -1985,6 +1985,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "group_with_beside" => {
             "--group puts the agent's own tab in a sidebar group, and --beside opens it in your tab instead; leave out one of them"
         }
+        "group_with_parent" => {
+            "--group puts an agent the operator watches in a sidebar group, and a child with --parent is drawn under its parent instead; leave out --parent to hand it to the operator in that group, or leave out --group to supervise it"
+        }
         "invalid_group_name" => {
             "--group takes a group name of 1 to 80 characters without line breaks or control characters"
         }
@@ -8060,6 +8063,7 @@ mod tests {
             "beside_with_parent",
             "beside_pane_unavailable",
             "group_with_beside",
+            "group_with_parent",
             "invalid_group_name",
             "spawn_incomplete",
         ] {

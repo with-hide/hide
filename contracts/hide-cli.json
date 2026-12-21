@@ -6956,7 +6956,8 @@
                 },
                 {
                     "conflicts": [
-                        "--beside"
+                        "--beside",
+                        "--parent"
                     ],
                     "name": "--group",
                     "required": false,
@@ -7157,6 +7158,7 @@
                 "beside_with_parent",
                 "beside_pane_unavailable",
                 "group_with_beside",
+                "group_with_parent",
                 "invalid_group_name",
                 "plan_missing",
                 "plan_node_unknown",
@@ -15334,7 +15336,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:4fab3b5ae852f8d2e7e2f8adf38e61eae873181d2f9e0083c3df1f16e0edc3fd",
+    "digest": "sha256:ab18d9e387a95ae8083ea6c9c2e932167c1d83718f805e12c8330c63736b10e5",
     "envelopes": {
         "access": {
             "answer": "value",

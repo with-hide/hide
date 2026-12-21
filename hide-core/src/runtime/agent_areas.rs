@@ -41,6 +41,42 @@ enum AgentLayoutAction {
     },
 }
 
+/// The area a spawn's placement names (`place_spawned_tab_in_group`): none,
+/// so the tab joins its group's active area, behind the tab each area shows.
+const SPAWN_PLACEMENT_AREA: &str = "";
+
+/// Which area holds the keyboard in `layout`, and the tab each area shows.
+fn area_fronts(layout: &Layout) -> (String, Vec<(String, Option<String>)>) {
+    (
+        layout.tree.active_area.clone(),
+        layout
+            .tree
+            .areas()
+            .iter()
+            .map(|area| (area.id.clone(), area.active.clone()))
+            .collect(),
+    )
+}
+
+/// Puts back the fronts `area_fronts` read, where their tabs are still there.
+fn restore_area_fronts(
+    layout: &mut Layout,
+    (active_area, fronts): (String, Vec<(String, Option<String>)>),
+) {
+    for (area, tab) in fronts {
+        if let Some(area) = layout.tree.area_mut(&area)
+            && tab
+                .as_ref()
+                .is_some_and(|id| area.displays.iter().any(|tab| &tab.id == id))
+        {
+            area.active = tab;
+        }
+    }
+    if layout.tree.area(&active_area).is_some() {
+        layout.tree.active_area = active_area;
+    }
+}
+
 impl Runtime {
     /// Both authoritative topology and resolved ownership enter the same
     /// admission policy; lineage changes do not create a second placement rule.
@@ -94,22 +130,17 @@ impl Runtime {
         for (id, group, area, index) in placements {
             let group = group.filter(|id| view.group_layout(Some(id)).is_some());
             let selected = view.agent_groups.selected.clone();
-            let preserve_focus = key.0 != self.node.as_str()
-                && terminal_focus
-                    .as_ref()
-                    .is_none_or(|(scope, tab)| scope != key || tab != &id);
+            // A spawn's tab joins its group behind the tab its areas show,
+            // as an ordinary arrival does: nobody asked to see it.
+            let preserve_focus = area == SPAWN_PLACEMENT_AREA
+                || key.0 != self.node.as_str()
+                    && terminal_focus
+                        .as_ref()
+                        .is_none_or(|(scope, tab)| scope != key || tab != &id);
             let previous = preserve_focus.then(|| {
-                let layout = view
-                    .group_layout(group.as_deref())
-                    .expect("placement group checked");
-                (
-                    layout.tree.active_area.clone(),
-                    layout
-                        .tree
-                        .areas()
-                        .iter()
-                        .map(|area| (area.id.clone(), area.active.clone()))
-                        .collect::<Vec<_>>(),
+                area_fronts(
+                    view.group_layout(group.as_deref())
+                        .expect("placement group checked"),
                 )
             });
             if let Err(error) = view.move_agent_to_group(&id, group.as_deref(), unix_milliseconds())
@@ -140,19 +171,8 @@ impl Runtime {
                 }
                 Err(error) => errors.push(format!("Created tab {id}: {error:?}")),
             }
-            if let Some((active_area, fronts)) = previous {
-                for (area, tab) in fronts {
-                    if let Some(area) = layout.tree.area_mut(&area)
-                        && tab
-                            .as_ref()
-                            .is_some_and(|id| area.displays.iter().any(|tab| &tab.id == id))
-                    {
-                        area.active = tab;
-                    }
-                }
-                if layout.tree.area(&active_area).is_some() {
-                    layout.tree.active_area = active_area;
-                }
+            if let Some(previous) = previous {
+                restore_area_fronts(layout, previous);
             }
         }
         changed |= placement_changed;
@@ -1140,22 +1160,37 @@ impl Runtime {
         let group = view
             .ensure_own_group(group)
             .map_err(|error| format!("{error:?}"))?;
-        if view.agent_tab_group(&tab).is_some() {
+        let placed = if view.agent_tab_group(&tab).is_some() {
             let selected = view.agent_groups.selected.clone();
+            let fronts = view.group_layout(Some(&group)).map(area_fronts);
             let moved = view.move_agent_to_group(&tab, Some(&group), unix_milliseconds());
             view.agent_groups.selected = selected;
-            moved.map_err(|error| format!("{error:?}"))?;
-            self.prune_agent_group_canvases(&key);
+            // It goes behind the tab the group's areas show, as an
+            // ordinary arrival does: nobody asked to see it.
+            if let (Ok(()), Some(fronts)) = (&moved, fronts)
+                && let Some(layout) = view.group_layout_mut(Some(&group))
+            {
+                restore_area_fronts(layout, fronts);
+            }
+            moved.map_err(|error| format!("{error:?}"))
         } else if placement_capacity {
-            store
-                .agent_placements
-                .insert(tab, (key, Some(group), String::new(), None));
+            store.agent_placements.insert(
+                tab,
+                (
+                    key.clone(),
+                    Some(group),
+                    SPAWN_PLACEMENT_AREA.to_owned(),
+                    None,
+                ),
+            );
+            Ok(())
         } else {
-            self.persist_workspace_views();
-            return Err("Too many pending Agent tab placements".into());
-        }
+            Err("Too many pending Agent tab placements".into())
+        };
+        self.prune_agent_group_canvases(&key);
+        // A group made above is saved whether or not the tab went in.
         self.persist_workspace_views();
-        Ok(())
+        placed
     }
 
     /// Root membership changes invalidate only canvases belonging to that

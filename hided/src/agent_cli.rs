@@ -64,7 +64,8 @@ Choose where the agent opens:
     anything is created; run it again without --beside to open it in a new tab.
   With --group <name> its tab goes in the sidebar group of that name in the checkout it works in,
     made when missing, so an agent respawned every day lands in the group made for it.
-    Not with --beside, which opens it in your tab. Later moves of the tab are the operator's.
+    Not with --beside, which opens it in your tab, nor with --parent, whose child is drawn under you.
+    Later moves of the tab are the operator's.
 Neither changes the current screen or keyboard focus.
 The origin field records who spawned the agent in both modes; it grants no authority.
 Use delegation for work you will collect and report, and handoff for independent work the operator will handle.
@@ -264,6 +265,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
             let group = flags.remove("--group");
             if group.is_some() && beside {
                 return Err("Give --group or --beside, not both: --beside opens the agent in your own tab".into());
+            }
+            if group.is_some() && flags.contains_key("--parent") {
+                return Err("Give --group or --parent, not both: a child with --parent is drawn under its parent".into());
             }
             return Ok(Parsed {
                 brief_file,
@@ -776,11 +780,14 @@ mod tests {
             group_of(&["--group", "a", "--group", "b"]),
             Err("--group is given twice".into())
         );
-        assert!(
-            group_of(&["--group", "commander", "--beside"])
-                .unwrap_err()
-                .contains("not both")
-        );
+        for other in [&["--beside"][..], &["--parent", "here"][..]] {
+            let mut args = vec!["--group", "commander"];
+            args.extend_from_slice(other);
+            assert!(
+                group_of(&args).unwrap_err().contains("not both"),
+                "{other:?}"
+            );
+        }
         assert!(SPAWN_HELP.contains("With --group <name> its tab goes in the sidebar group"));
     }
 

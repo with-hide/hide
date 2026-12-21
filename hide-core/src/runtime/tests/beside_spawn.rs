@@ -491,6 +491,7 @@ pub(super) struct Ask<'a> {
     pub(super) branch: &'a str,
     pub(super) path: Option<&'a str>,
     pub(super) brief: Option<&'a str>,
+    pub(super) group: Option<&'a str>,
 }
 
 pub(super) const BESIDE: Ask<'static> = Ask {
@@ -500,6 +501,7 @@ pub(super) const BESIDE: Ask<'static> = Ask {
     branch: "topic",
     path: None,
     brief: None,
+    group: None,
 };
 
 impl Spawner {
@@ -546,7 +548,7 @@ impl Spawner {
                 task: None,
                 brief: ask.brief.map(str::to_owned),
                 beside: ask.beside,
-                group: None,
+                group: ask.group.map(str::to_owned),
                 profile: None,
             },
         )
@@ -680,6 +682,112 @@ fn a_beside_spawn_with_a_parent_creates_nothing() {
     for method in ["split_beside", "create_tab", "start_agent"] {
         assert_eq!(spawner.count(method), 0, "{method}");
     }
+}
+
+/// A group holds the operator's own tabs, so `--group` beside `--beside` or
+/// `--parent`, and a name no group can take, are refused before anything is
+/// registered, reserved or created (with-hide/hide#4265).
+#[test]
+fn a_group_spawn_that_cannot_hold_creates_nothing() {
+    let spawner = spawner();
+    for (ask, refusal) in [
+        (
+            Ask {
+                group: Some("commander"),
+                ..BESIDE
+            },
+            "group_with_beside",
+        ),
+        (
+            Ask {
+                beside: false,
+                parent: Some("here"),
+                group: Some("commander"),
+                ..BESIDE
+            },
+            "group_with_parent",
+        ),
+        (
+            Ask {
+                beside: false,
+                group: Some("two\nlines"),
+                ..BESIDE
+            },
+            "invalid_group_name",
+        ),
+        (
+            Ask {
+                beside: false,
+                group: Some("   "),
+                ..BESIDE
+            },
+            "invalid_group_name",
+        ),
+    ] {
+        assert_eq!(spawner.spawn("grouped", ask), Err(refusal.to_owned()));
+    }
+    assert!(spawner.ledger().spawns.is_empty());
+    for method in [
+        "split_beside",
+        "create_worktree",
+        "create_tab",
+        "start_agent",
+    ] {
+        assert_eq!(spawner.count(method), 0, "{method}");
+    }
+}
+
+/// A spawn that names a group puts the tab it opens in the operator's group
+/// of that name in the child's checkout, made when missing, and leaves the
+/// group in front as it was (with-hide/hide#4265).
+#[test]
+fn a_group_spawn_puts_its_own_tab_in_the_named_group() {
+    let spawner = local_spawner();
+    let front = |spawner: &Spawner| {
+        let runtime = spawner.runtime.lock().unwrap();
+        let node = runtime.node.as_str().to_owned();
+        runtime
+            .workspace_views
+            .as_ref()
+            .unwrap()
+            .views
+            .get(&node, "/srv/fresh")
+            .map(|view| view.agent_groups.selected.clone())
+    };
+    let before = front(&spawner);
+    spawner
+        .spawn(
+            "grouped",
+            Ask {
+                beside: false,
+                branch: "fresh",
+                group: Some("commander"),
+                ..BESIDE
+            },
+        )
+        .unwrap();
+    let runtime = spawner.runtime.lock().unwrap();
+    let node = runtime.node.as_str().to_owned();
+    let store = runtime.workspace_views.as_ref().unwrap();
+    let view = store
+        .views
+        .get(&node, "/srv/fresh")
+        .expect("the child's checkout");
+    let group = view
+        .agent_groups
+        .items
+        .iter()
+        .find(|group| group.name == "commander" && group.role.is_none())
+        .expect("the named group, made");
+    // The tab is in the group, or waits for the engine's listing to go there.
+    let placed = group.layout.tree.displays().count() == 1
+        || store.agent_placements.values().any(|(key, placed, _, _)| {
+            key == &(node.clone(), "/srv/fresh".to_owned())
+                && placed.as_deref() == Some(group.id.as_str())
+        });
+    assert!(placed, "the spawn's tab goes in the group");
+    drop(runtime);
+    assert_eq!(front(&spawner).flatten(), before.flatten());
 }
 
 /// The caller's tab as its device lays it out, the caller alone in it, on

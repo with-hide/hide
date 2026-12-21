@@ -2608,3 +2608,62 @@ fn a_spawned_tab_goes_in_the_group_it_names_and_the_front_group_stays() {
     );
     assert_eq!(group_of(&runtime, "w-order:t1"), None);
 }
+
+/// With the named group on screen, a spawned tab joins it behind the tab
+/// the group shows, whether it was listed before the spawn named the group
+/// or after: nobody asked to see it (with-hide/hide#4265).
+#[test]
+fn a_spawned_tab_joins_its_group_behind_the_tab_the_group_shows() {
+    let (runtime, _) = tab_order_runtime("/agent-groups");
+    let mut runtime = with_new_views(runtime, "agent-groups");
+    let checkout = "/agent-groups";
+    let node = crate::node::TEST_NODE;
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2"]);
+    let view = runtime
+        .workspace_views
+        .as_mut()
+        .unwrap()
+        .views
+        .entry(node, checkout);
+    let group = view.create_agent_group("commander").unwrap();
+    view.move_agent_to_group("w-order:t1", Some(&group), 1)
+        .unwrap();
+    let shown = |runtime: &Runtime| {
+        let view = runtime
+            .workspace_views
+            .as_ref()
+            .unwrap()
+            .views
+            .get(node, checkout)
+            .unwrap();
+        let layout = view.group_layout(Some(&group)).unwrap();
+        (
+            view.agent_groups.selected.clone(),
+            layout.active().map(str::to_owned),
+            layout.tree.displays().count(),
+        )
+    };
+    assert_eq!(
+        shown(&runtime),
+        (Some(group.clone()), Some("w-order:t1".into()), 1)
+    );
+
+    // Listed already.
+    runtime
+        .place_spawned_tab_in_group(node, checkout, "w-order:t2", "commander")
+        .unwrap();
+    assert_eq!(
+        shown(&runtime),
+        (Some(group.clone()), Some("w-order:t1".into()), 2)
+    );
+
+    // Listed after.
+    runtime
+        .place_spawned_tab_in_group(node, checkout, "w-order:t3", "commander")
+        .unwrap();
+    ingest(&mut runtime, &["w-order:t1", "w-order:t2", "w-order:t3"]);
+    assert_eq!(
+        shown(&runtime),
+        (Some(group.clone()), Some("w-order:t1".into()), 3)
+    );
+}
