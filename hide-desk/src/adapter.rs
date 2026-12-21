@@ -506,13 +506,11 @@ impl AdapterId {
         self.key() == Some(AgentId::Grok)
     }
 
-    /// Whether the agent announces a command as the words it starts, its
-    /// shell among them (`/bin/zsh -lc "hide ps"`), and asks for it in a
-    /// text its adapter cut from them ([`crate::permission::Request::run_by`]):
-    /// Codex, whose codex-acp 2.5.0 takes off `/bin/zsh -lc` and an outer
-    /// pair of single quotes and leaves any other quoting on (2026-12-21).
-    /// Every other agent sends the line as it wrote it.
-    pub fn announces_its_shell(self) -> bool {
+    /// Whether the agent's adapter asks for a command in a text it cut from
+    /// the shell line the agent runs ([`crate::permission::Request::run_by`]):
+    /// Codex's, codex-acp 2.5.0. Every other agent asks with the line as it
+    /// wrote it.
+    pub fn cuts_its_shell(self) -> bool {
         self.key() == Some(AgentId::Codex)
     }
 }

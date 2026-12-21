@@ -96,6 +96,9 @@ pub struct Request {
     /// The agent's options, in its order, at most [`MAX_OPTIONS`].
     pub choices: Vec<Choice>,
     pub action: Action,
+    /// The command is not known to be what the agent's shell would run
+    /// ([`Request::run_by`]), so Hide never answers it itself.
+    pub unread: bool,
 }
 
 /// What the operator sees on an approval card: the whole command (or the
@@ -503,59 +506,95 @@ pub fn read_request(params: &Value, announced: Option<&Value>) -> Request {
         tool_call_id,
         choices,
         action,
+        unread: false,
     }
 }
 
 impl Request {
-    /// The request with its command as the shell `adapter`'s agent starts
-    /// reads it, for an agent that announces that shell
-    /// ([`AdapterId::announces_its_shell`]); any other as it came. A command
-    /// whose announcement names no shell Hide knows ([`shell_script`]) stays
-    /// as it was asked, for the operator's card.
-    pub fn run_by(mut self, adapter: AdapterId, announced: Option<&Value>) -> Self {
-        if adapter.announces_its_shell()
+    /// The request with its command as the shell of `adapter`'s agent reads
+    /// it, for an agent whose adapter asks in a text cut from the words the
+    /// agent starts ([`AdapterId::cuts_its_shell`]); any other as it came. A
+    /// text no script reads back to ([`script_of`]) stays as asked, and is
+    /// the operator's.
+    pub fn run_by(mut self, adapter: AdapterId) -> Self {
+        if adapter.cuts_its_shell()
             && let Action::Command { command, .. } = &mut self.action
-            && let Some(script) = announced
-                .and_then(|call| call.pointer("/rawInput/command"))
-                .and_then(Value::as_str)
-                // The text asked for is a cut of the announced one.
-                .filter(|line| line.contains(command.as_str()))
-                .and_then(shell_script)
         {
-            *command = script;
+            match script_of(command) {
+                Some(script) => *command = script,
+                None => self.unread = true,
+            }
         }
         self
     }
+
+    /// The card, and whether Hide answers it itself ([`ask`]).
+    pub fn ask(&self, place: &Place<'_>) -> (Card, bool) {
+        let (card, answered) = ask(&self.action, place);
+        (card, answered && !self.unread)
+    }
 }
 
-/// The script of `line`, the words `[shell, flag, script]` joined as one
-/// POSIX line, which is how Codex names a command on every system. Read as
-/// words and never by its outer quotes: a script that holds both kinds of
-/// quote is joined of several quoted pieces. One layer only, since the
-/// script is what that shell reads, and only a shell of the system's own
-/// ([`hide_platform::host::is_system_shell`]): the model may name the shell.
-fn shell_script(line: &str) -> Option<String> {
-    let read = hide_shell::shell_line(line, Syntax::Posix);
-    let [words] = read.commands.as_slice() else {
+/// The script behind the text codex-acp asks with. Codex starts `[shell,
+/// flag, script]` and names it as one POSIX line, joined by `shlex` on every
+/// system; codex-acp 2.5.0 cuts `/bin/zsh -lc` (`bash` and `sh` alike) and
+/// then one outer pair of single quotes, and passes a line that starts with
+/// any other path whole. The cut can take a quote from each of two pieces,
+/// so the text is never read by its own quotes: each script it could stand
+/// for is joined and cut again, and only the one that gives this very text
+/// is the script. One layer comes off, since the script is what that shell
+/// reads. A shell the text still names is believed only where the system
+/// holds it ([`hide_platform::host::is_system_shell`]), since the model may
+/// name the shell.
+fn script_of(asked: &str) -> Option<String> {
+    let one = |line: &str| match shlex::split(line)?.as_slice() {
+        [script] => Some(script.clone()),
+        _ => None,
+    };
+    let cut = [
+        Some(asked.to_owned()),
+        one(asked),
+        one(&format!("'{asked}'")),
+    ];
+    let mut scripts: Vec<String> = cut
+        .into_iter()
+        .flatten()
+        .filter(|script| {
+            shlex::try_quote(script).is_ok_and(|quoted| {
+                let quoted: &str = &quoted;
+                let unquoted = quoted
+                    .strip_prefix('\'')
+                    .and_then(|rest| rest.strip_suffix('\''));
+                unquoted.unwrap_or(quoted) == asked
+            })
+        })
+        .chain(whole_line(asked))
+        .collect();
+    scripts.sort();
+    scripts.dedup();
+    <[String; 1]>::try_from(scripts).ok().map(|[script]| script)
+}
+
+/// The script of a line that still names its shell, which codex-acp leaves
+/// on for every path outside `/bin`.
+fn whole_line(asked: &str) -> Option<String> {
+    let words = shlex::split(asked)?;
+    let [shell, flags @ .., script] = words.as_slice() else {
         return None;
     };
-    let plain = read.targets.is_empty()
-        && read.substitutions.is_empty()
-        && read.backquoted.is_empty()
-        && !read.functions
-        && !read.missing_target;
-    let (shell, given) = words.split_first()?;
-    if !plain || !hide_platform::host::is_system_shell(shell) {
-        return None;
-    }
-    let given: Vec<&str> = given.iter().map(String::as_str).collect();
-    match (Syntax::of_program(shell)?, given.as_slice()) {
-        (Syntax::Posix, ["-lc" | "-c", script])
-        | (Syntax::PowerShell, ["-Command", script] | ["-NoProfile", "-Command", script]) => {
-            Some((*script).to_owned())
+    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let known = match Syntax::of_program(shell)? {
+        Syntax::Posix => matches!(flags.as_slice(), ["-lc" | "-c"]),
+        Syntax::PowerShell => {
+            matches!(flags.as_slice(), ["-Command"] | ["-NoProfile", "-Command"])
         }
-        _ => None,
-    }
+    };
+    let joined = shlex::try_join(words.iter().map(String::as_str)).ok()?;
+    (known
+        && !shell.starts_with("/bin/")
+        && hide_platform::host::is_system_shell(shell)
+        && joined == asked)
+        .then(|| script.clone())
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
