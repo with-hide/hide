@@ -13,7 +13,7 @@ type Translate = TFunction<"translation">;
 
 /** What a card, a row and the room's lines read an automation from: the phone's projection carries these too. */
 export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "next_run_at_unix_ms" | "paused" | "running" | "thread" | "origin" | "notify" | "until" | "outcomes" | "ended_at_unix_ms" | "again_at_unix_ms" | "woke"> &
-  Partial<Pick<Automation, "reads_as" | "done" | "task" | "method">> & { records?: readonly { kind: string }[] };
+  Partial<Pick<Automation, "reads_as" | "done" | "task" | "method">> & { records?: readonly { kind: string; started_at_unix_ms?: number }[] };
 
 /** The choice its schedule reads as: the core's `reads_as`, which the phone gets as `schedule` itself. */
 const readsAs = (automation: AutoFacts) => automation.reads_as ?? automation.schedule;
@@ -254,12 +254,25 @@ export type BottomAsk =
   | { kind: "call"; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
   | { kind: "stop"; automation: AutoFacts; thread: number | null; question: string; at: number };
 
-/** The questions at the bottom of bot `bot`'s conversation, the oldest first. */
+/** When its newest run started, 0 for one that never ran. */
+const lastStarted = (automation: AutoFacts) => automation.records?.find((record) => record.kind === "run")?.started_at_unix_ms ?? 0;
+
+/**
+ * The questions at the bottom of bot `bot`'s conversation, the oldest first. A thread holds one question however many
+ * automations wake it, so it stands once, under the automation whose run started last.
+ */
 export function bottomAsks(automations: readonly AutoFacts[], bot: string, t: Translate): BottomAsk[] {
   const asks: BottomAsk[] = [];
+  const asker = new Map<number, AutoFacts>();
+  for (const automation of automations) {
+    if (!automation.thread?.ask || automation.thread.bot !== bot) continue;
+    const held = asker.get(automation.thread.number);
+    if (!held || lastStarted(automation) > lastStarted(held)) asker.set(automation.thread.number, automation);
+  }
   for (const automation of automations) {
     const thread = automation.thread;
     if (thread && thread.bot === bot && thread.ask) {
+      if (asker.get(thread.number) !== automation) continue;
       const ask = thread.ask;
       asks.push({ kind: ask.call ? "call" : "ask", automation, thread: thread.number, item: ask.item ?? null, question: ask.question, choices: ask.choices ?? [], at: ask.at_ms });
     } else if (automation.paused && !quietPause(automation.paused.reason) && automation.paused.reason === "unchecked" && (thread?.bot ?? bot) === bot) {

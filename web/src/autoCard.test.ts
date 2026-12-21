@@ -111,6 +111,13 @@ describe("the bottom of a bot's conversation", () => {
     expect(asks.map((ask) => [ask.kind, ask.automation.id])).toEqual([["stop", "stop"], ["ask", "ask"], ["call", "call"]]);
     expect(asks[0]!.question).toBe("세 번 이어서 못 봐서 멈췄어요. 마지막 이유: 게시판 주소가 열리지 않았어요");
   });
+
+  it("asks a thread's one question once when several automations wake it, under the one whose run started last", () => {
+    const asking = thread({ question: "이슈로 남길까요?", at_ms: NOW });
+    const ran = (id: string, started_at_unix_ms: number) => facts({ id, thread: asking, records: [{ kind: "skipped" }, { kind: "run", started_at_unix_ms }] });
+    const asks = bottomAsks([facts({ id: "never", thread: asking }), ran("earlier", NOW - 2), ran("later", NOW - 1), facts({ id: "waits", thread: asking })], "creator", t);
+    expect(asks.map((ask) => ask.automation.id)).toEqual(["later"]);
+  });
 });
 
 describe("an automation's one thread", () => {
