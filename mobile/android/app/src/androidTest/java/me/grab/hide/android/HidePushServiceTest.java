@@ -21,8 +21,6 @@ import com.google.firebase.messaging.RemoteMessage;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import org.json.JSONArray;
@@ -168,7 +166,7 @@ public class HidePushServiceTest {
             waitFor(webView.get(), "window.results && window.results.listening === true");
             notice.getNotification().contentIntent.send();
             waitFor(webView.get(), "window.results.opened.length > 0");
-            JSONArray opened = new JSONArray(new JSONObject("{\"v\":" + evaluate(webView.get(), "JSON.stringify(window.results.opened)") + "}").getString("v"));
+            JSONArray opened = new JSONArray(new JSONObject("{\"v\":" + PageScript.read(webView.get(), "JSON.stringify(window.results.opened)") + "}").getString("v"));
             assertEquals(1, opened.length());
             JSONObject target = opened.getJSONObject(0);
             assertEquals(ROOM, target.getString("room"));
@@ -230,20 +228,9 @@ public class HidePushServiceTest {
     private static void waitFor(WebView webView, String condition) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 30_000;
         while (SystemClock.uptimeMillis() < deadline) {
-            if ("true".equals(evaluate(webView, "Boolean(" + condition + ")"))) return;
+            if ("true".equals(PageScript.read(webView, "Boolean(" + condition + ")"))) return;
             SystemClock.sleep(100); // wait-ok: the next poll of the page's record
         }
-        throw new AssertionError("the page never reached " + condition + ": " + evaluate(webView, "JSON.stringify(window.results || null)"));
-    }
-
-    private static String evaluate(WebView webView, String script) throws InterruptedException {
-        CountDownLatch done = new CountDownLatch(1);
-        AtomicReference<String> value = new AtomicReference<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> webView.evaluateJavascript(script, (result) -> {
-            value.set(result);
-            done.countDown();
-        }));
-        assertTrue("the web view did not answer", done.await(10, TimeUnit.SECONDS));
-        return value.get();
+        throw new AssertionError("the page never reached " + condition + ": " + PageScript.read(webView, "JSON.stringify(window.results || null)"));
     }
 }
