@@ -39,7 +39,11 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: root ? "phone-dist" : `phone-dist/p/${PHONE_PROTOCOL}`,
       emptyOutDir: true,
-      rollupOptions: { input: root ? "phone.html" : "phone-bundle.html" },
+      rollupOptions: {
+        input: root ? "phone.html" : "phone-bundle.html",
+        // The PDF reader's worker is a `.mjs` file, which the iOS app's host serves as no script, so a module worker of it is refused.
+        output: { assetFileNames: (asset) => (asset.names.some((name) => name.endsWith(".mjs")) ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") },
+      },
     },
   };
 });
