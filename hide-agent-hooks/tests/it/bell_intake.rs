@@ -263,3 +263,76 @@ fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_
         })
     );
 }
+
+/// When `letter_pull` times out or loses its connection before returning
+/// letters, the hook prints nothing, sends no confirmation, and writes no
+/// owed-confirmation record (even if the daemon later processed the pull).
+#[test]
+fn a_timed_out_pull_prints_nothing_and_writes_no_owed_confirmation() {
+    let kit = Kit::answering(
+        r#"#!/bin/sh
+echo "$@" >> "$FAKE_HIDE_LOG"
+echo '{"ok":false,"reason":"request_timeout"}'
+"#,
+    );
+    let pane = [("HIDE_PANE_ID", "w1:p1")];
+    let prompt = serde_json::json!({
+        "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+        "hook_event_name": "UserPromptSubmit", "prompt": LINE,
+    });
+    let stdout = kit.hook("UserPromptSubmit", &prompt, &pane);
+    assert_eq!(stdout, "");
+    assert_eq!(
+        kit.asked(),
+        [format!(
+            "hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session"
+        )]
+    );
+    let folder = kit.daemon.records().join("owed-confirmations");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    assert_eq!(hide_agent_hooks::owed::take(&folder, "w1:p1", now), None);
+}
+
+/// On a connected device whose link drops (`bridge_unavailable`) or whose
+/// store times out (`delivery_timeout`) during `letter_confirm` after the hook
+/// already printed the letters, `confirm_or_owe` keeps the owed confirmation
+/// so the core settles it instead of ringing again.
+#[test]
+fn a_device_link_drop_during_confirm_keeps_the_owed_confirmation() {
+    for reason in ["bridge_unavailable", "remote_unavailable", "delivery_timeout"] {
+        let script = format!(
+            r#"#!/bin/sh
+echo "$@" >> "$FAKE_HIDE_LOG"
+case "$*" in
+  *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
+  "hook letter_confirm letter-1") echo '{{"ok":false,"reason":"{reason}"}}' ;;
+  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
+esac
+"#
+        );
+        let kit = Kit::answering(&script);
+        let pane = [("HIDE_PANE_ID", "w1:p1")];
+        let prompt = serde_json::json!({
+            "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+            "hook_event_name": "UserPromptSubmit", "prompt": LINE,
+        });
+        let stdout = kit.hook("UserPromptSubmit", &prompt, &pane);
+        assert!(stdout.contains("LETTER-BODY"), "{reason}: {stdout}");
+        let folder = kit.daemon.records().join("owed-confirmations");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        assert_eq!(
+            hide_agent_hooks::owed::take(&folder, "w1:p1", now),
+            Some(hide_agent_hooks::owed::Owed {
+                session: "fixture-session".to_owned(),
+                ids: vec!["letter-1".to_owned()],
+            }),
+            "{reason}"
+        );
+    }
+}

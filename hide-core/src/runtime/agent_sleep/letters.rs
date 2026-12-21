@@ -366,11 +366,10 @@ impl Runtime {
                 letter.state == State::Pending
                     && ledger.wakes(letter, |recipient| self.turn_asks(recipient))
                     && !self.letter_wakes.failed.contains_key(&letter.id)
-                    // A letter a prompt hook took, or that woke its
-                    // recipient once, waits for it to look, as one to an
-                    // awake agent; a bell only typed may have gone to a
-                    // screen of the agent's own.
-                    && !letter.handed
+                    // A letter that already woke its recipient once waits for
+                    // it to look, as one to an awake agent; any still-pending
+                    // letter (including one whose hook timed out after a pull)
+                    // wakes it until confirmed.
                     && !self.letter_wakes.woke.contains_key(&letter.id)
             })
             .filter_map(|letter| self.asleep_route(&letter.recipient))

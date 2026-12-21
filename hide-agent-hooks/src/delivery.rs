@@ -545,16 +545,16 @@ const CAP_REF_VARIABLE: &str = "HIDE_CAP_REF";
 /// form.
 pub fn refusal_cause(reason: Option<&str>) -> &'static str {
     match reason {
-        Some("ledger_unavailable") => "ledger",
+        Some("ledger_unavailable" | "delivery_unavailable") => "ledger",
         Some("capacity") => "capacity",
         Some("agent_pane_required" | "caller_identity_conflict" | "caller_context_changed") => {
             "identity"
         }
-        Some("hide_unavailable") => "unavailable",
+        Some("hide_unavailable" | "bridge_unavailable" | "remote_unavailable") => "unavailable",
         Some("invalid_bootstrap_socket_record") => "record",
         Some("hide_unreachable") => "connect",
         Some("request_unsent") => "unsent",
-        Some("request_timeout") => "timeout",
+        Some("request_timeout" | "delivery_timeout") => "timeout",
         Some("invalid_response") => "answer",
         Some(crate::hook_request::install::INSTALL_UNCONFIRMED) => "unconfirmed",
         Some(crate::hook_request::install::OTHER_INSTALL) => "other_install",
@@ -1009,12 +1009,31 @@ mod tests {
         }
         for (reason, cause) in [
             (Some("ledger_unavailable"), "ledger"),
+            (Some("delivery_unavailable"), "ledger"),
+            (Some("delivery_timeout"), "timeout"),
+            (Some("bridge_unavailable"), "unavailable"),
+            (Some("remote_unavailable"), "unavailable"),
             (Some("capacity"), "capacity"),
             (Some("caller_identity_conflict"), "identity"),
             (Some("pane_unavailable"), "refused"),
             (None, "format"),
         ] {
             assert_eq!(refusal_cause(reason), cause, "{reason:?}");
+        }
+        for transient in [
+            "ledger_unavailable",
+            "delivery_unavailable",
+            "delivery_timeout",
+            "bridge_unavailable",
+            "remote_unavailable",
+            "hide_unavailable",
+            "request_timeout",
+            "invalid_response",
+        ] {
+            assert!(
+                Failure::from(refusal_cause(Some(transient))).transient(),
+                "{transient} must be transient so confirm_or_owe keeps the confirmation"
+            );
         }
         let home = tempfile::tempdir().unwrap();
         for (reason, _) in steps {

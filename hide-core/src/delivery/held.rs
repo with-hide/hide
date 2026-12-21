@@ -95,7 +95,7 @@ impl Holds {
                 hold: *self.letters.get(&letter.id)?,
                 since_unix_ms: letter.created_at_unix_ms,
                 notice: false,
-                ringable: letter.attempts() < BELLS && !letter.handed,
+                ringable: letter.attempts() < BELLS,
             })
         });
         let notices = self.notices.values().map(|notice| Item {

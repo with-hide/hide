@@ -312,15 +312,19 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
     let printed = answer.is_some_and(|answer| print_line(&answer));
     // The letters the answer carries are received once it reached the agent:
     // a flush that failed leaves them pending for the next event.
-    if let Some(intake) = intake.filter(|_| printed)
+    if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty())
         && let Some(home) = home_directory()
     {
-        let _ = hide_agent_hooks::delivery::confirm_or_owe(
-            &home,
-            &intake.ids,
-            intake.session.as_deref(),
-            started + GUARD_BUDGET,
-        );
+        if printed {
+            let _ = hide_agent_hooks::delivery::confirm_or_owe(
+                &home,
+                &intake.ids,
+                intake.session.as_deref(),
+                started + GUARD_BUDGET,
+            );
+        } else {
+            hide_agent_hooks::delivery::diagnose(&home, "stdout");
+        }
     }
     let _ = std::panic::catch_unwind(|| report_basic(dialect, event, payload.as_ref(), started));
 }
