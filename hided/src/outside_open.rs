@@ -4,8 +4,8 @@
 //! hided, which has it from the agent's own command, hands it to the desktop
 //! window on this machine, which grants it as it grants a file the operator
 //! clicks, or with none open and a phone paired to see it grants it itself
-//! (`OutsideFiles::grant`), and the core receives the grant alone in an `open_external` action
-//! from the same caller. That action then takes the same prepare and commit
+//! (`OutsideFiles::grant`), and the core receives the grant alone in an
+//! `open_external` action from the same caller. That action then takes the same prepare and commit
 //! as any open, so its tab is recorded with its opener and waits for the
 //! operator as theirs do; Desk's lands on its thread's desk.
 //!

@@ -411,11 +411,6 @@ mod tests {
         phones.pair(&code, UA, now).unwrap()
     }
 
-    /// A phone is reached one way at a time: a Web Push subscription, an iOS
-    /// app registration and an Android app registration replace each other in
-    /// every order, a token the push service called gone is dropped only while
-    /// it is the one stored, and turning notifications off clears whichever is
-    /// stored, on disk too.
     /// Someone to see what opens with no window: a paired phone seen within
     /// seven days or connected now; one the sweep has yet to end, one to scan
     /// again and one revoked are nobody.
@@ -435,6 +430,11 @@ mod tests {
         assert!(!phones.let_in(1000, &[]));
     }
 
+    /// A phone is reached one way at a time: a Web Push subscription, an iOS
+    /// app registration and an Android app registration replace each other in
+    /// every order, a token the push service called gone is dropped only while
+    /// it is the one stored, and turning notifications off clears whichever is
+    /// stored, on disk too.
     #[test]
     fn a_web_push_subscription_and_both_app_registrations_replace_each_other() {
         let (dir, mut phones) = phones();

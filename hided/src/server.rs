@@ -3119,9 +3119,8 @@ async fn scoped_client_loop(
                                         // machine is the window's to grant, or
                                         // hided's with none open and a phone to
                                         // see it; the core gets the grant alone.
-                                        // Desk's
-                                        // path may be a device's, which the core
-                                        // places there, so only one outside
+                                        // Desk's path may be a device's, which the
+                                        // core places there, so only one outside
                                         // every machine's checkouts is granted.
                                         let boundary = roots.boundary();
                                         let outside = (caller_node.is_none()
@@ -7076,10 +7075,10 @@ impl Seen<'_> {
     /// Whether anyone can see what an agent of this machine opens: a screen
     /// of it is attached, a phone is paired with it, connected now or not,
     /// since the operator opens the app later, or a paired computer that
-    /// opens it is connected and shows it once its operator turns to it. That computer's desktop closes a
-    /// hidden screen's socket (PRD device-connect-iroh B63), so the attached
-    /// count alone reads a machine watched only from another computer as
-    /// watched by nobody. What is recorded meanwhile is drawn when that
+    /// opens it is connected and shows it once its operator turns to it. That
+    /// computer's desktop closes a hidden screen's socket (PRD
+    /// device-connect-iroh B63), so the attached count alone reads a machine
+    /// watched only from another computer as watched by nobody. What is recorded meanwhile is drawn when that
     /// screen shows it. The work only a drawn screen starts
     /// (`renderers_drawn`) keeps reading the count.
     pub(crate) fn screen(&self) -> bool {
