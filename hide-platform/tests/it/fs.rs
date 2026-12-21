@@ -2445,11 +2445,15 @@ fn a_folder_swapped_for_a_link_while_its_file_opens_never_lends_another_file() {
     let outer = folder();
     let root = identity::canonical(outer.path()).unwrap();
     let (real, secret) = (root.join("real"), root.join("secret"));
-    for at in [&real, &secret] {
-        fs::create_dir(at).unwrap();
+    // Many folders deep where a path may be long, since each look at a name
+    // walks them all: an open that checks the name afterwards lends the other
+    // file within a few tries there, and in one folder hardly ever.
+    let deep: PathBuf = std::iter::repeat_n("d", if cfg!(unix) { 200 } else { 1 }).collect();
+    for (at, contents) in [(&real, "notes"), (&secret, "secret")] {
+        fs::create_dir_all(at.join(&deep)).unwrap();
+        fs::write(at.join(&deep).join("notes.txt"), contents).unwrap();
     }
-    fs::write(real.join("notes.txt"), "notes").unwrap();
-    fs::write(secret.join("notes.txt"), "secret").unwrap();
+    let notes = real.join(&deep).join("notes.txt");
     let linked = root.join("linked");
     #[cfg(windows)]
     let aside = root.join("aside");
@@ -2488,7 +2492,7 @@ fn a_folder_swapped_for_a_link_while_its_file_opens_never_lends_another_file() {
         while lent.is_none() && (asked < 20_000 || swaps.load(Ordering::Relaxed) < 50) {
             asked += 1;
             let mut contents = String::new();
-            if let Ok(mut file) = hide_platform::fs::open_physical(&real.join("notes.txt"))
+            if let Ok(mut file) = hide_platform::fs::open_physical(&notes)
                 && file.read_to_string(&mut contents).is_ok()
                 && contents != "notes"
             {
