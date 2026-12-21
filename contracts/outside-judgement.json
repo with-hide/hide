@@ -1,6 +1,25 @@
 {
-  "description": "Whether an outside file granted in a viewer still opens in it (`shown`), by its name and its bytes (`fill` times the letter a, then `bytes`): the desktop window's judgement (`externalRoute` in desktop/src/main/externalFiles.ts) and hided's (`still_shown` in hided/src/outside_files.rs) both run these cases. Past `max_file_bytes` no viewer opens a file.",
-  "max_file_bytes": 268435456,
+  "description": "What a file outside every project is judged to be, by its name and its bytes (`fill` times the letter a, then `bytes`). `opens`: an agent's first open of it, as a file or with `page` as its page, answers the viewer it opens in or the refusal. `text_extensions`: names of no list of outside-kinds.json, which open as text when their bytes are, so a kind only one side added shows. `cases`: whether a file granted in a viewer still opens in it (`shown`). The desktop window's judgement (`externalRoute` and `agentOpen` in desktop/src/main/externalFiles.ts) and hided's (`viewer_of` and `judge_first` in hided/src/outside_files.rs) both run these; what the name and the size decide, both read from outside-kinds.json.",
+  "opens": [
+    {"name": "notes.txt", "bytes": [104, 105], "answer": "text"},
+    {"name": "run.sh", "bytes": [35, 33, 47, 98, 105, 110, 47, 115, 104, 10], "answer": "text", "note": "a script is read, never run"},
+    {"name": "no-extension", "bytes": [104, 105], "answer": "text"},
+    {"name": ".png", "bytes": [104, 105], "answer": "text", "note": "a leading dot is a hidden name, not an extension"},
+    {"name": "page.html", "bytes": [60, 112, 62], "answer": "text", "note": "a file open shows an HTML file's source"},
+    {"name": "page.html", "page": true, "bytes": [60, 112, 62], "answer": "html"},
+    {"name": "page.htm", "page": true, "bytes": [60, 112, 62], "answer": "html"},
+    {"name": "page.XHTML", "page": true, "bytes": [60, 112, 62], "answer": "html"},
+    {"name": "notes.txt", "page": true, "bytes": [104, 105], "answer": "not_html"},
+    {"name": "shot.PNG", "bytes": [1, 0, 2], "answer": "image"},
+    {"name": "report", "bytes": [37, 80, 68, 70, 45, 49, 46, 55, 10], "answer": "pdf", "note": "a PDF is known by its first bytes"},
+    {"name": "clip.mp4", "bytes": [0, 0, 0, 24], "answer": "video"},
+    {"name": "song.mp3", "bytes": [104, 105], "answer": "unsupported_kind"},
+    {"name": "setup.dmg", "bytes": [104, 105], "answer": "unsupported_kind"},
+    {"name": "setup.exe", "page": true, "bytes": [104, 105], "answer": "unsupported_kind"},
+    {"name": "tool", "bytes": [207, 250, 237, 254, 0, 0, 0, 0], "answer": "unsupported_kind"},
+    {"name": "blob.bin", "bytes": [1, 0, 2, 0], "answer": "unsupported_kind"}
+  ],
+  "text_extensions": ["txt", "md", "json", "csv", "log", "yml", "svg", "bmp", "ico", "mkv", "avi", "mpg", "mid", "amr", "msp", "ps1", "vbs", "sh", "run", "zip", "xht", "mht"],
   "cases": [
     {"name": "notes.txt", "kind": "text", "bytes": [104, 101, 108, 108, 111, 10], "shown": true},
     {"name": "empty.txt", "kind": "text", "bytes": [], "shown": true},

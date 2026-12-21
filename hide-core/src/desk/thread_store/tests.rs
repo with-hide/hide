@@ -2145,13 +2145,27 @@ fn a_thread_with_a_bot_of_another_device_is_kept_and_an_older_hide_reads_past_it
                     since: 0,
                     taken: true,
                     called: false,
+                    lost: Some(crate::model::DeskLostWork { at_unix_ms: 12 }),
                 }],
                 state: Some(hide_peer_protocol::bots::SeatState::Thinking),
                 agent: Some("claude".into()),
                 model: Some("Sonnet 5.5".into()),
                 effort: None,
-                cards: Vec::new(),
+                cards: vec![super::away::AwayCard {
+                    id: "5.12".into(),
+                    item: 6,
+                    since_ms: 12,
+                    answer: Some((
+                        "7.1/answer/6".into(),
+                        hide_peer_protocol::bots::Answer {
+                            to: "5.12".into(),
+                            option: Some("allow".into()),
+                            text: None,
+                        },
+                    )),
+                }],
                 stop: None,
+                told: None,
             }),
         },
         AwayBot {
@@ -2189,6 +2203,7 @@ fn a_thread_with_a_bot_of_another_device_is_kept_and_an_older_hide_reads_past_it
             },
         ],
         stopped: Some("151.1/stop/1".into()),
+        behind: true,
     });
     assert_eq!(written(seat.clone()), seat);
     assert!(!seat.listed() && seat.host_here().is_none());
@@ -2326,6 +2341,7 @@ fn a_bot_of_another_device_over_a_released_state_folder_is_the_same_at_the_next_
                 effort: None,
                 cards: Vec::new(),
                 stop: None,
+                told: None,
             }),
         }];
         let mut seat = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
@@ -2337,6 +2353,7 @@ fn a_bot_of_another_device_over_a_released_state_folder_is_the_same_at_the_next_
             thread: 151,
             said: Vec::new(),
             stopped: None,
+            behind: false,
         });
         let mut body = ThreadBody::lost(&mut thread);
         body.hear("7.1/1", Some(4));

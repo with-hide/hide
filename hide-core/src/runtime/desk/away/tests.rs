@@ -22,10 +22,14 @@ use crate::desk::AdapterId;
 use crate::desk::thread_store::ThreadLine;
 use crate::desk::thread_store::away::{AskedEnd, away_id};
 use crate::model::{
-    DeskItem, DeskNotice, DeskParticipantRole, DeskReplyState, DeskThreadCommand, DeskThreadOpener,
-    DeskThreadState,
+    DeskApprovalState, DeskItem, DeskNotice, DeskParticipantRole, DeskReplyState,
+    DeskThreadCommand, DeskThreadOpener, DeskThreadState,
 };
 use crate::runtime::Runtime;
+
+mod asks;
+mod ends;
+mod gap;
 
 const MAC: &str = "macbook";
 const MINI: &str = "mac-mini";
@@ -88,7 +92,7 @@ struct Side {
     /// daemon reads as each message comes.
     granted: std::cell::Cell<bool>,
     orders: Receiver<Order>,
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
 }
 
 impl Side {
@@ -100,7 +104,7 @@ impl Side {
             runtime: Arc::new(Mutex::new(runtime)),
             granted: std::cell::Cell::new(false),
             orders,
-            _root: root,
+            root,
         }
     }
 
@@ -110,6 +114,117 @@ impl Side {
 
     fn call(&self, asked: Value) -> Result<Value, String> {
         self.with(|runtime| call(runtime, asked))
+    }
+
+    /// This core is not told of its paired machines yet, as after a start.
+    fn untold(&self) {
+        self.with(|runtime| runtime.snapshot.navigator.peers.clear());
+    }
+
+    /// This machine's Hide stops as it stands and starts again on what was
+    /// on its disk: its seats are gone, and its daemon has told it nothing.
+    fn restart(&mut self) {
+        self.restart_over(|_| ());
+    }
+
+    /// The same, `between` changing the threads' index as it stands on disk.
+    fn restart_over(&mut self, between: impl FnOnce(&std::path::Path)) {
+        let node = self.with(|runtime| runtime.node.as_str().to_owned());
+        let link = self.with(|runtime| runtime.core_link());
+        let hold = tempfile::tempdir().unwrap();
+        let (held, _) = started_on(hold.path(), &node);
+        drop(std::mem::replace(&mut *self.runtime.lock().unwrap(), held));
+        between(&self.index());
+        let (mut runtime, orders) = started_on(self.root.path(), &node);
+        runtime.desk.stored.settings.threads_cap = None;
+        if let Some(link) = link {
+            runtime.set_core_link(link);
+        }
+        *self.runtime.lock().unwrap() = runtime;
+        self.orders = orders;
+    }
+
+    /// Where this core keeps its threads' index.
+    fn index(&self) -> std::path::PathBuf {
+        let state = self.root.path().join("state");
+        hide_kit::layout::desk_threads_index(&hide_kit::layout::desk_threads_dir(&state))
+    }
+
+    /// This core's threads' index, once what it wrote last is on disk.
+    fn index_now(&self) -> Vec<u8> {
+        let written = self.with(|runtime| runtime.desk.threads.save_index_written());
+        written.expect("a store").wait(WITHIN).unwrap();
+        std::fs::read(self.index()).unwrap()
+    }
+
+    /// Seat `seat`'s agent asks to run `command`, as request `rpc`.
+    fn asks(&self, seat: usize, rpc: u64, command: &str) {
+        self.with(|runtime| {
+            ask_permission(runtime);
+            let grant = runtime.desk.seats.get(seat).unwrap().grant.unwrap();
+            runtime.desk_report(Report::Seat(
+                seat,
+                SeatReport::Permission {
+                    grant,
+                    rpc_id: json!(rpc),
+                    options: claude_options(),
+                    card: hide_desk::permission::Card {
+                        kind: hide_desk::permission::CardKind::Command,
+                        command: command.into(),
+                        folder: Some("~/nightly".into()),
+                        reason: None,
+                        runs: Vec::new(),
+                        plan_runs: Vec::new(),
+                    },
+                    hide_line: false,
+                },
+            ));
+        });
+    }
+
+    /// The answers the agents here were given since the last look, by their
+    /// request, and whether a turn was told to stop.
+    fn answers(&self) -> (Vec<(Value, Value)>, bool) {
+        let mut stopped = false;
+        let answers = self
+            .orders
+            .try_iter()
+            .filter_map(|order| match order {
+                Order::Seat(_, SeatOrder::Answer { rpc_id, outcome }) => Some((rpc_id, outcome)),
+                Order::Seat(_, SeatOrder::Cancel) => {
+                    stopped = true;
+                    None
+                }
+                _ => None,
+            })
+            .collect();
+        (answers, stopped)
+    }
+
+    /// This machine's 내 차례 lines of threads.
+    fn lines_asking(&self) -> Vec<crate::model::DeskThreadAsk> {
+        self.with(|runtime| {
+            runtime.compose_desk();
+            let section = runtime.snapshot.desk_threads.clone().expect("the threads");
+            section.asks.clone()
+        })
+    }
+
+    /// `hide thread ask` from the seat `caller` runs in.
+    fn asks_person(
+        &self,
+        caller: &str,
+        question: &str,
+        choices: &[&str],
+        thread: Option<u64>,
+    ) -> Result<Value, String> {
+        let choices: Vec<String> = choices.iter().map(|one| (*one).to_owned()).collect();
+        self.with(|runtime| {
+            let device = runtime.node.as_str().to_owned();
+            runtime
+                .desk_thread_ask_in(&device, caller, (question, &choices), None, thread)
+                .map(|(asked, _)| asked)
+        })
     }
 
     /// This core is told the machines it is paired with, as its daemon does
@@ -125,6 +240,11 @@ impl Side {
             runtime.dispatch_json(&event);
             assert_eq!(runtime.snapshot.navigator.peers.len(), machines.len());
         });
+    }
+
+    /// What waits here for the device `key`, as its daemon reads it.
+    fn outbox(&self, key: &str) -> crate::core_calls::BotOutbox {
+        self.with(|runtime| runtime.desk_bot_outbox(key, self.granted.get()))
     }
 
     /// The bots of other devices the `@` menu names, with why each cannot be
@@ -165,23 +285,60 @@ impl Side {
 
     /// Turn `turn` says `text`, if any, and ends as `outcome` says.
     fn ends(&self, seat: usize, turn: &Send, text: &str, outcome: TurnOutcome) {
+        self.ends_tag(seat, turn.tag, text, outcome);
+    }
+
+    /// Seat `seat`'s agent begins turn `tag` by itself.
+    fn wakes(&self, seat: usize, tag: u64) {
+        self.with(|runtime| {
+            let grant = runtime.desk.seats.get(seat).unwrap().grant.unwrap();
+            runtime.desk_report(Report::Seat(
+                seat,
+                SeatReport::OwnTurn {
+                    grant,
+                    tag,
+                    adapter: AdapterId::CLAUDE,
+                },
+            ));
+        });
+    }
+
+    /// Seat `seat`'s record says `background` pieces of work its agent left
+    /// running run now.
+    fn runs_behind(&self, seat: usize, background: u32) {
+        self.with(|runtime| {
+            let grant = runtime.desk.seats.get(seat).unwrap().grant.unwrap();
+            runtime.desk_report(Report::Seat(
+                seat,
+                SeatReport::Running {
+                    grant,
+                    work: crate::model::DeskRunningWork {
+                        background,
+                        background_rows: (0..background)
+                            .map(|n| crate::model::SubagentRowSnapshot {
+                                id: format!("bg:{n}"),
+                                ..Default::default()
+                            })
+                            .collect(),
+                        ..Default::default()
+                    },
+                },
+            ));
+        });
+    }
+
+    fn ends_tag(&self, seat: usize, tag: u64, text: &str, outcome: TurnOutcome) {
         self.with(|runtime| {
             if !text.is_empty() {
                 runtime.desk_report(Report::Seat(
                     seat,
                     SeatReport::Text {
-                        tag: turn.tag,
+                        tag,
                         text: text.into(),
                     },
                 ));
             }
-            runtime.desk_report(Report::Seat(
-                seat,
-                SeatReport::TurnEnded {
-                    tag: turn.tag,
-                    outcome,
-                },
-            ));
+            runtime.desk_report(Report::Seat(seat, SeatReport::TurnEnded { tag, outcome }));
         });
     }
 
@@ -302,6 +459,37 @@ impl Pair {
         self.mini_told(json!(opened_by), connected, bot_talk);
     }
 
+    /// Tells both cores that the MacBook opens the Mac mini and the two are
+    /// connected, one of them on a build from before `bot_asks`.
+    fn older(&self) {
+        for (side, key, device, name) in [
+            (&self.mac, mini_key(), MINI, "맥미니"),
+            (&self.mini, mac_key(), MAC, "맥북"),
+        ] {
+            let opens = json!((device == MINI).then_some("active"));
+            let opened_by = json!((device == MAC).then_some("active"));
+            let mut machine = standing(
+                json!({"key": key, "device_id": device, "name": name,
+                    "opens": opens, "opened_by": opened_by}),
+                true,
+                true,
+            );
+            machine["bot_asks"] = json!(false);
+            side.told(vec![machine]);
+        }
+    }
+
+    /// The Mac mini's agent works on a message of the MacBook's thread: the
+    /// thread, the turn, its seat and the name its commands come from.
+    fn at_work(&self, text: &str) -> (u64, Send, usize, String) {
+        let thread = self.asked_build(text);
+        self.carry();
+        let turn = self.mini.sent();
+        let (seat, caller) = self.mini.opened(&turn);
+        self.carry();
+        (thread, turn, seat, caller)
+    }
+
     /// The MacBook's core is told where its opening of the Mac mini stands.
     fn mac_told(&self, opens: Value, connected: bool, bot_talk: bool) {
         let machine = json!({"key": mini_key(), "device_id": MINI, "name": "맥미니",
@@ -351,7 +539,7 @@ impl Pair {
                 runtime.desk.threads.reading = None;
             }
         });
-        let outbox = from.with(|runtime| runtime.desk_bot_outbox(to_key));
+        let outbox = from.outbox(to_key);
         if let Some(bots) = outbox.bots {
             assert_eq!(
                 Self::hand(to, from_key, &CoreMessage::Bots { bots }),
@@ -404,6 +592,7 @@ fn standing(mut machine: Value, connected: bool, bot_talk: bool) -> Value {
     machine["connected"] = json!(connected);
     machine["path"] = json!(connected.then_some("direct"));
     machine["bot_talk"] = json!(connected && bot_talk);
+    machine["bot_asks"] = json!(connected && bot_talk);
     machine["reason"] = Value::Null;
     machine["update"] = Value::Null;
     machine
@@ -423,6 +612,36 @@ fn calling(device: Option<&str>, bot: &str, body: &str, intent: &str) -> DeskThr
         thread: None,
         expect: None,
     }
+}
+
+/// The approvals that stand in a thread, as (item, command, state).
+fn approvals(items: &[DeskItem]) -> Vec<(u64, String, DeskApprovalState)> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            DeskItem::Approval {
+                id, command, state, ..
+            } => Some((*id, command.clone(), *state)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The question cards of a thread that wait, as (item, question, choices).
+fn questions(items: &[DeskItem]) -> Vec<(u64, String, Vec<String>)> {
+    items
+        .iter()
+        .filter(|item| item.waits_for_answer())
+        .filter_map(|item| match item {
+            DeskItem::Ask {
+                id,
+                question,
+                choices,
+                ..
+            } => Some((*id, question.clone(), choices.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 fn replies(items: &[DeskItem]) -> Vec<(Option<String>, String, DeskReplyState)> {
@@ -546,7 +765,8 @@ fn bots_told_before_their_device_is_registered_are_named_once_it_is() {
     let tells = |pair: &Pair| {
         let bots = pair
             .mini
-            .with(|runtime| runtime.desk_bot_outbox(&mac_key()).bots)
+            .outbox(&mac_key())
+            .bots
             .expect("the MacBook may open it");
         assert_eq!(
             Pair::hand(&pair.mac, &mini_key(), &CoreMessage::Bots { bots }),
@@ -592,10 +812,7 @@ fn bots_told_before_their_device_is_registered_are_named_once_it_is() {
 fn a_message_is_taken_before_its_core_is_told_of_the_device_it_came_from() {
     let pair = Pair::start();
     pair.asked_build("어젯밤 빌드 왜 실패했어?");
-    let waiting = pair
-        .mac
-        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
-        .messages;
+    let waiting = pair.mac.outbox(&mini_key()).messages;
     pair.mini.told(Vec::new());
     let taken = Pair::hand(&pair.mini, &mac_key(), &waiting[0]);
     assert!(
@@ -609,19 +826,16 @@ fn a_message_is_taken_before_its_core_is_told_of_the_device_it_came_from() {
 /// would never come again.
 #[test]
 fn a_reply_is_taken_before_its_core_is_told_of_the_device_it_came_from() {
-    let pair = Pair::start();
+    let mut pair = Pair::start();
     let thread = pair.asked_build("어젯밤 빌드 왜 실패했어?");
     pair.carry();
     let turn = pair.mini.sent();
     let (seat, _) = pair.mini.opened(&turn);
     pair.mini
         .ends(seat, &turn, "디스크가 꽉 찼어요.", TurnOutcome::Done);
-    let ends = pair
-        .mini
-        .with(|runtime| runtime.desk_bot_outbox(&mac_key()))
-        .messages;
+    let ends = pair.mini.outbox(&mac_key()).messages;
     assert!(!ends.is_empty());
-    pair.mac.told(Vec::new());
+    pair.mac.restart();
     for message in &ends {
         let taken = Pair::hand(&pair.mac, &mini_key(), message);
         assert!(
@@ -657,12 +871,10 @@ fn a_bot_s_call_is_counted_before_its_core_is_told_of_the_device_it_came_from() 
     let turn = pair.mini.sent();
     let (_, build_caller) = pair.mini.opened(&turn);
     let back = calling(Some(MAC), "hide", "어느 폴더를 지울까요?", "which");
-    pair.mac.told(Vec::new());
+    pair.mac.untold();
     let called = pair.mini.runs(&build_caller, &back).unwrap();
     assert_eq!(called["call"], json!(2));
-    pair.mac_told(json!("paused_there"), true, true);
-    assert_eq!(pair.mini.runs(&build_caller, &back).unwrap(), called);
-    for ended in [json!("paused"), Value::Null] {
+    for ended in [json!("paused_there"), json!("paused"), Value::Null] {
         pair.mac_told(ended.clone(), true, true);
         assert_eq!(
             pair.mini.runs(&build_caller, &back),
@@ -693,10 +905,7 @@ fn a_person_s_at_of_a_bot_of_another_device_is_answered_in_the_thread_here() {
     assert_eq!(row.participants[0].role, DeskParticipantRole::Lead);
 
     // The message comes twice, its first answer lost.
-    let waiting = pair
-        .mac
-        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
-        .messages;
+    let waiting = pair.mac.outbox(&mini_key()).messages;
     let [message @ CoreMessage::BotSaid { said, .. }] = waiting.as_slice() else {
         panic!("one message waits: {waiting:?}");
     };
@@ -718,10 +927,7 @@ fn a_person_s_at_of_a_bot_of_another_device_is_answered_in_the_thread_here() {
 
     pair.mini
         .ends(seat, &turn, "디스크가 꽉 찼어요.", TurnOutcome::Done);
-    let ends = pair
-        .mini
-        .with(|runtime| runtime.desk_bot_outbox(&mac_key()))
-        .messages;
+    let ends = pair.mini.outbox(&mac_key()).messages;
     let reply = ends
         .iter()
         .find(|message| matches!(message, CoreMessage::BotReply { .. }))
@@ -1280,59 +1486,6 @@ fn a_bot_at_work_for_another_device_calls_no_bot_of_a_third() {
     assert_eq!(pair.mini.hidden().len(), 2, "each in a seat of its own");
 }
 
-/// Until its card can cross, an approval a hidden seat's agent asks for is
-/// refused at once with the agent's own refusing option, and the bot was told
-/// so; no card waits where no one sees it.
-#[test]
-fn an_approval_in_a_hidden_seat_is_refused_at_once() {
-    let pair = Pair::start();
-    pair.asked_build("지워 줘");
-    pair.carry();
-    let turn = pair.mini.sent();
-    assert!(
-        turn.text
-            .contains("needs the operator's approval is refused at once here"),
-        "{}",
-        turn.text
-    );
-    let (seat, _) = pair.mini.opened(&turn);
-    pair.mini.with(|runtime| {
-        ask_permission(runtime);
-        let grant = runtime.desk.seats.get(seat).unwrap().grant.unwrap();
-        runtime.desk_report(Report::Seat(
-            seat,
-            SeatReport::Permission {
-                grant,
-                rpc_id: json!(7),
-                options: claude_options(),
-                card: hide_desk::permission::Card {
-                    kind: hide_desk::permission::CardKind::Command,
-                    command: "rm -rf build".into(),
-                    folder: None,
-                    reason: None,
-                    runs: Vec::new(),
-                    plan_runs: Vec::new(),
-                },
-                hide_line: false,
-            },
-        ));
-        assert!(runtime.desk.seats.get(seat).unwrap().approvals.is_empty());
-    });
-    let answered = pair.mini.orders.try_iter().find_map(|order| match order {
-        Order::Seat(at, SeatOrder::Answer { rpc_id, outcome }) if at == seat => {
-            Some((rpc_id, outcome))
-        }
-        _ => None,
-    });
-    assert_eq!(
-        answered,
-        Some((
-            json!(7),
-            json!({"outcome": {"outcome": "selected", "optionId": "reject-once"}})
-        ))
-    );
-}
-
 /// The card's bounds on the wire are the ones an agent's options are taken
 /// with, so no card a seat holds is one the other core refuses.
 #[test]
@@ -1344,6 +1497,34 @@ fn a_card_an_agent_asks_fits_the_wire() {
     const { assert!(bots::MAX_NAME_CHARS >= MAX_OPTION_NAME_BYTES) };
     assert_eq!(bots::MAX_REPLY_BYTES, crate::desk::MAX_REPLY_BYTES);
     assert_eq!(bots::MAX_WORDS_BYTES, crate::desk::MAX_MESSAGE_BYTES);
+
+    // The longest card that crosses fits beside the longest words before it
+    // and the longest question; a longer one is refused, not left waiting.
+    let card = |runs: usize| {
+        super::super::asked::crossing_card(
+            "1.1".into(),
+            (crate::model::DeskCardKind::Command, "make"),
+            (None, None),
+            (&vec!["a".repeat(bots::MAX_CARD_TEXT_BYTES); runs], &[]),
+            &[],
+        )
+    };
+    let longest = card(bots::MAX_CARD_RUNS - 1).expect("it crosses");
+    assert!(card(bots::MAX_CARD_RUNS).is_none());
+    let now = bots::SeatNow {
+        state: SeatState::Asking,
+        agent: None,
+        model: None,
+        effort: None,
+        words: Some("\n".repeat(bots::MAX_LIVE_BYTES)),
+        cards: vec![longest],
+        question: Some(bots::Question {
+            id: "2.1".into(),
+            text: "\"".repeat(bots::MAX_CARD_TEXT_BYTES),
+            choices: vec!["가".repeat(bots::MAX_NAME_CHARS); bots::MAX_OPTIONS],
+        }),
+    };
+    assert!(now.valid());
 }
 
 /// ■ pressed while the message's answer is still on its way: the thread holds
@@ -1352,10 +1533,7 @@ fn a_card_an_agent_asks_fits_the_wire() {
 fn a_stop_reaches_a_message_whose_answer_was_still_on_its_way() {
     let pair = Pair::start();
     let thread = pair.asked_build("오래 걸리는 일");
-    let waiting = pair
-        .mac
-        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
-        .messages;
+    let waiting = pair.mac.outbox(&mini_key()).messages;
     Pair::hand(&pair.mini, &mac_key(), &waiting[0]);
     let turn = pair.mini.sent();
     let (seat, _) = pair.mini.opened(&turn);
@@ -1385,11 +1563,7 @@ fn a_stop_told_again_stops_nothing_written_after_it() {
     pair.mac
         .call(json!({"send": {"thread": thread, "text": "이것부터 해 줘"}}))
         .unwrap();
-    let to_mini = |pair: &Pair| {
-        pair.mac
-            .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
-            .messages
-    };
+    let to_mini = |pair: &Pair| pair.mac.outbox(&mini_key()).messages;
     let first = to_mini(&pair);
     let [stop @ CoreMessage::BotStop { .. }] = first.as_slice() else {
         panic!("the stop goes alone: {first:?}");
@@ -1460,10 +1634,7 @@ fn a_message_and_a_reply_kept_by_the_words_alone_are_placed_once() {
     pair.mac
         .call(json!({"send": {"thread": thread, "text": "다시 돌려 줘"}}))
         .unwrap();
-    let waiting = pair
-        .mac
-        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
-        .messages;
+    let waiting = pair.mac.outbox(&mini_key()).messages;
     Pair::hand(&pair.mini, &mac_key(), &waiting[0]);
     let line = pair.mini.hidden()[0].number;
     // The index as it was before the message: only the words have it.
@@ -1492,7 +1663,7 @@ fn a_message_and_a_reply_kept_by_the_words_alone_are_placed_once() {
     pair.mini.ends(seat, &turn, "네.", TurnOutcome::Done);
     let reply = pair
         .mini
-        .with(|runtime| runtime.desk_bot_outbox(&mac_key()))
+        .outbox(&mac_key())
         .messages
         .into_iter()
         .find(|message| matches!(message, CoreMessage::BotReply { .. }))
@@ -1535,10 +1706,7 @@ fn a_refusal_names_a_code_and_never_a_peer_s_own_words() {
         .unwrap();
     let thread = opened["thread"].as_u64().unwrap();
     pair.mac.ends(room_seat, &room, "", TurnOutcome::Done);
-    let waiting = pair
-        .mac
-        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
-        .messages;
+    let waiting = pair.mac.outbox(&mini_key()).messages;
     let CoreMessage::BotSaid { id, .. } = &waiting[0] else {
         panic!("a message");
     };
@@ -1610,6 +1778,7 @@ fn past_the_cap_the_hidden_seat_that_rested_longest_goes() {
                     end: Some(AskedEnd::Told),
                 }],
                 stopped: None,
+                behind: false,
             });
             let body = crate::desk::thread_store::ThreadBody::lost(&mut line);
             let number = runtime.desk.threads.insert(line, body);
@@ -1776,10 +1945,7 @@ fn a_stop_and_a_delete_reach_the_seat_on_the_other_device() {
 fn a_message_is_judged_where_it_applies() {
     let pair = Pair::start();
     pair.asked_build("돌려 줘");
-    let waiting = pair
-        .mac
-        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
-        .messages;
+    let waiting = pair.mac.outbox(&mini_key()).messages;
     pair.paired(false, true, true);
     let refused = Pair::hand(&pair.mini, &mac_key(), &waiting[0]);
     assert!(

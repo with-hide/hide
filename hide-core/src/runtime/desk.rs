@@ -520,6 +520,61 @@ struct Approval {
     kind: permission::CardKind,
 }
 
+/// A press on a card, read against the options it offers: the agent's own
+/// option, none for a refusal on a card that offers no refusing one, and
+/// `거절…`'s line.
+struct Press {
+    option: Option<permission::Choice>,
+    text: Option<String>,
+}
+
+impl Press {
+    fn read(
+        options: &[permission::Choice],
+        payload: &ApprovalPayload,
+    ) -> Result<Self, &'static str> {
+        let option = match payload.option.as_deref() {
+            Some(id) => match options.iter().find(|option| option.id == id) {
+                Some(option) => Some(option.clone()),
+                None => return Err("approval_option"),
+            },
+            None if options.iter().any(|option| option.kind.rejects()) => {
+                return Err("approval_option");
+            }
+            None => None,
+        };
+        // One line: the box takes no newline, and a pasted one is a space.
+        let text = payload
+            .text
+            .as_ref()
+            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|text| !text.is_empty());
+        let press = Self { option, text };
+        if press
+            .text
+            .as_ref()
+            .is_some_and(|text| text.len() > MAX_REFUSAL_BYTES || !press.rejects())
+        {
+            return Err("approval_text");
+        }
+        Ok(press)
+    }
+
+    fn rejects(&self) -> bool {
+        self.option
+            .as_ref()
+            .is_none_or(|option| option.kind.rejects())
+    }
+
+    fn state(&self) -> DeskApprovalState {
+        if self.rejects() {
+            DeskApprovalState::Rejected
+        } else {
+            DeskApprovalState::Allowed
+        }
+    }
+}
+
 /// A refusal to send once the turn it ended ends: what was refused and
 /// `거절…`'s line, none for a plain refusal.
 struct Refusal {
@@ -3111,7 +3166,7 @@ impl Runtime {
     /// line reaches Hide Bot as the next message.
     fn desk_answer(&mut self, thread: u64, payload: ApprovalPayload) -> Result<(), &'static str> {
         let Some(seat) = self.desk_card_seat(thread, Some(payload.id)) else {
-            return Err("approval_unknown");
+            return self.desk_away_answer(thread, payload);
         };
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return Err("approval_unknown");
@@ -3123,29 +3178,12 @@ impl Runtime {
         else {
             return Err("approval_unknown");
         };
-        let options = &held.approvals[index].options;
-        let pressed = match payload.option.as_deref() {
-            Some(id) => match options.iter().find(|option| option.id == id) {
-                Some(option) => Some(option.clone()),
-                None => return Err("approval_option"),
-            },
-            None if options.iter().any(|option| option.kind.rejects()) => {
-                return Err("approval_option");
-            }
-            None => None,
-        };
-        let rejects = pressed.as_ref().is_none_or(|option| option.kind.rejects());
-        // One line: the box takes no newline, and a pasted one is a space.
-        let text = payload
-            .text
-            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|text| !text.is_empty());
-        if text
-            .as_ref()
-            .is_some_and(|text| text.len() > MAX_REFUSAL_BYTES || !rejects)
-        {
-            return Err("approval_text");
-        }
+        let press = Press::read(&held.approvals[index].options, &payload)?;
+        let (rejects, state) = (press.rejects(), press.state());
+        let Press {
+            option: pressed,
+            text,
+        } = press;
         let approval = held.approvals.remove(index);
         if rejects {
             // A line stops the turn so it reaches Hide Bot as the next
@@ -3181,11 +3219,6 @@ impl Runtime {
         if rejects && text.is_some() {
             self.order(Order::Seat(seat, SeatOrder::Cancel));
         }
-        let state = if rejects {
-            DeskApprovalState::Rejected
-        } else {
-            DeskApprovalState::Allowed
-        };
         self.set_approval(thread, payload.id, state, pressed, text);
         self.desk.threads.changed(thread);
         Ok(())
@@ -3874,6 +3907,11 @@ impl Runtime {
                     }
                     self.desk_seat_close(seat, seats::Close::LabsOff);
                 }
+                // Nor does a bot of another device go on for a thread here,
+                // or a message of one wait for a bot of this machine (PRD
+                // bot-other-device).
+                self.desk_away_off();
+                self.desk_asked_settle(crate::links::now_ms());
                 // The boxes still written in open nothing while it is off
                 // (`desk_preload_wanted`), and again once it is on.
                 self.compose_desk_live();
@@ -4170,7 +4208,7 @@ impl Runtime {
         // A guest's reply joins the thread it takes part in, and a turn of a
         // talk that called nobody ends that talk (PRD bot-to-bot-talk).
         let reply = self.desk.ended.back().and_then(|ended| ended.reply);
-        self.desk_asked_turn_ended(thread, turn.message, reply, talked.done);
+        self.desk_asked_turn_ended(thread, reply, talked.done);
         self.desk_talk_turn_ended(thread, reply, talked);
         // The turn's end is read by Hide AI as a session's (D-01, D-03); a
         // hidden seat's where its thread is, on the device that called.
@@ -4883,6 +4921,7 @@ impl Runtime {
                             !turn.cut && turn.answer.written() == refusal.said
                         })
                     });
+                let asked = self.desk_asked_under_way(thread);
                 self.desk_close_turn(seat, outcome);
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
@@ -4910,6 +4949,11 @@ impl Runtime {
                         due: true,
                         ..refusal
                     });
+                if held.refusal.is_some()
+                    && let Some(asked) = asked
+                {
+                    self.desk_asked_goes_on(thread, asked);
+                }
                 // The seat measured itself at the turn's end; every other
                 // seat is measured again with it (D-07).
                 self.desk_measure_seats(seat);
@@ -4971,7 +5015,13 @@ impl Runtime {
                     ));
                     return false;
                 }
-                if self.desk_asked_refuses(seat, thread, &rpc_id, &options) {
+                let kind = match card.kind {
+                    permission::CardKind::Command => DeskCardKind::Command,
+                    permission::CardKind::Edit => DeskCardKind::Edit,
+                    permission::CardKind::Read => DeskCardKind::Read,
+                    permission::CardKind::Other => DeskCardKind::Other,
+                };
+                if self.desk_asked_refuses(seat, thread, &rpc_id, (kind, &card), &options) {
                     return false;
                 }
                 // A guest's card stands in the thread it takes part in
@@ -4979,12 +5029,6 @@ impl Runtime {
                 let thread = self.desk_card_thread(thread);
                 let Some(body) = self.desk.threads.body_mut(thread) else {
                     return false;
-                };
-                let kind = match card.kind {
-                    permission::CardKind::Command => DeskCardKind::Command,
-                    permission::CardKind::Edit => DeskCardKind::Edit,
-                    permission::CardKind::Read => DeskCardKind::Read,
-                    permission::CardKind::Other => DeskCardKind::Other,
                 };
                 let id = body.conversation.next_id();
                 body.conversation.push(DeskItem::Approval {
@@ -9311,6 +9355,47 @@ mod tests {
             DeskAgentState::Ready,
             None,
         )]));
+        assert_eq!(sent(&received).text, "hello");
+    }
+
+    /// A message that waited before the look found its agent's adapter not
+    /// in place (one placed while the agents were still read, or kept in its
+    /// line through an update that pins another lock) has it fetched, with no
+    /// new message; an agent nothing waits for is not fetched, and a failed
+    /// fetch is not tried again by itself.
+    #[test]
+    fn a_message_already_waiting_fetches_the_adapter_a_look_finds_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        let look = |runtime: &mut Runtime, agent, state| {
+            runtime.desk_report(Report::Availability(vec![(agent, state, None)]));
+        };
+        let fetched = || {
+            received
+                .try_iter()
+                .filter_map(|order| match order {
+                    Order::Install { adapter, .. } => Some(adapter),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        look(&mut runtime, AdapterId::CODEX, DeskAgentState::Preparing);
+        event(&mut runtime, "desk_select", json!({"agent": "codex"}));
+        assert!(say(&mut runtime, json!({"text": "hello"})));
+        assert_eq!(fetched(), []);
+
+        look(&mut runtime, AdapterId::PI, DeskAgentState::NotFetched);
+        assert_eq!(fetched(), []);
+        look(&mut runtime, AdapterId::CODEX, DeskAgentState::NotFetched);
+        assert_eq!(fetched(), [AdapterId::CODEX]);
+        look(
+            &mut runtime,
+            AdapterId::CODEX,
+            DeskAgentState::InstallFailed,
+        );
+        assert_eq!(fetched(), []);
+
+        look(&mut runtime, AdapterId::CODEX, DeskAgentState::Ready);
         assert_eq!(sent(&received).text, "hello");
     }
 

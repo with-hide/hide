@@ -659,6 +659,56 @@ fn a_watched_panes_open_calls_an_open_lane_and_keeps_the_explorer() {
     );
 }
 
+/// With no screen attached nobody sees a tray, whatever pane was in front
+/// when the last window closed: that pane's agent's open adds its tab behind
+/// the one in front, leaves the lane as it was and waits to be looked at, so
+/// the next window finds what it left and one more tab.
+#[test]
+fn an_open_with_no_screen_attached_moves_nothing_the_next_window_shows() {
+    let (mut runtime, checkout, directory) = setup("no-screen-open");
+    open(&mut runtime, &checkout, &directory, "a.md");
+    view_event(&mut runtime, serde_json::json!({"open": true}));
+    runtime.sync_workspace_view();
+    let called = runtime
+        .snapshot
+        .workspace_view
+        .as_ref()
+        .unwrap()
+        .lane_called;
+    let active = runtime.snapshot.editor.active_tab_id.clone();
+    runtime.ui_attached = false;
+    control_file(&mut runtime, "w-order:t1:p", &directory, "b.md", "alone");
+    let outside = control(
+        &mut runtime,
+        "w-order:t1:p",
+        Action::OpenExternal {
+            grant: "a1".repeat(16),
+            name: "mockup.html".into(),
+            kind: crate::view_layout::ExternalKind::Html,
+        },
+        "alone-outside",
+    );
+    control(
+        &mut runtime,
+        "w-order:t1:p",
+        Action::Select {
+            view_id: outside.view_id.clone(),
+            expected_browser_area: None,
+        },
+        "alone-select",
+    );
+
+    runtime.ui_attached = true;
+    runtime.sync_workspace_view();
+    let view = runtime.snapshot.workspace_view.as_ref().unwrap();
+    assert_eq!(view.layout.display_count, 3, "the new tabs are there");
+    assert_eq!(fronts(&runtime, &directory), ["a.md"]);
+    assert_eq!(runtime.snapshot.editor.active_tab_id, active);
+    assert!(view.open);
+    assert_eq!(view.lane_called, called, "nothing calls the lane");
+    assert!(unseen(&runtime, &directory, "b.md"));
+}
+
 /// B1, B2: on the Workspace in front only the agent in the pane the operator
 /// watches puts its open on the desk, in front. Another pane of the
 /// operator's own tab puts its View on no desk. A shell bound only to the

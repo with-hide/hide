@@ -336,7 +336,7 @@ impl Runtime {
     /// An agent's own open of an outside file marks its tab, so another
     /// machine's screen of this one shows it (`ExternalFile::agent_opened`);
     /// a terminal link the operator pressed never comes here.
-    fn mark_outside_agent_opened(&mut self, key: &WorkspaceKey, view_id: &str) {
+    pub(super) fn mark_outside_agent_opened(&mut self, key: &WorkspaceKey, view_id: &str) {
         let marked = self.change_view(key, view_id, |layout, _| {
             let file = layout
                 .display_mut(view_id)

@@ -160,6 +160,80 @@ fn captured_claude_session_and_weekly_lines_share_one_read() {
         }
     );
 }
+/// Claude Code 2.1.352 and later print `day <n> of 7` between the percent and
+/// the reset of the all-models line, and nothing there on a model's line.
+#[test]
+fn a_captured_weekly_line_with_a_day_count_reads_as_the_model_line_beside_it() {
+    let frame: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/claude-usage/usage-2.1.353.json"
+    ))
+    .unwrap();
+    let reading = claude_text(frame["result"].as_str().unwrap(), CAPTURED_AT).unwrap();
+    // 2026-09-21T08:00:00Z
+    let open = |used_percent| WindowOutcome::Open {
+        used_percent,
+        resets_at_s: 1_789_977_600,
+    };
+    assert_eq!(outcome(&reading, WindowKind::Weekly), &open(24.0));
+    assert_eq!(reading.windows.last().unwrap().outcome, open(5.0));
+    assert_eq!(
+        outcome(&reading, WindowKind::FiveHour),
+        &WindowOutcome::NotOffered
+    );
+}
+#[test]
+fn a_usage_line_keeps_its_percent_and_reset_beside_any_other_segment() {
+    let unreadable = WindowOutcome::Unreadable {
+        cause: Cause::FormatChanged,
+    };
+    let open = WindowOutcome::Open {
+        used_percent: 24.0,
+        resets_at_s: 1_790_222_400,
+    };
+    let reset = "resets Sep 24 at 1pm (Asia/Seoul)";
+    for (printed, expected) in [
+        (format!("24% used · day 4 of 7 · {reset}"), &open),
+        (format!("24% used · {reset} · day 4 of 7"), &open),
+        (format!("76% left · one · two · {reset} · three"), &open),
+        (format!("24% used · {reset} · 2 resets left"), &open),
+        // No percent, no reset, or two that disagree is never guessed.
+        (format!("day 4 of 7 · {reset}"), &unreadable),
+        (format!("240% used · day 4 of 7 · {reset}"), &unreadable),
+        ("24% used · day 4 of 7".into(), &unreadable),
+        ("24% used · day 4 of 7 · resets soon".into(), &unreadable),
+        (
+            format!("24% used · {reset} · resets Sep 25 at 1pm (Asia/Seoul)"),
+            &unreadable,
+        ),
+        // A session at zero has not started, unless its reset is there in
+        // words this parser does not know.
+        ("0% used · hour 1 of 5".into(), &WindowOutcome::NotStarted),
+        ("0% used · next reset at 9pm".into(), &unreadable),
+        ("0% used · resets".into(), &unreadable),
+        (
+            "0% used · Resets Sep 24 at 1pm (Asia/Seoul)".into(),
+            &unreadable,
+        ),
+    ] {
+        let read = claude_text(
+            &format!("Current session: {printed}\nCurrent week (Fable): 5% used · {reset}"),
+            CAPTURED_AT,
+        )
+        .unwrap();
+        assert_eq!(outcome(&read, WindowKind::FiveHour), expected, "{printed}");
+        if expected == &WindowOutcome::NotStarted {
+            continue;
+        }
+        let read = claude_text(
+            &format!(
+                "Current week (all models): {printed}\nCurrent week (Fable): 5% used · {reset}"
+            ),
+            CAPTURED_AT,
+        )
+        .unwrap();
+        assert_eq!(outcome(&read, WindowKind::Weekly), expected, "{printed}");
+    }
+}
 #[test]
 fn a_partial_format_change_drops_only_that_window() {
     let body = "Current session: changed format\nCurrent week (all models): 24% used · resets Sep 24 at 1pm (Asia/Seoul)";

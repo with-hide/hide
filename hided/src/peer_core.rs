@@ -190,8 +190,8 @@ pub trait Cores: Send + Sync + 'static {
     fn project(&self, key: &str, command: Value) -> Result<Value, String>;
     /// What of this machine's bots waits to go to machine `key` (PRD
     /// bot-other-device): its list of them, whole, and the messages it has
-    /// not answered.
-    fn bots(&self, key: &str) -> BotOutbox;
+    /// not answered. `granted` is what [`Self::bot_message`] takes.
+    fn bots(&self, key: &str, granted: bool) -> BotOutbox;
     /// Takes in a message about bots machine `key` sent: the answer to write
     /// back once it is on disk, and none when the message takes none or this
     /// core's own store failed and it is to come again. `granted` is whether
@@ -250,8 +250,8 @@ impl Cores for CoreHandle {
         self.core_project(key, command)
     }
 
-    fn bots(&self, key: &str) -> BotOutbox {
-        self.bot_outbox(key)
+    fn bots(&self, key: &str, granted: bool) -> BotOutbox {
+        self.bot_outbox(key, granted)
     }
 
     fn bot_message(&self, key: &str, granted: bool, message: CoreMessage) -> Option<CoreMessage> {
@@ -1240,10 +1240,7 @@ impl PeerCore {
                     }
                     _ => None,
                 };
-                let granted = self
-                    .host
-                    .peers()
-                    .is_some_and(|peers| peers.granting(&key).state == GrantState::Active);
+                let granted = self.grants(&key);
                 let core = Arc::clone(&self.core);
                 let answer = match tokio::task::spawn_blocking(move || {
                     core.bot_message(&hex, granted, message)
@@ -1477,11 +1474,21 @@ impl PeerCore {
         waits
     }
 
+    /// Whether machine `key` holds an active grant to open this one now, by
+    /// this machine's own record.
+    fn grants(&self, key: &PeerKey) -> bool {
+        self.host
+            .peers()
+            .is_some_and(|peers| peers.granting(key).state == GrantState::Active)
+    }
+
     async fn send_waiting(&self, key: PeerKey) {
         let core = Arc::clone(&self.core);
         let hex = key.to_hex();
+        let granted = self.grants(&key);
         let Ok((letters, bots)) =
-            tokio::task::spawn_blocking(move || (core.outbox(&hex), core.bots(&hex))).await
+            tokio::task::spawn_blocking(move || (core.outbox(&hex), core.bots(&hex, granted)))
+                .await
         else {
             return;
         };
@@ -1852,6 +1859,9 @@ mod tests {
         bot_messages: Mutex<Vec<(String, CoreMessage)>>,
         /// What the record said of each of their machines' grants.
         bot_grants: Mutex<Vec<bool>>,
+        /// What the record said of each machine's grant as its outbox was
+        /// read last.
+        outbox_grants: Mutex<HashMap<String, bool>>,
         bot_keeps: Mutex<VecDeque<bool>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
@@ -1955,7 +1965,9 @@ mod tests {
             lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
 
-        fn bots(&self, key: &str) -> BotOutbox {
+        fn bots(&self, key: &str, granted: bool) -> BotOutbox {
+            lock(&self.outbox_grants).insert(key.to_owned(), granted);
+            self.moved();
             lock(&self.bots).get(key).cloned().unwrap_or_default()
         }
 
@@ -3296,6 +3308,15 @@ mod tests {
         // Mac may open the PC, and the PC opens no one's Mac.
         assert_eq!(*lock(&pair.pc_core.bot_grants), [true, true]);
         assert_eq!(*lock(&pair.mac_core.bot_grants), [false]);
+        // And so is what waits to go to it, when that is read.
+        let read = |core: &Core, key: &str| lock(&core.outbox_grants).get(key).copied();
+        assert_eq!(read(&pair.mac_core, &pair.pc_key), Some(false));
+        pair.pc_service.outbox_moved();
+        pair.pc_core
+            .until("the PC's outbox read", |core| {
+                read(core, &pair.mac_key) == Some(true)
+            })
+            .await;
 
         lock(&pair.mac_core.calls).push_back(Ok(json!({"thread": 151, "call": 2})));
         let (service, to) = (Arc::clone(&pair.pc_service), pair.mac_key.clone());

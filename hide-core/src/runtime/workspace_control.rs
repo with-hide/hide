@@ -248,17 +248,21 @@ impl Runtime {
         })
     }
 
-    /// The grants of the outside files of this machine that an agent opened
-    /// itself and whose View is open now, wherever it stands: what hided may
-    /// keep a place for (`hided/src/outside_files.rs`). A file the operator
-    /// clicked, and one a pane with no agent opened, is not among them.
-    pub fn agent_outside_grants(&self) -> std::collections::HashSet<String> {
-        self.every_view()
-            .filter(|(key, _)| key.0 == self.node.as_str())
-            .filter_map(|(_, display)| display.external.as_ref())
-            .filter(|file| file.agent_opened)
-            .map(|file| file.grant.clone())
-            .collect()
+    /// The grants of the outside files of this machine whose View is open
+    /// now, wherever it stands, each with whether an agent opened one of its
+    /// Views itself: what hided may keep a place for
+    /// (`hided/src/outside_files.rs`). A file the operator clicked, and one a
+    /// pane with no agent opened, is false.
+    pub fn outside_grants(&self) -> std::collections::HashMap<String, bool> {
+        let mut grants = std::collections::HashMap::new();
+        for (key, display) in self.every_view() {
+            if let Some(file) = display.external.as_ref()
+                && key.0 == self.node.as_str()
+            {
+                *grants.entry(file.grant.clone()).or_default() |= file.agent_opened;
+            }
+        }
+        grants
     }
 
     fn check_action_request(
@@ -548,10 +552,13 @@ impl Runtime {
             // the lane open, or the tab in pair view, where the paired pane's
             // own View stands the desk beside it even while it is drawn
             // alone (D-53). A closed lane stays closed, and the tray's count
-            // and the To look at mark say a tab came (B2).
+            // and the To look at mark say a tab came (B2). With no screen
+            // attached nobody sees any tray, whatever pane was in front when
+            // the last one left.
             let in_view = match &place {
                 Place::Tray(tab) => {
-                    self.watched_caller(&key, pane_id)
+                    self.ui_attached
+                        && self.watched_caller(&key, pane_id)
                         && (self.tray_in_view(&key, tab)
                             || self.pair_left_of(&key, tab).as_deref() == Some(pane_id))
                 }
@@ -973,7 +980,7 @@ impl Runtime {
                 // look at (B2).
                 let unseen = match place {
                     Place::Shelf | Place::Desk => true,
-                    Place::Tray(tab) => !self.tray_in_view(key, tab),
+                    Place::Tray(tab) => !(self.ui_attached && self.tray_in_view(key, tab)),
                 };
                 if unseen
                     && expected_browser_area.is_none()

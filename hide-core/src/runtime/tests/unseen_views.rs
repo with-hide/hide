@@ -1140,12 +1140,20 @@ fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
     );
     assert_eq!(outside_source(&guard, &shell), None);
 
-    // What hided may keep a place for is every file an agent opened and none
-    // the operator or a plain shell did (`agent_outside_grants`).
+    // What hided may keep a place for is told by every open View, with
+    // whether an agent opened it, which none the operator or a plain shell
+    // opened is (`outside_grants`).
     let kept: std::collections::HashSet<String> = ["a1", "a2", "a3", "a4", "b1"]
         .map(|byte| byte.repeat(16))
         .into();
-    assert_eq!(guard.agent_outside_grants(), kept);
+    let grants = guard.outside_grants();
+    let agents: std::collections::HashSet<String> = grants
+        .iter()
+        .filter(|(_, agent)| **agent)
+        .map(|(grant, _)| grant.clone())
+        .collect();
+    assert_eq!(agents, kept);
+    assert!(grants.len() > kept.len(), "{grants:?}");
 
     // A closed tab names nothing.
     let notes = guard
@@ -1178,7 +1186,7 @@ fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
         guard.browser_route_source(&node, &checkout, &notes, load),
         None
     );
-    assert!(!guard.agent_outside_grants().contains(&"a3".repeat(16)));
+    assert!(!guard.outside_grants().contains_key(&"a3".repeat(16)));
 }
 
 /// A pane's `N views` lists its Views newest open first, whether or not the

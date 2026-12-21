@@ -8,6 +8,7 @@
 //! it is for: a line of its own on no list, in its bot's folder, with its
 //! Memory and agent, under the same seat caps (ADR 0068, ADR 0071).
 
+use hide_desk::permission::ChoiceKind;
 use hide_peer_protocol::bots::{self, Bot, SeatNow, SeatState};
 use hide_peer_protocol::core::CoreMessage;
 use serde_json::json;
@@ -16,8 +17,11 @@ use super::Order;
 use crate::desk::thread_store::ThreadLine;
 use crate::desk::thread_store::away::{AskedEnd, AskedSeat, ELSEWHERE};
 use crate::latest_file::Written;
-use crate::model::{DeskItem, DeskReplyState, DeskThreadOpener};
-use crate::peer_machines::PeerMachine;
+use crate::model::{
+    DeskAgentState, DeskApprovalState, DeskCardKind, DeskItem, DeskOption, DeskReplyState,
+    DeskThreadOpener, DeskTurnLine,
+};
+use crate::peer_machines::{PeerMachine, PeerOpenedBy};
 use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
 
@@ -36,19 +40,34 @@ fn told_code(code: &str) -> &str {
     }
 }
 
-/// A failure of this machine's own store, which says nothing of a message:
-/// it is not answered, and comes again.
+/// This machine's Hide started a moment ago and has not read yet what the
+/// message needs: whether Hide Bot runs, or whether its bot's agent can.
+const STARTING: &str = "desk_starting";
+/// The bots of this machine could not be read, which says nothing of one.
+const BOTS_UNREADABLE: &str = "desk_bots_unreadable";
+/// A card or a question no longer waits: it was answered, or its turn ended.
+pub(super) const NOT_WAITING: &str = "desk_ask_not_waiting";
+
+/// A failure of this machine's own store, a start that has not read it all
+/// yet, or a stop on its way to the seat, which says nothing of a message: it
+/// is not answered, and comes again.
 pub(crate) fn passes(code: &str) -> bool {
     matches!(
         code,
-        "desk_thread_unavailable" | "desk_threads_unreadable" | "desk_thread_unsaved"
+        "desk_thread_unavailable"
+            | "desk_threads_unreadable"
+            | "desk_thread_unsaved"
+            | STARTING
+            | BOTS_UNREADABLE
+            | super::away::STOPPING
     )
 }
 
 /// What a hidden seat was last told to do, as the calling core was told it.
 #[derive(Clone, Debug)]
 pub(super) struct SeatTold {
-    rev: u64,
+    /// Which doing it is since this start ([`bots::seat_now_id`]).
+    n: u64,
     now: SeatNow,
     taken: bool,
 }
@@ -57,8 +76,104 @@ pub(super) struct SeatTold {
 /// composed: the bots, and each hidden seat's doing by its line.
 #[derive(Default)]
 pub(super) struct Asked {
+    /// When this start told the first, which names its doings apart from
+    /// another start's.
+    start: u64,
     bots: Vec<Bot>,
     seats: std::collections::BTreeMap<u64, SeatTold>,
+}
+
+/// The id of the card or the question that came at `at_ms` as item `item` of
+/// a hidden seat, as its calling core names it: the time keeps it apart from
+/// one a stop lost before its item was on disk.
+fn ask_id(item: u64, at_ms: u64) -> String {
+    format!("{item}.{at_ms}")
+}
+
+/// The longest a card crosses with: half of what a seat's telling holds
+/// ([`SeatNow::valid`]), so the words before it and a question always fit
+/// beside it.
+const CROSSING_CARD_BYTES: usize = hide_peer_protocol::frame::MAX_MESSAGE / 4;
+
+/// An approval as it crosses to the thread its seat works for, whole: none
+/// for one a message cannot carry whole, since a person allows only what
+/// they can read.
+pub(super) fn crossing_card(
+    id: String,
+    (kind, command): (DeskCardKind, &str),
+    (folder, reason): (Option<&str>, Option<&str>),
+    (runs, plan_runs): (&[String], &[String]),
+    options: &[DeskOption],
+) -> Option<bots::Card> {
+    let whole = |text: &str| {
+        let text = text.replace("\r\n", "\n");
+        (bots::words(&text, bots::MAX_CARD_TEXT_BYTES) == text).then_some(text)
+    };
+    let part = |text: Option<&str>| match text {
+        Some(text) => whole(text).map(Some),
+        None => Some(None),
+    };
+    let lines = |lines: &[String]| lines.iter().map(|line| whole(line)).collect::<Option<_>>();
+    let card = bots::Card {
+        id,
+        kind: match kind {
+            DeskCardKind::Command => bots::CardKind::Command,
+            DeskCardKind::Edit => bots::CardKind::Edit,
+            DeskCardKind::Read => bots::CardKind::Read,
+            DeskCardKind::Other => bots::CardKind::Other,
+        },
+        command: whole(command)?,
+        folder: part(folder)?,
+        reason: part(reason)?,
+        runs: lines(runs)?,
+        plan_runs: lines(plan_runs)?,
+        options: options
+            .iter()
+            .map(|option| bots::Choice {
+                id: option.id.clone(),
+                kind: match option.kind {
+                    ChoiceKind::AllowOnce => bots::ChoiceKind::AllowOnce,
+                    ChoiceKind::AllowAlways => bots::ChoiceKind::AllowAlways,
+                    ChoiceKind::RejectOnce => bots::ChoiceKind::RejectOnce,
+                    ChoiceKind::RejectAlways => bots::ChoiceKind::RejectAlways,
+                    ChoiceKind::Other => bots::ChoiceKind::Other,
+                },
+                name: bots::label(&option.name, bots::MAX_NAME_CHARS),
+            })
+            .collect(),
+    };
+    let whole = card.valid()
+        && serde_json::to_vec(&card).is_ok_and(|bytes| bytes.len() <= CROSSING_CARD_BYTES);
+    whole.then_some(card)
+}
+
+/// Whether `doing` says nothing `told` did not: the words on the way to a
+/// card go with it, and what the turn writes while it waits is told by its
+/// reply.
+fn tells_the_same(told: &SeatNow, doing: &SeatNow) -> bool {
+    (told.state, &told.agent, &told.model, &told.effort)
+        == (doing.state, &doing.agent, &doing.model, &doing.effort)
+        && told.cards == doing.cards
+        && told.question == doing.question
+}
+
+/// What turn `turn` wrote on its way to what it asks a person: its words
+/// since the call before the one that asks.
+fn words_before(turn: &super::Turn) -> Option<String> {
+    let text = turn.answer.text();
+    let since = |at: usize| text.get(at..).map_or("", str::trim);
+    let start = turn
+        .lines
+        .lines
+        .iter()
+        .filter(|line| matches!(line, DeskTurnLine::Tool { .. }))
+        .map(DeskTurnLine::at)
+        .filter(|at| !since(*at).is_empty())
+        .max()
+        .unwrap_or(0);
+    Some(since(start))
+        .filter(|words| !words.is_empty())
+        .map(|words| bots::words(words, bots::MAX_LIVE_BYTES))
 }
 
 /// Whether hidden seat `asked` holds a reply its calling core does not have,
@@ -117,13 +232,14 @@ impl Runtime {
     /// or project.
     pub(crate) fn desk_bots_told(&self, key: &str) -> Option<Vec<Bot>> {
         self.desk_calling_device(key).ok()?;
-        if self.desk.worker.is_none()
-            || !self.desk.stored.settings.enabled
-            || self.desk.bots.unreadable.is_some()
-        {
-            return Some(Vec::new());
+        match self.desk_posts() {
+            // Told once it stands: an empty list says Hide Bot is off.
+            super::DeskPosts::Waking => None,
+            super::DeskPosts::On if self.desk.bots.unreadable.is_none() => {
+                Some(self.desk_own_bots())
+            }
+            super::DeskPosts::On | super::DeskPosts::Off => Some(Vec::new()),
         }
-        Some(self.desk_own_bots())
     }
 
     fn desk_own_bots(&self) -> Vec<Bot> {
@@ -161,6 +277,7 @@ impl Runtime {
         };
         let mut moved = self.desk.asked.bots != told;
         self.desk.asked.bots = told;
+        self.desk_asked_behind();
         let mut now = Vec::new();
         for line in self.desk.threads.lines() {
             if let Some(asked) = &line.asked {
@@ -171,62 +288,177 @@ impl Runtime {
             .asked
             .seats
             .retain(|number, _| now.iter().any(|(line, _)| line == number));
+        if self.desk.asked.start == 0 {
+            self.desk.asked.start = crate::links::now_ms();
+        }
         for (number, doing) in now {
-            match self.desk.asked.seats.get_mut(&number) {
-                Some(told) if told.now == doing => {}
-                Some(told) => {
-                    told.rev += 1;
-                    told.now = doing;
-                    told.taken = false;
-                    moved = true;
-                }
-                // A seat at rest since before this start tells nothing new.
-                None => {
-                    let rests = doing.state == SeatState::Resting;
-                    moved |= !rests;
-                    self.desk.asked.seats.insert(
-                        number,
-                        SeatTold {
-                            rev: crate::links::now_ms(),
-                            now: doing,
-                            taken: rests,
-                        },
-                    );
-                }
-            }
+            // The first of a start is told whatever it is, a seat at rest
+            // too: that it came to rest, or that a card went with its turn,
+            // may not have been taken before the stop, and the calling
+            // thread would read at work, or hold the card, for good. Once a
+            // start for each of at most `ASKED_SEATS_MAX` seats.
+            let n = match self.desk.asked.seats.get(&number) {
+                Some(told) if tells_the_same(&told.now, &doing) => continue,
+                Some(told) => told.n + 1,
+                None => 1,
+            };
+            self.desk.asked.seats.insert(
+                number,
+                SeatTold {
+                    n,
+                    now: doing,
+                    taken: false,
+                },
+            );
+            moved = true;
         }
         if moved {
             self.desk_peers_wake();
         }
     }
 
+    /// Keeps on each hidden seat's line whether work of its last message goes
+    /// on after its turn, as its agent's record says it left some running
+    /// (`SeatReport::Running`) or the agent began a turn by itself; written
+    /// when it moves alone.
+    fn desk_asked_behind(&mut self) {
+        let moved: Vec<(u64, bool)> = self
+            .desk
+            .threads
+            .lines()
+            .filter_map(|line| {
+                let asked = line.asked.as_ref()?;
+                let behind = asked.said.iter().all(|said| said.end.is_some())
+                    && self
+                        .desk
+                        .seats
+                        .of(line.number)
+                        .and_then(|seat| self.desk.seats.get(seat))
+                        .is_some_and(|seat| seat.turn.is_some() || seat.running.named());
+                (behind != asked.behind).then_some((line.number, behind))
+            })
+            .collect();
+        for (line, behind) in moved {
+            if let Some(asked) = self
+                .desk
+                .threads
+                .line_mut(line)
+                .and_then(|line| line.asked.as_mut())
+            {
+                asked.behind = behind;
+            }
+            self.desk.threads.line_changed(line);
+        }
+    }
+
     /// What hidden seat `line` does now, as its calling core is told it.
     fn desk_asked_now(&self, line: &ThreadLine, asked: &AskedSeat) -> SeatNow {
         let works = asked.said.iter().any(|said| said.end.is_none());
-        let writes = self
+        let seat = self
             .desk
             .seats
             .of(line.number)
-            .and_then(|seat| self.desk.seats.get(seat))
-            .is_some_and(|seat| seat.turn.is_some() && seat.host.open);
+            .and_then(|seat| self.desk.seats.get(seat));
+        let writes = seat.is_some_and(|seat| seat.turn.is_some() && seat.host.open);
+        let question = line.ask.as_ref().map(|ask| bots::Question {
+            id: ask_id(ask.item, ask.at_ms),
+            text: bots::words(&ask.question, bots::MAX_CARD_TEXT_BYTES),
+            choices: ask
+                .choices
+                .iter()
+                .take(bots::MAX_OPTIONS)
+                .map(|choice| bots::label(choice, bots::MAX_NAME_CHARS))
+                .collect(),
+        });
+        let approvals = seat.map_or(&[][..], |seat| seat.approvals.as_slice());
+        let asks = question.is_some() || !approvals.is_empty();
         let state = match (works, writes) {
-            (false, _) => SeatState::Resting,
-            (true, true) => SeatState::Thinking,
+            _ if asks => SeatState::Asking,
+            (_, true) => SeatState::Thinking,
             (true, false) => SeatState::Waiting,
+            (false, false) if asked.behind => SeatState::Waiting,
+            (false, false) => SeatState::Resting,
         };
         let label = |value: &Option<String>| {
             value
                 .as_deref()
                 .map(|value| bots::label(value, bots::MAX_NAME_CHARS))
         };
-        SeatNow {
+        let mut now = SeatNow {
             state,
             agent: line.agent.map(|agent| agent.as_str().to_owned()),
             model: label(&line.model),
             effort: label(&line.effort),
-            words: None,
+            words: seat
+                .and_then(|seat| seat.turn.as_ref())
+                .filter(|_| asks)
+                .and_then(words_before),
             cards: Vec::new(),
-            question: None,
+            question,
+        };
+        // The oldest that fit one message; the next goes as one is settled.
+        for approval in approvals {
+            let Some(card) = self.desk_asked_card(line.number, approval) else {
+                continue;
+            };
+            now.cards.push(card);
+            if !now.valid() {
+                now.cards.pop();
+                break;
+            }
+        }
+        now
+    }
+
+    /// Card `approval` of hidden seat `line` as its calling core is told it.
+    fn desk_asked_card(&self, line: u64, approval: &super::Approval) -> Option<bots::Card> {
+        let items = &self.desk.threads.body(line)?.conversation.items;
+        let DeskItem::Approval {
+            card,
+            command,
+            folder,
+            reason,
+            runs,
+            plan_runs,
+            options,
+            ..
+        } = items.iter().find(|item| item.id() == approval.item)?
+        else {
+            return None;
+        };
+        crossing_card(
+            ask_id(approval.item, approval.since_ms),
+            (*card, command),
+            (folder.as_deref(), reason.as_deref()),
+            (runs, plan_runs),
+            options,
+        )
+    }
+
+    /// Whether what a bot here asks a person reaches them in the thread of
+    /// device `key`: not while it is connected with a build that would show
+    /// none of it. One that is away hears of it once it is back.
+    pub(super) fn desk_asks_cross(&self, key: &str) -> bool {
+        self.peer_keyed(key)
+            .map_or(true, |machine| !machine.connected || machine.bot_asks)
+    }
+
+    /// Whether what a message to bot `bot` rests on is still being read,
+    /// this machine's Hide having just started: its agent's check, in seat
+    /// `line` or in the one the message is to open.
+    pub(super) fn desk_bot_starting(&self, line: Option<&ThreadLine>, bot: &str) -> bool {
+        let reads = |agent| {
+            !self.kit_states.contains_key(self.node.as_str())
+                || self.desk_agent_state(agent) == DeskAgentState::Checking
+        };
+        let agent = match line {
+            Some(line) => line.runs_next().0,
+            None => self.desk_post_selection(bot, None).agent,
+        };
+        match agent {
+            Some(agent) => reads(agent),
+            // It takes the first that can, which none is known to yet.
+            None => crate::desk::AdapterId::all().any(reads),
         }
     }
 
@@ -273,11 +505,13 @@ impl Runtime {
                 .into_iter()
                 .collect());
         }
-        if self.desk.worker.is_none() || !self.desk.stored.settings.enabled {
-            return Err("desk_off".into());
+        match self.desk_posts() {
+            super::DeskPosts::Off => return Err("desk_off".into()),
+            super::DeskPosts::Waking => return Err(STARTING.into()),
+            super::DeskPosts::On => {}
         }
-        if self.desk.threads.unreadable() {
-            return Err("desk_threads_unreadable".into());
+        if self.desk.bots.unreadable.is_some() {
+            return Err(BOTS_UNREADABLE.into());
         }
         let bot = self.desk.bots.live(Some(&said.bot))?.id.clone();
         // Its words stand in the seat's file, and a stop came before the
@@ -297,6 +531,8 @@ impl Runtime {
             if !asked.keep(id.to_owned(), item) {
                 return Err("desk_queued_full".into());
             }
+            // A turn of it that stop cut is gone.
+            self.desk.threads.settle_asked(line, item);
             self.desk_changed();
             return Ok(self
                 .desk
@@ -304,6 +540,9 @@ impl Runtime {
                 .changed_written(line)
                 .into_iter()
                 .collect());
+        }
+        if self.desk_bot_starting(known.and_then(|line| self.desk.threads.line(line)), &bot) {
+            return Err(STARTING.into());
         }
         let line = match known {
             Some(line) => {
@@ -352,6 +591,12 @@ impl Runtime {
         id: &str,
         said: &bots::Said,
     ) -> Result<(), &'static str> {
+        let crosses = self
+            .desk
+            .threads
+            .line(line)
+            .and_then(|line| line.asked.as_ref())
+            .is_some_and(|asked| self.desk_asks_cross(&asked.key));
         // A turn that failed or whose process ended waits for no press here:
         // the calling side was told how it ended and writes again.
         if let Some(held) = self.desk.threads.line_mut(line) {
@@ -380,7 +625,11 @@ impl Runtime {
                     to: said.bot.clone(),
                     n,
                 }),
-                prompt: Some(format!("{}\n\n{NO_APPROVAL}", said.prompt)),
+                prompt: Some(if crosses {
+                    said.prompt.clone()
+                } else {
+                    format!("{}\n\n{NO_APPROVAL}", said.prompt)
+                }),
                 placed: None,
             },
         )?;
@@ -445,6 +694,7 @@ impl Runtime {
                 thread,
                 said: Vec::new(),
                 stopped: None,
+                behind: false,
             }),
             model: selection.model,
             effort: selection.effort,
@@ -488,12 +738,14 @@ impl Runtime {
         let oldest = held
             .iter()
             .filter(|line| {
-                line.asked.as_ref().is_some_and(|asked| {
-                    asked
-                        .said
-                        .iter()
-                        .all(|said| said.end == Some(AskedEnd::Told))
-                })
+                line.ask.is_none()
+                    && line.asked.as_ref().is_some_and(|asked| {
+                        !asked.behind
+                            && asked
+                                .said
+                                .iter()
+                                .all(|said| said.end == Some(AskedEnd::Told))
+                    })
             })
             .min_by_key(|line| line.last_at_ms)
             .map(|line| line.number)
@@ -536,29 +788,16 @@ impl Runtime {
             self.desk_threads_leave(&[line], super::seats::Close::ThreadDeleted)
                 .unwrap_or_default()
         } else {
-            // What has not started ends unanswered; the turn under way ends
-            // as its agent stops.
-            let waiting: Vec<u64> = match self.desk.threads.body_mut(line) {
-                Some(body) => std::mem::take(&mut body.queued)
-                    .into_iter()
-                    .map(|message| message.id)
-                    .collect(),
-                None => return Err("desk_thread_unavailable".into()),
-            };
-            for item in waiting {
-                self.desk_asked_ended(line, item, |id| AskedEnd::Reply {
-                    id,
-                    item: None,
-                    reason: None,
-                    cut: true,
-                });
+            if !self.desk_asked_halt(line) {
+                return Err("desk_thread_unavailable".into());
             }
-            self.desk_stop(line);
-            if let Some(held) = self.desk.threads.line_mut(line) {
-                held.paused = false;
-                if let Some(asked) = &mut held.asked {
-                    asked.stopped = Some(id.to_owned());
-                }
+            if let Some(asked) = self
+                .desk
+                .threads
+                .line_mut(line)
+                .and_then(|line| line.asked.as_mut())
+            {
+                asked.stopped = Some(id.to_owned());
             }
             self.desk
                 .threads
@@ -568,6 +807,219 @@ impl Runtime {
         };
         self.desk_changed();
         Ok(written)
+    }
+
+    /// Hidden seat `line` works on nothing any more: what has not started
+    /// ends unanswered, and the turn under way ends as its agent stops.
+    /// `false` while its words are away.
+    fn desk_asked_halt(&mut self, line: u64) -> bool {
+        let waiting: Vec<u64> = match self.desk.threads.body_mut(line) {
+            Some(body) => std::mem::take(&mut body.queued)
+                .into_iter()
+                .map(|message| message.id)
+                .collect(),
+            None => return false,
+        };
+        for item in waiting {
+            self.desk_asked_ended(line, item, |id| AskedEnd::Reply {
+                id,
+                item: None,
+                reason: None,
+                cut: true,
+            });
+        }
+        self.desk_stop(line);
+        if let Some(held) = self.desk.threads.line_mut(line) {
+            held.paused = false;
+        }
+        self.desk.threads.changed(line);
+        true
+    }
+
+    /// The paired devices, their grants or their builds moved: a device
+    /// whose pairing or grant here ended keeps no hidden seat, one whose
+    /// grant is paused has its work stopped, and what waits for a person of
+    /// one connected with a build that shows none of it is refused.
+    /// `before` is what stood until now, none at a start: a device a message
+    /// came from before this core was told that it may open this machine is
+    /// no device that ended. Whether any seat moved.
+    pub(super) fn desk_asked_peers_moved(&mut self, before: Option<&[PeerMachine]>) -> bool {
+        let stood = |key: &str| {
+            before.is_none_or(|before| {
+                before
+                    .iter()
+                    .any(|machine| machine.key == key && machine.opened_by.is_some())
+            })
+        };
+        let mut over = Vec::new();
+        let mut paused = Vec::new();
+        let mut unasked = Vec::new();
+        for line in self.desk.threads.lines() {
+            let Some(asked) = &line.asked else {
+                continue;
+            };
+            let opened_by = self
+                .peer_keyed(&asked.key)
+                .ok()
+                .and_then(|machine| machine.opened_by);
+            match opened_by {
+                Some(PeerOpenedBy::Active) => {
+                    if !self.desk_asks_cross(&asked.key) {
+                        unasked.push(line.number);
+                    }
+                }
+                Some(PeerOpenedBy::Paused) => paused.push(line.number),
+                None if stood(&asked.key) => over.push(line.number),
+                None => {}
+            }
+        }
+        let moved = !(over.is_empty() && paused.is_empty() && unasked.is_empty());
+        if !over.is_empty() {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.asked_seats_over",
+                "seats": over.len(),
+            }));
+            let _ = self.desk_threads_leave(&over, super::seats::Close::ThreadDeleted);
+        }
+        for line in paused {
+            let works = self
+                .desk
+                .threads
+                .line(line)
+                .and_then(|line| line.asked.as_ref())
+                .is_some_and(|asked| asked.said.iter().any(|said| said.end.is_none()));
+            // What works has its words in memory.
+            if works {
+                self.desk_asked_halt(line);
+            }
+            if let Some(seat) = self.desk.seats.of(line) {
+                self.desk_seat_close(seat, super::seats::Close::GrantPaused);
+            }
+            self.desk.threads.close_ask(line);
+        }
+        for line in unasked {
+            self.desk_asked_unasked(line);
+        }
+        moved
+    }
+
+    /// What hidden seat `line` waits on a person for is refused and closed:
+    /// no one is shown it.
+    fn desk_asked_unasked(&mut self, line: u64) {
+        if let Some(seat) = self.desk.seats.of(line)
+            && let Some(held) = self.desk.seats.get_mut(seat)
+        {
+            for approval in std::mem::take(&mut held.approvals) {
+                self.order(Order::Seat(
+                    seat,
+                    super::SeatOrder::Answer {
+                        outcome: super::outcome(refusing(&approval.options)),
+                        rpc_id: approval.rpc_id,
+                    },
+                ));
+                self.set_approval(line, approval.item, DeskApprovalState::Closed, None, None);
+            }
+        }
+        self.desk.threads.close_ask(line);
+    }
+
+    /// The person's answer to a card or a question of hidden seat `seat` of
+    /// device `key`: checked and applied here, once. The same one again
+    /// changes nothing and is answered the same way, and one for a card
+    /// settled since is refused.
+    pub(super) fn desk_asked_answer(
+        &mut self,
+        key: &str,
+        granted: bool,
+        seat: &str,
+        answer: &bots::Answer,
+    ) -> Result<Vec<Written>, String> {
+        if !granted {
+            return Err(crate::access::MACHINE_NOT_PERMITTED.into());
+        }
+        if !answer.valid() {
+            return Err("invalid_request".into());
+        }
+        let line = self.desk_asked_thread(key, seat).ok_or(NOT_WAITING)?;
+        let asks = self
+            .desk
+            .threads
+            .line(line)
+            .and_then(|line| line.ask.as_ref())
+            .is_some_and(|ask| ask_id(ask.item, ask.at_ms) == answer.to);
+        let waits = self
+            .desk
+            .seats
+            .of(line)
+            .and_then(|seat| self.desk.seats.get(seat))
+            .and_then(|seat| {
+                seat.approvals
+                    .iter()
+                    .find(|approval| ask_id(approval.item, approval.since_ms) == answer.to)
+            })
+            .map(|approval| approval.item);
+        if asks {
+            self.desk.threads.close_ask(line);
+        } else if let Some(item) = waits {
+            self.desk_answer(
+                line,
+                super::ApprovalPayload {
+                    thread: Some(line),
+                    id: item,
+                    option: answer.option.clone(),
+                    text: answer.text.clone(),
+                },
+            )?;
+        } else if !self.desk_asked_answered(line, answer) {
+            return Err(NOT_WAITING.into());
+        }
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.asked_answered",
+            "peer": key.get(..16).unwrap_or(key),
+            "seat": seat,
+            "seat_line": line,
+            "card": waits,
+        }));
+        let written = self
+            .desk
+            .threads
+            .changed_written(line)
+            .into_iter()
+            .collect();
+        self.desk_changed();
+        Ok(written)
+    }
+
+    /// Whether `answer` is the one a card of hidden seat `line` was settled
+    /// with: it came again, its answer lost on the way.
+    fn desk_asked_answered(&self, line: u64, answer: &bots::Answer) -> bool {
+        let Some(body) = self.desk.threads.body(line) else {
+            return false;
+        };
+        let item = answer
+            .to
+            .split_once('.')
+            .and_then(|(item, _)| item.parse::<u64>().ok());
+        body.conversation.items.iter().any(|one| match one {
+            DeskItem::Approval {
+                id,
+                state: DeskApprovalState::Allowed | DeskApprovalState::Rejected,
+                options,
+                answer: pressed,
+                ..
+            } if Some(*id) == item => {
+                let named = answer.option.as_ref().and_then(|option| {
+                    options
+                        .iter()
+                        .find(|offered| offered.id == *option)
+                        .map(|offered| offered.name.clone())
+                });
+                *pressed == named
+            }
+            _ => false,
+        })
     }
 
     /// The message hidden seat `line` holds as `item` ended as `end` says of
@@ -585,35 +1037,64 @@ impl Runtime {
                     .find(|said| said.item == item && said.end.is_none())
             })
         {
-            said.end = Some(end(format!("{}/end", said.id)));
+            said.end = Some(end(bots::end_id(&said.id)));
         }
         self.desk.threads.line_changed(line);
     }
 
-    /// The turn that answered message `message` of hidden seat `line` ended
-    /// with item `reply`; `done` when it finished.
-    pub(super) fn desk_asked_turn_ended(
-        &mut self,
-        line: u64,
-        message: Option<u64>,
-        reply: Option<u64>,
-        done: bool,
-    ) {
-        if self
-            .desk
-            .threads
-            .line(line)
-            .is_none_or(|line| line.asked.is_none())
-        {
+    /// The turn of hidden seat `line` ended with item `reply`; `done` when
+    /// it finished. It ends the message it answered; a turn its agent began
+    /// by itself answered none, and its reply goes as the seat's own words,
+    /// as a guest's of this machine joins its thread.
+    pub(super) fn desk_asked_turn_ended(&mut self, line: u64, reply: Option<u64>, done: bool) {
+        let Some((held, body)) = self.desk.threads.parts_mut(line) else {
             return;
-        }
-        if let Some(message) = message {
-            self.desk_asked_ended(line, message, |id| AskedEnd::Reply {
+        };
+        let Some(asked) = held.asked.as_mut() else {
+            return;
+        };
+        if let Some(item) = asked.under_way(body).map(|said| said.item) {
+            self.desk_asked_ended(line, item, |id| AskedEnd::Reply {
                 id,
                 item: reply,
                 reason: None,
                 cut: !done,
             });
+        } else if let Some(reply) = reply {
+            if !asked.wrote(reply, !done) {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.asked_words_dropped",
+                    "seat_line": line,
+                    "reply": reply,
+                }));
+            }
+            self.desk.threads.line_changed(line);
+        }
+    }
+
+    /// The message, by its item, whose turn hidden seat `line` runs.
+    pub(super) fn desk_asked_under_way(&self, line: u64) -> Option<u64> {
+        let (line, body) = self.desk.threads.parts(line)?;
+        Some(line.asked.as_ref()?.under_way(body)?.item)
+    }
+
+    /// The turn of hidden seat `line` that just ended is told a refusal
+    /// next, in a turn that goes on with message `item`, so that is not over.
+    pub(super) fn desk_asked_goes_on(&mut self, line: u64, item: u64) {
+        if let Some(said) = self
+            .desk
+            .threads
+            .line_mut(line)
+            .and_then(|line| line.asked.as_mut())
+            .and_then(|asked| {
+                asked.said.iter_mut().find(|said| {
+                    said.item == item && matches!(said.end, Some(AskedEnd::Reply { .. }))
+                })
+            })
+        {
+            said.end = None;
+            self.desk.threads.line_changed(line);
         }
     }
 
@@ -651,7 +1132,9 @@ impl Runtime {
             if line.asked.is_none() || line.queued == 0 {
                 continue;
             }
-            if self.desk_thread_blocked(line).is_some() || line.held() {
+            if !self.desk.stored.settings.enabled {
+                ends.push((line.number, "desk_off"));
+            } else if self.desk_thread_blocked(line).is_some() || line.held() {
                 ends.push((line.number, "agent_not_ready"));
             } else if line.line_since_ms.is_some_and(|since| {
                 now.saturating_sub(since) >= crate::runtime::automations::SEAT_WAIT_MS
@@ -675,8 +1158,7 @@ impl Runtime {
                 continue;
             }
             for item in over.into_iter().map(|message| message.id) {
-                self.desk_asked_ended(line, item, |id| AskedEnd::Refused {
-                    id,
+                self.desk_asked_ended(line, item, |_| AskedEnd::Refused {
                     reason: code.to_owned(),
                 });
             }
@@ -697,41 +1179,55 @@ impl Runtime {
         changed
     }
 
-    /// The agent of hidden seat `seat` asks for an approval. Until the card
-    /// crosses to the thread it works for (PRD bot-other-device 5), it is
+    /// The agent of hidden seat `seat` asks for an approval, whose card goes
+    /// to the thread it works for. One no person can be shown there is
     /// refused at once with the agent's own refusing option, so no turn waits
-    /// on a card no one can see; the bot is told so in every prompt
-    /// ([`NO_APPROVAL`]) and says in its reply what it could not do.
+    /// on it: the calling device runs a Hide that shows none (the bot is told
+    /// so in every prompt, [`NO_APPROVAL`]), or the card does not cross
+    /// whole.
     pub(super) fn desk_asked_refuses(
         &mut self,
         seat: usize,
         thread: u64,
         rpc_id: &serde_json::Value,
-        options: &[hide_desk::permission::Choice],
+        (kind, card): (DeskCardKind, &hide_desk::permission::Card),
+        options: &[DeskOption],
     ) -> bool {
-        if self
+        let Some(asked) = self
             .desk
             .threads
             .line(thread)
-            .is_none_or(|line| line.asked.is_none())
-        {
+            .and_then(|line| line.asked.as_ref())
+        else {
             return false;
-        }
-        let refusing = options
-            .iter()
-            .find(|option| option.kind == hide_desk::permission::ChoiceKind::RejectOnce)
-            .map(|option| option.id.as_str());
+        };
+        let why = if !self.desk_asks_cross(&asked.key) {
+            "update_needed"
+        } else if crossing_card(
+            "0".to_owned(),
+            (kind, &card.command),
+            (card.folder.as_deref(), card.reason.as_deref()),
+            (&card.runs, &card.plan_runs),
+            options,
+        )
+        .is_none()
+        {
+            "too_long"
+        } else {
+            return false;
+        };
         self.order(Order::Seat(
             seat,
             super::SeatOrder::Answer {
                 rpc_id: rpc_id.clone(),
-                outcome: super::outcome(refusing),
+                outcome: super::outcome(refusing(options)),
             },
         ));
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.asked_approval_refused",
             "seat_line": thread,
+            "reason": why,
         }));
         true
     }
@@ -780,9 +1276,11 @@ impl Runtime {
                 Some(named) if self.node == named => true,
                 Some(_) => return Err("desk_call_third_device".into()),
             };
-            let said = turn
-                .message
-                .and_then(|message| asked.said.iter().find(|said| said.item == message))
+            // A turn its agent began by itself answers no message, and calls
+            // no one, as a guest's of this machine.
+            let said = self
+                .desk_asked_under_way(line.number)
+                .and_then(|item| asked.said.iter().find(|said| said.item == item))
                 .ok_or("desk_talk_none")?;
             if !machine.connected {
                 return Err("machine_unavailable".into());
@@ -809,27 +1307,44 @@ impl Runtime {
     /// each of its hidden seats does now, that it does not have yet.
     pub(super) fn desk_asked_outbox(&self, key: &str) -> Vec<CoreMessage> {
         let mut out = Vec::new();
+        let asks = self.desk_asks_cross(key);
         for line in self.desk.threads.lines() {
             let Some(asked) = line.asked.as_ref().filter(|asked| asked.key == key) else {
                 continue;
             };
-            // A seat's doing before its ends: a reply is the last word of it.
-            if let Some(told) = self
+            // The seat's doing after the ends, so a card of its next turn
+            // stands under the reply of the turn before it; but before the
+            // end of the turn that asked its question, which says whether
+            // that reply concludes the talk (`desk_talk_kept_open`).
+            let told = self
                 .desk
                 .asked
                 .seats
                 .get(&line.number)
                 .filter(|told| !told.taken)
-            {
-                out.push(CoreMessage::BotSeat {
-                    id: seat_told_id(&asked.seat, told.rev),
+                .map(|told| CoreMessage::BotSeat {
+                    id: self.desk_seat_told_id(asked, told),
                     seat: asked.seat.clone(),
                     now: told.now.clone(),
                 });
-            }
+            let asked_first = line.ask.as_ref().is_some_and(|ask| {
+                asked.said.iter().any(|said| {
+                    matches!(&said.end, Some(AskedEnd::Reply { item, .. })
+                        if item.is_none_or(|item| item > ask.item))
+                })
+            });
+            let (first, last) = if asked_first {
+                (told, None)
+            } else {
+                (None, told)
+            };
+            out.extend(first);
             for said in &asked.said {
                 match &said.end {
                     None | Some(AskedEnd::Told) => {}
+                    // One that could not ask the person takes it as told and
+                    // asks no one: it waits for the device's next Hide.
+                    Some(AskedEnd::Lost { .. }) if !asks => {}
                     Some(AskedEnd::Lost { id }) => out.push(CoreMessage::BotLost {
                         id: id.clone(),
                         seat: asked.seat.clone(),
@@ -856,8 +1371,14 @@ impl Runtime {
                     }
                 }
             }
+            out.extend(last);
         }
         out
+    }
+
+    /// The id `told` goes under, of hidden seat `asked`.
+    fn desk_seat_told_id(&self, asked: &AskedSeat, told: &SeatTold) -> String {
+        bots::seat_now_id(&asked.seat, self.desk.asked.start, told.n)
     }
 
     /// Item `item` of hidden seat `line` as a reply crosses; none while the
@@ -910,7 +1431,7 @@ impl Runtime {
                 .asked
                 .seats
                 .get(&line.number)
-                .is_some_and(|told| seat_told_id(&asked.seat, told.rev) == id);
+                .is_some_and(|told| self.desk_seat_told_id(asked, told) == id);
             let said = asked.said.iter().position(|said| match &said.end {
                 Some(AskedEnd::Reply { id: end, .. } | AskedEnd::Lost { id: end }) => end == id,
                 // A refusal is sent under the message's own id.
@@ -980,6 +1501,10 @@ impl Runtime {
             }));
             return None;
         }
+        if self.desk.threads.unreadable() && message.bot_message_id().is_some() {
+            // Whose seat it names cannot be told, so nothing is refused.
+            return Some(Err("desk_threads_unreadable".into()));
+        }
         Some(match message {
             CoreMessage::BotTaken { id } => {
                 self.desk_bot_acked(key, id, None);
@@ -1000,16 +1525,21 @@ impl Runtime {
             }
             CoreMessage::BotStop { id, seat, gone } => self.desk_asked_stop(key, id, seat, *gone),
             CoreMessage::BotReply {
-                seat, said, reply, ..
+                id,
+                seat,
+                said,
+                reply,
             } => self
-                .desk_away_replied(key, seat, said, reply)
+                .desk_away_replied(key, id, (seat, said), reply)
                 .map(|()| self.desk.threads.save_index_written().into_iter().collect()),
-            CoreMessage::BotSeat { seat, now, .. } => self
-                .desk_away_seat_told(key, seat, now)
-                .map(|()| Vec::new()),
-            // Taken once the calling side can ask the person about it.
-            CoreMessage::BotLost { .. } | CoreMessage::BotAnswer { .. } => {
-                Err("update_needed".into())
+            CoreMessage::BotSeat { id, seat, now } => self
+                .desk_away_seat_told(key, id, seat, now)
+                .map(|()| self.desk.threads.save_index_written().into_iter().collect()),
+            CoreMessage::BotLost { id, seat, said } => self
+                .desk_away_lost(key, id, (seat, said))
+                .map(|()| self.desk.threads.save_index_written().into_iter().collect()),
+            CoreMessage::BotAnswer { seat, answer, .. } => {
+                self.desk_asked_answer(key, granted, seat, answer)
             }
             _ => return None,
         })
@@ -1036,17 +1566,29 @@ impl Runtime {
     /// The thread whose words `message` needs in memory before it is taken.
     pub(crate) fn desk_bot_message_thread(&self, key: &str, message: &CoreMessage) -> Option<u64> {
         match message {
-            CoreMessage::BotSaid { seat, .. } | CoreMessage::BotStop { seat, .. } => {
-                self.desk_asked_thread(key, seat)
-            }
-            CoreMessage::BotReply { seat, .. } => {
+            CoreMessage::BotSaid { seat, .. }
+            | CoreMessage::BotStop { seat, .. }
+            | CoreMessage::BotAnswer { seat, .. } => self.desk_asked_thread(key, seat),
+            CoreMessage::BotReply { seat, .. } | CoreMessage::BotLost { seat, .. } => {
                 self.desk_away_thread(key, seat).map(|(thread, _)| thread)
+            }
+            // A seat's doing is read against the thread's words only where a
+            // card or a question stands in one of them.
+            CoreMessage::BotSeat { seat, now, .. } => {
+                let (thread, bot) = self.desk_away_thread(key, seat)?;
+                let stands = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .and_then(|line| line.away_seat(&bot))
+                    .is_some_and(|seat| !seat.cards.is_empty());
+                (stands || !now.cards.is_empty() || now.question.is_some()).then_some(thread)
             }
             CoreMessage::BotRefused { id, .. } => self.desk.threads.lines().find_map(|line| {
                 line.away
                     .iter()
                     .filter_map(|bot| bot.seat.as_ref())
-                    .any(|seat| seat.key == key && seat.said.iter().any(|said| said.id == *id))
+                    .any(|seat| seat.key == key && seat.sent(id))
                     .then_some(line.number)
             }),
             _ => None,
@@ -1055,13 +1597,17 @@ impl Runtime {
 
     /// Everything about bots that waits to go to device `key`: its list of
     /// this machine's bots, whole, and the messages not answered yet.
-    pub(crate) fn desk_bot_outbox(&self, key: &str) -> crate::core_calls::BotOutbox {
+    /// Nothing a bot did here goes to a device that may not open this
+    /// machine now (`granted`, as [`Self::desk_bot_message`] takes it).
+    pub(crate) fn desk_bot_outbox(&self, key: &str, granted: bool) -> crate::core_calls::BotOutbox {
         let messages = if self
             .peer_keyed(key)
             .is_ok_and(|machine| machine.connected && machine.bot_talk)
         {
             let mut messages = self.desk_away_outbox(key);
-            messages.extend(self.desk_asked_outbox(key));
+            if granted {
+                messages.extend(self.desk_asked_outbox(key));
+            }
             messages
         } else {
             Vec::new()
@@ -1073,8 +1619,8 @@ impl Runtime {
     }
 }
 
-/// What every prompt of a hidden seat ends with while an approval cannot
-/// cross to the thread it works for.
+/// What a prompt of a hidden seat ends with while the calling device runs a
+/// Hide that shows no approval of another device.
 const NO_APPROVAL: &str = "[You work here for a conversation on another of the operator's devices. A \
 command that needs the operator's approval is refused at once here, and `hide thread ask` cannot \
 reach them: say in your reply what you could not do and what you need.]";
@@ -1090,6 +1636,10 @@ fn writer_of(said: &bots::Said) -> DeskThreadOpener {
     }
 }
 
-fn seat_told_id(seat: &str, rev: u64) -> String {
-    format!("{seat}/now/{rev}")
+/// The option that refuses this one request, as the agent offers it.
+fn refusing(options: &[DeskOption]) -> Option<&str> {
+    options
+        .iter()
+        .find(|option| option.kind == ChoiceKind::RejectOnce)
+        .map(|option| option.id.as_str())
 }
