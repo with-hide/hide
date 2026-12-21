@@ -1,4 +1,7 @@
-use crate::{event::Event, limits::*};
+use crate::{
+    event::{Cap, Event},
+    limits::*,
+};
 use hide_relay_protocol::{
     admission::{DeviceHello, Refusal, ServerMessage},
     frame::Frame,
@@ -11,7 +14,7 @@ use tokio_tungstenite::tungstenite::Message;
 pub(crate) struct Rejection {
     pub reason: Refusal,
     pub event: &'static str,
-    pub cap: Option<&'static str>,
+    pub cap: Option<Cap>,
 }
 impl Rejection {
     pub fn new(reason: Refusal, event: &'static str) -> Self {
@@ -21,7 +24,7 @@ impl Rejection {
             cap: None,
         }
     }
-    pub fn cap(reason: Refusal, cap: &'static str) -> Self {
+    pub fn cap(reason: Refusal, cap: Cap) -> Self {
         Self {
             reason,
             event: "cap_exceeded",
@@ -144,7 +147,7 @@ pub(crate) enum PushCap {
     Allowed,
     /// Over the named cap; `log` is true for the first refusal in its window.
     Over {
-        cap: &'static str,
+        cap: Cap,
         log: bool,
     },
 }
@@ -160,6 +163,9 @@ pub(crate) struct State {
     next_socket: u64,
     /// The relay-wide queued data bytes, one permit per byte.
     queued_bytes: Arc<Semaphore>,
+    /// Envelope bytes queued to a recipient since the last `forwarded_bytes`
+    /// line, the whole relay together.
+    forwarded: u64,
     peers: HashMap<u64, Peer>,
     rooms: HashMap<String, Room>,
     usage: HashMap<String, Usage>,
@@ -179,6 +185,7 @@ impl State {
             fcm_enabled: false,
             next_socket: 0,
             queued_bytes: Arc::new(Semaphore::new(limits.queued_bytes)),
+            forwarded: 0,
             peers: HashMap::new(),
             rooms: HashMap::new(),
             usage: HashMap::new(),
@@ -209,23 +216,23 @@ impl State {
         self.rates
             .retain(|_, rate| now.saturating_sub(rate.started) < IP_WINDOW);
         if !self.rates.contains_key(&ip) && self.rates.len() >= self.limits.ip_records {
-            return Err(Rejection::cap(Refusal::RateLimit, "ip_records"));
+            return Err(Rejection::cap(Refusal::RateLimit, Cap::IpRecords));
         }
         let rate = self.rates.entry(ip).or_insert(Rate {
             started: now,
             count: 0,
         });
         if rate.count >= self.limits.connections_per_ip {
-            return Err(Rejection::cap(Refusal::RateLimit, "connections_per_ip"));
+            return Err(Rejection::cap(Refusal::RateLimit, Cap::ConnectionsPerIp));
         }
         rate.count += 1;
         if self.peers.len() >= self.limits.connections {
-            return Err(Rejection::cap(Refusal::ConnectionLimit, "connections"));
+            return Err(Rejection::cap(Refusal::ConnectionLimit, Cap::Connections));
         }
         self.next_socket = self
             .next_socket
             .checked_add(1)
-            .ok_or(Rejection::cap(Refusal::ConnectionLimit, "socket_ids"))?;
+            .ok_or(Rejection::cap(Refusal::ConnectionLimit, Cap::SocketIds))?;
         let id = self.next_socket;
         self.peers.insert(
             id,
@@ -259,7 +266,7 @@ impl State {
             self.rooms.contains_key(room) || now.saturating_sub(usage.started) < DAY
         });
         if !self.usage.contains_key(&hello.room) && self.usage.len() >= self.limits.room_records {
-            return Err(Rejection::cap(Refusal::ConnectionLimit, "room_records"));
+            return Err(Rejection::cap(Refusal::ConnectionLimit, Cap::RoomRecords));
         }
         self.usage
             .entry(hello.room.clone())
@@ -289,12 +296,12 @@ impl State {
             .get_mut(&room)
             .ok_or(Rejection::new(Refusal::DeviceOffline, "device_offline"))?;
         if entry.phones.len() >= self.limits.phones_per_room {
-            return Err(Rejection::cap(Refusal::RoomLimit, "phones_per_room"));
+            return Err(Rejection::cap(Refusal::RoomLimit, Cap::PhonesPerRoom));
         }
         let connection = entry
             .next_connection
             .checked_add(1)
-            .ok_or(Rejection::cap(Refusal::RoomLimit, "connection_ids"))?;
+            .ok_or(Rejection::cap(Refusal::RoomLimit, Cap::ConnectionIds))?;
         let device = entry.device;
         let protocol = entry.protocol;
         // A failed announcement refuses the joining socket without changing
@@ -308,7 +315,7 @@ impl State {
             .control_capacity
             .clone()
             .try_acquire_owned()
-            .map_err(|_| Rejection::cap(Refusal::ConnectionLimit, "control_queue"))?;
+            .map_err(|_| Rejection::cap(Refusal::ConnectionLimit, Cap::ControlQueue))?;
         self.control(device, ServerMessage::PeerJoined { connection })?;
         let entry = self.rooms.get_mut(&room).ok_or(invalid())?;
         entry.next_connection = connection;
@@ -349,10 +356,14 @@ impl State {
             }
             _ => return Err(invalid()),
         };
-        self.charge(id, &room, bytes.len() as u64, now)?;
+        let size = bytes.len() as u64;
+        self.charge(id, &room, size, now)?;
         match target {
             Some(target) => match self.send(target, Message::Binary(bytes.into())) {
-                Ok(()) => Ok(Vec::new()),
+                Ok(()) => {
+                    self.forwarded = self.forwarded.saturating_add(size);
+                    Ok(Vec::new())
+                }
                 // A phone cannot evict the device by flooding its queue. Its
                 // refusal releases membership and queues PeerLeft separately.
                 Err(error) if sending_phone => Err(error),
@@ -383,10 +394,7 @@ impl State {
                 .bytes_per_room_per_day
                 .saturating_sub(usage.bytes)
         {
-            return Err(Rejection::cap(
-                Refusal::DailyLimit,
-                "bytes_per_room_per_day",
-            ));
+            return Err(Rejection::cap(Refusal::DailyLimit, Cap::BytesPerRoomPerDay));
         }
         usage.bytes += size;
         self.peer_mut(id)?.bytes += size;
@@ -416,7 +424,7 @@ impl State {
         // so one noisy room cannot hold the whole relay at its ceiling.
         if self.push_second.count >= self.push.per_second {
             return over(
-                "pushes_per_second",
+                Cap::PushesPerSecond,
                 self.push_second.spend(self.push.per_second).unwrap_err(),
             );
         }
@@ -427,10 +435,10 @@ impl State {
                 .pushes_minute
                 .spend(self.push.per_room_per_minute)
                 .unwrap_err();
-            return over("pushes_per_room_per_minute", log);
+            return over(Cap::PushesPerRoomPerMinute, log);
         }
         if let Err(log) = usage.pushes.spend(self.push.per_room_per_day) {
-            return over("pushes_per_room_per_day", log);
+            return over(Cap::PushesPerRoomPerDay, log);
         }
         usage.pushes_minute.count += 1;
         self.push_second.count += 1;
@@ -448,6 +456,11 @@ impl State {
         }
         self.concurrent_logged = Some(now);
         true
+    }
+
+    /// The count since the last call, which starts again at zero.
+    pub fn take_forwarded(&mut self) -> u64 {
+        std::mem::take(&mut self.forwarded)
     }
 
     pub fn set_push_limits(&mut self, push: PushLimits) {
@@ -479,9 +492,9 @@ impl State {
     fn send(&self, id: u64, message: Message) -> Result<(), Rejection> {
         let peer = self.peers.get(&id).ok_or(invalid())?;
         let (capacity, cap) = if matches!(message, Message::Binary(_)) {
-            (&peer.data_capacity, "outbound_queue")
+            (&peer.data_capacity, Cap::OutboundQueue)
         } else {
-            (&peer.control_capacity, "control_queue")
+            (&peer.control_capacity, Cap::ControlQueue)
         };
         let capacity = capacity
             .clone()
@@ -496,7 +509,7 @@ impl State {
                             .try_acquire_many_owned(len)
                             .ok()
                     })
-                    .ok_or(Rejection::cap(Refusal::ConnectionLimit, "queued_bytes"))?,
+                    .ok_or(Rejection::cap(Refusal::ConnectionLimit, Cap::QueuedBytes))?,
             ),
             _ => None,
         };
@@ -567,7 +580,7 @@ impl State {
                                     bytes: None,
                                 })
                                 .map_err(|_| {
-                                    Rejection::cap(Refusal::ConnectionLimit, "control_queue")
+                                    Rejection::cap(Refusal::ConnectionLimit, Cap::ControlQueue)
                                 })
                         });
                     if let Err(error) = result {

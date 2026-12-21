@@ -240,7 +240,9 @@ impl Fixture {
             .lock()
             .unwrap()
             .iter()
-            .filter(|e| e.event == "cap_exceeded" && e.cap == Some(name))
+            .filter(|e| {
+                e.event == "cap_exceeded" && serde_json::json!(e.cap) == serde_json::json!(name)
+            })
             .count()
     }
     pub fn cap(&self, name: &str) {
@@ -249,7 +251,8 @@ impl Fixture {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|e| e.event == "cap_exceeded" && e.cap == Some(name)),
+                .any(|e| e.event == "cap_exceeded"
+                    && serde_json::json!(e.cap) == serde_json::json!(name)),
             "missing cap event {name}"
         );
     }
