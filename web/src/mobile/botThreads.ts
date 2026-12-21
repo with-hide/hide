@@ -9,6 +9,10 @@
 // core takes it once.
 
 import { sameParts, takenParts, type SentParts } from "../sentParts";
+import { translate } from "../i18n/translator";
+import { keepAnswered } from "../answeredHere";
+import { answeredElsewhere } from "../components/desk/post-menu";
+import { answeredThread } from "../deskQuote";
 import { startBox, type BotPick, type ThreadStart } from "../deskBoxes";
 import { outgoing } from "../deskComposer";
 import type { TalkMoreAnswer } from "../components/desk/bot-talk";
@@ -258,7 +262,9 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   // Talk mode's mark goes only to a computer that keeps it: an older one refuses a send field it does not know.
   // The bots picked with `@` whose name the words still hold go by id, to a computer that takes them (PRD bot-to-bot-talk 3).
   const to = state.botTalks ? pickedBots(press.draft?.bots, press.text) : [];
-  const sent = call(id, sendCall(box, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
+  // An answer to another thread's question goes to that thread, from whichever box it was written in.
+  const answers = spoken ? null : answeredThread(draft?.quote);
+  const sent = call(id, sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
 }
@@ -312,8 +318,13 @@ function askReceipt(from: StartBox, box: string, kept: string, sent: Unanswered,
  * on as a reply to the thread it made, whose page takes the place of the new one's.
  */
 function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | null): void {
-  const { files, botDrafts } = usePhone.getState();
+  const { files, botDrafts, answeredHere, botTalk } = usePhone.getState();
   const now = botDrafts[box];
+  const quote = sent.draft?.quote;
+  const answered = sent.spoken ? null : answeredThread(quote);
+  if (quote && answered !== null) {
+    patch({ answeredHere: keepAnswered(answeredHere, { box, thread: answered, text: answeredElsewhere(quote, translate, sent.draft?.text ?? ""), mentions: [], after: botTalk?.page?.items.at(-1)?.id ?? null }) });
+  }
   const taken = takenParts(sent, now, files);
   patch({ botSending: null });
   setBotDraft(box, { text: taken.draft ? "" : (now?.text ?? ""), quote: taken.draft || now?.quote === sent.draft?.quote ? undefined : now?.quote, next: taken.draft || now?.next === sent.agent ? undefined : now?.next });

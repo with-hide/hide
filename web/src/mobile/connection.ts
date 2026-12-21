@@ -1026,6 +1026,11 @@ export function sendReply(text: string): boolean {
   return sent;
 }
 
+/** `×` or `되돌리기` on question `id` agent `key`'s session put to the operator, kept by the computer. */
+export function foldSessionAsk(key: AgentKey, id: string, status: "open" | "dismissed"): void {
+  send({ type: "session_ask_fold", device_id: key.device_id, pane_id: key.pane_id, id, status });
+}
+
 /**
  * A key tapped over the terminal. Keys tapped faster than the computer answers wait in order, at most `MAX_WAITING_KEYS`, and each
  * is sent once the one before it was taken, so `↓ ↓ Enter` picks the row two down however slow the link. Whatever waits is

@@ -25,11 +25,13 @@ import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
+import { answeredIn } from "./answeredHere";
+import { questionQuote } from "./deskQuote";
 import { bottomAsks, newestCards, replyCards } from "./autoCard";
 import { AutomationForm } from "./AutomationForm";
 import type { DraftValues } from "./automationDraft";
 import { callAutomations } from "./automationCall";
-import { BottomAskCard, ReplyAutomationCards, type DraftRegistration } from "./components/desk/auto-card";
+import { useBottomAsks, ReplyAutomationCards, type DraftRegistration } from "./components/desk/auto-card";
 import { AutomationDialog, botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
 import { draftAddCall } from "./automationDraft";
 import { callDeskThreads } from "./deskThreadCall";
@@ -180,18 +182,23 @@ function useAutomationCards(botId: string, conversation: number | null, items: r
     </AutomationDialog>
   );
   const asks = useMemo(() => bottomAsks(automations, botId, t), [automations, botId, t]);
-  const foot = asks.length === 0 ? null : asks.map((ask) => (
-    <BottomAskCard
-      key={`${ask.kind}:${ask.automation.id}`}
-      ask={ask}
-      zone={zone}
-      presses={{
-        onAnswer: (one, choice) => answerAsk(one.thread, one.item, choice),
-        onResume: (id) => actions.automation("resume", id),
-        onThread: (thread) => actions.openDeskThread(thread, botId),
-      }}
-    />
-  ));
+  const key = botBox(botId);
+  const answering = useUiStore((state) => state.deskBoxes[key]?.quote?.asks ?? null);
+  const sent = useUiStore((state) => state.answeredHere);
+  const answered = useMemo(() => answeredIn(sent, key, items.at(-1)?.id ?? null), [sent, key, items]);
+  const foot = useBottomAsks({
+    asks, answered, answering, zone,
+    presses: {
+      onAnswer: (one, choice) => answerAsk(one.thread, one.item, choice),
+      onResume: (id) => actions.automation("resume", id),
+      onThread: (thread) => actions.openDeskThread(thread, botId),
+      onWrite: (one) => { if (one.id !== null) useUiStore.getState().setDeskBox(key, { quote: questionQuote({ id: one.id, text: one.question, at_unix_ms: one.at }, one.thread) }); },
+      onFold: (id, status) => {
+        if (status === "dismissed" && answering === id) useUiStore.getState().setDeskBox(key, { quote: null });
+        actions.deskAskFold(id, status);
+      },
+    },
+  });
   return { under, foot, dialog: <>{confirm.dialog}{draftDialog}</> };
 }
 

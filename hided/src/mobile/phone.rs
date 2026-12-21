@@ -1524,6 +1524,9 @@ async fn run(
     // It folds a thread's question card in the core (`bot_ask_fold`), so a
     // fold stands on every screen; to an older one the phone shows no `×`.
     hello["ask_fold"] = json!(true);
+    // It puts a question an agent's session asked away (`session_ask_fold`);
+    // to an older one the phone shows no `×` over an agent's reply bar.
+    hello["session_ask_fold"] = json!(true);
     // It takes a person's `@` of bots and `3번 더` (`to`, `talk_more`; PRD
     // bot-to-bot-talk), which a computer before it refuses.
     hello["bot_talk"] = json!(true);
@@ -1945,6 +1948,21 @@ async fn handle(
                         &format!("bot_ask_fold:{reason}"),
                     );
                 }
+            }
+            None
+        }
+        "session_ask_fold" => {
+            match session_ask_fold_event(message, projection) {
+                Some(event) => {
+                    if mobile.config.core.dispatch(event).is_err() {
+                        refusal_logged(
+                            "scope.refused",
+                            Some(phone_id),
+                            "session_ask_fold:unavailable",
+                        );
+                    }
+                }
+                None => refusal_logged("scope.refused", Some(phone_id), "session_ask_fold"),
             }
             None
         }
@@ -3156,6 +3174,27 @@ fn human_turn_action(message: &Value, projection: &Projection) -> Option<Vec<u8>
     Some(event.to_string().into_bytes())
 }
 
+/// A phone's `×` or `되돌리기` on a question of a listed agent's session: the
+/// desktop's own `session_missed_status`, for the session the row names, never
+/// one the phone says.
+fn session_ask_fold_event(message: &Value, projection: &Projection) -> Option<Vec<u8>> {
+    let id = message.get("id")?.as_str()?;
+    let status = message
+        .get("status")?
+        .as_str()
+        .filter(|status| matches!(*status, "open" | "dismissed"))?;
+    let agent = projection.find(&key_of(message)?)?;
+    if status == "dismissed" && !agent.open_asks.iter().any(|ask| ask.id == id) {
+        return None;
+    }
+    let session = agent.asking_session.as_ref()?;
+    let event = json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "session_missed_status",
+        "payload": {"session": session, "id": id, "status": status},
+    });
+    Some(event.to_string().into_bytes())
+}
+
 #[derive(Debug, Eq, PartialEq)]
 enum Wake {
     Dispatch(Vec<u8>),
@@ -3760,6 +3799,45 @@ mod tests {
             ..PhoneMeta::default()
         };
         assert!(meta_frame(&none).get("machines").is_none());
+    }
+
+    /// The phone names the row and the question; the session is the row's own,
+    /// so `되돌리기` still finds it once the row lists no question.
+    #[test]
+    fn a_phone_puts_a_listed_question_away_in_the_session_its_row_names() {
+        let projected = |row: Value| {
+            super::super::projection::project(&json!({"navigator": {"agents": [row]}}), "test-node")
+        };
+        let row = json!({
+            "pane_id": "w1:p1", "group": "needs_you", "mark": "turn", "identity_label": "task",
+            "agent_kind": "claude", "session_id": "s", "changed_at_unix_ms": 1,
+            "status_code": "idle", "demand": "none",
+        });
+        let mut asks = row.clone();
+        asks["open_asks"] = json!({
+            "session": {"device_id": "d", "agent": "claude", "session_id": "asked"},
+            "items": [{"id": "q1", "text": "Deploy?", "at_unix_ms": 5}],
+        });
+        let asking = projected(asks);
+        let message = |id: &str, status: &str| {
+            json!({"type": "session_ask_fold", "device_id": "test-node", "pane_id": "w1:p1",
+                   "id": id, "status": status})
+        };
+        let event = |message: &Value, projection: &Projection| {
+            session_ask_fold_event(message, projection)
+                .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
+        };
+        let away = event(&message("q1", "dismissed"), &asking).unwrap();
+        assert_eq!(away["kind"], "session_missed_status");
+        assert_eq!(
+            away["payload"],
+            json!({"session": {"device_id": "d", "agent": "claude", "session_id": "asked"},
+                   "id": "q1", "status": "dismissed"})
+        );
+        assert_eq!(event(&message("q9", "dismissed"), &asking), None);
+        assert_eq!(event(&message("q1", "gone"), &asking), None);
+        let back = event(&message("q1", "open"), &projected(row.clone())).unwrap();
+        assert_eq!(back["payload"]["session"]["session_id"], "s");
     }
 
     #[test]

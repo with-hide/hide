@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QUOTE_LINE_MAX, quoteOf, quotedText, splitQuote, threadQuote } from "./deskQuote";
+import { QUOTE_LINE_MAX, quoteOf, quotedText, sessionAnswer, splitQuote, splitSessionAnswer, threadQuote } from "./deskQuote";
 import type { DeskItem } from "./snapshot";
 
 describe("a quoted reply (PRD Hide Bot 2 D-29, B14)", () => {
@@ -34,5 +34,14 @@ describe("a new post quoting a thread (인용해 말하기, mission-135)", () =>
     const text = quotedText({ item: 3, who: "Hide", at_ms: 0, line: "둘 다 열려 있어요.", thread: 9 }, "Hide · 20:41", "고쳐 줘");
     expect(text).toBe("> [Hide · 20:41](#thread-9-item-3)\n> 둘 다 열려 있어요.\n\n고쳐 줘");
     expect(splitQuote(text)).toEqual({ quote: { head: "Hide · 20:41", thread: 9, item: 3, line: "둘 다 열려 있어요." }, words: "고쳐 줘" });
+  });
+});
+
+describe("an answer to a session's question", () => {
+  it("is typed as the question on one line, then the words, and read back as the two", () => {
+    const typed = sessionAnswer("다시 돌릴까요?\n(12분 걸려요)", "질문에 답함", "응, 돌려 줘\n끝나면 알려 줘");
+    expect(typed).toBe("> [질문에 답함] 다시 돌릴까요? (12분 걸려요)\n\n응, 돌려 줘\n끝나면 알려 줘");
+    expect(splitSessionAnswer(typed)).toEqual({ answers: { head: "질문에 답함", line: "다시 돌릴까요? (12분 걸려요)" }, words: "응, 돌려 줘\n끝나면 알려 줘" });
+    expect(splitSessionAnswer("> 그냥 인용\n\n말")).toEqual({ answers: null, words: "> 그냥 인용\n\n말" });
   });
 });
