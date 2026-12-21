@@ -8211,7 +8211,7 @@ mod tests {
     /// doorbell rings the bell.
     #[test]
     fn a_failing_owed_ask_is_bounded_and_still_rings_the_bell() {
-        let mut owing = Owing::start(vec![
+        let owing = Owing::start(vec![
             hide_node_link::LinkError::Unknown("slow".into()),
             hide_node_link::LinkError::Unknown("slow".into()),
             hide_node_link::LinkError::Unknown("slow".into()),
@@ -8264,7 +8264,6 @@ mod tests {
         // Move the recipient's state past `handed_at_unix_ms` (turn ended after pull),
         // and rest past the 30 s quiet period so the bell is eligible.
         let turn_ended = owing.later;
-        owing.bell.observe("done", 2);
         crate::runtime::delivery::tests::observe_turn_ended(
             &mut owing.bell.runtime.lock().unwrap(),
             "recipient",
@@ -8348,14 +8347,12 @@ mod tests {
         observe_panes_at_rest(
             &mut bell.runtime.lock().unwrap(),
             &[
-                ("pulled-a", "done", 2),
-                ("pulled-b", "done", 2),
-                ("recipient", "idle", 2),
+                ("pulled-a", "done", 2, "pulled-a-native"),
+                ("pulled-b", "done", 2, "pulled-b-native"),
+                ("recipient", "idle", 2, "recipient-native"),
             ],
             turn_ended,
         );
-        // Restore `recipient`'s native session identity so Bell's fake engine
-        // (`recipient-native`) matches when ringing `recipient`.
         {
             let mut guard = bell.runtime.lock().unwrap();
             let mut ledger = (*guard.delivery_state().unwrap()).clone();
@@ -8367,21 +8364,19 @@ mod tests {
             letter_a.recipient = pulled_a;
             letter_a.handed_at_unix_ms = Some(pulled_at);
             letter_a.bell_sent = true;
-            letter_a.bell_attempts = 1;
+            letter_a.bell_attempts = Some(1);
             let mut letter_b = template;
             letter_b.id = "letter-902".into();
             letter_b.recipient = pulled_b;
             letter_b.handed_at_unix_ms = Some(pulled_at);
             letter_b.bell_sent = true;
-            letter_b.bell_attempts = 1;
+            letter_b.bell_attempts = Some(1);
             // Put the pulled letters ahead of `bell.letter` so `settle_owed`
             // and `settle_owed_before_ring` encounter them first.
             ledger.letters.insert(0, letter_b);
             ledger.letters.insert(0, letter_a);
             guard.publish_delivery(Arc::new(ledger), false);
         }
-        // Re-observe `recipient` with its original `recipient-native` session.
-        bell.observe("idle", 2);
         let mut doorbell = Doorbell::default();
         bell.pass(&mut doorbell, start);
         assert_eq!(
@@ -8412,7 +8407,6 @@ mod tests {
         let mut owing = Owing::start(Vec::new());
         // Direct confirm succeeded before the hook could call `owed::clear`.
         owing.bell.ack(&owing.bell.letter);
-        owing.bell.observe("done", 2);
         crate::runtime::delivery::tests::observe_turn_ended(
             &mut owing.bell.runtime.lock().unwrap(),
             "recipient",

@@ -4610,30 +4610,34 @@ pub(crate) mod tests {
         runtime.observe_delivery_laid(node.as_str(), &payload, None, None);
     }
 
-    /// Observes `sender` plus each `(pane, status, seq)` at rest with a turn
-    /// ended at `turn_at` and nothing waiting for the operator.
+    /// Observes `sender` plus each `(pane, status, seq, native_session)` at
+    /// rest with a turn ended at `turn_at` and nothing waiting for the
+    /// operator.
     pub(crate) fn observe_panes_at_rest(
         runtime: &mut Runtime,
-        panes: &[(&str, &str, u64)],
+        panes: &[(&str, &str, u64, &str)],
         turn_at: u64,
     ) {
         let mut agents = vec![json!({
             "id":"sender","pane_id":"sender","agent":"codex",
             "agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"
         })];
-        for (pane, status, seq) in panes {
+        for (pane, status, seq, native) in panes {
             agents.push(json!({
                 "id": pane, "pane_id": pane, "agent": "codex",
                 "agent_status": status, "state_change_seq": seq,
-                "lineage_session": format!("{pane}-session"),
+                "lineage_session": crate::engine::tokens::session_digest(native),
             }));
         }
         let payload: SessionSnapshotPayload =
             serde_json::from_value(json!({ "agents": agents })).unwrap();
         let node = runtime.node.clone();
         runtime.observe_delivery_laid(node.as_str(), &payload, None, None);
-        for (pane, _, _) in panes {
-            read_nothing_waits(runtime.delivery_observations.get_mut(*pane).unwrap());
+        for (pane, _, _, _) in panes {
+            let observation = runtime.delivery_observations.get_mut(*pane).unwrap();
+            read_nothing_waits(observation);
+            observation.last_input_at_unix_ms = 0;
+            observation.last_submit_at_unix_ms = 0;
             observe_turn_ended(runtime, pane, turn_at);
         }
     }
