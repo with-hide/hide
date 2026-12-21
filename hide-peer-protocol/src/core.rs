@@ -9,7 +9,8 @@
 //! D-60): a machine's own work that waits on a person, for the machines
 //! that may open it, each computer's seat, and a notification handed to
 //! the computer someone is at, and, from a machine to a machine it runs
-//! work on, the names that work goes by.
+//! work on, the names that work goes by, and what a thread of one machine
+//! and a bot of the other say to each other ([`crate::bots`]).
 //!
 //! The list grows by kind, as the management messages do: a later message
 //! names the capability it came with in `contracts/peer-link.json`, and a
@@ -19,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bots::{Answer, Bot, Reply, Said, SeatNow};
 use crate::frame::{self, FrameError};
 
 /// Whether an agent is named by its registration or by its pane.
@@ -80,6 +82,12 @@ pub struct Agent {
 /// `unread` while that machine still reads it, `unreadable`, or null where
 /// no project of it holds the path. It is sent only to a machine whose
 /// hello named [`crate::hello::PROJECT_KIND`].
+///
+/// `bot_call` is a bot of the asking machine, at work in a hidden seat for a
+/// thread of the answering one, calling a bot in that thread
+/// ([`crate::bots::Call`]): the answering core owns the thread and its count.
+/// It names no one, since the seat says who calls. It is sent only to a
+/// machine whose hello named [`crate::hello::BOT_TALK`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
@@ -90,6 +98,7 @@ pub enum Ask {
     Usage,
     Catalog,
     Project,
+    BotCall,
 }
 
 /// The first message of a [`crate::StreamKind::Store`] stream: the
@@ -215,6 +224,63 @@ pub enum CoreMessage {
         names: Vec<WorkName>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         work: Vec<Work>,
+    },
+    /// The sending machine's Hide Bot bots, whole each time, for a machine
+    /// that may open it (PRD bot-other-device): once on each stream and
+    /// whenever one changes; empty while Hide Bot is off there. The reader
+    /// keeps it only of a machine it opens.
+    Bots { bots: Vec<Bot> },
+    /// A message to a bot of the reading machine, from a thread of the
+    /// sending one, which holds an active grant to open the reader. `seat`
+    /// names the hidden seat it goes to, made by the first message to it;
+    /// the sending core makes that name and it is never used again.
+    BotSaid { id: String, seat: String, said: Said },
+    /// What message `id` asked is on the reader's disk: it is not sent
+    /// again. The answer to every bot message with an id.
+    BotTaken { id: String },
+    /// The reader keeps nothing of message `id`, and why, as the code a
+    /// local call is refused with: a call this refuses costs its talk
+    /// nothing. A refused [`Self::BotReply`], [`Self::BotLost`] or
+    /// [`Self::BotSeat`] says `bot_seat_unknown`, and the seat is let go.
+    BotRefused { id: String, reason: String },
+    /// The turn that answered [`Self::BotSaid`] `said` ended with a reply.
+    /// Each `said` taken ends in exactly one of this, [`Self::BotLost`] and
+    /// a later [`Self::BotRefused`] of it.
+    BotReply {
+        id: String,
+        seat: String,
+        said: String,
+        reply: Reply,
+    },
+    /// The work `said` asked is gone, its machine having stopped under it:
+    /// nothing there goes on with it, and a person is asked.
+    BotLost {
+        id: String,
+        seat: String,
+        said: String,
+    },
+    /// What the seat does now, the latest only: a later one replaces one
+    /// not yet taken.
+    BotSeat {
+        id: String,
+        seat: String,
+        now: SeatNow,
+    },
+    /// A person's answer to a card or a question of the seat. One already
+    /// answered or gone is refused `desk_ask_not_waiting`.
+    BotAnswer {
+        id: String,
+        seat: String,
+        answer: Answer,
+    },
+    /// Stops the seat's turn and what waits behind it; with `gone`, the
+    /// thread no longer needs the seat (it was deleted, or the bot left it)
+    /// and the reader forgets it.
+    BotStop {
+        id: String,
+        seat: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        gone: bool,
     },
 }
 
@@ -457,7 +523,7 @@ pub fn valid_phone_name(phone: &str) -> bool {
 }
 
 impl CoreMessage {
-    pub const TYPES: [&'static str; 13] = [
+    pub const TYPES: [&'static str; 22] = [
         "letter",
         "letter_taken",
         "letter_refused",
@@ -471,6 +537,15 @@ impl CoreMessage {
         "notice_state",
         "phone_paired",
         "work_names",
+        "bots",
+        "bot_said",
+        "bot_taken",
+        "bot_refused",
+        "bot_reply",
+        "bot_lost",
+        "bot_seat",
+        "bot_answer",
+        "bot_stop",
     ];
 
     /// `None` for a type this build does not know.

@@ -41,6 +41,7 @@ pub const CAPABILITIES: &[&str] = &[
     AGENT_CATALOG,
     PROJECT_KIND,
     PEER_UPDATE,
+    BOT_TALK,
 ];
 
 /// A connection may run over SSH: this build names each
@@ -98,6 +99,13 @@ pub const PROJECT_KIND: &str = "project_kind";
 /// does not name it: that build honours an ask only where the two cannot
 /// connect, and the asking machine says to update it on that machine.
 pub const PEER_UPDATE: &str = "peer_update";
+
+/// A thread here may talk with a bot of a machine this one opens, and a
+/// bot here may work for a thread of a machine that opens it (PRD
+/// bot-other-device): this build tells such a machine its bots, and reads
+/// and answers every message of [`crate::bots`]. A machine sends none of
+/// them to one that does not name it, whose bots it therefore lists nowhere.
+pub const BOT_TALK: &str = "bot_talk";
 
 /// How a machine's Hide takes an update, as its app says
 /// ([`HelloFrame::Updates`]).
