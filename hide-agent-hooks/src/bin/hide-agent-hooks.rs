@@ -1144,7 +1144,8 @@ fn run_hook(arguments: &[String], started: Instant) {
         .map(Duration::from_millis)
         .map_or(INTAKE_BUDGET, |budget| budget.min(INTAKE_BUDGET));
     let delivery_deadline = started + intake_budget;
-    let memory_deadline = (started + hide_agent_hooks::memory::MEMORY_BUDGET).min(delivery_deadline);
+    let memory_deadline =
+        (started + hide_agent_hooks::memory::MEMORY_BUDGET).min(delivery_deadline);
     let memory_injection = arguments
         .iter()
         .any(|argument| argument == "--memory-injection")

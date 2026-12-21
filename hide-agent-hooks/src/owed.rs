@@ -591,7 +591,14 @@ mod tests {
     fn clear_removes_only_matching_confirmed_ids() {
         let home = tempfile::tempdir().unwrap();
         let folder = folder_of_home(home.path());
-        owe(home.path(), "w1:p1", "s1", &ids(&["letter-1", "letter-2"]), NOW).unwrap();
+        owe(
+            home.path(),
+            "w1:p1",
+            "s1",
+            &ids(&["letter-1", "letter-2"]),
+            NOW,
+        )
+        .unwrap();
         // Another session does not clear s1's record.
         clear_in(&folder, "w1:p1", "s2", &ids(&["letter-1", "letter-2"]));
         assert_eq!(count(&folder), 1);
