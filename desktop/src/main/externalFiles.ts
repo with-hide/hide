@@ -14,7 +14,8 @@
 // Where each file lies is remembered on this computer alone, in the app's
 // data folder, readable by its user only (`outsideFilesPath`), so the tabs
 // outlive a restart of the app asleep; nothing of it reaches the core, the
-// log, a phone or another computer.
+// log, a phone or another computer. hided keeps the place of a file an agent
+// opened itself, for those (`hided/src/outside_files.rs`).
 //
 // The shell names the grants its tabs use on every sync, and one no tab names
 // is forgotten, so closing a tab ends what it may read (B14). A reload of the
@@ -580,9 +581,9 @@ export class ExternalFiles {
   /**
    * The first `limit` bytes of the file, or with `file` (a relative name with
    * `/` between its parts) of a file in its folder that its page names, and
-   * the file's whole size: a read another computer's screen or a phone makes
-   * when it shows the agent's View, made now each time, so nothing is copied
-   * or kept (`hided/src/mobile/looks.rs`). It wakes the file as showing its
+   * the file's whole size: a read hided asks for another computer's screen or a
+   * phone when macOS keeps the file from hided itself, made now each time, so
+   * nothing is copied or kept (`hided/src/outside_files.rs`). It wakes the file as showing its
    * tab here does. A folder file is only an HTML file's, reached by the rule
    * its desktop page's files are (`within`, links resolved); the file itself
    * must still be its own physical spelling, so one swapped for a link is

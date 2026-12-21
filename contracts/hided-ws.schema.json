@@ -2154,7 +2154,7 @@
         "device_id": { "type": "string" },
         "root": { "type": "string" },
         "outside": {
-          "description": "In place of a path, the View of an image, a PDF or a text file outside every checkout that an agent of this machine opened, which only another machine's view of this one asks for and which is read whole through the desktop window that granted it, at most `max_read_bytes` of contracts/outside-reads.json; `path` is then empty, and any other connection, a View the core names to no screen (a closed tab, a file the operator clicked, a video, an HTML page, an old load) and a view that ended are answered `view_unavailable` (docs/browser-displays/other-computer.md, Its outside files).",
+          "description": "In place of a path, the View of an image, a PDF or a text file outside every checkout that an agent of this machine opened, which only another machine's view of this one asks for and which is read whole on this machine by its grant, at most `max_read_bytes` of contracts/outside-reads.json; `path` is then empty, and any other connection, a View the core names to no screen (a closed tab, a file the operator clicked, a video, an HTML page, an old load) and a view that ended are answered `view_unavailable` (docs/browser-displays/other-computer.md, Its outside files).",
           "type": "object",
           "additionalProperties": false,
           "required": ["device_id", "checkout_path", "display_id", "load"],

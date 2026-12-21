@@ -417,8 +417,8 @@ export type LookFile = { path: string; status: LookFileStatus; added: number | n
 
 /** The answer states of `look_result`: everything that is not content. */
 /** `not_found` and `outside_roots` say why a file cannot be read (gone since its View opened, outside every checkout), and
- * `grant_expired`, `file_replaced` and `no_window` why a file outside every checkout cannot (the desktop app no longer holds its
- * opening, it became a link or a folder, no desktop app is open to read it); a bundle from before them shows each as a failed read. */
+ * `grant_expired`, `file_replaced` and `no_window` why a file outside every checkout cannot (its View
+ * closed, it became a link, a folder or another kind, only the closed desktop app may read its folder); a bundle from before them shows each as a failed read. */
 export type LookResultState =
   | "page" | "other" | "too_large" | "closed" | "failed" | "gone" | "refused" | "unavailable" | "device_unreachable"
   | "not_found" | "outside_roots" | "grant_expired" | "file_replaced" | "no_window";

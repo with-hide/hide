@@ -191,8 +191,8 @@ impl Runtime {
         if let Some(file) = &display.external {
             // An outside file an agent of this machine opened itself (not a
             // link pressed in a terminal): an HTML file's page, or an image,
-            // a PDF or a text file, read through the window here that
-            // granted it, which needs no engine. Desk's tab panel shows no
+            // a PDF or a text file, read on this machine by its grant,
+            // which needs no engine. Desk's tab panel shows no
             // outside file, and a video is not read here.
             if desk
                 || !file.agent_opened
