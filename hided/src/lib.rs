@@ -308,13 +308,14 @@ pub async fn run_daemon(env: Env) -> Result<(), String> {
 const EXIT_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The daemon on a runtime of its own, ended within [`EXIT_WITHIN`] once its
-/// roles end: the one way `hided`, `hide serve` and `hide dev` run and exit.
+/// roles end. Only the `hided` program calls it: `hide serve` and `hide dev`
+/// run that program, so `hide` does not link the daemon.
 /// Blocks; called on the process's main thread, outside any runtime.
-pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
+pub fn run_daemon_process(env: Env) -> Result<(), String> {
     let runtime = hide_node::runtime::OwnedRuntime::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
-            .thread_name(thread_name)
+            .thread_name("hided")
             .build()
             .map_err(|error| error.to_string())?,
     );
@@ -332,8 +333,7 @@ pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
             "within_ms": EXIT_WITHIN.as_millis() as u64,
         }));
     }
-    // The exit's records reach the Logs file under every program that runs
-    // the daemon, `hide serve` and `hide dev` as much as `hided`.
+    // The exit's records reach the Logs file.
     hide_core::diagnostics::drain();
     ran
 }

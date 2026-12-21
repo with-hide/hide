@@ -5,7 +5,9 @@
 
 use serde_json::{Value, json};
 
-use super::automation_posts::{answer, automations, core, records, settle, show};
+use super::automation_posts::{
+    answer, automations, core, counted, ended, records, result, settle, show, statistics_of,
+};
 use crate::automations::Outcome;
 use crate::runtime::Runtime;
 use crate::waits::RunResult;
@@ -127,11 +129,13 @@ fn a_check_command_wakes_its_thread_on_exit_zero_and_checks_again_a_period_later
 }
 
 /// S10: a wait that wakes once ends its automation with that run; nothing
-/// waits after it.
+/// waits after it. The usage statistics name the kind of its wait and
+/// nothing of its command.
 #[test]
 fn a_wait_that_wakes_once_ends_the_automation_with_its_run() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
+    let statistics = statistics_of(&mut runtime);
     let (id, now) = add_wait(&mut runtime, check(false));
     runtime.tick_automations(now);
     check_ends(&mut runtime, now, 0);
@@ -148,6 +152,23 @@ fn a_wait_that_wakes_once_ends_the_automation_with_its_run() {
             .take_wait_runs(None, now + 10 * MINUTE_MS)
             .start
             .is_empty()
+    );
+    assert_eq!(
+        counted(&statistics),
+        [
+            (
+                "hide_automation_created",
+                vec![
+                    ("start", "own"),
+                    ("schedule", "repeat"),
+                    ("runner", "bot"),
+                    ("wake", "command"),
+                    ("notify", "found"),
+                ]
+            ),
+            ended("succeeded", "scheduled"),
+            result("found", "scheduled", "command", "found"),
+        ]
     );
 }
 

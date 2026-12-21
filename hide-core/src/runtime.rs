@@ -1355,6 +1355,15 @@ pub struct Runtime {
     /// with that agent's registration, which the delivery store hands them
     /// over to (`Runtime::observe_successions`, `coordination::succeed`).
     registration_successions: std::collections::BTreeMap<String, crate::coordination::Succession>,
+    /// Unregistered pane agents whose confirmed session Hide observed, for the
+    /// delivery store's upkeep to register once as unnamed operator roots
+    /// (`Runtime::observe_unregistered_agents`, `coordination::register_observed`).
+    observed_registrations: std::collections::BTreeMap<String, crate::coordination::AgentRecord>,
+    /// True when the last `observe_unregistered_agents` pass skipped an
+    /// observed session-bearing pane for a transient reason (in-flight hold,
+    /// fork, running spawn, wait, or missing machine id/scope), so the next
+    /// `observe_delivery` retries even if the payload identities did not move.
+    observed_registrations_deferred: bool,
     /// Archive deletes whose record lines the link worker is removing.
     archive_deletes_sent: HashSet<crate::session_archive::ArchiveId>,
     /// What the session archive last handed the link worker.
@@ -2673,6 +2682,8 @@ impl Runtime {
             registered_panes: delivery::RegisteredPanes::default(),
             registration_rebinds: std::collections::BTreeMap::new(),
             registration_successions: std::collections::BTreeMap::new(),
+            observed_registrations: std::collections::BTreeMap::new(),
+            observed_registrations_deferred: false,
             archive_deletes_sent: HashSet::new(),
             archive_retention_sent: Arc::default(),
             recorded_pulls: Default::default(),

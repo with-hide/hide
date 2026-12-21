@@ -3932,6 +3932,9 @@ impl Runtime {
         elapsed_ms: u128,
     ) -> bool {
         let pending = self.forks_in_flight.remove(parent_pane_id);
+        // If `link_fork` could not reserve a fork wait (e.g. wait cap full),
+        // the pane is now an ordinary observed agent and can register as a root.
+        self.observe_unregistered_agents();
         let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
         // Either outcome leaves the process, because a fork that produced no
         // pane and no message is the report the operator brought: a modal

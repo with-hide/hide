@@ -429,14 +429,18 @@ impl Runtime {
 
     /// The registration `actor` is made with before it writes to, or asks
     /// a start of, another machine, when it has none; refused when Hide
-    /// holds none for it and reads none from its pane, since the other
-    /// machine answers an agent.
+    /// holds none for it and has not observed a confirmed session in its pane,
+    /// since the other machine answers an agent. A pane agent queued for
+    /// observed registration (`pending_observed_registration`) registers in
+    /// the store's upkeep before this command applies in the same batch.
     fn core_asker_registration(&self, actor: &Actor) -> Result<Option<AgentRecord>, String> {
         let ledger = self.delivery_ledger.as_ref().map_err(String::clone)?;
-        if crate::coordination::registered_id(ledger, actor).is_some() {
+        if crate::coordination::registered_id(ledger, actor).is_some()
+            || self.pending_observed_registration(actor)
+        {
             return Ok(None);
         }
-        self.sender_party_registration(ledger, actor)
+        self.sender_thread_registration(ledger, actor)
             .map(Some)
             .ok_or_else(|| SENDER_NOT_REGISTERED.to_owned())
     }

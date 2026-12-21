@@ -529,6 +529,7 @@ pub(crate) mod tests {
             project: None,
             actor,
             ended,
+            ended_explicitly: false,
             forked: false,
             successor: None,
             end: None,

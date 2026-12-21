@@ -1,12 +1,15 @@
 // The phone box's `@` bots (PRD bot-to-bot-talk 3): while the words end in an `@` word, the bots the desktop's `@` menu
 // offers in that place (`mentionBots`) stand over the box, each a finger's height, its face, name and role's first
-// sentence, a third one a thread cannot take dimmed with why. A press writes `@<name>` and keeps the bot by its id, which
+// sentence, a third one a thread cannot take dimmed with why; past three, the first three under a line whose
+// `n개 모두 보기` opens the rest, as the desktop's group does. A press writes `@<name>` and keeps the bot by its id, which
 // the send carries (`pickedBots`); the words are only drawn.
 
+import { useState } from "react";
 import { mentionBots, type MentionPlace } from "../botTalk";
 import { BotFace } from "../components/bot-mark";
+import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
-import { mentionAt } from "../deskComposer";
+import { mentionAt, mentionGroup } from "../deskComposer";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { deskRowOf } from "./botDesk";
 import type { BotBox } from "./botThreads";
@@ -27,8 +30,11 @@ export function BotPicks({ box, boxKey, draft }: { box: BotBox; boxKey: string; 
   const place = usePlace(box);
   const text = draft?.text ?? "";
   const at = mentionAt(text, text.length);
-  const rows = at && place && frame && talks ? mentionBots({ bots: frame.bots, bot_talk: true }, place, at.query) : [];
-  if (!at || rows.length === 0) return null;
+  // The `@` whose list `모두 보기` opened, by where it stands: the next one starts at three again.
+  const [opened, setOpened] = useState<number | null>(null);
+  const found = at && place && frame && talks ? mentionBots({ bots: frame.bots, bot_talk: true }, place, at.query, frame.rows) : [];
+  if (!at || found.length === 0) return null;
+  const { rows, more } = mentionGroup(found, { whole: at.query !== "", open: opened === at.start });
   const pick = (id: string, name: string) => {
     const words = `${text.slice(0, at.start)}@${name} `;
     const picked = draft?.bots ?? [];
@@ -36,6 +42,14 @@ export function BotPicks({ box, boxKey, draft }: { box: BotBox; boxKey: string; 
   };
   return (
     <div role="listbox" aria-label={t("botTalk.menu.group")} className="mb-sm flex min-w-0 flex-col rounded-xl border border-border bg-popover py-xs shadow-overlay" data-phone-bot-picks={rows.length}>
+      {more === 0 ? null : (
+        <div className="flex items-center justify-between pl-md text-caption text-muted-foreground">
+          <span>{t("botTalk.menu.group")}</span>
+          <Button variant="text" size="inline" className="min-h-(--size-touch-target) px-md text-caption" aria-expanded={more === "open"} onClick={() => setOpened(more === "open" ? null : at.start)} data-phone-bot-picks-more="true">
+            {more === "open" ? t("desk.mention.less") : t("desk.mention.more", { count: more })}
+          </Button>
+        </div>
+      )}
       {rows.map(({ bot, dimmed }) => (
         <RowButton key={bot.id} role="option" aria-selected={false} disabled={dimmed} className="min-h-(--size-touch-target) gap-sm px-md" onClick={() => pick(bot.id, bot.name)} data-phone-bot-pick={bot.id}>
           <BotFace bot={{ default: bot.default, name: bot.name, look: bot.look, photo: null }} size="line" />

@@ -34,6 +34,19 @@ describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
     expect(mentionBots(DESK, { row: LED }, "마케").map((one) => one.bot.id)).toEqual(["mk"]);
   });
 
+  it("stands the bot called last first, one never called after them, and the bots taking part before both", () => {
+    const at = (last_at_unix_ms: number, part: Partial<DeskThreadRow>) => ({ ...row(part), last_at_unix_ms });
+    const rows = [
+      at(10, { lead: "dev", participants: [{ bot: "dev", role: "lead", state: "done" }, { bot: "hide", role: "caller", state: "done" }] }),
+      at(20, { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: "ops", role: "guest", state: "done" }] }),
+      // A thread of the bot's own room is no call of it.
+      at(30, { bot: "mk" }),
+    ];
+    const ids = (place: Parameters<typeof mentionBots>[1]) => mentionBots(DESK, place, "", rows).map((one) => one.bot.id);
+    expect(ids({ room: "hide" })).toEqual(["ops", "dev", "mk"]);
+    expect(ids({ row: GUEST }), "the guest, though others were called later").toEqual(["hide", "mk", "ops", "dev"]);
+  });
+
   it("offers no bot while Hide has one bot alone, in a room or a thread", () => {
     const alone = { bots: [bot("hide", "Hide")], bot_talk: true };
     expect(mentionBots(alone, { room: "hide" }, "")).toEqual([]);
