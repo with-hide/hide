@@ -595,13 +595,13 @@ fn bots_told_before_their_device_is_registered_are_named_once_it_is() {
     assert_eq!(names(&pair)[1..], ["밤 빌드"]);
 }
 
-/// The same order with a message and its reply: each comes on a connection
-/// its core has not been told of yet, as after a start, and each is taken by
-/// what the machine's own record and the thread say, once.
+/// The same order with a message: it comes on a connection its core has not
+/// been told of yet, as after a start there, and is taken by what the
+/// machine's own record of its grants says.
 #[test]
-fn a_message_and_its_reply_are_taken_before_their_core_is_told_of_the_other() {
+fn a_message_is_taken_before_its_core_is_told_of_the_device_it_came_from() {
     let pair = Pair::start();
-    let thread = pair.asked_build("어젯밤 빌드 왜 실패했어?");
+    pair.asked_build("어젯밤 빌드 왜 실패했어?");
     let waiting = pair
         .mac
         .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
@@ -612,7 +612,15 @@ fn a_message_and_its_reply_are_taken_before_their_core_is_told_of_the_other() {
         matches!(taken, Some(CoreMessage::BotTaken { .. })),
         "{taken:?}"
     );
-    pair.mini_told(json!("active"), true, true);
+    assert_eq!(pair.mini.turns(), 1, "and its work starts");
+}
+
+/// And with its reply, after a start of the machine that asked: refused, it
+/// would never come again.
+#[test]
+fn a_reply_is_taken_before_its_core_is_told_of_the_device_it_came_from() {
+    let pair = Pair::start();
+    let thread = pair.asked_build("어젯밤 빌드 왜 실패했어?");
     pair.carry();
     let turn = pair.mini.sent();
     let (seat, _) = pair.mini.opened(&turn);
@@ -639,6 +647,39 @@ fn a_message_and_its_reply_are_taken_before_their_core_is_told_of_the_other() {
             DeskReplyState::Done
         )]
     );
+}
+
+/// And with a call its bot makes back; only this machine's own end or pause
+/// of opening the device refuses one.
+#[test]
+fn a_bot_s_call_is_counted_before_its_core_is_told_of_the_device_it_came_from() {
+    let pair = Pair::start();
+    pair.mac
+        .call(json!({"send": {"text": "빌드 상태 알아봐 줘", "source": "conversation"}}))
+        .unwrap();
+    let room = pair.mac.sent();
+    let (room_seat, caller) = pair.mac.opened(&room);
+    pair.mac
+        .runs(&caller, &calling(Some(MINI), "b1", "왜 멈췄어?", "why"))
+        .unwrap();
+    pair.mac.ends(room_seat, &room, "", TurnOutcome::Done);
+    pair.carry();
+    let turn = pair.mini.sent();
+    let (_, build_caller) = pair.mini.opened(&turn);
+    let back = calling(Some(MAC), "hide", "어느 폴더를 지울까요?", "which");
+    pair.mac.told(Vec::new());
+    let called = pair.mini.runs(&build_caller, &back).unwrap();
+    assert_eq!(called["call"], json!(2));
+    pair.mac_told(json!("paused_there"), true, true);
+    assert_eq!(pair.mini.runs(&build_caller, &back).unwrap(), called);
+    for ended in [json!("paused"), Value::Null] {
+        pair.mac_told(ended.clone(), true, true);
+        assert_eq!(
+            pair.mini.runs(&build_caller, &back),
+            Err("machine_not_permitted".into()),
+            "{ended}"
+        );
+    }
 }
 
 /// PRD 화면 1, 2: `@빌드` in a room of the MacBook opens a thread there that
