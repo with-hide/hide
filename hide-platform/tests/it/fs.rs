@@ -2441,7 +2441,7 @@ fn a_physical_path_opens_only_with_no_link_at_any_of_its_names() {
 /// back, over and over, a read gives the file that lies there or nothing.
 #[test]
 fn a_folder_swapped_for_a_link_while_its_file_opens_never_lends_another_file() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
     let outer = folder();
     let root = identity::canonical(outer.path()).unwrap();
     let (real, secret) = (root.join("real"), root.join("secret"));
@@ -2450,25 +2450,42 @@ fn a_folder_swapped_for_a_link_while_its_file_opens_never_lends_another_file() {
     }
     fs::write(real.join("notes.txt"), "notes").unwrap();
     fs::write(secret.join("notes.txt"), "secret").unwrap();
-    let (aside, linked) = (root.join("aside"), root.join("linked"));
+    let linked = root.join("linked");
+    #[cfg(windows)]
+    let aside = root.join("aside");
     link::create_link(&secret, &linked).unwrap();
     let (done, swaps) = (AtomicBool::new(false), AtomicUsize::new(0));
+    // One step where the system has one, so every look at a name can find the
+    // other entry. Windows renames in four, and refuses while a file in the
+    // folder is open.
+    let swap = || {
+        #[cfg(unix)]
+        atomic::exchange(
+            &hide_platform::fs::open_dir(&root).unwrap(),
+            OsStr::new("real"),
+            OsStr::new("linked"),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        {
+            if fs::rename(&real, &aside).is_err() {
+                return;
+            }
+            if fs::rename(&linked, &real).is_ok() {
+                while fs::rename(&real, &linked).is_err() {}
+            }
+            while fs::rename(&aside, &real).is_err() {}
+        }
+        swaps.fetch_add(1, Ordering::Relaxed);
+    };
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            // Windows refuses to rename a folder while a file in it is open.
             while !done.load(Ordering::Relaxed) {
-                if fs::rename(&real, &aside).is_err() {
-                    continue;
-                }
-                if fs::rename(&linked, &real).is_ok() {
-                    swaps.fetch_add(1, Ordering::Relaxed);
-                    while fs::rename(&real, &linked).is_err() {}
-                }
-                while fs::rename(&aside, &real).is_err() {}
+                swap();
             }
         });
         let (mut asked, mut lent) = (0, None);
-        while lent.is_none() && (asked < 2000 || swaps.load(Ordering::Relaxed) < 50) {
+        while lent.is_none() && (asked < 20_000 || swaps.load(Ordering::Relaxed) < 50) {
             asked += 1;
             let mut contents = String::new();
             if let Ok(mut file) = hide_platform::fs::open_physical(&real.join("notes.txt"))
