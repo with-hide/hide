@@ -1,5 +1,6 @@
 // Install the stand-in bot adapter in the isolated daemon's home before it restarts.
 // A plain post gets a reply. Only the mission spec sends an "exercise" prompt.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
@@ -46,7 +47,9 @@ export function installBotSeat(engine: AgentFixture, home: string): string {
   const repo = toPage(fs.realpathSync.native(path.join(engine.root, "fixture")));
   const name = "@agentclientprotocol/claude-agent-acp";
   const version = JSON.parse(fs.readFileSync("../contracts/desk-adapters/claude/package.json", "utf8")).dependencies[name];
-  const dir = path.join(home, ".hide", "desk-adapters", "claude-" + version);
+  const lock = fs.readFileSync("../contracts/desk-adapters/claude/package-lock.json");
+  const digest = createHash("sha256").update(lock).digest("hex").slice(0, 16);
+  const dir = path.join(home, ".hide", "desk-adapters", `claude-${version}-${digest}`);
   const pkg = path.join(dir, "node_modules", name);
   // Desk starts the seat with the account environment. On Windows its
   // USERPROFILE can differ from home. Exchange files beside the
