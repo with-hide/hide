@@ -24,9 +24,13 @@ use serde::{Deserialize, Serialize};
 /// The most bots one [`crate::core::CoreMessage::Bots`] names: the most one
 /// machine keeps.
 pub const MAX_BOTS: usize = 32;
-/// The longest id a message carries: a bot's, a seat's, a message's, a
-/// card's or an option's.
+/// The longest id a message carries: a bot's, a seat's, a message's or a
+/// card's.
 pub const MAX_ID_BYTES: usize = 128;
+/// The longest id of an option, which its agent made
+/// (`hide_desk::permission::MAX_OPTION_ID_BYTES`, held equal by a test in
+/// hide-core).
+pub const MAX_OPTION_ID_BYTES: usize = 256;
 /// The longest name: a bot's, a room's or an option's.
 pub const MAX_NAME_CHARS: usize = 200;
 /// The longest role line, a bot's words' first sentence.
@@ -297,6 +301,10 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control)
 }
 
+fn valid_option_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_OPTION_ID_BYTES && !id.chars().any(char::is_control)
+}
+
 fn line(text: &str, chars: usize) -> bool {
     text.chars().count() <= chars && !text.chars().any(char::is_control)
 }
@@ -380,7 +388,7 @@ impl Card {
             && self
                 .options
                 .iter()
-                .all(|option| valid_id(&option.id) && line(&option.name, MAX_NAME_CHARS))
+                .all(|option| valid_option_id(&option.id) && line(&option.name, MAX_NAME_CHARS))
     }
 }
 
@@ -427,7 +435,7 @@ impl SeatNow {
 impl Answer {
     pub fn valid(&self) -> bool {
         valid_id(&self.to)
-            && self.option.as_deref().is_none_or(valid_id)
+            && self.option.as_deref().is_none_or(valid_option_id)
             && self
                 .text
                 .as_deref()

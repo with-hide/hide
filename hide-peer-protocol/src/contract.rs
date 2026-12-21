@@ -693,6 +693,7 @@ fn bots_shape() -> Value {
         "call_fields": fields(&sample_bot_call()),
         "max_bots": bots::MAX_BOTS,
         "max_id_bytes": bots::MAX_ID_BYTES,
+        "max_option_id_bytes": bots::MAX_OPTION_ID_BYTES,
         "max_name_chars": bots::MAX_NAME_CHARS,
         "max_role_chars": bots::MAX_ROLE_CHARS,
         "max_words_bytes": bots::MAX_WORDS_BYTES,
