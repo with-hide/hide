@@ -292,6 +292,7 @@ fn registered(
                     project: None,
                     actor: record.clone(),
                     ended: false,
+                    ended_explicitly: false,
                     forked: false,
                     successor: None,
                     end: None,

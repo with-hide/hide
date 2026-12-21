@@ -3091,6 +3091,7 @@ impl Runtime {
         }
         self.tree_member_settled(key, back);
         self.sync_recent_closed_snapshot();
+        self.observe_unregistered_agents();
         true
     }
 }

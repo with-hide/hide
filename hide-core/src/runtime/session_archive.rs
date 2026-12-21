@@ -2197,6 +2197,7 @@ mod tests {
             project: None,
             actor: actor(session),
             ended: true,
+            ended_explicitly: false,
             forked: false,
             successor: None,
             end: None,

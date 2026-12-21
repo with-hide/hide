@@ -1030,6 +1030,7 @@ fn lay_start(
         project: Some(REPO.into()),
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
