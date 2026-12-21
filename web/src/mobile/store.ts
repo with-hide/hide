@@ -662,7 +662,7 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "bots": {
-      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents && frame.added_agents ? [...frame.agents, ...frame.added_agents] : frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
+      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents && frame.added_agents ? [...frame.agents, ...frame.added_agents] : frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable, device_bots: frame.device_bots };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
       const open = state.botOpen !== null && bots.bots.some((bot) => bot.id === state.botOpen) ? state.botOpen : null;
       // A thread opened by its number before the bots were known may be the bot's conversation, which is no page of its own.

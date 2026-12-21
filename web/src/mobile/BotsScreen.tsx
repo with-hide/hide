@@ -20,6 +20,7 @@ import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { AskPlace } from "../components/desk/bot-talk";
 import { deskAskLine, deskReadSince } from "../ownAsks";
 import { threadRowName, threadWorkWords } from "../deskThreads";
 import { BotFace } from "./BotFace";
@@ -129,7 +130,7 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={<span className={cn("min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
-          foot={computer ? <DeviceTag label={computer} computer /> : null}
+          foot={computer || ask.device_bot ? <>{computer ? <DeviceTag label={computer} computer /> : null}{ask.device_bot ? <AskPlace bot={ask.device_bot} /> : null}</> : null}
         />
       </div>
     </li>

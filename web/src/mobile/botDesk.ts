@@ -6,7 +6,7 @@
 
 import { useMemo } from "react";
 import type { DeskItem, DeskJob, DeskTurnLine } from "../desk";
-import type { TalkBotFace } from "../components/desk/bot-talk";
+import { withDeviceBots, type TalkBotFace } from "../deviceBots";
 import { usePhone } from "./store";
 import type { StartMessage } from "../components/desk/origin-quote";
 import type { DeskAttachment, DeskThreadOpener, DeskThreadRow } from "../snapshot";
@@ -14,10 +14,11 @@ import type { PhoneBot, PhoneFileWire, PhoneItem, PhoneThreadPage, PhoneThreadRo
 
 const NO_PHONE_BOTS: readonly PhoneBot[] = [];
 
-/** The phone's bots as a thread's lines, rows, head and messages read their faces and names (`TalkBots`, PRD bot-to-bot-talk 3). */
+/** The phone's bots, and the ones of the devices its computer opens, as a thread's lines, rows, head and messages read their faces and names (`TalkBots`, PRD bot-to-bot-talk 3). */
 export function usePhoneTalkBots(): readonly TalkBotFace[] {
   const bots = usePhone((s) => s.bots?.bots ?? NO_PHONE_BOTS);
-  return useMemo(() => bots.map((bot) => ({ id: bot.id, default: bot.default, name: bot.name, look: bot.look, photo: null })), [bots]);
+  const devices = usePhone((s) => s.bots?.device_bots);
+  return useMemo(() => withDeviceBots(bots.map((bot) => ({ id: bot.id, default: bot.default, name: bot.name, look: bot.look, photo: null })), devices), [bots, devices]);
 }
 
 export const PHONE_TALK_BOTS = { useBots: usePhoneTalkBots };
@@ -86,6 +87,8 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     ...(row.lead ? { lead: row.lead } : {}),
     ...(row.participants ? { participants: row.participants } : {}),
     ...(row.talk ? { talk: row.talk } : {}),
+    ...(row.device_bots ? { device_bots: row.device_bots } : {}),
+    ...(row.reconnecting ? { reconnecting: row.reconnecting } : {}),
     rev: row.rev,
   };
 }
@@ -221,11 +224,13 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
       case "mission_answer":
         return [{ kind: "mission_answer", id: item.id, mission: item.mission, question: item.question, answer: item.answer, ...(item.option !== undefined ? { option: item.option } : {}), key: item.key, at_ms: item.at_ms }];
       case "ask":
-        return [{ kind: "ask", id: item.id, question: item.question, choices: item.choices, session: item.session ? { agent_id: null, pane_id: "", name: item.session } : null, at_ms: item.at_ms, answer: item.answer, replaced: item.replaced, ...(item.screen ? { screen: "" } : {}) }];
+        return [{ kind: "ask", id: item.id, question: item.question, choices: item.choices, session: item.session ? { agent_id: null, pane_id: "", name: item.session } : null, at_ms: item.at_ms, answer: item.answer, replaced: item.replaced, ...(item.screen ? { screen: "" } : {}), ...(item.bot ? { bot: item.bot } : {}), ...(item.lost ? { lost: item.lost } : {}) }];
       case "approval":
-        return [{ kind: "approval", id: item.id, card: item.card, command: item.command, folder: null, reason: null, options: [], state: item.state, chosen: null, refusal: null }];
+        return [{ kind: "approval", id: item.id, card: item.card, command: item.command, folder: null, reason: null, options: [], state: item.state, chosen: null, refusal: null, ...(item.bot ? { bot: item.bot } : {}) }];
       case "notice":
         if (GUEST_NOTICES.has(item.notice)) return item.detail ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail }] : [];
+        // The computer names the bot and the code of a message that never reached it (PRD bot-other-device 5).
+        if (item.notice === "bot_refused") return [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail ?? null, ...(item.bot ? { bot: item.bot } : {}) }];
         return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null }] : [];
       case "switched":
         return [{ kind: "profile", id: item.id, name: null, agent: item.agent }];

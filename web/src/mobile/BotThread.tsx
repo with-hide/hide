@@ -29,7 +29,8 @@ import { automationOfThread } from "../autoCard";
 import { AutomationThreadBand } from "../components/desk/auto-card";
 import { ThreadAutoMark } from "../components/desk/thread-face";
 import { TalkFace, useTalkNames } from "../components/desk/bot-talk";
-import { asksIn, boxWords, headFaceBot, headWords } from "../botTalk";
+import { asksIn, boxWords, headFaceBot, headWords, seatBot } from "../botTalk";
+import { boxWaitsFor, deviceLine } from "../deviceBots";
 
 const NO_NOTICES = { items: [] };
 
@@ -47,11 +48,13 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const page = useBotPage(thread, listed?.rev ?? null, listed ? null : (bot.rows_rev ?? Number(asked)), row?.unread === true);
   const title = row?.title ?? "";
   // Who an `@`-less message goes to, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
-  const names = useTalkNames();
+  const names = useTalkNames(row);
+  const placed = useTalkNames(row, true);
   const talkRow = row ? deskRowOf(row) : null;
-  const talkTo = talkRow ? boxWords(talkRow, names, t) : null;
+  const waits = talkRow ? boxWaitsFor(talkRow, seatBot(talkRow)) : null;
+  const talkTo = waits !== null ? deviceLine("box", waits, t, i18n.language) : talkRow ? boxWords(talkRow, names, t) : null;
   const headFace = talkRow ? headFaceBot(talkRow) : null;
-  const headSays = talkRow ? headWords(talkRow, names, t, i18n.language) : null;
+  const headSays = talkRow ? headWords(talkRow, placed, t, i18n.language) : null;
   // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
   // opened by its address outside the latest rows), else the room's older rows.
   const made = row?.made;
@@ -86,7 +89,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
       <PageHead
         back={back}
         // The bot taking its messages, and who answers, called or joined, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
-        lead={headFace !== null ? <TalkFace bot={headFace} size="line" /> : undefined}
+        lead={headFace !== null ? <TalkFace bot={headFace} row={talkRow} size="line" /> : undefined}
         title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>}
         line={made || headSays ? <>{headSays ? <span className="min-w-0 truncate text-body text-muted-foreground" data-desk-thread-with="true">{headSays}</span> : null}{made ? <ThreadMadeChips thread={thread} made={made} /> : null}</> : null}
       />

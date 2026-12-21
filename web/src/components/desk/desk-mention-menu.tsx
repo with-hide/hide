@@ -16,7 +16,7 @@ import { Command, CommandGroup, CommandItem, CommandSeparator, CommandShortcut }
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { DeskMenuList, MENTION_ROWS, type DeskMenuIds } from "./desk-menu";
-import type { MentionBot } from "../../botTalk";
+import { mentionBotWords, type MentionBot } from "../../botTalk";
 import type { MentionGroup } from "./composer-menus";
 
 /** A menu whose groups all show whole. */
@@ -73,7 +73,7 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
   /** The list's and the highlighted row's ids, for the box (`DeskMenuList`). */
   onIds?: (ids: DeskMenuIds | null) => void;
 }) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const moreOf = (group: MentionGroup) => {
     const held = more[group];
     if (held === 0) return null;
@@ -148,10 +148,10 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
               <CommandGroup className={GROUP} heading={t("botTalk.menu.group")} data-desk-mention-group="bots">
                 {moreOf("bots")}
                 {bots.map((one) => (
-                  <CommandItem key={one.bot.id} value={`bot:${one.bot.id}`} disabled={one.dimmed} onSelect={() => onBot?.(one)} className={cn(one.dimmed && "opacity-(--opacity-disabled)")} data-desk-mention-bot={one.bot.id} data-desk-mention-bot-dimmed={one.dimmed ? "true" : undefined}>
+                  <CommandItem key={one.bot.id} value={`bot:${one.bot.id}`} disabled={one.dimmed !== null} onSelect={() => onBot?.(one)} className={cn(one.dimmed && "opacity-(--opacity-disabled)")} data-desk-mention-bot={one.bot.id} data-desk-mention-bot-dimmed={one.dimmed ?? undefined}>
                     <BotFace bot={one.bot} size="line" />
                     <span className="min-w-0 shrink-0 truncate font-medium">{one.bot.name}</span>
-                    <span className="min-w-0 flex-1 truncate text-right text-caption text-muted-foreground" data-desk-mention-bot-role={one.dimmed ? "full" : "role"}>{one.dimmed ? t("botTalk.menu.full") : (one.bot.role ?? "")}</span>
+                    <span className="min-w-0 flex-1 truncate text-right text-caption text-muted-foreground" data-desk-mention-bot-role={one.dimmed ?? "role"}>{mentionBotWords(one, t, i18n.language)}</span>
                   </CommandItem>
                 ))}
               </CommandGroup>

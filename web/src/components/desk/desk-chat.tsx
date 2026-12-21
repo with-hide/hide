@@ -57,8 +57,9 @@ import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
-import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
-import { BotWordNames, GuestLine, TalkBackLine, type ChatTalk } from "./bot-talk";
+import { CardWaits, DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
+import { BotWordNames, DropLine, GuestLine, TalkBackLine, useTalkBots, type ChatTalk } from "./bot-talk";
+import { cardWaitsFor, cardWords, refusedWords, type DeviceRow } from "../../deviceBots";
 import { BotMention, botMentionParts } from "./bot-mention";
 import { guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
@@ -670,8 +671,8 @@ const ACTION_WORDS: Record<DeskNoticeAction, MessageKey> = {
  * plain grey words; the notice that stopped a held line (`restartable`) offers
  * `다시 시작`, which frees it.
  */
-export function DeskNotice({ item, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; reason?: string | null; settled?: boolean; restartable?: boolean; /** Absent where the notice's answer is the desktop's (the phone): no action is offered. */ onAction?: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
-  const { t } = useInterfaceTranslation();
+export function DeskNotice({ item, place = null, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; /** The bot of another device a `bot_refused` is about, which its words name with why. */ place?: { name: string; device: string } | null; reason?: string | null; settled?: boolean; restartable?: boolean; /** Absent where the notice's answer is the desktop's (the phone): no action is offered. */ onAction?: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
+  const { t, i18n } = useInterfaceTranslation();
   const turn = item.notice === "turn_failed";
   // The failed colour is the failed turn's alone, as Doop's DeskNotice draws it; a stopped host is neutral words, as its `stopped`.
   const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? cn("text-muted-foreground", !settled && "animate-pulse") : "text-subtle-foreground";
@@ -679,7 +680,7 @@ export function DeskNotice({ item, reason = failureReason(item.detail, null), se
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
   const action = settled || !onAction ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
-  const words = t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
+  const words = item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" role={failed ? "alert" : "status"} data-desk-item="notice" data-desk-notice={item.notice}>
       <span className={cn("min-w-0", tone)}>{words}</span>
@@ -793,10 +794,16 @@ const BUTTON_WORD: Record<ApprovalWord, MessageKey> = {
  * refusal, `항상 허용` and `한 번 허용` go to the agent as its own options, so
  * what the agent keeps allowed is the agent's, as in the terminal. Every
  * button names the agent's own option on hover. Once answered it folds to one
- * dim line: how it was answered and the command's start.
+ * dim line: how it was answered and the command's start. A bot of another
+ * device (`place`) heads it by its name and its device, with a `기기` line, its
+ * buttons unchanged; while that device is away (`waits`, its name) the card is
+ * dimmed and says it can be answered once it is back (PRD bot-other-device,
+ * frame 3). On the phone (`size` `touch`) every press is a finger's height.
  */
-export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (the phone), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
-  const { t } = useInterfaceTranslation();
+export function DeskApprovalCard({ item, place = null, waits = null, size = "compact", onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The bot of another device whose agent asks. */ place?: { name: string; device: string } | null; /** The device the card waits for, which no answer reaches now. */ waits?: string | null; size?: "compact" | "touch"; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (the phone), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const title = place ? cardWords("approval", place, t, i18n.language) : t("desk.approval.title");
+  const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const buttons = approvalButtons(item.options);
   const firstReject = buttons.find(refuses) ?? null;
   const [refusing, setRefusing] = useState<ApprovalButton | null>(defaultRefusal !== undefined ? firstReject : null);
@@ -819,9 +826,10 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
       <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state} data-desk-approval-elsewhere="true">
         <p className="flex min-w-0 items-baseline gap-sm">
           <span className="shrink-0 text-micro font-semibold text-warning" data-desk-approval-kind-label={item.card}>{t(APPROVAL_CARD[item.card])}</span>
-          <span className="min-w-0 truncate font-medium text-foreground">{t("desk.approval.title")}</span>
+          <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
         </p>
         <ApprovalCommand command={item.command} />
+        {place ? <ApprovalFact label={t("deviceBot.approval.device")} value={place.device} tag="device" /> : null}
         <ApprovalRuns runs={item.runs} where="folder" />
         <ApprovalRuns runs={item.plan_runs} where="mission" />
         <p className="break-keep text-caption text-subtle-foreground" data-desk-approval-desktop="true">{t("desk.approval.onDesktop")}</p>
@@ -833,16 +841,12 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
     <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state}>
       <p className="flex min-w-0 items-baseline gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning" data-desk-approval-kind-label={item.card}>{t(APPROVAL_CARD[item.card])}</span>
-        <span className="min-w-0 truncate font-medium text-foreground">{t("desk.approval.title")}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
       </p>
-      <div className="flex min-w-0 flex-col gap-xs">
+      <div className={cn("flex min-w-0 flex-col gap-xs", waits !== null && "opacity-(--opacity-dimmed)")}>
       <ApprovalCommand command={item.command} />
-      {item.folder ? (
-        <p className="flex min-w-0 items-baseline gap-xs text-micro text-muted-foreground">
-          <span className="shrink-0">{t("desk.approval.folder")}</span>
-          <span className="min-w-0 truncate font-mono text-subtle-foreground" title={item.folder}>{item.folder}</span>
-        </p>
-      ) : null}
+      {place ? <ApprovalFact label={t("deviceBot.approval.device")} value={place.device} tag="device" /> : null}
+      {item.folder ? <ApprovalFact label={t("desk.approval.folder")} value={item.folder} tag="folder" /> : null}
       <ApprovalRuns runs={item.runs} where="folder" />
       <ApprovalRuns runs={item.plan_runs} where="mission" />
       {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground">{item.reason}</p> : null}
@@ -857,6 +861,8 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
           <Input
             autoFocus
             value={line}
+            disabled={waits !== null}
+            className={size === "touch" ? "h-(--size-touch-target)" : undefined}
             maxLength={DESK_REFUSAL_MAX}
             placeholder={t("desk.approval.refusalPlaceholder")}
             aria-label={t("desk.approval.refusalLabel")}
@@ -869,8 +875,8 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
             }}
           />
           <div className="flex flex-wrap items-center justify-end gap-xs">
-            <Button variant="secondary" size="sm" data-desk-approval-answer="reject_plain" onClick={() => onAnswer(refusing.option?.id ?? null)}>{t("desk.approval.rejectPlain")}</Button>
-            <Button variant="secondary" size="sm" data-desk-approval-answer="reject_send" onClick={() => refuse(refusing)}>{t("desk.approval.rejectSend")}<CornerDownLeftIcon aria-hidden="true" /></Button>
+            <Button variant="secondary" size="sm" className={touch} disabled={waits !== null} data-desk-approval-answer="reject_plain" onClick={() => onAnswer(refusing.option?.id ?? null)}>{t("desk.approval.rejectPlain")}</Button>
+            <Button variant="secondary" size="sm" className={touch} disabled={waits !== null} data-desk-approval-answer="reject_send" onClick={() => refuse(refusing)}>{t("desk.approval.rejectSend")}<CornerDownLeftIcon aria-hidden="true" /></Button>
           </div>
         </div>
       ) : buttons.length > 0 ? (
@@ -881,7 +887,7 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
             // The button keeps its own word as its name; the hint adds the agent's own name for the option when the word is Hide's.
             return (
               <Hint key={option?.id ?? "reject"} label={option?.name ?? label} active={word !== null && option !== null}>
-                <Button variant={buttonVariant(button)} size="sm" aria-label={label} data-desk-approval-option={option?.id} data-desk-approval-kind={option?.kind ?? "reject"} onClick={() => (refuses(button) ? setRefusing(button) : onAnswer(option?.id ?? null))}>
+                <Button variant={buttonVariant(button)} size="sm" className={touch} disabled={waits !== null} aria-label={label} data-desk-approval-option={option?.id} data-desk-approval-kind={option?.kind ?? "reject"} onClick={() => (refuses(button) ? setRefusing(button) : onAnswer(option?.id ?? null))}>
                   {label}
                 </Button>
               </Hint>
@@ -890,7 +896,18 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
         </div>
       ) : null}
       </div>
+      {waits !== null ? <CardWaits device={waits} /> : null}
     </section>
+  );
+}
+
+/** A card's label and what it says on one line: where the command runs. */
+function ApprovalFact({ label, value, tag }: { label: string; value: string; tag: "device" | "folder" }) {
+  return (
+    <p className="flex min-w-0 items-baseline gap-xs text-micro text-muted-foreground" data-desk-approval-fact={tag}>
+      <span className="shrink-0">{label}</span>
+      <span className={cn("min-w-0 truncate", tag === "folder" ? "font-mono text-subtle-foreground" : "font-medium text-foreground")} title={value}>{value}</span>
+    </p>
   );
 }
 
@@ -1225,7 +1242,7 @@ function firstPost(first: { item: number; text: string; mentions: readonly DeskM
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1244,9 +1261,11 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
   first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** Who wrote it: an automation or an outside connection stands under its name (PRD bot-automation B9, external-connections B11); none is the operator's. */ author?: PostAuthor } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
-  bot?: { face: DeskBotFaceOf; name: string; agent: string | null } | null;
+  bot?: { face: DeskBotFaceOf; name: string; agent: string | null; /** The device it lives on, when that is another one: said beside its name. */ device?: string } | null;
   /** The bots taking part when more than the room's own does (PRD bot-to-bot-talk 3): each message wears its writer bot's face and name, with its tag. */
   talk?: ChatTalk | null;
+  /** The thread's row, which names the bots of other devices and the device it waits for (PRD bot-other-device). */
+  row?: DeviceRow | null;
   /** The bots' names, whose `@` the words draw in the accent while the core lets a person call a bot (PRD bot-to-bot-talk 3), in a room too. */
   botWords?: readonly string[];
   /** The way to replies older than the page, between the first post and them. */
@@ -1363,7 +1382,16 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     const box = list.current;
     return bringToMiddle(() => box?.querySelector<HTMLElement>("[data-desk-found] [data-markdown-lit]") ?? box?.querySelector<HTMLElement>("[data-desk-found]") ?? null);
   }, [hitAt]);
-  const writer = bot ?? { face: HIDE_FACE, name: t("desk.name"), agent: null };
+  const writer: NonNullable<typeof bot> = bot ?? { face: HIDE_FACE, name: t("desk.name"), agent: null };
+  // A card of a bot of another device: that bot, and the device it waits for while no answer reaches it (PRD bot-other-device).
+  const talkBots = useTalkBots(threadRow);
+  const placeOf = (id: string | undefined) => {
+    const of = id === undefined ? undefined : talkBots.find((one) => one.id === id);
+    return of?.device ? { name: of.name, device: of.device } : null;
+  };
+  const waitsOf = (id: string | undefined) => cardWaitsFor(id, talkBots, threadRow);
+  // A guest's card is its own message, as its answer is; the lead's stands in its message.
+  const cardWriter = (id: string | undefined, at: number | null) => (talk && id !== undefined && id !== talk.seat ? { key: `talk:${id}`, talkBot: id, at, agent: null } : null);
   // The question `3번 더` stands on: the newest one still waiting.
   const lastAsk = talk?.out ? [...items].reverse().find((item) => item.kind === "ask" && !item.answer && !item.replaced)?.id : undefined;
   const replyOf = useMemo(() => new Map<string, Extract<DeskItem, { kind: "reply" }>>(items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, item] as const] : []))), [items]);
@@ -1405,7 +1433,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "ask":
         // A used-up talk's question is its starting bot's, standing on its own between messages (PRD bot-to-bot-talk 4, frame 5).
         if (item.id === lastAsk) return null;
-        return { key: "bot", at: item.at_ms, agent: writer.agent };
+        return cardWriter(item.bot, item.at_ms) ?? { key: "bot", at: item.at_ms, agent: writer.agent };
       case "letter":
       case "answered":
         return { key: "bot", at: item.at_ms, agent: writer.agent };
@@ -1413,6 +1441,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         if (guestNotice(item)) return null;
         return { key: "bot", at: null, agent: writer.agent };
       case "approval":
+        return cardWriter(item.bot, null) ?? { key: "bot", at: null, agent: writer.agent };
       case "handed":
       case "job":
         return { key: "bot", at: null, agent: writer.agent };
@@ -1495,9 +1524,16 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       if (tag && TAG_RANK[tag.kind] > (tagOf.has(head) ? TAG_RANK[tagOf.get(head)!.kind] : -1)) tagOf.set(head, tag);
     });
   }
-  const tagged = (name: ReactNode, tag: MessageTag | undefined) => (tag ? <span className="inline-flex min-w-0 items-baseline gap-sm"><span className="min-w-0 truncate">{name}</span><span className="shrink-0 text-caption font-normal text-muted-foreground" data-desk-talk-tag={tag.kind}>{tagWords(tag, t)}</span></span> : name);
-  const nameOf = (by: { key: string; author?: PostAuthor; talkBot?: string }, index: number) =>
-    tagged(by.talkBot !== undefined && talk ? talk.names(by.talkBot) : posted(by) ? <AuthorName author={by.author} /> : writer.name, tagOf.get(index));
+  const tagged = (name: ReactNode, tag: MessageTag | undefined, device?: string) => (tag || device ? (
+    <span className="inline-flex min-w-0 items-baseline gap-sm">
+      <span className="min-w-0 truncate">{name}</span>
+      {device ? <span className="min-w-0 truncate text-caption font-normal text-muted-foreground" data-desk-message-device={device}>{device}</span> : null}
+      {tag ? <span className="shrink-0 text-caption font-normal text-muted-foreground" data-desk-talk-tag={tag.kind}>{tagWords(tag, t)}</span> : null}
+    </span>
+  ) : name);
+  const nameOf = (by: { key: string; author?: PostAuthor; talkBot?: string }, index: number) => (by.talkBot !== undefined && talk
+    ? tagged(talk.names(by.talkBot), tagOf.get(index), talk.deviceOf(by.talkBot))
+    : posted(by) ? tagged(<AuthorName author={by.author} />, tagOf.get(index)) : tagged(writer.name, tagOf.get(index), writer.device));
   // A thread a bot's call opened heads with that call, the talk's first (PRD bot-to-bot-talk 3, frame 3).
   const firstCall = talk && first?.author?.kind === "bot" ? first.author.id : null;
   // The operator's own post is a bubble at the right (`ThreadMessage` `mine`); the small window draws its own.
@@ -1567,11 +1603,11 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           </RuleLine>
         );
       case "approval":
-        return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={actions.onApproval ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
+        return <DeskApprovalCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} size={size === "phone" ? "touch" : "compact"} hideOnly={outsideReaches} onAnswer={actions.onApproval ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
       case "notice":
         // A guest coming in or leaving is a line between messages, where the core placed it (PRD bot-to-bot-talk 3, 5).
-        if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;
-        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice" && !guestNotice(later))} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
+        if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} row={threadRow} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;
+        return <DeskNotice item={item} place={placeOf(item.bot)} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice" && !guestNotice(later))} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
       case "handed":
       case "letter": {
         const letter = item.kind === "handed" ? sentLetter(item) : receivedLetter(item);
@@ -1596,7 +1632,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "ask":
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
       {
-        const card = <DeskBotAskCard item={item} fold={actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : talk?.asker?.item === item.id ? talk.names(talk.asker.bot) : (bot?.name || posts?.bot || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : talk?.asker?.item === item.id ? talk.names(talk.asker.bot) : (bot?.name || posts?.bot || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
         // Standing alone between messages, it takes the messages' inset.
         return item.id === lastAsk ? <div className="px-lg py-sm">{card}</div> : card;
       }
@@ -1623,7 +1659,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
             <HeldMessage hold={hold} post={head}>
-            <ThreadMessage face={inWindow ? null : firstCall !== null && talk ? <BotFace bot={talk.faceOf(firstCall)} size="message" /> : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={firstCall !== null && talk ? tagged(talk.names(firstCall), { kind: "woke", n: 1 }) : postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+            <ThreadMessage face={inWindow ? null : firstCall !== null && talk ? <BotFace bot={talk.faceOf(firstCall)} size="message" /> : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={firstCall !== null && talk ? tagged(talk.names(firstCall), { kind: "woke", n: 1 }, talk.deviceOf(firstCall)) : postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} mine={mineHere(first.author)} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
               {lines?.under(first.item) ?? null}
             </ThreadMessage>
@@ -1673,6 +1709,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         );
         return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;
       })}
+      {threadRow?.reconnecting ? <li><DropLine device={threadRow.reconnecting.device} size={size === "phone" ? "phone" : "desktop"} /></li> : null}
     </ol>
     </PicturePreview>
     </BotWordNames.Provider>

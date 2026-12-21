@@ -6,13 +6,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
-import { deskAskItem, deskAskLine, type DeskAskWords } from "../../ownAsks";
+import { deskAskItem, deskAskLine, type AskOf, type DeskAskWords } from "../../ownAsks";
 import type { AskLine } from "../open-asks";
 import { threadWorkItem, type RunningChild, type RunningItem, type RunningWork } from "./running-work";
 import type { SessionFace, TrayRunning } from "./thread-asks";
 
 /** What the thread asks as its page carries it; a session's names its pane where the screen can open it (the desktop). */
-export type TrayQuestion = { id: string; since_unix_ms: number; ask: DeskAskWords & { pane_id?: string } };
+export type TrayQuestion = { id: string; since_unix_ms: number; ask: DeskAskWords & { pane_id?: string } } & Omit<AskOf, "ask">;
 
 /** A message of the thread a press can go to: its item and when it was written. */
 type Held = { id: number; kind: string; at_ms?: number };

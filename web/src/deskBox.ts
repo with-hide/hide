@@ -54,6 +54,11 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
     case "desk_talk_not_out":
     case "desk_bot_unknown":
       return t(`botTalk.refused.${code}`);
+    // A bot of another device that nothing reaches now (PRD bot-other-device 5).
+    case "machine_unavailable":
+    case "machine_not_permitted":
+    case "update_needed":
+      return t(`deviceBot.send.${code}`);
     // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
     case "profile_gone":
     case "profile_removing":
