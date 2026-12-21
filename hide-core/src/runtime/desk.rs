@@ -1091,7 +1091,10 @@ impl Runtime {
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
             DeskEvent::Approval(payload) => match self.desk_event_thread(payload.thread) {
-                Some(thread) => self.desk_answer(thread, payload),
+                Some(thread) => match self.desk_answer(thread, payload) {
+                    Ok(()) => true,
+                    Err(code) => refused(code),
+                },
                 None => refused("approval_unknown"),
             },
             DeskEvent::Restart(payload) => {
@@ -3077,32 +3080,52 @@ impl Runtime {
         })
     }
 
+    /// The answer a phone gave a card of a thread, the window's own event
+    /// asked as a call ([`crate::model::DeskThreadApproval`]).
+    pub(super) fn desk_answer_card(
+        &mut self,
+        answer: crate::model::DeskThreadApproval,
+    ) -> Result<u64, &'static str> {
+        let thread = answer.thread;
+        self.desk_answer(
+            thread,
+            ApprovalPayload {
+                thread: Some(thread),
+                id: answer.id,
+                option: answer.option,
+                text: answer.text,
+            },
+        )?;
+        self.desk_changed();
+        Ok(thread)
+    }
+
     /// The operator's answer to a card of thread `thread` (D-92): the
     /// agent's option they pressed goes back to the agent as it is. A
     /// refusing one may carry `거절…`'s line, which stops the turn so the
     /// line reaches Hide Bot as the next message.
-    fn desk_answer(&mut self, thread: u64, payload: ApprovalPayload) -> bool {
+    fn desk_answer(&mut self, thread: u64, payload: ApprovalPayload) -> Result<(), &'static str> {
         let Some(seat) = self.desk_card_seat(thread, Some(payload.id)) else {
-            return refused("approval_unknown");
+            return Err("approval_unknown");
         };
         let Some(held) = self.desk.seats.get_mut(seat) else {
-            return refused("approval_unknown");
+            return Err("approval_unknown");
         };
         let Some(index) = held
             .approvals
             .iter()
             .position(|approval| approval.item == payload.id)
         else {
-            return refused("approval_unknown");
+            return Err("approval_unknown");
         };
         let options = &held.approvals[index].options;
         let pressed = match payload.option.as_deref() {
             Some(id) => match options.iter().find(|option| option.id == id) {
                 Some(option) => Some(option.clone()),
-                None => return refused("approval_option"),
+                None => return Err("approval_option"),
             },
             None if options.iter().any(|option| option.kind.rejects()) => {
-                return refused("approval_option");
+                return Err("approval_option");
             }
             None => None,
         };
@@ -3116,7 +3139,7 @@ impl Runtime {
             .as_ref()
             .is_some_and(|text| text.len() > MAX_REFUSAL_BYTES || !rejects)
         {
-            return refused("approval_text");
+            return Err("approval_text");
         }
         let approval = held.approvals.remove(index);
         if rejects {
@@ -3160,7 +3183,7 @@ impl Runtime {
         };
         self.set_approval(thread, payload.id, state, pressed, text);
         self.desk.threads.changed(thread);
-        true
+        Ok(())
     }
 
     /// `다시 시작` on thread `thread`: the agents are looked at again, the
@@ -7904,6 +7927,64 @@ mod tests {
         ));
     }
 
+    /// A phone's answer to a card of the test's thread, as hided asks it.
+    fn phone_answer(
+        runtime: &mut Runtime,
+        mut answer: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        answer["thread"] = json!(runtime.test_thread());
+        let call = serde_json::from_value(json!({ "approval": answer })).expect("an answer");
+        runtime
+            .desk_thread_call(call, crate::product_analytics::ActiveSurface::Phone)
+            .map(|(value, _, _)| value)
+    }
+
+    /// PRD bot-other-device 6: a phone's answer goes to the agent as the
+    /// window's does, its refusing line with it, and one the card cannot take
+    /// says why and leaves the card waiting.
+    #[test]
+    fn a_phones_answer_goes_to_the_agent_as_the_windows_does() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, _) = talking(root.path());
+        let id = ask(&mut runtime);
+        for (answer, code) in [
+            (
+                json!({"id": id, "option": "allow-forever"}),
+                "approval_option",
+            ),
+            (json!({"id": id}), "approval_option"),
+            (
+                json!({"id": id, "option": "allow-once", "text": "go"}),
+                "approval_text",
+            ),
+            (
+                json!({"id": id + 1, "option": "allow-once"}),
+                "approval_unknown",
+            ),
+        ] {
+            assert_eq!(phone_answer(&mut runtime, answer), Err(code.to_owned()));
+        }
+        assert_eq!(answers(&received), Vec::<Value>::new());
+        let thread = runtime.test_thread();
+        assert_eq!(
+            phone_answer(
+                &mut runtime,
+                json!({"id": id, "option": "reject-once", "text": "keep it"})
+            ),
+            Ok(json!({ "thread": thread }))
+        );
+        assert_eq!(answers(&received), [selected("reject-once")]);
+        assert!(matches!(
+            card(&runtime, id),
+            DeskItem::Approval {
+                state: DeskApprovalState::Rejected,
+                chosen: Some(ChoiceKind::RejectOnce),
+                refusal: Some(line),
+                ..
+            } if line == "keep it"
+        ));
+    }
+
     /// The operator's press goes to the agent as that option, whatever its
     /// kind; Hide keeps nothing of it, so the next request is a card again.
     #[test]
@@ -7938,6 +8019,10 @@ mod tests {
             "desk_approval",
             json!({"id": id, "option": "reject-once"})
         ));
+        assert_eq!(
+            phone_answer(&mut runtime, json!({"id": id, "option": "reject-once"})),
+            Err("approval_unknown".to_owned())
+        );
         assert!(request(&mut runtime, "rm -rf /tmp/x").is_some());
 
         let once = request(&mut runtime, "touch y").unwrap();

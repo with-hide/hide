@@ -3487,6 +3487,27 @@ pub enum DeskThreadCall {
     /// answered with the thread, refused `desk_talk_not_out` when its talk
     /// has calls left or none.
     TalkMore(DeskThreadTalkMore),
+    /// An answer to an approval card in a thread (`desk_approval`, the
+    /// window's own event, asked as a call so its refusal comes back): a
+    /// phone answers a card with it. Answered with the thread, or refused as
+    /// the event is: `approval_unknown` for a card already answered or
+    /// closed, `approval_option`, `approval_text`.
+    Approval(DeskThreadApproval),
+}
+
+/// The answer to approval card `id` of thread `thread`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadApproval {
+    pub thread: u64,
+    pub id: u64,
+    /// The option of the agent's pressed, by its id; none is `거절…` on a
+    /// card that offers no refusing option.
+    #[serde(default)]
+    pub option: Option<String>,
+    /// The line written with a refusal.
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

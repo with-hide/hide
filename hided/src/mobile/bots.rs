@@ -65,6 +65,39 @@ enum Call {
     TalkMore {
         thread: u64,
     },
+    /// The answer to an approval card in a thread, one of the agent's own
+    /// options or a refusal with its line: the desktop's `desk_approval`,
+    /// judged by the core, whose refusal comes back.
+    Approval {
+        thread: u64,
+        id: u64,
+        #[serde(default)]
+        option: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+    },
+}
+
+/// A press of the person's that acts once however often its frame comes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Press {
+    Message,
+    /// An answer to an approval card.
+    Answer,
+}
+
+impl Call {
+    fn press(&self) -> Option<Press> {
+        match self {
+            Call::Send(_) => Some(Press::Message),
+            Call::Approval { .. } => Some(Press::Answer),
+            Call::Read { .. }
+            | Call::List { .. }
+            | Call::Threads(_)
+            | Call::Topic { .. }
+            | Call::TalkMore { .. } => None,
+        }
+    }
 }
 
 /// A bot's threads as the core's `DeskThreadsRead` names them, with no
@@ -151,6 +184,14 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         }}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
         Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
+        Call::Approval {
+            thread,
+            id,
+            option,
+            text,
+        } => json!({"approval": {
+            "thread": thread, "id": id, "option": option, "text": text,
+        }}),
         Call::List { .. } | Call::Threads(_) | Call::Topic { .. } => return Err("gone"),
         Call::Send(send) => {
             if send
@@ -210,7 +251,7 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
-        Call::Send(_) | Call::Topic { .. } | Call::TalkMore { .. } => {
+        Call::Send(_) | Call::Topic { .. } | Call::TalkMore { .. } | Call::Approval { .. } => {
             Ok(json!({"thread": value.get("thread")}))
         }
     };
@@ -243,10 +284,12 @@ pub(super) fn bot_thread(
         Some(Ok(call)) => call,
         _ => return Some(result(&request_id, Err("invalid_request"))),
     };
-    let send = matches!(call, Call::Send(_));
+    let press = call.press();
     // An id this phone already sent is answered from its claim, before the
     // bots are judged again.
-    if send && let Some(state) = mobile.claimed_input(phone_id, &request_id) {
+    if press.is_some()
+        && let Some(state) = mobile.claimed_input(phone_id, &request_id)
+    {
         return Some(result(&request_id, claimed(state)));
     }
     let core_call = match core_call(&call, &mobile.bots()) {
@@ -268,7 +311,7 @@ pub(super) fn bot_thread(
     calls.push(tokio::spawn(async move {
         let answer = tokio::task::spawn_blocking({
             let (mobile, request_id) = (Arc::clone(&mobile), request_id.clone());
-            move || run(&mobile, &phone_id, &request_id, send, core_call)
+            move || run(&mobile, &phone_id, &request_id, press, core_call)
         })
         .await
         .unwrap_or_else(|_| Err("unavailable".to_owned()));
@@ -281,13 +324,12 @@ pub(super) fn bot_thread(
     None
 }
 
-/// The core's answer to one call; a send's claim settles with it, and a
-/// refusal the core made frees the id, since nothing was written.
+/// The core's answer to one call, a press's under its claim.
 fn run(
     mobile: &Mobile,
     phone_id: &str,
     request_id: &str,
-    send: bool,
+    press: Option<Press>,
     call: CoreCall,
 ) -> Result<Value, String> {
     mobile.still_admitted(phone_id).map_err(str::to_owned)?;
@@ -311,15 +353,36 @@ fn run(
             _ => code,
         }),
     };
-    if !send {
-        return ask(call);
+    match press {
+        Some(press) => once(mobile, phone_id, request_id, press, || ask(call)),
+        None => ask(call),
     }
+}
+
+/// `press` under its request id's claim, so the same press again never
+/// reaches the core twice. A refusal frees the id, since nothing was
+/// written, but for an answer the core judged and refused, its card being
+/// answered or closed already: that is phone use as a taken one is
+/// (docs/ui-behavior/settings.md, Phone), and counts once.
+fn once(
+    mobile: &Mobile,
+    phone_id: &str,
+    request_id: &str,
+    press: Press,
+    ask: impl FnOnce() -> Result<Value, String>,
+) -> Result<Value, String> {
     match mobile.reserve_input(phone_id, request_id) {
         Reservation::Write => {}
         Reservation::Seen(state) => return claimed(state).map_err(str::to_owned),
     }
-    let answer = ask(call);
-    let state = answer.is_ok().then_some(InputState::Written);
+    let answer = ask();
+    let state = match &answer {
+        Ok(_) => Some(InputState::Written),
+        Err(code) if press == Press::Answer && code.starts_with("approval_") => {
+            Some(InputState::Written)
+        }
+        Err(_) => None,
+    };
     mobile.settle_input(phone_id, request_id, state);
     answer
 }
@@ -573,6 +636,97 @@ mod tests {
         assert!(sent(json!({"thread": 3, "text": "들려?", "spoken": true})));
         assert!(!sent(json!({"thread": 3, "text": "typed"})));
         assert!(call(json!({"send": {"thread": 3, "text": "x", "spoken": "yes"}})).is_err());
+    }
+
+    /// PRD bot-other-device 6: a phone's answer to an approval card reaches
+    /// the core as the window's own answer, option and line as they were
+    /// pressed.
+    #[test]
+    fn a_phone_s_answer_to_a_card_reaches_the_core_as_it_was_pressed() {
+        let asked = |value: Value| core_call(&call(value).unwrap(), &bots(&["hide"])).unwrap();
+        for (value, option, text) in [
+            (
+                json!({"thread": 4, "id": 9, "option": "allow-once"}),
+                Some("allow-once"),
+                None,
+            ),
+            (
+                json!({"thread": 4, "id": 9, "option": "reject-once", "text": "그 폴더는 두세요"}),
+                Some("reject-once"),
+                Some("그 폴더는 두세요"),
+            ),
+            (json!({"thread": 4, "id": 9}), None, None),
+        ] {
+            let sent = call(json!({ "approval": value })).unwrap();
+            assert_eq!(sent.press(), Some(Press::Answer));
+            match asked(json!({ "approval": value })) {
+                CoreCall::Call(call) => match *call {
+                    hide_core::DeskThreadCall::Approval(answer) => assert_eq!(
+                        (
+                            answer.thread,
+                            answer.id,
+                            answer.option.as_deref(),
+                            answer.text.as_deref()
+                        ),
+                        (4, 9, option, text)
+                    ),
+                    _ => panic!("an answer to a card"),
+                },
+                CoreCall::Files(_) => panic!("no files"),
+            }
+        }
+        assert!(call(json!({"approval": {"thread": 4}})).is_err());
+        assert_eq!(
+            core_call(
+                &call(json!({"approval": {"thread": 4, "id": 9}})).unwrap(),
+                &bots(&[])
+            )
+            .err(),
+            Some("desk_off")
+        );
+    }
+
+    /// docs/ui-behavior/settings.md, Phone: an answer to a card the computer
+    /// answered first still hands the notices to the phone, once: the press
+    /// sent again never reaches the core and takes nothing over. One no core
+    /// judged is no use of the phone and may be sent again under its id.
+    #[tokio::test]
+    async fn an_answer_the_core_refuses_counts_as_phone_use_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = crate::mobile::test_mobile(directory.path(), &gate);
+        let desktop = &mobile.config.desktop;
+        desktop.set(1, true);
+        let past = std::time::Instant::now() - std::time::Duration::from_secs(2);
+        desktop.activity_at(1, true, past);
+        assert!(desktop.rests_phone());
+        let press = |id: &str, press, code: &str| {
+            let mut asked = false;
+            let answer = once(&mobile, "phone", id, press, || {
+                asked = true;
+                Err(code.to_owned())
+            });
+            (asked, answer)
+        };
+        for _ in 0..2 {
+            let (asked, answer) = press("lost", Press::Answer, "desk_unavailable");
+            assert!(asked, "an answer that reached no card goes again");
+            assert_eq!(answer, Err("desk_unavailable".to_owned()));
+        }
+        let (_, answer) = press("words", Press::Message, "desk_queued_full");
+        assert_eq!(answer, Err("desk_queued_full".to_owned()));
+        assert!(desktop.rests_phone());
+
+        let (asked, answer) = press("late", Press::Answer, "approval_unknown");
+        assert!(asked);
+        assert_eq!(answer, Err("approval_unknown".to_owned()));
+        assert!(!desktop.rests_phone(), "the phone was used last");
+
+        desktop.activity(1, true);
+        assert!(desktop.rests_phone());
+        let (asked, _) = press("late", Press::Answer, "approval_unknown");
+        assert!(!asked, "the same press reaches the core once");
+        assert!(desktop.rests_phone(), "and takes nothing over again");
     }
 
     /// PRD bot-to-bot-talk: a phone's `@` of bots and its `3번 더` reach the

@@ -225,6 +225,7 @@ impl Runtime {
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
             DeskThreadCall::TalkMore(more) => Some(more.thread),
+            DeskThreadCall::Approval(answer) => Some(answer.thread),
         }
     }
 
@@ -302,6 +303,11 @@ impl Runtime {
             // `3번 더` on a talk's last question (PRD bot-to-bot-talk 4).
             DeskThreadCall::TalkMore(more) => {
                 let thread = self.desk_talk_more(more.thread).map_err(str::to_owned)?;
+                Ok((json!({ "thread": thread }), true, Vec::new()))
+            }
+            // A phone's answer to an approval card (PRD bot-other-device 6).
+            DeskThreadCall::Approval(answer) => {
+                let thread = self.desk_answer_card(answer).map_err(str::to_owned)?;
                 Ok((json!({ "thread": thread }), true, Vec::new()))
             }
             DeskThreadCall::BotDelete(delete) => {
