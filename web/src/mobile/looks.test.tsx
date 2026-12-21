@@ -224,6 +224,99 @@ it("lists the changed files with their counts and no code, and says when nothing
   }
 });
 
+/** The change list on screen as the store holds it, with the lines asked of its files. */
+async function changesOnScreen() {
+  const { lookOn } = await import("./store");
+  const content = lookOn()!.look!.content;
+  if (content.state !== "changes") throw new Error(`the View is ${content.state}`);
+  return content;
+}
+
+const LIST = (request_id: string): ServerFrame => ({
+  type: "look_changes", request_id, view_id: "v2", count: 3, added: 2, removed: 0,
+  files: ["a.ts", "b.ts", "logo.png"].map((path) => ({ path, status: "modified", added: 1, removed: 0, binary: false })),
+});
+const HUNK = "@@ -1,0 +1,1 @@\n+one\n";
+
+it("asks for changed files' lines one at a time by their place in the list, and keeps each beside the list", async () => {
+  const { socket, serve, last, press, unmount } = await openLooks();
+  const { openLookFile } = await import("./connection");
+  const asked = () => socket.sent.filter((message) => message.type === "look_code");
+  try {
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+    await press('[data-phone-look="v2"]');
+    const list = last("look_open").request_id as string;
+    await serve(LIST(list));
+    await act(async () => { openLookFile(1); openLookFile(0); openLookFile(2); openLookFile(7); });
+    // The computer sends one read at a time, so the others wait; a place outside the list asks nothing.
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]).toEqual({ type: "look_code", request_id: expect.any(String), device_id: "local", pane_id: "w1:p1", view_id: "v2", list, file: 1 });
+    const answer = async (hunks: string) => {
+      const request_id = last("look_code").request_id as string;
+      const size = hunks.length;
+      await serve({ type: "look_head", request_id, view_id: "v2", mode: "diff", size, total: size, truncated: false, chunks: 1 });
+      await serve({ type: "look_chunk", request_id, seq: 0, data: base64(hunks) });
+      await serve({ type: "look_end", request_id, view_id: "v2" });
+    };
+    await answer(HUNK);
+    expect((await changesOnScreen()).code[1]).toMatchObject({ state: "code", lines: [{ kind: "hunk" }, { kind: "added", newLine: 1 }] });
+    expect(asked().map((message) => message.file)).toEqual([1, 0]);
+    await answer(HUNK);
+    await serve({ type: "look_result", request_id: last("look_code").request_id as string, view_id: "v2", state: "binary" });
+    expect((await changesOnScreen()).code[2]).toEqual({ state: "binary" });
+    // What is held is not asked again.
+    await act(async () => { openLookFile(0); openLookFile(2); });
+    expect(asked()).toHaveLength(3);
+    expect(socket.sent.filter((message) => message.type === "look_open")).toHaveLength(1);
+  } finally {
+    await unmount();
+  }
+});
+
+it("reads the list again when the computer no longer holds it, and fails only the lines a lost connection cut off", async () => {
+  const { socket, serve, last, press, unmount } = await openLooks();
+  const { openLookFile } = await import("./connection");
+  try {
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+    await press('[data-phone-look="v2"]');
+    const first = last("look_open").request_id as string;
+    await serve(LIST(first));
+    await act(async () => openLookFile(0));
+    await serve({ type: "look_result", request_id: last("look_code").request_id as string, view_id: "v2", state: "list_changed" });
+    const second = last("look_open").request_id as string;
+    expect(second).not.toBe(first);
+    await serve(LIST(second));
+    await act(async () => openLookFile(0));
+    expect(last("look_code")).toMatchObject({ list: second, file: 0 });
+    socket.readyState = 3;
+    await act(async () => socket.onclose?.());
+    const held = await changesOnScreen();
+    expect(held.files).toHaveLength(3);
+    expect(held.code).toEqual({ 0: { state: "failed" } });
+  } finally {
+    await unmount();
+  }
+});
+
+it("asks an older computer, whose hello names no lines, for none, and keeps the usage only a newer one sends", async () => {
+  const { socket, serve, last, press, unmount } = await openLooks();
+  const { openLookFile } = await import("./connection");
+  const { usePhone } = await import("./store");
+  try {
+    await press('[data-phone-look="v2"]');
+    await serve(LIST(last("look_open").request_id as string));
+    await act(async () => openLookFile(0));
+    expect(socket.sent.some((message) => message.type === "look_code")).toBe(false);
+    expect((await changesOnScreen()).code).toEqual({});
+    expect(usePhone.getState().usage).toBeNull();
+    const usage = { preferences: { pinned: [{ agent: "claude", window: "weekly" as const }], hidden: [] }, agents: [{ agent: "claude", limits: { state: "loading" as const } }] };
+    await serve({ type: "usage", ...usage });
+    expect(usePhone.getState().usage).toEqual(usage);
+  } finally {
+    await unmount();
+  }
+});
+
 it("says a View is not open any more, and a failed read starts over under a new request with 다시", async () => {
   const { container, serve, last, press, socket, unmount } = await openLooks();
   try {
