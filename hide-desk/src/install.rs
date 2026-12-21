@@ -7,18 +7,20 @@
 //! is renamed into place only once the program is there, so a failed or
 //! interrupted install leaves nothing that looks installed and the next
 //! try (`다시 받기`, or Desk turned on again) starts over. What is installed
-//! needs no network until a build pins another version or another lock: a
-//! dependency's fix moves the lock and not the adapter's version, so the lock
-//! an install was made from is part of whether it is in place.
+//! needs no network until a build pins another version or another lock. A
+//! dependency's fix moves the lock and not the adapter's version, so an
+//! install's folder is named by both, and builds that pin different locks and
+//! share the account's folder each keep their own.
 //! Node 22 or later and npm come from the account's `PATH`: Hide does not
 //! fetch Node.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use hide_platform::process;
 use hide_platform::programs::Program;
+use sha2::{Digest, Sha256};
 
 use crate::adapter::{AdapterId, Pin};
 
@@ -29,8 +31,11 @@ pub const INSTALL_DEADLINE: Duration = Duration::from_secs(10 * 60);
 const VERSION_DEADLINE: Duration = Duration::from_secs(20);
 /// The lock an install is made from, which stays in its folder.
 const LOCK: &str = "package-lock.json";
-/// Written last into a finished install.
+/// Written last into a finished install; its time is when a build last found
+/// the install in place.
 const DONE: &str = ".hide-installed";
+/// How long another build's install stays with no build finding it in place.
+const UNUSED_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InstallError {
@@ -48,21 +53,71 @@ pub enum InstallError {
     Stopped,
 }
 
-/// The folder one adapter version is installed in.
+/// The folder one adapter version is installed in from one lock.
 fn version_dir(root: &Path, adapter: AdapterId, pin: &Pin) -> PathBuf {
-    root.join(format!("{}-{}", adapter.as_str(), pin.version))
+    let lock = format!("{:x}", Sha256::digest(pin.lock));
+    root.join(format!(
+        "{}-{}-{}",
+        adapter.as_str(),
+        pin.version,
+        &lock[..16]
+    ))
 }
 
 /// The installed package folder, when `adapter` has a pinned package and
-/// this version is in place, installed from the lock this build pins.
+/// this version is in place from the lock this build pins.
 pub fn installed(root: &Path, adapter: AdapterId) -> Option<PathBuf> {
     let pin = adapter.pin()?;
     let dir = version_dir(root, adapter, &pin);
     let package = dir.join("node_modules").join(pin.package);
-    let from_this_lock =
-        std::fs::read(dir.join(LOCK)).is_ok_and(|lock| lock == pin.lock.as_bytes());
-    (from_this_lock && dir.join(DONE).is_file() && package.join(pin.entry).is_file())
-        .then_some(package)
+    if !(dir.join(DONE).is_file() && package.join(pin.entry).is_file()) {
+        return None;
+    }
+    // Only keeps the install from another build's [`unused`]; one whose mark
+    // cannot be written runs all the same.
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(dir.join(DONE))
+        .and_then(|mark| mark.set_modified(SystemTime::now()));
+    Some(package)
+}
+
+/// The installs of `adapter` other builds left that no build has used for
+/// [`UNUSED_FOR`]. None until this build's own is as old: a build before the
+/// mark was kept leaves none, and may still run on its install.
+pub fn unused(root: &Path, adapter: AdapterId, now: SystemTime) -> Vec<PathBuf> {
+    let Some(pin) = adapter.pin() else {
+        return Vec::new();
+    };
+    let old = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|time| now.duration_since(time).unwrap_or_default() > UNUSED_FOR)
+    };
+    let own = version_dir(root, adapter, &pin);
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    if !old(&own.join(LOCK)) {
+        return Vec::new();
+    }
+    let prefix = format!("{}-", adapter.as_str());
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|entry| entry.path())
+        .filter(|dir| {
+            let mark = dir.join(DONE);
+            *dir != own && old(if mark.is_file() { &mark } else { dir })
+        })
+        .collect()
+}
+
+/// Removes an install [`unused`] named. Its mark goes first, so one removed
+/// halfway is not in place for any build and is named again.
+pub fn remove(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(DONE));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Checks the account's Node, which every adapter runs on.
@@ -168,7 +223,8 @@ pub fn install(
     std::fs::write(staging.join(DONE), pin.version).map_err(failed)?;
     let target = version_dir(root, adapter, &pin);
     if target.exists() {
-        // An install that never finished, or one made from another lock.
+        // A folder without the done marker is an install that never
+        // finished.
         std::fs::remove_dir_all(&target).map_err(failed)?;
     }
     std::fs::rename(&staging, &target).map_err(failed)?;
@@ -259,27 +315,39 @@ mod tests {
         let package = dir.join("node_modules").join("pi-acp");
         std::fs::create_dir_all(package.join("dist")).unwrap();
         std::fs::write(package.join("dist/index.js"), "").unwrap();
-        std::fs::write(dir.join(LOCK), AdapterId::PI.pin().unwrap().lock).unwrap();
         assert_eq!(installed(root.path(), AdapterId::PI), None);
         std::fs::write(dir.join(DONE), "0.0.34").unwrap();
         assert_eq!(installed(root.path(), AdapterId::PI), Some(package));
     }
 
+    /// A finished install of `adapter` in `dir`, whose program says `text`,
+    /// last used at `used`.
+    fn finished(dir: &Path, text: &str, used: SystemTime) {
+        let program = dir.join("node_modules/pi-acp/dist/index.js");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(program, text).unwrap();
+        for file in [LOCK, DONE] {
+            std::fs::write(dir.join(file), "").unwrap();
+            at(&dir.join(file), used);
+        }
+    }
+
+    fn at(file: &Path, time: SystemTime) {
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(time).unwrap();
+    }
+
     /// A dependency's fix changes the lock and leaves the adapter's version:
-    /// the install an earlier build made is not used, and the next install
-    /// puts the pinned packages in its place.
+    /// the install a released build made under the version alone is not this
+    /// build's, and the next install puts the pinned packages beside it, for
+    /// a build that still runs the other.
     #[test]
-    fn an_install_from_another_lock_is_replaced() {
+    fn an_install_from_another_lock_is_not_this_builds_and_stays_beside_its_own() {
         let root = tempfile::tempdir().unwrap();
         let bin = tempfile::tempdir().unwrap();
         let adapter = AdapterId::PI;
-        let pin = adapter.pin().unwrap();
-        let dir = version_dir(root.path(), adapter, &pin);
-        let package = dir.join("node_modules").join("pi-acp");
-        std::fs::create_dir_all(package.join("dist")).unwrap();
-        std::fs::write(package.join("dist/index.js"), "earlier").unwrap();
-        std::fs::write(dir.join(LOCK), "{}").unwrap();
-        std::fs::write(dir.join(DONE), pin.version).unwrap();
+        let earlier = root.path().join("pi-0.0.34");
+        finished(&earlier, "earlier", SystemTime::now());
         assert_eq!(installed(root.path(), adapter), None);
 
         let npm = stand_in_npm(
@@ -287,15 +355,37 @@ mod tests {
             "mkdir -p node_modules/pi-acp/dist\nprintf pinned > node_modules/pi-acp/dist/index.js",
             "mkdir node_modules\\pi-acp\\dist\r\n<nul set /p=pinned> node_modules\\pi-acp\\dist\\index.js\r\nexit /b 0",
         );
-        let stop = AtomicBool::new(false);
-        assert_eq!(
-            install(root.path(), adapter, &npm, &stop),
-            Ok(package.clone())
-        );
+        let package = install(root.path(), adapter, &npm, &AtomicBool::new(false)).unwrap();
         assert_eq!(installed(root.path(), adapter), Some(package.clone()));
-        assert_eq!(
-            std::fs::read_to_string(package.join("dist/index.js")).unwrap(),
-            "pinned"
+        let program =
+            |package: &Path| std::fs::read_to_string(package.join("dist/index.js")).unwrap();
+        assert_eq!(program(&package), "pinned");
+        assert_eq!(program(&earlier.join("node_modules/pi-acp")), "earlier");
+    }
+
+    /// Another build's install goes once neither it nor the wait for a build
+    /// that marks no use is younger than the bound; one used since stays.
+    #[test]
+    fn an_install_no_build_used_for_a_week_is_unused_once_this_builds_is_as_old() {
+        let root = tempfile::tempdir().unwrap();
+        let adapter = AdapterId::PI;
+        let own = version_dir(root.path(), adapter, &adapter.pin().unwrap());
+        let now = SystemTime::now();
+        let old = now - UNUSED_FOR - Duration::from_secs(60);
+        let (left, used) = (
+            root.path().join("pi-0.0.34"),
+            root.path().join("pi-0.0.33-a"),
         );
+        finished(&left, "", old);
+        finished(&used, "", now);
+        finished(&root.path().join("codex-2.5.0"), "", old);
+        assert!(unused(root.path(), adapter, now).is_empty());
+
+        finished(&own, "", now);
+        assert!(unused(root.path(), adapter, now).is_empty());
+        at(&own.join(LOCK), old);
+        assert_eq!(unused(root.path(), adapter, now), [left.clone()]);
+        remove(&left);
+        assert!(!left.exists());
     }
 }

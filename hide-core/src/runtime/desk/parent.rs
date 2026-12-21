@@ -1787,7 +1787,7 @@ pub(super) mod tests {
     use crate::delivery::ledger::Ledger;
     use crate::desk::AdapterId;
     use crate::desk::thread_store::ThreadStopped;
-    use crate::model::{DeskThreadAskKind, DeskThreadState};
+    use crate::model::{DeskAgentState, DeskThreadAskKind, DeskThreadState};
 
     const NODE: &str = "test-node";
     pub(in crate::runtime::desk) const CHILD_PANE: &str = "w1:p2";
@@ -2937,6 +2937,30 @@ pub(super) mod tests {
         ended(&mut bot.runtime, 0, *tag);
         bot.install();
         assert!(bot.sends().is_empty(), "a letter read wakes no second turn");
+    }
+
+    /// A letter wakes a thread whose agent's adapter an update left out of
+    /// place: the turn it owes fetches the adapter, and goes once it is there.
+    #[test]
+    fn a_letter_to_a_thread_without_its_adapter_fetches_it_and_is_read_after() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let agent = AdapterId::CLAUDE;
+        let look = |bot: &mut Bot, state| {
+            bot.runtime
+                .desk_report(Report::Availability(vec![(agent, state, None)]));
+        };
+        look(&mut bot, DeskAgentState::NotFetched);
+        assert!(bot.received.try_iter().next().is_none(), "nothing is owed");
+
+        bot.letter("request", "which branch?");
+        let orders: Vec<_> = bot.received.try_iter().collect();
+        assert!(
+            matches!(orders[..], [Order::Install { adapter, .. }] if adapter == agent),
+            "the fetch and no turn"
+        );
+        look(&mut bot, DeskAgentState::Ready);
+        assert_eq!(bot.sends().len(), 1);
     }
 
     /// B16: a progress letter wakes nothing; the next turn that starts for

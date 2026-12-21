@@ -412,8 +412,9 @@ pub fn agent_commands(state_dir: &Path) -> PathBuf {
 }
 
 /// The ACP adapters Desk installs from their pinned locks, one folder per
-/// adapter version (`<id>-<version>`). Account-wide like the helper root: an
-/// installed version is the same for every state folder.
+/// adapter version and lock (`<id>-<version>-<lock digest>`). Account-wide
+/// like the helper root: one installed from a lock is the same for every
+/// state folder.
 pub fn desk_adapters(home: &Path) -> PathBuf {
     hide_home(home).join("desk-adapters")
 }

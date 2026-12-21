@@ -30,8 +30,7 @@ use crate::handle::ChangeNotifier;
 use crate::model::DeskAgentState;
 
 pub(super) enum Order {
-    /// Look at every agent (its adapter, Node, its own CLI), install every
-    /// adapter not in place (D-80), and read the commands of each agent in
+    /// Look at every agent (its adapter, Node, its own CLI), and read the commands of each agent in
     /// place and switched on in Settings › Agents (`on`) whose list is not
     /// read yet or is stale against its last read ahead (`marks`,
     /// [`super::lists`]).
@@ -470,9 +469,9 @@ impl Worker {
         self.reporter.report(report);
     }
 
-    /// Looks at every agent and installs each adapter that is not in
-    /// place, all at once (D-80): an agent is never left waiting for its
-    /// adapter until it is chosen.
+    /// Looks at every agent, and removes the installs other builds left
+    /// unused. It installs nothing: a turn that waits for an adapter not in
+    /// place fetches it (`desk_dispatch`).
     fn check(
         &mut self,
         marks: crate::agent_commands::ReadMarks,
@@ -505,6 +504,7 @@ impl Worker {
             .map(|(adapter, _, _)| *adapter)
             .collect();
         self.report(Report::Availability(states));
+        self.sweep(&places.adapters);
         // Every look replaces what the reader reads, so an agent switched
         // off since leaves it.
         self.read_ahead(super::lists::Wanted::Look {
@@ -514,6 +514,27 @@ impl Worker {
             signed_out,
             retry,
         });
+    }
+
+    /// Off this thread, which starts turns: an install is thousands of files.
+    fn sweep(&self, root: &std::path::Path) {
+        let now = std::time::SystemTime::now();
+        let unused: Vec<_> = AdapterId::all()
+            .flat_map(|adapter| install::unused(root, adapter, now))
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-desk-sweep".into())
+            .spawn(move || unused.iter().for_each(|dir| install::remove(dir)));
+        if let Err(error) = spawned {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.sweep_failed",
+                "error": error.to_string(),
+            }));
+        }
     }
 
     fn install(&mut self, adapter: AdapterId, asked: bool) {
