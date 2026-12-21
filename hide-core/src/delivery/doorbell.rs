@@ -891,9 +891,9 @@ impl Doorbell {
             .filter_map(|letter| {
                 let handed_at = letter.handed_at_unix_ms.unwrap_or_default();
                 let wait = self.owed.get(&letter.id);
-                if wait.is_some_and(|wait| {
-                    wait.refused || wait.answered_handover == Some(handed_at)
-                }) || self.pre_ring_exhausted(&recipient.device_id, &letter.id, handed_at)
+                if wait
+                    .is_some_and(|wait| wait.refused || wait.answered_handover == Some(handed_at))
+                    || self.pre_ring_exhausted(&recipient.device_id, &letter.id, handed_at)
                 {
                     return None;
                 }
@@ -943,11 +943,9 @@ impl Doorbell {
         ) {
             OwedAsk::Empty | OwedAsk::Refused => PreRingOwed::Clear,
             OwedAsk::Failed
-                if due
-                    .iter()
-                    .all(|(id, handed_at)| {
-                        self.pre_ring_exhausted(&recipient.device_id, id, *handed_at)
-                    }) =>
+                if due.iter().all(|(id, handed_at)| {
+                    self.pre_ring_exhausted(&recipient.device_id, id, *handed_at)
+                }) =>
             {
                 PreRingOwed::Clear
             }
