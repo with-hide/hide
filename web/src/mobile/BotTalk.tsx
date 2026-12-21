@@ -34,8 +34,9 @@ import { asksIn, seatBot } from "../botTalk";
 import { deskAskItem } from "../ownAsks";
 import { askedOnDevice, workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
-import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
-import { lookOutputs } from "./Looks";
+import { answerMission, answerMissionNow, askTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
+import { LookCards, lookOutputs } from "./Looks";
+import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
@@ -178,6 +179,27 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
     openThreadLook(thread, view);
   }), [outputs, thread]);
 
+  // The Views of its 볼 것 stand under the replies whose turns opened them, from that same list, which is read as the page opens and
+  // again when its row says they moved or the connection came back.
+  const connected = usePhone((s) => s.connected);
+  const madeKey = outputs?.length ? outputs.map((output) => `${output.id}:${Number(output.seen)}`).join(" ") : null;
+  useEffect(() => {
+    if (connected && thread !== null && madeKey !== null) askTalkLooks(thread);
+  }, [connected, thread, madeKey]);
+  const listed = usePhone((s) => (s.talkLooks?.thread === thread ? (s.talkLooks.looks?.rows ?? null) : null));
+  const underReply = useMemo(() => (listed && madeKey !== null ? looksByReply(items, listed, olderMore) : null), [items, listed, olderMore, madeKey]);
+  const withLooks = useMemo<MessageLines | undefined>(() => {
+    if (!underReply?.size || thread === null) return lines;
+    return {
+      under: (item) => {
+        const own = lines?.under(item) ?? null;
+        const opened = underReply.get(item);
+        return opened ? <><LookCards rows={opened} onPress={(row) => pressThreadLook(thread, row)} />{own}</> : own;
+      },
+      tail: lines?.tail ?? null,
+    };
+  }, [underReply, lines, thread]);
+
   // `대화에서 보기` and a found word: once the page stands it goes to the message, lit once, and the press is spent.
   const seek = usePhone((s) => (s.talkSeek?.thread === thread ? s.talkSeek : null));
   const { goItem } = tray;
@@ -218,7 +240,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
           <div data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
-            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
+            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
             {foot}
             {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>

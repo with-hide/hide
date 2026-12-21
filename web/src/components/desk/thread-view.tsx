@@ -39,7 +39,7 @@ import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type 
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
-import { carryKeys, conversationPhase, conversationRows, conversationTurns, noticesKey, rowEstimate, runKeys, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, noticesKey, rowEstimate, runKeys, viewsUnderWords, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
 import { HideNotices } from "../conversation/hide-notice";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
@@ -210,7 +210,7 @@ function UserLine({ line, found = null, device, pressOf, size }: { line: Extract
  * run's thought and counts or one of its opened calls, a new session or a mission, a letter, a session's end, or where
  * background work ended.
  */
-function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle, foot, size }: { row: ConversationRow; writer: SessionWriter | null; link: RailLink; words: Words; lit: Lit | null; found: Found | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode; size: RailSize }) {
+function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle, foot, turnViews, size }: { row: ConversationRow; writer: SessionWriter | null; link: RailLink; words: Words; lit: Lit | null; found: Found | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode; turnViews: TurnViews | undefined; size: RailSize }) {
   // A run, a stopped turn's steps and a background end open on the desktop alone: the phone is sent no call's words.
   const opens = size === "desktop";
   const card = size === "desktop";
@@ -250,6 +250,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
     case "part":
       return <HidePartLine part={row.line.part} command={row.line.command} actions={actions} link={link} size={size} />;
     case "views":
+      if (turnViews) return turnViews.draw(row.lines.flatMap((line) => line.part.view_id ?? []));
       return (
         <div data-desk-thread-line="hide" data-desk-hide-part="view">
           <DeskOutputs outputs={row.lines.map((line: HideLine & { part: Extract<ThreadHidePart, { kind: "view" }> }) => actions.outputOf(line.part.output, line.part.view_id))} onOpen={actions.onOutput} />
@@ -287,12 +288,19 @@ function drawsNothing(row: ConversationRow): boolean {
 }
 
 /**
- * What the phone draws nothing for (mission-131 phone-rail, kept as the phone drew it before it drew this conversation): the
- * Views a turn opened, which its 볼 것 and the tray list; and a plan or a mission part, which the computer does not send it.
+ * What the phone draws nothing for (mission-131 phone-rail, kept as the phone drew it before it drew this conversation): a plan or
+ * a mission part, which the computer does not send it.
  */
 function phoneSkips(row: ConversationRow): boolean {
-  return row.kind === "views" || (row.kind === "part" && row.line.part.kind !== "spawn");
+  return row.kind === "part" && row.line.part.kind !== "spawn";
 }
+
+/**
+ * How a screen that keeps its own list of the session's Views draws the ones a turn opened (the phone, mission-177): `listed` says
+ * which of them that list holds now, `draw` draws them, one row under the turn's words (`viewsUnderWords`).
+ */
+export type TurnViews = { listed: (id: string) => boolean; draw: (ids: readonly string[]) => ReactNode };
+const NO_TURN_VIEWS: TurnViews = { listed: () => false, draw: () => null };
 
 
 
@@ -665,7 +673,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -727,13 +735,16 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   onLatest?: () => void;
   /** The machine the session runs on, from which a picture the operator sent it is read back; this one when absent. */
   machine?: string | null;
+  /** The phone's: the Views a turn opened, drawn from its own list of them; none when not given. The desktop draws its tiles. */
+  turnViews?: TurnViews;
   /**
    * The phone's (`phone`): its rail at the phone's reading size, no card on a name, no run or stopped turn that opens (the
-   * phone is sent no call's words), and no row for a turn's Views, a plan or a mission part, which the phone is not sent.
+   * phone is sent no call's words), and no row for a plan or a mission part, which the phone is not sent.
    */
   size?: RailSize;
 } & ThreadPartActions) {
   const { t } = useInterfaceTranslation();
+  const phoneViews = turnViews ?? NO_TURN_VIEWS;
   const box = useRef<HTMLDivElement>(null);
   const hover = useMessageHover();
   const selected = useSelectedRows(box);
@@ -776,9 +787,9 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   // rows are built again.
   const { rows, placed } = useMemo(() => {
     const all = listed ? carryKeys(conversationRows(turns, { working, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
-    const built = size === "phone" ? all.filter((one) => !phoneSkips(one)) : all;
+    const built = size === "phone" ? viewsUnderWords(all.filter((one) => !phoneSkips(one)), phoneViews.listed) : all;
     return { rows: built, placed: conversationMessages(built, bots, drawsNothing) };
-  }, [listed, turns, working, open, bots, ask !== null, size]);
+  }, [listed, turns, working, open, bots, ask !== null, size, phoneViews]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
   }, [rows]);
@@ -882,7 +893,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
               // message's first row takes the message's own room, and a row that joins it from a turn of its own the
               // joined room, each inside the message, so the message lights unbroken.
               const empty = drawsNothing(row);
-              const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} size={size} />;
+              const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} turnViews={size === "phone" ? phoneViews : undefined} size={size} />;
               const copy = copiedWords(row);
               return (
                 <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className="absolute inset-x-0 flex min-w-0 flex-col" style={{ top: item.start }}>

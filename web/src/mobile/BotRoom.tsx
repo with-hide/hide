@@ -178,7 +178,7 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   const box = useMemo(() => ({ kind: "talk" as const, bot: bot.id }), [bot.id]);
   const { sends } = useBotBar({ bot });
   const looksUp = usePhone((s) => number !== null && s.threadLooks?.thread === number);
-  if (looksUp && number !== null) return <ThreadLooksPage thread={number} back={bot.name} opener={bot.name} />;
+  if (looksUp && number !== null) return <ThreadLooksPage thread={number} back={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <RoomHead bot={bot} />

@@ -1,7 +1,7 @@
 // A session's conversation as the phone is sent it (docs/UI_BEHAVIOR.md, The phone app; mission-135 tray-phone): the lines the
 // desktop's reader makes of the computer's updates, which the desktop's conversation (`ThreadView`) draws at the phone's size, and
 // the bots its letters can name. Pure, so a practice chapter and a scene read the same lines as the phone's detail.
-import { threadLines, type DeskSessionRef, type ThreadHidePart, type ThreadLine } from "../desk";
+import { threadLines, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine } from "../desk";
 import { hidePart } from "../threadView";
 import { NO_BOTS, type SessionBots } from "../components/conversation/writers";
 import { MESSAGE_CHARS, messageUpdates, type AgentKey, type Conversation, type PhoneAgent, type PhoneBot, type PhoneThreadRow } from "./protocol";
@@ -23,6 +23,12 @@ export function phoneLines(conversation: Conversation, agents: readonly PhoneAge
   };
   const parts: Record<string, ThreadHidePart> = {};
   for (const [id, part] of Object.entries(conversation.parts)) {
+    // An opened View is known by its id alone, whatever it shows (a change too, which the desktop's conversation leaves the command it
+    // was): the phone is sent no path, and draws the row its own list holds of it (`TurnViews`).
+    if (part.kind === "view" && part.view_id) {
+      parts[id] = { kind: "view", output: UNREAD_VIEW, view_id: part.view_id, target: `view:${part.view_id}` };
+      continue;
+    }
     const drawn = hidePart(part, { session, plan: null, missions: undefined });
     if (drawn) parts[id] = drawn;
   }
@@ -33,6 +39,9 @@ export function phoneLines(conversation: Conversation, agents: readonly PhoneAge
   const lines = threadLines(pieces, parts, session, updates.map(({ id }) => String(id))).map((line) => ((line.kind === "agent" || line.kind === "user") && line.text.length > MESSAGE_CHARS ? { ...line, text: cutWords(line.text) } : line));
   return { lines, keys };
 }
+
+/** What a View's part holds beside its id, which nothing on the phone draws. */
+const UNREAD_VIEW: DeskOutput = { id: "", kind: "doc", label: "", thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: null, url: null };
 
 /** Words within `MESSAGE_CHARS` characters, counted as hided counts them, with `…` once cut. */
 function cutWords(text: string): string {

@@ -4791,6 +4791,7 @@ mod tests {
             external: None,
             unseen: true,
             at_unix_ms: 1,
+            opened_at_unix_ms: None,
         };
         let reason = super::super::page_shot::take(&mobile, &view, super::super::looks::IMAGE_CAP)
             .await

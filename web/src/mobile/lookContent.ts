@@ -29,6 +29,8 @@ export type LookContent =
   | { state: "pdf"; bytes: Uint8Array; size: number }
   /** A page whose screen cannot be taken now: its address and why when the operator can act on it, and refresh still works (B21). */
   | { state: "page"; url: string; reason: LookPageReason | null }
+  /** A page on the internet, reached by paging to it: its address and the press that opens it, never read from the computer. */
+  | { state: "web"; url: string; viewId: string }
   /** Nothing the phone can show: a video, another binary (B19). */
   | { state: "other" }
   | { state: "too_large" }
@@ -52,6 +54,15 @@ export type LookContent =
   | { state: "refused"; update: boolean }
   /** A read that was cut off or that the computer could not answer now: the one state with a retry (B23). */
   | { state: "failed" };
+
+/** Whether two reads drew the same thing, so the one on screen can stay; a change list is always the newer, whose files are asked by it. */
+export function sameContent(a: LookContent, b: LookContent): boolean {
+  if (a.state === "text" && b.state === "text") return a.text === b.text && a.markdown === b.markdown && a.truncated === b.truncated;
+  if (a.state === "image" && b.state === "image") return a.url === b.url;
+  if (a.state === "html" && b.state === "html") return a.document === b.document;
+  if (a.state === "pdf" && b.state === "pdf") return a.bytes.length === b.bytes.length && a.bytes.every((byte, at) => byte === b.bytes[at]);
+  return false;
+}
 
 const PAGE_REASONS: readonly LookPageReason[] = ["no_window", "window_elsewhere", "not_drawn"];
 
@@ -204,16 +215,46 @@ export function assemblyPicture(assembly: Assembly): { bytes: Uint8Array; mime: 
   return mime ? { bytes, mime } : null;
 }
 
+/** One row of a changed file as the phone draws it: a line under the one number it has, the unchanged lines between two hunks by how many, or that a side ends without a line break. */
+export type DiffRow =
+  | { kind: "line"; change: "added" | "removed" | "context"; number: number; text: string }
+  | { kind: "gap"; count: number }
+  | { kind: "no_newline" };
+
+/**
+ * A diff's lines as the phone's one number column draws them (frame ②): a removed line under its old number, any other under its new
+ * one, its sign off its words, and between two hunks how many lines did not change, which the diff leaves out.
+ */
+export function diffRows(lines: readonly PatchLine[]): DiffRow[] {
+  const rows: DiffRow[] = [];
+  /** The new side's line after the last hunk; null before the first, whose lines above say nothing of a change. */
+  let after: number | null = null;
+  for (const line of lines) {
+    if (line.kind === "hunk") {
+      const side = /\+(\d+)(?:,(\d+))? @@/.exec(line.text);
+      if (!side) continue;
+      const count = side[2] === undefined ? 1 : Number(side[2]);
+      // A side with no lines names the line before the place.
+      const start = Number(side[1]) + (count === 0 ? 1 : 0);
+      if (after !== null && start > after) rows.push({ kind: "gap", count: start - after });
+      after = start + count;
+      continue;
+    }
+    if (line.kind === "meta") {
+      rows.push({ kind: "no_newline" });
+      continue;
+    }
+    const number = line.kind === "removed" ? line.oldLine : line.newLine;
+    if (line.kind === "header" || number === null) continue;
+    rows.push({ kind: "line", change: line.kind, number, text: line.text.slice(1) });
+  }
+  return rows;
+}
+
 /** The folder and the file name of a changed file's path: `hide-platform/src/path.rs` is `path.rs` in `hide-platform/src`. */
 export function splitPath(path: string): { name: string; folder: string } {
   const slash = path.lastIndexOf("/");
   return slash < 0 ? { name: path, folder: "" } : { name: path.slice(slash + 1), folder: path.slice(0, slash) };
-}
-
-/** A changed file's extension in capitals, for its tile (`RS`, `TSX`); empty when it has none. */
-export function fileTag(name: string): string {
-  const dot = name.lastIndexOf(".");
-  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1, dot + 5).toUpperCase() : "";
 }
 
 /** How a changed file's counts read (B14): counted, a binary hided found git cannot count, or a new file left uncounted (only its 새 파일 chip shows). */

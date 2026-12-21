@@ -623,6 +623,34 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
   return rows;
 }
 
+/**
+ * A conversation's rows with each turn's opened Views as one row right under its words (mission-177, frame ①), where the desktop
+ * draws them as tiles at the place each was opened: `listed` are the Views there are to open, by id, so one closed since leaves no
+ * row. A turn that said nothing has them at its end, before the line that cut it short.
+ */
+export function viewsUnderWords(rows: readonly ConversationRow[], listed: (id: string) => boolean): ConversationRow[] {
+  const out: ConversationRow[] = [];
+  let turn: ConversationRow[] = [];
+  const close = () => {
+    const views = turn.filter((row) => row.kind === "views");
+    const rest = turn.filter((row) => row.kind !== "views");
+    const seen = new Set<string>();
+    const lines = views.flatMap((row) => row.lines).filter((line) => line.part.view_id !== null && listed(line.part.view_id) && !seen.has(line.part.view_id) && seen.add(line.part.view_id));
+    turn = [];
+    if (lines.length === 0) { out.push(...rest); return; }
+    const words = rest.findLastIndex((row) => row.kind === "text");
+    const cut = rest.findIndex((row) => row.kind === "turn_end");
+    const at = words >= 0 ? words + 1 : cut >= 0 ? cut : rest.length;
+    out.push(...rest.slice(0, at), { ...views[0]!, gap: at === 0 ? views[0]!.gap : "part", lines }, ...rest.slice(at));
+  };
+  for (const row of rows) {
+    if (turn.length > 0 && turn[0]!.turn !== row.turn) close();
+    turn.push(row);
+  }
+  close();
+  return out;
+}
+
 /** How tall a row is taken to be before it is drawn and measured, in pixels: close enough that a jump lands near. */
 export function rowEstimate(row: ConversationRow | undefined): number {
   if (!row) return 0;

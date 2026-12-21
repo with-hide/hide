@@ -19,6 +19,8 @@ export type ViewerZoom = {
   scroller: HTMLDivElement | null;
   /** The ref of the element that scrolls the content. */
   scrollerRef: (element: HTMLDivElement | null) => void;
+  /** Zooms to a factor of the fit keeping the content under `pointer`, a point in the scroller (its middle when null), where it is. */
+  zoomTo: (next: number, pointer: Point | null) => void;
 };
 
 /**
@@ -94,5 +96,5 @@ export function useViewerZoom(displayId: string | null, layoutAt: LayoutAt): Vie
     return registerViewerZoom(displayId, (step) => zoomTo(stepZoom(latest.current.zoom, step), null));
   }, [displayId, ready, zoomTo]);
 
-  return { zoom, layout, viewport, scroller, scrollerRef };
+  return { zoom, layout, viewport, scroller, scrollerRef, zoomTo };
 }

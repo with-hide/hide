@@ -408,6 +408,10 @@ export type LookRow = {
   url?: string;
   /** The page is on the internet, so the phone may open `url` itself: the computer judged it, and an address of the computer or its network never has it. Absent otherwise and from an older computer. */
   public?: true;
+  /** When an agent last opened it (epoch ms), seen or not, by which a bot's reply finds the Views of its turn; absent from an older computer. */
+  opened?: number;
+  /** The file is outside every project of the computer; absent otherwise and from an older computer. */
+  outside?: true;
 };
 
 export type LookFileStatus = "modified" | "added" | "deleted" | "untracked" | "renamed" | "conflict";
@@ -520,6 +524,8 @@ export type StartCatalog = {
 export const ASKS = {
   /** The agents' usage (`usage` frames). */
   usage: true,
+  /** A PDF, drawn from its bytes (`LookPdf.tsx`). */
+  pdf: true,
 } as const;
 
 /** An agent's limits as the desktop's core reads them, and each of its profiles' under the name the operator gave it. */

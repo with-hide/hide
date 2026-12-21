@@ -45,7 +45,10 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { listOrder } from "./lookPages";
+import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
+import { openWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
@@ -366,6 +369,7 @@ function connect(): void {
       if (frame.attachments === true) uploadsConnected();
       else dropFiles();
       reopenDetail();
+      renewKeptLook();
       reopenStartSheet();
       reopenPr();
       pumpStills();
@@ -377,7 +381,7 @@ function connect(): void {
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
       onLookTransfer(frame, confirm);
-      markLookSeen();
+      settleLook();
       // A read that ended lets the changed files and the pictures waiting behind it go.
       if (frame.type === "look_end") nextLookRead();
       return;
@@ -435,11 +439,13 @@ function connect(): void {
       return;
     }
     applyFrame(frame);
+    if (frame.type === "looks") forgetUnlisted(frame);
     if (frame.type === "look_result" || frame.type === "look_changes") {
-      markLookSeen();
+      settleLook();
       nextLookRead();
     }
     if (frame.type === "paired") {
+      if (relayHost) void startKeeping(relayHost.room);
       try { patch({ installHint: localStorage.getItem("hide.phone.installed-hint") !== "seen" }); }
       catch { storageFailed(); }
     }
@@ -616,14 +622,112 @@ export function closeDetail(): void {
   send({ type: "close" });
 }
 
-/** Opens one View full screen and asks hided for its content by id alone (B13, D-16), an agent's or a Hide Bot thread's (`lookOn`). */
+/** The pairing this page's Views are kept under: none for the sample host, nor before this phone is let in. */
+function keptBy(): KeptBy | null {
+  return !demo && relayHost && credential ? { room: relayHost.room, credential } : null;
+}
+
+/** The rows the View on screen is one of: an agent's list or a thread's. */
+export function lookRows(): readonly LookRow[] {
+  const { keptOpen, threadLooks, detail } = usePhone.getState();
+  return (keptOpen ? null : threadLooks ? threadLooks.looks : detail?.looks)?.rows ?? [];
+}
+
+/**
+ * Opens one View full screen and asks hided for its content by id alone (B13, D-16), an agent's or a Hide Bot thread's (`lookOn`). A
+ * copy this phone kept shows at once and stays under a read that brings nothing newer, or with no connection to read over; a page on
+ * the internet is reached here only by paging, so it says its address and waits for a press (`pressLook`).
+ */
 export function openLook(row: LookRow): void {
   const on = lookOn();
   if (!on) return;
   const requestId = newRequestId();
   dropTransfer();
+  const order = on.look?.order ?? listOrder(lookRows(), row);
+  const opened = { row, requestId, shown: false, refreshing: false, reading: null, order, copy: freshCopy() };
+  if (row.public && row.url) {
+    putLook({ ...opened, content: { state: "web", url: row.url, viewId: row.id } });
+    pumpStills();
+    return;
+  }
   const sent = send({ type: "look_open", request_id: requestId, ...on.scope, view_id: row.id });
-  putLook({ row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false, reading: null });
+  const by = keptBy();
+  putLook({ ...opened, content: sent || by ? { state: "loading" } : { state: "failed" } });
+  if (!by) return;
+  void readKept(by, on.scope, row.id).then((kept) => {
+    const look = lookOn()?.look;
+    if (look?.requestId !== requestId || look.copy.kept) return;
+    const waits = look.content.state === "loading";
+    if (kept && (waits || heldOver(look.content))) {
+      putLook({ ...look, content: kept.content, copy: { kept: true, receivedAt: kept.at }, refreshing: waits && sent && usePhone.getState().connected });
+      markLookSeen();
+    } else if (waits && !sent) putLook({ ...look, content: { state: "failed" } });
+  });
+}
+
+/**
+ * A press on a View, wherever it stands: in the conversation, on the tray's 볼 것 line, on the 볼 것 list. A page on the internet opens in
+ * the phone's own browser, back at once to where it was pressed; any other opens in the viewer, whose back returns there too.
+ */
+export function pressLook(row: LookRow): void {
+  if (row.public && row.url) openPublic(row.id, row.url);
+  else openLook(row);
+}
+
+/** Opens a page of the internet, which is then seen as one the phone drew is. */
+export function openPublic(viewId: string, url: string): void {
+  openWebPage(url);
+  const on = lookOn();
+  if (on) send({ type: "look_seen", ...on.scope, view_id: viewId });
+}
+
+/** `‹` and `›` in the viewer's head: another View of the list this one was opened from, in its order. */
+export function pageLook(row: LookRow): void {
+  openLook(row);
+}
+
+/** What this phone keeps of the open computer, newest first (`KeptLooks.tsx`). */
+export function readKeptRows(): Promise<KeptRow[]> {
+  const by = keptBy();
+  return by ? listKept(by) : Promise.resolve([]);
+}
+
+/** A View kept on this phone, opened while its computer is out of reach and no list of it stands (`KeptLooks.tsx`). */
+export function openKept(kept: KeptRow): void {
+  const look: Viewing = { row: kept.row, requestId: "", content: { state: "loading" }, shown: false, refreshing: false, reading: null, order: [], copy: freshCopy() };
+  patch({ keptOpen: { scope: kept.scope, look } });
+  openLook(kept.row);
+}
+
+/** What the answer to a read leaves: the View seen, and its copy kept, or dropped when the computer says it is gone. */
+function settleLook(): void {
+  markLookSeen();
+  const by = keptBy();
+  const on = lookOn();
+  const look = on?.look;
+  if (!by || !on || !look || look.refreshing || look.reading) return;
+  if (GONE.has(look.content.state)) void dropKept(by, on.scope, look.row.id);
+  else if (!look.copy.kept && look.copy.receivedAt !== null) void keepLook(by, { scope: on.scope, row: look.row, content: look.content, at: look.copy.receivedAt });
+}
+
+/** The answers after which a View cannot be read again, so a copy of it would outlive it. */
+const GONE: ReadonlySet<LookContent["state"]> = new Set(["closed", "not_found", "outside_roots", "grant_expired", "file_replaced", "refused"]);
+
+/** A whole list came: the copies of its agent's or thread's Views that it no longer has go. A list past hided's cap leaves some out, so it says nothing of them. */
+function forgetUnlisted(frame: Extract<ServerFrame, { type: "looks" }>): void {
+  const by = keptBy();
+  if (!by || frame.omitted > 0 || ("refused" in frame && frame.refused)) return;
+  const scope: LookScope = "thread" in frame ? { thread: frame.thread } : { device_id: frame.device_id, pane_id: frame.pane_id };
+  void dropUnlisted(by, scope, frame.views.map((view) => view.id));
+}
+
+/** Connected again with a kept copy on screen: it is read anew under it. */
+function renewKeptLook(): void {
+  const on = lookOn();
+  const look = on?.look;
+  if (!on || !look?.copy.kept) return;
+  const requestId = newRequestId();
+  if (send({ type: "look_open", request_id: requestId, ...on.scope, view_id: look.row.id })) putLook({ ...look, requestId, refreshing: true, reading: null });
 }
 
 /**
@@ -650,7 +754,8 @@ const AGAIN: ReadonlySet<LookContent["state"]> = new Set(["failed", "device_unre
 function nextLookRead(): void {
   const on = lookOn();
   const look = on?.look;
-  if (on && look?.content.state === "changes" && look.reading === null) {
+  // A kept list being read anew keeps the computer's one transfer until the new one comes: its files are asked by that one.
+  if (on && look?.content.state === "changes" && look.reading === null && !look.refreshing) {
     const { list, code } = look.content;
     if (Object.values(code).some((lines) => lines.state === "list_changed")) {
       openLook(look.row);
@@ -694,9 +799,13 @@ export function retryLook(): void {
   if (row) openLook(row);
 }
 
-/** Back to the list; a read still going is dropped. */
+/** Back to where the View was opened: the list, or the conversation it was pressed in; a read still going is dropped. */
 export function closeLook(): void {
   if (!lookOn()?.look) return;
+  if (usePhone.getState().threadLooks?.direct && !usePhone.getState().keptOpen) {
+    closeThreadLooks();
+    return;
+  }
   dropTransfer();
   putLook(null);
   pumpStills();
@@ -707,18 +816,41 @@ export function closeLook(): void {
  * agent's are, asked of hided by the thread alone. Asked again while it stays up when the thread's row says its Views moved.
  */
 export function openThreadLooks(thread: number): void {
-  const shown = usePhone.getState().threadLooks;
-  if (shown?.thread !== thread) patch({ threadLooks: { thread, looks: null, look: null, refused: false } });
+  const { threadLooks: shown, talkLooks } = usePhone.getState();
+  // The conversation's own list, when it holds one, stands at once under the read that follows it.
+  const held = talkLooks?.thread === thread ? talkLooks.looks : null;
+  if (shown?.thread !== thread) patch({ threadLooks: { thread, looks: held, look: null, refused: false } });
+  send({ type: "thread_looks", thread });
+}
+
+/** The conversation on screen reads its Views, which its replies draw theirs from, and again when its row says they moved. */
+export function askTalkLooks(thread: number): void {
+  if (usePhone.getState().talkLooks?.thread !== thread) patch({ talkLooks: { thread, looks: null } });
   send({ type: "thread_looks", thread });
 }
 
 /**
- * Opens one View of a thread's 볼 것 full screen, the list behind it (the tray's row, mission-135 tray-phone): the list is read
- * as `뷰 N` reads it, and the View's row takes the list's facts once it comes (`applyFrame`).
+ * A View pressed in a Hide Bot conversation, on its reply or on the tray's row (mission-135 tray-phone): full screen, its back to
+ * the conversation. Its row is the conversation's own list's; one pressed before that list came stands by what the thread's row says
+ * of it, and takes the list's facts once it comes (`applyFrame`).
  */
 export function openThreadLook(thread: number, view: { id: string; kind: DeskOutputKind; label: string; seen: boolean }): void {
+  const { talkLooks } = usePhone.getState();
+  const listed = talkLooks?.thread === thread ? talkLooks.looks?.rows.find((row) => row.id === view.id) : undefined;
+  if (listed) pressThreadLook(thread, listed);
+  else pressThreadLook(thread, { id: view.id, kind: view.kind === "image" ? "image" : view.kind === "page" ? "page" : "doc", name: view.label, unseen: !view.seen, at: Date.now() });
+}
+
+export function pressThreadLook(thread: number, row: LookRow): void {
+  if (row.public && row.url) {
+    openWebPage(row.url);
+    send({ type: "look_seen", thread, view_id: row.id });
+    return;
+  }
   openThreadLooks(thread);
-  openLook({ id: view.id, kind: view.kind === "image" ? "image" : view.kind === "page" ? "page" : "doc", name: view.label, unseen: !view.seen, at: Date.now() });
+  const { threadLooks } = usePhone.getState();
+  if (threadLooks) patch({ threadLooks: { ...threadLooks, direct: true } });
+  openLook(row);
 }
 
 /** Back from a thread's 볼 것 to its replies; a View's read still going is dropped. */
@@ -757,6 +889,8 @@ function failLoadingLook(): void {
  * Every state answers, so a new one cannot be left out by accident.
  */
 const SEEN: Record<LookContent["state"], boolean> = {
+  // Its address is not the page: it is seen once it is opened (`openPublic`).
+  web: false,
   loading: false, text: true, image: true, changes: true, shot: true, html: true, pdf: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
   grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false, budget_spent: false,
   // A changed file's own: its list is what is seen.
@@ -1596,9 +1730,11 @@ async function startRelay(): Promise<void> {
       patch({ screen: "pair", macName: pair.name, room: pair.room });
       if (query.get("connect") === "1") pairNow();
     } else {
-      const host = (await hostStore().list()).find((saved) => saved.room === query.get("host"));
+      const saved = await hostStore().list();
+      const host = saved.find((one) => one.room === query.get("host"));
       if (ask !== asked) return;
       if (!host) { window.location.replace("/"); return; }
+      void sweepKept(saved.filter((one) => one.credential).map((one) => one.room));
       enter(host);
     }
   } catch { if (ask === asked) patch({ screen: "unpaired", relayError: "storage" }); }

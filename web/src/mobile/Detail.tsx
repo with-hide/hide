@@ -24,12 +24,12 @@ import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { QuickKeys } from "./QuickKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
-import { LookViewer, LooksList, ViewingHead, lookOutputs } from "./Looks";
-import { ThreadView } from "../components/desk/thread-view";
+import { LookCards, LookScreen, LooksList, lookOutputs } from "./Looks";
+import { ThreadView, type TurnViews } from "../components/desk/thread-view";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
 import type { DeskSessionRef } from "../desk";
@@ -116,14 +116,15 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const hasLooks = (detail?.looks?.rows.length ?? 0) > 0;
   const unseen = detail?.looks?.rows.filter((row) => row.unseen).length ?? 0;
   const tab = detail ? shownTab(detail, hasConversation) : "conversation";
-  const viewing = tab === "looks" ? (detail?.look ?? null) : null;
-  const showsConversation = tab === "conversation" && conversation !== "none";
+  // A View stands over whichever tab it was pressed on, the conversation or 볼 것, and its back returns there.
+  const viewing = detail?.look ?? null;
+  const showsConversation = !viewing && tab === "conversation" && conversation !== "none";
   // A pane that left the list is gone for the reply bar too (B28); one opened by its address that no frame holds (a thread's
   // mission session, mission-147) is gone only when the computer says so.
   const gone = rows?.state === "gone" || (groups !== null && !agent && detail?.offList === undefined);
   // The terminal says what became of the terminal; over the conversation, 볼 것 and a View, a gone agent is one no longer in the
   // list, said quietly, since the Views it opened can still be read (B28).
-  const onTerminal = tab !== "looks" && !showsConversation;
+  const onTerminal = !viewing && tab !== "looks" && !showsConversation;
   const rowsNote = onTerminal && rows ? rowsProblem(rows.state) : null;
   const unlisted = gone && !onTerminal;
   const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
@@ -135,7 +136,8 @@ export function Detail({ onBack }: { onBack: () => void }) {
       setText={setText}
       disabled={gone || !connected || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
-      keys={!showsConversation && tab !== "looks"}
+      offline={offline}
+      keys={onTerminal}
       ask={showsConversation ? (detail?.ask ?? null) : null}
       working={agent ? agentWorking(agent) : false}
       onComposing={setComposing}
@@ -143,68 +145,74 @@ export function Detail({ onBack }: { onBack: () => void }) {
       tray={tray}
     />
   );
+  const noteLine = note ? (
+    <p
+      role="status"
+      className={cn("shrink-0 px-lg py-sm text-subhead", unlisted ? "text-muted-foreground" : "text-warning")}
+      data-phone-rows-state={rowsNote ? rows?.state : "gone"}
+      data-phone-agent-unlisted={unlisted ? "true" : undefined}
+    >
+      {noticeText(t, note)}
+    </p>
+  ) : null;
+  if (viewing) {
+    const back = tab === "looks" ? { label: t("mobile.tab.looks"), tag: "looks" } : { label: t("mobile.tab.conversation"), tag: "conversation" };
+    return (
+      <main className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
+        <LookScreen look={viewing} rows={detail?.looks?.rows ?? []} back={back}>{noteLine}</LookScreen>
+        {bar(null)}
+      </main>
+    );
+  }
   return (
     <main className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
-      {viewing ? (
-        <ViewingHead row={viewing.row} opener={agent?.title ?? ""} />
-      ) : (
-        <PageHead
-          back={{ label: t("mobile.list"), onClick: onBack, tag: "true" }}
-          lead={agent ? <AgentLead agent={agent} /> : null}
-          title={agent?.title ?? detail?.offList ?? ""}
-          line={agent ? <PlaceParts agent={agent} alone /> : null}
-          titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
-        >
-          {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
-          {(hasConversation || hasLooks) && detail ? (
-            // The third line, the width of the head: each segment drawn a control tall and pressed a touch target tall (mission-131).
-            <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="mt-sm">
-              <TabsList className="grid w-full grid-flow-col auto-cols-fr" data-phone-views="">
-                {hasConversation ? (
-                  <TabsTrigger value="conversation" className={TAB} data-phone-view="conversation">
-                    {t("mobile.tab.conversation")}
-                  </TabsTrigger>
-                ) : null}
-                <TabsTrigger value="terminal" className={TAB} data-phone-view="terminal">
-                  {t("mobile.tab.terminal")}
+      <PageHead
+        back={{ label: t("mobile.list"), onClick: onBack, tag: "true" }}
+        lead={agent ? <AgentLead agent={agent} /> : null}
+        title={agent?.title ?? detail?.offList ?? ""}
+        line={agent ? <PlaceParts agent={agent} alone /> : null}
+        titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
+      >
+        {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
+        {(hasConversation || hasLooks) && detail ? (
+          // The third line, the width of the head: each segment drawn a control tall and pressed a touch target tall (mission-131).
+          <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="mt-sm">
+            <TabsList className="grid w-full grid-flow-col auto-cols-fr" data-phone-views="">
+              {hasConversation ? (
+                <TabsTrigger value="conversation" className={TAB} data-phone-view="conversation">
+                  {t("mobile.tab.conversation")}
                 </TabsTrigger>
-                {hasLooks ? (
-                  <TabsTrigger value="looks" className={cn(TAB, "gap-xs")} data-phone-view="looks">
-                    {t("mobile.tab.looks")}
-                    {unseen > 0 ? (
-                      <span className="inline-flex h-(--size-badge-height) min-w-(--size-badge-height) items-center justify-center rounded-full bg-warning px-xs font-mono text-micro text-status-foreground" data-phone-looks-unseen={unseen}>
-                        {unseen}
-                      </span>
-                    ) : null}
-                  </TabsTrigger>
-                ) : null}
-              </TabsList>
-            </Tabs>
-          ) : null}
-        </PageHead>
-      )}
-      {agent && !viewing && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
+              ) : null}
+              <TabsTrigger value="terminal" className={TAB} data-phone-view="terminal">
+                {t("mobile.tab.terminal")}
+              </TabsTrigger>
+              {hasLooks ? (
+                <TabsTrigger value="looks" className={cn(TAB, "gap-xs")} data-phone-view="looks">
+                  {t("mobile.tab.looks")}
+                  {unseen > 0 ? (
+                    <span className="inline-flex h-(--size-badge-height) min-w-(--size-badge-height) items-center justify-center rounded-full bg-warning px-xs font-mono text-micro text-status-foreground" data-phone-looks-unseen={unseen}>
+                      {unseen}
+                    </span>
+                  ) : null}
+                </TabsTrigger>
+              ) : null}
+            </TabsList>
+          </Tabs>
+        ) : null}
+      </PageHead>
+      {agent && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
       {offline ? (
         <div role="status" className="shrink-0 bg-secondary px-lg py-sm text-subhead text-subtle-foreground" data-phone-unreachable="true">
           <OfflineText />
         </div>
       ) : null}
-      {note ? (
-        <p
-          role="status"
-          className={cn("shrink-0 px-lg py-sm text-subhead", unlisted ? "text-muted-foreground" : "text-warning")}
-          data-phone-rows-state={rowsNote ? rows?.state : "gone"}
-          data-phone-agent-unlisted={unlisted ? "true" : undefined}
-        >
-          {noticeText(t, note)}
-        </p>
-      ) : null}
+      {noteLine}
       {sleep && detail && tab !== "looks" ? (
         <SleepState sleep={sleep} agentKey={detail.key} />
       ) : tab === "looks" && detail ? (
-        // The last list and the last content stay under the unreachable line, dimmed (B45).
+        // The last list stays under the unreachable line, dimmed (B45); its rows still open the copies this phone kept.
         <div className={`flex min-h-0 flex-1 flex-col ${offline ? "opacity-(--opacity-dimmed)" : ""}`} aria-busy={offline}>
-          {viewing ? <LookViewer row={viewing.row} content={viewing.content} refreshing={viewing.refreshing} /> : <LooksList looks={detail.looks} />}
+          <LooksList looks={detail.looks} scrollKey={`${detail.key.device_id}|${detail.key.pane_id}`} />
         </div>
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
@@ -461,9 +469,16 @@ function SessionConversation({ conversation, agent, ask, disabled, bar }: { conv
   const views = useMemo(() => (looks ? outputTrayViews(lookOutputs(looks), (output) => {
     const look = looks.find((one) => one.id === output.id);
     if (!look) throw new Error(`View ${output.id} is not one the detail lists`);
-    setTab("looks");
-    openLook(look);
+    pressLook(look);
   }) : null), [looks]);
+  // A turn's Views under its words, from the same list 볼 것 draws, so a press on either opens the one viewer and a closed one leaves both.
+  const turnViews = useMemo<TurnViews>(() => {
+    const byId = new Map((looks ?? []).map((look) => [look.id, look]));
+    return {
+      listed: (id) => byId.has(id),
+      draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={pressLook} />,
+    };
+  }, [looks]);
   // A name the conversation presses opens that agent's detail: one of this phone's rows by its pane, else by the name it is known by here.
   const onSession = useCallback((session: DeskSessionRef) => {
     const listed = session.pane_id && key ? agents.find((one) => one.pane_id === session.pane_id && one.device_id === key.device_id) : undefined;
@@ -489,6 +504,7 @@ function SessionConversation({ conversation, agent, ask, disabled, bar }: { conv
         ask={ask ? <AskCard ask={ask} disabled={disabled} /> : null}
         asks={agent?.open_asks}
         views={views}
+        turnViews={turnViews}
         onReachTop={older ? loadOlder : undefined}
         olderLeft={older}
         scrollKey={key ? `phone:${key.device_id}|${key.pane_id}` : null}
@@ -514,7 +530,7 @@ function phoneRunningRow(agent: PhoneAgent): RunningRow {
   };
 }
 
-/** The phone draws no row for a turn's Views (`size="phone"`), so nothing opens one from the conversation. */
+/** The desktop's tiles of a turn's Views, which the phone draws as rows of its own (`turnViews`), so nothing opens one of them. */
 const noOutput = () => undefined;
 
 /** The card on the phone: the choice marked here is kept for its turn, and 답하기 sends it to the computer (`sendChoice`). */
@@ -548,11 +564,12 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
 
 /**
  * `about` is the View on screen: the reply leaves with its name in front, in brackets (B30), so the agent knows which one it is
- * about, while the field says only `이 페이지에 대해 답장` or `이 파일에 대해 답장` (Doop 11, 12), which no long name cuts. `keys` is
+ * about, while the field says only `이 페이지에 대해 답장` or `이 파일에 대해 답장` (Doop 11, 12), which no long name cuts, or that a
+ * reply waits for the connection while a kept View is read `offline` (mission-177, frame ⑥). `keys` is
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, disabled, about, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, disabled, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; disabled: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [composing, setComposingHere] = useState(false);
   const setComposing = (next: boolean) => {
@@ -611,7 +628,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
           onSubmit={() => sendReply(reply)}
           lines={lines}
           placeholder={
-            about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
+            about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
           disabled={disabled}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}

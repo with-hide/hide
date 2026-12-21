@@ -5,14 +5,13 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PDFPageProxy } from "pdfjs-dist";
-import { loadPdfjs } from "./pdfjs";
+import { usePdfDocument, usePdfPages } from "./pdfDocument";
 import type { Actions } from "../actions";
 import { blobUrl } from "../fileBytes";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { EditorDocumentSnapshot } from "../snapshot";
 import { useShellStore } from "../store";
-import { PdfPages } from "./pdfPages";
 import { useFileBytes, type FileBytesState } from "./useFileBytes";
 import { useZoomableImage } from "./zoomableImage";
 import { useViewerZoom, type LayoutAt } from "./useViewerZoom";
@@ -132,8 +131,6 @@ export function VideoBody({ path, state }: { path: string; state: FileBytesState
   );
 }
 
-type PdfDocument = { pages: PDFPageProxy[]; sizes: Size[] };
-
 function PdfView({ path, displayId, comments }: { path: string; displayId: string; comments?: ViewerComments }) {
   return <PdfBody path={path} state={useFileBytes(path)} displayId={displayId} comments={comments} />;
 }
@@ -141,61 +138,15 @@ function PdfView({ path, displayId, comments }: { path: string; displayId: strin
 /** A PDF drawn from bytes already read; `path` names it for its comments. */
 export function PdfBody({ path, state, displayId, comments }: { path: string; state: FileBytesState; displayId: string; comments?: ViewerComments }) {
   const { t } = useInterfaceTranslation();
-  const [pdf, setPdf] = useState<PdfDocument | null>(null);
-  const [renderFailed, setRenderFailed] = useState(false);
-
-  useEffect(() => {
-    if (state.status !== "ready") return undefined;
-    let cancelled = false;
-    let destroy: (() => void) | null = null;
-    const load = async () => {
-      try {
-        const pdfjs = await loadPdfjs();
-        // pdf.js detaches the buffer it is handed, so it gets a copy.
-        const task = pdfjs.getDocument({ data: state.bytes.slice() });
-        destroy = () => {
-          void task.destroy();
-        };
-        if (cancelled) return destroy();
-        const loaded = await task.promise;
-        const pages = await Promise.all(Array.from({ length: loaded.numPages }, (_, index) => loaded.getPage(index + 1)));
-        if (cancelled) return undefined;
-        const sizes = pages.map((page) => {
-          const viewport = page.getViewport({ scale: 1 });
-          return { width: viewport.width, height: viewport.height };
-        });
-        setPdf({ pages, sizes });
-      } catch {
-        if (!cancelled) setRenderFailed(true);
-      }
-      return undefined;
-    };
-    void load();
-    return () => {
-      cancelled = true;
-      destroy?.();
-      setPdf(null);
-    };
-  }, [state]);
+  const { pdf, failed: unreadable } = usePdfDocument(state.status === "ready" ? state.bytes : null);
 
   const layoutAt = useMemo<LayoutAt>(
     () => (pdf ? (zoom, viewport) => columnLayout(pdf.sizes.map((size) => scaled(size, pdfFit(size, viewport.width) * zoom)), viewport, "top") : null),
     [pdf],
   );
   const { zoom, layout, scroller, scrollerRef } = useViewerZoom(displayId, layoutAt);
-  const [drawer, setDrawer] = useState<PdfPages | null>(null);
-  useEffect(() => {
-    if (!pdf || !scroller) return undefined;
-    const pages = new PdfPages(pdf.pages, pdf.sizes, scroller, () => setRenderFailed(true), useShellStore.getState().noteDiagnostic);
-    setDrawer(pages);
-    return () => {
-      pages.close();
-      setDrawer(null);
-    };
-  }, [pdf, scroller]);
-  useEffect(() => {
-    if (drawer && layout) drawer.show(layout);
-  }, [drawer, layout]);
+  const undrawn = usePdfPages(pdf, scroller, layout, useShellStore.getState().noteDiagnostic);
+  const renderFailed = unreadable || undrawn;
 
   const failed = state.status === "failed" || renderFailed;
   useReadable(displayId, failed ? false : pdf ? true : null);

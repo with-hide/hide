@@ -28,6 +28,13 @@ export default defineConfig(({ mode }) => {
       },
     }],
     publicDir: false,
+    // pdf.js's own build for browsers a version or two behind: a phone's web view is its system's, which the desktop app's is not.
+    resolve: {
+      alias: [
+        { find: /^pdfjs-dist$/, replacement: "pdfjs-dist/legacy/build/pdf.mjs" },
+        { find: /^pdfjs-dist\/build\//, replacement: "pdfjs-dist/legacy/build/" },
+      ],
+    },
     base: root ? "/" : `/p/${PHONE_PROTOCOL}/`,
     build: {
       outDir: root ? "phone-dist" : `phone-dist/p/${PHONE_PROTOCOL}`,

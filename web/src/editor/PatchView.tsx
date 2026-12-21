@@ -24,8 +24,8 @@ const patchTheme = EditorView.theme({
   ".cm-content": { paddingTop: "0" },
   ".cm-gutter": { width: "var(--size-editor-diff-line-number-col)", textAlign: "right" },
   ".cm-gutterElement": { paddingRight: "var(--spacing-xs)" },
-  ".cm-patch-added": { backgroundColor: "color-mix(in srgb, var(--diff-added) 15%, transparent)" },
-  ".cm-patch-removed": { backgroundColor: "color-mix(in srgb, var(--diff-removed) 15%, transparent)" },
+  ".cm-patch-added": { backgroundColor: "var(--diff-added-fill)" },
+  ".cm-patch-removed": { backgroundColor: "var(--diff-removed-fill)" },
   ".cm-patch-hunk": { backgroundColor: "var(--secondary)", color: "var(--file-blue)" },
   ".cm-patch-header": { color: "var(--muted-foreground)" },
 });

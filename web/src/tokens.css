@@ -143,6 +143,8 @@
   --color-mission-stopped: var(--mission-stopped);
   --color-diff-added: var(--diff-added);
   --color-diff-removed: var(--diff-removed);
+  --color-diff-added-fill: var(--diff-added-fill);
+  --color-diff-removed-fill: var(--diff-removed-fill);
   --color-qr-foreground: var(--qr-foreground);
   --color-qr-background: var(--qr-background);
   --color-page-canvas: var(--page-canvas);
@@ -722,6 +724,8 @@
   --mission-stopped: var(--status-seen);
   --diff-added: var(--green-53);
   --diff-removed: var(--red-56);
+  --diff-added-fill: rgba(0, 129, 67, 0.15);
+  --diff-removed-fill: rgba(212, 33, 45, 0.15);
   --qr-foreground: #000000;
   --qr-background: #ffffff;
   --page-canvas: #ffffff;
@@ -864,6 +868,8 @@
   --mission-stopped: var(--status-seen);
   --diff-added: var(--green-83);
   --diff-removed: var(--red-69);
+  --diff-added-fill: rgba(112, 227, 152, 0.15);
+  --diff-removed-fill: rgba(255, 92, 88, 0.15);
   --qr-foreground: #000000;
   --qr-background: #ffffff;
   --page-canvas: #ffffff;

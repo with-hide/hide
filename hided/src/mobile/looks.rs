@@ -218,6 +218,13 @@ pub fn list_frame(scope: &Scope, looks: &LookViews, reads: Reads) -> Value {
                 "unseen": view.unseen,
                 "at": view.at_unix_ms,
             });
+            if let Some(opened) = view.opened_at_unix_ms {
+                row["opened"] = json!(opened);
+            }
+            // Its name says nothing of where it is, so the phone says it.
+            if view.external.is_some() {
+                row["outside"] = json!(true);
+            }
             // A local page's address is its path, which a phone never gets.
             if let Some(url) = view.url.as_ref().filter(|_| shown != Shown::Html) {
                 let public = shown == Shown::Page
@@ -1367,6 +1374,7 @@ mod tests {
             external: None,
             unseen: true,
             at_unix_ms: 1,
+            opened_at_unix_ms: Some(1),
         }
     }
 
@@ -1482,6 +1490,25 @@ mod tests {
         assert_eq!(frame["views"][0]["id"], "d-1");
         assert_eq!(frame["views"][0]["kind"], "doc");
         assert_eq!(frame["omitted"], 2);
+        // By when it was opened the phone stands it under its turn's reply.
+        assert_eq!(frame["views"][0]["opened"], 1);
+        assert!(frame["views"][0].get("outside").is_none());
+    }
+
+    /// The phone says a file is outside the project by the list's own mark,
+    /// since its name says nothing of where it is.
+    #[test]
+    fn a_file_outside_every_checkout_is_marked_in_the_list() {
+        let frame = list_frame(
+            &Scope::Thread(12),
+            &LookViews {
+                views: vec![outside('a', "mockup.html", ExternalKind::Html)],
+                omitted: 0,
+            },
+            Reads::default(),
+        );
+        assert_eq!(frame["views"][0]["outside"], true);
+        assert_eq!(frame["views"][0]["kind"], "html");
     }
 
     /// mission-135: a Hide Bot thread's list is named by the thread alone,

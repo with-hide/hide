@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addChunk, beginAssembly, clampOffset, fileTag, finishAssembly, LOOK_IMAGE_CAP, LOOK_TEXT_CAP, resultContent, splitPath, countState, zoomBy } from "./lookContent";
+import { addChunk, beginAssembly, clampOffset, finishAssembly, LOOK_IMAGE_CAP, LOOK_TEXT_CAP, resultContent, splitPath, countState, zoomBy } from "./lookContent";
 import { replyAbout, splitLooks, type LookHead, type LookResultState, type LookRow } from "./protocol";
 
 const head = (over: Partial<LookHead> = {}): LookHead => ({ type: "look_head", request_id: "r", view_id: "v", mode: "text", size: 3, total: 3, truncated: false, chunks: 1, ...over });
@@ -150,12 +150,9 @@ describe("a phone bundle and a Mac of another build", () => {
 });
 
 describe("the changed files", () => {
-  it("splits a path into its name and folder, and tags the file by its extension", () => {
+  it("splits a path into its name and folder", () => {
     expect(splitPath("hide-platform/src/path.rs")).toEqual({ name: "path.rs", folder: "hide-platform/src" });
     expect(splitPath("README")).toEqual({ name: "README", folder: "" });
-    expect(fileTag("path.rs")).toBe("RS");
-    expect(fileTag("Makefile")).toBe("");
-    expect(fileTag(".gitignore")).toBe("");
   });
 
   it("calls a file binary only when hided found git cannot count it, and a new file left uncounted is neither", () => {

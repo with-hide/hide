@@ -53,6 +53,8 @@ import { PicturePreview } from "../components/conversation/image-preview";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
 import { SentFileViewer } from "./Looks";
+import { KeptLooks, KeptLookViewer } from "./KeptLooks";
+import { openWebPage } from "./webPage";
 import { ThreadAutos } from "../components/desk/thread-face";
 import { PHONE_THREAD_AUTOS } from "./botAutomations";
 import { PHONE_TALK_BOTS } from "./botDesk";
@@ -88,7 +90,6 @@ function Shared({ children }: { children: ReactNode }) {
         <SentPictureReaderContext.Provider value={sends ? phoneSentPictures : null}>
           {/* A sent file the conversation draws no picture of opens full screen over the screen it was pressed on (mission-135 tray-phone). */}
           <SentFileOpenerContext.Provider value={sends ? openSentFile : null}>
-            {/* A link in the desktop's Markdown leaves for the phone's browser, as the phone's own Markdown's links do. */}
             <LinkOpenContext.Provider value={PHONE_LINKS}>
               <ThreadAutos.Provider value={PHONE_THREAD_AUTOS}>
                 <TalkBots.Provider value={PHONE_TALK_BOTS}>
@@ -96,6 +97,7 @@ function Shared({ children }: { children: ReactNode }) {
                 </TalkBots.Provider>
               </ThreadAutos.Provider>
               <SentFileViewer />
+              <KeptLookViewer />
             </LinkOpenContext.Provider>
           </SentFileOpenerContext.Provider>
         </SentPictureReaderContext.Provider>
@@ -105,22 +107,11 @@ function Shared({ children }: { children: ReactNode }) {
 }
 
 /**
- * Where a link in the desktop's Markdown goes on the phone (`MarkdownText`, a session's conversation and a Hide Bot thread): out to
- * the phone's browser, by the same new-tab link the phone's own Markdown draws (`web/src/mobile/markdown.tsx`), so the app's host
- * opens it outside the page as it opens those.
+ * Where a link in an agent's words goes on the phone (`MarkdownText`, a session's conversation and a Hide Bot thread, and the phone's
+ * own Markdown): where a page an agent opened as a View goes (`openWebPage`).
  */
 const PHONE_LINKS: LinkOpener = {
-  open: (url) => {
-    // In the page for the moment of the press: a link outside the document follows nowhere (HTML, following hyperlinks).
-    const link = document.createElement("a");
-    link.href = url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-    link.remove();
-  },
+  open: openWebPage,
   modifier: () => false,
 };
 
@@ -279,6 +270,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       />
       {/* Out of reach, or before the computer's first list (a page just opened, another computer just switched to): one line says which. */}
       <ConnectionLine dim={dim} waiting={groups === null && !(computers && activeRoom && scope === "all")} className="mt-md" />
+      <KeptLooks />
       {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}

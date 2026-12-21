@@ -1,24 +1,31 @@
-// The phone's 볼 것 (PRD mobile-companion-ui B10-B19, B23-B27, D-06..D-10): the Views the agent opened that are open now, split
-// into not seen and seen, and one View opened full screen as a change list, a document, an image or the words that say why
-// there is nothing to draw. The phone holds no path: a row is a View id, and hided finds the file (D-16).
+// The phone's 볼 것 (PRD mobile-companion-ui B10-B19, B23-B27, D-06..D-10; mission-177): the Views the agent opened that are open now,
+// split into not seen and seen, as rows under the words of the turn that opened them (`LookCards`), and one View opened full screen
+// (`LookScreen`) as a change list, a document, an image, a PDF or the words that say why there is nothing to draw, its head paging
+// through the others. The phone holds no path: a row is a View id, and hided finds the file (D-16).
 
 import { StatusMark } from "../components/status-mark";
-import { AppWindowIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { AppWindowIcon, ChevronLeftIcon, ChevronRightIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
-import { formatBytes } from "../i18n/format";
+import { formatBytes, formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { clampOffset, countState, fileTag, splitPath, zoomBy, type LookContent } from "./lookContent";
-import { closeLook, openLook, refreshLook, retryLook } from "./connection";
+import { clampOffset, zoomBy, type LookContent } from "./lookContent";
+import { closeLook, openPublic, pageLook, pressLook, refreshLook, retryLook } from "./connection";
+import { ChangesBody, Counts } from "./LookChanges";
+import { lookPlace, type LookPlace } from "./lookPages";
+import { OfflineText } from "./OfflineText";
 import { PageHead } from "./layout";
 import { renderMarkdown } from "./markdown";
-import { deviceNameOf, splitLooks, type LookFile, type LookKind, type LookRow } from "./protocol";
-import { usePhone, type Looks } from "./store";
+import { deviceNameOf, splitLooks, type LookKind, type LookRow } from "./protocol";
+import { usePhone, type LookCopy, type Looks, type Viewing } from "./store";
 import type { DeskOutput, DeskOutputKind } from "../snapshot";
 import { closeSentFile, openSentFile } from "./stills";
+
+/** The PDF reader, loaded with the first PDF opened. */
+const PdfBody = lazy(() => import("./LookPdf").then((module) => ({ default: module.PdfBody })));
 
 const KIND_ICON: Record<LookKind, typeof FileIcon> = { changes: FileDiffIcon, doc: FileTextIcon, image: ImageIcon, page: GlobeIcon, html: AppWindowIcon, pdf: FileTextIcon, other: FileIcon };
 /** Why a View cannot be read, under its icon, with nothing to retry: a checkout file gone or outside every project folder, an outside file the desktop app no longer holds an opening for, that became a link or a folder, or that no open desktop app can read, and a computer that turned the read away. */
@@ -33,57 +40,172 @@ const FILE_REASON = {
 /** The sentence for a page whose screen cannot be taken, when hided says why. */
 const PAGE_REASON = { no_window: "mobile.look.pageNoWindow", window_elsewhere: "mobile.look.pageElsewhere", not_drawn: "mobile.look.pageNotDrawn" } as const;
 
-/** The kind's word, as the list and the viewer's head say it (B12). */
+/** What a View is, as every row and the viewer's head say it (B12): its kind, and that it is outside the project when it is. */
 export function useKindWord() {
   const { t } = useInterfaceTranslation();
-  return (kind: LookKind) => t(`mobile.look.kind.${kind}`);
+  return (row: Pick<LookRow, "kind" | "public" | "outside">) =>
+    [t(row.public ? "mobile.look.kind.web" : `mobile.look.kind.${row.kind}`), row.outside ? t("mobile.look.outside") : null].filter(Boolean).join(" · ");
 }
 
+/** Where the viewer's back goes: its name for a screen reader, and the mark tests press it by. */
+export type LookBack = { label: string; tag: string };
+
+/** Which page of a PDF is on screen, and of how many. */
+export type PdfPage = { at: number; total: number };
+
 /**
- * The head of a View on screen (Doop 11): back to 볼 것, its name, then its kind, the agent that opened it and how long ago (B13).
- * A file the operator sent (`back` given) goes back to the conversation it was pressed in, and has no opener and no time.
+ * A View full screen (mission-177, frames ② to ⑦), one viewer wherever it was pressed: its head with its name, what it is and
+ * `‹ 2/4 ›` through the others of its list, a line saying how old the copy on screen is when it is not the computer's own now, then
+ * its content. `children` stand between the head and the content.
  */
-export function ViewingHead({ row, opener, back }: { row: { name: string; kind: LookKind; at: number | null }; opener: string; back?: { label: string; onClick: () => void } }) {
-  const { t } = useInterfaceTranslation();
-  const word = useKindWord()(row.kind);
+export function LookScreen({ look, rows, back, children }: { look: Viewing; rows: readonly LookRow[]; back: LookBack; children?: ReactNode }) {
+  const [page, setPage] = useState<PdfPage | null>(null);
+  const place = lookPlace(look.row.id, look.order, rows);
   return (
-    <PageHead
-      back={back ? { ...back, tag: "sent" } : { label: t("mobile.tab.looks"), onClick: closeLook, tag: "looks" }}
-      title={<span className="break-all">{row.name}</span>}
-      line={
-        <>
-          {row.kind === "image" ? <ImageIcon aria-hidden="true" className="size-(--size-icon) shrink-0" /> : null}
-          <span>{word}</span>
-          {opener ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="sr-only">{t("mobile.look.openedBy", { name: opener })}</span>
-              <span aria-hidden="true" className="min-w-0 break-keep" data-phone-viewing-opener="true">{opener}</span>
-            </>
-          ) : null}
-          {row.at === null ? null : (
-            <>
-              <span aria-hidden="true">·</span>
-              <Elapsed since={row.at} className="font-mono" />
-            </>
-          )}
-        </>
-      }
-      data-phone-viewing={row.name}
-    />
+    <>
+      <PageHead
+        back={{ ...back, onClick: closeLook }}
+        title={look.row.name}
+        line={<ViewingFacts row={look.row} content={look.content} page={page} />}
+        action={place ? <Pager place={place} /> : null}
+        data-phone-viewing={look.row.name}
+      />
+      {children}
+      <CopyLine copy={look.copy} renewing={look.refreshing} />
+      {/* Another View is another viewer, so no zoom, fold or page number of the last one stays. */}
+      <LookViewer key={look.row.id} row={look.row} content={look.content} refreshing={look.refreshing} onPage={setPage} />
+    </>
   );
 }
 
-/** The list: 안 본 것 and 본 것, each with its rows; nothing is drawn until hided has listed the Views (B12). */
-export function LooksList({ looks }: { looks: Looks | null }) {
+/** The head's second line: how much a change list changed, which page of a PDF is on screen, else what the View is. */
+function ViewingFacts({ row, content, page }: { row: Pick<LookRow, "kind" | "public" | "outside">; content: LookContent; page: PdfPage | null }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const word = useKindWord()(row);
+  if (content.state === "changes" && content.count > 0) {
+    return (
+      <>
+        <span data-phone-look-files={content.count}>{t("mobile.look.fileCount", { count: content.count })}</span>
+        <span aria-hidden="true">·</span>
+        <Counts added={content.added} removed={content.removed} />
+      </>
+    );
+  }
+  return (
+    <>
+      <span>{word}</span>
+      {content.state === "pdf" && page ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <span data-phone-look-pdf-page={page.at}>{t("mobile.look.pdfPage", { page: page.at, total: page.total })}</span>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** `‹ 2/4 ›`: the View before and after in the list's order, off at each end; never a swipe, which a wide page and a PDF take. */
+function Pager({ place }: { place: LookPlace }) {
+  const { t } = useInterfaceTranslation();
+  const step = (row: LookRow | null, label: string, Icon: typeof ChevronLeftIcon, tag: string) => (
+    <Button variant="ghost" size="icon" className="size-(--size-touch-target) text-foreground" aria-label={label} disabled={row === null} data-phone-look-page={tag} onClick={() => row && pageLook(row)}>
+      <Icon aria-hidden="true" className="size-(--size-icon-lg)" />
+    </Button>
+  );
+  return (
+    <div className="-mr-md flex items-center" data-phone-look-pager={`${place.at}/${place.total}`}>
+      {step(place.previous, t("mobile.look.previous"), ChevronLeftIcon, "previous")}
+      <span role="status" className="font-mono text-body text-muted-foreground">
+        <span aria-hidden="true">{place.at}/{place.total}</span>
+        <span className="sr-only">{t("mobile.look.place", { at: place.at, total: place.total })}</span>
+      </span>
+      {step(place.next, t("mobile.look.next"), ChevronRightIcon, "next")}
+    </div>
+  );
+}
+
+/**
+ * Why the content may be old, over it (frame ⑥): the computer is out of reach, or it could not send a newer one than the copy this
+ * phone kept; and how long ago the copy came. Nothing while what is on screen is the computer's own now.
+ */
+function CopyLine({ copy, renewing }: { copy: LookCopy; renewing: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const offline = usePhone((s) => s.unreachable && !s.connected);
+  const elapsed = useElapsed(copy.receivedAt);
+  if (!offline && (!copy.kept || renewing)) return null;
+  return (
+    <div className="flex shrink-0 items-start gap-sm bg-secondary px-lg py-sm text-subhead text-subtle-foreground" data-phone-look-copy={copy.kept ? "kept" : "read"} data-phone-unreachable={offline ? "true" : undefined}>
+      <span aria-hidden="true" className="flex h-lh shrink-0 items-center"><span className="size-(--spacing-sm) rounded-full bg-warning" /></span>
+      <p className="min-w-0 break-keep">
+        {offline ? <span role="status"><OfflineText /></span> : null}
+        {offline && elapsed ? " · " : null}
+        {elapsed ? <span>{t("mobile.look.received", { elapsed })}</span> : null}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The Views a turn opened, under its words (frame ①): each as the 볼 것 list has it now, its kind's mark, its name and what it is, with
+ * the 볼 것 dot while it is not looked at.
+ */
+export function LookCards({ rows, onPress }: { rows: readonly LookRow[]; onPress: (row: LookRow) => void }) {
+  const { t } = useInterfaceTranslation();
+  const kindWord = useKindWord();
+  if (rows.length === 0) return null;
+  return (
+    <ul className="flex min-w-0 flex-col gap-sm py-xs" data-phone-turn-looks={rows.length}>
+      {rows.map((row) => {
+        const Icon = KIND_ICON[row.kind];
+        const word = kindWord(row);
+        return (
+          <li key={row.id}>
+            <RowButton
+              className="min-h-(--size-touch-target) gap-md rounded-lg border border-border bg-card px-md py-sm active:bg-accent"
+              aria-label={lookLabel(t, row, word)}
+              data-phone-turn-look={row.id}
+              data-phone-look-unseen={row.unseen ? "true" : "false"}
+              onClick={() => onPress(row)}
+            >
+              <Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 text-muted-foreground" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="line-clamp-2 wrap-anywhere text-title font-medium text-foreground">{row.name}</span>
+                <span className="text-body text-muted-foreground">{word}</span>
+              </span>
+              {row.unseen ? <StatusMark mark="look" className="shrink-0" data-phone-look-dot="true" /> : null}
+              <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 text-muted-foreground" />
+            </RowButton>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A View's row read aloud: whether it is still to look at, its name and what it is. */
+function lookLabel(t: ReturnType<typeof useInterfaceTranslation>["t"], row: LookRow, word: string): string {
+  return [row.unseen ? t("mobile.look.notSeen") : null, row.name, word].filter(Boolean).join(", ");
+}
+
+/** Where the list was scrolled when a View was opened from it, so its back returns to the same rows; one list is on screen at a time. */
+let listTop: { key: string; top: number } | null = null;
+
+/** The list: 안 본 것 and 본 것, each with its rows; nothing is drawn until hided has listed the Views (B12). */
+export function LooksList({ looks, scrollKey }: { looks: Looks | null; /** Whose list it is, by which its scroll place is kept while one of its Views is open. */ scrollKey: string }) {
+  const { t } = useInterfaceTranslation();
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return undefined;
+    if (listTop?.key === scrollKey) element.scrollTop = listTop.top;
+    return () => { listTop = { key: scrollKey, top: element.scrollTop }; };
+  }, [scrollKey]);
   const parts = useMemo(() => splitLooks(looks?.rows ?? []), [looks]);
   return (
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg pb-md" data-phone-looks={looks ? looks.rows.length : "loading"}>
+    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg pb-md" data-phone-looks={looks ? looks.rows.length : "loading"}>
       {!looks ? <p className="pt-md text-body text-muted-foreground">{t("mobile.loading")}</p> : null}
-      <LookGroup id="unseen" title={t("mobile.look.unseen", { count: parts.unseen.length })} rows={parts.unseen} disabled={!connected} />
-      <LookGroup id="seen" title={t("mobile.look.seen", { count: parts.seen.length })} rows={parts.seen} disabled={!connected} />
+      <LookGroup id="unseen" title={t("mobile.look.unseen", { count: parts.unseen.length })} rows={parts.unseen} />
+      <LookGroup id="seen" title={t("mobile.look.seen", { count: parts.seen.length })} rows={parts.seen} />
       {looks && looks.omitted > 0 ? (
         <p className="pt-md text-body text-muted-foreground" data-phone-looks-omitted={looks.omitted}>
           {t("mobile.look.omitted", { count: looks.omitted })}
@@ -93,7 +215,7 @@ export function LooksList({ looks }: { looks: Looks | null }) {
   );
 }
 
-function LookGroup({ id, title, rows, disabled }: { id: "unseen" | "seen"; title: string; rows: LookRow[]; disabled: boolean }) {
+function LookGroup({ id, title, rows }: { id: "unseen" | "seen"; title: string; rows: LookRow[] }) {
   if (rows.length === 0) return null;
   return (
     <section className="pt-lg" data-phone-look-group={id}>
@@ -101,7 +223,7 @@ function LookGroup({ id, title, rows, disabled }: { id: "unseen" | "seen"; title
       <ul className="divide-y divide-border border-b border-border">
         {rows.map((row) => (
           <li key={row.id}>
-            <LookItem row={row} disabled={disabled} />
+            <LookItem row={row} onPress={() => pressLook(row)} />
           </li>
         ))}
       </ul>
@@ -109,17 +231,17 @@ function LookGroup({ id, title, rows, disabled }: { id: "unseen" | "seen"; title
   );
 }
 
-function LookItem({ row, disabled }: { row: LookRow; disabled: boolean }) {
+/** One View of a list; a press works with no connection too, on the copy this phone kept. */
+export function LookItem({ row, onPress }: { row: LookRow; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
-  const word = useKindWord()(row.kind);
+  const word = useKindWord()(row);
   return (
     <RowButton
-      disabled={disabled}
-      aria-label={[row.unseen ? t("mobile.look.unseen", { count: 1 }) : null, row.name, word].filter(Boolean).join(", ")}
+      aria-label={lookLabel(t, row, word)}
       data-phone-look={row.id}
       data-phone-look-unseen={row.unseen ? "true" : "false"}
       className="min-h-(--size-touch-target) gap-md rounded-none px-none py-md hover:bg-transparent active:bg-accent"
-      onClick={() => openLook(row)}
+      onClick={onPress}
     >
       <Tile row={row} />
       <span className="flex min-w-0 flex-1 flex-col gap-xxs">
@@ -147,28 +269,30 @@ function Tile({ row }: { row: LookRow }) {
 
 /**
  * The viewer's body for the View on screen (B14-B23, B26, B27); `refreshing` is a page's screen being taken again. `onRetry` is
- * what 다시 asks again, the View's own read when not given (a sent file's is its own, `openSentFile`).
+ * what 다시 asks again, the View's own read when not given (a sent file's is its own, `openSentFile`); `onPage` is told which page of a
+ * PDF is on screen.
  */
-export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { row: Pick<LookRow, "name" | "kind" | "url">; content: LookContent; refreshing: boolean; onRetry?: () => void }) {
+export function LookViewer({ row, content, refreshing, onRetry = retryLook, onPage }: { row: Pick<LookRow, "name" | "kind" | "url" | "public" | "outside">; content: LookContent; refreshing: boolean; onRetry?: () => void; onPage?: (page: PdfPage) => void }) {
   const { t } = useInterfaceTranslation();
-  const word = useKindWord()(row.kind);
+  const word = useKindWord()(row);
   const connected = usePhone((s) => s.connected);
   switch (content.state) {
     case "loading":
-      return (
-        <Centered state="loading">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) animate-spin text-muted-foreground" />
-          <p role="status" className="text-body text-muted-foreground">
-            {t("mobile.loading")}
-          </p>
-        </Centered>
-      );
+      return <Loading />;
     case "text":
       return <TextBody content={content} />;
     case "image":
       return <ImageBody name={row.name} content={content} />;
     case "changes":
       return <ChangesBody content={content} />;
+    case "pdf":
+      return (
+        <Suspense fallback={<Loading />}>
+          <PdfBody name={row.name} bytes={content.bytes} loading={<Loading />} failed={<PdfFailed />} onPage={onPage} />
+        </Suspense>
+      );
+    case "web":
+      return <WebBody name={row.name} content={content} />;
     case "shot":
       return <ShotBody name={row.name} content={content} refreshing={refreshing} />;
     case "html":
@@ -187,8 +311,6 @@ export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { 
           </div>
         </div>
       );
-    // Until the viewer draws a PDF, which the phone does not ask for yet (`ASKS`), it is named as any file it cannot show.
-    case "pdf":
     case "other":
       return (
         <Centered state="other">
@@ -201,7 +323,7 @@ export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { 
       return (
         <Centered state="too_large">
           <p className="max-w-full break-all text-title font-medium text-foreground">{row.name}</p>
-          <p className="text-body text-muted-foreground">{t(row.kind === "html" ? "mobile.look.htmlTooLarge" : "mobile.look.imageTooLarge")}</p>
+          <p className="text-body text-muted-foreground">{t(row.kind === "html" ? "mobile.look.htmlTooLarge" : row.kind === "image" ? "mobile.look.imageTooLarge" : "mobile.look.fileTooLarge")}</p>
         </Centered>
       );
     case "closed":
@@ -240,11 +362,12 @@ export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { 
         </Centered>
       );
     }
+    case "budget_spent":
+      return <BudgetSpent opensAt={content.opensAt} />;
     // A changed file's own answers, which its list draws and no View has.
     case "code":
     case "binary":
     case "list_changed":
-    case "budget_spent":
     case "failed":
       // The one state with 다시: a read the lost connection cut off, or one the computer could not answer now (B23).
       return (
@@ -258,6 +381,72 @@ export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { 
         </Centered>
       );
   }
+}
+
+function Loading() {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Centered state="loading">
+      <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) animate-spin text-muted-foreground" />
+      <p role="status" className="text-body text-muted-foreground">
+        {t("mobile.loading")}
+      </p>
+    </Centered>
+  );
+}
+
+/** A PDF this phone's reader cannot draw: reading it again would bring the same bytes, so there is no 다시. */
+function PdfFailed() {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Centered state="pdf_failed">
+      <FileWarningIcon aria-hidden="true" className="size-(--size-icon-lg) text-muted-foreground" />
+      <p role="status" className="text-title text-foreground">{t("mobile.look.pdfFailed")}</p>
+      <p className="text-body text-muted-foreground">{t("mobile.look.openOnMac")}</p>
+    </Centered>
+  );
+}
+
+/** A page on the internet reached by paging to it: what it is and the press that opens it as a press on its row does. */
+function WebBody({ name, content }: { name: string; content: Extract<LookContent, { state: "web" }> }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Centered state="web">
+      <GlobeIcon aria-hidden="true" className="size-(--size-icon-lg) text-muted-foreground" />
+      <p className="max-w-full wrap-anywhere text-title font-medium text-foreground">{name}</p>
+      <p className="line-clamp-3 max-w-full break-all font-mono text-body text-muted-foreground" data-phone-look-address="true">{content.url}</p>
+      <Button variant="secondary" className="mt-xs h-(--size-touch-target) px-lg text-title" data-phone-look-web="true" onClick={() => openPublic(content.viewId, content.url)}>
+        {t("mobile.look.openWeb")}
+      </Button>
+    </Centered>
+  );
+}
+
+/** The computer's share of the day for Views is spent (frame ⑦): when it opens again, in this phone's own clock, and that the conversation goes on. */
+function BudgetSpent({ opensAt }: { opensAt: number | null }) {
+  const { t } = useInterfaceTranslation();
+  const when = useOpensAgain(opensAt);
+  return (
+    <Centered state="budget_spent">
+      <FileIcon aria-hidden="true" className="size-(--size-icon-lg) text-muted-foreground" />
+      <p role="status" className="break-keep text-title text-foreground">{t("mobile.look.budgetSpent")}</p>
+      <p className="break-keep text-body text-muted-foreground">{[when, t("mobile.look.talkGoesOn")].filter(Boolean).join(" ")}</p>
+    </Centered>
+  );
+}
+
+/** When Views open again, as words: today or tomorrow at its time on this phone, else its date; null when the computer named no time. */
+export function useOpensAgain(opensAt: number | null): string | null {
+  const { t, i18n } = useInterfaceTranslation();
+  if (opensAt === null) return null;
+  const language = requireInterfaceLanguage(i18n.language);
+  const time = formatDateTime(language, opensAt, { hour: "numeric", minute: "2-digit" });
+  const day = (at: number) => new Date(at).toDateString();
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (day(opensAt) === day(Date.now())) return t("mobile.look.opensToday", { time });
+  if (day(opensAt) === tomorrow.toDateString()) return t("mobile.look.opensTomorrow", { time });
+  return t("mobile.look.opensOn", { time: formatDateTime(language, opensAt, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) });
 }
 
 /** A page's address with the button that takes its screen again; the button waits for a connection and for the screen in flight (B20, B45). */
@@ -315,6 +504,9 @@ export const LOOK_FRAME_DOCUMENT = "hide-look-document";
  */
 function HtmlBody({ name, content }: { name: string; content: Extract<LookContent, { state: "html" }> }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  // Each document is a new frame, so nothing of the last one stays; the same document read again keeps its frame (`sameContent`).
+  const drawn = useRef({ document: content.document, frame: 0 });
+  if (drawn.current.document !== content.document) drawn.current = { document: content.document, frame: drawn.current.frame + 1 };
   useEffect(() => {
     const hand = (event: MessageEvent) => {
       const target = frame.current?.contentWindow;
@@ -329,8 +521,7 @@ function HtmlBody({ name, content }: { name: string; content: Extract<LookConten
     <div className="flex min-h-0 flex-1 flex-col bg-background" data-phone-look-state="html">
       <iframe
         ref={frame}
-        // A new document is a new frame, so nothing of the last one stays.
-        key={content.document.length + ":" + content.size}
+        key={drawn.current.frame}
         src="look-frame.html"
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
@@ -365,81 +556,6 @@ function TextBody({ content }: { content: Extract<LookContent, { state: "text" }
         <p className="pt-md text-body text-muted-foreground" data-phone-look-truncated="true">
           {t("mobile.look.truncated")}
         </p>
-      ) : null}
-    </div>
-  );
-}
-
-/** The changed files: how many and how many lines, then each file with its folder and its counts, and no code (B14, B15). */
-function ChangesBody({ content }: { content: Extract<LookContent, { state: "changes" }> }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-look-state="changes">
-      {content.count === 0 ? (
-        <p role="status" className="py-xl text-center text-title text-muted-foreground" data-phone-look-empty="true">
-          {t("mobile.look.noChanges")}
-        </p>
-      ) : (
-        <>
-          <p className="flex flex-wrap gap-sm pb-md text-body">
-            <span className="rounded-md bg-secondary px-sm py-xs text-foreground" data-phone-look-files={content.count}>
-              {t("mobile.look.fileCount", { count: content.count })}
-            </span>
-            <span className="flex gap-xs rounded-md bg-secondary px-sm py-xs text-foreground">
-              <span>{t("mobile.look.lines")}</span>
-              <Counts added={content.added} removed={content.removed} />
-            </span>
-          </p>
-          <ul className="divide-y divide-border border-y border-border">
-            {content.files.map((file) => (
-              <li key={file.path}>
-                <FileRow file={file} />
-              </li>
-            ))}
-          </ul>
-          {content.count > content.files.length ? (
-            <p className="pt-sm text-body text-muted-foreground">{t("mobile.look.moreFiles", { count: content.count - content.files.length })}</p>
-          ) : null}
-          <p className="mt-lg flex items-start gap-sm rounded-md bg-card px-md py-md text-body leading-relaxed text-subtle-foreground">
-            <LaptopIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0" />
-            <span className="min-w-0 break-keep">{t("mobile.look.codeOnMac")}</span>
-          </p>
-        </>
-      )}
-    </div>
-  );
-}
-
-function Counts({ added, removed }: { added: number; removed: number }) {
-  return (
-    <span className="font-mono">
-      <span className="text-success">+{added}</span> <span className="text-destructive">−{removed}</span>
-    </span>
-  );
-}
-
-function FileRow({ file }: { file: LookFile }) {
-  const { t } = useInterfaceTranslation();
-  const { name, folder } = splitPath(file.path);
-  const created = file.status === "added" || file.status === "untracked";
-  const counts = countState(file);
-  return (
-    <div className="flex min-h-(--size-touch-target) items-center gap-md py-md" data-phone-look-file={file.path}>
-      <span aria-hidden="true" className="flex size-(--size-icon-button-standard) shrink-0 items-center justify-center rounded-md bg-secondary font-mono text-micro text-subtle-foreground">
-        {fileTag(name)}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-sm">
-          <span className="min-w-0 break-all text-title font-medium text-foreground">{name}</span>
-          {created ? <span className="shrink-0 rounded-xs border border-success px-xs text-micro text-success">{t("mobile.look.newFile")}</span> : null}
-        </span>
-        {folder ? <span className="break-all text-body text-muted-foreground">{folder}</span> : null}
-      </span>
-      {counts === "binary" ? <span className="shrink-0 text-body text-muted-foreground">{t("mobile.look.binary")}</span> : null}
-      {counts === "counted" ? (
-        <span className="shrink-0 text-body">
-          <Counts added={file.added ?? 0} removed={file.removed ?? 0} />
-        </span>
       ) : null}
     </div>
   );
@@ -523,10 +639,10 @@ export function SentFileViewer() {
   const { t } = useInterfaceTranslation();
   const shown = usePhone((s) => s.sentLook);
   if (!shown) return null;
-  const row = { name: shown.name, kind: shown.picture ? ("image" as const) : ("doc" as const), at: null };
+  const row = { name: shown.name, kind: shown.picture ? ("image" as const) : ("doc" as const) };
   return (
     <main className="fixed inset-0 z-50 flex flex-col bg-background" data-phone-sent-file={shown.stored}>
-      <ViewingHead row={row} opener="" back={{ label: t("mobile.tab.conversation"), onClick: closeSentFile }} />
+      <PageHead back={{ label: t("mobile.tab.conversation"), onClick: closeSentFile, tag: "sent" }} title={row.name} line={<ViewingFacts row={row} content={shown.content} page={null} />} data-phone-viewing={row.name} />
       <LookViewer row={row} content={shown.content} refreshing={false} onRetry={() => openSentFile(shown)} />
     </main>
   );
