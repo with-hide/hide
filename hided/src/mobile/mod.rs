@@ -2016,7 +2016,7 @@ impl Mobile {
             .ok_or("revoked")?;
         // The seven-day rule holds at the door too, not only at the hourly
         // sweep, whose timer does not run while the Mac sleeps.
-        if now_ms().saturating_sub(phone.last_seen_ms) >= phones::INACTIVE_REVOKE_MS {
+        if phones::lapsed(&phone, now_ms()) {
             drop(inner);
             self.revoke(&phone.id, "inactive_7_days");
             return Err("revoked");

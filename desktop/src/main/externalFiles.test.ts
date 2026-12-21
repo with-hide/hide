@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import judgement from "../../../contracts/outside-judgement.json";
 import kinds from "../../../contracts/outside-kinds.json";
+import { HTML_EXTENSIONS } from "../../../web/src/address";
 import {
   ExternalFiles, MAX_ASLEEP_FILES, MAX_AWAKE_FILES, MAX_EXTERNAL_TEXT_BYTES, MAX_REMEMBERED_FILES, MAX_WAKES_JUDGING, PAGE_SLOTS, UNNAMED_GRANT_GRACE_MS, WAKE_JUDGE_MS,
   agentOpen, clickedRoute, externalPartition, externalRoute, outsideFilesPath, outsideFilesStore, parseHandedOver, parseRemembered, type LetGo,
@@ -73,6 +74,7 @@ describe("externalRoute", () => {
       const opened = await agentOpen(files, file(`first/${name}`, Buffer.from(bytes)), page);
       expect("grant" in opened ? opened.grant.kind : opened.refused, `${name} ${page ? "as its page" : ""}`).toBe(answer);
     }
+    expect(HTML_EXTENSIONS).toEqual(kinds.html);
     // Every extension of the table goes where the table says, so neither side can keep a list of its own.
     for (const [listed, answer] of [[kinds.image, "image"], [kinds.video, "video"], [kinds.audio, "unsupported_kind"], [kinds.installer, "unsupported_kind"]] as const) {
       for (const extension of listed) {
@@ -507,15 +509,23 @@ describe("ExternalFiles taking over the files hided granted while no window was 
 
   it("holds each asleep under hided's grant, shows it when its tab is shown, and opens the file again by the same grant", async () => {
     const log = vi.fn();
-    const files = remembered({ log });
+    const clock = { now: 1 };
+    const files = remembered({ log, now: () => clock.now });
     const notes = file("handed/notes.txt", "opened with no window");
     files.adopt(answer([{ id: grants[0], kind: "text", path: notes, seen: 5 }]));
     expect(files.live()).toEqual([grants[0]]);
     expect(files.get(grants[0])).toMatchObject({ name: "notes.txt", awake: null });
-    // The first sync names the core's tab on it, which keeps it, and lets go of one whose tab closed meanwhile.
-    files.adopt(answer([{ id: grants[1], kind: "text", path: file("handed/closed.txt", "x"), seen: 5 }]));
     files.keep(new Set([grants[0]]));
-    expect(files.live()).toEqual([grants[0]]);
+    // One handed over while its open was under way outlives a sync sent before the core had its tab, and other files opened
+    // meanwhile; a later sync that still names no tab lets go of it.
+    files.adopt(answer([{ id: grants[1], kind: "text", path: file("handed/late.txt", "x"), seen: 5 }]));
+    files.keep(new Set([grants[0]]));
+    expect(files.live()).toEqual(grants.slice(0, 2));
+    clock.now += UNNAMED_GRANT_GRACE_MS;
+    const other = files.grant(file("handed/other.txt", "x"), "text")!;
+    expect(files.live()).toEqual([...grants.slice(0, 2), other.id]);
+    files.keep(new Set([grants[0], other.id]));
+    expect(files.live()).toEqual([grants[0], other.id]);
     expect(await files.read(grants[0])).toEqual({ bytes: new Uint8Array(Buffer.from("opened with no window")) });
     expect(await agentOpen(files, notes, false)).toMatchObject({ grant: { id: grants[0] } });
     expect(JSON.stringify(log.mock.calls)).not.toContain("handed");

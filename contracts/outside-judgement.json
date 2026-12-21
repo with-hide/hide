@@ -7,6 +7,7 @@
     {"name": ".png", "bytes": [104, 105], "answer": "text", "note": "a leading dot is a hidden name, not an extension"},
     {"name": "page.html", "bytes": [60, 112, 62], "answer": "text", "note": "a file open shows an HTML file's source"},
     {"name": "page.html", "page": true, "bytes": [60, 112, 62], "answer": "html"},
+    {"name": "page.htm", "page": true, "bytes": [60, 112, 62], "answer": "html"},
     {"name": "page.XHTML", "page": true, "bytes": [60, 112, 62], "answer": "html"},
     {"name": "notes.txt", "page": true, "bytes": [104, 105], "answer": "not_html"},
     {"name": "shot.PNG", "bytes": [1, 0, 2], "answer": "image"},

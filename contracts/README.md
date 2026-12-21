@@ -128,7 +128,7 @@ Another computer's screen reads an outside page's files and an outside image, PD
 # Outside judgement
 
 `outside-kinds.json` is the one table of what an outside file's name and size decide: the extensions that are an image, a video, audio or an installer, and the largest file any viewer opens.
-Both judges read it, the desktop window (`desktop/src/main/externalFiles.ts`) and hided (`hided/src/outside_files.rs`), and neither keeps a list of its own; the HTML extensions are the ones every page has (`HTML_EXTENSIONS` in `web/src/address.ts` and `hide_platform::path`).
+Both judges read it, the desktop window (`desktop/src/main/externalFiles.ts`) and hided (`hided/src/outside_files.rs`), and neither keeps a list of its own; the HTML extensions are the ones every page has (`HTML_EXTENSIONS` in `web/src/address.ts` and `hide_platform::path`), which each side's test holds equal to the table's.
 `outside-judgement.json` is the table of cases that holds the rest of the two judgements equal: where an agent's first open of a file goes, as a file or as its page, or why it is refused (`opens`), and whether a file granted in a viewer still opens in it (`cases`), by its name and its first bytes.
 The desktop window judges a file it grants or wakes (`externalRoute` and `agentOpen`, `desktop/src/main/externalFiles.test.ts`), and hided judges one it grants with no window open and every read it makes for a phone or another computer's screen (`viewer_of` and `judge_first`, `hided/src/outside_files.rs`); each test runs every case, so a rule changed on one side fails the other's.
 Add a case when either side's rule gains a branch.

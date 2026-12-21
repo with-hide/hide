@@ -61,6 +61,11 @@ fn current(phone: &PhoneRecord) -> bool {
     phone.origin == PhoneOrigin::Relay
 }
 
+/// Whether a phone was last seen seven days ago or earlier, which ends it.
+pub fn lapsed(phone: &PhoneRecord, now_ms: u64) -> bool {
+    now_ms.saturating_sub(phone.last_seen_ms) >= INACTIVE_REVOKE_MS
+}
+
 fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0_u8; N];
     getrandom::getrandom(&mut bytes).expect("getrandom");
@@ -125,10 +130,8 @@ impl Phones {
     /// Whether a phone that can connect was seen in the last seven days, or
     /// is among `connected`, as `sweep` keeps one.
     pub fn let_in(&self, now_ms: u64, connected: &[String]) -> bool {
-        self.current().any(|phone| {
-            connected.contains(&phone.id)
-                || now_ms.saturating_sub(phone.last_seen_ms) < INACTIVE_REVOKE_MS
-        })
+        self.current()
+            .any(|phone| connected.contains(&phone.id) || !lapsed(phone, now_ms))
     }
 
     pub fn get(&self, id: &str) -> Option<&PhoneRecord> {
@@ -270,10 +273,11 @@ impl Phones {
     /// Revokes every phone not seen for seven days, except the ones in
     /// `connected` (a phone on a live connection is being seen now).
     pub fn sweep(&mut self, now_ms: u64, connected: &[String]) -> Vec<PhoneRecord> {
-        let (stale, kept): (Vec<_>, Vec<_>) = self.file.phones.drain(..).partition(|phone| {
-            !connected.contains(&phone.id)
-                && now_ms.saturating_sub(phone.last_seen_ms) >= INACTIVE_REVOKE_MS
-        });
+        let (stale, kept): (Vec<_>, Vec<_>) = self
+            .file
+            .phones
+            .drain(..)
+            .partition(|phone| !connected.contains(&phone.id) && lapsed(phone, now_ms));
         self.file.phones = kept;
         if !stale.is_empty() {
             self.save();

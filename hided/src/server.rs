@@ -3154,10 +3154,6 @@ async fn scoped_client_loop(
                                                 .map_err(|(reason, next_action)| {
                                                     (reason.to_owned(), next_action)
                                                 })?;
-                                                if let Place::Here(_, Some(forgot)) = &granted.place
-                                                {
-                                                    forget_outside(&core, forgot);
-                                                }
                                                 placed = Some(granted.place);
                                                 granted.action
                                             }
@@ -3211,11 +3207,16 @@ async fn scoped_client_loop(
                                         // The View is open: other screens of
                                         // this machine read an agent's file
                                         // by where it lies.
-                                        if let Some(Place::Window(Some((grant, real, kind)))) =
-                                            placed
-                                        {
-                                            outside_files
-                                                .hold(grant, real, kind, || core.outside_grants());
+                                        match placed {
+                                            Some(Place::Window(Some((grant, real, kind)))) => {
+                                                outside_files.hold(grant, real, kind, || {
+                                                    core.outside_grants()
+                                                });
+                                            }
+                                            Some(Place::Here(opening)) => {
+                                                forget_outside(&core, &opening.placed());
+                                            }
+                                            Some(Place::Window(None)) | None => {}
                                         }
                                         if result.context != cap.context {
                                             let (reason, next_action) = cap.changed_refusal();
@@ -4036,13 +4037,16 @@ fn keep_held_grants(files: &crate::outside_files::OutsideFiles, event: &mut Valu
     }
 }
 
-/// Closes the tabs of an outside file hided forgot to make room for another,
-/// as a window's `external_forgotten` does.
-fn forget_outside(core: &CoreHandle, grant: &str) {
+/// Closes the tabs of the outside files hided forgot to make room for
+/// another, as a window's `external_forgotten` does.
+fn forget_outside(core: &CoreHandle, grants: &[String]) {
+    if grants.is_empty() {
+        return;
+    }
     let event = json!({
         "schema_version": SCHEMA_VERSION,
         "kind": "external_forgotten",
-        "payload": { "grants": [grant] },
+        "payload": { "grants": grants },
     });
     if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
         hide_core::diagnostic!(json!({

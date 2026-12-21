@@ -91,11 +91,8 @@ pub(crate) enum Place {
     /// resolve.
     Window(Option<(String, PathBuf, ExternalKind)>),
     /// hided granted it and holds the place already, kept through the open
-    /// by this; and the grant it forgot to make room, whose tab is to close.
-    Here(
-        #[allow(dead_code, reason = "held for its drop")] Here,
-        Option<String>,
-    ),
+    /// by this.
+    Here(Here),
 }
 
 const NO_WINDOW: Failure = (
@@ -126,7 +123,7 @@ pub(crate) fn grant(
                         name: granted.name,
                         kind: granted.kind,
                     },
-                    place: Place::Here(granted.opening, granted.forgot),
+                    place: Place::Here(granted.opening),
                 });
             }
             Err(NotGranted::Because(reason)) => return Err(refusal(reason)),

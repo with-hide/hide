@@ -73,9 +73,10 @@ const MAX_READS: usize = 8;
 const FORGET_EVERY: Duration = Duration::from_secs(2);
 /// Places held at once, as many as the window remembers
 /// (`MAX_REMEMBERED_FILES`): what it counts is the open Views on an outside
-/// file, which each agent's open of a new one adds. Past it hided's own next
-/// grant forgets the one granted longest ago, whose tab closes, as the window
-/// does; nothing is refused.
+/// file, which each agent's open of a new one adds. Once hided's own grant
+/// opened past it, the one granted longest ago is forgotten and its tab
+/// closes, as the window does (`Opening::placed`); an open is refused only
+/// while this many others are under way, since none of those can go.
 const MAX_PLACES: usize = 320;
 
 /// An outside file as first judged: its physical path, and its viewer.
@@ -91,6 +92,9 @@ struct Held {
     here: bool,
     /// Opens of it whose View the core has not placed yet (`Opening`).
     opening: usize,
+    /// Whether the core placed a View on it: a place none ever stood on goes
+    /// with the open that made it.
+    placed: bool,
 }
 
 /// Why a file was not read here.
@@ -121,8 +125,6 @@ pub struct Granted {
     pub grant: String,
     pub name: String,
     pub kind: ExternalKind,
-    /// A file forgotten to make room, whose tab is to close.
-    pub forgot: Option<String>,
     /// Keeps the place until the open is over, whether or not the core took
     /// it.
     pub opening: Opening,
@@ -135,10 +137,37 @@ pub struct Opening {
     grant: String,
 }
 
+impl Opening {
+    /// The core placed the View, so its place stands with it; answers the
+    /// grants forgotten to make room for it, whose tabs are to close. An
+    /// open the core refused never gets here, and costs no tab its file.
+    pub fn placed(self) -> Vec<String> {
+        let mut held = self.files.held();
+        if let Some(held) = held.get_mut(&self.grant) {
+            held.placed = true;
+        }
+        let mut idle: Vec<(u64, String)> = held
+            .iter()
+            .filter(|(_, held)| held.opening == 0)
+            .map(|(grant, held)| (held.at, grant.clone()))
+            .collect();
+        idle.sort_unstable();
+        idle.truncate(held.len().saturating_sub(MAX_PLACES));
+        let forgot: Vec<String> = idle.into_iter().map(|(_, grant)| grant).collect();
+        held.retain(|grant, _| !forgot.contains(grant));
+        drop(held);
+        forgot
+    }
+}
+
 impl Drop for Opening {
     fn drop(&mut self) {
-        if let Some(held) = self.files.held().get_mut(&self.grant) {
+        let mut places = self.files.held();
+        if let Some(held) = places.get_mut(&self.grant) {
             held.opening -= 1;
+            if held.opening == 0 && !held.placed {
+                places.remove(&self.grant);
+            }
         }
     }
 }
@@ -204,6 +233,7 @@ impl OutsideFiles {
                 at: crate::mobile::now_ms(),
                 here,
                 opening,
+                placed: true,
             },
         );
         keep_open(&mut held, &live);
@@ -255,16 +285,9 @@ impl OutsideFiles {
             .iter()
             .find(|(_, held)| held.real == real && held.kind == kind)
             .map(|(grant, _)| grant.clone());
-        let forgot = (known.is_none() && held.len() >= MAX_PLACES)
-            .then(|| {
-                held.iter()
-                    .filter(|(_, held)| held.opening == 0)
-                    .min_by_key(|(_, held)| held.at)
-                    .map(|(grant, _)| grant.clone())
-            })
-            .flatten();
-        if let Some(forgot) = &forgot {
-            held.remove(forgot);
+        let under_way = held.values().filter(|held| held.opening > 0).count();
+        if known.is_none() && under_way >= MAX_PLACES {
+            return Err(NotGranted::Because("outside_files_full"));
         }
         let grant = match known {
             Some(grant) => grant,
@@ -276,7 +299,10 @@ impl OutsideFiles {
             at: 0,
             here: true,
             opening: 0,
+            placed: false,
         });
+        // A window's grant opened again here is hided's too from now on.
+        place.here = true;
         place.at = crate::mobile::now_ms();
         place.opening += 1;
         drop(held);
@@ -288,7 +314,6 @@ impl OutsideFiles {
         Ok(Granted {
             name,
             kind,
-            forgot,
             opening: Opening {
                 files: Arc::clone(self),
                 grant: grant.clone(),
@@ -904,6 +929,9 @@ pub(crate) mod tests {
                 "{case}"
             );
         }
+        let table: Value =
+            serde_json::from_str(include_str!("../../contracts/outside-kinds.json")).unwrap();
+        assert_eq!(table["html"], json!(hide_platform::path::HTML_EXTENSIONS));
         for (listed, answer) in [
             (&KINDS.image, "image"),
             (&KINDS.video, "video"),
@@ -965,7 +993,8 @@ pub(crate) mod tests {
         // though nothing but an agent's View reads by it.
         let live = HashMap::from([(shown.grant.clone(), false)]);
         let grant = shown.grant.clone();
-        drop((shown, again, source));
+        drop((again, source));
+        shown.opening.placed();
         assert!(files.forget_closed(|| live));
         assert_eq!(files.grants(), std::slice::from_ref(&grant));
         assert_eq!(
@@ -1007,7 +1036,9 @@ pub(crate) mod tests {
     }
 
     /// Past the places held at once, the one granted longest ago is
-    /// forgotten, whose tab closes, and the new one is granted all the same.
+    /// forgotten once the new one opened, never one being opened and never
+    /// for an open the core refused; only when every place is being opened is
+    /// one more refused.
     #[test]
     fn past_the_cap_the_place_granted_longest_ago_is_forgotten() {
         let place = tempfile::tempdir().unwrap();
@@ -1021,15 +1052,48 @@ pub(crate) mod tests {
                     at: 1000 - n as u64,
                     here: true,
                     opening: 0,
+                    placed: true,
                 },
             );
         }
+        let oldest = |n: usize| format!("{:032x}", MAX_PLACES - n);
+        files.held().get_mut(&oldest(1)).unwrap().opening = 1;
         let notes = place.path().join("notes.txt");
         std::fs::write(&notes, "words").unwrap();
-        let new = granted(&files, &notes, false).unwrap_or_else(|why| panic!("{why:?}"));
-        assert_eq!(new.forgot, Some(format!("{:032x}", MAX_PLACES - 1)));
+        let open = || granted(&files, &notes, false).unwrap_or_else(|why| panic!("{why:?}"));
+
+        drop(open().opening);
         assert_eq!(files.grants().len(), MAX_PLACES);
+        assert!(files.grants().contains(&oldest(2)), "a refused open");
+
+        assert_eq!(open().opening.placed(), [oldest(2)]);
+        assert_eq!(files.grants().len(), MAX_PLACES);
+        assert!(files.grants().contains(&oldest(1)), "being opened");
+        assert_eq!(open().opening.placed(), Vec::<String>::new());
+
+        for held in files.held().values_mut() {
+            held.opening = 1;
+        }
+        let other = place.path().join("other.txt");
+        std::fs::write(&other, "words").unwrap();
+        assert_eq!(
+            granted(&files, &other, false).err(),
+            Some(NotGranted::Because("outside_files_full"))
+        );
+    }
+
+    /// A file a window granted for an agent, opened again with none: its
+    /// place outlives the agent's View for the shell's that stands on it.
+    #[test]
+    fn a_windows_grant_opened_again_here_is_held_for_any_view_on_it() {
+        let place = tempfile::tempdir().unwrap();
+        let notes = place.path().join("notes.txt");
+        std::fs::write(&notes, "words").unwrap();
+        let files = Arc::new(no_window());
+        hold(&files, 'a', &notes, ExternalKind::Text);
         let again = granted(&files, &notes, false).unwrap_or_else(|why| panic!("{why:?}"));
-        assert_eq!(again.forgot, None);
+        assert_eq!(again.grant, "a".repeat(32));
+        again.opening.placed();
+        assert!(files.forget_closed(|| HashMap::from([("a".repeat(32), false)])));
     }
 }

@@ -1,6 +1,7 @@
 {
-  "description": "What the name and the size of a file outside every project decide of where it opens, read by both judges of one: the desktop window (`externalRoute` in desktop/src/main/externalFiles.ts) and hided, which judges it with no window open (`viewer_of` in hided/src/outside_files.rs). Extensions are lower case, without their dot. An installer or audio opens in no viewer; an image and a video by their extension; any other file by its first bytes, and past `max_file_bytes` none does. Which extensions are HTML is each side's own list of a page's (`HTML_EXTENSIONS`), and what the first bytes decide is held equal by the cases of outside-judgement.json.",
+  "description": "What the name and the size of a file outside every project decide of where it opens, read by both judges of one: the desktop window (`externalRoute` in desktop/src/main/externalFiles.ts) and hided, which judges it with no window open (`viewer_of` in hided/src/outside_files.rs). Extensions are lower case, without their dot. An installer or audio opens in no viewer; an image and a video by their extension; any other file by its first bytes, and past `max_file_bytes` none does. `html` is every page's list on each side (`HTML_EXTENSIONS`), which its test holds equal to this one, and what the first bytes decide is held equal by the cases of outside-judgement.json.",
   "max_file_bytes": 268435456,
+  "html": ["html", "htm", "xhtml"],
   "image": ["png", "jpg", "jpeg", "gif", "webp", "tiff", "heic", "avif"],
   "video": ["mp4", "m4v", "webm", "mov"],
   "audio": ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "ogg", "oga", "opus", "wma"],

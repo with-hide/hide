@@ -195,6 +195,10 @@ export class DesktopHost {
   private browserControlAttempted = -1;
   /** One registration transaction at a time, with one attempt per attach transition. */
   private browserControlFlight: Promise<void> | null = null;
+  /** Settled once the gateway answers its address, or could not start. */
+  private browserControlStarted: Promise<void> = Promise.resolve();
+  /** A takeover of hided's outside files under way for a tab's grant this window does not know, shared by every such tab. */
+  private takeover: Promise<void> | null = null;
   private browserControlShutdown: Promise<void> | null = null;
   private browserControlClosed = false;
   /** Shown agent notifications, kept so their click still reaches the shell. */
@@ -1133,7 +1137,7 @@ export class DesktopHost {
     });
     ipcMain.handle(EXTERNAL_DESCRIBE_CHANNEL, async (event: IpcMainInvokeEvent, id: unknown) => {
       if (!this.fromShell(event) || typeof id !== "string") return null;
-      if (!this.externals.get(id)) await this.takeOutsideFiles();
+      if (!this.externals.get(id)) await (this.takeover ??= this.takeOutsideFiles().finally(() => { this.takeover = null; }));
       const held = this.externals.get(id);
       if (!held) return null;
       try {
@@ -1511,7 +1515,7 @@ export class DesktopHost {
       log: (event, fields) => this.log.event(event, fields),
     });
     this.browserCdp = gateway;
-    void gateway.start().then((address) => {
+    this.browserControlStarted = gateway.start().then((address) => {
       if (this.quitting) { void gateway.close(); return; }
       this.browserControlAddress = address;
       this.syncBrowserControl();
@@ -1545,7 +1549,7 @@ export class DesktopHost {
       if (this.quitting || epoch !== this.browserControlEpoch || current.kind !== "attached") return;
       const credential = new URLSearchParams(new URL(current.url).hash.slice(1)).get("token");
       if (!credential) { this.log.event("browser.control_register_failed", { reason: "credential" }); return; }
-      if (!await this.postBrowserControl({ daemon: current, credential }, address)) return;
+      if (!(await this.postBrowserControl({ daemon: current, credential }, address))) return;
       this.browserControlRegistration = { daemon: current, credential };
       void this.endedAsks.tell();
       if (!this.quitting && epoch === this.browserControlEpoch) this.browserCdp?.setAvailable(true);
@@ -1558,10 +1562,10 @@ export class DesktopHost {
 
   /**
    * Registers this window's gateway, or says the same registration again,
-   * which changes nothing there; the answer hands over the outside files the
-   * daemon holds (`ExternalFiles.adopt`). False, logged, when it did not.
+   * which changes nothing there; answers what the daemon said, or null,
+   * logged, when it did not take it.
    */
-  private async postBrowserControl(registration: { daemon: Attached; credential: string }, address: { endpoint: string; token: string }): Promise<boolean> {
+  private async postBrowserControl(registration: { daemon: Attached; credential: string }, address: { endpoint: string; token: string }): Promise<{ answer: unknown } | null> {
     try {
       const response = await fetch(`${registration.daemon.origin}/browser-control`, {
         method: "POST", headers: { Authorization: `Bearer ${registration.credential}`, "Content-Type": "application/json" },
@@ -1569,24 +1573,30 @@ export class DesktopHost {
       });
       // An older daemon, and a node's, answers no body.
       const answer: unknown = await response.json().catch(() => null);
-      if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return false; }
-      this.externals.adopt(parseHandedOver(answer, fromPage));
-      return true;
-    } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); return false; }
+      if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return null; }
+      return { answer };
+    } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); return null; }
   }
 
   /**
-   * Takes over the outside files hided granted while no window was open. The
-   * app may have registered long before its window came (macOS keeps it
-   * running with none), so the registration is said again, now that the
-   * window is attached and hided grants no more itself. A failure takes over
-   * nothing, and hided keeps those tabs open all the same.
+   * Takes over the outside files hided granted while no window was open
+   * (`ExternalFiles.adopt`), when the shell asks: it hears then which files
+   * are forgotten for them. The app may have registered long before its
+   * window came (macOS keeps it running with none), so the registration is
+   * said again, now that the window is attached and hided grants no more
+   * itself. It waits for the gateway to start and for every registration
+   * under way, one the attach moved past included, and registers afresh when
+   * the last one failed. A failure takes over nothing, and hided keeps those
+   * tabs open all the same.
    */
   private async takeOutsideFiles(): Promise<void> {
-    await this.browserControlFlight;
+    await this.browserControlStarted;
+    if (!this.browserControlRegistration && !this.browserControlFlight) this.browserControlChanged();
+    while (this.browserControlFlight) await this.browserControlFlight;
     const registration = this.browserControlRegistration;
     const address = this.browserControlAddress;
-    if (registration && address) await this.postBrowserControl(registration, address);
+    const said = registration && address ? await this.postBrowserControl(registration, address) : null;
+    if (said) this.externals.adopt(parseHandedOver(said.answer, fromPage));
   }
 
   /** Screen requests this host let go while it runs on: `hided` takes their questions off their threads (`ask/physical/endedAsks.ts`). */

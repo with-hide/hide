@@ -355,12 +355,15 @@ export class ExternalFiles {
    * Takes over the files hided holds that this window does not remember: the
    * ones it granted while no window was open, whose tabs stand in the core
    * already, and an agent's whose remembering was lost. Each is asleep until
-   * its tab is shown, which judges it as any wake does.
+   * its tab is shown, which judges it as any wake does. One whose open was
+   * still under way may be named by no sync yet, so each has the grace of a
+   * grant just handed out, and is known to have a tab: only a sync past that
+   * grace which leaves it out lets go of it.
    */
   adopt(files: readonly StoredFile[]): void {
     const unknown = files.filter((file) => !this.files.has(file.id));
     if (unknown.length === 0) return;
-    this.rememberAsleep(unknown);
+    this.rememberAsleep(unknown, this.now());
     this.forgetPastCap();
     this.remember();
     this.log("external.adopted", { files: unknown.length });
@@ -737,14 +740,18 @@ export class ExternalFiles {
       return;
     }
     const files = parsed.files.sort((a, b) => b.seen - a.seen).slice(0, MAX_REMEMBERED_FILES);
-    this.rememberAsleep(files);
+    this.rememberAsleep(files, null);
     this.log("external.remembered", { files: this.files.size, skipped: parsed.skipped + parsed.files.length - files.length });
   }
 
-  /** Remembers `files`, not handed out now, so the first sync that names the core's tabs forgets one no tab stands on. */
-  private rememberAsleep(files: readonly StoredFile[]): void {
+  /**
+   * Remembers `files` asleep: handed out at `at`, or with none not handed out
+   * now, so the first sync that names the core's tabs forgets one no tab
+   * stands on.
+   */
+  private rememberAsleep(files: readonly StoredFile[], at: number | null): void {
     for (const { id, kind, path: real, seen } of files) {
-      this.files.set(id, { id, name: path.basename(real), kind, real, folder: path.dirname(real), seen, named: true, known: true, at: 0, awake: null });
+      this.files.set(id, { id, name: path.basename(real), kind, real, folder: path.dirname(real), seen, named: at === null, known: true, at: at ?? 0, awake: null });
     }
   }
 
