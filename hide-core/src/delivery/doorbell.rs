@@ -21,7 +21,7 @@ use crate::runtime::delivery::{Observation, ProjectedTurn};
 use crate::runtime::mission_events::SendFailure;
 
 use super::Actor;
-use super::ledger::{BELL_ROUND_MS, BELLS, Ledger, Letter, State};
+use super::ledger::{BELL_ROUND_MS, BELLS, Ledger, Letter};
 use super::worker::{Client, Effect, Rang, now};
 
 /// How long a recipient works on without a rest, counted from the later of
@@ -2360,6 +2360,7 @@ fn type_answer(
 mod tests {
     use super::*;
     use crate::delivery::Actor;
+    use crate::delivery::ledger::State;
     use hide_session::turns::Waiting;
     use serde_json::Value;
 
