@@ -32,7 +32,8 @@ import { runningWork, workPlace, type RunningChild, type RunningItem, type Runni
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MESSAGE_COLUMN, MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
-import { PostTools, type PostAction } from "./post-menu";
+import { splitSessionAnswer } from "../../deskQuote";
+import { PostTools, QuoteBlock, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
@@ -186,7 +187,8 @@ function UserLine({ line, found = null, device, pressOf, size }: { line: Extract
   // this window holds no thumbnail of is read back from the pane's machine.
   const photo = t("desk.thread.image");
   const sent = useMemo(() => lineFiles(line, photo), [line, photo]);
-  const shown = useMemo(() => unquotedMentions(sent.words), [sent.words]);
+  const { answers, words } = useMemo(() => splitSessionAnswer(sent.words), [sent.words]);
+  const shown = useMemo(() => unquotedMentions(words), [words]);
   const files = useSentPictures(sent.files, device);
   // Its pictures open large over the window, one after another, held by the conversation rather than this row.
   const pictures = useMemo(() => messagePictures(files, line.images, t("desk.thread.image")), [files, line.images, t]);
@@ -194,6 +196,7 @@ function UserLine({ line, found = null, device, pressOf, size }: { line: Extract
   const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
   return (
     <div className={cn(MESSAGE_COLUMN, "gap-xxs")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
+      {answers ? <QuoteBlock quote={answers} /> : null}
       {shown ? (
         <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground"><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
       ) : null}
@@ -301,7 +304,7 @@ const COPY_ONLY: readonly PostAction[] = ["copy"];
 
 /** The words a message's `글 복사` puts on the clipboard: the operator's as they read them, the agent's as written. */
 function copiedWords(row: ConversationRow): string | null {
-  if (row.kind === "user") return sentWords(row.line.text).words || null;
+  if (row.kind === "user") return splitSessionAnswer(sentWords(row.line.text).words).words || null;
   return row.kind === "text" || row.kind === "progress" ? row.line.text : null;
 }
 
@@ -665,7 +668,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -693,7 +696,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
    * ■ stands in send's place while the agent works, ↵ still sending (B10). Null while the session sleeps: nothing is
    * typed into it until it is awake.
    */
-  composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; bar?: ReactNode; queue?: ReactNode; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
+  composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; /** The question the next message answers, at the box's top (`AnswerBand`). */ band?: ReactNode; bar?: ReactNode; queue?: ReactNode; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
   /**
    * The input box of a screen that draws its own (the phone's reply bar), in `composer`'s place: handed the tray over the box,
    * which it stands directly over its field, so the tray reads as one with the box as Desk's does.
@@ -705,6 +708,9 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   asks?: readonly AskLine[];
   /** 무시하기 and 되돌리기 on one of `asks`, as 내 차례 does it for the session; without it (the phone) a question has no `×`. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
+  /** `답하기` on one of `asks`: the box's next message answers it; and the one it answers now (`ThreadAsks`). */
+  onAnswer?: (ask: AskLine) => void;
+  answering?: string | null;
   /** The Views not looked at yet that the tray over the box lists as 볼 것 (`ThreadAsks`' `views`). */
   views: TrayViews | null;
   /** Drawn in the input box's place, as an ended session's `이어서 하기` is. */
@@ -866,7 +872,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   // The phone's message form (`ThreadMessage` and `MessageAside`, option B, operator 2026-12-07): its face on the head row.
   const phoneForm = size === "phone" ? ("phone" as const) : undefined;
   // The one tray over the box (Doop B4, N 2): the questions, the Views to look at and what the session still runs.
-  const tray = <ThreadAsks tucked={size === "desktop"} asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
+  const tray = <ThreadAsks tucked={size === "desktop"} asks={asks} onGo={goTo} onSet={onAsk} onAnswer={onAnswer} answering={answering} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
   return (
     <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""} data-thread-size={size}>
@@ -944,7 +950,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
               <DeskComposer
                 value={composer.value}
                 label={t("desk.thread.composerLabel", { title: job?.title ?? "" })}
-                placeholder={t("desk.thread.placeholder")}
+                placeholder={t(composer.band ? "desk.asks.write" : "desk.thread.placeholder")}
+                band={composer.band}
                 textRef={composer.textRef}
                 tray={composer.tray}
                 focused={composer.focused || composer.menus?.menuOpen}

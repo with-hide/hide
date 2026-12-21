@@ -336,7 +336,8 @@ impl Runtime {
             chosen = choice;
             *answer = Some(DeskAskAnswer {
                 choice,
-                text: text.to_owned(),
+                // The words alone: the quote names this very question.
+                text: crate::desk::thread_store::quote_words(text).to_owned(),
                 at_ms: crate::links::now_ms(),
                 message,
                 author: author.clone(),
@@ -1873,6 +1874,33 @@ mod tests {
                 .as_deref(),
             Some("desk:1:3000")
         );
+    }
+
+    /// `답하기` quotes the question over the operator's words: the agent is
+    /// handed both, and the card keeps the words alone.
+    #[test]
+    fn an_answer_that_quotes_its_question_is_kept_on_the_card_as_its_words() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        asked(&mut bot);
+        let card = card_of(&bot.items(), QUESTION);
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": format!("> [Replied to a question](#item-{card})\n> {QUESTION}\n\nMerge it")})
+        ));
+        let text = bot.sends().pop().expect("the answer went").1;
+        assert!(text.contains("answered your question"), "{text}");
+        assert!(text.contains("Merge it"), "{text}");
+        let kept = bot
+            .items()
+            .into_iter()
+            .find_map(|item| match item {
+                DeskItem::Ask { id, answer, .. } if id == card => answer,
+                _ => None,
+            })
+            .expect("the card is answered");
+        assert_eq!(kept.text, "Merge it");
     }
 
     /// Review round 1 (`desk_answer_ask`), decided: a folded question is

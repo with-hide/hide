@@ -26,7 +26,9 @@ import { missionListed } from "../notices";
 import { useThreadEdges } from "../threadHistory";
 import { answerLineSent } from "../threadMission";
 import { useConversationFoot } from "../useConversationFoot";
-import { BotBoxComposer, botRefusalText, phoneVoiceKey, useBotBar } from "./BotBox";
+import type { AskLine } from "../components/open-asks";
+import { questionQuote } from "../deskQuote";
+import { BotBoxComposer, botRefusalText, focusBotBox, phoneVoiceKey, useBotBar } from "./BotBox";
 import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
@@ -40,7 +42,7 @@ import { MessageSheet } from "./MessageSheet";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
-import { answerSentFor, heldRow, openAutomation, openMission, openThread, patch, usePhone, type BotPage } from "./store";
+import { answerSentFor, heldRow, openAutomation, openMission, openThread, patch, setBotDraft, usePhone, type BotPage } from "./store";
 
 const NO_SESSIONS: never[] = [];
 const NO_AGENTS: never[] = [];
@@ -170,7 +172,15 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
     if (asked && asked.pane_id && asked.ask.kind === "session") return { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } };
     return asked && { ...asked, ...askedOnDevice(deskAskItem(asked.id), desk.items, row) };
   }, [held?.question, desk.items, row]);
-  const tray = useThreadTray({ question, folds: false, held: held?.held_question ?? null, head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
+  const tray = useThreadTray({ question, folds: held?.question_folds ?? false, held: held?.held_question ?? null, head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
+  // `답하기` quotes the question in the box, whose next message answers it; one put away is answered no more.
+  const askFolds = usePhone((s) => s.askFolds);
+  const answered = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
+  const answerQuestion = (ask: AskLine) => { setBotDraft(key, { quote: questionQuote(ask) ?? undefined }); focusBotBox(key); };
+  const foldQuestion = (id: string, status: "open" | "dismissed") => {
+    if (status === "dismissed" && answered === id) setBotDraft(key, { quote: undefined });
+    foldAsk(id, status);
+  };
   const outputs = row?.made?.outputs;
   const views = useMemo(() => outputTrayViews(lookOutputs(outputs ?? []), (output) => {
     const view = outputs?.find((one) => one.id === output.id);
@@ -226,7 +236,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       </div>
       {thread !== null ? <AskRefusal thread={thread} /> : null}
       <BotBoxComposer
-        tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
+        tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={lasting ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
         box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
       />

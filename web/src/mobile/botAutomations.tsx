@@ -1,17 +1,20 @@
 // A bot's automations on the phone (round-3, S18 and the phone frames; mission-169): the desktop's own parts at the phone's
 // size, read from the phone's `automations` frame. A reply's cards (`ReplyAutomationCards`), the questions at the foot of the
-// bot's conversation (`BottomAskCard`), the ↻ and ◷ of a thread's line (`ThreadAutos`) and the 자동화 tab's groups
+// bot's conversation (`useBottomAsks`), the ↻ and ◷ of a thread's line (`ThreadAutos`) and the 자동화 tab's groups
 // (`AutoGroupsList`). The phone runs, stops and turns an automation on again as it did, registers a reply's draft and changes
 // a card's 알림 and 끝 through its `automation` request; 편집 and 삭제, the automation screen's form and confirm, stay on the computer.
 
 import { useMemo, type ReactNode } from "react";
+import { answeredIn } from "../answeredHere";
+import { questionQuote } from "../deskQuote";
+import { focusBotBox } from "./BotBox";
 import { bottomAsks, newestCards, replyCards, threadAuto, type AutoFacts } from "../autoCard";
-import { BottomAskCard, ReplyAutomationCards, type AutoCardPresses, type DraftRegistration } from "../components/desk/auto-card";
+import { ReplyAutomationCards, useBottomAsks, type AutoCardPresses, type DraftRegistration } from "../components/desk/auto-card";
 import { AutoGroupsList, AutomationExamples } from "../components/desk/glance-automations";
 import type { ThreadAutoReads } from "../components/desk/thread-face";
 import type { DeskItem } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { answerBot, boxKey } from "./botThreads";
+import { answerBot, boxKey, foldAsk } from "./botThreads";
 import { phoneAutomationCall, pressAutomation } from "./connection";
 import type { PhoneAutomation } from "./protocol";
 import { closeOverTalk, openThread, setBotDraft, usePhone } from "./store";
@@ -67,23 +70,31 @@ export function usePhoneAutomationCards(bot: string, conversation: number | null
     return <ReplyAutomationCards cards={replyCards(reply, automations as readonly AutoFacts[], conversation, newest)} zone={zone} size="phone" presses={presses} onRegister={register} onEditDraft={null} />;
   }, [items, conversation, automations, zone, presses, newest]);
   const asks = useMemo(() => bottomAsks(automations, bot, t), [automations, bot, t]);
-  const foot = asks.length === 0 ? null : (
-    <div className="flex min-w-0 flex-col gap-sm px-lg pt-md pb-sm" data-phone-bottom-asks={asks.length}>
-      {asks.map((ask) => (
-        <BottomAskCard
-          key={`${ask.kind}:${ask.automation.id}`}
-          ask={ask}
-          zone={zone}
-          size="phone"
-          presses={{
-            onAnswer: (one, choice) => (one.item === null ? Promise.resolve(false) : answerBot(one.thread, one.item, choice, "choice")),
-            onResume: (id) => pressAutomation(id, "resume"),
-            onThread: (thread) => openThread(bot, thread),
-          }}
-        />
-      ))}
-    </div>
-  );
+  const key = boxKey({ kind: "talk", bot });
+  const answering = usePhone((state) => state.botDrafts[key]?.quote?.asks ?? null);
+  const folds = usePhone((state) => state.askFolds);
+  const sent = usePhone((state) => state.answeredHere);
+  const last = usePhone((state) => state.botTalk?.page?.items.at(-1)?.id ?? null);
+  const answered = useMemo(() => answeredIn(sent, key, last), [sent, key, last]);
+  const drawn = useBottomAsks({
+    asks, answered, answering, zone, size: "phone",
+    presses: {
+      onAnswer: (one, choice) => (one.item === null ? Promise.resolve(false) : answerBot(one.thread, one.item, choice, "choice")),
+      onResume: (id) => pressAutomation(id, "resume"),
+      onThread: (thread) => openThread(bot, thread),
+      onWrite: (one) => {
+        if (one.id === null) return;
+        setBotDraft(key, { quote: questionQuote({ id: one.id, text: one.question, at_unix_ms: one.at }, one.thread) ?? undefined });
+        focusBotBox(key);
+      },
+      // A computer before `ask_fold` keeps no fold, so its cards show no `×`.
+      onFold: folds ? (id, status) => {
+        if (status === "dismissed" && answering === id) setBotDraft(key, { quote: undefined });
+        foldAsk(id, status);
+      } : undefined,
+    },
+  });
+  const foot = drawn === null ? null : <div className="flex min-w-0 flex-col gap-sm px-lg pt-md pb-sm" data-phone-bottom-asks={asks.length}>{drawn}</div>;
   return { under, foot };
 }
 

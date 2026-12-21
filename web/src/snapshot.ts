@@ -3970,7 +3970,8 @@ export type AutomationOutcomes = {
 };
 
 /** The question a bot automation's thread puts to the operator, whole: the bottom of the bot's conversation shows it, and its buttons answer the thread's one question (`item`, absent for a reply Hide AI read as one, which any reply answers); `call` is the automation's own call, whose two answers wake no agent. */
-export type AutomationQuestion = { item?: number; question: string; choices?: string[]; at_ms: number; call?: boolean };
+/** `id` names it for `×` and `답하기` (`desk:<thread>:<item>`); absent for Hide's own question for using the screen and from an older core, whose card offers neither. */
+export type AutomationQuestion = { id?: string; item?: number; question: string; choices?: string[]; at_ms: number; call?: boolean };
 
 /** The bot's reply that holds an automation's card, and the draft there it was registered from (round-3 decision 13). */
 export type AutomationOrigin = { thread: number; item: number; draft?: number };

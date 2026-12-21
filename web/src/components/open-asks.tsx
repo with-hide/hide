@@ -8,8 +8,10 @@ import { Button } from "./ui/button";
  * A question the agent put to the operator that still waits: the record's id, its words and when it was asked.
  * `untilAnswered` marks one 무시하기 cannot put away, which only its answer ends (a Hide Bot thread's card that waits,
  * a session's call or a mission's question): its row has no `×`.
+ * `answeredThere` marks one answered where it stands and never from the box under it (a card's choices, a session's
+ * question the thread lists, Hide's own question for using the screen): its row has no `답하기`.
  */
-export type AskLine = { id: string; text: string; at_unix_ms: number; quote?: string; untilAnswered?: boolean };
+export type AskLine = { id: string; text: string; at_unix_ms: number; quote?: string; untilAnswered?: boolean; answeredThere?: boolean };
 
 /**
  * The open questions with the ones put away here (무시하기) kept in their

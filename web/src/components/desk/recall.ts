@@ -1,6 +1,7 @@
 import { textMentions, type DeskItem, type DeskMention, type ThreadLine } from "../../desk";
 import { rowBot } from "../../deskBots";
 import { sentWords } from "../../deskComposer";
+import { splitSessionAnswer } from "../../deskQuote";
 import type { DeskThreadPage, DeskThreadRow } from "../../snapshot";
 
 /**
@@ -61,5 +62,5 @@ export function threadSent(page: Pick<DeskThreadPage, "row" | "head"> | null, it
 
 /** A session's conversation's messages: the operator's own lines the record holds, never a letter's, without the files a box put before their words. */
 export function sessionSent(lines: readonly ThreadLine[]): Recalled[] {
-  return recallList(lines.flatMap((line) => (line.kind === "user" && line.origin === "operator" ? [{ text: sentWords(line.text).words, mentions: [] }] : [])));
+  return recallList(lines.flatMap((line) => (line.kind === "user" && line.origin === "operator" ? [{ text: splitSessionAnswer(sentWords(line.text).words).words, mentions: [] }] : [])));
 }

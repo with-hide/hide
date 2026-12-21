@@ -11,7 +11,14 @@ import type { RemoteStatus } from "./snapshot";
  * with the words), kept here rather than in the panel so they outlive it.
  */
 export type SessionDrafts = readonly SessionDraft[];
-export type SessionDraft = { pane: string; device: string | null; text: string; sending?: { request: string; words: string; files: readonly string[] }; uncertain?: true };
+export type SessionDraft = {
+  pane: string; device: string | null; text: string;
+  /** The question of the session the box's next message answers (`답하기`). */
+  answers?: SessionQuestion;
+  sending?: { request: string; words: string; files: readonly string[]; answers?: SessionQuestion };
+  uncertain?: true;
+};
+export type SessionQuestion = { id: string; text: string };
 
 /** At most this many panes keep their words; a new one past it lets the one written in longest ago go. */
 export const SESSION_DRAFTS_KEPT = 32;
@@ -49,9 +56,18 @@ export function keepSessionDraft(drafts: SessionDrafts, pane: string, device: st
   return put(drafts, { ...drafts.find((draft) => draft.pane === pane), pane, device, text });
 }
 
+/** `pane`'s next message answers `question`, or none: the words written stay either way. */
+export function answerInSession(drafts: SessionDrafts, pane: string, device: string | null, question: SessionQuestion | null): SessionDrafts {
+  const held = drafts.find((draft) => draft.pane === pane) ?? { pane, device, text: "" };
+  return put(drafts, { ...held, answers: question ?? undefined });
+}
+
 /** `pane`'s input sent `words` and the tray files `files` as `request`: the box empties, and the words wait here for the pane's answer. */
 export function sendSessionDraft(drafts: SessionDrafts, pane: string, device: string | null, request: string, words: string, preserveDraft = false, files: readonly string[] = []): SessionDrafts {
-  return put(drafts, { pane, device, text: preserveDraft ? sessionDraft(drafts, pane) : "", sending: { request, words, files } });
+  const answers = drafts.find((draft) => draft.pane === pane)?.answers;
+  return put(drafts, preserveDraft
+    ? { pane, device, text: sessionDraft(drafts, pane), ...(answers ? { answers } : {}), sending: { request, words, files } }
+    : { pane, device, text: "", sending: { request, words, files, ...(answers ? { answers } : {}) } });
 }
 
 /**
@@ -64,7 +80,8 @@ export function settleSessionSend(drafts: SessionDrafts, request: string, taken:
   if (!draft?.sending) return drafts;
   const { words } = draft.sending;
   const text = taken || words === "" ? draft.text : draft.text === "" ? words : `${words}\n${draft.text}`;
-  return drafts.map((one) => (one === draft ? { pane: one.pane, device: one.device, text } : one)).filter((one) => one.text !== "" || one.sending);
+  const answers = draft.answers ?? (taken ? undefined : draft.sending.answers);
+  return drafts.map((one) => (one === draft ? { pane: one.pane, device: one.device, text, ...(answers ? { answers } : {}) } : one)).filter((one) => one.text !== "" || one.sending || one.answers);
 }
 
 /** A lost connection cannot say whether Enter landed. Keep the words and
@@ -73,17 +90,24 @@ export function uncertainSessionSends(drafts: SessionDrafts, request?: string): 
   return drafts.map((draft) => draft.sending && (request === undefined || draft.sending.request === request) ? {
     pane: draft.pane, device: draft.device,
     text: draft.sending.words === "" ? draft.text : draft.text === "" ? draft.sending.words : `${draft.sending.words}\n${draft.text}`,
+    ...questionOf(draft),
     uncertain: true,
   } : draft);
 }
 
 export function visitSessionTerminal(drafts: SessionDrafts, pane: string): SessionDrafts {
-  return drafts.map((draft) => draft.pane === pane && draft.uncertain ? { pane: draft.pane, device: draft.device, text: draft.text } : draft);
+  return drafts.map((draft) => draft.pane === pane && draft.uncertain ? { pane: draft.pane, device: draft.device, text: draft.text, ...questionOf(draft) } : draft);
+}
+
+/** The question a box still answers once a send came back to it: the one picked since, else the one the send carried. */
+function questionOf(draft: SessionDraft): Pick<SessionDraft, "answers"> {
+  const answers = draft.answers ?? draft.sending?.answers;
+  return answers ? { answers } : {};
 }
 
 function put(drafts: SessionDrafts, draft: SessionDraft): SessionDrafts {
   const others = drafts.filter((one) => one.pane !== draft.pane);
-  if (draft.text === "" && !draft.sending && !draft.uncertain) return others.length === drafts.length ? drafts : others;
+  if (draft.text === "" && !draft.sending && !draft.uncertain && !draft.answers) return others.length === drafts.length ? drafts : others;
   const next = [...others, draft];
   return next.length > SESSION_DRAFTS_KEPT ? next.slice(next.length - SESSION_DRAFTS_KEPT) : next;
 }

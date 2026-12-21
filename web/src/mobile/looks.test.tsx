@@ -494,7 +494,7 @@ it("says an HTML file too large to fold in is a page to see on the Mac", async (
 });
 
 // mission-135 tray-phone: the conversation is the desktop's, tray included. Over the reply bar stand the questions its session
-// put to the operator (no ×, the phone puts none away), the Views not looked at yet, a press opening one full screen on 볼 것,
+// put to the operator (× only on a computer that takes it), the Views not looked at yet, a press opening one full screen on 볼 것,
 // and what it still runs, a running child opening that child's detail; a computer that sends none of it draws no tray.
 describe("the tray over the conversation's reply bar", () => {
   beforeEach(() => {
@@ -526,6 +526,34 @@ describe("the tray over the conversation's reply bar", () => {
       expect(last("look_open")).toMatchObject({ pane_id: "w1:p1", view_id: "v1" });
       expect(container.querySelector("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("NOTES.md");
     } finally {
+      await unmount();
+    }
+  });
+
+  it("answers a question from the reply bar and puts one away, on a computer that takes it", async () => {
+    const { container, serve, last, press, unmount } = await openLooks([]);
+    try {
+      // A form sends only in the document.
+      document.body.append(container);
+      await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", answer: true, session_ask_fold: true });
+      await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
+      await serve(conversation);
+      await press("footer [data-desk-thread-ask-answer]");
+      expect(container.querySelector("footer [data-answer-band]")!.textContent).toContain("배포 전에 테스트를 다시 돌릴까요?");
+      const field = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Yes");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await press("[data-phone-send]");
+      expect(last("input")).toMatchObject({ pane_id: "w1:p1", text: "> [Replied to a question] 배포 전에 테스트를 다시 돌릴까요?\n\nYes" });
+      // The tray steps aside while the field has the keyboard.
+      await act(async () => field.blur());
+      await press("footer [data-desk-thread-ask-dismiss]");
+      expect(last("session_ask_fold")).toEqual({ type: "session_ask_fold", device_id: "local", pane_id: "w1:p1", id: "q1", status: "dismissed" });
+      expect(container.querySelector("footer [data-answer-band]")).toBeNull();
+    } finally {
+      container.remove();
       await unmount();
     }
   });
