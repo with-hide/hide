@@ -3347,6 +3347,7 @@ fn rows(
                 agent_catalog: link.as_ref().is_some_and(answers_catalog),
                 project_kind: link.as_ref().is_some_and(answers_project_kind),
                 bot_talk: link.as_ref().is_some_and(talks_with_bots),
+                bot_asks: link.as_ref().is_some_and(asks_for_bots),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
@@ -3404,6 +3405,7 @@ fn rows(
                 agent_catalog: link.as_ref().is_some_and(answers_catalog),
                 project_kind: link.as_ref().is_some_and(answers_project_kind),
                 bot_talk: link.as_ref().is_some_and(talks_with_bots),
+                bot_asks: link.as_ref().is_some_and(asks_for_bots),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
@@ -3508,6 +3510,12 @@ fn talks_with_bots(link: &Link) -> bool {
     link.agreed().has(hide_peer::protocol::hello::BOT_TALK)
 }
 
+/// Whether both builds of a connection named `bot_asks`: only then does what
+/// a bot asks a person cross to the thread it works for.
+fn asks_for_bots(link: &Link) -> bool {
+    link.agreed().has(hide_peer::protocol::hello::BOT_ASKS)
+}
+
 fn path_of(path: PathKind) -> PeerPath {
     match path {
         PathKind::Direct => PeerPath::Direct,
@@ -3554,6 +3562,7 @@ mod tests {
             agent_catalog: false,
             project_kind: false,
             bot_talk: false,
+            bot_asks: false,
             path: None,
             reason: None,
             update: None,

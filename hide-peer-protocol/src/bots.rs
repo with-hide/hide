@@ -13,7 +13,8 @@
 //! [`crate::core::CoreMessage::BotRefused`] with it, which the reader does
 //! once what it made of the message is on its disk. The same `id` read
 //! again changes nothing and is answered the same way. They go only to a
-//! machine whose hello named [`crate::hello::BOT_TALK`].
+//! machine whose hello named [`crate::hello::BOT_TALK`], and what a person
+//! is asked only to one that named [`crate::hello::BOT_ASKS`] too.
 //!
 //! A peer is not trusted to be right: a reader checks `valid` before it
 //! keeps anything, and a sender cuts its words with [`words`] so a message
@@ -145,7 +146,8 @@ pub struct Reply {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeatState {
-    /// It waits for a seat, or its agent still starts.
+    /// It waits for a seat, or its agent still starts; with no message it
+    /// was handed open, on work its last turn left running.
     Waiting,
     /// Its agent writes.
     Thinking,
@@ -213,6 +215,30 @@ pub struct Question {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+}
+
+/// The id the [`Reply`] that ends message `said` goes under. A reply under
+/// any other id ends no message: its seat's agent went on by itself after
+/// its turn, as when work it left running ended.
+pub fn end_id(said: &str) -> String {
+    format!("{said}/end")
+}
+
+/// The id the `n`th [`SeatNow`] of seat `seat` goes under, counted since its
+/// machine's Hide started at `start`: two that machines hold two streams for
+/// can come in either order, and a reader keeps the later ([`seat_now_order`]).
+pub fn seat_now_id(seat: &str, start: u64, n: u64) -> String {
+    format!("{seat}/now/{start}/{n}")
+}
+
+/// The start and the number message `id` names a doing of seat `seat` by
+/// ([`seat_now_id`]). Only numbers of one start compare.
+pub fn seat_now_order(seat: &str, id: &str) -> Option<(u64, u64)> {
+    let (start, n) = id
+        .strip_prefix(seat)?
+        .strip_prefix("/now/")?
+        .split_once('/')?;
+    Some((start.parse().ok()?, n.parse().ok()?))
 }
 
 /// What a hidden seat does now, whole each time: it replaces what was told
@@ -632,7 +658,21 @@ mod tests {
         // The one ask it could not read goes only to a machine that named
         // the capability.
         assert_eq!(serde_json::to_value(Ask::BotCall).unwrap(), "bot_call");
-        assert!(crate::hello::CAPABILITIES.contains(&crate::hello::BOT_TALK));
+        for named in [crate::hello::BOT_TALK, crate::hello::BOT_ASKS] {
+            assert!(crate::hello::CAPABILITIES.contains(&named));
+        }
+    }
+
+    /// A seat's doing names which it is, so a late one is known.
+    #[test]
+    fn a_seat_s_doing_says_which_it_is_and_another_id_says_nothing() {
+        assert_eq!(
+            seat_now_order("151.1", &seat_now_id("151.1", 90, 7)),
+            Some((90, 7))
+        );
+        for other in ["151.1/now/7", "151.1/now/9/7a", "151.10/now/9/7", "m4"] {
+            assert_eq!(seat_now_order("151.1", other), None, "{other}");
+        }
     }
 
     /// A roster names a bot by its id, name, face and role and nothing else
