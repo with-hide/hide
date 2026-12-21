@@ -1811,6 +1811,27 @@ async function openTalk(phone: Awaited<ReturnType<typeof connect>>, frame: Serve
 const hold = (q: (selector: string) => HTMLElement | null, item: number) => act(async () => q(`[data-desk-message-hold="${item}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
 const pick = (action: string) => act(async () => document.body.querySelector<HTMLElement>(`[data-phone-message-action="${action}"]`)!.click());
 
+// The desktop's `@` group on the phone (operator 2026-12-21): three bots, the one called last first, and the rest behind one press.
+it("lists the three bots called last for an @ and opens the rest from the list's title", async () => {
+  const phone = await connect();
+  const { q, click, type, store, unmount } = phone;
+  const picks = () => [...document.body.querySelectorAll<HTMLElement>("[data-phone-bot-pick]")].map((one) => one.dataset.phoneBotPick);
+  try {
+    const frame = talking({ rows: [started(12, 3, { lead: "four", participants: [{ bot: "four", role: "lead", state: "done" }] })] });
+    await openTalk(phone, { ...frame, bots: [...(frame as { bots: PhoneBot[] }).bots, ...["one", "two", "three", "four"].map((id) => bot(id))] } as ServerFrame);
+    await act(async () => store.patch({ botTalks: true }));
+    await type('[data-phone-bot-input="bot:deploy"]', "@");
+    expect(picks()).toEqual(["four", "one", "two"]);
+    expect(q("[data-phone-bot-picks-more]")?.textContent).toBe("Show all 4");
+    await click("[data-phone-bot-picks-more]");
+    expect(picks()).toEqual(["four", "one", "two", "three"]);
+    await click("[data-phone-bot-picks-more]");
+    expect(picks()).toHaveLength(3);
+  } finally {
+    await unmount();
+  }
+});
+
 it("goes on with the bot's one conversation, each thread a line under the message it started from", async () => {
   const phone = await connect(false, { thread_look: true });
   const { q, serve, click, calls, type, answer, unmount } = phone;

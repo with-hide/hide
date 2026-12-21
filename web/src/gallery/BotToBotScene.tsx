@@ -21,6 +21,7 @@ import { AGENTS } from "./deskSceneData";
 
 export const BOT_TO_BOT_SCENES = [
   { state: "at-menu", label: "1 · @ in Hide's room: the 봇 group first, each bot's face, name and its role's first sentence, then the threads and projects" },
+  { state: "at-menu-many", label: "1 · The same menu with 9 bots, 9 sessions, 18 threads and 12 projects: three of each, `n개 모두 보기` on each title, the bot called last first" },
   { state: "after-send", label: "2 · My @마케팅 message with 마케팅's thread under it: its line and head wear 마케팅's face, `마케팅이 답해요`, its box says who gets my next words" },
   { state: "bot-calls-bot", label: "3 · Hide called 마케팅: `받으면 끝` and `주고받기 3 / 6`, each message `@로 깨움 · n` under its bot's face, the conclusion and where it went" },
   { state: "marketing-room", label: "4 · 마케팅's room: the thread it was called into is not listed; its answer links to Hide's thread" },
@@ -36,6 +37,18 @@ const MINUTE = 60_000;
 const HIDE = "hide";
 const MK = "marketing";
 const DEV = "dev";
+/** What fills the crowded `@` menu (`at-menu-many`): [name, role, animal, color] of the bots past the scene's three. */
+const MORE_BOTS = [
+  ["리서치", "경쟁 제품과 논문을 찾아 정리해요", "otter", "coral"],
+  ["배포 점검", "서명, 공증, 스토어 심사를 봐요", "rabbit", "lavender"],
+  ["고객 문의", "디스코드와 이슈의 질문에 답을 써요", "frog", "mustard"],
+  ["강의", "강의 장표와 대본을 맡아요", "cat", "mustard"],
+  ["릴스", "짧은 영상의 자막과 표지를 만들어요", "fox", "charcoal"],
+  ["세금", "영수증을 분류하고 신고 자료를 모아요", "penguin", "slate"],
+] as const;
+const MANY_THREADS = ["1.6 변경 내역 정리", "받아쓰기 속도 재기", "탐색기 접기 확인", "서명 인증서 갱신", "기기 설치가 반복되는 문제", "공지 문구 맞추기", "출시 전 점검", "폰 알림이 두 번 오는 문제", "스레드 목록 정리", "자동화 회차 겹침", "봇 역할 문구", "맥미니 업데이트", "이슈 원인 찾기", "스크롤 멈춤", "릴리스 노트 초안", "설치 용량 줄이기", "플레이스토어 심사 답변", "주간 지표"];
+const MANY_PROJECTS = ["hide", "hide-private", "creator", "presentation", "principles", "reels", "site", "campfire", "course", "notes", "tax-2026", "playground"];
+const MANY_SESSIONS = ["Windows 빌드 구조 개선 탐색", "터미널 스크롤 멈춤 원인 조사", "잠든 에이전트 깨우기 PR", "사용량 표시 수정", "시험 빌드 지표 제외", "외부 PR 충돌 해결", "강의 3장 장표", "릴스 자막 교정", "문서 정리"];
 /** Each room's lasting conversation, past every ordinary thread's number as the core numbers it. */
 const TALK: Record<string, number> = { [HIDE]: 4_503_599_627_370_498, [MK]: 4_503_599_627_370_499 };
 const PROJECT = { id: "ws-hide", label: "hide", path: "/Users/me/projects/hide" };
@@ -82,6 +95,12 @@ function drawn(state: SceneState, now: number): Drawn {
   switch (state) {
     case "at-menu":
       return { bot: HIDE, talk: { [HIDE]: release }, rows: [row(143, HIDE, "1.6 변경 내역 정리", at(19), 2, { summary: "바뀐 점 세 가지를 정리했어요", unread: true, mark: "done" })], asks, sides: {}, room: enterBox(room, "centre"), boxes: { [botBox(HIDE)]: written("@") } };
+    case "at-menu-many":
+      return {
+        bot: HIDE, talk: { [HIDE]: release }, asks, sides: {}, room: enterBox(room, "centre"), boxes: { [botBox(HIDE)]: written("@") },
+        // 리서치 was called last, then 개발.
+        rows: MANY_THREADS.map((title, i) => row(143 + i, HIDE, title, at(19 + (MANY_THREADS.length - i) * 37), 2, i === 16 ? { lead: "more0", participants: [{ bot: "more0", role: "lead", state: "done" }] } : i === 9 ? { lead: DEV, participants: [{ bot: DEV, role: "lead", state: "done" }] } : {})),
+      };
     case "after-send": {
       const words = "@마케팅 이걸로 1.6 출시 공지 초안 두 가지 써 줘.";
       const sent = me(3, at(2), words);
@@ -213,6 +232,7 @@ export function BotToBotScene({ params }: { params: URLSearchParams }) {
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {
     const shown = drawn(state, now);
+    const crowded = state === "at-menu-many";
     const current = section(shown, now);
     configureDeskThreadCalls((event) => {
       const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
@@ -221,8 +241,11 @@ export function BotToBotScene({ params }: { params: URLSearchParams }) {
       return true;
     });
     useShellStore.setState({
-      connection: "live", agents: [], desk: DESK, deskThreads: current, deskLive: { threads: {} },
-      deskMentions: { sessions: [], projects: [{ id: PROJECT.id, name: PROJECT.label, sessions: [] }], threads: shown.rows.filter((one) => one.bot === HIDE).map((one) => ({ number: one.number, bot: HIDE, title: one.title, text: one.text, state: one.state })) },
+      connection: "live", agents: [], desk: crowded ? { ...DESK, bots: [...BOTS, ...MORE_BOTS.map(([label, role, animal, color], i) => face(`more${i}`, label, { animal, color }, role, role))] } : DESK, deskThreads: current, deskLive: { threads: {} },
+      deskMentions: {
+        sessions: crowded ? MANY_SESSIONS.map((label, i) => ({ id: `s${i}`, name: label, agent_kind: i % 3 === 1 ? "codex" : "claude", mark: i === 1 ? "turn" : i < 5 ? "going" : "quiet", detail: null, parent: null, project: MANY_PROJECTS[i % 4]!, branch: "main", last_prompt_at_unix_ms: now - (i + 1) * 9 * MINUTE })) : [],
+        projects: crowded ? MANY_PROJECTS.map((label, i) => ({ id: `p${i}`, name: label, sessions: Array.from({ length: i % 4 }, (_, n) => `x${n}`) })) : [{ id: PROJECT.id, name: PROJECT.label, sessions: [] }],
+        threads: [...shown.rows].reverse().filter((one) => one.bot === HIDE).map((one) => ({ number: one.number, bot: HIDE, title: one.title, text: one.text, state: one.state })) },
       deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } },
       rest: {
         ui_state: { interface_language: "ko", agent_logo_mode: "shown" },

@@ -33,10 +33,10 @@ const ROWS =
 const FIVE_ROWS = "max-h-[calc((var(--text-body)*1.5*2+var(--spacing-sm)*2)*5+var(--spacing-md))]";
 
 /**
- * The `@` panel's height (operator 2026-12-04): fourteen one-line rows, so its five sessions, `더 보기` and the
- * threads under them stand on first open without a scroll; never taller than the room above the box.
+ * The `@` panel's height (operator 2026-12-21): sixteen one-line rows, so three bots, sessions, threads and projects
+ * stand under their four titles on first open without a scroll; never taller than the room above the box.
  */
-export const MENTION_ROWS = "max-h-[min(calc((var(--text-body)*1.5+var(--spacing-sm)*2)*14+var(--spacing-md)),var(--radix-popover-content-available-height))]";
+export const MENTION_ROWS = "max-h-[min(calc((var(--text-body)*1.5+var(--spacing-sm)*2)*16+var(--spacing-md)),var(--radix-popover-content-available-height))]";
 
 /** The ids of the open panel's list and of its highlighted row, which the box carries (`DeskComposer`). */
 export type DeskMenuIds = { list: string; option: string | null };
@@ -52,7 +52,7 @@ export type DeskMenuIds = { list: string; option: string | null };
  * `onIds` tells the box which list it is and which row is highlighted
  * (`active`, a row's value), after each draw (review round 1, C5): the box
  * carries them as `aria-controls` and `aria-activedescendant`, so a screen
- * reader reads each row the arrows reach, `더 보기` too, while the keyboard
+ * reader reads each row the arrows reach, a title's `모두 보기` too, while the keyboard
  * stays in the box. cmdk names its list and rows itself, so their ids are
  * read from what it drew.
  */

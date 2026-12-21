@@ -95,7 +95,7 @@ const MODEL_SCENES: readonly PhoneSceneState[] = ["phone-bot-model", "phone-bot-
 /**
  * Bots talking to bots on the phone (PRD bot-to-bot-talk 3, 4), drawn by the desktop's rules: Hide called 마케팅 in thread 147
  * and their talk concluded (`phone-bot-to-bot`), the count used up with Hide's question and `3번 더` (`phone-bot-to-bot-out`),
- * and the box's `@` listing the other bots, a third dimmed in a thread two hold (`phone-bot-to-bot-at`).
+ * and the box's `@` listing three of five bots under `5개 모두 보기`, a third dimmed in a thread two hold (`phone-bot-to-bot-at`).
  */
 const BOT_TO_BOT_PHONE = ["phone-bot-to-bot", "phone-bot-to-bot-out", "phone-bot-to-bot-at"] as const;
 type BotToBotPhoneScene = (typeof BOT_TO_BOT_PHONE)[number];
@@ -103,6 +103,8 @@ const TALK_BOTS: PhoneBot[] = [
   { id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false },
   { id: "mk", name: "마케팅", default: false, look: { animal: "fox", color: "slate" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, role: "영상, 공지, 블로그 글을 맡아요" },
   { id: "dev", name: "개발", default: false, look: { animal: "penguin", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, role: "코드, PR, 출시 점검을 맡아요" },
+  { id: "research", name: "리서치", default: false, look: { animal: "otter", color: "coral" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, role: "경쟁 제품과 논문을 찾아 정리해요" },
+  { id: "ship", name: "배포 점검", default: false, look: { animal: "rabbit", color: "lavender" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, role: "서명, 공증, 스토어 심사를 봐요" },
 ];
 function talkPage(state: BotToBotPhoneScene): PhoneThreadPage {
   const out = state === "phone-bot-to-bot-out";
