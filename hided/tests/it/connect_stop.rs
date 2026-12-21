@@ -145,7 +145,7 @@ fn connect_starts_the_daemon_beside_the_cli_and_stop_ends_it() {
 
 /// `hide serve` runs the `hided` beside it in its own stead: on Unix it
 /// becomes that program under the same pid, on Windows it waits for it, and on
-/// both it ends when the daemon is stopped, with the daemon's exit code.
+/// both it ends once the daemon is stopped.
 #[test]
 #[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline
 fn serve_runs_the_daemon_beside_the_cli_and_ends_with_it() {
@@ -195,7 +195,10 @@ fn serve_runs_the_daemon_beside_the_cli_and_ends_with_it() {
     let (stopped, _) = run(isolated(&home, &state).arg("stop"));
     assert!(stopped, "hide stop failed");
     let ended = serve.wait().expect("hide serve ends");
-    assert!(ended.success(), "hide serve ended with {ended}");
+    // Windows ends a stopped daemon at once, with no exit code of its own.
+    if cfg!(unix) {
+        assert!(ended.success(), "hide serve ended with {ended}");
+    }
 }
 
 /// Runs `hide` to the end and returns its exit status and what it printed on
