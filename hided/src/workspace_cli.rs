@@ -843,30 +843,40 @@ pub fn request_thread(
     })
 }
 
-/// How long the exchange of a thread command waits for its answer: a
-/// `read --wait` the daemon holds up to [`hide_core::DESK_WAIT_MS`], ended by
-/// the daemon and not by this side, and a post or reply long enough for its
-/// files to be copied (PRD external-connections D-31, B14). A post or reply
-/// is an action, so its answer stands once the daemon gave it.
+/// Whether a thread command is an action, whose answer stands once the
+/// daemon gave it, and how long its exchange waits: a `read --wait` the
+/// daemon holds up to [`hide_core::DESK_WAIT_MS`], ended by the daemon and
+/// not by this side, and a command that changes a thread long enough for
+/// the daemon's own answer to come first, after its files are copied (PRD
+/// external-connections D-31, B14) or its thread is saved
+/// ([`hide_core::DESK_ASK_SAVED_WITHIN`]). A side that gave up sooner told
+/// a bot that a call the core had taken failed.
 fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
+    use hide_core::DeskThreadCommand as Command;
     match command {
-        hide_core::DeskThreadCommand::Read { wait: true, .. } => (
+        Command::Read { wait: true, .. } => (
             false,
             Duration::from_millis(hide_core::DESK_WAIT_MS) + THREAD_WAIT_MARGIN,
         ),
-        hide_core::DeskThreadCommand::Send { .. } | hide_core::DeskThreadCommand::Reply { .. } => {
-            (true, THREAD_SEND_TIMEOUT)
+        Command::Send { .. }
+        | Command::Reply { .. }
+        | Command::Open { .. }
+        | Command::Stop { .. }
+        | Command::Call { .. }
+        | Command::Ask { .. } => (true, THREAD_CHANGE_TIMEOUT),
+        Command::List { .. } | Command::Search { .. } | Command::Read { .. } | Command::Bots {} => {
+            (false, TIMEOUT)
         }
-        _ => (false, TIMEOUT),
     }
 }
 
 /// What a wait's exchange waits past the daemon's own end of the wait, for
 /// its last read.
 const THREAD_WAIT_MARGIN: Duration = Duration::from_secs(30);
-/// A post's or reply's exchange: its files, at most 40 MiB, are copied
-/// before the core takes it.
-const THREAD_SEND_TIMEOUT: Duration = Duration::from_secs(60);
+/// The exchange of a command that changes a thread: a post's or reply's
+/// files, at most 40 MiB, are copied before the core takes it, and the core
+/// answers a call, an ask or an opened thread once it is saved.
+const THREAD_CHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `hide mission`: a Conductor's command over its mission, answered by
 /// the core without a shell. Running it again converges: a plan or node
@@ -1963,7 +1973,90 @@ mod tests {
             files: vec![],
             intent: Some("k".into()),
         };
-        assert_eq!(thread_exchange(&reply), (true, THREAD_SEND_TIMEOUT));
+        assert_eq!(thread_exchange(&reply), (true, THREAD_CHANGE_TIMEOUT));
+    }
+
+    /// The daemon answers a call, an ask or an opened thread once it is
+    /// saved, up to [`hide_core::DESK_ASK_SAVED_WITHIN`] after the core took
+    /// it: this side waits past that, and keeps the answer.
+    #[test]
+    fn a_command_that_changes_a_thread_outlasts_the_daemons_save() {
+        for command in [
+            a_call(),
+            hide_core::DeskThreadCommand::Ask {
+                question: "x".into(),
+                options: vec![],
+                pane: None,
+                thread: None,
+            },
+            hide_core::DeskThreadCommand::Open {
+                brief: "x".into(),
+                intent: "k".into(),
+            },
+            hide_core::DeskThreadCommand::Stop { thread: 1 },
+        ] {
+            let (action, waits) = thread_exchange(&command);
+            assert!(action, "{command:?}");
+            assert!(
+                waits > hide_core::DESK_ASK_SAVED_WITHIN + TIMEOUT,
+                "{command:?} {waits:?}"
+            );
+        }
+    }
+
+    fn a_call() -> hide_core::DeskThreadCommand {
+        hide_core::DeskThreadCommand::Call {
+            bot: "b2".into(),
+            body: "x".into(),
+            intent: "k".into(),
+            thread: None,
+            expect: None,
+        }
+    }
+
+    /// A bot's call the core took is answered as taken even when the
+    /// daemon's acknowledgement of the claim after it is lost: a bot told it
+    /// failed gives up on a talk that runs.
+    #[test]
+    fn a_call_the_core_took_survives_a_lost_claim_ack() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut socket = tokio_tungstenite::tungstenite::accept(stream).unwrap();
+            let _token = socket.read().unwrap();
+            let asked: Value =
+                serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+            let answer = json!({
+                "type":"workspace_result","request_id":asked["request_id"],"ok":true,
+                "result":{"thread":7}
+            });
+            socket
+                .send(Message::Text(answer.to_string().into()))
+                .unwrap();
+            // The connection ends with the claim unanswered.
+            asked["command"].clone()
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reference.json");
+        let reference = Reference {
+            token: "a".repeat(64),
+            route: Route::Daemon {
+                port,
+                origin_port: port,
+            },
+        };
+        private::create_new_file(&path)
+            .unwrap()
+            .write_all(&serde_json::to_vec(&reference).unwrap())
+            .unwrap();
+        let env = env_at(directory.path());
+        let answer = request_thread(&mut Credential::named(&env, path), &a_call()).unwrap();
+        assert_eq!(answer["result"]["thread"], 7);
+        assert_eq!(
+            server.join().unwrap(),
+            serde_json::to_value(a_call()).unwrap()
+        );
     }
     use hide_agent_hooks::hook_request::install::{INSTALL_UNCONFIRMED, OTHER_INSTALL};
     use std::sync::{Arc, mpsc};
