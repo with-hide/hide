@@ -6,38 +6,59 @@
 //! hided sees an agent's path once, on its way to the window that grants the
 //! file (`outside_open.rs`). Once the core has opened the View as that
 //! agent's, the grant's file is held here: in this process's memory alone,
-//! for as long as such a View is open. It is in no store, no log, no frame
-//! and never in the core, which knows the grant. A restart of hided forgets
-//! every place, and closes those tabs as before. A file the operator clicked
-//! has no place here: it is only the window's to read, while one is open.
+//! for as long as such a View is open. It is in no store, no log, no frame a
+//! screen gets and never in the core, which knows the grant. A restart of
+//! hided forgets every place, and closes those tabs as before. A file the
+//! operator clicked has no place here: it is only the window's to read, while
+//! one is open.
 //!
-//! Every read judges the file again as its first open was
-//! (`externalRoute` in `desktop/src/main/externalFiles.ts`, held equal by
-//! `contracts/outside-judgement.json`), on the very handle the bytes come
-//! from: a link at its path or above it, a folder, a program, another kind
-//! or a file gone gives its reason and no byte.
+//! With no desktop window open and a phone paired to see it, hided grants
+//! the file itself (`OutsideFiles::grant`), by the window's rule and for the
+//! same file the same grant. A window takes every place over when it attaches
+//! (`OutsideFiles::places`, the answer to its registration), before it tells
+//! the core which files it holds, so the tabs go on in it as ones asleep.
+//!
+//! A first open and every read after it judge the file by one rule, the
+//! window's (`externalRoute` in `desktop/src/main/externalFiles.ts`): both
+//! read `contracts/outside-kinds.json` and are held equal by the cases of
+//! `contracts/outside-judgement.json`. A read judges it on the very handle
+//! the bytes come from: a link at its path or above it, a folder, a program,
+//! another kind or a file gone gives its reason and no byte.
 //!
 //! macOS may refuse this process a folder it lets the desktop app read
 //! (Downloads, Desktop, Documents), or hold the read while it asks. Then the
 //! window that granted the file reads it, as it reads a clicked one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{self, Read as _};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hide_core::workspace_control::ExternalKind;
 use hide_platform::fs::identity::canonical;
 use hide_platform::fs::{is_link_refusal, open_physical};
 use hide_platform::path::RelPath;
-use serde_json::json;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
 
 use crate::browser_control::{BrowserControl, OutsideBytes};
 
-/// The largest file a viewer opens, `MAX_EXTERNAL_BYTES` of the window.
-const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// What a file's name and size decide of where it opens
+/// (`contracts/outside-kinds.json`), which the desktop window reads too.
+#[derive(Deserialize)]
+struct Kinds {
+    max_file_bytes: u64,
+    image: Vec<String>,
+    video: Vec<String>,
+    audio: Vec<String>,
+    installer: Vec<String>,
+}
+static KINDS: LazyLock<Kinds> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../contracts/outside-kinds.json"))
+        .expect("the build's own table of outside files")
+});
 /// How much of a file tells a program, a PDF and text apart.
 const HEAD_BYTES: usize = 8192;
 /// How long a read may take before its file cannot be read: a folder on a
@@ -50,12 +71,26 @@ const READ_WAIT: Duration = Duration::from_secs(8);
 const MAX_READS: usize = 8;
 /// How often closed Views' places are forgotten, while any is held.
 const FORGET_EVERY: Duration = Duration::from_secs(2);
+/// Places held at once, as many as the window remembers
+/// (`MAX_REMEMBERED_FILES`): what it counts is the open Views on an outside
+/// file, which each agent's open of a new one adds. Past it hided's own next
+/// grant forgets the one granted longest ago, whose tab closes, as the window
+/// does; nothing is refused.
+const MAX_PLACES: usize = 320;
 
 /// An outside file as first judged: its physical path, and its viewer.
 #[derive(Clone)]
 struct Held {
     real: PathBuf,
     kind: ExternalKind,
+    /// When it was granted last, in Unix ms: the oldest is forgotten first.
+    at: u64,
+    /// hided granted it, so its tab stands on this place alone until a window
+    /// takes it over, whoever opened it; a window's own grant is held only
+    /// for an agent's View.
+    here: bool,
+    /// Opens of it whose View the core has not placed yet (`Opening`).
+    opening: usize,
 }
 
 /// Why a file was not read here.
@@ -72,12 +107,49 @@ enum Unread {
     NoAnswer,
 }
 
+/// Why hided did not grant a file: a reason an agent reads
+/// (`outside_open::refusal`), or a window that attached meanwhile, whose file
+/// it is to grant.
+#[derive(Debug, Eq, PartialEq)]
+pub enum NotGranted {
+    Because(&'static str),
+    WindowCame,
+}
+
+/// A file hided granted: what the core opens it by.
+pub struct Granted {
+    pub grant: String,
+    pub name: String,
+    pub kind: ExternalKind,
+    /// A file forgotten to make room, whose tab is to close.
+    pub forgot: Option<String>,
+    /// Keeps the place until the open is over, whether or not the core took
+    /// it.
+    pub opening: Opening,
+}
+
+/// An open under way: its place stays though the core names no View of it
+/// yet, and a window that attaches meanwhile is told of it.
+pub struct Opening {
+    files: Arc<OutsideFiles>,
+    grant: String,
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        if let Some(held) = self.files.held().get_mut(&self.grant) {
+            held.opening -= 1;
+        }
+    }
+}
+
 pub struct OutsideFiles {
     windows: Arc<BrowserControl>,
-    /// The places, by grant: never more than the Views agents have open,
-    /// since each change keeps the core's list of those alone. The window
-    /// bounds that list at `MAX_REMEMBERED_FILES`, past which it forgets the
-    /// file seen longest ago and the core closes its tab.
+    /// The places, by grant: never more than the Views on outside files and
+    /// the opens under way, since each change keeps the core's list of those
+    /// alone. The window bounds that list at `MAX_REMEMBERED_FILES`, past
+    /// which it forgets the file seen longest ago and the core closes its
+    /// tab; hided's own grants hold to `MAX_PLACES`.
     held: Mutex<HashMap<String, Held>>,
     /// Held while the core is asked which Views are open and its answer is
     /// applied, so no answer from before a View opened drops its place, and
@@ -107,36 +179,142 @@ impl OutsideFiles {
         self.settling.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps where `grant`'s file lies once its View opened, if an agent's
-    /// open is what opened it: `live` names the grants of such Views now
-    /// (`CoreHandle::agent_outside_grants`), and every other place goes.
+    /// Keeps where the file a window granted lies once its View opened, if an
+    /// agent's open is what opened it: `live` names the grants of the open
+    /// Views now and whether an agent opened each
+    /// (`CoreHandle::outside_grants`), and every place without its View goes.
     pub fn hold(
         &self,
         grant: String,
         real: PathBuf,
         kind: ExternalKind,
-        live: impl FnOnce() -> HashSet<String>,
+        live: impl FnOnce() -> HashMap<String, bool>,
     ) {
         let _settling = self.settle();
         let live = live();
         let mut held = self.held();
-        held.insert(grant, Held { real, kind });
-        held.retain(|grant, _| live.contains(grant));
+        let (here, opening) = held
+            .get(&grant)
+            .map_or((false, 0), |held| (held.here, held.opening));
+        held.insert(
+            grant,
+            Held {
+                real,
+                kind,
+                at: crate::mobile::now_ms(),
+                here,
+                opening,
+            },
+        );
+        keep_open(&mut held, &live);
         drop(held);
         self.placed.notify_one();
     }
 
     /// Forgets every place whose View `live` no longer names, and answers
     /// whether any is left.
-    fn forget_closed(&self, live: impl FnOnce() -> HashSet<String>) -> bool {
+    fn forget_closed(&self, live: impl FnOnce() -> HashMap<String, bool>) -> bool {
         let _settling = self.settle();
         if self.held().is_empty() {
             return false;
         }
         let live = live();
         let mut held = self.held();
-        held.retain(|grant, _| live.contains(grant));
+        keep_open(&mut held, &live);
         !held.is_empty()
+    }
+
+    /// Grants the file at `path` (wire spelling), or its page, with no
+    /// desktop window to: judged as the window judges an agent's open
+    /// (`agentOpen` in `desktop/src/main/externalFiles.ts`), and the grant it
+    /// has already when the same file is held in the same viewer. `window`
+    /// says whether one is attached, asked again as the grant is made, under
+    /// the lock a window's `places` takes: so a grant is either in what an
+    /// attaching window is told or left to that window.
+    pub fn grant(
+        self: &Arc<Self>,
+        path: &str,
+        page: bool,
+        window: impl Fn() -> bool,
+    ) -> Result<Granted, NotGranted> {
+        let native = hide_platform::path::from_wire(path)
+            .map_err(|_| NotGranted::Because("invalid_path"))?;
+        let (real, kind) = self
+            .on_a_thread(move || Ok(judge_first(&native, page)))
+            .unwrap_or(Err("file_unavailable"))
+            .map_err(NotGranted::Because)?;
+        // A window takes it over by its wire spelling, so it has one.
+        let name = hide_platform::path::to_wire(&real)
+            .map(|wire| hide_platform::path::wire_name(&wire).to_owned())
+            .map_err(|_| NotGranted::Because("invalid_path"))?;
+        let mut held = self.held();
+        if window() {
+            return Err(NotGranted::WindowCame);
+        }
+        let known = held
+            .iter()
+            .find(|(_, held)| held.real == real && held.kind == kind)
+            .map(|(grant, _)| grant.clone());
+        let forgot = (known.is_none() && held.len() >= MAX_PLACES)
+            .then(|| {
+                held.iter()
+                    .filter(|(_, held)| held.opening == 0)
+                    .min_by_key(|(_, held)| held.at)
+                    .map(|(grant, _)| grant.clone())
+            })
+            .flatten();
+        if let Some(forgot) = &forgot {
+            held.remove(forgot);
+        }
+        let grant = match known {
+            Some(grant) => grant,
+            None => new_grant(),
+        };
+        let place = held.entry(grant.clone()).or_insert(Held {
+            real,
+            kind,
+            at: 0,
+            here: true,
+            opening: 0,
+        });
+        place.at = crate::mobile::now_ms();
+        place.opening += 1;
+        drop(held);
+        self.placed.notify_one();
+        hide_core::diagnostic!(json!({
+            "component": "outside_files", "kind": "granted",
+            "grant": grant, "file_kind": kind,
+        }));
+        Ok(Granted {
+            name,
+            kind,
+            forgot,
+            opening: Opening {
+                files: Arc::clone(self),
+                grant: grant.clone(),
+            },
+            grant,
+        })
+    }
+
+    /// Every place held now, as a desktop window that registers takes them
+    /// over (`ExternalFiles.adopt` in `desktop/src/main/externalFiles.ts`):
+    /// to the desktop app of this machine alone, whose tabs they are.
+    pub fn places(&self) -> Vec<Value> {
+        self.held()
+            .iter()
+            .filter_map(|(grant, held)| {
+                let path = hide_platform::path::to_wire(&held.real).ok()?;
+                Some(json!({"id": grant, "kind": held.kind, "path": path, "seen": held.at}))
+            })
+            .collect()
+    }
+
+    /// The grants held now: a tab on one stays when a window names the files
+    /// it holds and does not know it, as a desktop app older than `places`
+    /// does not.
+    pub fn grants(&self) -> Vec<String> {
+        self.held().keys().cloned().collect()
     }
 
     /// The first `limit` bytes of `grant`'s file, or with `file` of a file
@@ -166,24 +344,31 @@ impl OutsideFiles {
         }
     }
 
-    /// Reads on a thread of its own, which `READ_WAIT` does not end but
-    /// which keeps its place among `MAX_READS` until it does.
     fn read_here(
         &self,
         held: &Held,
         file: Option<&str>,
         limit: u64,
     ) -> Result<OutsideBytes, Unread> {
+        let (held, file) = (held.clone(), file.map(str::to_owned));
+        self.on_a_thread(move || read_held(&held, file.as_deref(), limit))
+    }
+
+    /// Runs `work` on a thread of its own, which `READ_WAIT` does not end but
+    /// which keeps its place among `MAX_READS` until it does.
+    fn on_a_thread<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T, Unread> + Send + 'static,
+    ) -> Result<T, Unread> {
         let place = Arc::clone(&self.reads)
             .try_acquire_owned()
             .map_err(|_| Unread::NoAnswer)?;
         let (answer, answered) = std::sync::mpsc::sync_channel(1);
-        let (held, file) = (held.clone(), file.map(str::to_owned));
         std::thread::Builder::new()
             .name("outside-read".to_owned())
             .spawn(move || {
                 let _place = place;
-                let _ = answer.send(read_held(&held, file.as_deref(), limit));
+                let _ = answer.send(work());
             })
             .map_err(|_| Unread::NoAnswer)?;
         answered
@@ -233,10 +418,59 @@ pub async fn follow(
         }
         let (files, core) = (Arc::clone(&files), Arc::clone(&core));
         any = tokio::task::spawn_blocking(move || {
-            files.forget_closed(|| core.agent_outside_grants())
+            files.forget_closed(|| core.outside_grants())
         })
         .await
         .unwrap_or(false);
+    }
+}
+
+/// Keeps the places whose View is open, or is being opened: a window's grant
+/// only for a View an agent opened, hided's own for any.
+fn keep_open(held: &mut HashMap<String, Held>, live: &HashMap<String, bool>) {
+    held.retain(|grant, held| {
+        held.opening > 0 || live.get(grant).is_some_and(|agent| *agent || held.here)
+    });
+}
+
+/// A grant's id, of the window's shape: 32 hex digits.
+fn new_grant() -> String {
+    let mut bytes = [0_u8; 16];
+    getrandom::getrandom(&mut bytes).expect("getrandom");
+    hex::encode(bytes)
+}
+
+/// The physical path and the viewer of the file at `path`, for an agent's
+/// first open of it as a file or, with `page`, as its page, or the refusal
+/// the agent reads.
+fn judge_first(path: &Path, page: bool) -> Result<(PathBuf, ExternalKind), &'static str> {
+    let real = canonical(path).map_err(|error| not_opened(&error))?;
+    let opened = open_physical(&real).map_err(|error| not_opened(&error))?;
+    let mut head = Vec::new();
+    let read = (&opened)
+        .take(HEAD_BYTES as u64)
+        .read_to_end(&mut head)
+        .and_then(|_| opened.metadata());
+    let total = read.map_err(|error| not_opened(&error))?.len();
+    let kind = viewer_of(&real, &head, total.max(head.len() as u64), !page)
+        .ok_or("unsupported_kind")?;
+    if page && kind != ExternalKind::Html {
+        return Err("not_html");
+    }
+    Ok((real, kind))
+}
+
+/// The refusal for a file that did not open, as the window words it. One
+/// macOS keeps from this process may still open for the app.
+fn not_opened(error: &io::Error) -> &'static str {
+    if hide_platform::privacy::kept_from_this_program(error) {
+        return "outside_file_no_window";
+    }
+    match error.kind() {
+        io::ErrorKind::NotFound => "file_missing",
+        // A folder, a pipe or a device.
+        io::ErrorKind::InvalidInput => "unsupported_kind",
+        _ => "file_unavailable",
     }
 }
 
@@ -258,7 +492,10 @@ fn read_held(held: &Held, file: Option<&str>, limit: u64) -> Result<OutsideBytes
         read if read < asked => read,
         read => opened.metadata().map_err(unread)?.len().max(read),
     };
-    if file.is_none() && !still_shown(held, &bytes, total) {
+    // It opens in the viewer it was granted in, or not at all.
+    let head = &bytes[..bytes.len().min(HEAD_BYTES)];
+    let source = held.kind != ExternalKind::Html;
+    if file.is_none() && viewer_of(&held.real, head, total, source) != Some(held.kind) {
         return Err(Unread::Because("changed"));
     }
     bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
@@ -296,23 +533,37 @@ fn unread(error: io::Error) -> Unread {
     })
 }
 
-/// Whether the file, by its first bytes and its size, still opens in the
-/// viewer it was granted: what `externalRoute` decides of a path whose name,
-/// and so everything the name decides, is the one it was granted by.
-fn still_shown(held: &Held, bytes: &[u8], total: u64) -> bool {
-    let head = &bytes[..bytes.len().min(HEAD_BYTES)];
-    if total > MAX_FILE_BYTES || crate::server::program_magic(head) || head.starts_with(b"MZ") {
-        return false;
-    }
-    let pdf = head.starts_with(b"%PDF-");
-    match held.kind {
-        ExternalKind::Html | ExternalKind::Image => true,
-        ExternalKind::Pdf => pdf,
-        ExternalKind::Video => !pdf,
-        ExternalKind::Text => {
-            hide_platform::path::is_html_file(&held.real.to_string_lossy())
-                || (!pdf && is_text(head, total <= head.len() as u64))
-        }
+/// The viewer a file opens in, by its name, its first bytes `head` and its
+/// size, or none: a program, an installer, audio, one too large or another
+/// binary. `source` asks for an HTML file's text. The window's rule
+/// (`externalRoute`), in its order.
+fn viewer_of(real: &Path, head: &[u8], total: u64, source: bool) -> Option<ExternalKind> {
+    let extension = real
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let is = |list: &[String]| list.contains(&extension);
+    if is(&KINDS.installer)
+        || is(&KINDS.audio)
+        || total > KINDS.max_file_bytes
+        || crate::server::program_magic(head)
+        || head.starts_with(b"MZ")
+    {
+        None
+    } else if hide_platform::path::is_html_file(&real.to_string_lossy()) {
+        Some(if source {
+            ExternalKind::Text
+        } else {
+            ExternalKind::Html
+        })
+    } else if is(&KINDS.image) {
+        Some(ExternalKind::Image)
+    } else if head.starts_with(b"%PDF-") {
+        Some(ExternalKind::Pdf)
+    } else if is(&KINDS.video) {
+        Some(ExternalKind::Video)
+    } else {
+        is_text(head, total <= head.len() as u64).then_some(ExternalKind::Text)
     }
 }
 
@@ -398,8 +649,9 @@ pub(crate) mod tests {
     /// place held before staying.
     pub(crate) fn hold(files: &OutsideFiles, byte: char, path: &Path, kind: ExternalKind) {
         let grant = byte.to_string().repeat(32);
-        let mut live: HashSet<String> = files.held().keys().cloned().collect();
-        live.insert(grant.clone());
+        let mut live: HashMap<String, bool> =
+            files.held().keys().map(|grant| (grant.clone(), true)).collect();
+        live.insert(grant.clone(), true);
         files.hold(grant, canonical(path).unwrap(), kind, || live);
     }
 
@@ -437,17 +689,17 @@ pub(crate) mod tests {
             Some("outside_file_no_window".to_owned())
         );
 
-        // An open the core did not take as an agent's holds nothing.
+        // A View the window granted that is no agent's open holds nothing.
         files.hold(
             "c".repeat(32),
             canonical(&notes).unwrap(),
             ExternalKind::Text,
-            || HashSet::from(["a".repeat(32)]),
+            || HashMap::from([("a".repeat(32), true), ("c".repeat(32), false)]),
         );
         assert_eq!(read(&files, 'c', None), said("outside_file_no_window"));
         assert_eq!(read(&files, 'a', None), Ok(b"second, longer".to_vec()));
-        assert!(files.forget_closed(|| HashSet::from(["a".repeat(32)])));
-        assert!(!files.forget_closed(HashSet::new));
+        assert!(files.forget_closed(|| HashMap::from([("a".repeat(32), true)])));
+        assert!(!files.forget_closed(HashMap::new));
         assert_eq!(read(&files, 'a', None), said("outside_file_no_window"));
     }
 
@@ -596,36 +848,194 @@ pub(crate) mod tests {
         }
     }
 
-    /// The window's judgement and this one are one rule: both read the
-    /// cases of `contracts/outside-judgement.json`.
+    fn case_bytes(case: &Value) -> Vec<u8> {
+        let mut bytes = vec![b'a'; case["fill"].as_u64().unwrap_or(0) as usize];
+        bytes.extend(
+            case["bytes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|byte| u8::try_from(byte.as_u64().unwrap()).unwrap()),
+        );
+        bytes
+    }
+
+    /// The window's judgement and this one are one rule: both run the cases
+    /// of `contracts/outside-judgement.json`, by the names and the size of
+    /// `contracts/outside-kinds.json`.
     #[test]
     fn a_file_is_judged_as_the_window_judges_it() {
         let contract: Value =
             serde_json::from_str(include_str!("../../contracts/outside-judgement.json")).unwrap();
-        assert_eq!(contract["max_file_bytes"], MAX_FILE_BYTES);
         let cases = contract["cases"].as_array().unwrap();
         assert!(!cases.is_empty());
         for case in cases {
-            let held = Held {
-                real: PathBuf::from(case["name"].as_str().unwrap()),
-                kind: serde_json::from_value(case["kind"].clone()).unwrap(),
-            };
-            let mut bytes = vec![b'a'; case["fill"].as_u64().unwrap_or(0) as usize];
-            bytes.extend(
-                case["bytes"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|byte| u8::try_from(byte.as_u64().unwrap()).unwrap()),
+            let kind: ExternalKind = serde_json::from_value(case["kind"].clone()).unwrap();
+            let bytes = case_bytes(case);
+            let viewer = viewer_of(
+                Path::new(case["name"].as_str().unwrap()),
+                &bytes[..bytes.len().min(HEAD_BYTES)],
+                bytes.len() as u64,
+                kind != ExternalKind::Html,
             );
-            let total = bytes.len() as u64;
-            assert_eq!(still_shown(&held, &bytes, total), case["shown"], "{case}");
+            assert_eq!(viewer == Some(kind), case["shown"], "{case}");
         }
-        let long = Held {
-            real: "long.txt".into(),
-            kind: ExternalKind::Text,
+
+        let place = tempfile::tempdir().unwrap();
+        let opened = |name: &str, bytes: &[u8], page: bool| {
+            let file = place.path().join(name);
+            std::fs::write(&file, bytes).unwrap();
+            match judge_first(&file, page) {
+                Ok((real, kind)) => {
+                    assert_eq!(real, canonical(&file).unwrap());
+                    serde_json::to_value(kind).unwrap()
+                }
+                Err(refused) => refused.into(),
+            }
         };
-        assert!(still_shown(&long, b"words", MAX_FILE_BYTES));
-        assert!(!still_shown(&long, b"words", MAX_FILE_BYTES + 1));
+        let opens = contract["opens"].as_array().unwrap();
+        assert!(!opens.is_empty());
+        for case in opens {
+            let page = case["page"].as_bool().unwrap_or(false);
+            assert_eq!(
+                opened(case["name"].as_str().unwrap(), &case_bytes(case), page),
+                case["answer"],
+                "{case}"
+            );
+        }
+        for (listed, answer) in [
+            (&KINDS.image, "image"),
+            (&KINDS.video, "video"),
+            (&KINDS.audio, "unsupported_kind"),
+            (&KINDS.installer, "unsupported_kind"),
+        ] {
+            assert!(!listed.is_empty());
+            for extension in listed {
+                assert_eq!(
+                    opened(&format!("table.{extension}"), b"words", false),
+                    answer
+                );
+            }
+        }
+        let long = Path::new("long.txt");
+        let most = KINDS.max_file_bytes;
+        assert!(viewer_of(long, b"words", most, true).is_some());
+        assert!(viewer_of(long, b"words", most + 1, true).is_none());
+    }
+
+    fn granted(files: &Arc<OutsideFiles>, path: &Path, page: bool) -> Result<Granted, NotGranted> {
+        files.grant(&hide_platform::path::to_wire(path).unwrap(), page, || false)
+    }
+
+    /// With no window open hided grants the file itself: the same file has
+    /// one grant in one viewer, a page and its source two, and the agent's
+    /// View reads by it at once. The place outlives the open only while a
+    /// View stands on it, and is handed to a window that comes meanwhile.
+    #[test]
+    fn hided_grants_a_file_once_and_holds_it_while_its_view_is_open() {
+        let place = tempfile::tempdir().unwrap();
+        let page = place.path().join("page.html");
+        std::fs::write(&page, "<p>page</p>").unwrap();
+        let files = Arc::new(no_window());
+        let shown = granted(&files, &page, true).unwrap_or_else(|why| panic!("{why:?}"));
+        assert_eq!(
+            (shown.name.as_str(), shown.kind, shown.grant.len()),
+            ("page.html", ExternalKind::Html, 32)
+        );
+        let again = granted(&files, &page, true).unwrap_or_else(|why| panic!("{why:?}"));
+        assert_eq!(again.grant, shown.grant);
+        let source = granted(&files, &page, false).unwrap_or_else(|why| panic!("{why:?}"));
+        assert_ne!(source.grant, shown.grant);
+        assert_eq!(source.kind, ExternalKind::Text);
+        let bytes = |grant: &str| {
+            files
+                .read(grant, true, None, 1024)
+                .map(|read| read.bytes)
+        };
+        assert_eq!(bytes(&shown.grant), Ok(b"<p>page</p>".to_vec()));
+
+        // While an open is under way its place stays though the core names no
+        // View of it yet, and a window that attaches is told of it.
+        assert!(files.forget_closed(HashMap::new));
+        let real = hide_platform::path::to_wire(&canonical(&page).unwrap()).unwrap();
+        let handed = files.places();
+        assert_eq!(handed.len(), 2);
+        for file in &handed {
+            assert_eq!(file["path"], real);
+        }
+
+        // A plain shell's View keeps the place for the window to take over,
+        // though nothing but an agent's View reads by it.
+        let live = HashMap::from([(shown.grant.clone(), false)]);
+        let grant = shown.grant.clone();
+        drop((shown, again, source));
+        assert!(files.forget_closed(|| live));
+        assert_eq!(files.grants(), [grant.clone()]);
+        assert_eq!(
+            files.read(&grant, false, None, 1024).err().as_deref(),
+            Some("outside_file_no_window")
+        );
+        assert!(!files.forget_closed(HashMap::new));
+        assert!(files.places().is_empty());
+    }
+
+    /// What hided does not grant: a path that is not there or that the
+    /// window would refuse, and any file once a window came to grant it.
+    #[test]
+    fn hided_refuses_what_the_window_would_and_leaves_a_file_to_a_window_that_came() {
+        let place = tempfile::tempdir().unwrap();
+        let notes = place.path().join("notes.txt");
+        std::fs::write(&notes, "words").unwrap();
+        let files = Arc::new(no_window());
+        let refused = |path: &Path, page: bool| granted(&files, path, page).err();
+        assert_eq!(
+            refused(&place.path().join("gone.txt"), false),
+            Some(NotGranted::Because("file_missing"))
+        );
+        assert_eq!(
+            refused(place.path(), false),
+            Some(NotGranted::Because("unsupported_kind"))
+        );
+        assert_eq!(
+            refused(&notes, true),
+            Some(NotGranted::Because("not_html"))
+        );
+        assert_eq!(
+            files.grant("notes.txt", false, || false).err(),
+            Some(NotGranted::Because("invalid_path"))
+        );
+        let path = hide_platform::path::to_wire(&notes).unwrap();
+        assert_eq!(
+            files.grant(&path, false, || true).err(),
+            Some(NotGranted::WindowCame)
+        );
+        assert!(files.places().is_empty());
+    }
+
+    /// Past the places held at once, the one granted longest ago is
+    /// forgotten, whose tab closes, and the new one is granted all the same.
+    #[test]
+    fn past_the_cap_the_place_granted_longest_ago_is_forgotten() {
+        let place = tempfile::tempdir().unwrap();
+        let files = Arc::new(no_window());
+        for n in 0..MAX_PLACES {
+            files.held().insert(
+                format!("{n:032x}"),
+                Held {
+                    real: place.path().join(format!("{n}.txt")),
+                    kind: ExternalKind::Text,
+                    at: 1000 - n as u64,
+                    here: true,
+                    opening: 0,
+                },
+            );
+        }
+        let notes = place.path().join("notes.txt");
+        std::fs::write(&notes, "words").unwrap();
+        let new = granted(&files, &notes, false).unwrap_or_else(|why| panic!("{why:?}"));
+        assert_eq!(new.forgot, Some(format!("{:032x}", MAX_PLACES - 1)));
+        assert_eq!(files.grants().len(), MAX_PLACES);
+        let again = granted(&files, &notes, false).unwrap_or_else(|why| panic!("{why:?}"));
+        assert_eq!(again.forgot, None);
     }
 }

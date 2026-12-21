@@ -57,7 +57,7 @@ import { ChildRunner, executableFile, type ChildResult } from "./spawn";
 import { fallbackScreen, fallbackScript, statusPageFile } from "./statusPage";
 import { MIN_SIZE, readWindowState, restoreBounds, windowStatePath, writeWindowState } from "./windowState";
 import { openRoute, probe, probeRequest, type Probed } from "./localPath";
-import { ExternalFiles, agentOpen, clickedRoute, outsideFilesStore } from "./externalFiles";
+import { ExternalFiles, agentOpen, clickedRoute, outsideFilesStore, parseHandedOver } from "./externalFiles";
 import { WAKE_TIMEOUT_MS, wakeRequest, type WakeCause } from "./hideAiWake";
 import { inBackground } from "./inBackground";
 import { revealTarget } from "./reveal";
@@ -1095,7 +1095,9 @@ export class DesktopHost {
    * this window, or hands it to the system as `OPEN_PATH_CHANNEL` does when it
    * is not one a viewer shows or the grants are full; a read gives a granted
    * file's bytes; a describe gives a tab's badge its path; live lists the
-   * grants for the core. Only this window's shell is heard; the log names
+   * grants for the core, once this window has taken over the ones hided made
+   * while none was open, and so does a describe of a grant it does not know,
+   * a tab drawn before that. Only this window's shell is heard; the log names
    * grants and kinds, never paths (`externalFiles.ts`).
    */
   private listenExternalFiles(): void {
@@ -1129,8 +1131,9 @@ export class DesktopHost {
       if (!this.fromShell(event) || typeof id !== "string") return { failure: "refused" };
       return this.externals.read(id);
     });
-    ipcMain.handle(EXTERNAL_DESCRIBE_CHANNEL, (event: IpcMainInvokeEvent, id: unknown) => {
+    ipcMain.handle(EXTERNAL_DESCRIBE_CHANNEL, async (event: IpcMainInvokeEvent, id: unknown) => {
       if (!this.fromShell(event) || typeof id !== "string") return null;
+      if (!this.externals.get(id)) await this.takeOutsideFiles();
       const held = this.externals.get(id);
       if (!held) return null;
       try {
@@ -1143,7 +1146,11 @@ export class DesktopHost {
       if (!this.fromShell(event) || typeof id !== "string") return { failure: "gone" };
       return this.externals.wake(id);
     });
-    ipcMain.handle(EXTERNAL_LIVE_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? this.externals.live() : []));
+    ipcMain.handle(EXTERNAL_LIVE_CHANNEL, async (event: IpcMainInvokeEvent) => {
+      if (!this.fromShell(event)) return [];
+      await this.takeOutsideFiles();
+      return this.externals.live();
+    });
   }
 
   /** Sends the shell the daemon serves a message of `channel`, while it is loaded. */
@@ -1538,22 +1545,48 @@ export class DesktopHost {
       if (this.quitting || epoch !== this.browserControlEpoch || current.kind !== "attached") return;
       const credential = new URLSearchParams(new URL(current.url).hash.slice(1)).get("token");
       if (!credential) { this.log.event("browser.control_register_failed", { reason: "credential" }); return; }
-      try {
-        const response = await fetch(`${current.origin}/browser-control`, {
-          method: "POST", headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ owner_pid: process.pid, ...address }), signal: AbortSignal.timeout(3_000),
-        });
-        await response.arrayBuffer();
-        if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return; }
-        this.browserControlRegistration = { daemon: current, credential };
-        void this.endedAsks.tell();
-        if (!this.quitting && epoch === this.browserControlEpoch) this.browserCdp?.setAvailable(true);
-        this.log.event("browser.control_registered", { owner_pid: process.pid });
-      } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); }
+      if (!await this.postBrowserControl({ daemon: current, credential }, address)) return;
+      this.browserControlRegistration = { daemon: current, credential };
+      void this.endedAsks.tell();
+      if (!this.quitting && epoch === this.browserControlEpoch) this.browserCdp?.setAvailable(true);
+      this.log.event("browser.control_registered", { owner_pid: process.pid });
     })().finally(() => {
       this.browserControlFlight = null;
       if (epoch !== this.browserControlEpoch) this.syncBrowserControl();
     });
+  }
+
+  /**
+   * Registers this window's gateway, or says the same registration again,
+   * which changes nothing there; the answer hands over the outside files the
+   * daemon holds (`ExternalFiles.adopt`). False, logged, when it did not.
+   */
+  private async postBrowserControl(registration: { daemon: Attached; credential: string }, address: { endpoint: string; token: string }): Promise<boolean> {
+    try {
+      const response = await fetch(`${registration.daemon.origin}/browser-control`, {
+        method: "POST", headers: { Authorization: `Bearer ${registration.credential}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ owner_pid: process.pid, ...address }), signal: AbortSignal.timeout(3_000),
+      });
+      // An older daemon, and a node's, answers no body.
+      const answer: unknown = await response.json().catch(() => null);
+      if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return false; }
+      this.externals.adopt(parseHandedOver(answer, fromPage));
+      return true;
+    } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); return false; }
+  }
+
+  /**
+   * Takes over the outside files hided granted while no window was open. The
+   * app may have registered long before its window came (macOS keeps it
+   * running with none), so the registration is said again, now that the
+   * window is attached and hided grants no more itself. A failure takes over
+   * nothing, and hided keeps those tabs open all the same.
+   */
+  private async takeOutsideFiles(): Promise<void> {
+    await this.browserControlFlight;
+    const registration = this.browserControlRegistration;
+    const address = this.browserControlAddress;
+    if (registration && address) await this.postBrowserControl(registration, address);
   }
 
   /** Screen requests this host let go while it runs on: `hided` takes their questions off their threads (`ask/physical/endedAsks.ts`). */

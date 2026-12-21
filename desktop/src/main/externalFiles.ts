@@ -36,6 +36,7 @@ import { constants, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { executableHeader } from "./localPath";
+import kinds from "../../../contracts/outside-kinds.json";
 import { HTML_EXTENSIONS } from "../../../web/src/address";
 import type { ExternalGrant, ExternalKind, ExternalRead } from "../../../web/src/host";
 import type { LogFields } from "./log";
@@ -93,23 +94,24 @@ export const WAKE_JUDGE_MS = 10_000;
  * one whose open never reached the core is let go after this.
  */
 export const UNNAMED_GRANT_GRACE_MS = 10_000;
-/** The largest file a viewer is handed, as `MAX_FILE_BYTES` caps a checkout file's bytes. */
-export const MAX_EXTERNAL_BYTES = 256 * 1024 * 1024;
+/** The largest file a viewer is handed, as `MAX_FILE_BYTES` caps a checkout file's bytes; hided's judgement reads the same table. */
+const MAX_EXTERNAL_BYTES = kinds.max_file_bytes;
 /** The largest text a tab holds, as `MAX_EDITABLE_BYTES` caps a checkout document; past it the tab is preview-only. */
 export const MAX_EXTERNAL_TEXT_BYTES = 16 * 1024 * 1024;
 /** How much of a file is read to tell a program, a PDF and text apart. */
 const HEAD_BYTES = 8192;
 
 
+// The extensions are `contracts/outside-kinds.json`'s, which hided reads too, as it judges a file with no window open.
 /** The image kinds a checkout file opens as (`hide-host/src/document.rs`); the extension decides. */
-const IMAGES = new Set(["png", "jpg", "jpeg", "gif", "webp", "tiff", "heic", "avif"]);
+const IMAGES = new Set(kinds.image);
 /** The videos the View plays (`web/src/viewers/video.ts`). */
-const VIDEOS = new Set(["mp4", "m4v", "webm", "mov"]);
+const VIDEOS = new Set(kinds.video);
 const HTML = new Set(HTML_EXTENSIONS);
 /** Audio has no player in the View (D-10). */
-const AUDIO = new Set(["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "ogg", "oga", "opus", "wma"]);
+const AUDIO = new Set(kinds.audio);
 /** Installers and packages a handler would install or run; revealed on every system. */
-const INSTALLERS = new Set(["pkg", "mpkg", "dmg", "app", "msi", "msix", "appx", "exe", "bat", "cmd", "com", "scr", "deb", "rpm", "appimage", "snap", "flatpak", "apk", "ipa", "jar"]);
+const INSTALLERS = new Set(kinds.installer);
 
 const PDF_SIGNATURE = "%PDF-";
 
@@ -294,22 +296,36 @@ const MAX_PATH_CHARS = 4096;
 
 type StoredFile = { id: string; kind: ExternalKind; path: string; seen: number };
 
+/** A file by its grant as the store or hided names it, `native` spelling its path this system's way, or null for one of another shape. */
+function storedFile(entry: unknown, native: (path: string) => string | null = (path) => path): StoredFile | null {
+  if (typeof entry !== "object" || entry === null) return null;
+  const { id, kind, path: named, seen } = entry as Record<string, unknown>;
+  if (typeof id !== "string" || !/^[0-9a-f]{32}$/u.test(id)) return null;
+  if (typeof kind !== "string" || !KINDS.has(kind as ExternalKind)) return null;
+  if (typeof named !== "string" || named.length > MAX_PATH_CHARS || named.includes("\0")) return null;
+  const real = native(named);
+  if (real === null || !path.isAbsolute(real)) return null;
+  if (typeof seen !== "number" || !Number.isFinite(seen)) return null;
+  return { id, kind: kind as ExternalKind, path: real, seen };
+}
+
 /** The files a store holds, every one checked; null when the store is not one this app wrote. */
 export function parseRemembered(value: unknown): { files: StoredFile[]; skipped: number } | null {
   if (typeof value !== "object" || value === null) return null;
   const { version, files } = value as Record<string, unknown>;
   if (version !== STORE_VERSION || !Array.isArray(files)) return null;
-  const kept: StoredFile[] = [];
-  for (const entry of files) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const { id, kind, path: real, seen } = entry as Record<string, unknown>;
-    if (typeof id !== "string" || !/^[0-9a-f]{32}$/u.test(id)) continue;
-    if (typeof kind !== "string" || !KINDS.has(kind as ExternalKind)) continue;
-    if (typeof real !== "string" || real.length > MAX_PATH_CHARS || real.includes("\0") || !path.isAbsolute(real)) continue;
-    if (typeof seen !== "number" || !Number.isFinite(seen)) continue;
-    kept.push({ id, kind: kind as ExternalKind, path: real, seen });
-  }
+  const kept = files.map((entry) => storedFile(entry)).filter((entry) => entry !== null);
   return { files: kept, skipped: files.length - kept.length };
+}
+
+/**
+ * The outside files hided holds, from its answer to this window's
+ * registration (`register_browser_control` in `hided/src/server.rs`), their
+ * wire paths spelled by `native`; none from a daemon that answers nothing.
+ */
+export function parseHandedOver(value: unknown, native: (wire: string) => string | null): StoredFile[] {
+  const files = typeof value === "object" && value !== null ? (value as Record<string, unknown>).outside_files : undefined;
+  return Array.isArray(files) ? files.map((entry) => storedFile(entry, native)).filter((entry) => entry !== null) : [];
 }
 
 export class ExternalFiles {
@@ -333,6 +349,21 @@ export class ExternalFiles {
     private readonly now: () => number = Date.now,
   ) {
     this.load();
+  }
+
+  /**
+   * Takes over the files hided holds that this window does not remember: the
+   * ones it granted while no window was open, whose tabs stand in the core
+   * already, and an agent's whose remembering was lost. Each is asleep until
+   * its tab is shown, which judges it as any wake does.
+   */
+  adopt(files: readonly StoredFile[]): void {
+    const unknown = files.filter((file) => !this.files.has(file.id));
+    if (unknown.length === 0) return;
+    this.rememberAsleep(unknown);
+    this.forgetPastCap();
+    this.remember();
+    this.log("external.adopted", { files: unknown.length });
   }
 
   /** Who destroys a page and clears its session when a file is let go: the browser displays. */
@@ -706,11 +737,15 @@ export class ExternalFiles {
       return;
     }
     const files = parsed.files.sort((a, b) => b.seen - a.seen).slice(0, MAX_REMEMBERED_FILES);
+    this.rememberAsleep(files);
+    this.log("external.remembered", { files: this.files.size, skipped: parsed.skipped + parsed.files.length - files.length });
+  }
+
+  /** Remembers `files`, not handed out now, so the first sync that names the core's tabs forgets one no tab stands on. */
+  private rememberAsleep(files: readonly StoredFile[]): void {
     for (const { id, kind, path: real, seen } of files) {
-      // Not handed out now, so the first sync that names the core's tabs forgets one no tab stands on.
       this.files.set(id, { id, name: path.basename(real), kind, real, folder: path.dirname(real), seen, named: true, known: true, at: 0, awake: null });
     }
-    this.log("external.remembered", { files: this.files.size, skipped: parsed.skipped + parsed.files.length - files.length });
   }
 
   /** Writes the remembered files once the changes of the next moment are in. */

@@ -122,6 +122,15 @@ impl Phones {
         self.current().next().is_none()
     }
 
+    /// Whether a phone that can connect was seen in the last seven days, or
+    /// is among `connected`, as `sweep` keeps one.
+    pub fn let_in(&self, now_ms: u64, connected: &[String]) -> bool {
+        self.current().any(|phone| {
+            connected.contains(&phone.id)
+                || now_ms.saturating_sub(phone.last_seen_ms) < INACTIVE_REVOKE_MS
+        })
+    }
+
     pub fn get(&self, id: &str) -> Option<&PhoneRecord> {
         self.file.phones.iter().find(|phone| phone.id == id)
     }

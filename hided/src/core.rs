@@ -424,8 +424,8 @@ enum Command {
         load: u64,
         reply: Sender<Option<hide_core::workspace_control::BrowserRouteSource>>,
     },
-    AgentOutsideGrants {
-        reply: Sender<std::collections::HashSet<String>>,
+    OutsideGrants {
+        reply: Sender<std::collections::HashMap<String, bool>>,
     },
     WorkspaceQuery {
         device_id: String,
@@ -2077,11 +2077,12 @@ impl CoreHandle {
             .map_err(|_| "core owner thread dropped browser route source".to_owned())
     }
 
-    /// The grants of the outside files an agent opened whose View is open
-    /// now (`outside_files.rs`); none once the owner thread is gone.
-    pub fn agent_outside_grants(&self) -> std::collections::HashSet<String> {
+    /// The grants of the outside files whose View is open now, each with
+    /// whether an agent opened it (`outside_files.rs`); none once the owner
+    /// thread is gone.
+    pub fn outside_grants(&self) -> std::collections::HashMap<String, bool> {
         let (reply, rx) = mpsc::channel();
-        let _ = self.commands.send(Command::AgentOutsideGrants { reply });
+        let _ = self.commands.send(Command::OutsideGrants { reply });
         rx.recv().unwrap_or_default()
     }
 
@@ -2945,8 +2946,8 @@ fn owner_loop(
                     load,
                 ));
             }
-            Command::AgentOutsideGrants { reply } => {
-                let _ = reply.send(core.agent_outside_grants());
+            Command::OutsideGrants { reply } => {
+                let _ = reply.send(core.outside_grants());
             }
             Command::WorkspaceQuery {
                 device_id,

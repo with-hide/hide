@@ -585,6 +585,7 @@ mod tests {
                 },
                 crate::ending::Ending::new(),
             ),
+            phone_let_in: Arc::new(|| false),
         };
         let refused = |cap: &Capability, command: &HookCommand| {
             let request = HookRequest {
