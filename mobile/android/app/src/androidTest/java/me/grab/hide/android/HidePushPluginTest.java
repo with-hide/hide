@@ -12,8 +12,6 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.firebase.messaging.FirebaseMessaging;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
 import org.junit.After;
@@ -77,7 +75,7 @@ public class HidePushPluginTest {
                 webView.get().loadDataWithBaseURL("https://localhost/push-plugin-test", PAGE, "text/html", "utf-8", null);
             });
             waitFor(webView.get(), "window.results.done === true || window.results.error !== undefined");
-            JSONObject results = new JSONObject(new JSONObject("{\"v\":" + evaluate(webView.get(), "JSON.stringify(window.results)") + "}").getString("v"));
+            JSONObject results = new JSONObject(new JSONObject("{\"v\":" + PageScript.read(webView.get(), "JSON.stringify(window.results)") + "}").getString("v"));
             assertTrue(results.toString(), results.optBoolean("done"));
             assertNotEquals("the second enable got the token the forget was deleting", results.getString("first"), results.getString("again"));
             // The computer holds the token Firebase has now, so its notices reach the phone.
@@ -88,7 +86,7 @@ public class HidePushPluginTest {
             assertTrue(FirebaseMessaging.getInstance().isAutoInitEnabled());
 
             // Off again, as the person would leave it: the token this test made is given back.
-            evaluate(webView.get(), "Capacitor.nativePromise('HidePush', 'forget', { room: '" + ROOM + "' }).then(() => { results.ended = true; })");
+            PageScript.run(webView.get(), "Capacitor.nativePromise('HidePush', 'forget', { room: '" + ROOM + "' }).then(() => { results.ended = true; })");
             waitFor(webView.get(), "window.results.ended === true");
         }
     }
@@ -96,20 +94,9 @@ public class HidePushPluginTest {
     private static void waitFor(WebView webView, String condition) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 60_000;
         while (SystemClock.uptimeMillis() < deadline) {
-            if ("true".equals(evaluate(webView, "Boolean(" + condition + ")"))) return;
+            if ("true".equals(PageScript.read(webView, "Boolean(" + condition + ")"))) return;
             SystemClock.sleep(100); // wait-ok: the next poll of the page's record
         }
-        throw new AssertionError("the page never reached " + condition + ": " + evaluate(webView, "JSON.stringify(window.results || null)"));
-    }
-
-    private static String evaluate(WebView webView, String script) throws InterruptedException {
-        CountDownLatch done = new CountDownLatch(1);
-        AtomicReference<String> value = new AtomicReference<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> webView.evaluateJavascript(script, (result) -> {
-            value.set(result);
-            done.countDown();
-        }));
-        assertTrue("the web view did not answer", done.await(10, TimeUnit.SECONDS));
-        return value.get();
+        throw new AssertionError("the page never reached " + condition + ": " + PageScript.read(webView, "JSON.stringify(window.results || null)"));
     }
 }

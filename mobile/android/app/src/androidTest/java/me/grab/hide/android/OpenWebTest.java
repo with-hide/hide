@@ -20,8 +20,6 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.InputStream;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
 import org.junit.After;
@@ -50,6 +48,8 @@ public class OpenWebTest {
     private final Instrumentation.ActivityMonitor browser = new Instrumentation.ActivityMonitor() {
         @Override
         public Instrumentation.ActivityResult onStartActivity(Intent intent) {
+            // The scenario covers the app with an activity of its own, which starts as always.
+            if (!Intent.ACTION_VIEW.equals(intent.getAction())) return null;
             asked.add(intent);
             return new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null);
         }
@@ -82,7 +82,7 @@ public class OpenWebTest {
 
     @Test
     public void thePageFindsTheCallAndAnHttpsPageOpensInABrowsersTab() throws Exception {
-        assertEquals("true", evaluate("Capacitor.PluginHeaders.find((p) => p.name === 'HideApp').methods.some((m) => m.name === 'openWeb')"));
+        assertEquals("true", PageScript.read(webView, "Capacitor.PluginHeaders.find((p) => p.name === 'HideApp').methods.some((m) => m.name === 'openWeb')"));
 
         assertEquals("opened", ask("'https://example.com/docs?a=1#b'"));
         assertEquals(1, asked.size());
@@ -128,28 +128,17 @@ public class OpenWebTest {
 
     /** The page's call with {@code url}, a script expression, and what it was answered. */
     private String ask(String url) throws Exception {
-        evaluate("window.answers = []; ask(" + url + ")");
+        PageScript.run(webView, "window.answers = []; ask(" + url + ")");
         until("answers.length === 1");
-        return new JSONObject("{\"v\":" + evaluate("answers[0]") + "}").getString("v");
+        return new JSONObject("{\"v\":" + PageScript.read(webView, "answers[0]") + "}").getString("v");
     }
 
     private void until(String condition) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 30_000;
-        while (!"true".equals(evaluate("Boolean(" + condition + ")"))) {
+        while (!"true".equals(PageScript.read(webView, "Boolean(" + condition + ")"))) {
             if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the page never reached " + condition);
             SystemClock.sleep(100); // wait-ok: the next look at the page
         }
-    }
-
-    private String evaluate(String script) throws InterruptedException {
-        CountDownLatch done = new CountDownLatch(1);
-        AtomicReference<String> value = new AtomicReference<>();
-        instrumentation.runOnMainSync(() -> webView.evaluateJavascript(script, (result) -> {
-            value.set(result);
-            done.countDown();
-        }));
-        assertTrue("the web view did not answer", done.await(10, TimeUnit.SECONDS));
-        return value.get();
     }
 
     /** Runs a shell command to its end. */

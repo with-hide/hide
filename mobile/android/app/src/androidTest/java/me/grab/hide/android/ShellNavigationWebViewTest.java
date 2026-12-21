@@ -1,17 +1,13 @@
 package me.grab.hide.android;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
 
 import android.os.SystemClock;
 import android.webkit.WebView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import org.junit.After;
@@ -77,13 +73,13 @@ public class ShellNavigationWebViewTest {
     }
 
     private void navigate(String address) throws InterruptedException {
-        evaluate("location.href = " + org.json.JSONObject.quote(address) + "; true");
+        PageScript.run(webView, "location.href = " + org.json.JSONObject.quote(address) + "; true");
     }
 
     /** The page's origin and its marker, which only the start page has. */
     private String page() throws InterruptedException {
-        String raw = evaluate("location.origin + ' ' + (window.marker || '')");
-        return raw == null || raw.equals("null") ? "" : raw.substring(1, raw.length() - 1);
+        String raw = PageScript.read(webView, "location.origin + ' ' + (window.marker || '')");
+        return raw.equals("null") ? "" : raw.substring(1, raw.length() - 1);
     }
 
     private void until(String what, Predicate<String> reached) throws InterruptedException {
@@ -94,16 +90,5 @@ public class ShellNavigationWebViewTest {
             SystemClock.sleep(100); // wait-ok: the next look at the page
             page = page();
         }
-    }
-
-    private String evaluate(String script) throws InterruptedException {
-        CountDownLatch done = new CountDownLatch(1);
-        AtomicReference<String> value = new AtomicReference<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> webView.evaluateJavascript(script, (result) -> {
-            value.set(result);
-            done.countDown();
-        }));
-        assertTrue("the web view did not answer", done.await(10, TimeUnit.SECONDS));
-        return value.get();
     }
 }
