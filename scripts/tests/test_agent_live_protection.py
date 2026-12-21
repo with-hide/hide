@@ -25,7 +25,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_live_check.process_table import (BsdInfo, Process, ProcessState, ProcessTable, ShortBsdInfo, descendants, group_state,
+from agent_live_check.process_table import (BsdInfo, Process, ProcessState, ProcessTable, RusageV2, ShortBsdInfo, descendants, group_state,
                                            marked_descendants, owned_group_member_state, procargs_owned, require_complete, retain_owned, snapshot,
                                            validate_linux_procfs)
 from agent_live_check.processes import (Limits, OwnedProcesses, ProcessError, ProcessSafetyError, RssSamples, guard,
@@ -475,6 +475,12 @@ raise SystemExit('FIFO was accepted as configuration')
 
 @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"),
                      "process guardian supports macOS and Linux")
+def charged(pid, flavor, pointer):
+    """libproc's `proc_pid_rusage` for a process that holds one byte."""
+    ctypes.cast(pointer, ctypes.POINTER(RusageV2)).contents.phys_footprint = 1
+    return 0
+
+
 class ProcessProtection(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin unreaped getpgid boundary")
@@ -634,9 +640,6 @@ class ProcessProtection(unittest.TestCase):
 
                 def read_process(subject, flavor, argument, pointer, size):
                     nonlocal bsd_reads
-                    if flavor == 4:
-                        ctypes.set_errno(errno.ESRCH)
-                        return 0
                     if flavor == 13:
                         # The refused refresh asks who runs it now: still us.
                         short = ctypes.cast(pointer, ctypes.POINTER(ShortBsdInfo)).contents
@@ -662,11 +665,12 @@ class ProcessProtection(unittest.TestCase):
                 library.proc_listpgrppids.side_effect = list_group
                 library.proc_listallpids.side_effect = lambda pids, size: list_group(None, pids, size)
                 library.proc_pidinfo.side_effect = read_process
+                library.proc_pid_rusage.return_value = -1
                 with patch("agent_live_check.process_table.sys.platform", "darwin"), \
                         patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
                     table = snapshot(None if outcome == "replacement_host" else pid)
                 self.assertEqual(bsd_reads, 2)
-                self.assertEqual(library.proc_pidinfo.call_count, 4 if outcome == "unreadable" else 3)
+                self.assertEqual(library.proc_pidinfo.call_count, 3 if outcome == "unreadable" else 2)
                 if outcome in ("gone", "replacement_outside"):
                     self.assertNotIn(pid, table)
                     self.assertEqual(table.vanished, [pid])
@@ -713,6 +717,31 @@ class ProcessProtection(unittest.TestCase):
             with self.assertRaisesRegex(ProcessError, r'owned_processes_over_budget:\{"descendants":1,'):
                 owner.run([sys.executable, "-c", agent], env=dict(os.environ), check=False, seconds=12)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS keeps freed pages in the resident size")
+    def test_memory_a_process_freed_does_not_cross_the_cap(self):
+        # Codex parses its 109 MB plugin catalog and frees it: the pages stay
+        # resident and macOS charges them to nobody (with-hide/hide#4298).
+        # Eight 64 MiB blocks, each written then given back (MADV_FREE_REUSABLE).
+        cap, block = 256 * 1024 * 1024, 64 * 1024 * 1024
+        program = ("import ctypes, mmap, os, sys, time\n"
+                   "sys.path.insert(0, sys.argv[1])\n"
+                   "from agent_live_check.process_table import RusageV2\n"
+                   "libc, held = ctypes.CDLL(None), []\n"
+                   "for _ in range(8):\n"
+                   f"    held.append(mmap.mmap(-1, {block}))\n"
+                   "    start = ctypes.c_void_p(ctypes.addressof(ctypes.c_char.from_buffer(held[-1])))\n"
+                   f"    ctypes.memset(start, 1, {block})\n"
+                   f"    assert libc.madvise(start, ctypes.c_size_t({block}), 7) == 0\n"
+                   "time.sleep(1)\n"
+                   "usage = RusageV2()\n"
+                   "assert libc.proc_pid_rusage(os.getpid(), 2, ctypes.byref(usage)) == 0\n"
+                   "print(usage.resident)\n")
+        with OwnedProcesses(limits=Limits(rss_bytes=cap)) as owner:
+            code, output, stderr = owner.run([sys.executable, "-c", program, str(Path(__file__).resolve().parents[1])],
+                                             env=dict(os.environ), check=False, seconds=12)
+        self.assertEqual(code, 0, stderr)
+        self.assertGreater(int(output), cap)
+
     def test_an_owners_own_limits_reach_its_guardian(self):
         # A build owner allows more than an agent's; the guardian of each
         # child enforces its owner's limits, not the defaults.
@@ -751,8 +780,6 @@ class ProcessProtection(unittest.TestCase):
                         if child_reads > 1:
                             ctypes.set_errno(errno.EPERM)
                             return 0
-                    if flavor == 4:
-                        return size
                     info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
                     info.pid, info.ppid, info.pgid, info.uid = subject, 1, subject, os.getuid()
                     info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 1
@@ -760,6 +787,8 @@ class ProcessProtection(unittest.TestCase):
 
                 library.proc_listallpids.side_effect = list_all
                 library.proc_pidinfo.side_effect = read_process
+                library.proc_pid_rusage.side_effect = lambda subject, flavor, pointer: (
+                    -1 if subject == child else charged(subject, flavor, pointer))
                 with patch("agent_live_check.process_table.sys.platform", "darwin"), \
                         patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
                     table = snapshot()
@@ -796,8 +825,6 @@ class ProcessProtection(unittest.TestCase):
                     if subject == member:
                         ctypes.set_errno(errno.EPERM)
                         return 0
-                    if flavor == 4:
-                        return size
                     info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
                     info.pid, info.ppid, info.pgid, info.uid = subject, 1, group, os.getuid()
                     info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 1
@@ -805,6 +832,7 @@ class ProcessProtection(unittest.TestCase):
 
                 library.proc_listpgrppids.side_effect = list_group
                 library.proc_pidinfo.side_effect = read_process
+                library.proc_pid_rusage.side_effect = charged
                 with patch("agent_live_check.process_table.sys.platform", "darwin"), \
                         patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
                     table = snapshot(group)
@@ -840,8 +868,6 @@ class ProcessProtection(unittest.TestCase):
                     if subject == member:
                         ctypes.set_errno(errno.EPERM)
                         return 0
-                    if flavor == 4:
-                        return size
                     info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
                     info.pid, info.ppid, info.pgid, info.uid = subject, 1, group, os.getuid()
                     info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 5
@@ -849,6 +875,7 @@ class ProcessProtection(unittest.TestCase):
 
                 library.proc_listpgrppids.side_effect = list_group
                 library.proc_pidinfo.side_effect = read_process
+                library.proc_pid_rusage.side_effect = charged
                 sent = []
                 with patch("agent_live_check.process_table.sys.platform", "darwin"), \
                         patch("agent_live_check.process_table.ctypes.CDLL", return_value=library), \
@@ -886,8 +913,6 @@ class ProcessProtection(unittest.TestCase):
                     if changed and subject == member:
                         ctypes.set_errno(errno.EPERM)
                         return 0
-                    if flavor == 4:
-                        return size
                     info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
                     info.pid, info.ppid, info.pgid, info.uid = subject, group, group, os.getuid()
                     info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 1
@@ -896,6 +921,7 @@ class ProcessProtection(unittest.TestCase):
                 library.proc_listallpids.side_effect = list_all
                 library.proc_listpgrppids.side_effect = list_group
                 library.proc_pidinfo.side_effect = read_process
+                library.proc_pid_rusage.side_effect = charged
                 with patch("agent_live_check.process_table.sys.platform", "darwin"), \
                         patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
                     observed = snapshot(group)
