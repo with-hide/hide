@@ -700,10 +700,10 @@ function failLoadingLook(): void {
 }
 
 /**
- * What the phone drew about a View, however much of it: a loading, closed, refused, failed or unreachable screen, or an outside file only the closed desktop app may read, is not that (B24, D-15).
- * A file gone, outside every checkout, or an outside file whose View closed is, like one too large: its reason is all there is to see of it, here or on the desktop.
+ * What the phone drew about a View, however much of it: a loading, closed, refused, failed or unreachable screen, or an outside file with no desktop app open to read it, is not that (B24, D-15).
+ * A file gone, outside every checkout, or an outside file the desktop app can no longer read is, like one too large: its reason is all there is to see of it, here or on the desktop.
  * A page with no picture is seen only when nothing would draw it later: one with a reason (no desktop app, another computer's window, not drawn yet)
- * is still to be seen, as an outside file only the closed desktop app may read is, and the operator acts on the Mac first.
+ * is still to be seen, as an outside file with no desktop app is, and the operator acts on the Mac first.
  * Every state answers, so a new one cannot be left out by accident.
  */
 const SEEN: Record<LookContent["state"], boolean> = {

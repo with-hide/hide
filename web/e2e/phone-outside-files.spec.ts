@@ -1,7 +1,7 @@
 // A file outside every project that an agent opened reads on the phone with no Hide window open (mission-177): the desktop
 // window grants the file and shows its tab, the operator closes the app, and the phone's 볼 것 opens the file from this
-// computer's daemon, which kept where it lies. A file the operator clicked in the agent's terminal is not read for the phone,
-// and one that went away or sits behind a swapped link says why with nothing of what is there now. Only this flow crosses the
+// computer's daemon, which kept where it lies. A file the operator clicked in the agent's terminal is the window's alone and
+// says the app is closed, and one that went away or sits behind a swapped link says why with nothing of what is there now. Only this flow crosses the
 // agent's `hide`, the window's grant, the core's View, the daemon and the phone; what each kind of change answers is
 // `hided/src/outside_files.rs`'s own tests.
 
@@ -114,7 +114,7 @@ test("a file outside every project that the agent opened reads on the phone afte
       await expect(phone.locator('[data-phone-look-state="file_replaced"]')).toBeVisible();
       await expect(phone.getByText("SECRET")).toHaveCount(0);
     });
-    await onPhone(phone, "clicked.txt", () => expect(phone.locator('[data-phone-look-state="outside_roots"]')).toBeVisible());
+    await onPhone(phone, "clicked.txt", () => expect(phone.locator('[data-phone-look-state="no_window"]')).toBeVisible());
     expect(gateway.reads, "the window was asked for no file").toEqual([]);
   } finally {
     await context?.close();

@@ -7,9 +7,9 @@
 //! file (`outside_open.rs`). Once the core has opened the View as that
 //! agent's, the grant's file is held here: in this process's memory alone,
 //! for as long as such a View is open. It is in no store, no log, no frame
-//! and never in the core, which knows the grant. A file the operator clicked
-//! is only the window's, so nothing here names it and it reads nothing. A
-//! restart of hided forgets every place, and closes those tabs as before.
+//! and never in the core, which knows the grant. A restart of hided forgets
+//! every place, and closes those tabs as before. A file the operator clicked
+//! has no place here: it is only the window's to read, while one is open.
 //!
 //! Every read judges the file again as its first open was
 //! (`externalRoute` in `desktop/src/main/externalFiles.ts`, held equal by
@@ -18,9 +18,8 @@
 //! or a file gone gives its reason and no byte.
 //!
 //! macOS may refuse this process a folder it lets the desktop app read
-//! (Downloads, Desktop, Documents), or hold the read while it asks. Then, and
-//! only then, the window that granted the file reads it, as every read was
-//! before.
+//! (Downloads, Desktop, Documents), or hold the read while it asks. Then the
+//! window that granted the file reads it, as it reads a clicked one.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -64,6 +63,8 @@ struct Held {
 enum Unread {
     /// The file itself, by the window's own words for it.
     Because(&'static str),
+    /// No agent's open View stands on it: the window's file alone.
+    NotHeld,
     /// macOS keeps the folder from this process.
     NotAllowed,
     /// No answer in time, or as many reads as may be are waiting for one.
@@ -126,19 +127,22 @@ impl OutsideFiles {
     /// The first `limit` bytes of `grant`'s file, or with `file` of a file
     /// in its folder that its page names, and the file's whole size, read
     /// now. The reason it is not is one of the window's
-    /// (`ExternalFiles.readPart`): `grant_gone` for a file no agent's open
-    /// View stands on.
+    /// (`ExternalFiles.readPart`), or `outside_file_no_window` for a file only
+    /// a window may read while none is open.
     pub fn read(
         &self,
         grant: &str,
         file: Option<&str>,
         limit: u64,
     ) -> Result<OutsideBytes, String> {
-        let held = self.held().get(grant).cloned().ok_or("grant_gone")?;
-        match self.read_here(&held, file, limit) {
+        let held = self.held().get(grant).cloned();
+        let read = held.as_ref().map_or(Err(Unread::NotHeld), |held| {
+            self.read_here(held, file, limit)
+        });
+        match read {
             Ok(read) => Ok(read),
             Err(Unread::Because(reason)) => Err(reason.to_owned()),
-            Err(unread) => self.read_in_window(&held, grant, file, limit, &unread),
+            Err(unread) => self.read_in_window(held.as_ref(), grant, file, limit, &unread),
         }
     }
 
@@ -167,11 +171,11 @@ impl OutsideFiles {
             .unwrap_or(Err(Unread::NoAnswer))
     }
 
-    /// Reads through the window that granted the file, which macOS may let
-    /// read what it keeps from this process.
+    /// Reads through the window that granted the file: one it alone holds, or
+    /// one macOS may let it read and not this process.
     fn read_in_window(
         &self,
-        held: &Held,
+        held: Option<&Held>,
         grant: &str,
         file: Option<&str>,
         limit: u64,
@@ -181,13 +185,14 @@ impl OutsideFiles {
             "component": "outside_files", "kind": "read.asked_window",
             "grant": grant, "reason": format!("{unread:?}"),
         }));
+        let shown = |read: &OutsideBytes| {
+            file.is_some() || held.is_none_or(|held| still_shown(held, &read.bytes, read.total))
+        };
         match self.windows.external_read(grant, file, limit) {
-            Ok(Ok(read)) if file.is_some() || still_shown(held, &read.bytes, read.total) => {
-                Ok(read)
-            }
+            Ok(Ok(read)) if shown(&read) => Ok(read),
             Ok(Ok(_)) => Err("changed".to_owned()),
             Ok(Err(reason)) => Err(reason),
-            // Opening the app helps only with what macOS lets it read.
+            // Opening the app would not make the file system answer.
             Err(("outside_file_no_window", _)) if *unread == Unread::NoAnswer => {
                 Err("no_answer".to_owned())
             }
@@ -406,9 +411,9 @@ pub(crate) mod tests {
         Err(reason.to_owned())
     }
 
-    /// The file is read now, each time, up to the limit with its whole size;
-    /// a grant no agent's open holds (a file the operator clicked) reads
-    /// nothing, and neither does one whose View closed.
+    /// The file is read now, each time, up to the limit with its whole size.
+    /// With no window open a grant no agent's open holds (a file the operator
+    /// clicked) reads nothing, and neither does one whose View closed.
     #[test]
     fn an_agents_file_reads_now_while_its_view_is_open_and_no_other_does() {
         let place = tempfile::tempdir().unwrap();
@@ -420,7 +425,7 @@ pub(crate) mod tests {
         std::fs::write(&notes, "second, longer").unwrap();
         let cut = files.read(&"a".repeat(32), None, 6).unwrap();
         assert_eq!((cut.bytes.as_slice(), cut.total), (&b"second"[..], 14));
-        assert_eq!(read(&files, 'b', None), said("grant_gone"));
+        assert_eq!(read(&files, 'b', None), said("outside_file_no_window"));
 
         // An open the core did not take as an agent's holds nothing.
         files.hold(
@@ -429,11 +434,11 @@ pub(crate) mod tests {
             ExternalKind::Text,
             || HashSet::from(["a".repeat(32)]),
         );
-        assert_eq!(read(&files, 'c', None), said("grant_gone"));
+        assert_eq!(read(&files, 'c', None), said("outside_file_no_window"));
         assert_eq!(read(&files, 'a', None), Ok(b"second, longer".to_vec()));
         assert!(files.forget_closed(|| HashSet::from(["a".repeat(32)])));
         assert!(!files.forget_closed(HashSet::new));
-        assert_eq!(read(&files, 'a', None), said("grant_gone"));
+        assert_eq!(read(&files, 'a', None), said("outside_file_no_window"));
     }
 
     /// A file that is gone, or became a folder, a program or another kind
@@ -530,11 +535,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// What macOS keeps from this process, or never answers, the window that
-    /// granted the file reads, judged the same; with no window, only the
+    /// A file the operator clicked, and one macOS keeps from this process or
+    /// never answers for, the window that granted it reads, the last two
+    /// judged the same; with no window, only the
     /// first says that opening the app would help.
     #[test]
-    fn a_folder_kept_from_this_process_is_read_by_the_window() {
+    fn what_only_the_window_may_read_is_read_by_the_window() {
         let place = tempfile::tempdir().unwrap();
         let notes = Held {
             real: place.path().join("notes.txt"),
@@ -542,7 +548,13 @@ pub(crate) mod tests {
         };
         let ask = |files: &OutsideFiles, byte: char, unread: Unread| {
             files
-                .read_in_window(&notes, &byte.to_string().repeat(32), None, 1024, &unread)
+                .read_in_window(
+                    Some(&notes),
+                    &byte.to_string().repeat(32),
+                    None,
+                    1024,
+                    &unread,
+                )
                 .map(|read| read.bytes)
         };
         let files = with_window(|body| match &body["grant"].as_str().unwrap()[..1] {
@@ -554,6 +566,9 @@ pub(crate) mod tests {
         assert_eq!(ask(&files, 'a', Unread::NoAnswer), Ok(b"words".to_vec()));
         assert_eq!(ask(&files, 'b', Unread::NotAllowed), said("changed"));
         assert_eq!(ask(&files, 'c', Unread::NotAllowed), said("missing"));
+        // A file the operator clicked is the open window's, as it judges it.
+        assert_eq!(read(&files, 'a', None), Ok(b"words".to_vec()));
+        assert_eq!(read(&files, 'c', None), said("missing"));
 
         let files = no_window();
         assert_eq!(

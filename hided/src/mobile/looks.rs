@@ -23,7 +23,7 @@
 //! not (`OutsideFiles::read`), and nothing is copied. A grant no longer held
 //! and a file gone or swapped for something else are each answered as their
 //! own state, as a checkout file that is gone is; one the operator clicked
-//! is not read for a phone at all.
+//! is the window's alone, and is read while one is open.
 //!
 //! Content leaves as JSON text, so bytes travel as base64 chunks of one relay
 //! frame each (`CHUNK`). A transfer is paced by the phone and never by a
@@ -537,7 +537,7 @@ async fn send(
             };
             let image = shown == Shown::Image;
             let read = match &view.external {
-                Some(file) => read_outside(mobile, view, file, None, cap, image).await,
+                Some(file) => read_outside(mobile, view, &file.grant, None, cap, image).await,
                 None => read(mobile, request_id, view, &view.path, cap, image).await,
             };
             match read {
@@ -751,7 +751,7 @@ async fn html_page(
     let origin = match &view.external {
         // An outside page's files are the ones in its folder, which its
         // grant covers; the page is that folder's root.
-        Some(file) => Origin::Outside(file),
+        Some(file) => Origin::Outside(&file.grant),
         None => {
             let path = html_path(view).ok_or("failed")?;
             Origin::Checkout(Place::of(&view.checkout_path, &path).ok_or("failed")?)
@@ -825,7 +825,7 @@ enum Origin<'a> {
     /// A file of the View's checkout, through the desktop's file readers.
     Checkout(Place),
     /// A file outside every checkout, by its grant.
-    Outside(&'a hide_core::ExternalFile),
+    Outside(&'a str),
 }
 
 impl Origin<'_> {
@@ -843,31 +843,26 @@ impl Origin<'_> {
                 let path = place.wire(file.unwrap_or(&place.page));
                 read(mobile, request_id, view, &path, cap, true).await
             }
-            Self::Outside(page) => {
+            Self::Outside(grant) => {
                 let file = file.map(hide_platform::path::RelPath::as_str);
-                read_outside(mobile, view, page, file, cap, true).await
+                read_outside(mobile, view, grant, file, cap, true).await
             }
         }
     }
 }
 
-/// Reads the outside file `opened` that an agent opened, now, or with `file`
-/// one in its folder. One the operator clicked, in a list since the click
-/// was in the agent's terminal, is not a phone's to read. The error is the
-/// `look_result` state to answer, and why is logged.
+/// Reads the outside file `grant` names, now, or with `file` one in its
+/// folder. The error is the `look_result` state to answer, and why is logged.
 async fn read_outside(
     mobile: &Arc<Mobile>,
     view: &LookView,
-    opened: &hide_core::ExternalFile,
+    grant: &str,
     file: Option<&str>,
     cap: u64,
     refuse_past_cap: bool,
 ) -> Result<Read, &'static str> {
-    if !opened.agent_opened {
-        return Err("outside_roots");
-    }
     let files = Arc::clone(mobile.outside_files());
-    let (grant, file) = (opened.grant.clone(), file.map(str::to_owned));
+    let (grant, file) = (grant.to_owned(), file.map(str::to_owned));
     let answer =
         tokio::task::spawn_blocking(move || files.read(&grant, file.as_deref(), cap)).await;
     let reason = match answer {
@@ -892,10 +887,10 @@ async fn read_outside(
 }
 
 /// The `look_result` state for why an outside file could not be read: its
-/// grant is no longer held (its View closed since), the file is gone, it was
-/// swapped for a link or something its viewer does not show, or only the
-/// desktop window may read its folder and none is open. The phone shows each
-/// as its reason with nothing to retry; anything else is a read that failed.
+/// grant is no longer held, the file is gone, it was swapped for a link or
+/// something its viewer does not show, or it is the desktop window's alone to
+/// read and none is open. The phone shows each as its reason with nothing to
+/// retry; anything else is a read that failed.
 fn outside_state(reason: &str) -> &'static str {
     match reason {
         "grant_gone" => "grant_expired",
@@ -1894,9 +1889,9 @@ mod tests {
     /// Doop 10, mission-177: a file outside every checkout that an agent
     /// opened is read with no desktop window open, now, on each open, and
     /// drawn like any other file; an HTML page has the files of its folder
-    /// that it names folded in. A file gone or swapped for something else, a
-    /// View closed since, and a file the operator clicked are each answered
-    /// with their reason and no content. A page still needs a window to take
+    /// that it names folded in. A file gone or swapped for something else,
+    /// and one the operator clicked, which only an open window reads, are
+    /// each answered with their reason and no content. A page still needs a window to take
     /// its picture.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_agents_outside_file_is_read_with_no_window_open() {
@@ -1969,18 +1964,9 @@ mod tests {
         let looked = outside('a', "shot.png", ExternalKind::Image);
         assert_eq!(answer(&answered(&mobile, looked).await), "too_large");
 
-        // No agent's open View stands on this grant, and the operator's click
-        // on a file an agent opened too stays the desktop's.
-        let closed = outside('d', "shot.png", ExternalKind::Image);
-        assert_eq!(answer(&answered(&mobile, closed).await), "grant_expired");
-        for (grant, name, kind) in [
-            ('a', "shot.png", ExternalKind::Image),
-            ('c', "mock.html", ExternalKind::Html),
-        ] {
-            let mut clicked = outside(grant, name, kind);
-            clicked.external.as_mut().unwrap().agent_opened = false;
-            assert_eq!(answer(&answered(&mobile, clicked).await), "outside_roots");
-        }
+        let mut clicked = outside('d', "shot.png", ExternalKind::Image);
+        clicked.external.as_mut().unwrap().agent_opened = false;
+        assert_eq!(answer(&answered(&mobile, clicked).await), "no_window");
 
         let mut page = view("landing", DisplayKind::Browser);
         page.url = Some("https://example.com/".into());
@@ -1990,8 +1976,7 @@ mod tests {
         assert_eq!(frames[0]["url"], "https://example.com/");
     }
 
-    /// Every reason a read can give is a state the phone words, a folder only
-    /// the closed desktop app may read among them.
+    /// Every reason a read can give is a state the phone words.
     #[test]
     fn an_outside_files_reason_becomes_the_state_the_phone_words() {
         for (reason, state) in [
