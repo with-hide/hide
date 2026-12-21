@@ -6313,24 +6313,28 @@ pub(crate) mod tests {
             };
             ingest(&mut guard);
             let recipient = guard.delivery_observations["recipient"].actor.clone();
-            let prepared = guard
-                .prepare_delivery(
-                    crate::node::TEST_NODE,
-                    "sender",
-                    &authority(&sender).context,
-                    None,
-                    Command::Send {
-                        target: "recipient".into(),
-                        intent: "urgent".into(),
-                        body: "urgent body".into(),
-                        kind: "request".into(),
-                        now: true,
-                        force: false,
-                    },
-                )
-                .unwrap();
             drop(guard);
-            let letter = prepared.run(Duration::from_secs(5)).unwrap();
+            let send = |intent: &str| {
+                let prepared = runtime
+                    .lock()
+                    .unwrap()
+                    .prepare_delivery(
+                        crate::node::TEST_NODE,
+                        "sender",
+                        &authority(&sender).context,
+                        None,
+                        Command::Send {
+                            target: "recipient".into(),
+                            intent: intent.into(),
+                            body: "urgent body".into(),
+                            kind: "request".into(),
+                            now: true,
+                            force: false,
+                        },
+                    )
+                    .unwrap();
+                prepared.run(Duration::from_secs(5)).unwrap()["id"].clone()
+            };
             let ask = || {
                 let prepared = runtime
                     .lock()
@@ -6353,14 +6357,18 @@ pub(crate) mod tests {
             // The next pass has read the engine and takes its catalog inputs
             // under the lock before it ingests.
             runtime.lock().unwrap().begin_catalog_coordinator();
-            assert_eq!(ask(), json!([letter["id"]]), "{point:?} before the ingest");
+            let before = send("before");
+            assert_eq!(ask(), json!([before]), "{point:?} before the ingest");
             let observed = runtime.lock().unwrap().delivery_observe_generation;
             ingest(&mut runtime.lock().unwrap());
             assert!(
                 runtime.lock().unwrap().delivery_observe_generation > observed,
                 "the ingest observed the pane again"
             );
-            assert_eq!(ask(), json!([letter["id"]]), "{point:?} after the ingest");
+            // The first letter is not handed again while its handover is
+            // checked.
+            let after = send("after");
+            assert_eq!(ask(), json!([after]), "{point:?} after the ingest");
             drop(worker);
         }
     }

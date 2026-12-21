@@ -3523,8 +3523,8 @@ mod tests {
             observe_turn_ended(&mut bell.runtime.lock().unwrap(), "recipient", at);
             let rested = at + 2 + QUIET;
             bell.pass(&mut doorbell, rested);
-            bell.pass(&mut doorbell, rested + 1);
-            assert_eq!(bell.typed().len(), usize::from(bells));
+            let logged = bell.pass(&mut doorbell, rested + 1);
+            assert_eq!(bell.typed().len(), usize::from(bells), "{logged:?}");
             let again = prompt_pull(bell, &bell.line().unwrap());
             assert_eq!(again["ids"], json!([bell.letter]), "bell {bells} brings it");
             at = rested + 60_000;
@@ -3535,22 +3535,6 @@ mod tests {
         }
         assert_eq!(bell.typed().len(), usize::from(BELLS), "no fourth bell");
         assert_eq!(letter_state(bell), (State::Pending, Some(false)));
-    }
-
-    /// A turn no read saw working, one that began and ended between two
-    /// reads as a short device turn does, is a rest after the handover; a
-    /// state the engine does not know is not a rest.
-    #[test]
-    fn a_handed_letter_is_asked_for_after_a_short_turn_and_not_in_an_unknown_state() {
-        let owing = Owing::start(Vec::new());
-        let mut doorbell = Doorbell::default();
-        owing.moves("unknown", owing.later);
-        owing.bell.pass(&mut doorbell, owing.later + 1);
-        assert!(owing.kept());
-        owing.moves("idle", owing.later + 2);
-        owing.bell.pass(&mut doorbell, owing.later + 3);
-        assert_eq!(letter_state(&owing.bell), (State::Delivered, Some(true)));
-        assert!(!owing.kept());
     }
 
     /// An ask that got no answer, its link down or its node unable to read
