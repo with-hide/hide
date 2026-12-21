@@ -79,6 +79,7 @@ A question the words say was answered, where that stop came before the line, is 
 An agent that goes on by itself after its turn, as when work it left running ended, answers no message: its reply crosses under the last message's id with an id of its own, joins the thread once and ends no talk, as a guest's of this machine does.
 
 A Hide that has only started refuses nothing for what it has not read yet (its agents' check, its worker, its bots or threads): it does not answer, so the message comes again under its id, and it tells no empty list of bots, which would say its Hide Bot is off.
+It tells its bots only once it takes a message for them, a check that always ends (the worker's first look gives every agent a state), and the calling daemon reads that list as the word to send at once what waits for that machine; the 30 seconds after which a message unanswered goes again stay for one that was lost.
 
 ### Calling, counting and refusing
 
