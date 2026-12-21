@@ -1,6 +1,6 @@
 # Files, questions and input from the phone
 
-- Code: `hided/src/mobile/looks.rs`, `hided/src/mobile/pace.rs`, `hided/src/mobile/html_look.rs`, `hided/src/mobile/ask.rs`, `hided/src/mobile/pane.rs`, `web/src/mobile/`
+- Code: `hided/src/mobile/looks.rs`, `hided/src/mobile/pace.rs`, `hided/src/mobile/look_budget.rs`, `hided/src/mobile/public_page.rs`, `hided/src/mobile/html_look.rs`, `hided/src/mobile/ask.rs`, `hided/src/mobile/pane.rs`, `web/src/mobile/`
 - Index: [0059-mobile-companion.md](../0059-mobile-companion.md)
 
 ## Files on the phone
@@ -12,7 +12,7 @@ The phone draws it in `look-frame.html` (`web/public/m/look-frame.html`), loaded
 The frame's policy lets a generated page run inline and CDN scripts, styles and fonts and its `data:` files, and refuses `connect-src`, forms, frames, workers and plugins, so nothing it runs talks back; the hosted release serves it with that policy as its header and `frame-ancestors 'self'` ([BUILD.md](../../BUILD.md#the-hosted-phone-release)).
 The wire of this is phone protocol 5.
 
-Text is capped at 1 MiB (the first 1 MiB, with `truncated`) and an image or a folded HTML document at 10 MiB (refused from the size the first frame reports, so it is never read whole).
+Text is capped at 1 MiB (the first 1 MiB, with `truncated`) and an image, a PDF or a folded HTML document at 10 MiB (refused from the size the first frame reports, so it is never read whole).
 The relay drops a phone whose eight-frame queue fills (`hide_relay_protocol::frame::MAX_QUEUED_FRAMES`), so a transfer is paced by the phone and never by a timer.
 The budget belongs to the connection, not to a request: one ledger per phone connection (`pace::Pace`, kept for the connection's life beside its transfer) counts what is out to the phone.
 A phone that confirms every message (`ack`) paces a View's frames with every other message the connection sends, under one window ([Who paces what](../../relay-protocol/routing.md#who-paces-what)); a frame of a transfer a later one replaced is not sent.
@@ -85,6 +85,32 @@ hided follows the agent's open calls in its session's thread (`mobile/calls.rs`,
 A `conversation` frame of `reset` or `append` then carries `running`, `{kind: "command", since_ms}` while the agent works with a command open (from the later of the call's record and the agent's last change of state, so a command allowed after waiting counts from the allowing) `{kind: "unknown", since_ms: null}` while the list is full and none of the calls it kept runs a command, since one it did not keep may, and `null` otherwise, and a change of it with no new message is an `append` of no message; the phone counts the clock on the desktop's working line (`명령 실행 중 · 42초`), and for `unknown` shows no working line.
 The waiting command reaches the phone in the `ask` frame below, its first two lines and at most 200 characters, marked when cut; the rest of it, which may name a secret, stays on the Mac.
 A device's pane has no conversation here, so it has neither: [INSTALL.md](../../INSTALL.md#what-each-system-supports).
+
+### Changed lines
+
+The phone reads the changed lines of a change list's file, which mobile-companion-ui D-10 and D-16 kept on the computer until 2026-12-21 (operator decision, mission-177).
+`look_code` names the View and the pane or thread as `look_open` does, with `list`, the request id of the `look_changes` that listed the file, and `file`, its place in that list; a field beyond those is refused as `look_open`'s is, so the phone still names no path.
+hided keeps the paths of the last list it sent on each connection (`looks::SentList`) and nothing else of it: another list, a place it does not have, a reconnected phone's older list or a file no longer changed is `look_result` `list_changed`, and the phone reads the list again.
+The View has to be open for that pane now, as for any read.
+The lines come from the read a window's diff View makes (`PreparedChanges::read_diff`, `changes::read`), so they are taken against the same side, by the node of the machine that holds the checkout, under the host's cap for one diff (`MAX_DIFF_BYTES`, 256 KiB).
+They leave as a `look_head` of mode `diff`, its chunks and a `look_end`: the unified diff from its first hunk on, which holds each line's number, kind and text and none of the names above it, cut at its last whole line with `truncated` when the diff passed the cap.
+The phone numbers them with the desktop's own reader (`patchLines`, `web/src/editor/patch.ts`).
+A file with no line to show, a rename or a mode, is an empty read; one Git took as binary is `look_result` `binary`; and a diff Git could not take is `unavailable`.
+The computer says it answers with `look_code` in its `hello`; to an older one the phone sends nothing and its list is names and counts, as an older phone's is from a newer computer.
+The computer sends one read at a time, so the phone asks the files it opens one after another (`openLookFile`, `web/src/mobile/connection.ts`) and keeps each file's lines, or why it has none, beside the list.
+
+### PDFs
+
+A PDF of a checkout, or an outside file an agent opened, is sent whole as a `look_head` of mode `pdf` up to the image cap, `too_large` past it, and `other` when its first kilobyte is not a PDF's.
+A phone that draws one says `pdf` in its first frame (`looks::Reads`) and is told the kind `pdf` in its list; any other is told `other` and sent no byte, since an older bundle has no icon, word or drawing for the kind.
+The 10 MiB is what a phone is sent, not what opens: `contracts/outside-kinds.json` decides which outside file opens on the desktop and up to what size (256 MiB), and one larger than the phone's cap opens there and is only named here.
+
+### A page on the internet
+
+A page's row says `public` when the phone may open the address itself, and then carries it whole; the computer judges it (`public_page.rs`) and the phone decides nothing.
+It is an `https` address with no name or password in it, of a host that is not this machine's or a private network's by the desktop's own rule (`isLocalNetworkHost`, `web/src/loopbackHost.ts`; `contracts/local-network-hosts.json` holds the two equal) nor a tailnet's (`.ts.net`), up to 2,000 bytes.
+Any other page keeps the picture the desktop app takes of it.
+A name is judged as it is written and never looked up, so a name that resolves to a private address is offered and fails on the phone, which asks its own network and nothing of this computer.
 
 ## Questions, terminal rows and input
 
