@@ -61,7 +61,7 @@ import { CardWaits, DeskBotAskCard, questionFolded, type QuestionFold } from "./
 import { BotWordNames, DropLine, GuestLine, TalkBackLine, useTalkBots, type ChatTalk } from "./bot-talk";
 import { cardWaitsFor, cardWords, refusedWords, type DeviceRow } from "../../deviceBots";
 import { BotMention, botMentionParts } from "./bot-mention";
-import { guestNotice, tagWords, type MessageTag } from "../../botTalk";
+import { cardBot, guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
 import { bringToMiddle } from "../conversation/bring-to-middle";
@@ -1392,6 +1392,10 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     return of?.device ? { name: of.name, device: of.device } : null;
   };
   const waitsOf = (id: string | undefined) => cardWaitsFor(id, talkBots, threadRow);
+  const askedBy = (item: Extract<DeskItem, { kind: "ask" }>) => {
+    const id = cardBot(item, talk ?? null);
+    return id === undefined ? undefined : talkBots.find((one) => one.id === id)?.name;
+  };
   // A guest's card is its own message, as its answer is; the lead's stands in its message.
   const cardWriter = (id: string | undefined, at: number | null) => (talk && id !== undefined && id !== talk.seat ? { key: `talk:${id}`, talkBot: id, at, agent: null } : null);
   // The question `3번 더` stands on: the newest one still waiting.
@@ -1640,7 +1644,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "ask":
         // A talk that used its count up asks in its starting bot's name, `3번 더` on its newest question (PRD bot-to-bot-talk 4).
       {
-        const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : talk?.asker?.item === item.id ? talk.names(talk.asker.bot) : (bot?.name || posts?.bot || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
         // Standing alone between messages, it takes the messages' inset.
         return item.id === lastAsk || standsAlone(item) ? <div className="px-lg py-sm">{card}</div> : card;
       }

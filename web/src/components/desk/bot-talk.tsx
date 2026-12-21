@@ -90,7 +90,7 @@ export type ChatTalk = {
   tags: ReadonlyMap<number, MessageTag>;
   /** The reply that concluded the talk, and the conversation its conclusion went back to (`↩ 결론을 … 가져갔어요`). */
   back: { item: number; to: string; used: number; total: number } | null;
-  /** The question that waits in it from a bot not the one taking its messages (its guest): its card's item and that bot (`asks[].asker`). */
+  /** The question asked in it, read or not, whose line names who asks (`questionLine`): its card's item and that bot. */
   asker: { item: number; bot: string } | null;
   /** The talk used its count up: the bot whose question heads the card, and `3번 더` while the core says it stands. */
   out: { starter: string; used: number; more: (() => Promise<TalkMoreAnswer>) | null } | null;
@@ -114,7 +114,7 @@ export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[]
   };
 }
 
-/** A question of 내 차례 another bot asks in a thread, as its card there reads it: the card's item and the bot (`asker`). */
+/** A question another bot asks in a thread, from its line (`questionLine`), as its card there reads it: the card's item and the bot (`asker`). */
 export function askerOf(ask: { id: string; asker?: string } | null): ChatTalk["asker"] {
   const item = ask?.asker ? deskAskItem(ask.id) : null;
   return item !== null && ask?.asker ? { item, bot: ask.asker } : null;

@@ -116,6 +116,36 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
   }
 });
 
+// mission-175 d1, the desktop's test of the same name in `DeskScreen.test.tsx`: the phone reads the same two lists.
+it.each([
+  { from: "another device", asker: { id: "core:mini:bot:b2", name: "Build" }, on: { device_id: "mini", device: "Mac mini" }, line: "Build on Mac mini" },
+  { from: "this computer", asker: { id: "notes", name: "Bot notes" }, on: null, line: "Bot notes" },
+])("names the guest of $from that asks on its question card and on the thread's line, waiting and read", async ({ asker, on, line }) => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    const device = on ? { ...asker, ...on } : null;
+    const held = row(12, { participants: [{ bot: "deploy", role: "lead", state: "done" }, { bot: asker.id, role: "guest", state: "done" }], ...(device ? { device_bots: [device] } : {}) });
+    const ask: PhoneBotAsk = { ...ASK, asker: asker.id, ...(device ? { device_bot: device } : {}) };
+    const lists = (asks: PhoneBotAsk[], resting: PhoneBotAsk[]) => serve({ ...BOTS, rows: [held], asks, resting } as ServerFrame);
+    await lists([ask], []);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    const said = () => q('[data-desk-line="12"]')!.textContent;
+    expect(said()).toContain(`${line} @me: Make a new signing key?`);
+    await lists([], [ask]);
+    expect(said()).toContain(`${line} · Make a new signing key?`);
+    await click('[data-desk-line="12"] [data-desk-line-open]');
+    const asked = page();
+    await answer({ ok: true, value: { ...asked, row: held, items: asked.items.map((item) => (device ? { ...item, bot: asker.id } : item)) } as PhoneThreadPage });
+    const head = () => q('[data-desk-ask-card="waiting"]')!.getAttribute("aria-label");
+    expect(head()).toBe(`${asker.name} asks you`);
+    await lists([ask], []);
+    expect(head()).toBe(`${asker.name} asks you`);
+  } finally {
+    await unmount();
+  }
+});
+
 it("tells a computer that reads open threads which one its page shows, and marks none itself", async () => {
   const { serve, click, answer, unmount } = await connect(false, { thread_look: true });
   const told = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_viewing" || message.type === "bot_seen");

@@ -164,7 +164,7 @@ function devicePhoneState(state: DevicePhoneScene) {
   const room: BotPage = { thread: talk, page: { row: lasting, head: { item: 1, text: "1.6 변경 내역 정리해 줘.", mentions: [], files: [], at_unix_ms: held.at }, items: phoneItems([{ kind: "reply", id: 2, agent: "claude", text: "정리했어요. 어젯밤 빌드 결과만 확인하면 돼요.", at_ms: held.at, state: "done", thought_ms: null, mentions: [], missions: [] }]), more: false, queued: [] }, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false };
   return {
     tab: "agents" as const, botOpen: "hide", threadOpen: thread, botTalks: true, botApprovals: true,
-    bots: { bots: [{ ...TALK_BOTS[0]!, conversation: { number: talk, rev: 1, row: lasting } }, TALK_BOTS[1]!], agents: BOT_AGENTS, rows: thread === null ? [] : [row], omitted: 0, asks, unreadable: false, device_bots: held.row.device_bots },
+    bots: { bots: [{ ...TALK_BOTS[0]!, conversation: { number: talk, rev: 1, row: lasting } }, TALK_BOTS[1]!], agents: BOT_AGENTS, rows: thread === null ? [] : [row], omitted: 0, asks: held.read ? [] : asks, resting: held.read ? asks : [], unreadable: false, device_bots: held.row.device_bots },
     botTalk: room,
     botPage: thread === null ? null : { thread, page, state: "ok" as const, stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false },
     botDrafts: (moment === "device-call" ? { "bot:hide": { text: "@" } } : {}) as Record<string, BotDraft>,

@@ -1705,6 +1705,26 @@ describe("Hide Bot's room", () => {
     }
   });
 
+  // mission-175 d1: a question a bot asks in another bot's thread moves from `asks` to `resting` once read, and its card and
+  // the thread's line go on naming the bot that asks, a guest of this machine, which its card does not name, as one of another.
+  it.each([
+    { from: "another device", bot: { id: "core:mini:bot:b2", name: "Build" }, device: { device_id: "mini", device: "Mac mini" }, line: "Build on Mac mini" },
+    { from: "this machine", bot: { id: "mk", name: "Marketing" }, device: null, line: "Marketing" },
+  ])("names the guest of $from that asks on its question card and on the thread's line, waiting and read", async ({ bot, device: on, line }) => {
+    const device = on ? { ...bot, ...on } : null;
+    const section = { ...desk(), bots: [{ id: "hide", name: "Planner", default: true, look: null, photo: null }, ...(device ? [] : [{ ...bot, default: false, look: null, photo: null }])] } as unknown as DeskSection;
+    const card: DeskItem = { kind: "ask", id: 9, question: "Delete the log?", choices: ["Delete it", "Keep it"], session: null, at_ms: 1, answer: null, ...(device ? { bot: bot.id } : {}) };
+    const held = thread([card], { row: { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: bot.id, role: "guest", state: "done" }], ...(device ? { device_bots: [device] } : {}) } });
+    await render(section, undefined, held);
+    const ask: DeskThreadAsk = { id: "desk:1:9", thread: 1, bot: "hide", title: "first post", since_unix_ms: 1, ask: { kind: "bot", line: "Delete the log?" }, asker: bot.id, ...(device ? { device_bot: device } : {}) };
+    const says = async (lists: Pick<DeskThreadsSection, "asks" | "resting">) => {
+      await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, ...lists } }));
+      return [document.body.querySelector(`${OPEN} [data-desk-ask-card="waiting"]`)!.getAttribute("aria-label"), document.body.querySelector("[data-desk-line='1']")!.textContent];
+    };
+    expect(await says({ asks: [ask], resting: [] })).toEqual([`${bot.name} asks you`, expect.stringContaining(`${line} @me: Delete the log?`)]);
+    expect(await says({ asks: [], resting: [ask] })).toEqual([`${bot.name} asks you`, expect.stringContaining(`${line} · Delete the log?`)]);
+  });
+
   it("lets a reply the agent could not take go from the box, since the core keeps it first in the held line (B6)", async () => {
     setReplyDraft("ask @session(w1:p2 fixer)", [fixer]);
     await render(desk("ready", false), undefined, thread());

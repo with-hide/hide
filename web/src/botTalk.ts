@@ -31,6 +31,20 @@ export const askBot = <A extends { bot?: string | null; asker?: string }>(ask: A
 /** Whether question `ask` stands in thread `thread`. */
 export const asksIn = (ask: { thread: number; in_thread?: number }, thread: number): boolean => askThread(ask) === thread;
 
+/** The line of the question card a bot of thread `thread` put up, waiting (`asks`) or read and left (`resting`), while it names who asks; none otherwise. */
+export function questionLine<A extends { thread: number; in_thread?: number; asker?: string; ask: { kind: string } }>(lists: { asks?: readonly A[]; resting?: readonly A[] } | null | undefined, thread: number): A | null {
+  const asks = (one: A) => one.ask.kind === "bot" && one.asker !== undefined && asksIn(one, thread);
+  return lists?.asks?.find(asks) ?? lists?.resting?.find(asks) ?? null;
+}
+
+/**
+ * Who asks question card `item`: the bot of another device the card names, else the one its line names (`asker`, of
+ * `questionLine`), else the bot that started a talk that used its count up; none for the bot that takes the thread's messages.
+ */
+export function cardBot(item: { id: number; bot?: string }, talk: { asker: { item: number; bot: string } | null; out: { starter: string } | null } | null): string | undefined {
+  return item.bot ?? (talk?.asker?.item === item.id ? talk.asker.bot : talk?.out?.starter);
+}
+
 /** The bot that takes a thread's messages with no `@`: its lead, else its room's bot. */
 export function seatBot(row: Pick<TalkRow, "bot" | "lead">): string {
   return row.lead ?? rowBot(row);
@@ -191,17 +205,19 @@ export function backTo(row: TalkRow): string {
 /**
  * What a thread's line says while more than its room's bot takes part (frames 2, 3, 5, 7): a talk that used its count up
  * asks the person to decide, a concluded one says between whom and how many times, a guest at work says it is in it,
- * and any other words lead with the bot that takes the thread's messages, `<bot>이 @나: …` for its question.
+ * and any other words lead with the bot whose they are, `<bot>이 @나: …` for its question: `asker` while they are what a
+ * bot asks, read or not, else the bot that takes the thread's messages.
  */
-export function talkLineWords(row: TalkRow & Pick<DeskThreadRow, "state">, words: LineWords, names: BotNames, t: TFunction<"translation">, language: string): LineWords {
+export function talkLineWords(row: TalkRow & Pick<DeskThreadRow, "state">, words: LineWords, names: BotNames, t: TFunction<"translation">, language: string, asker: string | null = null): LineWords {
   if (!row.participants?.length || words.turn) return words;
   const talk = row.talk;
   const lead = names(seatBot(row));
+  const by = asker === null ? lead : names(asker);
   if (talk?.out) return { tone: "ask", text: t("botTalk.line.out", { count: talk.used }), turn: null };
-  if (words.tone === "ask") return words.text ? { ...words, text: t("botTalk.line.asks", { subject: withParticle(lead, "subject", language), line: words.text }) } : words;
+  if (words.tone === "ask") return words.text ? { ...words, text: t("botTalk.line.asks", { subject: withParticle(by, "subject", language), line: words.text }) } : words;
   const second = secondBot(row);
   if (talk?.ended !== undefined && second) return { ...words, text: t("botTalk.line.ended", { a: names(second.bot), b: lead, count: talk.used }) };
   const guest = second?.role === "guest" ? row.participants.find((one) => one.bot === second.bot) : undefined;
   if (guest && (guest.state === "working" || guest.state === "thinking")) return { tone: "quiet", text: `${lead} · ${t("botTalk.line.with", { subject: withParticle(names(guest.bot), "subject", language) })}`, turn: null };
-  return words.text ? { ...words, text: `${lead} · ${words.text}` } : words;
+  return words.text ? { ...words, text: `${by} · ${words.text}` } : words;
 }

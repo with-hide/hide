@@ -5,12 +5,12 @@
 import type { TFunction } from "i18next";
 import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
-import { seatBot, talkLineWords, type BotNames } from "./botTalk";
+import { askBot, seatBot, talkLineWords, type BotNames } from "./botTalk";
 import { deviceLine } from "./deviceBots";
 import { previewText } from "./deskThreads";
 import { missionCounts } from "./missions";
 import { deskAskLine, type AskOf } from "./ownAsks";
-import type { DeskItem, DeskLiveTurn, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection, Mission } from "./snapshot";
+import type { DeskItem, DeskLiveTurn, DeskThreadAsk, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection, Mission } from "./snapshot";
 import { childHold, childMissionLine, childSessionsLine } from "./threadChildWork";
 
 /** Bot `bot`'s lasting conversation; null before its first message. */
@@ -98,8 +98,8 @@ export function shownLines(rows: readonly DeskThreadRow[], open: number | null, 
   return { shown, folded: rows.length - shown.length };
 }
 
-/** What a line reads of its thread's 내 차례 line: the words, and since when. */
-export type LineAsk = AskOf & { since_unix_ms: number };
+/** What a line reads of its thread's 내 차례 line: the words, who asks, and since when. */
+export type LineAsk = AskOf & Pick<DeskThreadAsk, "bot" | "asker"> & { since_unix_ms: number };
 
 /** How a line reads: the colour its second line takes, and whether its title stands back. */
 export type LineTone = "ask" | "read" | "stop" | "quiet";
@@ -128,7 +128,9 @@ export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting
     // Its card on another device, and work that went with one, say whole what they ask (PRD bot-other-device, frames 3 and 5).
     if (own.tone === "ask" && (at.ask?.lost || (at.ask?.device_bot && at.ask.ask.kind === "approval"))) return own;
   }
-  return talkLineWords(row, own, at.talk.names, t, at.talk.language);
+  // The ask the words are (`ownLineWords`): one waiting, else one read and left; what holds the thread up is no bot's.
+  const asked = heldUp(row) === null ? (at.ask ?? at.resting) : null;
+  return talkLineWords(row, own, at.talk.names, t, at.talk.language, asked ? (askBot(asked) ?? null) : null);
 }
 
 /**
