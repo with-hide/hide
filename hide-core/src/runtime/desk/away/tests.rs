@@ -49,6 +49,8 @@ struct Wire {
     there: Weak<Mutex<Runtime>>,
     /// How the other core knows this one.
     here: String,
+    /// How often this core woke its daemon to read what waits.
+    woke: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl CoreLink for Wire {
@@ -83,7 +85,9 @@ impl CoreLink for Wire {
         there.desk_thread_end_call(loaded);
         called.map(|(value, _)| value)
     }
-    fn outbox_moved(&self) {}
+    fn outbox_moved(&self) {
+        self.woke.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 struct Side {
@@ -91,6 +95,8 @@ struct Side {
     /// Whether this machine's own record lets the other open it, which its
     /// daemon reads as each message comes.
     granted: std::cell::Cell<bool>,
+    /// How often its core woke its daemon (`Wire::woke`).
+    woke: Arc<std::sync::atomic::AtomicUsize>,
     orders: Receiver<Order>,
     root: tempfile::TempDir,
 }
@@ -103,6 +109,7 @@ impl Side {
         Self {
             runtime: Arc::new(Mutex::new(runtime)),
             granted: std::cell::Cell::new(false),
+            woke: Arc::default(),
             orders,
             root,
         }
@@ -258,6 +265,11 @@ impl Side {
                 .map(|bot| (bot.name.clone(), bot.unreachable))
                 .collect()
         })
+    }
+
+    /// Whether this core woke its daemon since the last look.
+    fn woke(&self) -> bool {
+        self.woke.swap(0, std::sync::atomic::Ordering::SeqCst) > 0
     }
 
     /// The next turn a seat was ordered to run.
@@ -437,6 +449,7 @@ impl Pair {
             let wire = Wire {
                 there: Arc::downgrade(&there.runtime),
                 here: key,
+                woke: Arc::clone(&here.woke),
             };
             here.with(|runtime| runtime.set_core_link(Arc::new(wire)));
         }

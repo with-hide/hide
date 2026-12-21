@@ -17,7 +17,7 @@ function endsInL(name: string): boolean {
   return code >= 0 && code < 11_172 ? code % 28 === 8 : /[178l]/iu.test(last);
 }
 
-const PARTICLE = { subject: ["이", "가"], with: ["과", "와"], toward: ["으로", "로"], if: ["이면", "면"] } as const;
+const PARTICLE = { subject: ["이", "가"], object: ["을", "를"], with: ["과", "와"], toward: ["으로", "로"], if: ["이면", "면"] } as const;
 
 /** `name` with the particle `role` takes after it in Korean; the name alone in any other language. */
 export function withParticle(name: string, role: keyof typeof PARTICLE, language: string): string {

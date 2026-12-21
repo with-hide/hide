@@ -233,8 +233,11 @@ impl Runtime {
     pub(crate) fn desk_bots_told(&self, key: &str) -> Option<Vec<Bot>> {
         self.desk_calling_device(key).ok()?;
         match self.desk_posts() {
-            // Told once it stands: an empty list says Hide Bot is off.
+            // Told once it stands: an empty list says Hide Bot is off. And
+            // once a message for them is taken, since the list is the other
+            // machine's word to send at once what waits (`desk_bots_ready`).
             super::DeskPosts::Waking => None,
+            super::DeskPosts::On if self.desk_bots_starting() => None,
             super::DeskPosts::On if self.desk.bots.unreadable.is_none() => {
                 Some(self.desk_own_bots())
             }
@@ -441,6 +444,31 @@ impl Runtime {
     pub(super) fn desk_asks_cross(&self, key: &str) -> bool {
         self.peer_keyed(key)
             .map_or(true, |machine| !machine.connected || machine.bot_asks)
+    }
+
+    /// Whether a message to one of this machine's bots would still be refused
+    /// as [`STARTING`]: its Hide has just started and reads their agents.
+    /// It ends: the kit's first check answers, and the worker's first look
+    /// tells a state for every agent, none of them `Checking`, and for one it
+    /// was installing then, once that install ends (`worker::check`, `look`).
+    fn desk_bots_starting(&self) -> bool {
+        self.desk
+            .bots
+            .list
+            .live()
+            .any(|bot| self.desk_bot_starting(None, &bot.id))
+    }
+
+    /// The machines that call this one's bots are told them once a message
+    /// for them is taken (`desk_bots_told`), which they read as the word to
+    /// send at once what this machine did not take while it started: wakes
+    /// the daemon to tell them, run wherever an agent's check ends. A list
+    /// they were told already is not told again, so a wake that finds it
+    /// unchanged sends nothing.
+    pub(in crate::runtime) fn desk_bots_ready(&self) {
+        if !self.desk_bots_starting() {
+            self.desk_peers_wake();
+        }
     }
 
     /// Whether what a message to bot `bot` rests on is still being read,
@@ -1040,6 +1068,9 @@ impl Runtime {
             said.end = Some(end(bots::end_id(&said.id)));
         }
         self.desk.threads.line_changed(line);
+        // What it ended with goes now: a seat whose doing did not move, as
+        // one whose question still stands, tells nothing else that would.
+        self.desk_peers_wake();
     }
 
     /// The turn of hidden seat `line` ended with item `reply`; `done` when
@@ -1070,6 +1101,7 @@ impl Runtime {
                 }));
             }
             self.desk.threads.line_changed(line);
+            self.desk_peers_wake();
         }
     }
 

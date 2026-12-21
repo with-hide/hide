@@ -6,9 +6,10 @@
 
 import type { TFunction } from "i18next";
 import { rowBot } from "./deskBots";
+import { unreachableWords, withDeviceBots, type DeviceRow, type TalkBotFace } from "./deviceBots";
 import { withParticle } from "./i18n/particle";
 import type { LineWords } from "./talkLines";
-import type { DeskBot, DeskItem, DeskThreadRow } from "./snapshot";
+import type { DeskBot, DeskBotUnreachable, DeskDeviceBot, DeskItem, DeskThreadRow } from "./snapshot";
 
 /** What these rules read of a thread's row. */
 export type TalkRow = Pick<DeskThreadRow, "bot" | "lead" | "participants" | "talk">;
@@ -51,12 +52,21 @@ export function headFaceBot(row: TalkRow): string | null {
   return row.participants?.length ? seatBot(row) : null;
 }
 
-
 /** A bot as the `@` list reads it: its id, its face and name, and its role's first sentence. */
 export type ListedBot = Pick<DeskBot, "id" | "name" | "default" | "look"> & { photo?: DeskBot["photo"]; role?: string | null };
 
-/** One bot of the `@` menu's 봇 group: dimmed when the thread already holds two bots and this one is not among them. */
-export type MentionBot<B extends ListedBot = DeskBot> = { bot: B; dimmed: boolean };
+/**
+ * One bot of the `@` menu's 봇 group. `dimmed` says why it cannot be picked: the thread already holds two bots and this
+ * one is not among them (`full`), or it lives on a device no message reaches now.
+ */
+export type MentionBot = { bot: TalkBotFace; dimmed: "full" | DeskBotUnreachable | null };
+
+/** What the menu says at the end of a bot's line: why it is dimmed, else its role, led by its device's name when it lives on another. */
+export function mentionBotWords({ bot, dimmed }: MentionBot, t: TFunction<"translation">, language: string): string {
+  if (dimmed === "full") return t("botTalk.menu.full");
+  if (dimmed) return unreachableWords({ ...bot, unreachable: dimmed }, t, language);
+  return [bot.device, bot.role].filter(Boolean).join(" · ");
+}
 
 /** What the `@` menu reads of the threads this window holds to know which bots were called, and when. */
 export type CalledRow = Pick<DeskThreadRow, "bot" | "lead" | "participants" | "last_at_unix_ms">;
@@ -75,27 +85,30 @@ function lastCalls(rows: readonly CalledRow[]): ReadonlyMap<string, number> {
 export type MentionPlace = { room: string } | { row: TalkRow };
 
 /**
- * The `@` menu's 봇 group (PRD 3, `@` 메뉴): in a room every other bot, which a pick opens a new thread with; in a thread
+ * The `@` menu's 봇 group (PRD 3, `@` 메뉴), this machine's bots and the ones of the devices it opens in one list: in a room
+ * every other bot, which a pick opens a new thread with; in a thread
  * every bot, the one taking its messages first so `@lead @guest` reaches both once (`@lead` alone goes as a message with
  * no `@` does), then the other one taking part, a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
  * The rest stand by when each was last called in `rows`, the threads this window holds, newest first, and one never
- * called there after them in Hide's own order (operator 2026-12-21).
- * What follows `@` finds a bot by its name or its role. None while Hide has one bot alone, which no `@` of a bot would
- * change, nor from a core that cannot take a bot's `@`.
+ * called there after them in Hide's own order (operator 2026-12-21); one no message reaches now stands dimmed after every
+ * other, and one its device keeps no more is not listed (PRD bot-other-device 3).
+ * What follows `@` finds a bot by its name, its role or its device's name. None while there is one bot alone, which no `@`
+ * of a bot would change, nor from a core that cannot take a bot's `@`.
  */
-export function mentionBots<B extends ListedBot = DeskBot>(desk: { bots?: readonly B[]; bot_talk?: boolean } | null | undefined, place: MentionPlace, query: string, rows: readonly CalledRow[] = []): MentionBot<B>[] {
-  if (!botTalkOn(desk) || (desk?.bots?.length ?? 0) < 2) return [];
+export function mentionBots(desk: { bots?: readonly ListedBot[]; device_bots?: readonly DeskDeviceBot[]; bot_talk?: boolean } | null | undefined, place: MentionPlace, query: string, rows: readonly CalledRow[] = []): MentionBot[] {
+  if (!desk || !botTalkOn(desk)) return [];
+  const listed = withDeviceBots((desk.bots ?? []).map((bot) => ({ ...bot, photo: bot.photo ?? null })), desk.device_bots).filter((bot) => bot.unreachable !== "gone");
+  if (listed.length < 2) return [];
   const needle = query.toLocaleLowerCase();
-  const hit = (bot: B) => !needle || bot.name.toLocaleLowerCase().includes(needle) || (bot.role ?? "").toLocaleLowerCase().includes(needle);
+  const hit = (bot: TalkBotFace) => [bot.name, bot.role, bot.device].some((words) => words?.toLocaleLowerCase().includes(needle));
   const calls = lastCalls(rows);
-  const bots = (desk?.bots ?? []).filter(hit).sort((a, b) => (calls.get(b.id) ?? 0) - (calls.get(a.id) ?? 0));
-  if ("room" in place) return bots.filter((bot) => bot.id !== place.room).map((bot) => ({ bot, dimmed: false }));
-  const lead = seatBot(place.row);
-  const taking = (place.row.participants ?? []).map((one) => one.bot);
-  const full = taking.length >= 2;
-  const standing = (bot: B) => (bot.id === lead ? 0 : taking.includes(bot.id) ? 1 : 2);
-  return [...bots].sort((a, b) => standing(a) - standing(b))
-    .map((bot) => ({ bot, dimmed: full && bot.id !== lead && !taking.includes(bot.id) }));
+  const lead = "row" in place ? seatBot(place.row) : null;
+  const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
+  const takes = (bot: TalkBotFace) => bot.id === lead || taking.includes(bot.id);
+  const standing = (bot: TalkBotFace) => (bot.unreachable ? 3 : bot.id === lead ? 0 : takes(bot) ? 1 : 2);
+  return listed.filter((bot) => hit(bot) && !("room" in place && bot.id === place.room))
+    .sort((a, b) => standing(a) - standing(b) || (calls.get(b.id) ?? 0) - (calls.get(a.id) ?? 0))
+    .map((bot) => ({ bot, dimmed: bot.unreachable ?? (taking.length >= 2 && !takes(bot) ? "full" : null) }));
 }
 
 /**
@@ -114,12 +127,17 @@ export function boxWords(row: TalkRow, names: BotNames, t: TFunction<"translatio
   return t("botTalk.box.lead", { name: lead });
 }
 
-/** What a thread's head says after its number (frames 2, 3, 7): who answers, who called it, who joined; none for its room's bot alone. */
-export function headWords(row: TalkRow, names: BotNames, t: TFunction<"translation">, language: string): string | null {
+/**
+ * What a thread's head says after its number (frames 2, 3, 7): who answers, who called it, who joined; none for its room's
+ * bot alone. `names` says a bot of another device by its device too, and a thread one of them leads alone names it in place
+ * of `… 답해요` (`맥미니의 빌드`, PRD bot-other-device frame 2).
+ */
+export function headWords(row: TalkRow & DeviceRow, names: BotNames, t: TFunction<"translation">, language: string): string | null {
   if (!row.participants?.length) return null;
   const second = secondBot(row);
   if (second?.role === "caller") return t("botTalk.head.called", { subject: withParticle(names(second.bot), "subject", language) });
   if (second?.role === "guest") return t("botTalk.head.joined", { name: names(second.bot) });
+  if (row.device_bots?.some((bot) => bot.id === seatBot(row))) return names(seatBot(row));
   return t("botTalk.head.leads", { subject: withParticle(names(seatBot(row)), "subject", language) });
 }
 
@@ -147,7 +165,8 @@ export function messageTags(items: readonly DeskItem[], row: TalkRow): ReadonlyM
       else if (item.call) tags.set(item.id, { kind: "woke", n: item.call.n });
     } else if (item.kind === "reply") {
       if (talk?.ended === item.id) tags.set(item.id, { kind: "end" });
-      else if (item.bot) tags.set(item.id, { kind: "called" });
+      // A bot of another device names itself on every reply, the lead's own included.
+      else if (item.bot && item.bot !== seatBot(row)) tags.set(item.id, { kind: "called" });
     }
   }
   return tags;

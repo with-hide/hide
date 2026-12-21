@@ -335,6 +335,28 @@ fn a_question_stands_in_the_calling_thread_and_its_answer_wakes_the_bot_there() 
     assert_eq!(pair.carry(), []);
 }
 
+/// The bot writes on after its question crossed, so what its seat does
+/// moves no more: the turn's end still wakes the daemon, and its words stand
+/// under the question before the person answers it, not with their answer.
+#[test]
+fn what_a_bot_writes_after_its_question_crossed_goes_before_the_answer() {
+    let pair = Pair::start();
+    let (thread, turn, seat, caller) = pair.at_work("정리해 줘");
+    pair.mini
+        .asks_person(&caller, "어느 폴더를 지울까요?", &["11월", "12월"], None)
+        .unwrap();
+    pair.carry();
+    assert_eq!(questions(&pair.mac.items(thread)).len(), 1);
+    pair.mini.woke();
+    pair.mini
+        .ends(seat, &turn, "질문을 올렸어요.", TurnOutcome::Done);
+    assert!(pair.mini.woke(), "the turn's end wakes the daemon");
+    pair.carry();
+    let items = pair.mac.items(thread);
+    assert_eq!(replies(&items).last().unwrap().1, "질문을 올렸어요.");
+    assert_eq!(questions(&items).len(), 1, "still asked");
+}
+
 /// A bot's next question takes the place of the one it asked before, on both
 /// sides; and one answered with `3번 더` waits there no more either.
 #[test]

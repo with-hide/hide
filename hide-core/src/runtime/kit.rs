@@ -2021,6 +2021,7 @@ impl Runtime {
         if device_id == self.node.as_str() {
             self.desk_catalog_moved();
             self.compose_added_agents();
+            self.desk_bots_ready();
         }
         true
     }

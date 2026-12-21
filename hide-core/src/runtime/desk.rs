@@ -4311,6 +4311,7 @@ impl Runtime {
                 if !changed {
                     return false;
                 }
+                self.desk_bots_ready();
                 self.compose_agent_commands();
             }
             Report::Installing { adapter, asked } => {

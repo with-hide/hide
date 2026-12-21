@@ -14,14 +14,15 @@ import { signInStart } from "./agentProfiles";
 import { AuthorFace, authorKey, authorMine, postName } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
-import { asksIn, boxWords, type MentionPlace } from "./botTalk";
-import { askerOf, TalkBar, talkMore, useBotWords, useChatTalk } from "./components/desk/bot-talk";
+import { asksIn, boxWords, seatBot, type MentionPlace } from "./botTalk";
+import { deviceAtWork, deviceLine, seatAway, workUnheard } from "./deviceBots";
+import { askerOf, TalkBar, talkMore, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { questionFoldOf } from "./components/desk/bot-ask-card";
 import { DeskChat, DeskUserMessage, TalkSpeakingTurn, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
 import { useTalkAnswers } from "./voice/talk";
-import { DeskComposer } from "./components/desk/desk-composer";
+import { DeskAgentBar, DeskComposer } from "./components/desk/desk-composer";
 import { SwitchAgentBar } from "./components/desk/switch-bar";
 import { FileDropZone } from "./components/desk/file-drop";
 import type { MentionInputHandle } from "./components/desk/mention-input";
@@ -57,6 +58,9 @@ import { useThreadEdges } from "./threadHistory";
 import { useUiStore } from "./ui";
 import { useConversationFoot } from "./useConversationFoot";
 import { pageLooked } from "./viewFocus";
+
+/** A bar that shows what a bot of another device runs on picks nothing. */
+const noPick = () => undefined;
 
 /** What the room opens from a conversation (`RoomActions` in `DeskScreen.tsx`), as far as the conversation itself presses it. */
 export type TalkOpens = { pane: (pane: string | null, how?: { answer?: boolean }) => void; mission: (mission: string) => void };
@@ -337,7 +341,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback
   // 1 c3); waiting, it counts from the oldest message that waits, a reply's or a first one's (mission-132).
   const waitingSince = page?.queued[0]?.at_ms ?? (page && row?.replies === 0 ? page.head.at_unix_ms : null);
-  const turnLine = useMemo(() => (row ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince]);
+  // A thread whose bot's device is away says so in place of the work it cannot hear of (`DropLine`, PRD bot-other-device).
+  const turnLine = useMemo(() => (row && !workUnheard(row, seatBot(row)) ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince]);
   // The agent opens ahead of the message being written (mission-132).
   const preparing = useShellStore((s) => (thread !== null && (s.deskLive?.opening?.threads.includes(thread) ?? false)) || (target.kind !== "thread" && (s.deskLive?.opening?.bots.includes(target.bot) ?? false)));
   const started = page?.agent ?? row?.agent ?? null;
@@ -348,8 +353,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // The bot its replies are written as, its lead where another bot leads it (PRD bot-to-bot-talk 3), and the agent a
   // message that names none ran on.
   const leadBot = row?.lead ?? null;
-  const leadFace = useMemo(() => (leadBot === null ? face : (desk?.bots?.find((one) => one.id === leadBot) ?? face)), [leadBot, desk?.bots, face]);
-  const writer = useMemo(() => ({ face: leadFace, name: leadFace.name || t("desk.name"), agent: started }), [leadFace, started, t]);
+  const talkBots = useTalkBots(row);
+  const lead = useMemo(() => (leadBot === null ? undefined : talkBots.find((one) => one.id === leadBot)), [leadBot, talkBots]);
+  const leadFace = lead ?? face;
+  const writer = useMemo(() => ({ face: leadFace, name: leadFace.name || t("desk.name"), agent: started, ...(lead?.device ? { device: lead.device } : {}) }), [leadFace, lead, started, t]);
   // Where its box writes, whose `@` menu offers the other bots (PRD bot-to-bot-talk 3), and the talk between bots its
   // messages carry: the bots' faces and names, each message's tag and what a used-up talk's question adds.
   const mentionPlace = useMemo<MentionPlace | null>(() => (target.kind === "conversation" ? { room: target.bot } : target.kind === "thread" && row ? { row } : null), [target.kind, target.kind === "conversation" ? target.bot : null, row]);
@@ -357,7 +364,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const asking = useShellStore((s) => (thread === null ? null : (s.deskThreads?.asks.find((one) => asksIn(one, thread) && one.asker !== undefined) ?? null)));
   const asker = useMemo(() => askerOf(asking), [asking]);
   const chatTalk = useChatTalk(row, items, thread, talkMore, asker);
-  const botWords = useBotWords(useShellStore((s) => s.desk?.bot_talk === true));
+  const botWords = useBotWords(useShellStore((s) => s.desk?.bot_talk === true), row);
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, bot));
   const scroller = useRef<HTMLDivElement>(null);
@@ -458,7 +465,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const cleared = page?.queued_cleared ?? null;
   // Waiting messages stand where they will go, dimmed (frame ④); a line ■ stopped or a refusal holds keeps the line's own controls.
   const quietLine = !paused && !held;
-  const answering = live !== null;
+  // A bot of another device writes nothing here while it works; ■ stops it there, and while that device is away the thread's menu does.
+  const answering = live !== null || (row !== null && !row.reconnecting && deviceAtWork(row, asks));
   // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
@@ -531,7 +539,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const paired = look === "open" || look === "dimmed";
   // A thread more than its room's bot takes part in says who a message with no `@` goes to (PRD bot-to-bot-talk 3).
   const talkTo = row && target.kind === "thread" ? boxWords(row, chatTalk?.names ?? (() => ""), t) : null;
-  const placeholder = stuck ? t("desk.talk.blockedWrite") : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
+  const away = row ? seatAway(row, seatBot(row)) : null;
+  const placeholder = stuck ? t("desk.talk.blockedWrite") : away !== null ? deviceLine("box", away, t, i18n.language) : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
     : talkTo !== null ? talkTo
     : !paired || stuck ? words.to
       : answering || turnLine ? t("desk.talk.whileWorking")
@@ -556,6 +565,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               first={first}
               bot={writer}
               talk={chatTalk}
+              row={row}
               botWords={botWords}
               days={centre}
               lines={lines}
@@ -639,7 +649,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
                   <BlockedFix blocked={blocked} agent={runsOn} agents={desk?.agents ?? NO_AGENTS} profile={page?.switch?.agent ? (page.switch.profile ?? null) : (page?.profile ?? null)} actions={actions} />
                   {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={runsOn} onPick={(id) => { send.goOn(id, queued.length > 0); enter(); }} /> : null}
                 </span>
-              ) : !row ? bar : agent && desk && thread !== null ? (
+              ) : !row ? bar : lead?.device && desk ? (
+                // Its agent is its bot's, set on that device: the bar shows what it runs on and changes nothing.
+                <DeskAgentBar agents={desk.agents} selection={{ agent: started, model: page?.model ?? null, effort: page?.effort ?? null }} still={t("deviceBot.bar.still", { name: lead.name, device: lead.device })} onAgent={noPick} onModel={noPick} onEffort={noPick} />
+              ) : agent && desk && thread !== null ? (
                 <SwitchAgentBar
                   agents={desk.agents}
                   current={{ agent: started, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }}

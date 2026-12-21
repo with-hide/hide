@@ -1,13 +1,11 @@
 // Isolated SSH and paired-candidate setup for the device network regression.
 import { expect, type ElectronApplication } from "@playwright/test";
-import { spawn } from "node:child_process";
-import { WebSocket } from "ws";
 import path from "node:path";
 import { connectControl, useControl } from "../../web/e2e/hided-control.mjs";
 import { enterWorkspace } from "../../web/e2e/wire";
-import { ownUntilWorkerExit } from "../../web/e2e/worker-owned";
+import { loopbackMachine, pairHides } from "../../web/e2e/pair-hides";
 import { deviceBridges, deviceHome, proveDeviceHome, resetDeviceHome, writeSshConfig } from "./device-home";
-import { connectHome, endChild, HIDE_CLI, isolate, launch, type Isolated } from "./fixture";
+import { connectHome, HIDE_CLI, isolate, launch, type Isolated } from "./fixture";
 import { startSshPaneFixture } from "./ssh-pane-fixture";
 import { finishNative } from "./native-teardown";
 
@@ -15,8 +13,7 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** Makes `run` a machine named `machine` that pairs by link on loopback only: a direct peer address and a relay no one answers. */
 export function onLoopback(run: Isolated, machine: string): Isolated {
-  run.env.HIDE_MACHINE_ID = machine;
-  run.env.HIDE_PEER_DIRECT = "127.0.0.1:0";
+  Object.assign(run.env, loopbackMachine(machine));
   return run;
 }
 export async function deviceLanFixture() {
@@ -84,37 +81,7 @@ export async function deviceLanFixture() {
   }
 }
 
-/** The same share/answer events and terminal confirmation as pairing's wire contract. */
+/** Pairs candidate `guest` with `host`, whose devices it opens from here on (`pairHides`). */
 export async function pairCandidates(host: { origin: string; token: string }, guest: Isolated): Promise<void> {
-  const ws = new WebSocket(host.origin.replace(/^http/, "ws") + "/ws", { headers: { origin: host.origin } });
-  type Frame = { type?: string; payload?: { link?: string; asks?: { id: string }[] } };
-  const frames: Frame[] = [];
-  ws.onmessage = (event) => { frames.push(JSON.parse(String(event.data))); };
-  const send = (kind: string, payload: unknown) => ws.send(JSON.stringify({ schema_version: 2, kind, payload }));
-  let adding: ReturnType<typeof spawn> | undefined;
-  let owned: ReturnType<typeof ownUntilWorkerExit> | undefined;
-  try {
-    await expect.poll(() => ws.readyState).toBe(WebSocket.OPEN);
-    ws.send(JSON.stringify({ token: host.token, schema_version: 2, client_kind: "web" }));
-    await expect.poll(() => frames.some((f) => f.type === "snapshot")).toBe(true);
-    send("pairing_share", { request_id: "lan-share", language: "en" });
-    await expect.poll(() => frames.some((f) => typeof f.payload?.link === "string")).toBe(true);
-    const link = frames.find((f) => typeof f.payload?.link === "string")!.payload!.link!;
-    adding = spawn(HIDE_CLI, ["device", "add", link], { env: guest.env, stdio: ["pipe", "pipe", "pipe"] });
-    const child = adding;
-    owned = ownUntilWorkerExit(() => { child.kill("SIGTERM"); });
-    adding.stdin!.end("y\n");
-    let output = "";
-    adding.stdout!.on("data", (chunk) => { output += String(chunk); });
-    adding.stderr!.on("data", (chunk) => { output += String(chunk); });
-    await expect.poll(() => frames.some((f) => f.type === "pairing" && f.payload?.asks?.length), { timeout: 30_000 }).toBe(true); // wait-ok: the host publishes the pairing ask
-    const ask = frames.find((f) => f.type === "pairing" && f.payload?.asks?.length)!.payload!.asks![0]!;
-    send("pairing_answer", { request_id: "lan-answer", ask: ask.id, allow: true });
-    await expect.poll(() => adding!.exitCode, { message: "guest accepts the candidate's pairing", timeout: 30_000 }).toBe(0); // wait-ok: the pairing CLI exits after the answer
-    expect(adding.exitCode, output).toBe(0);
-  } finally {
-    if (adding) await endChild(adding);
-    owned?.disown();
-    ws.terminate();
-  }
+  await pairHides(host, HIDE_CLI, guest.env);
 }

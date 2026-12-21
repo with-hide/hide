@@ -190,6 +190,87 @@ fn work_that_went_with_a_restart_is_asked_about_once_and_goes_on_when_told() {
     assert_eq!(pair.carry(), []);
 }
 
+/// The Mac mini's Hide stopped with the message on its disk and before its
+/// answer to it crossed, so the MacBook sends it again: that the work went
+/// reaches it first, and that the message is there after it. The question
+/// about that work stands, and either answer to it ends the wait, whatever
+/// is told late again.
+#[test]
+fn lost_work_is_asked_about_when_the_answer_to_its_message_comes_after_it() {
+    for go_on in [true, false] {
+        let mut pair = Pair::start();
+        let thread = pair.asked_build("1.6 빌드 다시 돌려 줘");
+        let said = pair.mac.outbox(&mini_key()).messages;
+        assert_eq!(said.len(), 1);
+        Pair::hand(&pair.mini, &mac_key(), &said[0]);
+        let turn = pair.mini.sent();
+        pair.mini.opened(&turn);
+        mini_restarts(&mut pair);
+        let taken = Pair::hand(&pair.mini, &mac_key(), &said[0]).unwrap();
+        assert!(matches!(taken, CoreMessage::BotTaken { .. }));
+        let lost = lost_out(&pair);
+        assert_eq!(lost.len(), 1);
+        Pair::hand(&pair.mac, &mini_key(), &lost[0]);
+        Pair::hand(&pair.mac, &mini_key(), &taken);
+        assert!(pair.mac.lines_asking()[0].lost.is_some());
+
+        presses(&pair, thread, usize::from(!go_on)).unwrap();
+        Pair::hand(&pair.mac, &mini_key(), &lost[0]);
+        Pair::hand(&pair.mac, &mini_key(), &taken);
+        pair.carry();
+        if go_on {
+            let turn = pair.mini.sent();
+            assert!(
+                turn.text.contains("This machine stopped while you worked"),
+                "{}",
+                turn.text
+            );
+            let (seat, _) = pair.mini.opened(&turn);
+            pair.mini.ends(seat, &turn, "다 됐어요.", TurnOutcome::Done);
+            pair.carry();
+            assert_eq!(
+                replies(&pair.mac.items(thread)).last().unwrap().1,
+                "다 됐어요."
+            );
+        }
+        assert_eq!(pair.mini.turns(), 0, "once, or not at all");
+        assert_eq!(pair.mac.lines_asking(), []);
+        assert_eq!(pair.mac.row(thread).state, DeskThreadState::Done);
+        assert_eq!(pair.carry(), []);
+    }
+}
+
+/// Work told to go on is on its way until its device has it, and is then
+/// work as any other: nothing is asked while it runs, a second restart asks
+/// about it again, and its reply ends the wait.
+#[test]
+fn work_that_goes_on_again_is_asked_about_again_only_when_it_went_again() {
+    let mut pair = Pair::start();
+    let (thread, _, _, _) = pair.at_work("1.6 빌드 다시 돌려 줘");
+    let mut works = None;
+    for _ in 0..2 {
+        mini_restarts(&mut pair);
+        pair.carry();
+        assert_eq!(pair.mac.lines_asking().len(), 1);
+        presses(&pair, thread, 0).unwrap();
+        pair.carry();
+        assert_eq!(pair.mac.lines_asking(), [], "its device has it");
+        let turn = pair.mini.sent();
+        let (seat, _) = pair.mini.opened(&turn);
+        pair.carry();
+        works = Some((seat, turn));
+    }
+    let (seat, turn) = works.unwrap();
+    pair.mini.ends(seat, &turn, "다 됐어요.", TurnOutcome::Done);
+    pair.carry();
+    assert_eq!(
+        replies(&pair.mac.items(thread)).last().unwrap().1,
+        "다 됐어요."
+    );
+    assert_eq!(pair.mac.row(thread).state, DeskThreadState::Done);
+    assert_eq!(pair.carry(), []);
+}
+
 /// `그만하기` leaves it, and words of the person's own go in its place with
 /// what became of the work before them. A message that only waited there goes
 /// on by itself, with no question.
@@ -685,6 +766,42 @@ fn a_message_that_comes_while_the_other_hide_starts_waits_for_its_agent() {
         item, DeskItem::Notice { notice: DeskNotice::BotRefused, detail: Some(code), .. }
             if code == "agent_not_ready"
     )));
+}
+
+/// A Hide that has only started tells its bots only once it takes a message
+/// for them: the list is the other machine's word to send at once what this
+/// one did not take meanwhile (hided's `peer_core`), and not 30 seconds on.
+#[test]
+fn a_hide_that_starts_tells_its_bots_once_it_takes_a_message_for_them() {
+    let pair = Pair::start();
+    let agent_is = |state: crate::model::DeskAgentState| {
+        pair.mini.with(|runtime| {
+            runtime.desk_report(Report::Availability(vec![(AdapterId::CLAUDE, state, None)]));
+        });
+    };
+    let told = || pair.mini.outbox(&mac_key()).bots;
+    agent_is(crate::model::DeskAgentState::Checking);
+    assert_eq!(told(), None);
+    pair.asked_build("끝나면 크기도 알려 줘");
+    let first = pair.mac.outbox(&mini_key()).messages;
+    assert_eq!(
+        Pair::hand(&pair.mini, &mac_key(), &first[0]),
+        None,
+        "not taken yet"
+    );
+    agent_is(crate::model::DeskAgentState::Ready);
+    assert!(told().is_some_and(|bots| bots.iter().any(|bot| bot.name == "빌드")));
+    // Sent again on each telling of the list, it is the same message: taken
+    // once, its turn started once.
+    for _ in 0..2 {
+        assert!(matches!(
+            Pair::hand(&pair.mini, &mac_key(), &first[0]),
+            Some(CoreMessage::BotTaken { .. })
+        ));
+    }
+    pair.carry();
+    assert!(pair.mini.sent().text.contains("끝나면 크기도 알려 줘"));
+    assert_eq!(pair.mini.turns(), 0, "one turn");
 }
 
 /// The MacBook's Hide has only started: a call the bot at work there makes

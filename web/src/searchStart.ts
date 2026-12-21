@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { pauseReasonText } from "./automationWords";
 import { rowBot, rowBotFace } from "./deskBots";
+import { deviceBotFace } from "./deviceBots";
 import { frontDeviceId } from "./devices";
 import { deviceScope } from "./agentScope";
 import { missionAskText } from "./missionList";
@@ -31,7 +32,7 @@ export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], a
     switch (own.kind) {
       case "desk": {
         const thread = byThread.get(own.ask.thread);
-        const bot = thread?.bot ?? rowBotFace(own.ask, desk);
+        const bot = own.ask.device_bot ? deviceBotFace(own.ask.device_bot) : thread?.bot ?? rowBotFace(own.ask, desk);
         return [{
           ...base,
           kind: "thread",

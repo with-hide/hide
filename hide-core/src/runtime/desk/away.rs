@@ -684,7 +684,15 @@ impl Runtime {
                 {
                     match said {
                         Some(said) => {
-                            for held in seat.said.iter_mut().filter(|held| held.id == said.id) {
+                            // One heard lost before its device's answer to
+                            // it came (sent again after a stop there) is
+                            // taken already, and what was lost of it stays
+                            // to be asked about.
+                            for held in seat
+                                .said
+                                .iter_mut()
+                                .filter(|held| held.id == said.id && !held.taken)
+                            {
                                 held.taken = true;
                                 held.lost = None;
                             }

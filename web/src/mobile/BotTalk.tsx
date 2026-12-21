@@ -29,9 +29,11 @@ import { useConversationFoot } from "../useConversationFoot";
 import { BotBoxComposer, botRefusalText, phoneVoiceKey, useBotBar } from "./BotBox";
 import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
-import { askerOf, TalkBar, useBotWords, useChatTalk } from "../components/desk/bot-talk";
-import { asksIn } from "../botTalk";
-import { answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
+import { askerOf, TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
+import { asksIn, seatBot } from "../botTalk";
+import { deskAskItem } from "../ownAsks";
+import { askedOnDevice, workUnheard } from "../deviceBots";
+import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
 import { lookOutputs } from "./Looks";
 import { MessageSheet } from "./MessageSheet";
@@ -165,8 +167,9 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
   const question = useMemo(() => {
     const asked = held?.question ?? null;
-    return asked && asked.pane_id && asked.ask.kind === "session" ? { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } } : asked;
-  }, [held?.question]);
+    if (asked && asked.pane_id && asked.ask.kind === "session") return { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } };
+    return asked && { ...asked, ...askedOnDevice(deskAskItem(asked.id), desk.items, row) };
+  }, [held?.question, desk.items, row]);
   const tray = useThreadTray({ question, folds: false, held: held?.held_question ?? null, head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
   const outputs = row?.made?.outputs;
   const views = useMemo(() => outputTrayViews(lookOutputs(outputs ?? []), (output) => {
@@ -197,7 +200,10 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const answering = row?.state === "working" || row?.state === "thinking" || (held?.queued.length ?? 0) > 0;
   // The newer of the frame's and the page's copy of its row (`newerRow`).
   const fresh = newerRow(row, held?.row);
-  const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
+  // A thread a bot of another device leads runs on that bot's own agent there (PRD bot-other-device).
+  const talkBots = useTalkBots(fresh);
+  const away = fresh?.lead ? talkBots.find((one) => one.id === fresh.lead && one.device) : undefined;
+  const bar = useBotBar(away && held ? { away, agent: held.selection?.agent ?? row?.agent ?? null, selection: held.selection ?? null } : thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
       <ConnectionLine dim={dim} waiting={false} />
@@ -279,27 +285,35 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   const automations = usePhone((s) => s.automations);
   const agent = page.page!.row.agent;
   // Its replies wear the bot that leads it, another bot where one does (PRD bot-to-bot-talk 3).
-  const leader = usePhone((s) => (row.lead ? s.bots?.bots.find((one) => one.id === row.lead) : undefined)) ?? bot;
+  const bots = useTalkBots(row);
+  const led = row.lead ? bots.find((one) => one.id === row.lead) : undefined;
+  const leader = led ?? bot;
   const face = useMemo(() => ({ default: leader.default, name: leader.name, look: leader.look, photo: null }), [leader.default, leader.name, leader.look]);
-  const writer = useMemo(() => ({ face, name: leader.name, agent }), [face, leader.name, agent]);
+  const device = led?.device;
+  const writer = useMemo(() => ({ face, name: leader.name, agent, ...(device ? { device } : {}) }), [face, leader.name, agent, device]);
   // The desktop thread's working line at the foot, from the row as the computer's frames carry it, as the desktop
   // draws it from its live row: `생각 중` while its agent works, Hide AI's line for the turn once it came (PRD
   // bot-thread-analysis B6, B22). The page's own row is as old as its last read, and a row's state moves without its
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
-  const working = useMemo(() => threadTurnLine(null, row, row.state === "asking", null), [row]);
+  const working = useMemo(() => (workUnheard(row, seatBot(row)) ? null : threadTurnLine(null, row, row.state === "asking", null)), [row]);
   const askFolds = usePhone((s) => s.askFolds);
+  const approvals = usePhone((s) => s.botApprovals);
+  const approvalsCut = useMemo(() => new Set(pageItems(page).flatMap((item) => (item.kind === "approval" && item.truncated ? [item.id] : []))), [page]);
   // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
   const talkOn = usePhone((s) => s.botTalks);
   const deskRow = useMemo(() => deskRowOf(row), [row]);
   const asking = usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, thread) && one.asker !== undefined) ?? null);
   const asker = useMemo(() => askerOf(asking), [asking]);
   const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null, asker);
-  const botWords = useBotWords(talkOn);
+  const botWords = useBotWords(talkOn, row);
   const actions: DeskChatActions = {
     // A computer before `ask_fold` keeps no fold, so its cards show no `×`.
     questionFold: askFolds && page.page ? questionFoldOf(thread, page.page, foldAsk) : undefined,
     onAsk: (card, text, way) => answerBot(thread, card, text, way === "choice" ? "choice" : "direct"),
+    // The desktop's card with the agent's own options, to a computer that takes the answer; its words cut on the way, it is read whole on the desktop.
+    onApproval: approvals ? (id, option, text) => answerApproval(thread, id, option, text) : undefined,
+    approvalsCut,
     onCopy: copyOnPhone,
     onMention: openMention,
     onMission: (id) => (missions?.some((one) => one.id === id) ? openMission(id) : undefined),
@@ -335,7 +349,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} botWords={botWords} days={lasting} lines={lines} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
+        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} lines={lines} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
         <div key={one.id} className="px-lg pb-sm">

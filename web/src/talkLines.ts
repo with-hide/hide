@@ -5,10 +5,11 @@
 import type { TFunction } from "i18next";
 import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
-import { talkLineWords, type BotNames } from "./botTalk";
+import { seatBot, talkLineWords, type BotNames } from "./botTalk";
+import { deviceLine } from "./deviceBots";
 import { previewText } from "./deskThreads";
 import { missionCounts } from "./missions";
-import { deskAskLine, type DeskAskWords } from "./ownAsks";
+import { deskAskLine, type AskOf } from "./ownAsks";
 import type { DeskItem, DeskLiveTurn, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection, Mission } from "./snapshot";
 import { childHold, childMissionLine, childSessionsLine } from "./threadChildWork";
 
@@ -98,7 +99,7 @@ export function shownLines(rows: readonly DeskThreadRow[], open: number | null, 
 }
 
 /** What a line reads of its thread's 내 차례 line: the words, and since when. */
-export type LineAsk = { ask: DeskAskWords; since_unix_ms: number };
+export type LineAsk = AskOf & { since_unix_ms: number };
 
 /** How a line reads: the colour its second line takes, and whether its title stands back. */
 export type LineTone = "ask" | "read" | "stop" | "quiet";
@@ -121,7 +122,24 @@ const BLOCKED = {
  */
 export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>>; /** The bots' names and the language, for a thread more than its room's bot takes part in (PRD bot-to-bot-talk 3). */ talk?: { names: BotNames; language: string } }, t: TFunction<"translation">): LineWords {
   const own = ownLineWords(row, at, t);
-  return at.talk ? talkLineWords(row, own, at.talk.names, t, at.talk.language) : own;
+  if (!at.talk) return own;
+  if (heldUp(row) === null) {
+    if (waitsForDevice(row, at.ask, own)) return { tone: "quiet", text: deviceLine("short", row.reconnecting!.device, t, at.talk.language), turn: null };
+    // Its card on another device, and work that went with one, say whole what they ask (PRD bot-other-device, frames 3 and 5).
+    if (own.tone === "ask" && (at.ask?.lost || (at.ask?.device_bot && at.ask.ask.kind === "approval"))) return own;
+  }
+  return talkLineWords(row, own, at.talk.names, t, at.talk.language);
+}
+
+/**
+ * Whether the line says that the thread waits for a device to connect again (PRD bot-other-device, frame 4): the bot that
+ * takes its messages or the one that asks is on it, or nothing else of the thread runs or asks meanwhile.
+ */
+function waitsForDevice(row: DeskThreadRow, ask: LineAsk | null, own: LineWords): boolean {
+  const away = row.reconnecting?.device_id;
+  if (away === undefined) return false;
+  if (row.device_bots?.some((bot) => bot.id === seatBot(row) && bot.device_id === away) || ask?.device_bot?.device_id === away) return true;
+  return own.turn === null && own.tone !== "ask";
 }
 
 function ownLineWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1], t: TFunction<"translation">): LineWords {
