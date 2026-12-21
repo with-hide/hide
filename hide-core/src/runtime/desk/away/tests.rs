@@ -594,6 +594,53 @@ fn a_person_s_at_of_a_bot_of_another_device_is_answered_in_the_thread_here() {
     assert_eq!(pair.mini.hidden().len(), 1);
 }
 
+/// PRD 5: while its device is away, a bot that takes part has as many
+/// messages waiting as a thread's own line keeps; one more is refused with
+/// nothing placed, a person's with an `@` or without one, as the box checks
+/// it first, and a bot's call.
+#[test]
+fn a_message_past_what_may_wait_for_another_device_stands_nowhere() {
+    let pair = Pair::start();
+    let thread = pair.asked_build("빌드 봐 줘");
+    pair.paired(true, false, true);
+    let max = crate::model::DESK_QUEUED_MAX;
+    for n in 1..max {
+        pair.mac
+            .call(json!({"send": {"thread": thread, "text": format!("하나 더 {n}")}}))
+            .unwrap();
+    }
+    let placed = pair.mac.items(thread).len();
+    for refused in [
+        json!({"thread": thread, "text": "넘침"}),
+        json!({"thread": thread, "text": "넘침", "to": [build()]}),
+        json!({"thread": thread, "text": "넘침", "check": true}),
+        json!({"thread": thread, "text": "넘침", "to": [build()], "check": true}),
+    ] {
+        assert_eq!(
+            pair.mac.call(json!({ "send": refused })),
+            Err("desk_queued_full".into()),
+            "{refused}"
+        );
+    }
+    assert_eq!(pair.mac.items(thread).len(), placed);
+    let waiting = pair.mac.line(thread);
+    assert_eq!(waiting.away_seat(&build()).unwrap().said.len(), max);
+
+    pair.mac
+        .call(json!({"send": {"thread": thread, "text": "빌드에게 물어봐 줘", "to": ["hide"]}}))
+        .unwrap();
+    let guest = pair.mac.sent();
+    let (_, caller) = pair.mac.opened(&guest);
+    let placed = pair.mac.items(thread).len();
+    assert_eq!(
+        pair.mac
+            .runs(&caller, &calling(Some(MINI), "b1", "왜 멈췄어?", "why")),
+        Err("desk_queued_full".into())
+    );
+    assert_eq!(pair.mac.items(thread).len(), placed);
+    assert_eq!(pair.mac.line(thread).talk.unwrap().used, 0, "nor counted");
+}
+
 /// PRD 3: a bot calls a bot of another device by the device and its id, from
 /// its conversation; the called bot calls back by the calling device's; only
 /// the MacBook counts, each intent once, and the conclusion returns to the

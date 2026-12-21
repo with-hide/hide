@@ -534,15 +534,22 @@ impl Runtime {
             n,
         };
         let author = self.desk_talk_author(target, from);
-        let sent = self
-            .desk_talk_place(
-                target,
-                author,
-                ask.body,
-                Some(ask.intent),
-                Some(call),
-                (Vec::new(), Vec::new()),
-            )
+        let room = self
+            .desk
+            .threads
+            .line(target)
+            .map_or(Ok(()), |line| line.away_room(to));
+        let sent = room
+            .and_then(|()| {
+                self.desk_talk_place(
+                    target,
+                    author,
+                    ask.body,
+                    Some(ask.intent),
+                    Some(call),
+                    (Vec::new(), Vec::new()),
+                )
+            })
             .and_then(|item| self.desk_talk_hand(target, route, to, item).map(|()| item));
         let item = match sent {
             Ok(item) => item,
@@ -998,6 +1005,7 @@ impl Runtime {
             // A bot of another device that takes part already is written to
             // while its device is away too: the message waits for it.
             let id = if line.away_seat(bot).is_some() {
+                line.away_room(bot)?;
                 bot.clone()
             } else {
                 self.desk_callable(bot)?

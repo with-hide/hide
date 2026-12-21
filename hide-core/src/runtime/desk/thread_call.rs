@@ -552,14 +552,19 @@ impl Runtime {
                 .any(|to| crate::desk::thread_store::away::is_away(to)),
         };
         if send.check && away {
+            let line = send
+                .thread
+                .and_then(|thread| self.desk.threads.line(thread));
             for to in &send.to {
-                let takes_part = send
-                    .thread
-                    .and_then(|thread| self.desk.threads.line(thread)?.away_seat(to))
-                    .is_some();
-                if !takes_part {
-                    self.desk_callable(to)?;
+                match line.filter(|line| line.away_seat(to).is_some()) {
+                    Some(line) => line.away_room(to)?,
+                    None => {
+                        self.desk_callable(to)?;
+                    }
                 }
+            }
+            if let (true, Some(line)) = (send.to.is_empty(), line) {
+                Self::desk_away_led_to(line, send.ask)?;
             }
             if (text.is_empty() && files.len() + send.staged == 0)
                 || text.len() > crate::desk::MAX_MESSAGE_BYTES

@@ -13,9 +13,7 @@ use hide_peer_protocol::core::CoreMessage;
 use serde_json::json;
 
 use crate::desk::thread_store::ThreadLine;
-use crate::desk::thread_store::away::{
-    AWAY_SAID_MAX, AwayBot, AwaySaid, AwaySeat, away_id, away_parts, is_away,
-};
+use crate::desk::thread_store::away::{AwayBot, AwaySaid, AwaySeat, away_id, away_parts, is_away};
 use crate::model::{
     DeskAttachment, DeskBotLook, DeskBotUnreachable, DeskDeviceBot, DeskItem, DeskMention,
     DeskReconnecting, DeskReplyState, DeskThreadState,
@@ -363,15 +361,13 @@ impl Runtime {
         id: &str,
         item: u64,
     ) -> Result<(), &'static str> {
-        let seat = self
+        let line = self
             .desk
             .threads
             .line_mut(thread)
-            .and_then(|line| line.away_seat_mut(id))
             .ok_or("thread_not_found")?;
-        if seat.said.len() >= AWAY_SAID_MAX {
-            return Err("desk_queued_full");
-        }
+        line.away_room(id)?;
+        let seat = line.away_seat_mut(id).ok_or("thread_not_found")?;
         // The held call of a used-up talk is handed twice, as the last turn
         // and as the call `3번 더` sends: each is a message of its own.
         seat.handed += 1;
@@ -406,6 +402,29 @@ impl Runtime {
             .is_some_and(is_away)
     }
 
+    /// Who a person's message with no `@` in thread `line`, which a bot of
+    /// another device leads, goes to: the bot whose question it answers (the
+    /// card `ask` names, or the one that waits) and that bot, else its lead.
+    /// Refused where that bot has no room for one more.
+    pub(super) fn desk_away_led_to(
+        line: &ThreadLine,
+        ask: Option<u64>,
+    ) -> Result<(String, bool), &'static str> {
+        let lead = line.lead.clone().ok_or("thread_not_found")?;
+        if let Some(card) = ask
+            && line.ask.as_ref().map(|ask| ask.item) != Some(card)
+        {
+            return Err("desk_ask_not_waiting");
+        }
+        let answers = line
+            .ask
+            .as_ref()
+            .filter(|waits| ask.is_some() || !line.folds(waits.item));
+        let to = answers.and_then(|ask| ask.by.clone()).unwrap_or(lead);
+        line.away_room(&to)?;
+        Ok((to, answers.is_some()))
+    }
+
     /// A person's message with no `@` in thread `thread`, which a bot of
     /// another device leads: the answer to a bot's question that waits there,
     /// which goes back to the bot that asked, else a word to its lead.
@@ -417,16 +436,7 @@ impl Runtime {
         answering: super::Answering,
     ) -> Result<u64, &'static str> {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
-        let lead = line.lead.clone().ok_or("thread_not_found")?;
-        let waits = line.ask.as_ref().filter(|ask| !line.folds(ask.item));
-        if let Some(card) = answering.ask
-            && line.ask.as_ref().map(|ask| ask.item) != Some(card)
-        {
-            return Err("desk_ask_not_waiting");
-        }
-        let asker = waits
-            .or(line.ask.as_ref().filter(|_| answering.ask.is_some()))
-            .map(|ask| ask.by.clone().unwrap_or_else(|| lead.clone()));
+        let (to, answers) = Self::desk_away_led_to(line, answering.ask)?;
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
             return Err(code);
         }
@@ -447,23 +457,20 @@ impl Runtime {
             spoken: answering.spoken,
             call: None,
         });
-        match asker {
-            Some(asker) => {
-                self.desk_answer_ask(
-                    thread,
-                    text,
-                    id,
-                    (answering.way, answering.ask.is_some()),
-                    answering.surface,
-                    answering.author,
-                );
-                self.desk.threads.changed(thread);
-                self.desk_talk_answered(thread, &asker, id)?;
-            }
-            None => {
-                self.desk.threads.changed(thread);
-                self.desk_away_hand(thread, &lead, id)?;
-            }
+        if answers {
+            self.desk_answer_ask(
+                thread,
+                text,
+                id,
+                (answering.way, answering.ask.is_some()),
+                answering.surface,
+                answering.author,
+            );
+            self.desk.threads.changed(thread);
+            self.desk_talk_answered(thread, &to, id)?;
+        } else {
+            self.desk.threads.changed(thread);
+            self.desk_away_hand(thread, &to, id)?;
         }
         Ok(id)
     }
