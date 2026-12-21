@@ -186,6 +186,15 @@ pub(super) fn statistics_of(runtime: &mut Runtime) -> Arc<RecordedStatistics> {
     statistics
 }
 
+/// The Privacy switch, as a window sets it.
+fn share_statistics(runtime: &mut Runtime, enabled: bool) {
+    let switch = json!({
+        "schema_version": crate::model::SCHEMA_VERSION, "kind": "product_analytics_set",
+        "payload": {"enabled": enabled},
+    });
+    assert!(runtime.dispatch_json(&serde_json::to_vec(&switch).unwrap()));
+}
+
 /// What went out about automations since the last read, as it goes out.
 pub(super) fn counted(statistics: &RecordedStatistics) -> Vec<Sent> {
     statistics
@@ -2714,22 +2723,14 @@ fn a_bot_automation_sends_nothing_while_statistics_are_off() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = core(root.path());
     let statistics = statistics_of(&mut runtime);
-    assert!(event(
-        &mut runtime,
-        "product_analytics_set",
-        json!({"enabled": false})
-    ));
+    share_statistics(&mut runtime, false);
     let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
     let found = Some(crate::automations::Outcome::Found);
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, due);
     answer(&mut runtime, &received, found, due + 10_000);
     assert_eq!(records(&mut runtime, &id)[0]["state"], "succeeded");
-    assert!(event(
-        &mut runtime,
-        "product_analytics_set",
-        json!({"enabled": true})
-    ));
+    share_statistics(&mut runtime, true);
     assert_eq!(counted(&statistics), []);
 
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();

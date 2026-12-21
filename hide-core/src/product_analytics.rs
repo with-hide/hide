@@ -1163,11 +1163,13 @@ mod tests {
             (wait(serde_json::json!({"branch": "feat/secret"})), "branch"),
             (wait(serde_json::json!({"mission": "mission-7"})), "mission"),
             (
-                wait(serde_json::json!({"mission": "mission-7", "node": "secret"})),
+                wait(serde_json::json!({"node": {"mission": "mission-7", "node": "secret"}})),
                 "node",
             ),
             (
-                wait(serde_json::json!({"run": "test -f secret"})),
+                wait(
+                    serde_json::json!({"run": {"command": "test -f secret", "every_secs": 60, "timeout_secs": 10}}),
+                ),
                 "command",
             ),
             (wait(serde_json::json!({"memory": true})), "memory"),
