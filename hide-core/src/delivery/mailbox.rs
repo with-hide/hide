@@ -2835,10 +2835,7 @@ mod tests {
             state(&ledger, &first),
             (State::NoRecipient, Some(false), false)
         );
-        assert_eq!(
-            state(&ledger, &next),
-            (State::Delivered, Some(true), true)
-        );
+        assert_eq!(state(&ledger, &next), (State::Delivered, Some(true), true));
         // A confirmation that arrives late still transitions `no_recipient` to
         // `delivered` with its receipt.
         apply(

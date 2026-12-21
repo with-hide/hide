@@ -292,7 +292,9 @@ echo '{"ok":false,"reason":"request_timeout"}'
         "{asked:?}"
     );
     assert!(
-        !asked.iter().any(|line| line.starts_with("hook letter_confirm")),
+        !asked
+            .iter()
+            .any(|line| line.starts_with("hook letter_confirm")),
         "a timed-out pull must never confirm: {asked:?}"
     );
     let folder = kit.daemon.records().join("owed-confirmations");
@@ -309,7 +311,11 @@ echo '{"ok":false,"reason":"request_timeout"}'
 /// so the core settles it instead of ringing again.
 #[test]
 fn a_device_link_drop_during_confirm_keeps_the_owed_confirmation() {
-    for reason in ["bridge_unavailable", "remote_unavailable", "delivery_timeout"] {
+    for reason in [
+        "bridge_unavailable",
+        "remote_unavailable",
+        "delivery_timeout",
+    ] {
         let script = format!(
             r#"#!/bin/sh
 echo "$@" >> "$FAKE_HIDE_LOG"

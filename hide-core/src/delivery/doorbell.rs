@@ -803,9 +803,9 @@ impl Doorbell {
             .filter_map(|letter| {
                 let handed_at = letter.handed_at_unix_ms.unwrap_or_default();
                 let wait = self.owed.get(&letter.id);
-                if wait.is_some_and(|wait| {
-                    wait.refused || wait.answered_handover == Some(handed_at)
-                }) {
+                if wait
+                    .is_some_and(|wait| wait.refused || wait.answered_handover == Some(handed_at))
+                {
                     return None;
                 }
                 Some((letter.id.clone(), handed_at))
@@ -837,7 +837,15 @@ impl Doorbell {
             return PreRingOwed::Clear;
         };
         *count += 1;
-        match self.ask_owed(client, recipient, &observed, link.as_ref(), &due, false, now) {
+        match self.ask_owed(
+            client,
+            recipient,
+            &observed,
+            link.as_ref(),
+            &due,
+            false,
+            now,
+        ) {
             OwedAsk::Empty | OwedAsk::Refused => PreRingOwed::Clear,
             OwedAsk::Confirmed | OwedAsk::Queued | OwedAsk::Failed => PreRingOwed::Wait,
         }
