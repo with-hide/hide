@@ -142,5 +142,5 @@ fn run(role: Role<'_>) -> Result<(), String> {
             std::env::current_exe().map_err(|error| format!("this hided has no path: {error}"))?,
         );
     }
-    hided::run_daemon_process(env, "hided")
+    hided::run_daemon_process(env)
 }

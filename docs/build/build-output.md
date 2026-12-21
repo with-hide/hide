@@ -115,6 +115,11 @@ nextest still runs each test in a process of its own.
 The release jobs build from a clean target, so the build is most of their time, and sixteen units let rustc optimize one crate on several cores.
 Turning LTO off with one unit was also measured and was slower on macOS (19.2 min), so thin LTO stays.
 
+`hide` and `hided` are two programs of one package, and each runs its own thin LTO over everything it links, so `hide` must not reach the daemon.
+It did until 2026-12-21, through `hide serve` running the daemon in its own process: `hide` was as large as `hided` and its link was the last 15 minutes of a Windows release build.
+`hide serve` and `hide dev` now run the `hided` beside them.
+One cold release build each on a Windows x64 laptop with four jobs went from 65.8 to 46.9 minutes, and the `hide` program's own compile from 40.6 to 4.1.
+
 Three clean builds of `hided`, `hide` and `hide-agent-hooks` per profile on hosted runners, from the same source, gave these medians:
 
 | System | One unit | Sixteen units | Three binaries |
