@@ -30,7 +30,7 @@ import { AutomationThreadBand } from "../components/desk/auto-card";
 import { ThreadAutoMark } from "../components/desk/thread-face";
 import { TalkFace, useTalkNames } from "../components/desk/bot-talk";
 import { asksIn, boxWords, headFaceBot, headWords, seatBot } from "../botTalk";
-import { boxWaitsFor, deviceLine } from "../deviceBots";
+import { deviceLine, seatAway } from "../deviceBots";
 
 const NO_NOTICES = { items: [] };
 
@@ -51,8 +51,8 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const names = useTalkNames(row);
   const placed = useTalkNames(row, true);
   const talkRow = row ? deskRowOf(row) : null;
-  const waits = talkRow ? boxWaitsFor(talkRow, seatBot(talkRow)) : null;
-  const talkTo = waits !== null ? deviceLine("box", waits, t, i18n.language) : talkRow ? boxWords(talkRow, names, t) : null;
+  const away = talkRow ? seatAway(talkRow, seatBot(talkRow)) : null;
+  const talkTo = away !== null ? deviceLine("box", away, t, i18n.language) : talkRow ? boxWords(talkRow, names, t) : null;
   const headFace = talkRow ? headFaceBot(talkRow) : null;
   const headSays = talkRow ? headWords(talkRow, placed, t, i18n.language) : null;
   // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread

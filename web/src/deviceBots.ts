@@ -68,7 +68,7 @@ export function refusedWords(code: string | null, bot: { name: string; device: s
 const DEVICE_LINES = {
   /** Under a card whose device is away. */
   card: "deviceBot.card.waits",
-  /** In place of the words of a box whose bot's device is away. */
+  /** The hint of an empty box whose bot's device is away. */
   box: "deviceBot.box.waits",
   /** The one grey line in a thread that waits for its device (frame 4). */
   drop: "deviceBot.drop.line",
@@ -94,8 +94,17 @@ export function cardWaitsFor(bot: string | undefined, bots: readonly TalkBotFace
   return away && bot !== undefined && bots.find((one) => one.id === bot)?.device_id === away.device_id ? away.device : null;
 }
 
-/** The device that has to connect again before thread `row`'s box sends, its seat's bot `seat` being of that device (frame 4). */
-export function boxWaitsFor(row: DeviceRow, seat: string): string | null {
+/**
+ * The device thread `row`'s seat bot `seat` is on, while it is away: a message with no `@` waits for it in the core and goes
+ * once it is back (frame 4), which the empty box says; the box itself sends as any thread's.
+ */
+export function seatAway(row: DeviceRow, seat: string): string | null {
   const bot = row.device_bots?.find((one) => one.id === seat);
   return bot?.unreachable === "not_connected" ? bot.device : null;
+}
+
+/** Whether the work a thread's row says goes on is only the away device's, which nothing is heard of meanwhile: the drop line stands for it, and a bot of a device that is here keeps its working line. */
+export function workUnheard(row: DeviceRow & Pick<DeskThreadRow, "participants">, seat: string): boolean {
+  const away = row.device_bots?.filter((bot) => bot.unreachable === "not_connected").map((bot) => bot.id) ?? [];
+  return away.includes(seat) && !row.participants?.some((one) => !away.includes(one.bot) && (one.state === "working" || one.state === "thinking"));
 }

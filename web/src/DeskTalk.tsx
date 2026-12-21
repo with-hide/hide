@@ -15,7 +15,7 @@ import { AuthorFace, authorKey, authorMine, postName } from "./components/desk/p
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { asksIn, boxWords, seatBot, type MentionPlace } from "./botTalk";
-import { boxWaitsFor, deviceLine } from "./deviceBots";
+import { deviceLine, seatAway, workUnheard } from "./deviceBots";
 import { askerOf, TalkBar, talkMore, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
@@ -342,8 +342,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // 1 c3); waiting, it counts from the oldest message that waits, a reply's or a first one's (mission-132).
   const waitingSince = page?.queued[0]?.at_ms ?? (page && row?.replies === 0 ? page.head.at_unix_ms : null);
   // A thread whose bot's device is away says so in place of the work it cannot hear of (`DropLine`, PRD bot-other-device).
-  const boxWaits = row ? boxWaitsFor(row, seatBot(row)) : null;
-  const turnLine = useMemo(() => (row && boxWaits === null ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince, boxWaits]);
+  const turnLine = useMemo(() => (row && !workUnheard(row, seatBot(row)) ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince]);
   // The agent opens ahead of the message being written (mission-132).
   const preparing = useShellStore((s) => (thread !== null && (s.deskLive?.opening?.threads.includes(thread) ?? false)) || (target.kind !== "thread" && (s.deskLive?.opening?.bots.includes(target.bot) ?? false)));
   const started = page?.agent ?? row?.agent ?? null;
@@ -539,7 +538,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const paired = look === "open" || look === "dimmed";
   // A thread more than its room's bot takes part in says who a message with no `@` goes to (PRD bot-to-bot-talk 3).
   const talkTo = row && target.kind === "thread" ? boxWords(row, chatTalk?.names ?? (() => ""), t) : null;
-  const placeholder = stuck ? t("desk.talk.blockedWrite") : boxWaits !== null ? deviceLine("box", boxWaits, t, i18n.language) : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
+  const away = row ? seatAway(row, seatBot(row)) : null;
+  const placeholder = stuck ? t("desk.talk.blockedWrite") : away !== null ? deviceLine("box", away, t, i18n.language) : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
     : talkTo !== null ? talkTo
     : !paired || stuck ? words.to
       : answering || turnLine ? t("desk.talk.whileWorking")
@@ -632,8 +632,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               answering={answering}
               preparing={preparing && !answering}
               // A blocked box still takes words, which wait and go once by whichever way the operator takes (contract, Q-5).
-              held={send.sending || boxWaits !== null || (!row && !deskBoxSends(sends))}
-              waits={stuck ? t("desk.talk.sendWaits") : boxWaits !== null ? deviceLine("box", boxWaits, t, i18n.language) : null}
+              held={send.sending || (!row && !deskBoxSends(sends))}
+              waits={stuck ? t("desk.talk.sendWaits") : null}
               onSend={(draft) => send.send(draft, next === null ? {} : { agent: next })}
               onSendApart={centre ? (draft) => send.send(draft, { apart: true }) : undefined}
               onStop={thread === null ? undefined : () => actions.deskStop(thread)}

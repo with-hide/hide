@@ -31,7 +31,7 @@ import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
 import { askerOf, TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { asksIn, seatBot } from "../botTalk";
-import { boxWaitsFor } from "../deviceBots";
+import { workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
 import { lookOutputs } from "./Looks";
@@ -198,10 +198,9 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const answering = row?.state === "working" || row?.state === "thinking" || (held?.queued.length ?? 0) > 0;
   // The newer of the frame's and the page's copy of its row (`newerRow`).
   const fresh = newerRow(row, held?.row);
-  // A thread a bot of another device leads runs on that bot's own agent there, and its box waits while the device is away (PRD bot-other-device).
+  // A thread a bot of another device leads runs on that bot's own agent there (PRD bot-other-device).
   const talkBots = useTalkBots(fresh);
   const away = fresh?.lead ? talkBots.find((one) => one.id === fresh.lead && one.device) : undefined;
-  const waits = fresh ? boxWaitsFor(fresh, seatBot(fresh)) : null;
   const bar = useBotBar(away && held ? { away, agent: held.selection?.agent ?? row?.agent ?? null, selection: held.selection ?? null } : thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
@@ -226,7 +225,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       {thread !== null ? <AskRefusal thread={thread} /> : null}
       <BotBoxComposer
         tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
-        box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends && waits === null}
+        box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
       />
       <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />
@@ -295,7 +294,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   // bot-thread-analysis B6, B22). The page's own row is as old as its last read, and a row's state moves without its
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
-  const working = useMemo(() => (boxWaitsFor(row, seatBot(row)) === null ? threadTurnLine(null, row, row.state === "asking", null) : null), [row]);
+  const working = useMemo(() => (workUnheard(row, seatBot(row)) ? null : threadTurnLine(null, row, row.state === "asking", null)), [row]);
   const askFolds = usePhone((s) => s.askFolds);
   const approvals = usePhone((s) => s.botApprovals);
   const approvalsCut = useMemo(() => new Set(pageItems(page).flatMap((item) => (item.kind === "approval" && item.truncated ? [item.id] : []))), [page]);

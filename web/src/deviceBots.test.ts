@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 
 import { headWords, mentionBots, mentionBotWords, messageTags } from "./botTalk";
 import { deskSendRefusal } from "./deskBox";
-import { boxWaitsFor, cardWaitsFor, deviceBotFace, placedName, refusedWords, withDeviceBots } from "./deviceBots";
+import { cardWaitsFor, deviceBotFace, placedName, refusedWords, seatAway, withDeviceBots, workUnheard } from "./deviceBots";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { askBotLine, deskAskLine } from "./ownAsks";
 import type { DeskBot, DeskDeviceBot, DeskItem, DeskThreadAsk, DeskThreadRow } from "./snapshot";
@@ -91,11 +91,16 @@ describe("another device's bot in a thread", () => {
     expect(say({ ...guest, state: "done" }).text).toBe("맥미니와 다시 연결하는 중");
   });
 
-  it("holds the box and the cards of the device that is away, and no other's", () => {
+  it("tells the seat and the cards of the device that is away from every other's", () => {
     const bots = withDeviceBots([{ ...HIDE }], DROPPED.device_bots, [at("studio", "맥스튜디오", "배포")]);
-    expect([boxWaitsFor(DROPPED, BUILD.id), boxWaitsFor(DROPPED, "hide"), boxWaitsFor(row(), BUILD.id)]).toEqual(["맥미니", null, null]);
+    expect([seatAway(DROPPED, BUILD.id), seatAway(DROPPED, "hide"), seatAway(row(), BUILD.id)]).toEqual(["맥미니", null, null]);
     expect([cardWaitsFor(BUILD.id, bots, DROPPED), cardWaitsFor("core:studio:bot:b2", bots, DROPPED), cardWaitsFor(undefined, bots, DROPPED), cardWaitsFor(BUILD.id, bots, row())]).toEqual(["맥미니", null, null, null]);
   });
+});
+
+it("drops the working line only while nothing but the away device works", () => {
+  const joined = (state: "working" | "done") => ({ ...DROPPED, participants: [{ bot: BUILD.id, role: "lead" as const, state: "working" as const }, { bot: "hide", role: "guest" as const, state }] });
+  expect([workUnheard(DROPPED, BUILD.id), workUnheard(joined("done"), BUILD.id), workUnheard(joined("working"), BUILD.id), workUnheard(row(), BUILD.id)]).toEqual([true, true, false, false]);
 });
 
 describe("why a bot of another device was not reached", () => {

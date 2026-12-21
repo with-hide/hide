@@ -1652,22 +1652,22 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(`${OPEN} [data-desk-attachments]`)).toBeNull();
   });
 
-  // PRD bot-other-device 3, 5 (Doop page `다른 기기 봇과 대화 (12-21)`, frame 4): the box of a thread a bot of another device
-  // leads waits with its device, keeps what was written, and goes on by itself once the two are connected.
-  it("holds a reply to a bot whose device is away with its words kept, and sends it once the device is back", async () => {
+  // PRD bot-other-device 5 (operator 2026-12-22, frame 4): the box of a thread a bot of another device leads sends while
+  // that device is away, since the core keeps the message for it; the empty box only says when it goes.
+  it("sends a reply to a bot whose device is away, and keeps the words of one the core has no room for", async () => {
     const build = { id: "core:mini:bot:b2", device_id: "mini", device: "Mac mini", name: "Build" };
-    const led = (over: Partial<DeskThreadRow> = {}) => thread([], { row: { lead: build.id, participants: [{ bot: build.id, role: "lead", state: "done" }], device_bots: [build], ...over } });
-    await render(desk(), undefined, led({ device_bots: [{ ...build, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } }));
-    const said = () => document.body.querySelector<HTMLElement>(`${OPEN} [aria-placeholder]`)?.getAttribute("aria-placeholder");
-    expect(said()).toBe("You can send once Mac mini is connected");
+    const led = thread([], { row: { lead: build.id, participants: [{ bot: build.id, role: "lead", state: "working" }], device_bots: [{ ...build, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } } });
+    await render(desk(), undefined, led);
+    expect(document.body.querySelector<HTMLElement>(`${OPEN} [aria-placeholder]`)?.getAttribute("aria-placeholder")).toBe("Goes to Mac mini once it is connected");
     await act(async () => setReplyDraft("Clear it and run again"));
     await press(`${OPEN} [data-desk-composer-send]`);
-    expect(posts()).toEqual([]);
-    expect(replyDraft().text).toBe("Clear it and run again");
-    await show(desk(), led());
-    expect(replyDraft().text).toBe("Clear it and run again");
-    await press(`${OPEN} [data-desk-composer-send]`);
     expect(posts()).toEqual([{ thread: 1, text: "Clear it and run again", intent: expect.any(String), mentions: [] }]);
+    expect(replyDraft().text).toBe("");
+    sendAnswer = () => ({ ok: false, code: "desk_queued_full" });
+    await act(async () => setReplyDraft("And the size"));
+    await press(`${OPEN} [data-desk-composer-send]`);
+    expect(replyDraft().text).toBe("And the size");
+    expect(document.body.querySelector(OPEN)?.textContent).toContain("The waiting line is full");
   });
 
   it("lets a reply the agent could not take go from the box, since the core keeps it first in the held line (B6)", async () => {

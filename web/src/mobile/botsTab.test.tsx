@@ -2261,9 +2261,9 @@ it("calls another computer's bot from the box's @ by its id, and offers one that
   }
 });
 
-it("names the computer beside its bot's name, holds the box while that computer is away and lets it go when it is back", async () => {
+it("names the computer beside its bot's name and sends to it while that computer is away, keeping the words of a message past what waits", async () => {
   const phone = await connect();
-  const { q, serve, type, unmount } = phone;
+  const { q, serve, type, click, calls, answer, unmount } = phone;
   try {
     await openBuild(phone, buildLed(), [{ ...replied(4, "The disk is full."), bot: BUILD.id } as PhoneThreadPage["items"][number]]);
     expect(q("[data-desk-thread-with]")!.textContent).toBe("Build on Mac mini");
@@ -2276,8 +2276,12 @@ it("names the computer beside its bot's name, holds the box while that computer 
     const away = buildLed({ state: "working", device_bots: [{ ...BUILD, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } });
     await serve(withDevice(talking({ rows: [away] }), { unreachable: "not_connected" }));
     expect(q("[data-desk-drop]")!.textContent).toBe("Lost the connection to Mac mini. Its answers come over once it is back.");
-    expect((q('[data-phone-bot-input="thread:12"]') as HTMLTextAreaElement).placeholder).toBe("You can send once Mac mini is connected");
-    expect(send().disabled).toBe(true);
+    expect((q('[data-phone-bot-input="thread:12"]') as HTMLTextAreaElement).placeholder).toBe("Goes to Mac mini once it is connected");
+    await click('[data-phone-bot-box="thread:12"] [data-phone-bot-send]');
+    expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, text: "Clear it" } });
+    await answer({ ok: false, code: "desk_queued_full" });
+    expect((q('[data-phone-bot-input="thread:12"]') as HTMLTextAreaElement).value).toBe("Clear it");
+    expect(q("[data-phone-bot-refusal]")!.textContent).toBe("The waiting line is full");
     await serve(withDevice(talking({ rows: [buildLed()] })));
     expect(q("[data-desk-drop]")).toBeNull();
     expect(send().disabled).toBe(false);
