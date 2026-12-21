@@ -1120,6 +1120,43 @@ fn an_approval_in_a_hidden_seat_is_refused_at_once() {
     );
 }
 
+/// The card's bounds on the wire are the ones an agent's options are taken
+/// with, so no card a seat holds is one the other core refuses.
+#[test]
+fn a_card_an_agent_asks_fits_the_wire() {
+    use hide_desk::permission::{MAX_OPTION_ID_BYTES, MAX_OPTION_NAME_BYTES, MAX_OPTIONS};
+    use hide_peer_protocol::bots;
+    assert_eq!(bots::MAX_OPTION_ID_BYTES, MAX_OPTION_ID_BYTES);
+    const { assert!(bots::MAX_OPTIONS >= MAX_OPTIONS) };
+    const { assert!(bots::MAX_NAME_CHARS >= MAX_OPTION_NAME_BYTES) };
+    assert_eq!(bots::MAX_REPLY_BYTES, crate::desk::MAX_REPLY_BYTES);
+    assert_eq!(bots::MAX_WORDS_BYTES, crate::desk::MAX_MESSAGE_BYTES);
+}
+
+/// ■ pressed while the message's answer is still on its way: the thread holds
+/// nothing of it, and the seat that took it is stopped all the same.
+#[test]
+fn a_stop_reaches_a_message_whose_answer_was_still_on_its_way() {
+    let pair = Pair::start();
+    let thread = pair.asked_build("오래 걸리는 일");
+    let waiting = pair
+        .mac
+        .with(|runtime| runtime.desk_bot_outbox(&mini_key()))
+        .messages;
+    Pair::hand(&pair.mini, &mac_key(), &waiting[0]);
+    let turn = pair.mini.sent();
+    let (seat, _) = pair.mini.opened(&turn);
+    pair.mac.call(json!({"stop": {"thread": thread}})).unwrap();
+    pair.carry();
+    assert!(pair.mini.orders.try_iter().any(|order| matches!(
+        order, Order::Seat(at, SeatOrder::Cancel) if at == seat
+    )));
+    pair.mini.ends(seat, &turn, "", TurnOutcome::Cancelled);
+    pair.carry();
+    assert_eq!(pair.mac.row(thread).state, DeskThreadState::Done);
+    assert_eq!(pair.carry(), []);
+}
+
 /// ■ in the thread stops the bot on its own machine, whose reply says it was
 /// cut; a deleted thread takes the seat there with it.
 #[test]

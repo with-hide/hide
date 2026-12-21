@@ -118,6 +118,7 @@
       "max_id_bytes": 128,
       "max_live_bytes": 32768,
       "max_name_chars": 200,
+      "max_option_id_bytes": 256,
       "max_options": 12,
       "max_prompt_bytes": 163840,
       "max_reply_bytes": 262144,

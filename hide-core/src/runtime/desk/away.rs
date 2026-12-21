@@ -765,7 +765,9 @@ impl Runtime {
             };
             stopped = true;
             seat.said.retain(|said| said.taken);
-            if !seat.said.is_empty() && seat.stop.is_none() {
+            // Told even when nothing it took stands here: one sent whose
+            // answer is still on its way is at work there.
+            if seat.stop.is_none() {
                 seat.stop = Some(format!("{}/stop/{}", seat.seat, crate::links::now_ms()));
             }
         }
