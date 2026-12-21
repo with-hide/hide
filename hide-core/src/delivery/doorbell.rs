@@ -3518,20 +3518,24 @@ mod tests {
         owing.forget();
         let bell = &owing.bell;
         let mut doorbell = Doorbell::default();
-        let mut at = owing.later;
+        // The bell's turn ended before the store took the late pull. The
+        // store judges a reservation on the real clock, so each rest is past.
+        let ends = |turn: u8| {
+            let ended = now() - 10 * 60_000 + u64::from(turn) * 1_000;
+            observe_turn_ended(&mut bell.runtime.lock().unwrap(), "recipient", ended);
+            owing.later + u64::from(turn) * 60_000
+        };
         for bells in 2..=BELLS {
-            observe_turn_ended(&mut bell.runtime.lock().unwrap(), "recipient", at);
-            let rested = at + 2 + QUIET;
-            bell.pass(&mut doorbell, rested);
-            let logged = bell.pass(&mut doorbell, rested + 1);
+            let at = ends(bells);
+            bell.pass(&mut doorbell, at);
+            let logged = bell.pass(&mut doorbell, at + 1);
             assert_eq!(bell.typed().len(), usize::from(bells), "{logged:?}");
             let again = prompt_pull(bell, &bell.line().unwrap());
             assert_eq!(again["ids"], json!([bell.letter]), "bell {bells} brings it");
-            at = rested + 60_000;
         }
-        observe_turn_ended(&mut bell.runtime.lock().unwrap(), "recipient", at);
+        let at = ends(BELLS + 1);
         for pass in 0..3 {
-            bell.pass(&mut doorbell, at + 60_000 + pass);
+            bell.pass(&mut doorbell, at + pass);
         }
         assert_eq!(bell.typed().len(), usize::from(BELLS), "no fourth bell");
         assert_eq!(letter_state(bell), (State::Pending, Some(false)));
