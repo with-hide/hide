@@ -234,7 +234,11 @@ pub enum CoreMessage {
     /// sending one, which holds an active grant to open the reader. `seat`
     /// names the hidden seat it goes to, made by the first message to it;
     /// the sending core makes that name and it is never used again.
-    BotSaid { id: String, seat: String, said: Said },
+    BotSaid {
+        id: String,
+        seat: String,
+        said: Said,
+    },
     /// What message `id` asked is on the reader's disk: it is not sent
     /// again. The answer to every bot message with an id.
     BotTaken { id: String },
@@ -523,6 +527,24 @@ pub fn valid_phone_name(phone: &str) -> bool {
 }
 
 impl CoreMessage {
+    /// The id a message about bots goes by, which its answer names; none for
+    /// [`CoreMessage::Bots`], which takes no answer, and for every message
+    /// about anything else. The one list of them: a message that is to wait
+    /// for its answer and is not here is never sent.
+    pub fn bot_message_id(&self) -> Option<&str> {
+        match self {
+            Self::BotSaid { id, .. }
+            | Self::BotTaken { id }
+            | Self::BotRefused { id, .. }
+            | Self::BotReply { id, .. }
+            | Self::BotLost { id, .. }
+            | Self::BotSeat { id, .. }
+            | Self::BotAnswer { id, .. }
+            | Self::BotStop { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
     pub const TYPES: [&'static str; 22] = [
         "letter",
         "letter_taken",

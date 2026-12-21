@@ -4040,6 +4040,7 @@ pub(super) mod tests {
             conversation: Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            heard: Vec::new(),
         };
         let number = runtime
             .desk

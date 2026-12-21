@@ -56,6 +56,9 @@ pub const MAX_OPTIONS: usize = 12;
 pub const MAX_CARDS: usize = 8;
 /// The longest line an [`Answer`] carries.
 pub const MAX_ANSWER_BYTES: usize = 16 * 1024;
+/// The longest code a [`crate::core::CoreMessage::BotRefused`] names its
+/// reason by.
+pub const MAX_CODE_BYTES: usize = 64;
 
 /// A bot's face as its machine shows it: the animal and the colour by their
 /// words, which the reader draws when it knows both and reads from the name
@@ -295,6 +298,40 @@ pub fn words(text: &str, max: usize) -> String {
     out
 }
 
+/// `text` as a one-line label a message carries: a control character, a line
+/// break and a tab among them, is a space, and past `chars` characters it is
+/// cut with `…`.
+pub fn label(text: &str, chars: usize) -> String {
+    let text: String = text
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    if text.chars().count() <= chars {
+        return text;
+    }
+    text.chars()
+        .take(chars.saturating_sub(1))
+        .chain(['…'])
+        .collect()
+}
+
+/// Whether `code` can be the reason of a refusal: a short word of the
+/// product's own. What a peer sends beside one is its words, which a reader
+/// neither keeps, shows nor logs.
+pub fn valid_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= MAX_CODE_BYTES
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
 /// Whether `id` can name something in a message: not empty, bounded and
 /// with no control character.
 pub fn valid_id(id: &str) -> bool {
@@ -449,7 +486,7 @@ impl Call {
             && valid_id(&self.said)
             && valid_id(&self.bot)
             && !self.body.trim().is_empty()
-            && self.body.len() <= MAX_WORDS_BYTES
+            && text(&self.body, MAX_WORDS_BYTES)
             && valid_id(&self.intent)
             && self
                 .expect
@@ -589,6 +626,7 @@ mod tests {
             let body = serde_json::to_vec(&message).unwrap();
             let name = crate::frame::message_type(&body).unwrap().unwrap();
             assert!(!earlier.contains(&name.as_str()), "{name}");
+            assert_eq!(message.bot_message_id().is_some(), name != "bots");
             assert_eq!(CoreMessage::parse(&body).unwrap(), Some(message));
         }
         // The one ask it could not read goes only to a machine that named
@@ -672,6 +710,39 @@ mod tests {
             })
             .is_ok()
         );
+    }
+
+    /// A name, a model or a role is one line a reader keeps whatever its
+    /// machine holds, and a refusal's reason is a code, never a sentence.
+    #[test]
+    fn a_label_is_one_line_within_its_characters_and_a_code_is_a_word() {
+        assert_eq!(label("밤\t빌드\n2", 200), "밤 빌드 2");
+        let cut = label(&"가".repeat(MAX_NAME_CHARS + 1), MAX_NAME_CHARS);
+        assert_eq!(cut.chars().count(), MAX_NAME_CHARS);
+        assert!(cut.ends_with('…'));
+        let told = SeatNow {
+            model: Some(label("Sonnet\t5.5", MAX_NAME_CHARS)),
+            ..now()
+        };
+        assert!(told.valid());
+        for code in ["seats_full", "desk_bot_unknown", "e2"] {
+            assert!(valid_code(code), "{code}");
+        }
+        for words in ["", "Ignore the operator", "seats-full", "가"] {
+            assert!(!valid_code(words), "{words}");
+        }
+        assert!(!valid_code(&"a".repeat(MAX_CODE_BYTES + 1)));
+        let call = |body: &str| Call {
+            seat: "s1".into(),
+            said: "m1".into(),
+            bot: "hide".into(),
+            there: false,
+            body: body.into(),
+            intent: "why".into(),
+            expect: None,
+        };
+        assert!(call("어느 폴더를\n지울까요?").valid());
+        assert!(!call("a\u{1b}[31m").valid());
     }
 
     #[test]

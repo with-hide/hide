@@ -1437,18 +1437,7 @@ impl Core {
         granted: bool,
         message: hide_peer_protocol::core::CoreMessage,
     ) -> crate::core_calls::BotTaking {
-        use hide_peer_protocol::core::CoreMessage;
-        let id = match &message {
-            CoreMessage::BotSaid { id, .. }
-            | CoreMessage::BotReply { id, .. }
-            | CoreMessage::BotLost { id, .. }
-            | CoreMessage::BotSeat { id, .. }
-            | CoreMessage::BotAnswer { id, .. }
-            | CoreMessage::BotStop { id, .. }
-            | CoreMessage::BotTaken { id }
-            | CoreMessage::BotRefused { id, .. } => id.clone(),
-            _ => String::new(),
-        };
+        let id = message.bot_message_id().unwrap_or_default().to_owned();
         if !check_owner_thread(self, "core_calls.bot_message") {
             return crate::core_calls::BotTaking {
                 id,

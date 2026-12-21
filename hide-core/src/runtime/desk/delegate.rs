@@ -343,9 +343,10 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
-    use super::super::seat::{SeatReport, TurnOutcome};
+    use super::super::seat::{SeatOrder, SeatReport, TurnOutcome};
     use super::super::tests::{opened, sent};
     use super::super::thread_call::tests::{call, started};
+    use super::super::worker::Order;
     use super::*;
     use crate::model::{DeskThreadAskedIn, DeskThreadOpenedBy};
 
@@ -405,8 +406,16 @@ mod tests {
         };
         let first = send();
         assert_eq!(first["id"], send()["id"]);
+        // A thread whose words were saved and let go is read in first, on a
+        // thread of its own that takes the core's lock to hand them over: the
+        // turn's order is what to wait for, with the lock free.
+        let work = loop {
+            let order = rx.recv_timeout(std::time::Duration::from_secs(5));
+            if let Order::Seat(_, SeatOrder::Send(send)) = order.expect("the letter's turn") {
+                break *send;
+            }
+        };
         let mut runtime = core.lock().unwrap();
-        let work = sent(&rx);
         assert_eq!(work.thread, thread);
         assert!(work.text.contains("recheck the file"));
         let id = first["id"].as_str().unwrap();

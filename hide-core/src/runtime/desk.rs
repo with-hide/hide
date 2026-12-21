@@ -1891,6 +1891,7 @@ impl Runtime {
             conversation: Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            heard: Vec::new(),
         };
         let id = body.conversation.next_id();
         let named = if centre {
@@ -6020,6 +6021,7 @@ impl Runtime {
                 conversation: Conversation::default(),
                 queued: Vec::new(),
                 settled_ask: 0,
+                heard: Vec::new(),
             },
         )
     }

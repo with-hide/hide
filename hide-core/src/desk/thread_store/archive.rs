@@ -714,6 +714,7 @@ impl ThreadBody {
             },
             queued: Vec::new(),
             settled_ask: self.settled_ask,
+            heard: Vec::new(),
         }
     }
 

@@ -1355,6 +1355,25 @@ pub(crate) struct ThreadBody {
     /// from the conversation ([`ThreadLine::settle_ask`]).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub settled_ask: u64,
+    /// The replies of bots of other devices these words hold (PRD
+    /// bot-other-device): written with the reply, before the index lets the
+    /// message it answers go, so one that comes again after a stop between
+    /// the two writes is placed once. The newest [`away::AWAY_SAID_MAX`] of
+    /// each of the two bots a thread has, past which none can come again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard: Vec<away::HeardReply>,
+}
+
+impl ThreadBody {
+    /// Keeps that the reply to message `said` is item `item` here.
+    pub(crate) fn hear(&mut self, said: &str, item: Option<u64>) {
+        let over = (self.heard.len() + 1).saturating_sub(2 * away::AWAY_SAID_MAX);
+        self.heard.drain(..over);
+        self.heard.push(away::HeardReply {
+            said: said.to_owned(),
+            item,
+        });
+    }
 }
 
 /// The move of `desk.json`'s one conversation (D-17): what it held when it
@@ -2057,6 +2076,7 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
         conversation: stored.conversation.clone(),
         queued: stored.queued.clone(),
         settled_ask: 0,
+        heard: Vec::new(),
     };
     let mut line = ThreadLine {
         number,
@@ -2196,6 +2216,7 @@ impl ThreadBody {
             conversation: Default::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            heard: Vec::new(),
         }
     }
 
