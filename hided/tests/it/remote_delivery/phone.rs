@@ -137,7 +137,13 @@ fn a_phone_reads_a_devices_changed_code_and_pdf_as_this_machines() -> Result<()>
     Fixture::journey(|fixture| {
         let url = relay.url.clone();
         fixture.local.environment.set("HIDE_RELAY_URL", url);
-        fixture.restart_core(|_| Ok(()))?;
+        // The restarted core reads the stand-ins' conversations as hours old
+        // and would put them to sleep under the commands they run.
+        // Sleep is off (0, `agent_sleep::stored_after_hours`) before it starts.
+        fixture.restart_core(|saved| {
+            saved["agent_sleep_hours"] = json!(0);
+            Ok(())
+        })?;
         let mut session = runtime.block_on(pair(fixture, &relay))?;
         let usage = runtime.block_on(session.until(|frame| frame["type"] == "usage"))?;
         ensure!(usage["preferences"]["pinned"].is_array(), "{usage}");
