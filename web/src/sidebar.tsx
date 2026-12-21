@@ -504,6 +504,7 @@ function ProjectList({ actions }: { actions: Actions }) {
   const loaded = useShellStore((s) => s.rest !== null);
   const remote = useShellStore((s) => focusedRemoteDevice(s.rest) !== null);
   const workspaces = useShellStore((s) => contextWorkspaces(s.rest));
+  const missions = useShellStore((s) => s.rest?.missions);
   // The device folds are this machine's, like pins: a selected SSH device's tree has none.
   const inactiveFold = useShellStore((s) => (remote ? undefined : s.rest?.navigator?.inactive_projects));
   const focusedCheckoutId = useShellStore((s) =>
@@ -546,8 +547,8 @@ function ProjectList({ actions }: { actions: Actions }) {
   // It reads the devices and their connections alone, so it is read again only when those move.
   const elsewhere = useMemo(() => elsewhereNeedsYou(useShellStore.getState().rest, localAgents, frontId), [devices, remoteStatuses, localAgents, frontId]);
   const rows = useMemo(
-    () => projectRows(workspaces, { inactive_projects: inactiveFold }, listedAgents, frontScope, raisedOpen, asks, elsewhere),
-    [workspaces, inactiveFold, listedAgents, frontScope, raisedOpen, asks, elsewhere],
+    () => projectRows(workspaces, { inactive_projects: inactiveFold, missions }, listedAgents, frontScope, raisedOpen, asks, elsewhere),
+    [workspaces, inactiveFold, missions, listedAgents, frontScope, raisedOpen, asks, elsewhere],
   );
   // The device's Needs You and Done come first, then the projects in their sections; Working and Seen are the Agents tab's.
   // A connected machine's own Needs You and Done stand in the same sections (PRD device-connect-iroh D-50), which are drawn for them alone too.

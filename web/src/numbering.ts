@@ -73,7 +73,7 @@ function sidebarLineOrder(state: NumberedState, folds: Pick<SidebarFolds, "raise
   const workspaces = contextWorkspaces(rest);
   const listed = deviceListedAgents(rest?.status?.remote, rest?.navigator?.devices, state.agents, front);
   const asks = frontOwnAsks({ rest, automations: state.automations ?? null, deskThreads: state.deskThreads ?? null }, front);
-  const projects = projectRows(workspaces, rest?.navigator ?? {}, listed, scope, folds.raisedOpen, asks, elsewhereNeedsYou(rest, state.agents, front));
+  const projects = projectRows(workspaces, { inactive_projects: rest?.navigator?.inactive_projects, missions: rest?.missions }, listed, scope, folds.raisedOpen, asks, elsewhereNeedsYou(rest, state.agents, front));
   const rows: { id: string; place: string | null }[] = [];
   const append = (agent: AgentRow, place: string | null = null) => rows.push({ id: agent.pane_id, place });
   for (const row of projects) {

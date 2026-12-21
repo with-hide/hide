@@ -184,6 +184,7 @@ A plain SSH shell on the device works the same way while the device is connected
 Core owners are `hide-core/src/runtime/temporary_projects.rs`, `hide-core/src/runtime/project_open.rs` and `hide-core/src/runtime/spawn_folder.rs`.
 A command run in a pane where an agent is registered is the agent's; one run in a shell pane, a plain terminal or a device's plain shell is a person's (operator decision 2026-12-11, after six measurement folders an agent opened stayed in the operator's list for days).
 When an agent opens a folder no registered checkout holds, Hide lists it as a temporary project with the same appearance as any other project.
+The [Projects sidebar](sidebar.md#sidebar-hierarchy) omits the extra row for an unregistered, unpinned Git repository when all its panes are already reachable under the mission conductors working there.
 `hide <path>` reports that it is temporary and opens no terminal or window.
 [`hide agent spawn --repo <path>`](../delivery/registration.md) opens an existing plain folder the same way on this machine, an SSH device or a paired computer, and starts the child there.
 The operator's checkout stays in front.
