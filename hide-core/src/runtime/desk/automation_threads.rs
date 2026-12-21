@@ -475,6 +475,10 @@ impl Runtime {
         let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
         let ask = match (line.open_ask(), line.open_verdict()) {
             (Some(card), _) => Some(crate::automations::AutomationQuestion {
+                id: card
+                    .screen
+                    .is_none()
+                    .then(|| super::threads::ask_id(thread, card.item)),
                 item: Some(card.item),
                 question: card.question.clone(),
                 choices: card.choices.clone(),
@@ -482,6 +486,7 @@ impl Runtime {
                 call: card.call.is_some(),
             }),
             (None, Some(verdict)) => Some(crate::automations::AutomationQuestion {
+                id: Some(super::threads::ask_id(thread, verdict.reply)),
                 item: None,
                 question: verdict.line.clone(),
                 choices: Vec::new(),

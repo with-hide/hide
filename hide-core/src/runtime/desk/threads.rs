@@ -1056,7 +1056,7 @@ impl Threads {
 }
 
 /// The name of thread `thread`'s ask on `item` (`DeskThreadAsk::id`).
-fn ask_id(thread: u64, item: u64) -> String {
+pub(super) fn ask_id(thread: u64, item: u64) -> String {
     format!("desk:{thread}:{item}")
 }
 

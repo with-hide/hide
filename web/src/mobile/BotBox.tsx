@@ -16,10 +16,10 @@ import { PhoneContextMeter } from "../components/desk/context-meter";
 import { agentContinues, ContinueWith } from "../components/desk/continue-with";
 import { DeskAgentBar } from "../components/desk/desk-composer";
 import { SwitchAgentBar } from "../components/desk/switch-bar";
-import { postHead, QuoteBand } from "../components/desk/post-menu";
+import { QuoteBand, withQuote } from "../components/desk/post-menu";
 import type { DeskSelection } from "../desk";
 import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "../deskBox";
-import { quotedText } from "../deskQuote";
+import { answeredThread } from "../deskQuote";
 import { withParticle } from "../i18n/particle";
 import { cn } from "../lib/utils";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -183,7 +183,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   }, [picked, blocked, key]);
   const stuck = blocked !== null && next === null;
   const says = text.trim().length > 0 || files.length > 0;
-  const words = quote && says ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), text) : text;
+  const words = quote && says ? withQuote(quote, t, i18n.language, text) : text;
   const tooLong = says && !botSendFits(box, words, files.length);
   const name = agent ? agentProductName(agent) : null;
   const notice = tooLong ? t("mobile.bots.refusal.tooLong") : refusal ? botRefusalText(refusal, agent, t) : null;
@@ -229,7 +229,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           }}
           onSubmit={() => sendBot(box, words, draft, next)}
           lines
-          placeholder={stuck ? t("desk.talk.blockedWrite") : placeholder}
+          placeholder={stuck ? t("desk.talk.blockedWrite") : quote?.asks !== undefined ? t("desk.asks.write") : placeholder}
           disabled={!connected}
           lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
           sendDisabled={!connected || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
@@ -260,6 +260,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
         </p>
       ) : spoken ? (
         <p role="status" className={cn("-mt-sm pb-md text-body break-keep", spoken.warns ? "text-warning" : "text-muted-foreground")} data-phone-voice-line={dictation?.line ?? undefined}>{spoken.words}</p>
+      ) : answeredThread(quote) !== null ? (
+        <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-goes-to={answeredThread(quote)}>{t("desk.asks.goesTo", { thread: answeredThread(quote)! })}</p>
       ) : nextName !== null ? (
         <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-next={next}>{t("desk.talk.continuesNext", { agent: withParticle(nextName, "toward", i18n.language) })}</p>
       ) : blocked ? (

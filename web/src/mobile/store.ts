@@ -3,6 +3,7 @@
 // can stay dimmed under the unreachable line (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
+import type { AnsweredHere } from "../answeredHere";
 import type { BotPick } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
@@ -351,6 +352,8 @@ type PhoneState = {
   botTalks: boolean;
   /** Whether the open computer folds a Hide Bot thread's question card in its core (`ask_fold` in its hello on this page, `bot_ask_fold`); false until it says so, so a card on a computer before it shows no `×`. */
   askFolds: boolean;
+  /** Whether the open computer puts an agent's own question away from the phone (`session_ask_fold` in its hello); false until it says so, so its tray shows no `×`. */
+  sessionAskFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
@@ -422,6 +425,8 @@ type PhoneState = {
   botRoomOlder: BotRoomOlder | null;
   /** What was written in each box (`bot:<id>` a bot's conversation, `thread:<n>` a thread, `start:<conversation>:<item>` a new thread, `ask:<n>:<id>` a card's own answer), kept across a lost connection until the core takes it (B36). */
   botDrafts: Record<string, BotDraft>;
+  /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere.ts`). */
+  answeredHere: readonly AnsweredHere[];
   /** The box whose words are on their way, and why the last send from a box was not taken. */
   botSending: { requestId: string; box: string } | null;
   botRefusal: { box: string; code: string } | null;
@@ -504,6 +509,7 @@ const initial: PhoneState = {
   spokenPosts: false,
   botTalks: false,
   askFolds: false,
+  sessionAskFolds: false,
   queues: false,
   terminalKeys: false,
   files: [],
@@ -538,6 +544,7 @@ const initial: PhoneState = {
   botTalk: null,
   botRoomOlder: null,
   botDrafts: {},
+  answeredHere: [],
   botSending: null,
   botRefusal: null,
   botNoticed: null,
@@ -615,6 +622,7 @@ export function applyFrame(frame: ServerFrame): void {
         spokenPosts: frame.spoken === true,
         botTalks: frame.bot_talk === true,
         askFolds: frame.ask_fold === true,
+        sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
       });

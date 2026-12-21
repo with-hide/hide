@@ -2,6 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
+import { type AnsweredHere, keepAnswered } from "./answeredHere";
 import { changeBox, type DeskBox } from "./deskBoxes";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
@@ -356,6 +357,9 @@ type UiStore = {
   /** What each Hide Bot box holds, by its key (`deskBoxes.ts`): a bot's conversation's, a thread's, a new thread's not sent yet. */
   deskBoxes: Readonly<Record<string, DeskBox>>;
   setDeskBox: (key: string, change: Partial<DeskBox>) => void;
+  /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere`). */
+  answeredHere: readonly AnsweredHere[];
+  noteAnswered: (answer: AnsweredHere) => void;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
@@ -677,6 +681,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
   deskBoxes: {},
   setDeskBox: (key, change) => set((state) => ({ deskBoxes: changeBox(state.deskBoxes, key, change) })),
+  answeredHere: [],
+  noteAnswered: (answer) => set((state) => ({ answeredHere: keepAnswered(state.answeredHere, answer) })),
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   botCreate: false,

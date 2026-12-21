@@ -14,6 +14,8 @@ import { signInStart } from "./agentProfiles";
 import { AuthorFace, authorKey, authorMine, postName } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
+import type { AskLine } from "./components/open-asks";
+import { answeredThread, questionQuote } from "./deskQuote";
 import { asksIn, boxWords, type MentionPlace } from "./botTalk";
 import { askerOf, TalkBar, talkMore, useBotWords, useChatTalk } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
@@ -379,7 +381,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   }, [side]);
   // Files dropped on the column of a dimmed box go to that box, which takes the cursor (contract, Q-27).
   const dropTray = useMemo<ComposerTray>(() => ({ ...tray, add: (files) => { tray.add(files); if (look === "dimmed") enter(); } }), [tray, look, enter]);
-  const send = useTalkSend({ target, tray, agent: agent?.label ?? null, onSent: (way) => { if (!way.apart) stick.current = true; onSent?.(); } });
+  const send = useTalkSend({ target, last: items.at(-1)?.id ?? null, tray, agent: agent?.label ?? null, onSent: (way) => { if (!way.apart) stick.current = true; onSent?.(); } });
   // Talk mode (docs/ui-behavior/voice-input.md, Talk mode) in the conversation's and a thread's box: each turn goes as a
   // message of its words, marked spoken, and the answers that land are read. A message's new thread (`start`) takes none.
   const talkRef = useRef(send.talk);
@@ -408,6 +410,13 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     if (quote && quoted.current !== quote) enter();
     quoted.current = quote;
   }, [quote, enter]);
+  // `답하기` on a question of the tray quotes it in the box, whose next message answers it; one put away is answered no more.
+  const answerAsk = (ask: AskLine) => set(key, { quote: questionQuote(ask) });
+  const foldAsk = (id: string, status: "open" | "dismissed") => {
+    if (status === "dismissed" && quote?.asks === id) set(key, { quote: null });
+    actions.deskAskFold(id, status);
+  };
+  const elsewhere = answeredThread(quote);
   const takes = useUiStore((s) => s.deskRoom.keyboard !== null) && (look === "only" || look === "open");
   const onTaken = () => useUiStore.getState().setDeskRoom((now) => (now.keyboard === null ? now : takeKeyboard(now, now.keyboard)));
 
@@ -591,14 +600,15 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
         ) : null}
-        {quote ? <QuoteBand quote={quote} onRemove={() => set(key, { quote: null })} /> : null}
+        {quote && quote.asks === undefined ? <QuoteBand quote={quote} onRemove={() => set(key, { quote: null })} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
           {mission.ask}
-          <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} onSet={actions.deskAskFold} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />
+          <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} onSet={foldAsk} answering={quote?.asks ?? null} onAnswer={target.kind === "thread" ? answerAsk : undefined} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />
           <div className="relative min-w-0" onFocus={paired ? entered : undefined}>
             <DraftComposer
               boxKey={key}
+              band={quote?.asks !== undefined ? <QuoteBand quote={quote} onRemove={() => set(key, { quote: null })} /> : null}
               typing={thread !== null ? { thread } : { bot }}
               actions={actions}
               agent={agent}
@@ -609,7 +619,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               inputRef={box}
               pickFirst={target.kind !== "thread" && !row && sends === null}
               label={words.label}
-              placeholder={placeholder}
+              placeholder={quote?.asks !== undefined && !stuck ? t("desk.asks.write") : placeholder}
               to={paired && !stuck ? words.to : null}
               dimmed={look === "dimmed" && !stuck ? enter : null}
               takes={takes}
@@ -618,7 +628,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               kept={send.kept}
               sent={sentWords}
               notice={lineNotice}
-              hint={hint}
+              hint={elsewhere === null ? hint : t("desk.asks.goesTo", { thread: elsewhere })}
               context={contextShown(live?.context ?? page?.context ?? null, centre)}
               answering={answering}
               preparing={preparing && !answering}

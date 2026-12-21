@@ -1,13 +1,17 @@
-import { ChevronDownIcon, ChevronRightIcon, ClockIcon, EllipsisIcon, RotateCwIcon } from "lucide-react";
-import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
+import { ChevronDownIcon, ChevronRightIcon, ClockIcon, EllipsisIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { createContext, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowNext, rowOften, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
+import type { AnsweredHere } from "../../answeredHere";
 import type { DraftRegistration, DraftValues } from "../../automationDraft";
 import { onceText, scheduleText, whenText } from "../../automationWords";
 import { useWordsIn } from "../../automationMarks";
+import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import { FoldedWords } from "../conversation/folded-words";
 import type { AutomationDraftCard, AutomationMethod, AutomationNotify, AutomationSchedule, AutomationUntil } from "../../snapshot";
+import { useAwayAsks } from "../open-asks";
+import { DeskUserMessage } from "./desk-chat";
 import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -477,15 +481,54 @@ export type BottomAskPresses = {
   onAnswer: (ask: Extract<BottomAsk, { kind: "ask" | "call" }>, choice: string) => Promise<boolean>;
   onResume: (id: string) => void;
   onThread: (thread: number) => void;
+  /** `답하기`: the conversation's box answers the question with the operator's own words. */
+  onWrite?: (ask: ThreadBottomAsk) => void;
+  /** `×` and `되돌리기` on the question, its thread's own fold; without it the card has no `×`. */
+  onFold?: (id: string, status: "open" | "dismissed") => void;
 };
+
+type ThreadBottomAsk = Extract<BottomAsk, { kind: "ask" | "call" }>;
+
+/**
+ * The questions at the foot of a bot's conversation, each put away with `×` keeping its place as a struck line with
+ * `되돌리기` while the conversation stays drawn (`useAwayAsks`, the tray's own rule), then the answers sent from here
+ * (`AnsweredHere`); null with none. `answering` is the question the conversation's box answers now.
+ */
+export function useBottomAsks({ asks, answered, answering, zone, size = "desk", presses }: { asks: readonly BottomAsk[]; answered: readonly AnsweredHere[]; answering: string | null; zone: string | undefined; size?: AutoCardSize; presses: BottomAskPresses }): ReactNode {
+  const { t } = useInterfaceTranslation();
+  const { onFold, onThread } = presses;
+  const named = useMemo(() => asks.flatMap((ask) => (ask.kind !== "stop" && ask.id !== null ? [{ id: ask.id, text: ask.question, at_unix_ms: ask.at }] : [])), [asks]);
+  const { lines, isAway, putAway, bringBack } = useAwayAsks(named, onFold ?? (() => undefined));
+  const cards = asks.flatMap((ask) => {
+    const id = ask.kind === "stop" ? null : ask.id;
+    if (id !== null && isAway(id)) return [];
+    const line = lines.find((one) => one.id === id);
+    return [{ at: ask.at, node: <BottomAskCard key={id ?? `${ask.kind}:${ask.automation.id}`} ask={ask} zone={zone} size={size} answering={id !== null && id === answering} presses={presses} onAway={onFold && line ? () => putAway(line) : undefined} /> }];
+  });
+  const away = lines.filter((line) => isAway(line.id)).map((line) => ({ at: line.at_unix_ms, node: (
+    <div key={line.id} className={cn("flex min-w-0 items-center gap-sm text-body text-muted-foreground", size === "phone" ? "px-md" : "px-lg")} data-auto-bottom-ask-away={line.id}>
+      <span className="min-w-0 flex-1 truncate line-through">{line.text}</span>
+      <span className="shrink-0 text-caption">{t("desk.asks.dismissed")}</span>
+      <Button variant="text" size="inline" className={cn("shrink-0 px-xxs text-caption", size === "phone" && TOUCH)} onClick={() => bringBack(line.id)} data-auto-bottom-ask-undo="true">{t("backlog.panel.undo")}</Button>
+    </div>
+  ) }));
+  if (cards.length + away.length + answered.length === 0) return null;
+  return (
+    <>
+      {answered.map((one, index) => <div key={`answered:${index}`} className="flex min-w-0 flex-col items-end" data-answered-here={one.thread}><DeskUserMessage text={one.text} mentions={one.mentions} mine onFind={() => onThread(one.thread)} /></div>)}
+      {[...cards, ...away].sort((a, b) => a.at - b.at).map((one) => one.node)}
+    </>
+  );
+}
 
 /**
  * A question Hide places at the bottom of a bot's conversation (Doop part BottomAsk; S7, S12, S13; 정한 것 9, 35-37): the same
  * question its automation's thread asks, word for word, on the ask surface, its head saying where it comes from; a choice
  * answers the thread's one question wherever else it stands, the first on the ask's amber; a stop offers `다시 켜기` and
- * `스레드로`. Once answered the core takes it away; the thread keeps the answer.
+ * `스레드로`. `답하기` answers it in the operator's own words from the conversation's box, but not a call, whose two answers
+ * are Hide's, and `×` puts it away. Once answered the core takes it away; the thread keeps the answer.
  */
-export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: BottomAsk; zone: string | undefined; size?: AutoCardSize; presses: BottomAskPresses }) {
+export function BottomAskCard({ ask, zone, size = "desk", answering = false, presses, onAway }: { ask: BottomAsk; zone: string | undefined; size?: AutoCardSize; answering?: boolean; presses: BottomAskPresses; onAway?: () => void }) {
   const touch = size === "phone" ? TOUCH : undefined;
   const words = useWordsIn(zone);
   const { t } = words;
@@ -496,11 +539,14 @@ export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: Bott
     void presses.onAnswer(ask, choice).then(() => setSending(false));
   };
   const choices = ask.kind === "stop" ? null : ask.choices;
+  const { onWrite } = presses;
+  const write = onWrite && ask.kind === "ask" && ask.id !== null ? <Button variant="secondary" size="sm" className={touch} aria-pressed={answering} onClick={() => onWrite(ask)} data-auto-bottom-ask-write="true">{t("desk.asks.answer")}</Button> : null;
   return (
-    <section className={cn("flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 break-keep", size === "phone" ? "p-md" : "px-lg py-md")} aria-label={bottomAskHead(ask, words)} data-auto-bottom-ask={ask.kind} data-auto-bottom-ask-of={ask.automation.id}>
+    <section className={cn("flex min-w-0 flex-col gap-xs rounded-lg border bg-warning/10 break-keep", answering ? "border-warning" : "border-warning/50", size === "phone" ? "p-md" : "px-lg py-md")} aria-label={bottomAskHead(ask, words)} data-auto-bottom-ask={ask.kind} data-auto-bottom-ask-of={ask.automation.id} data-answering={answering || undefined}>
       <span className="flex min-w-0 items-center gap-xs text-caption font-medium text-warning">
         <AutoKindIcon kind={ask.kind === "call" ? "clock" : "repeat"} />
-        <span className="min-w-0 truncate">{bottomAskHead(ask, words)}</span>
+        <span className="min-w-0 flex-1 truncate">{bottomAskHead(ask, words)}</span>
+        {onAway ? <Button variant="row-action" size="icon-xs" className={cn("shrink-0", size === "phone" && "-my-sm size-(--size-touch-target)")} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-auto-bottom-ask-dismiss="true"><XIcon aria-hidden="true" /></Button> : null}
       </span>
       <p className="min-w-0 whitespace-pre-wrap text-subhead text-foreground" data-auto-bottom-ask-question="true">{ask.question}</p>
       <span className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">
@@ -511,7 +557,9 @@ export function BottomAskCard({ ask, zone, size = "desk", presses }: { ask: Bott
           </>
         ) : choices.length > 0 ? choices.map((choice, index) => (
           <Button key={choice} variant={index === 0 ? "ask" : "secondary"} size="sm" className={touch} disabled={sending} onClick={() => answer(choice)} data-auto-bottom-ask-choice={index}>{choice}</Button>
-        )) : ask.thread !== null ? <Button variant="secondary" size="sm" className={touch} onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
+        )) : null}
+        {write}
+        {choices !== null && choices.length === 0 && ask.thread !== null ? <Button variant="secondary" size="sm" className={touch} onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-thread="true">{t("autoCard.stop.thread")}</Button> : null}
       </span>
     </section>
   );
