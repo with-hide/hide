@@ -382,9 +382,10 @@ fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
     payload.thread.into_iter().collect()
 }
 
-/// How long `hide thread ask` waits for the index holding its question to
-/// reach the disk before it tells the agent to ask again.
-const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long `hide thread ask`, and a call or an opened thread, waits for
+/// what it wrote to reach the disk before it tells the agent to ask again.
+/// The command line waits longer, so this answer is the one it prints.
+pub const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {

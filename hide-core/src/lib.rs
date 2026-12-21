@@ -135,7 +135,7 @@ mod worktree_control;
 mod worktrees;
 mod zoneinfo;
 
-pub use handle::{Core, DeskThreadAnswer, ExecAsk, PreparedChanges};
+pub use handle::{Core, DESK_ASK_SAVED_WITHIN, DeskThreadAnswer, ExecAsk, PreparedChanges};
 pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookView, LookViews,
