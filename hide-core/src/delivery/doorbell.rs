@@ -8278,7 +8278,11 @@ mod tests {
                 .unwrap()
                 .handed_at_unix_ms = Some(pulled_at);
             guard.publish_delivery(Arc::new(ledger), false);
-            crate::runtime::delivery::tests::observe_turn_ended(&mut guard, "recipient", turn_ended);
+            crate::runtime::delivery::tests::observe_turn_ended(
+                &mut guard,
+                "recipient",
+                turn_ended,
+            );
         }
         // 1st failure (from `settle_owed`): held with Hold::OwedConfirmations.
         owing.bell.pass(&mut owing.doorbell, start);
