@@ -120,6 +120,12 @@ impl Runtime {
         }
     }
 
+    /// Whether the daemon told the paired machines yet, so one not among them
+    /// is paired with this core no longer.
+    pub(super) fn core_machines_known(&self) -> bool {
+        self.core_letters.told
+    }
+
     /// The machines this core is paired with, by connection id, for the
     /// store's upkeep; `None` until the daemon told them, so a start ends
     /// nothing before it knows the list.

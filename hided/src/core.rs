@@ -663,9 +663,9 @@ impl CoreHandle {
 
     /// What of this machine's bots waits to go to the core of machine `key`
     /// (`Core::bot_outbox`).
-    pub fn bot_outbox(&self, key: &str) -> hide_core::core_calls::BotOutbox {
+    pub fn bot_outbox(&self, key: &str, granted: bool) -> hide_core::core_calls::BotOutbox {
         let key = key.to_owned();
-        self.on_owner(move |core| core.bot_outbox(&key))
+        self.on_owner(move |core| core.bot_outbox(&key, granted))
             .unwrap_or_default()
     }
 

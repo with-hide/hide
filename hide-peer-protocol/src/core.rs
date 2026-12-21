@@ -248,8 +248,10 @@ pub enum CoreMessage {
     /// [`Self::BotSeat`] says `bot_seat_unknown`, and the seat is let go.
     BotRefused { id: String, reason: String },
     /// The turn that answered [`Self::BotSaid`] `said` ended with a reply.
-    /// Each `said` taken ends in exactly one of this, [`Self::BotLost`] and
-    /// a later [`Self::BotRefused`] of it.
+    /// Each `said` taken ends in exactly one of this under
+    /// [`crate::bots::end_id`], [`Self::BotLost`] and a later
+    /// [`Self::BotRefused`] of it. Under any other id it is what the seat's
+    /// agent wrote by itself after `said` ended.
     BotReply {
         id: String,
         seat: String,
@@ -264,14 +266,17 @@ pub enum CoreMessage {
         said: String,
     },
     /// What the seat does now, the latest only: a later one replaces one
-    /// not yet taken.
+    /// not yet taken, and its `id` says which is later
+    /// ([`crate::bots::seat_now_order`]).
     BotSeat {
         id: String,
         seat: String,
         now: SeatNow,
     },
     /// A person's answer to a card or a question of the seat. One already
-    /// answered or gone is refused `desk_ask_not_waiting`.
+    /// answered or gone is refused `desk_ask_not_waiting`. A question's
+    /// closes it there and wakes no one: the person's words go as a
+    /// [`Self::BotSaid`], as every word to the bot does.
     BotAnswer {
         id: String,
         seat: String,

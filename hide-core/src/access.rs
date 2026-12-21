@@ -1890,6 +1890,7 @@ mod tests {
             agent_catalog: false,
             project_kind: false,
             bot_talk: false,
+            bot_asks: false,
             path: None,
             reason: None,
             update: None,

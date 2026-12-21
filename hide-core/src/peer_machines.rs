@@ -77,6 +77,12 @@ pub struct PeerMachine {
     /// one. Told by the daemon from the connection's hello.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot_talk: bool,
+    /// Connected, and both builds named `bot_asks`: what a bot at work for a
+    /// thread of the other asks a person (an approval, a question, work that
+    /// went with a restart) reaches them in that thread. Told by the daemon
+    /// from the connection's hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot_asks: bool,
     /// How the connection's bytes travel now; `None` while not connected.
     pub path: Option<PeerPath>,
     /// Why it is not connected, when the transport can say more than that
@@ -370,6 +376,7 @@ mod tests {
             agent_catalog: false,
             project_kind: false,
             bot_talk: false,
+            bot_asks: false,
             path: Some(PeerPath::Direct),
             reason: None,
             update: None,

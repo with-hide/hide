@@ -2997,14 +2997,19 @@ impl Runtime {
                 let mut machines = payload.machines;
                 self.name_helper_devices(&mut machines);
                 let changed = self.snapshot.navigator.peers != machines;
+                let first = !self.core_machines_known();
+                // Told from here on: who is paired no longer is read below,
+                // from a first list that names no one too.
+                self.core_machines_told();
+                let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                 if changed {
-                    let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                     self.list_peer_work();
                     self.reconcile_peer_devices(&before);
                     self.feed_usage_sources();
-                    self.desk_peers_moved();
                 }
-                self.core_machines_told();
+                if changed || first {
+                    self.desk_peers_moved((!first).then_some(&before));
+                }
                 let failed = changed && self.note_peer_update_failures();
                 changed || failed
             }
