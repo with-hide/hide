@@ -8261,15 +8261,25 @@ mod tests {
         // Drop the owed file so we test failure-cap recovery rather than settlement.
         let folder = hide_agent_hooks::owed::folder_in(&owing.records);
         let _ = hide_agent_hooks::owed::take(&folder, "recipient", owing.later);
-        // Move the recipient's state past `handed_at_unix_ms` (turn ended after pull),
-        // and rest past the 30 s quiet period so the bell is eligible.
-        let turn_ended = owing.later;
-        crate::runtime::delivery::tests::observe_turn_ended(
-            &mut owing.bell.runtime.lock().unwrap(),
-            "recipient",
-            turn_ended,
-        );
-        let start = turn_ended + crate::delivery::INPUT_QUIET_MS + 1_000;
+        // Date `handed_at_unix_ms` and the subsequent turn end in the past
+        // (`pulled_at < turn_ended <= real_now - INPUT_QUIET_MS`) so
+        // `settle_owed` runs FIRST in every pass AND the real-clock
+        // `delivery_bell_current` check accepts Bell #2 once the cap clears.
+        let start = now();
+        let pulled_at = start - 120_000;
+        let turn_ended = start - 60_000;
+        {
+            let mut guard = owing.bell.runtime.lock().unwrap();
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == owing.bell.letter)
+                .unwrap()
+                .handed_at_unix_ms = Some(pulled_at);
+            guard.publish_delivery(Arc::new(ledger), false);
+            crate::runtime::delivery::tests::observe_turn_ended(&mut guard, "recipient", turn_ended);
+        }
         // 1st failure (from `settle_owed`): held with Hold::OwedConfirmations.
         owing.bell.pass(&mut owing.doorbell, start);
         assert_eq!(owing.bell.typed().len(), 1);
@@ -8303,7 +8313,8 @@ mod tests {
     /// from ringing in the same pass.
     #[test]
     fn a_failing_device_owed_ask_runs_once_per_pass_and_does_not_block_other_bells() {
-        use crate::runtime::delivery::tests::{observe_panes_at_rest, observed};
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observe_panes_at_rest, observed};
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         struct CountingFailingNode {
             node: hide_node::Local,
@@ -8353,28 +8364,51 @@ mod tests {
             ],
             turn_ended,
         );
+        // Send real letters to `pulled-a` and `pulled-b` through the worker so
+        // the ledger stays valid when `recipient`'s bell reserves in the store.
+        let (sender, pulled_a, pulled_b) = {
+            let guard = bell.runtime.lock().unwrap();
+            (
+                observed(&guard, "sender").actor,
+                observed(&guard, "pulled-a"),
+                observed(&guard, "pulled-b"),
+            )
+        };
+        let mut pulled_ids = Vec::new();
+        for (target_name, target_obs, intent) in [
+            ("pulled-a", pulled_a, "pulled-a-intent"),
+            ("pulled-b", pulled_b, "pulled-b-intent"),
+        ] {
+            let sent = bell
+                .client
+                .submit(
+                    Effect::Command {
+                        authority: authority(&sender),
+                        actor: sender.clone(),
+                        target: Some(Box::new(target_obs)),
+                        command: Box::new(Command::Send {
+                            target: target_name.into(),
+                            intent: intent.into(),
+                            body: "body".into(),
+                            kind: "report".into(),
+                            now: false,
+                            force: false,
+                        }),
+                        language: crate::model::InterfaceLanguage::English,
+                    },
+                    Duration::from_secs(5),
+                )
+                .unwrap();
+            pulled_ids.push(sent["id"].as_str().unwrap().to_owned());
+        }
         {
             let mut guard = bell.runtime.lock().unwrap();
             let mut ledger = (*guard.delivery_state().unwrap()).clone();
-            let template = ledger.letters[0].clone();
-            let pulled_a = observed(&guard, "pulled-a").actor;
-            let pulled_b = observed(&guard, "pulled-b").actor;
-            let mut letter_a = template.clone();
-            letter_a.id = "letter-901".into();
-            letter_a.recipient = pulled_a;
-            letter_a.handed_at_unix_ms = Some(pulled_at);
-            letter_a.bell_sent = true;
-            letter_a.bell_attempts = Some(1);
-            let mut letter_b = template;
-            letter_b.id = "letter-902".into();
-            letter_b.recipient = pulled_b;
-            letter_b.handed_at_unix_ms = Some(pulled_at);
-            letter_b.bell_sent = true;
-            letter_b.bell_attempts = Some(1);
-            // Put the pulled letters ahead of `bell.letter` so `settle_owed`
-            // and `settle_owed_before_ring` encounter them first.
-            ledger.letters.insert(0, letter_b);
-            ledger.letters.insert(0, letter_a);
+            for letter in &mut ledger.letters {
+                if pulled_ids.contains(&letter.id) {
+                    letter.handed_at_unix_ms = Some(pulled_at);
+                }
+            }
             guard.publish_delivery(Arc::new(ledger), false);
         }
         let mut doorbell = Doorbell::default();
@@ -8406,7 +8440,7 @@ mod tests {
     fn a_leftover_owed_record_for_an_already_confirmed_letter_changes_nothing() {
         let mut owing = Owing::start(Vec::new());
         // Direct confirm succeeded before the hook could call `owed::clear`.
-        owing.bell.ack(&owing.bell.letter);
+        prompt_confirm(&owing.bell, vec![owing.bell.letter.clone()]);
         crate::runtime::delivery::tests::observe_turn_ended(
             &mut owing.bell.runtime.lock().unwrap(),
             "recipient",
@@ -8434,6 +8468,12 @@ mod tests {
     #[test]
     fn an_owed_confirmation_settles_a_pulled_letter_after_its_recipient_ended() {
         let owing = Owing::start(Vec::new());
+        // First upkeep registers the observed `recipient` in `ledger.agents`.
+        owing
+            .bell
+            .client
+            .submit(Effect::Upkeep, Duration::from_secs(1))
+            .unwrap();
         // Recipient exits before `settle_owed` runs: the runtime drops its
         // observation and marks its registration gone, so `Effect::Upkeep`
         // ends the unconfirmed pending letter `no_recipient` in the store.
