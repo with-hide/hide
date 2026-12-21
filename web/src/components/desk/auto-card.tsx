@@ -546,7 +546,7 @@ export function BottomAskCard({ ask, zone, size = "desk", answering = false, pre
       <span className="flex min-w-0 items-center gap-xs text-caption font-medium text-warning">
         <AutoKindIcon kind={ask.kind === "call" ? "clock" : "repeat"} />
         <span className="min-w-0 flex-1 truncate">{bottomAskHead(ask, words)}</span>
-        {onAway ? <Button variant="row-action" size="icon-xs" className={cn("shrink-0", size === "phone" && "-my-sm size-(--size-touch-target)")} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-auto-bottom-ask-dismiss="true"><XIcon aria-hidden="true" /></Button> : null}
+        {onAway ? <Button variant="row-action" size="icon-xs" className={cn("shrink-0", size === "phone" && "-my-sm -mr-md size-(--size-touch-target)")} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-auto-bottom-ask-dismiss="true"><XIcon aria-hidden="true" /></Button> : null}
       </span>
       <p className="min-w-0 whitespace-pre-wrap text-subhead text-foreground" data-auto-bottom-ask-question="true">{ask.question}</p>
       <span className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">

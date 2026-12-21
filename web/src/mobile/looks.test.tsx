@@ -547,6 +547,8 @@ describe("the tray over the conversation's reply bar", () => {
       });
       await press("[data-phone-send]");
       expect(last("input")).toMatchObject({ pane_id: "w1:p1", text: "> [Replied to a question] 배포 전에 테스트를 다시 돌릴까요?\n\nYes" });
+      // The tray steps aside while the field has the keyboard.
+      await act(async () => field.blur());
       await press("footer [data-desk-thread-ask-dismiss]");
       expect(last("session_ask_fold")).toEqual({ type: "session_ask_fold", device_id: "local", pane_id: "w1:p1", id: "q1", status: "dismissed" });
       expect(container.querySelector("footer [data-answer-band]")).toBeNull();
