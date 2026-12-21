@@ -55,7 +55,7 @@ A Hide AI request reads no settings either and does reach the network, so for it
 `CLAUDE_CONFIG_DIR` is no longer an environment key Hide reads: the login read uses the default configuration's keychain item and file, and the child does not receive it, so the CLI uses its default configuration directory.
 
 The pure parser (`hide-core/src/usage/limits/`) reads the endpoint's `five_hour` and `seven_day` as the account's two windows and each `weekly_scoped` limit naming a model as that model's weekly row; a null `five_hour` is `NotOffered`, because that window depends on the plan.
-From `/usage` text it reads `Current session` as five hours and `Current week (all models)` as seven days; other weekly scopes become model rows, and a missing `Current session` line is `NotOffered` too, unless another `Current` line names no window the parser knows, which leaves the five-hour window `Unreadable`.
+From `/usage` text it reads `Current session` as five hours and `Current week (all models)` as seven days; other weekly scopes become model rows, and a missing `Current session` line is `NotOffered` too.
 A line is its percent, then any number of ` · ` segments in any order: `resets <time>` is the reset, and every other segment is ignored, such as the `day <n> of 7` Claude Code 2.1.352 added to the all-models line.
 A line whose percent is not first, that prints two different resets, or that speaks of a reset only in other words is `Unreadable` rather than guessed.
 Percentages may say `used` or `left`; the latter is converted to used percent.

@@ -939,6 +939,15 @@ fn a_window_that_could_not_be_read_keeps_its_pin_until_the_operator_unpins_it() 
     )));
     assert_eq!(runtime.snapshot.ui_state.usage, chosen);
     assert!(
+        !runtime.dispatch_json(&usage_pin_set("claude", "weekly", true)),
+        "asking again for the pin it kept changes nothing and is no error"
+    );
+    runtime.dispatch_json(&usage_pin_set("codex", "five_hour", true));
+    assert_eq!(
+        runtime.snapshot.ui_state.usage, chosen,
+        "the kept pin still holds its slot"
+    );
+    assert!(
         runtime.dispatch_json(&usage_pin_set("claude", "weekly", false)),
         "the operator can unpin a window that cannot be read"
     );
@@ -949,6 +958,11 @@ fn a_window_that_could_not_be_read_keeps_its_pin_until_the_operator_unpins_it() 
             .pinned
             .iter()
             .any(|pin| pin.agent == "claude" && pin.window == WindowKind::Weekly)
+    );
+    runtime.dispatch_json(&usage_pin_set("claude", "weekly", true));
+    assert_eq!(
+        runtime.snapshot.ui_state.usage, unpinned,
+        "a window that cannot be read takes no new pin"
     );
     drop(runtime);
     assert_eq!(runtime_at(&path).snapshot.ui_state.usage, unpinned);

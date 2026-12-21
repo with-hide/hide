@@ -96,7 +96,6 @@ fn api_outcome(kind: WindowKind, window: &Value) -> WindowOutcome {
 fn parse_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
     let mut windows = Vec::new();
     let mut recognized = false;
-    let mut unknown_line = false;
     let mut valid_lines = 0;
     for line in text
         .lines()
@@ -105,7 +104,6 @@ fn parse_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
     {
         recognized = true;
         let Some((kind, scope, printed)) = usage_line(line) else {
-            unknown_line = true;
             continue;
         };
         if matches!(&scope, Scope::Model { label } if label.len() > 64) {
@@ -157,17 +155,6 @@ fn parse_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
     }
     if valid_lines == 0 {
         return Err(Cause::FormatChanged);
-    }
-    // Only an answer read whole says the plan has no five-hour window: a line
-    // of no known window may be that one under another name.
-    if unknown_line && !windows.iter().any(|w| w.kind == WindowKind::FiveHour) {
-        windows.push(WindowReading {
-            kind: WindowKind::FiveHour,
-            scope: Scope::All,
-            outcome: WindowOutcome::Unreadable {
-                cause: Cause::FormatChanged,
-            },
-        });
     }
     complete(LimitSource::ClaudeUsage, windows, now_s)
 }
@@ -256,7 +243,7 @@ fn parse_printed_window(printed: &str) -> Option<PrintedWindow> {
         match segment.strip_prefix("resets ") {
             Some(wall_time) if reset.is_some_and(|known| known != wall_time) => return None,
             Some(wall_time) => reset = Some(wall_time),
-            None => reworded |= segment.contains("reset"),
+            None => reworded |= segment.to_ascii_lowercase().contains("reset"),
         }
     }
     if reset.is_none() && reworded {

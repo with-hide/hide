@@ -210,6 +210,10 @@ fn a_usage_line_keeps_its_percent_and_reset_beside_any_other_segment() {
         ("0% used · hour 1 of 5".into(), &WindowOutcome::NotStarted),
         ("0% used · next reset at 9pm".into(), &unreadable),
         ("0% used · resets".into(), &unreadable),
+        (
+            "0% used · Resets Sep 24 at 1pm (Asia/Seoul)".into(),
+            &unreadable,
+        ),
     ] {
         let read = claude_text(
             &format!("Current session: {printed}\nCurrent week (Fable): 5% used · {reset}"),
@@ -228,28 +232,6 @@ fn a_usage_line_keeps_its_percent_and_reset_beside_any_other_segment() {
         )
         .unwrap();
         assert_eq!(outcome(&read, WindowKind::Weekly), expected, "{printed}");
-    }
-}
-/// A plan without a five-hour window has no line for it; a line this parser
-/// does not know may be that window's under another name, so it proves nothing.
-#[test]
-fn an_unknown_usage_line_leaves_a_missing_session_unreadable_not_unoffered() {
-    let weekly = "Current week (all models): 24% used · resets Sep 24 at 1pm (Asia/Seoul)";
-    for (text, expected) in [
-        (weekly.to_owned(), WindowOutcome::NotOffered),
-        (
-            format!("Current 5-hour window: 4% used\n{weekly}"),
-            WindowOutcome::Unreadable {
-                cause: Cause::FormatChanged,
-            },
-        ),
-    ] {
-        let read = claude_text(&text, CAPTURED_AT).unwrap();
-        assert_eq!(outcome(&read, WindowKind::FiveHour), &expected, "{text}");
-        assert!(matches!(
-            outcome(&read, WindowKind::Weekly),
-            WindowOutcome::Open { .. }
-        ));
     }
 }
 #[test]
