@@ -132,13 +132,17 @@ Clients own reconnect backoff and application intent deduplication; relay restar
 
 ### Logs and deployment boundary
 
-The binary writes JSON lines to stderr with only `event`, optional byte `size`, and optional `cap` name.
+The binary writes JSON lines to stderr with only `event`, optional byte `size`, and optional `cap` name, one of the names in the Log `cap` column above (`hide-relay/src/event.rs`, `Cap`).
 No line names a computer or a phone: not the room hash, an address, a key or a push token, so a log cannot tell which computer a line belongs to or link two lines to one computer.
 The collector's own receive time dates each line, and `size` keeps the byte counts.
 `peer_closed` includes the bytes received for forwarding; refusals name their category and cap, never a wire object or underlying exception.
+Once an hour `forwarded_bytes` gives in `size` the envelope bytes queued to a recipient since the last such line, every room together and 0 for an idle hour, so the phone relay's traffic reads apart from the machine's total and from the device relay's.
+It leaves out control messages, pushes, TLS and WebSocket overhead, and frames for a retired or refused peer.
+A restart writes the part of the hour so far; a relay that is killed loses it.
 No IP address, key, credential, URL, application payload or close reason supplied by a peer is logged.
 A disconnected stderr collector does not panic connection tasks; deployment must monitor its collector too.
 The relay itself retains no log files; deployment owns the stderr collector, seven-day retention and alerts on `cap_exceeded`, `server_failed` and missing health responses.
+The collector (`deploy/relay/fluent-bit.conf`) sends on only the alert events, its own canary and `forwarded_bytes`, each with `event` alone, plus `cap` when it is one of those names and `size` on `forwarded_bytes`.
 Those collection and alert settings are deployment work, not established by running the binary locally.
 The public statement of what the relay sees, logs and keeps is `site/public/privacy.html`, section 3; a change to the log fields or the retention edits it in the same pull request.
 Installing and operating the production relay, with its collector, retention and alerts, is owned by a private operations document.
