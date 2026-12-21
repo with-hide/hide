@@ -29,6 +29,7 @@ pub mod command;
 pub mod conversation;
 pub mod direct;
 pub mod html_look;
+pub mod look_budget;
 pub mod looks;
 pub mod pace;
 pub mod page_shot;
@@ -37,6 +38,7 @@ pub mod phone;
 pub mod phones;
 pub mod projection;
 pub mod prs;
+mod public_page;
 pub mod push;
 pub mod relay;
 pub mod screen_ask;
@@ -61,7 +63,8 @@ use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
 use projection::{
-    AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs, Projection,
+    AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs, PhoneUsage,
+    Projection,
 };
 use store::{
     ApnsRegistration, FcmRegistration, MobileSettings, Notifications, Opens, PhoneRecord, PushMode,
@@ -494,9 +497,19 @@ struct LivePhone {
     viewing: Option<AgentKey>,
     /// The Hide Bot thread this connection has open (`bot_viewing`).
     thread: Option<u64>,
+    /// Its bundle shows the agents' usage.
+    usage: bool,
     close: Arc<Notify>,
     /// When it registered, so a phone's newest connection wins.
     since: u64,
+}
+
+/// What the phones show now, as the core is told it (`phone_viewing`).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Viewing {
+    panes: BTreeSet<String>,
+    threads: BTreeSet<u64>,
+    usage: bool,
 }
 
 /// What every phone loop is told besides the agent list.
@@ -635,6 +648,12 @@ pub struct Mobile {
     /// its missions', automations' and Hide Bot threads' items on the
     /// machines `projection` lists, and its 내 차례 count.
     notices: watch::Sender<Arc<PhoneNotices>>,
+    /// The agents' usage a phone shows, built from the core's own `usage`
+    /// section, its pins and its profiles' names.
+    usage: watch::Sender<Arc<PhoneUsage>>,
+    /// What the Views took of this computer's day on the relay, every
+    /// phone's together (`look_budget.rs`).
+    look_budget: Arc<look_budget::LookBudget>,
     /// This machine's missions and automations in 내 차례, read in full for
     /// the notifier, past the caps of the phone's frames.
     own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
@@ -657,7 +676,7 @@ pub struct Mobile {
     /// The agents the core was last told the phones have open
     /// (`announce_viewing`); held while the core is told, so two changes
     /// reach it in the order they happened.
-    viewing_announced: Mutex<(BTreeSet<String>, BTreeSet<u64>)>,
+    viewing_announced: Mutex<Viewing>,
     vapid: Option<push::Vapid>,
     wake: Notify,
     stopping: watch::Sender<bool>,
@@ -742,6 +761,7 @@ impl Mobile {
         }
         let push_mode = settings.push_mode;
         let bot_relay_demand = config.core.bot_relay_demand();
+        let look_budget = look_budget::LookBudget::load(store::views_path(&config.state_dir));
         let starts = start::Desk::new({
             let desktop = Arc::clone(&config.desktop);
             move || desktop.phone_input(std::time::Instant::now())
@@ -780,6 +800,8 @@ impl Mobile {
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
             bots: watch::channel(Arc::new(PhoneBots::default())).0,
             notices: watch::channel(Arc::new(PhoneNotices::default())).0,
+            usage: watch::channel(Arc::new(PhoneUsage::default())).0,
+            look_budget: Arc::new(look_budget),
             own_asks: watch::channel(Arc::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
@@ -1178,6 +1200,16 @@ impl Mobile {
         });
     }
 
+    fn publish_usage(&self, usage: PhoneUsage) {
+        self.usage.send_if_modified(|current| {
+            let moved = **current != usage;
+            if moved {
+                *current = Arc::new(usage);
+            }
+            moved
+        });
+    }
+
     /// Republishes Hide Bot's bots when they changed, and records when the
     /// rows first go over the frame's budget, not on every change while they
     /// stay over (the count is in the frame).
@@ -1263,6 +1295,23 @@ impl Mobile {
 
     pub fn subscribe_notices(&self) -> watch::Receiver<Arc<PhoneNotices>> {
         self.notices.subscribe()
+    }
+
+    pub fn subscribe_usage(&self) -> watch::Receiver<Arc<PhoneUsage>> {
+        self.usage.subscribe()
+    }
+
+    pub fn look_budget(&self) -> &Arc<look_budget::LookBudget> {
+        &self.look_budget
+    }
+
+    /// Counts a View's `bytes` that left for the relay, and keeps the count
+    /// off the caller's thread when it is due.
+    fn charge_look(&self, bytes: u64) {
+        if self.look_budget.charge(now_ms(), bytes) {
+            let budget = Arc::clone(&self.look_budget);
+            tokio::task::spawn_blocking(move || budget.save());
+        }
     }
 
     pub fn subscribe_catalog(&self) -> watch::Receiver<Arc<start::Catalog>> {
@@ -1431,6 +1480,7 @@ impl Mobile {
             let _ = task.await;
         }
         self.touch_live();
+        self.look_budget.save();
         self.close_door().await;
     }
 
@@ -2072,6 +2122,7 @@ impl Mobile {
                     road,
                     viewing: None,
                     thread: None,
+                    usage: false,
                     close: Arc::clone(&close),
                     since: now_ms(),
                 },
@@ -2094,7 +2145,7 @@ impl Mobile {
         let removed = self.live().remove(&connection);
         if removed
             .as_ref()
-            .is_some_and(|phone| phone.viewing.is_some() || phone.thread.is_some())
+            .is_some_and(|phone| phone.viewing.is_some() || phone.thread.is_some() || phone.usage)
         {
             self.announce_viewing();
         }
@@ -2225,8 +2276,17 @@ impl Mobile {
         self.announce_viewing();
     }
 
+    /// This connection's phone shows the agents' usage, so the core reads it
+    /// while the phone is connected, window or no window.
+    pub fn set_shows_usage(&self, connection: u64) {
+        if let Some(phone) = self.live().get_mut(&connection) {
+            phone.usage = true;
+        }
+        self.announce_viewing();
+    }
+
     /// Tells the core every agent and Hide Bot thread the phones have open
-    /// now, when that changed (`phone_viewing`). The list is read and sent under
+    /// now, and whether one shows the usage, when that changed (`phone_viewing`). The list is read and sent under
     /// `viewing_announced`, so whichever change is told last tells the
     /// latest list; a list the core did not take is told again with the
     /// next change.
@@ -2246,14 +2306,20 @@ impl Mobile {
                 .values()
                 .filter_map(|phone| phone.thread)
                 .collect::<BTreeSet<_>>();
-            (panes, threads)
+            Viewing {
+                panes,
+                threads,
+                usage: live.values().any(|phone| phone.usage),
+            }
         };
         if *announced == viewing {
             return;
         }
         let event = json!({
             "schema_version": hide_core::SCHEMA_VERSION, "kind": "phone_viewing",
-            "payload": {"pane_ids": viewing.0, "threads": viewing.1},
+            "payload": {
+                "pane_ids": viewing.panes, "threads": viewing.threads, "usage": viewing.usage,
+            },
         });
         match self.config.core.dispatch(event.to_string().into_bytes()) {
             Ok(()) => *announced = viewing,
@@ -2265,13 +2331,18 @@ impl Mobile {
     }
 
     #[cfg(test)]
+    fn usage_announced(&self) -> bool {
+        self.viewing_announced.lock().unwrap().usage
+    }
+
+    #[cfg(test)]
     fn threads_announced(&self) -> BTreeSet<u64> {
-        self.viewing_announced.lock().unwrap().1.clone()
+        self.viewing_announced.lock().unwrap().threads.clone()
     }
 
     #[cfg(test)]
     fn viewing_announced(&self) -> BTreeSet<String> {
-        self.viewing_announced.lock().unwrap().0.clone()
+        self.viewing_announced.lock().unwrap().panes.clone()
     }
 
     /// Whether any phone has this root agent's detail open (no push then).
@@ -2862,6 +2933,9 @@ impl Mobile {
         // only when either moves.
         let mut desk = None;
         let mut desk_threads = None;
+        // The core's usage section as last sent: projected again only when
+        // it, the pins or a machine's profiles move.
+        let mut usage = None;
         // Whatever ends the follower, no waiting notice it handed out is sent or held after it.
         let _withdraw = WithdrawOnExit(Arc::clone(&self));
         loop {
@@ -2875,6 +2949,7 @@ impl Mobile {
                 notices = Arc::default();
                 desk = None;
                 desk_threads = None;
+                usage = None;
                 self.withdraw_waiting();
                 self.catalog
                     .send_replace(Arc::new(start::Catalog::default()));
@@ -2927,6 +3002,7 @@ impl Mobile {
                         true
                     }
                 });
+                self.publish_usage(PhoneUsage::default());
                 self.own_asks.send_replace(Arc::default());
                 tokio::select! {
                     _ = self.wake.notified() => continue,
@@ -2982,6 +3058,20 @@ impl Mobile {
             }
             if desk_moved {
                 self.publish_bots(PhoneBots::project(desk.as_deref(), desk_threads.as_deref()));
+            }
+            let current_rest = &payload.current_rest;
+            let usage_moved = payload.usage.is_some()
+                || current_rest.ui_state.revision > payload.have_revision
+                || current_rest.navigator.devices.revision > payload.have_revision;
+            if let Some(section) = &payload.usage {
+                usage = Some(Arc::clone(section));
+            }
+            if usage_moved && let Some(section) = &usage {
+                self.publish_usage(PhoneUsage::project(
+                    section,
+                    current_rest,
+                    self.node().as_str(),
+                ));
             }
             match rest_moved {
                 Err(error) => {

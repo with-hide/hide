@@ -316,6 +316,26 @@ impl PreparedChanges {
             })
             .collect())
     }
+
+    /// Reads the changed lines of one file of that list, `path` as the list
+    /// names it, by the read a window's diff View makes (`changes::read`):
+    /// the same comparison, bound and notice, on whichever machine holds the
+    /// checkout. Blocks and fails as [`Self::read`] does.
+    pub fn read_diff(mut self, path: &str) -> Result<crate::model::ViewDiffSnapshot, String> {
+        self.request.diffs = vec![hide_node_link::git::DiffTarget {
+            path: crate::changes::absolute(&self.request.root_path, path),
+            committed: self.committed,
+        }];
+        let (changes, _) = crate::changes::read(&self.request);
+        if let Some(reason) = changes.unavailable_reason {
+            return Err(reason);
+        }
+        changes
+            .diffs
+            .into_iter()
+            .next()
+            .ok_or_else(|| "changes.diff_missing".to_owned())
+    }
 }
 
 /// The threads a `desk_*` event that works on a thread's body names, read

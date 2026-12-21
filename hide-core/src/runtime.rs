@@ -1720,6 +1720,8 @@ pub struct Runtime {
     /// changed choice can restamp the rows without asking again.
     background_ai_providers: Vec<crate::model::BackgroundAiProviderSnapshot>,
     usage_window_visible: bool,
+    /// A connected phone shows the usage (`phone_viewing`).
+    usage_phone_shown: bool,
     usage_ledger_client: Option<crate::usage_ledger::worker::Client>,
     /// This machine's own usage days as the ledger last read them, which
     /// a machine that opens this one is handed when it asks.
@@ -2802,6 +2804,7 @@ impl Runtime {
             ai_catalog_read_asked: None,
             background_ai_providers: Vec::new(),
             usage_window_visible: false,
+            usage_phone_shown: false,
             usage_ledger_client: None,
             ledger_own: crate::usage_ledger::worker::Own::default(),
             usage_popover_open: false,

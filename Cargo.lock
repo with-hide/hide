@@ -2002,6 +2002,7 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "tower",
  "ureq",
+ "url",
  "windows-sys 0.61.2",
  "workspace-hack",
 ]

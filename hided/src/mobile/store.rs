@@ -1,6 +1,6 @@
 //! What Mobile keeps on disk: `mobile.json` (the push mode, the serve entry
-//! hide added, the relay keys and the VAPID key) and `phones.json` (each
-//! paired phone). Both are owner-only and written whole through a temporary file and
+//! hide added, the relay keys and the VAPID key), `phones.json` (each
+//! paired phone) and `mobile-views.json` (`look_budget.rs`). All are owner-only and written whole through a temporary file and
 //! a rename, so a crash leaves the old file or the new one, never a torn one.
 //!
 //! Credentials belong to a transport scope; only their hashes are stored.
@@ -272,6 +272,11 @@ pub fn settings_path(state_dir: &Path) -> PathBuf {
 
 pub fn phones_path(state_dir: &Path) -> PathBuf {
     state_dir.join("phones.json")
+}
+
+/// What the Views took of the relay's day (`look_budget.rs`).
+pub fn views_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("mobile-views.json")
 }
 
 /// Reads a store file; a missing file is the empty default. A file that does

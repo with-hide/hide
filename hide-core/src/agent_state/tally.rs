@@ -305,6 +305,7 @@ pub mod phone {
     mod notices;
     mod prs;
     mod tree;
+    mod usage;
 
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
@@ -327,6 +328,7 @@ pub mod phone {
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
         PhoneMerge, PhonePr, PhoneProject, PhonePrs, PhoneReason, PhoneWrite,
     };
+    pub use usage::{PhoneAgentUsage, PhoneProfileUsage, PhoneUsage};
     #[cfg(test)]
     pub(crate) use tree::fixture::with_tasks;
 
