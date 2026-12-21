@@ -379,6 +379,13 @@ pub enum PhoneItem {
         /// its card draws what goes with the step apart from its line.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         screen: bool,
+        /// The bot of another device that asks, or whose work Hide asks
+        /// about (`DeskItem::Ask::bot`, `lost`, PRD bot-other-device);
+        /// absent otherwise, and an older phone reads past both.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lost: Option<crate::model::DeskLostWork>,
     },
     /// A request of the bot's own agent that waits for the Mac's card.
     Approval {
@@ -386,6 +393,10 @@ pub enum PhoneItem {
         card: DeskCardKind,
         command: String,
         state: DeskApprovalState,
+        /// The bot of another device whose agent asks
+        /// (`DeskItem::Approval::bot`); absent otherwise.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     Notice {
         id: u64,
@@ -397,6 +408,11 @@ pub enum PhoneItem {
         /// phone reads past it.
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+        /// The bot of another device a message never reached, on
+        /// `bot_refused`, whose `detail` is the code (PRD bot-other-device);
+        /// absent on every other notice.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     /// Another agent went on with a conversation or a thread whose own was
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
@@ -626,12 +642,18 @@ enum ItemIn {
         replaced: bool,
         #[serde(default)]
         screen: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
+        #[serde(default)]
+        lost: Option<crate::model::DeskLostWork>,
     },
     Approval {
         id: u64,
         card: DeskCardKind,
         command: String,
         state: DeskApprovalState,
+        #[serde(default)]
+        bot: Option<String>,
     },
     Notice {
         id: u64,
@@ -639,6 +661,8 @@ enum ItemIn {
         agent: Option<AdapterId>,
         #[serde(default)]
         detail: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
     },
     Job {
         id: u64,
@@ -1151,6 +1175,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             answer,
             replaced,
             screen,
+            bot,
+            lost,
         } => PhoneItem::Ask {
             id,
             question: pathless(&question),
@@ -1160,29 +1186,39 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             answer,
             replaced,
             screen: screen.is_some(),
+            bot,
+            lost,
         },
         ItemIn::Approval {
             id,
             card,
             command,
             state,
+            bot,
         } => PhoneItem::Approval {
             id,
             card,
             command: command.chars().take(COMMAND_CHARS).collect(),
             state,
+            bot,
         },
         ItemIn::Notice {
             id,
             notice,
             agent,
             detail,
+            bot,
         } => PhoneItem::Notice {
             id,
             notice,
             agent,
-            detail: detail
-                .filter(|_| matches!(notice, DeskNotice::GuestJoined | DeskNotice::GuestLeft)),
+            detail: detail.filter(|_| {
+                matches!(
+                    notice,
+                    DeskNotice::GuestJoined | DeskNotice::GuestLeft | DeskNotice::BotRefused
+                )
+            }),
+            bot,
         },
         ItemIn::Job { id, job_id } => {
             let card = cards.iter().find(|card| card.id == job_id);

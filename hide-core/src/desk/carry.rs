@@ -72,6 +72,8 @@ pub(crate) struct Word {
 
 #[derive(Clone, Default)]
 pub(crate) struct Carry {
+    /// It is read on another device, where no command reads this thread.
+    elsewhere: bool,
     candidate: Option<Summary>,
     pub summary: Option<Summary>,
     // Newest first, through the requested endpoint.
@@ -184,6 +186,9 @@ impl Carry {
     /// Reserve the whole read instruction before selecting the first
     /// word. Its cursor is a placement, never an item number minus one.
     fn gap(&self, thread: u64, first: u64, partial: bool) -> String {
+        if self.elsewhere {
+            return "Earlier messages are missing and cannot be read from this device. Take no external action that depends on them; ask in your reply for what you need.\n".to_owned();
+        }
         let read = match &self.summary {
             Some(summary) => format!(
                 "Messages missing after the summary. Run hide thread read {thread} --after {} --json. While newer is true, repeat --after with the last returned item id and stop at #{thread}:{first}.",
@@ -206,6 +211,13 @@ impl Carry {
         )
     }
 
+    /// [`Self::finish`] for a bot of another device: the thread is not on its
+    /// device, so what is missing is said and no command there can read it.
+    pub(crate) fn finish_elsewhere(mut self, thread: u64) -> Option<String> {
+        self.elsewhere = true;
+        self.finish(thread)
+    }
+
     pub(crate) fn finish(self, thread: u64) -> Option<String> {
         if self.words.is_empty() && self.summary.is_none() {
             return None;
@@ -219,7 +231,7 @@ impl Carry {
         let mut bytes = summary.len() + usize::from(!summary.is_empty());
         if gap {
             bytes += self.gap(thread, u64::MAX, false).len();
-        } else if self.summary.is_some() {
+        } else if self.summary.is_some() && !self.elsewhere {
             bytes += format!("Sources: hide thread read {thread}\n").len();
         }
         let mut count = 0;
@@ -237,7 +249,7 @@ impl Carry {
         }
         let mut out = if gap {
             self.gap(thread, self.words[count - 1].id, partial)
-        } else if self.summary.is_some() {
+        } else if self.summary.is_some() && !self.elsewhere {
             format!("Sources: hide thread read {thread}\n")
         } else {
             String::new()

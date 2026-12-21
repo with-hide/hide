@@ -2006,6 +2006,7 @@ mod tests {
 
     fn a_call() -> hide_core::DeskThreadCommand {
         hide_core::DeskThreadCommand::Call {
+            device: None,
             bot: "b2".into(),
             body: "x".into(),
             intent: "k".into(),

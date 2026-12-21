@@ -1374,6 +1374,106 @@ impl Core {
         Ok(answer)
     }
 
+    /// `hide thread call` from a bot at work here for a thread of another
+    /// device (PRD bot-other-device): that device's core owns the thread and
+    /// its count, so it is asked, off this thread
+    /// ([`crate::runtime::AskedCall::run`]). None for a call this core counts.
+    pub fn desk_asked_call(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Option<Result<crate::runtime::AskedCall, String>> {
+        if !check_owner_thread(self, "desk.asked_call") {
+            return Some(Err("desk_thread_unavailable".into()));
+        }
+        lock_recover(&self.runtime).desk_asked_call(device, caller, command)
+    }
+
+    /// The bot at work on device `key` for a thread here calls a bot in it
+    /// (`hide_peer_protocol::bots::Call`): counted here, and answered once it
+    /// is on disk ([`DeskThreadAnswer::settle`]).
+    pub fn core_bot_call(
+        &self,
+        key: &str,
+        call: serde_json::Value,
+    ) -> Result<DeskThreadAnswer, String> {
+        if !check_owner_thread(self, "core_calls.bot_call") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let call: hide_peer_protocol::bots::Call =
+            serde_json::from_value(call).map_err(|_| "invalid_request".to_owned())?;
+        let target = lock_recover(&self.runtime)
+            .desk_away_thread(key, &call.seat)
+            .map(|(thread, _)| thread);
+        let called = self.desk_with_words(target, |runtime| runtime.desk_away_called(key, &call));
+        // A refusal may still have moved the thread, as a call here does.
+        notify_change(self);
+        let (value, written) = called?;
+        Ok(DeskThreadAnswer::new(
+            value,
+            written.into_iter().collect(),
+            None,
+        ))
+    }
+
+    /// What of this machine's bots waits to go to the core of machine `key`
+    /// (PRD bot-other-device).
+    pub fn bot_outbox(&self, key: &str) -> crate::core_calls::BotOutbox {
+        if !check_owner_thread(self, "core_calls.bot_outbox") {
+            return crate::core_calls::BotOutbox::default();
+        }
+        lock_recover(&self.runtime).desk_bot_outbox(key)
+    }
+
+    /// Takes in a message about bots of the core of machine `key`; its
+    /// answer is written once what it changed is on disk
+    /// ([`crate::core_calls::BotTaking::settle`]).
+    pub fn bot_message(
+        &self,
+        key: &str,
+        message: hide_peer_protocol::core::CoreMessage,
+    ) -> crate::core_calls::BotTaking {
+        use hide_peer_protocol::core::CoreMessage;
+        let id = match &message {
+            CoreMessage::BotSaid { id, .. }
+            | CoreMessage::BotReply { id, .. }
+            | CoreMessage::BotLost { id, .. }
+            | CoreMessage::BotSeat { id, .. }
+            | CoreMessage::BotAnswer { id, .. }
+            | CoreMessage::BotStop { id, .. }
+            | CoreMessage::BotTaken { id }
+            | CoreMessage::BotRefused { id, .. } => id.clone(),
+            _ => String::new(),
+        };
+        if !check_owner_thread(self, "core_calls.bot_message") {
+            return crate::core_calls::BotTaking {
+                id,
+                taken: Some(Err("desk_thread_unavailable".into())),
+            };
+        }
+        let target = lock_recover(&self.runtime).desk_bot_message_thread(key, &message);
+        let taken = self.desk_with_words(target, |runtime| runtime.desk_bot_message(key, &message));
+        notify_change(self);
+        crate::core_calls::BotTaking { id, taken }
+    }
+
+    /// Runs `with` on the runtime with thread `target`'s words in memory,
+    /// read in off the lock first.
+    fn desk_with_words<T>(
+        &self,
+        target: Option<u64>,
+        with: impl FnOnce(&mut crate::runtime::Runtime) -> T,
+    ) -> T {
+        let read = target.and_then(|target| self.desk_thread_begin_call(Some(target)));
+        let loaded = target.map(|_| lock_recover(&self.runtime).desk_thread_read_in(read));
+        let done = with(&mut lock_recover(&self.runtime));
+        if target.is_some() {
+            lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());
+        }
+        done
+    }
+
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
     /// operator; the runtime refuses any caller but a Hide Bot thread's
     /// agent in its seat.

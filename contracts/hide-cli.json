@@ -14566,6 +14566,14 @@
             "command": "thread call",
             "options": [
                 {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
                     "name": "--body",
                     "required": true,
                     "requires": [],
@@ -14620,7 +14628,11 @@
                 "desk_threads_unreadable",
                 "desk_conversation_unreadable",
                 "message_size",
-                "desk_thread_unsaved"
+                "desk_thread_unsaved",
+                "device_unavailable",
+                "device_not_permitted",
+                "update_needed",
+                "desk_call_third_device"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -15321,7 +15333,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:debe2a5f8dd55a23c6e2e7aed2df99b7bc60a1235d052e76d3de66f836e9a7c8",
+    "digest": "sha256:88ac71a34b898c542b6c5cc85aa061d51ae90175b98efe263d75f118d8a9a4f7",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -143,7 +143,7 @@ impl Runtime {
     /// Use the owner's body lifetime in both command and window tests.
     /// A completed save can leave a resting thread on disk alone.
     #[cfg(test)]
-    fn load_for_call(&mut self, thread: Option<u64>) -> Option<u64> {
+    pub(super) fn load_for_call(&mut self, thread: Option<u64>) -> Option<u64> {
         let read =
             self.desk_thread_begin_call(thread)
                 .map(|(thread, dir)| crate::runtime::DeskBodyRead {
@@ -536,6 +536,38 @@ impl Runtime {
                     .and_then(|thread| self.desk.threads.line(thread)?.next.clone())
             })
             .filter(|pick| hotkey && pick.agent.is_some());
+        // A message for a bot of another device runs on no agent of this
+        // machine: that bot is reached, or the message waits for it.
+        let away = match send.thread {
+            Some(thread) if send.to.is_empty() => self.desk_away_leads(thread),
+            _ => send
+                .to
+                .iter()
+                .any(|to| crate::desk::thread_store::away::is_away(to)),
+        };
+        if send.check && away {
+            for to in &send.to {
+                let takes_part = send
+                    .thread
+                    .and_then(|thread| self.desk.threads.line(thread)?.away_seat(to))
+                    .is_some();
+                if !takes_part {
+                    self.desk_callable(to)?;
+                }
+            }
+            if (text.is_empty() && files.len() + send.staged == 0)
+                || text.len() > crate::desk::MAX_MESSAGE_BYTES
+            {
+                return Err("message_size");
+            }
+            if let Some(code) = Self::desk_mentions_refusal(&send.mentions) {
+                return Err(code);
+            }
+            return Ok(DeskThreadSent {
+                thread: send.thread.unwrap_or(0),
+                item: None,
+            });
+        }
         if send.check {
             let again = match (send.thread, send.again) {
                 (Some(thread), Some(again)) if files.is_empty() => self
@@ -584,7 +616,9 @@ impl Runtime {
                     .line(thread)
                     .and_then(|line| line.ask.as_ref())
                     .is_some_and(|ask| ask.by.is_some());
-                let item = if send.to.is_empty() {
+                let item = if self.desk_away_leads(thread) && send.to.is_empty() {
+                    self.desk_away_led_reply(thread, &text, (send.mentions, files), answering)?
+                } else if send.to.is_empty() {
                     self.desk_thread_reply(
                         thread,
                         &text,
@@ -1196,14 +1230,17 @@ impl Runtime {
         let cleared = self.desk.cleared.get(&thread);
         let asked = self.desk_thread_page_question(line, &facts);
         let (threads, threads_more) = self.desk_page_threads(line, &page_items, budget);
+        // Led by a bot of another device, it runs on what its seat there
+        // told (PRD bot-other-device).
+        let (away_agent, away_model, away_effort) = self.desk_away_runs(line).unwrap_or_default();
         Ok(DeskThreadPage {
             start,
             threads,
             threads_more,
             row: self.desk_thread_row_of(line, &facts),
-            agent: line.agent,
-            model: line.model.clone(),
-            effort: line.effort.clone(),
+            agent: line.agent.or(away_agent),
+            model: line.model.clone().or(away_model),
+            effort: line.effort.clone().or(away_effort),
             profile: line.profile.clone(),
             next: line.next.clone(),
             switch: line.switch.clone(),
@@ -1697,7 +1734,15 @@ pub(super) mod tests {
     /// A Desk on Claude whose store lives under `root`, read as a start
     /// reads it, so a second call is the next start of the same folder.
     pub(in crate::runtime::desk) fn started(root: &Path) -> (Runtime, Receiver<Order>) {
-        let (mut runtime, received) = super::super::tests::runtime(root);
+        started_on(root, "test-node")
+    }
+
+    /// [`started`] on the machine whose own node is `node`.
+    pub(in crate::runtime::desk) fn started_on(
+        root: &Path,
+        node: &str,
+    ) -> (Runtime, Receiver<Order>) {
+        let (mut runtime, received) = super::super::tests::runtime_on(root, node);
         let state = root.join("state");
         let mut desk = crate::desk::restore(&state);
         desk.stored.settings.enabled = true;

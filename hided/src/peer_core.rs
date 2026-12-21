@@ -45,7 +45,9 @@ use std::time::{Duration, Instant};
 
 use hide_core::agent_state::phone::{PhoneBots, PhoneMissions, Projection};
 use hide_core::agent_state::push::OwnAsks;
-use hide_core::core_calls::{self, Agent, Asked, CoreItem, CoreLink, Letter, Outcome, Party};
+use hide_core::core_calls::{
+    self, Agent, Asked, BotOutbox, CoreItem, CoreLink, Letter, Outcome, Party,
+};
 use hide_core::notice_place::Seat;
 use hide_peer::PeerEvent;
 use hide_peer::protocol::core::{Ask, CoreMessage, Item, StoreHead, Work};
@@ -139,6 +141,24 @@ fn agent_in(agent: hide_peer::protocol::core::Agent) -> Agent {
     }
 }
 
+/// The name under which a list of bots a full stream could not take waits
+/// for the next pass; no message has it.
+const BOTS_RETOLD: &str = "bots";
+
+/// The id a message about bots waits for its answer under.
+fn bot_message_id(message: &CoreMessage) -> Option<String> {
+    match message {
+        CoreMessage::BotSaid { id, .. }
+        | CoreMessage::BotRefused { id, .. }
+        | CoreMessage::BotReply { id, .. }
+        | CoreMessage::BotLost { id, .. }
+        | CoreMessage::BotSeat { id, .. }
+        | CoreMessage::BotAnswer { id, .. }
+        | CoreMessage::BotStop { id, .. } => Some(id.clone()),
+        _ => None,
+    }
+}
+
 fn letter_out(letter: Letter) -> CoreMessage {
     CoreMessage::Letter {
         id: letter.id,
@@ -182,6 +202,16 @@ pub trait Cores: Send + Sync + 'static {
     /// What the path `command` names is among this machine's projects, for
     /// machine `key`, which starts an agent here (with-hide/hide#3755).
     fn project(&self, key: &str, command: Value) -> Result<Value, String>;
+    /// What of this machine's bots waits to go to machine `key` (PRD
+    /// bot-other-device): its list of them, whole, and the messages it has
+    /// not answered.
+    fn bots(&self, key: &str) -> BotOutbox;
+    /// Takes in a message about bots machine `key` sent: the answer to write
+    /// back once it is on disk, and none when the message takes none or this
+    /// core's own store failed and it is to come again.
+    fn bot_message(&self, key: &str, message: CoreMessage) -> Option<CoreMessage>;
+    /// A bot of machine `key` at work for a thread here calls a bot in it.
+    fn bot_call(&self, key: &str, call: Value) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -230,6 +260,18 @@ impl Cores for CoreHandle {
 
     fn project(&self, key: &str, command: Value) -> Result<Value, String> {
         self.core_project(key, command)
+    }
+
+    fn bots(&self, key: &str) -> BotOutbox {
+        self.bot_outbox(key)
+    }
+
+    fn bot_message(&self, key: &str, message: CoreMessage) -> Option<CoreMessage> {
+        CoreHandle::bot_message(self, key, message)?.settle(LETTER_WITHIN)
+    }
+
+    fn bot_call(&self, key: &str, call: Value) -> Result<Value, String> {
+        self.core_bot_call(key, call)?.settle()
     }
 
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -359,6 +401,9 @@ struct Open {
     standing: Arc<Standing>,
     /// This side opened it.
     mine: bool,
+    /// The bots of this machine as this stream last told them (PRD
+    /// bot-other-device); none before it told any.
+    bots: Option<Vec<hide_peer::protocol::bots::Bot>>,
 }
 
 /// What one stream tells whole and has not told yet: this machine's own
@@ -776,6 +821,7 @@ impl PeerCore {
                 out: out.clone(),
                 standing: Arc::clone(&standing),
                 mine,
+                bots: None,
             });
             self.want_names(&open);
         }
@@ -1114,6 +1160,8 @@ impl PeerCore {
                             (Ask::Catalog, _) => return core.catalog(&hex),
                             // No agent asks it; its command names a path.
                             (Ask::Project, _) => return core.project(&hex, command),
+                            // The hidden seat it names says who calls.
+                            (Ask::BotCall, _) => return core.bot_call(&hex, command),
                             // Answered on a stream of its own, above.
                             (Ask::Store, _) => return Err("invalid_request".to_owned()),
                             // An agent's command names who asks it.
@@ -1178,6 +1226,49 @@ impl PeerCore {
                     let _ = waiting.answer.try_send(result);
                 }
                 None
+            }
+            // What two machines say about each other's bots: the core judges
+            // each by how the machine stands and by the seat it names. Taken
+            // in order, one at a time, as a letter is, since a later one can
+            // rest on what an earlier one made.
+            message @ (CoreMessage::Bots { .. }
+            | CoreMessage::BotSaid { .. }
+            | CoreMessage::BotTaken { .. }
+            | CoreMessage::BotRefused { .. }
+            | CoreMessage::BotReply { .. }
+            | CoreMessage::BotLost { .. }
+            | CoreMessage::BotSeat { .. }
+            | CoreMessage::BotAnswer { .. }
+            | CoreMessage::BotStop { .. }) => {
+                let answers = match &message {
+                    CoreMessage::BotTaken { id } | CoreMessage::BotRefused { id, .. } => {
+                        Some(id.clone())
+                    }
+                    _ => None,
+                };
+                let core = Arc::clone(&self.core);
+                let answer = match tokio::task::spawn_blocking(move || {
+                    core.bot_message(&hex, message)
+                })
+                .await
+                {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        record(
+                            "peer_core.bot_message_failed",
+                            &key,
+                            json!({"reason": error.to_string()}),
+                        );
+                        None
+                    }
+                };
+                // The message it answers waits no more, or, when the answer
+                // was not kept, is read from the core again.
+                if let Some(id) = answers {
+                    lock(&self.sent).remove(&(key, id));
+                    self.moved.notify_one();
+                }
+                answer
             }
             // Its own work, from a machine this one may open.
             CoreMessage::Work { work } => {
@@ -1364,20 +1455,59 @@ impl PeerCore {
         }
     }
 
+    /// Tells machine `key` this machine's bots on the stream it opened, when
+    /// that stream was not told them so: whole, on each stream and on a
+    /// change. Whether they still have to be told, the stream being full.
+    fn tell_bots(&self, key: &PeerKey, bots: Vec<hide_peer::protocol::bots::Bot>) -> bool {
+        let mut open = lock(&self.open);
+        let Some(stream) = open
+            .get_mut(key)
+            .and_then(|streams| streams.iter_mut().find(|stream| !stream.mine))
+            .filter(|stream| stream.bots.as_ref() != Some(&bots))
+        else {
+            return false;
+        };
+        let told = stream
+            .out
+            .try_send(CoreMessage::Bots { bots: bots.clone() })
+            .is_ok();
+        if told {
+            stream.bots = Some(bots);
+        }
+        !told
+    }
+
     async fn send_waiting(&self, key: PeerKey) {
         let core = Arc::clone(&self.core);
         let hex = key.to_hex();
-        let Ok(letters) = tokio::task::spawn_blocking(move || core.outbox(&hex)).await else {
+        let Ok((letters, bots)) =
+            tokio::task::spawn_blocking(move || (core.outbox(&hex), core.bots(&hex))).await
+        else {
             return;
         };
         let Some(out) = self.out(&key) else {
             return;
         };
+        let retold = bots.bots.is_some_and(|told| self.tell_bots(&key, told));
+        let mut waiting: Vec<(String, CoreMessage)> = letters
+            .into_iter()
+            .map(|letter| (letter.id.clone(), letter_out(letter)))
+            .collect();
+        waiting.extend(
+            bots.messages
+                .into_iter()
+                .filter_map(|message| Some((bot_message_id(&message)?, message))),
+        );
         let mut sent = lock(&self.sent);
-        // A letter no longer waiting was answered or ended.
-        sent.retain(|(peer, id), _| *peer != key || letters.iter().any(|letter| letter.id == *id));
-        for letter in letters {
-            let name = (key, letter.id.clone());
+        // A message no longer waiting was answered or ended.
+        sent.retain(|(peer, id), _| *peer != key || waiting.iter().any(|(held, _)| held == id));
+        if retold {
+            // The list had no room on the stream: another pass tells it.
+            sent.entry((key, BOTS_RETOLD.to_owned()))
+                .or_insert_with(|| Instant::now() - self.resend_after);
+        }
+        for (id, message) in waiting {
+            let name = (key, id);
             if sent
                 .get(&name)
                 .is_some_and(|at| at.elapsed() < self.resend_after)
@@ -1385,7 +1515,7 @@ impl PeerCore {
                 continue;
             }
             // A full stream sends it at the next pass.
-            if out.try_send(letter_out(letter)).is_ok() {
+            if out.try_send(message).is_ok() {
                 sent.insert(name, Instant::now());
             } else {
                 // Due at once, and the wait for it keeps the pump turning.
@@ -1622,6 +1752,11 @@ impl CoreLink for PeerCore {
         self.ask(key, None, Ask::Project, command, within)?.value()
     }
 
+    fn bot_call(&self, key: &str, call: Value, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::BotCall, call, within)?.value()
+    }
+
     fn outbox_moved(&self) {
         self.moved.notify_one();
     }
@@ -1708,6 +1843,12 @@ mod tests {
         /// The machines that asked for this core's agent catalog, by key.
         catalogs_asked: Mutex<Vec<String>>,
         projects_asked: Mutex<Vec<(String, Value)>>,
+        /// What of this core's bots waits to go to each machine, by key; the
+        /// messages about bots it was handed; and whether it keeps the next
+        /// ones, past which it keeps every one.
+        bots: Mutex<HashMap<String, BotOutbox>>,
+        bot_messages: Mutex<Vec<(String, CoreMessage)>>,
+        bot_keeps: Mutex<VecDeque<bool>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
         calls: Mutex<VecDeque<Result<Value, String>>>,
@@ -1806,6 +1947,31 @@ mod tests {
 
         fn project(&self, key: &str, command: Value) -> Result<Value, String> {
             lock(&self.projects_asked).push((key.to_owned(), command));
+            self.moved();
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
+        }
+
+        fn bots(&self, key: &str) -> BotOutbox {
+            lock(&self.bots).get(key).cloned().unwrap_or_default()
+        }
+
+        fn bot_message(&self, key: &str, message: CoreMessage) -> Option<CoreMessage> {
+            let id = bot_message_id(&message);
+            // An answered message waits no longer, as in the core.
+            if let CoreMessage::BotTaken { id } = &message
+                && let Some(held) = lock(&self.bots).get_mut(key)
+            {
+                held.messages
+                    .retain(|waiting| bot_message_id(waiting).as_ref() != Some(id));
+            }
+            lock(&self.bot_messages).push((key.to_owned(), message));
+            self.moved();
+            let keeps = lock(&self.bot_keeps).pop_front().unwrap_or(true);
+            id.filter(|_| keeps).map(|id| CoreMessage::BotTaken { id })
+        }
+
+        fn bot_call(&self, key: &str, call: Value) -> Result<Value, String> {
+            lock(&self.projects_asked).push((key.to_owned(), call));
             self.moved();
             lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
@@ -2975,6 +3141,125 @@ mod tests {
         assert_eq!(
             *lock(&pair.pc_core.projects_asked),
             [(pair.mac_key.clone(), json!({"path": "/srv/notes"}))]
+        );
+    }
+
+    fn a_bot(name: &str) -> hide_peer::protocol::bots::Bot {
+        hide_peer::protocol::bots::Bot {
+            id: "b1".to_owned(),
+            name: name.to_owned(),
+            look: None,
+            role: Some("밤마다 빌드해요.".to_owned()),
+        }
+    }
+
+    /// PRD bot-other-device 4: a machine's bots go whole to the machine that
+    /// opens it, once on the stream and again when they change, and never the
+    /// other way.
+    #[tokio::test]
+    async fn a_machines_bots_go_to_the_machine_that_opens_it_whole_and_when_they_change() {
+        let pair = Pair::new(Duration::from_millis(50)).await;
+        let tells = |core: &Core, key: &str, name: &str| {
+            lock(&core.bots).insert(
+                key.to_owned(),
+                BotOutbox {
+                    bots: Some(vec![a_bot(name)]),
+                    messages: Vec::new(),
+                },
+            );
+        };
+        let told = |core: &Core| -> Vec<String> {
+            lock(&core.bot_messages)
+                .iter()
+                .filter_map(|(_, message)| match message {
+                    CoreMessage::Bots { bots } => Some(bots[0].name.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Both cores would tell theirs; the PC opens no one's Mac.
+        tells(&pair.mac_core, &pair.pc_key, "맥의 봇");
+        tells(&pair.pc_core, &pair.mac_key, "빌드");
+        pair.mac_service.outbox_moved();
+        pair.pc_service.outbox_moved();
+        pair.mac_core
+            .until("the PC's bots", |core| told(core) == ["빌드"])
+            .await;
+        // A letter's round trip after more passes: nothing was told again.
+        for _ in 0..3 {
+            pair.pc_service.outbox_moved();
+        }
+        lock(&pair.pc_core.waiting).push((pair.mac_key.clone(), letter("letter-1")));
+        pair.pc_service.outbox_moved();
+        pair.pc_core
+            .until("the letter's answer", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        assert_eq!(told(&pair.mac_core), ["빌드"]);
+        tells(&pair.pc_core, &pair.mac_key, "밤 빌드");
+        pair.pc_service.outbox_moved();
+        pair.mac_core
+            .until("the renamed bot", |core| told(core) == ["빌드", "밤 빌드"])
+            .await;
+        assert!(told(&pair.pc_core).is_empty());
+    }
+
+    /// PRD bot-other-device 5: a message to a bot goes again under the same id
+    /// until its core has it on its disk, and no more after; the answer goes
+    /// back on the same stream, and a call the bot makes is asked and
+    /// answered as any other ask.
+    #[tokio::test]
+    async fn a_message_to_a_bot_goes_again_until_it_is_kept_and_its_call_is_answered() {
+        let pair = Pair::new(Duration::from_millis(50)).await;
+        let stop = CoreMessage::BotStop {
+            id: "151.1/stop".to_owned(),
+            seat: "151.1".to_owned(),
+            gone: false,
+        };
+        // The PC's store fails the first time, so it answers nothing.
+        lock(&pair.pc_core.bot_keeps).push_back(false);
+        lock(&pair.mac_core.bots).insert(
+            pair.pc_key.clone(),
+            BotOutbox {
+                bots: None,
+                messages: vec![stop.clone()],
+            },
+        );
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the answer to the message sent again", |core| {
+                lock(&core.bot_messages).iter().any(|(_, message)| {
+                    *message
+                        == CoreMessage::BotTaken {
+                            id: "151.1/stop".to_owned(),
+                        }
+                })
+            })
+            .await;
+        let seen: Vec<_> = lock(&pair.pc_core.bot_messages)
+            .iter()
+            .map(|(key, message)| (key.clone(), message.clone()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (pair.mac_key.clone(), stop.clone()),
+                (pair.mac_key.clone(), stop)
+            ]
+        );
+
+        lock(&pair.mac_core.calls).push_back(Ok(json!({"thread": 151, "call": 2})));
+        let (service, to) = (Arc::clone(&pair.pc_service), pair.mac_key.clone());
+        let call = json!({"seat": "151.1", "bot": "hide"});
+        let asked = call.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            service.bot_call(&to, asked, Duration::from_secs(30))
+        });
+        assert_eq!(answer.await.unwrap(), Ok(json!({"thread": 151, "call": 2})));
+        assert_eq!(
+            *lock(&pair.mac_core.projects_asked),
+            [(pair.pc_key.clone(), call)]
         );
     }
 

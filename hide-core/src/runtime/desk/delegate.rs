@@ -257,6 +257,7 @@ impl Runtime {
         (tag, initial): (u64, Initial),
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         if let DeskThreadCommand::Call {
+            device: named,
             bot,
             body,
             intent,
@@ -264,8 +265,13 @@ impl Runtime {
             expect,
         } = command
         {
+            // A bot of another device, by its own id there and the device's.
+            let away = named
+                .as_deref()
+                .filter(|named| self.node != *named)
+                .map(|named| crate::desk::thread_store::away::away_id(named, bot));
             let ask = super::talk::Ask {
-                to: bot,
+                to: away.as_deref().unwrap_or(bot),
                 body,
                 intent,
                 expect: expect.as_deref(),

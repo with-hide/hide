@@ -21,7 +21,7 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--json]\n\
-     hide thread call <bot> --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
+     hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--thread <n>] [--expect <line>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Cli {
@@ -82,8 +82,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             }
             command
         }
-        ("call", [bot]) if allowed(&["--body", "--intent", "--thread", "--expect"]) => {
+        ("call", [bot]) if allowed(&["--device", "--body", "--intent", "--thread", "--expect"]) => {
             let command = DeskThreadCommand::Call {
+                device: option("--device").map(str::to_owned),
                 bot: (*bot).to_owned(),
                 body: option("--body").ok_or(USAGE)?.to_owned(),
                 intent: option("--intent").ok_or(USAGE)?.to_owned(),
@@ -255,9 +256,14 @@ pub(crate) fn draw(
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
         DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
         DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
-        DeskThreadCommand::Call { bot, .. } => format!(
-            "called {bot} in thread #{} (talk {} of {}); end your turn, its answer comes back to you\n",
-            value["thread"], value["call"], value["total"]
+        DeskThreadCommand::Call { bot, device, .. } => format!(
+            "called {bot}{} in thread #{} (talk {} of {}); end your turn, its answer comes back to you\n",
+            device
+                .as_ref()
+                .map_or_else(String::new, |device| format!(" on {device}")),
+            value["thread"],
+            value["call"],
+            value["total"]
         ),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
@@ -281,8 +287,9 @@ pub(crate) fn draw(
 
 /// The bots a connection may talk with, the default first.
 fn draw_bots(value: &Value) -> String {
-    let bots = value["bots"].as_array().cloned().unwrap_or_default();
-    if bots.is_empty() {
+    let list = |field: &str| value[field].as_array().cloned().unwrap_or_default();
+    let (bots, on_devices) = (list("bots"), list("device_bots"));
+    if bots.is_empty() && on_devices.is_empty() {
         return "no Hide Bot bots\n".to_owned();
     }
     let mut text = String::new();
@@ -293,6 +300,21 @@ fn draw_bots(value: &Value) -> String {
             bot["id"].as_str().unwrap_or("-"),
             bot["name"].as_str().unwrap_or("-"),
             bot["agent"].as_str().unwrap_or("no agent"),
+        );
+    }
+    // A bot of another device is called with that device beside its id.
+    for bot in &on_devices {
+        let _ = writeln!(
+            text,
+            "{} --device {} · {} on {}{}",
+            bot["id"].as_str().unwrap_or("-"),
+            bot["device_id"].as_str().unwrap_or("-"),
+            bot["name"].as_str().unwrap_or("-"),
+            bot["device"].as_str().unwrap_or("-"),
+            match bot["unreachable"].as_str() {
+                Some(why) => format!(" · {why}"),
+                None => String::new(),
+            },
         );
     }
     text
@@ -327,6 +349,21 @@ pub fn next_action(code: &str) -> &'static str {
             "Two bots already take part there: ask in your room conversation for a new thread instead"
         }
         "desk_call_self" => "Call another bot's id from hide bot list, not your own",
+        "desk_call_third_device" => {
+            "This work came from another device: call a bot of that device or of this one, and say in your reply that a third device's bot is needed"
+        }
+        "machine_unavailable" => {
+            "That bot's device is not connected now, and nothing was counted: tell the operator, or go on without that bot"
+        }
+        "machine_not_permitted" => {
+            "This device may not open that one now: tell the operator, who connects devices in Settings"
+        }
+        "update_needed" => {
+            "The Hide on that device is too old to talk with bots of another: tell the operator to update it there"
+        }
+        "desk_ask_other_device" => {
+            "You work for a conversation on another device, where no question crosses yet: write the question in your reply"
+        }
         "desk_bot_unknown" => "Pick a live bot's id from hide bot list",
         "desk_bot_posts_full" => {
             "Tell the operator four bot threads are waiting and try again after one starts"
@@ -917,6 +954,7 @@ mod tests {
         assert_eq!(
             call.command,
             DeskThreadCommand::Call {
+                device: None,
                 bot: "b2".into(),
                 body: "A안 B안 중 골라 줘".into(),
                 intent: "pick-1".into(),
@@ -953,6 +991,29 @@ mod tests {
                 ..
             }
         ));
+        // A bot of another device, by the device's id (PRD bot-other-device).
+        let there = parse(
+            args(&[
+                "call", "b3", "--device", "mini", "--body", "hi", "--intent", "k",
+            ])
+            .iter(),
+        )
+        .unwrap()
+        .command;
+        assert!(matches!(
+            &there,
+            DeskThreadCommand::Call { device: Some(device), bot, .. } if device == "mini" && bot == "b3"
+        ));
+        assert!(
+            draw(
+                &there,
+                &json!({"thread": 4, "call": 1, "total": 6, "left": 5}),
+                Spelling::Thread,
+                0,
+                &jiff::tz::TimeZone::UTC
+            )
+            .starts_with("called b3 on mini in thread #4")
+        );
         for wrong in [
             &["call", "b2", "--intent", "k"][..],
             &["call", "b2", "--body", "hi"],
@@ -979,6 +1040,8 @@ mod tests {
         assert!(next_action("desk_talk_off").contains("own words"));
         assert!(next_action("desk_thread_two_bots").contains("new thread"));
         assert!(next_action("desk_call_self").contains("hide bot list"));
+        assert!(next_action("machine_unavailable").contains("nothing was counted"));
+        assert!(next_action("desk_call_third_device").contains("third device"));
     }
 
     #[test]
@@ -1228,6 +1291,13 @@ mod tests {
             "hide · Hide · claude\n"
         );
         assert_eq!(draw_bots(&json!({"bots": []})), "no Hide Bot bots\n");
+        assert_eq!(
+            draw_bots(&json!({"bots": [], "device_bots": [
+                {"id": "b3", "device_id": "mini", "device": "맥미니", "name": "빌드"},
+                {"id": "b1", "device_id": "pc", "device": "PC", "name": "시험", "unreachable": "not_connected"},
+            ]})),
+            "b3 --device mini · 빌드 on 맥미니\nb1 --device pc · 시험 on PC · not_connected\n"
+        );
         let list = DeskThreadCommand::List {
             limit: None,
             bot: Some("hide".into()),

@@ -456,6 +456,7 @@ fn gap(id: u64) -> DeskItem {
         notice: DeskNotice::HistoryGap,
         agent: None,
         detail: None,
+        bot: None,
     }
 }
 

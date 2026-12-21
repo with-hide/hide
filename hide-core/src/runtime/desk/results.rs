@@ -68,7 +68,7 @@ impl Runtime {
         }
         // A call that waited too long for its guest's seat goes back to the
         // bot that called (PRD bot-to-bot-talk 5).
-        let waited = self.desk_talk_seat_waits(now);
+        let waited = self.desk_talk_seat_waits(now) | self.desk_asked_settle(now);
         if waited {
             self.desk_changed();
         }

@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
-import type { DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
+import type { DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -541,7 +541,7 @@ export type ServerFrame =
    * it is off), the threads its section lists, oldest first, the threads that ask the operator and the questions the operator read
    * (`resting`): the words of the lines the notice list stands where it says.
    */
-  | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; /** The agents a definition file adds to those, after them in a box's list; under a key of their own, since a page before it stops at a kind it was not built with in `agents`. Absent with none, and from a computer before it. */ added_agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean }
+  | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; /** The agents a definition file adds to those, after them in a box's list; under a key of their own, since a page before it stops at a kind it was not built with in `agents`. Absent with none, and from a computer before it. */ added_agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean; /** The bots of the devices that computer opens, which the box's `@` lists after its own (`desk.device_bots`, PRD bot-other-device); absent while none and from an older computer. */ device_bots?: DeskDeviceBot[] }
   /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
   | { type: "notice_state"; tags: string[]; complete: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
@@ -774,7 +774,9 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
   Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> &
   /** The bot leading it when not its room's, the bots taking part and its talk between bots (PRD bot-to-bot-talk 3); absent otherwise and from an older computer. */
-  Pick<DeskThreadRow, "lead" | "participants" | "talk"> & {
+  Pick<DeskThreadRow, "lead" | "participants" | "talk"> &
+  /** The bots of other devices it names and the device it waits for to connect again, as the desktop's row (PRD bot-other-device); absent otherwise and from an older computer. */
+  Pick<DeskThreadRow, "device_bots" | "reconnecting"> & {
   bot: string;
   /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
   automation?: string;
@@ -853,9 +855,9 @@ export type PhoneItem =
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
   /** The operator's answer to a mission the thread records, where it was given (mission-149): its press opens the mission's page. */
   | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean; /** Hide asks it for a step in another app; absent otherwise and from an older computer. */ screen?: true }
-  | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
-  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; /** The guest bot's id on `guest_joined` and `guest_left` (PRD bot-to-bot-talk 3); absent on any other notice and from an older computer. */ detail?: string }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean; /** Hide asks it for a step in another app; absent otherwise and from an older computer. */ screen?: true; /** The bot of another device that asks, or whose work Hide asks about, by its `DeskDeviceBot.id` (PRD bot-other-device); absent otherwise and from an older computer. */ bot?: string; /** Hide's own question about work that went when that bot's device stopped, answered as any card's; absent otherwise. */ lost?: DeskLostWork }
+  | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState; /** The bot of another device whose agent asks, by its `DeskDeviceBot.id`; absent otherwise and from an older computer. */ bot?: string }
+  | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; /** The guest bot's id on `guest_joined` and `guest_left` (PRD bot-to-bot-talk 3); the code on `bot_refused`; absent on any other notice and from an older computer. */ detail?: string; /** The bot of another device `bot_refused` is about (`DeskDeviceBot.id`, PRD bot-other-device); absent on every other. */ bot?: string }
   /** Another agent went on with a blocked conversation or thread (contract, Q-5): the one that did. */
   | { kind: "switched"; id: number; agent: DeskAgentId }
   /** The room's new topic began here (mission-163): its divider. */

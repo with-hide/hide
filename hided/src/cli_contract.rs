@@ -4244,6 +4244,7 @@ pub const COMMANDS: &[Spec] = &[
         repeats: None,
         needs_one_of: &[],
         options: &[
+            optional("--device", Text),
             required("--body", Body),
             required("--intent", Key),
             optional("--thread", Thread),
@@ -4269,6 +4270,10 @@ pub const COMMANDS: &[Spec] = &[
             "desk_conversation_unreadable",
             "message_size",
             "desk_thread_unsaved",
+            "machine_unavailable",
+            "machine_not_permitted",
+            "update_needed",
+            "desk_call_third_device",
         ],
     },
     spec(&["memory", "show"], CARD, &[switch("--json")], &[]),

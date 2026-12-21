@@ -734,6 +734,15 @@ impl CoreLink for OtherCore {
         Err("unused".into())
     }
 
+    fn bot_call(
+        &self,
+        _: &str,
+        _: serde_json::Value,
+        _: Duration,
+    ) -> Result<serde_json::Value, String> {
+        Err("machine_unavailable".into())
+    }
+
     fn outbox_moved(&self) {}
 }
 

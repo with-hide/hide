@@ -658,6 +658,37 @@ impl CoreHandle {
             .unwrap_or_default()
     }
 
+    /// What of this machine's bots waits to go to the core of machine `key`
+    /// (`Core::bot_outbox`).
+    pub fn bot_outbox(&self, key: &str) -> hide_core::core_calls::BotOutbox {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.bot_outbox(&key))
+            .unwrap_or_default()
+    }
+
+    /// A message about bots the core of machine `key` sent
+    /// (`Core::bot_message`); none when the owner thread is gone.
+    pub fn bot_message(
+        &self,
+        key: &str,
+        message: hide_peer::protocol::core::CoreMessage,
+    ) -> Option<hide_core::core_calls::BotTaking> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.bot_message(&key, message))
+            .ok()
+    }
+
+    /// A bot of machine `key`, at work for a thread here, calls a bot in it
+    /// (`Core::core_bot_call`).
+    pub fn core_bot_call(
+        &self,
+        key: &str,
+        call: serde_json::Value,
+    ) -> Result<hide_core::DeskThreadAnswer, String> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_bot_call(&key, call))?
+    }
+
     /// A letter the core of machine `key` sent (`Core::prepare_core_letter`).
     pub fn prepare_core_letter(
         &self,
@@ -1270,6 +1301,15 @@ impl CoreHandle {
         caller: &str,
         command: hide_core::DeskThreadCommand,
     ) -> Result<serde_json::Value, String> {
+        // A bot at work here for a thread of another device calls in that
+        // thread, whose core counts the call (PRD bot-other-device): it is
+        // asked on this caller's thread, never the owner's.
+        if matches!(command, hide_core::DeskThreadCommand::Call { .. }) {
+            let (at, by, asked) = (device.to_owned(), caller.to_owned(), command.clone());
+            if let Some(call) = self.on_owner(move |core| core.desk_asked_call(&at, &by, &asked))? {
+                return call?.run();
+            }
+        }
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::DeskThread {

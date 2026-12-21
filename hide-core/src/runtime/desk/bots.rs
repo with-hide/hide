@@ -447,10 +447,23 @@ impl Runtime {
             .live()
             .filter(|other| other.id != bot.id)
             .map(|other| hide_desk::OtherBot {
+                device: None,
                 id: other.id.clone(),
                 name: other.name.clone(),
                 role: other.role(),
             })
+            // And the bots of the devices this one opens, which it calls by
+            // their device too (PRD bot-other-device), whether or not each is
+            // connected now: a call to one that is not says so.
+            .chain(self.desk_device_bots().into_iter().filter_map(|other| {
+                let (device, id) = crate::desk::thread_store::away::away_parts(&other.id)?;
+                Some(hide_desk::OtherBot {
+                    device: Some((device.to_owned(), other.device.clone())),
+                    id: id.to_owned(),
+                    name: other.name.clone(),
+                    role: other.role.clone(),
+                })
+            }))
             .collect();
         let brief = hide_desk::BotBrief {
             name: (!bot.is_default()).then(|| bot.name.clone()),
@@ -1311,6 +1324,7 @@ impl Runtime {
             .collect();
         let joined: Vec<u64> = numbers.iter().copied().chain(guests).collect();
         let numbers = joined.as_slice();
+        self.desk_away_gone(numbers);
         let seats: Vec<(usize, bool)> = self
             .desk
             .seats
