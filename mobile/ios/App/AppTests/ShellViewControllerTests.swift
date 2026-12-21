@@ -274,7 +274,7 @@ final class ShellViewControllerTests: XCTestCase {
         const open = (url) => Capacitor.nativePromise('HideApp', 'openWeb', { url }).then(() => 'opened', (error) => error.code);
         (async () => {
           const header = Capacitor.PluginHeaders.find((one) => one.name === 'HideApp');
-          window.result = [String(header.methods.some((one) => one.name === 'openWeb'))];
+          window.result = ['openWeb', 'noSuchMethod'].map((name) => String(header.methods.some((one) => one.name === name)));
           for (const url of ['http://example.com/', 'tel:+15550100', 'capacitor://localhost/', 'javascript:alert(1)', 'https:', '', undefined]) result.push(await open(url));
           result.push(await open('https://localhost:9/page'), await open('https://localhost:9/second'));
           window.done = true;
@@ -303,7 +303,7 @@ final class ShellViewControllerTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // wait-ok: the next look at the page's answers
             result = page()
         }
-        let expected = ["true"] + Array(repeating: "refused_address", count: 7) + ["opened", "busy"]
+        let expected = ["true", "false"] + Array(repeating: "refused_address", count: 7) + ["opened", "busy"]
         XCTAssertEqual(result, expected)
         let browser = try XCTUnwrap(shell.presentedViewController as? SFSafariViewController)
         XCTAssertEqual(browser.traitCollection.userInterfaceStyle, .dark)

@@ -9,7 +9,6 @@ import android.net.Uri;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.browser.customtabs.CustomTabsService;
-import androidx.lifecycle.Lifecycle;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -89,7 +88,7 @@ public class HideAppPlugin extends Plugin {
         }
         ShellActivity activity = (ShellActivity) getActivity();
         activity.runOnUiThread(() -> {
-            if (!activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
+            if (!activity.inFront()) {
                 call.reject("busy", "busy");
                 return;
             }
@@ -99,6 +98,7 @@ public class HideAppPlugin extends Plugin {
                 call.reject("unavailable", "unavailable");
                 return;
             }
+            activity.webOpened();
             call.resolve();
         });
     }

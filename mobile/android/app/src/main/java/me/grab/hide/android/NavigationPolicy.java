@@ -27,6 +27,15 @@ public final class NavigationPolicy {
 
     private NavigationPolicy() {}
 
+    /**
+     * {@code https:x} and {@code https://user@:443/} name none. {@link URI#getHost} cannot say so: it is null for a real host
+     * with an underscore too.
+     */
+    private static boolean namesAHost(URI url) {
+        String authority = url.getRawAuthority();
+        return authority != null && !authority.replaceFirst("^.*@", "").replaceFirst(":[0-9]*$", "").isEmpty();
+    }
+
     public static Decision decide(String address) {
         URI url;
         try {
@@ -36,8 +45,7 @@ public final class NavigationPolicy {
         }
         String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(Locale.ROOT);
         if (scheme.equals("about") || scheme.equals("blob")) return Decision.INSIDE;
-        // An https address names a host: `https:x` has none, and no page is there to open.
-        if (!scheme.equals("https") || url.getRawAuthority() == null) return Decision.CANCEL;
+        if (!scheme.equals("https") || !namesAHost(url)) return Decision.CANCEL;
         return BridgeGate.isAppOrigin(url) ? Decision.INSIDE : Decision.OUTSIDE;
     }
 }

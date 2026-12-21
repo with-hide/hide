@@ -14,6 +14,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.lifecycle.Lifecycle;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.Bridge;
@@ -37,6 +38,9 @@ public class ShellActivity extends BridgeActivity {
 
     /** The page's choice ({@code HideApp.appearance}): light, dark or the system's. */
     private String appearance = "system";
+
+    /** A web page was started over the app ({@code HideApp.openWeb}), and the app has not come to the front since. */
+    private boolean webOpened;
 
     /** The plugins a script of the app may call. A test names its own. */
     protected Set<String> exposedPlugins() {
@@ -142,6 +146,31 @@ public class ShellActivity extends BridgeActivity {
         super.onConfigurationChanged(newConfig);
         // Capacitor's SystemBars puts the system's own style back on every change; the page's choice goes over it.
         applyAppearance();
+    }
+
+    /**
+     * Whether the app is what the person looks at. Android pauses the app only a moment after a start, so a web page that was
+     * opened counts from its start.
+     */
+    boolean inFront() {
+        return !webOpened && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+    }
+
+    void webOpened() {
+        webOpened = true;
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        webOpened = false;
+    }
+
+    /** Beside a browser on a split screen the app is never paused, and only this says the person came back to it. */
+    @Override
+    public void onTopResumedActivityChanged(boolean top) {
+        super.onTopResumedActivityChanged(top);
+        if (top) webOpened = false;
     }
 
     void setAppearance(String scheme) {

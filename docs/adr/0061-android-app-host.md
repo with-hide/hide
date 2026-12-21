@@ -62,6 +62,7 @@ The system back presses the page's visible `data-phone-back` button, within the 
 `HideApp.openWeb` is iOS's ([ADR 0060](0060-ios-app-host.md#the-ios-app-host) owns the call, its codes and how the page asks for it), through a Custom Tab (`androidx.browser`) in the page's light or dark.
 The tab is the default browser's, or another browser's that has tabs when the default has none; the app names the browser it asks, so another app that claims the address does not open instead, and the manifest's `<queries>` lets it see the browsers that have tabs.
 Where no browser has tabs the address goes to the system as a link does.
+A page that was opened makes the next call `busy` from its start until the app is in front again, since Android pauses the app only a moment after a start and never beside a browser on a split screen.
 `OpenWebTest`, an instrumented test, reads what the app asks Android to open, with Chrome and with Chrome turned off.
 A phone (smallest width under 600 dp) stays upright.
 The release build has no cleartext traffic, no web view debugging, no Capacitor logging and no advertising id permission; a debug build allows cleartext to `127.0.0.1` for a relay fixture and has the debug inputs (`src/debug`, `DebugInputs`) the build script's `run` uses, which a release build does not contain.

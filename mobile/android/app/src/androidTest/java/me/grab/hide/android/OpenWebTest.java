@@ -82,7 +82,9 @@ public class OpenWebTest {
 
     @Test
     public void thePageFindsTheCallAndAnHttpsPageOpensInABrowsersTab() throws Exception {
-        assertEquals("true", PageScript.read(webView, "Capacitor.PluginHeaders.find((p) => p.name === 'HideApp').methods.some((m) => m.name === 'openWeb')"));
+        String has = "Capacitor.PluginHeaders.find((p) => p.name === 'HideApp').methods.some((m) => m.name === '%s')";
+        assertEquals("true", PageScript.read(webView, has.formatted("openWeb")));
+        assertEquals("false", PageScript.read(webView, has.formatted("noSuchMethod")));
 
         assertEquals("opened", ask("'https://example.com/docs?a=1#b'"));
         assertEquals(1, asked.size());
@@ -106,11 +108,16 @@ public class OpenWebTest {
 
     @Test
     public void aSecondPageIsRefusedWhileTheAppIsCovered() throws Exception {
+        // The monitor keeps the browser from covering the app, so the app stays as it is right after a start.
+        assertEquals("opened", ask("'https://example.com/first'"));
+        assertEquals("busy", ask("'https://example.com/second'"));
+        assertEquals(1, asked.size());
+
         scenario.moveToState(Lifecycle.State.STARTED);
-        assertEquals("busy", ask("'https://example.com/'"));
-        assertTrue(asked.toString(), asked.isEmpty());
+        assertEquals("busy", ask("'https://example.com/second'"));
+        assertEquals(1, asked.size());
         scenario.moveToState(Lifecycle.State.RESUMED);
-        assertEquals("opened", ask("'https://example.com/'"));
+        assertEquals("opened", ask("'https://example.com/second'"));
     }
 
     @Test
@@ -121,7 +128,9 @@ public class OpenWebTest {
         assertNull(asked.get(0).getPackage());
         assertFalse(asked.get(0).hasExtra(CustomTabsIntent.EXTRA_SESSION));
 
-        // The same request reaches Android itself, which has no app for it now.
+        // The person is back in the app, and the same request reaches Android itself, which has no app for it now.
+        scenario.moveToState(Lifecycle.State.STARTED);
+        scenario.moveToState(Lifecycle.State.RESUMED);
         instrumentation.removeMonitor(browser);
         assertEquals("unavailable", ask("'https://example.com/'"));
     }
