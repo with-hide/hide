@@ -416,6 +416,25 @@ mod tests {
     /// every order, a token the push service called gone is dropped only while
     /// it is the one stored, and turning notifications off clears whichever is
     /// stored, on disk too.
+    /// Someone to see what opens with no window: a paired phone seen within
+    /// seven days or connected now; one the sweep has yet to end, one to scan
+    /// again and one revoked are nobody.
+    #[test]
+    fn a_phone_is_let_in_until_seven_days_unseen_or_revoked() {
+        let (_dir, mut phones) = phones();
+        assert!(!phones.let_in(1000, &[]));
+        let (phone, _) = pair_one(&mut phones, 1000);
+        assert!(phones.let_in(1000 + INACTIVE_REVOKE_MS - 1, &[]));
+        assert!(!phones.let_in(1000 + INACTIVE_REVOKE_MS, &[]));
+        assert!(phones.let_in(1000 + INACTIVE_REVOKE_MS, std::slice::from_ref(&phone.id)));
+        let tailnet = PhoneOrigin::Paired("mac.tailnet.ts.net".into());
+        let paired = std::mem::replace(&mut phones.file.phones[0].origin, tailnet);
+        assert!(!phones.let_in(1000, &[]));
+        phones.file.phones[0].origin = paired;
+        phones.revoke(&phone.id);
+        assert!(!phones.let_in(1000, &[]));
+    }
+
     #[test]
     fn a_web_push_subscription_and_both_app_registrations_replace_each_other() {
         let (dir, mut phones) = phones();
