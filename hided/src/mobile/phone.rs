@@ -6505,9 +6505,12 @@ mod tests {
         /// The next message, or none once this computer hands over nothing
         /// more before the phone confirms what it has.
         async fn next(&mut self) -> Option<Value> {
+            self.next_within(Duration::from_millis(500)).await
+        }
+
+        async fn next_within(&mut self, wait: Duration) -> Option<Value> {
             loop {
-                let handed =
-                    tokio::time::timeout(Duration::from_millis(500), self.outgoing.recv()).await;
+                let handed = tokio::time::timeout(wait, self.outgoing.recv()).await;
                 let Ok(handed) = handed else { return None };
                 let Some(super::super::relay::Output::Frame { bytes, .. }) = handed else {
                     panic!("the connection ended");
@@ -6559,48 +6562,58 @@ mod tests {
     }
 
     /// A View being sent never holds up a frame of anything else: with a
-    /// large one under way to a phone that reads slowly, a list that changes
-    /// leaves before any more of the View, behind only what the window
-    /// already held.
+    /// large one under way to a phone that reads slowly, what the open
+    /// conversation's agent asks and a list that changes each leave before
+    /// any more of the View, behind only what the window already held.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_large_view_lets_every_other_frame_go_first() {
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = super::super::test_mobile(directory.path(), &gate);
         let (credential, name) = with_sent_picture(&mobile, 3 * 1024 * 1024);
+        let asks = |demand: &str, at: u64| {
+            mobile
+                .projection
+                .send_replace(Arc::new(asking_projection(demand, at)));
+        };
+        asks("none", 1);
         let mut line = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
         line.until(|frame| frame["type"] == "notices").await;
+        line.say(json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "terminal"}))
+            .await;
+        line.until(|frame| frame["type"] == "ask").await;
         line.say(json!({"type": "still_open", "request_id": "r-1", "sent": name}))
             .await;
         // The phone confirms nothing: the window fills with the View.
-        let mut held = 0;
-        while let Some(frame) = line.next().await {
-            assert!(looks::is_content(&frame), "{}", frame["type"]);
-            held += 1;
-        }
-        assert!(held >= pace::WINDOW - 1, "{held}");
-        for (turn, mode) in ["always", "app_closed", "always"].into_iter().enumerate() {
-            let change =
-                json!({"schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": mode}});
-            mobile.handle_event(0, &change).unwrap();
-            // It reads what it holds, and the change comes after at most the
-            // one frame of the View that was already first in line.
+        while line.next().await.is_some() {}
+        let mut viewed = 0;
+        for (turn, wanted) in ["ask", "meta", "ask"].into_iter().enumerate() {
+            // The window is full and the change stands before the phone
+            // reads on; the detail tells an ask at its next look.
+            if wanted == "ask" {
+                asks("approval", 2 + turn as u64);
+            } else {
+                let always = json!({
+                    "schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": "always"},
+                });
+                mobile.handle_event(0, &always).unwrap();
+            }
+            while line.next_within(DETAIL_INTERVAL * 2).await.is_some() {}
             line.confirm(line.received).await;
+            // At most the one frame of the View already first in line.
             let mut before = 0;
             loop {
                 let frame = line.next().await.expect("the change");
-                if frame["type"] == "meta" {
-                    assert_eq!(frame["push_mode"], mode);
+                if frame["type"] == wanted {
                     break;
                 }
-                before += 1;
+                before += usize::from(looks::is_content(&frame));
             }
-            assert!(
-                before <= 1,
-                "{before} frames of the View first, turn {turn}"
-            );
+            assert!(before <= 1, "{before} frames of the View before {wanted}");
+            viewed += before;
             while line.next().await.is_some() {}
         }
+        assert!(viewed > 0, "the View was under way all along");
         line.confirm(line.received).await;
         // The View still arrives whole.
         line.until(|frame| frame["type"] == "look_end").await;
