@@ -273,6 +273,27 @@ it("asks for changed files' lines one at a time by their place in the list, and 
   }
 });
 
+it("goes on to the next file when one's lines arrive broken", async () => {
+  const { serve, last, press, unmount } = await openLooks();
+  const { openLookFile } = await import("./connection");
+  try {
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+    await press('[data-phone-look="v2"]');
+    await serve(LIST(last("look_open").request_id as string));
+    await act(async () => { openLookFile(0); openLookFile(1); openLookFile(2); });
+    const head = (over: { size: number; chunks: number }): ServerFrame => ({ type: "look_head", request_id: last("look_code").request_id as string, view_id: "v2", mode: "diff", total: over.size, truncated: false, ...over });
+    // A head that contradicts itself, then a chunk out of order: no end follows either.
+    await serve(head({ size: 5, chunks: 0 }));
+    expect(last("look_code")).toMatchObject({ file: 1 });
+    await serve(head({ size: 5, chunks: 1 }));
+    await serve({ type: "look_chunk", request_id: last("look_code").request_id as string, seq: 3, data: base64("abc") });
+    expect(last("look_code")).toMatchObject({ file: 2 });
+    expect((await changesOnScreen()).code).toEqual({ 0: { state: "failed" }, 1: { state: "failed" }, 2: { state: "loading" } });
+  } finally {
+    await unmount();
+  }
+});
+
 it("reads the list again when the computer no longer holds it, and fails only the lines a lost connection cut off", async () => {
   const { socket, serve, last, press, unmount } = await openLooks();
   const { openLookFile } = await import("./connection");

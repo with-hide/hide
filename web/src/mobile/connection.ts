@@ -376,10 +376,10 @@ function connect(): void {
       if (onStillFrame(frame, confirm)) return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
-      onLookTransfer(frame, confirm);
+      const ended = onLookTransfer(frame, confirm);
       markLookSeen();
       // A read that ended lets the changed files and the pictures waiting behind it go.
-      if (frame.type === "look_end") nextLookRead();
+      if (ended || frame.type === "look_end") nextLookRead();
       return;
     }
     if (frame.type === "input_result") {
