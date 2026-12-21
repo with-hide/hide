@@ -330,11 +330,11 @@ test("outside files opened with no window, for a paired phone to see, go on as t
   // The window that opens holds both tabs, each asleep until it is shown, and closes neither as it names its files.
   const { page } = await start();
   await showExplorer(page);
-  await outsideTab(page, "unwatched.txt").click({ timeout: 20_000 });
+  await outsideTab(page, "unwatched.txt").click();
   await expect(outsideTab(page, "unwatched.txt")).toHaveAttribute("data-external", "held");
   await expect(page.locator("[data-external-text] .cm-content")).toHaveText("written with no window open");
   await outsideTab(page, "mockup.html").click();
-  await expect.poll(() => pageEval<string>("Unwatched page", "document.querySelector('h1').textContent"), { timeout: 20_000 }).toBe("Mockup");
+  await expect.poll(() => pageEval<string>("Unwatched page", "document.querySelector('h1').textContent"), { timeout: 20_000 }).toBe("Mockup"); // wait-ok: the app judges the sleeping file and loads its page in a native view
   await screenshot(page, "outside-opened-with-no-window");
   // The window's own open of the same file is the same grant, so it comes to the same tab.
   expect(await shellHide(["file", "open", notes])).toMatchObject({ ok: true });
@@ -360,7 +360,7 @@ test("a file opened while the app runs with its window closed is a tab of the wi
   const reopened = app!.waitForEvent("window");
   await app!.evaluate(({ app: running }) => { running.emit("activate"); });
   const again = await reopened;
-  await outsideTab(again, "between.txt").click({ timeout: 20_000 });
+  await outsideTab(again, "between.txt").click();
   await expect(again.locator("[data-external-text] .cm-content")).toHaveText("opened between two windows");
 });
 
