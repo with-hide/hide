@@ -147,11 +147,16 @@ function WorkGraph({ projects, deviceId, actions, onOpenRecord, projectId, initi
     const point = node ? { x: node.internals.positionAbsolute.x + (node.measured.width ?? 0) / 2, y: node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2 } : { x: 0, y: 0 };
     void flow.setCenter(point.x, point.y, { zoom: 0.8, duration: 0 });
   }, [current, layout.size, fitOperator, operatorZoom, flow]);
+  // The canvas leaves the screen while a filter matches nothing or the list is shown, and
+  // React Flow comes back at its default viewport, so the map gets its first camera again.
+  const showList = mode === "list" || layout.phase === "failed" || !layout.size;
+  const canvasShown = model.agents.length > 0 && !showList;
   useEffect(() => {
+    if (!canvasShown) { cameraInitialized.current = false; return; }
     if (!nodesInitialized || layout.phase !== "ready" || cameraInitialized.current) return;
     cameraInitialized.current = true;
     restoreCamera();
-  }, [nodesInitialized, layout.phase, restoreCamera]);
+  }, [canvasShown, nodesInitialized, layout.phase, restoreCamera]);
   const rememberOpener = useCallback((target?: HTMLElement) => {
     const active = target ?? document.activeElement;
     if (active instanceof HTMLElement && active !== document.body && !active.closest(".og-details")) opener.current = active;
@@ -442,7 +447,6 @@ function WorkGraph({ projects, deviceId, actions, onOpenRecord, projectId, initi
   const startsIn = inScope.length === 1 ? inScope[0] : undefined;
   const startChord = commandLabel("start_agent");
   const showEvery = () => actions.changeOverviewGraph({ kind: "focus", focus: "all", include_resting: true });
-  const showList = mode === "list" || layout.phase === "failed" || !size;
   return <div className="overview-graph" ref={host} data-overview-graph="true" data-graph-phase={layout.phase}>
     {awake === 0 && model.agents.length === 0 ? (
       <EmptyWelcome pose="agents" title={t("overviewGraph.welcome")} detail={startsIn ? t("overviewGraph.welcomeWhere", { project: startsIn.workspace.label }) : undefined} data-graph-welcome="true">
