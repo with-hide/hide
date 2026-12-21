@@ -225,6 +225,28 @@ fn a_figure_from_a_week_that_is_over_stops_nothing() {
     assert!(!runtime.labels_paused());
 }
 
+/// An answer whose weekly line could not be read holds no figure, and no figure
+/// is never past the limit, even just after one that was.
+#[test]
+fn a_week_that_could_not_be_read_is_never_past_the_limit() {
+    use crate::usage::model::{Cause, Cell, WindowOutcome};
+    let mut runtime = two_agents();
+    let codex = weekly("codex", Some(96.0), next_week_ms());
+    let mut claude = weekly("claude", Some(93.0), next_week_ms());
+    runtime.ingest_usage(vec![claude.clone(), codex.clone()]);
+    assert!(runtime.usage_paused());
+    let Cell::Reading { value, .. } = &mut claude.limits else {
+        unreachable!()
+    };
+    value.windows[0].outcome = WindowOutcome::Unreadable {
+        cause: Cause::FormatChanged,
+    };
+    runtime.ingest_usage(vec![claude, codex]);
+    assert!(!runtime.usage_paused());
+    let claude = row(&runtime, "claude");
+    assert!(claude.weekly.is_none() && !claude.past_limit);
+}
+
 /// No agent chosen, or Hide AI off, is not a pause: nothing is asked anyway.
 #[test]
 fn an_empty_order_is_not_a_pause() {

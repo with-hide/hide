@@ -300,6 +300,27 @@ fn a_run_whose_folder_never_registers_is_tried_three_times_then_fails_with_the_a
     assert_eq!(shown["next_run_at_unix_ms"], due);
 }
 
+/// An answer whose weekly line could not be read says nothing about the limit:
+/// the scheduled time starts its run.
+#[test]
+fn a_time_whose_weekly_usage_could_not_be_read_starts_the_run() {
+    use crate::usage::model::{Cause, Cell, WindowOutcome};
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = automations_runtime(&state);
+    let (id, due) = add(&mut runtime, "Issues");
+    let mut row = usage("claude", Some(100.0), due + DAY_MS);
+    let Cell::Reading { value, .. } = &mut row.limits else {
+        unreachable!()
+    };
+    value.windows[0].outcome = WindowOutcome::Unreadable {
+        cause: Cause::FormatChanged,
+    };
+    runtime.ingest_usage(vec![row]);
+
+    assert!(runtime.tick_automations(due));
+    assert_eq!(run_row(&records(&mut runtime, &id)[0]).0, json!("starting"));
+}
+
 /// B23: an account read signed out stops nothing by itself, since the read
 /// guesses from what `/usage` printed: the scheduled time and [만들고 지금
 /// 실행] both start their run.
