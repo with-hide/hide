@@ -3410,7 +3410,7 @@ mod tests {
             "recipient",
             start + 10,
         );
-        let settled = start + 10 + super::INPUT_QUIET_MS + 1_000;
+        let settled = start + 10 + crate::delivery::INPUT_QUIET_MS + 1_000;
         bell.pass(&mut doorbell, settled);
         assert_eq!(
             bell.typed().len(),
