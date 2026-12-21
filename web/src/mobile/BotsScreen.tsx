@@ -21,7 +21,7 @@ import { RowOverlayButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { AskPlace } from "../components/desk/bot-talk";
-import { deskAskLine, deskReadSince } from "../ownAsks";
+import { askBotLine, deskAskLine, deskReadSince } from "../ownAsks";
 import { threadRowName, threadWorkWords } from "../deskThreads";
 import { BotFace } from "./BotFace";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
@@ -117,7 +117,7 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
   const since = useElapsed(ask.since_unix_ms);
   return (
     <li className="relative" data-phone-bot-ask={ask.id} data-phone-bot-ask-rest={rest ? "true" : undefined}>
-      <RowOverlayButton aria-label={`${ask.title} · ${bot.name} · ${deskAskLine(ask, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <RowOverlayButton aria-label={`${ask.title} · ${askBotLine(ask, bot, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
       {/* The desktop's line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
           title and time, what it asks, and in the gathered view the computer's letters; no line names the bot, whose face says it. */}
       <div className="pointer-events-none relative flex">
