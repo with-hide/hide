@@ -264,9 +264,7 @@ impl Runtime {
             answer: None,
             replaced: false,
             screen: screen.map(|(id, _)| id.to_owned()),
-            bot: by
-                .clone()
-                .filter(|by| crate::desk::thread_store::away::is_away(by)),
+            bot: by.clone(),
             lost,
         };
         line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {

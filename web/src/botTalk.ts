@@ -6,7 +6,7 @@
 
 import type { TFunction } from "i18next";
 import { rowBot } from "./deskBots";
-import { unreachableWords, withDeviceBots, type DeviceRow, type TalkBotFace } from "./deviceBots";
+import { deviceLine, unreachableWords, withDeviceBots, type DeviceRow, type TalkBotFace } from "./deviceBots";
 import { withParticle } from "./i18n/particle";
 import type { LineWords } from "./talkLines";
 import type { DeskBot, DeskBotUnreachable, DeskDeviceBot, DeskItem, DeskThreadRow } from "./snapshot";
@@ -31,19 +31,11 @@ export const askBot = <A extends { bot?: string | null; asker?: string }>(ask: A
 /** Whether question `ask` stands in thread `thread`. */
 export const asksIn = (ask: { thread: number; in_thread?: number }, thread: number): boolean => askThread(ask) === thread;
 
-/** The line of the question card a bot of thread `thread` put up, waiting (`asks`) or read and left (`resting`), while it names who asks; none otherwise. */
-export function questionLine<A extends { thread: number; in_thread?: number; asker?: string; ask: { kind: string } }>(lists: { asks?: readonly A[]; resting?: readonly A[] } | null | undefined, thread: number): A | null {
-  const asks = (one: A) => one.ask.kind === "bot" && one.asker !== undefined && asksIn(one, thread);
-  return lists?.asks?.find(asks) ?? lists?.resting?.find(asks) ?? null;
-}
-
 /**
- * Who asks question card `item`: the bot of another device the card names, else the one its line names (`asker`, of
- * `questionLine`), else the bot that started a talk that used its count up; none for the bot that takes the thread's messages.
+ * Who asks question card `item`: the bot it names, else the bot that started a talk that used its count up (`starter`); none
+ * for the bot that takes the thread's messages, as a card kept from before a guest of this machine was named reads.
  */
-export function cardBot(item: { id: number; bot?: string }, talk: { asker: { item: number; bot: string } | null; out: { starter: string } | null } | null): string | undefined {
-  return item.bot ?? (talk?.asker?.item === item.id ? talk.asker.bot : talk?.out?.starter);
-}
+export const cardBot = (item: { bot?: string }, starter: string | undefined): string | undefined => item.bot ?? starter;
 
 /** The bot that takes a thread's messages with no `@`: its lead, else its room's bot. */
 export function seatBot(row: Pick<TalkRow, "bot" | "lead">): string {
@@ -71,14 +63,16 @@ export type ListedBot = Pick<DeskBot, "id" | "name" | "default" | "look"> & { ph
 
 /**
  * One bot of the `@` menu's 봇 group. `dimmed` says why it cannot be picked: the thread already holds two bots and this
- * one is not among them (`full`), or it lives on a device no message reaches now.
+ * one is not among them (`full`), or it lives on a device no message reaches now; one that takes part already is picked
+ * while its device is away, since the core keeps what it is told until the two are connected again.
  */
 export type MentionBot = { bot: TalkBotFace; dimmed: "full" | DeskBotUnreachable | null };
 
-/** What the menu says at the end of a bot's line: why it is dimmed, else its role, led by its device's name when it lives on another. */
+/** What the menu says at the end of a bot's line: why it is dimmed, that a message waits for its device, else its role, led by its device's name when it lives on another. */
 export function mentionBotWords({ bot, dimmed }: MentionBot, t: TFunction<"translation">, language: string): string {
   if (dimmed === "full") return t("botTalk.menu.full");
   if (dimmed) return unreachableWords({ ...bot, unreachable: dimmed }, t, language);
+  if (bot.unreachable && bot.device) return deviceLine("box", bot.device, t, language);
   return [bot.device, bot.role].filter(Boolean).join(" · ");
 }
 
@@ -105,7 +99,7 @@ export type MentionPlace = { room: string } | { row: TalkRow };
  * no `@` does), then the other one taking part, a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
  * The rest stand by when each was last called in `rows`, the threads this window holds, newest first, and one never
  * called there after them in Hide's own order (operator 2026-12-21); one no message reaches now stands dimmed after every
- * other, and one its device keeps no more is not listed (PRD bot-other-device 3).
+ * other, but one taking part whose device is away, which keeps its place, and one its device keeps no more is not listed (PRD bot-other-device 3).
  * What follows `@` finds a bot by its name, its role or its device's name. None while there is one bot alone, which no `@`
  * of a bot would change, nor from a core that cannot take a bot's `@`.
  */
@@ -119,10 +113,11 @@ export function mentionBots(desk: { bots?: readonly ListedBot[]; device_bots?: r
   const lead = "row" in place ? seatBot(place.row) : null;
   const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
   const takes = (bot: TalkBotFace) => bot.id === lead || taking.includes(bot.id);
-  const standing = (bot: TalkBotFace) => (bot.unreachable ? 3 : bot.id === lead ? 0 : takes(bot) ? 1 : 2);
+  const barred = (bot: TalkBotFace) => (bot.unreachable === "not_connected" && takes(bot) ? null : (bot.unreachable ?? null));
+  const standing = (bot: TalkBotFace) => (barred(bot) ? 3 : bot.id === lead ? 0 : takes(bot) ? 1 : 2);
   return listed.filter((bot) => hit(bot) && !("room" in place && bot.id === place.room))
     .sort((a, b) => standing(a) - standing(b) || (calls.get(b.id) ?? 0) - (calls.get(a.id) ?? 0))
-    .map((bot) => ({ bot, dimmed: bot.unreachable ?? (taking.length >= 2 && !takes(bot) ? "full" : null) }));
+    .map((bot) => ({ bot, dimmed: barred(bot) ?? (taking.length >= 2 && !takes(bot) ? "full" : null) }));
 }
 
 /**

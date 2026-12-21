@@ -631,7 +631,7 @@ impl ThreadAsk {
             answer: None,
             replaced: false,
             screen: self.screen.clone(),
-            bot: self.by.clone().filter(|by| away::is_away(by)),
+            bot: self.by.clone(),
             lost: self.lost,
         }
     }

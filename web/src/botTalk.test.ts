@@ -102,8 +102,7 @@ describe("a thread's bots as it is drawn", () => {
   it("names the core's starter on a used-up talk's question, the lead from a core before it", () => {
     expect(talkStarter(CALLED)).toBe("hide");
     expect(talkStarter({ ...CALLED, talk: { used: 6, total: 6 } })).toBe("mk");
-    const out = { starter: "hide" };
-    expect([cardBot({ id: 4 }, { asker: null, out }), cardBot({ id: 4 }, { asker: { item: 4, bot: "mk" }, out }), cardBot({ id: 4 }, { asker: { item: 3, bot: "mk" }, out: null })], "the bot its line names asks, whoever started the talk").toEqual(["hide", "mk", undefined]);
+    expect([cardBot({}, "hide"), cardBot({ bot: "mk" }, "hide"), cardBot({}, undefined)], "the bot the card names asks, whoever started the talk").toEqual(["hide", "mk", undefined]);
   });
 
   it("says on its line how the talk ended, that the count ran out, and leads other words with its lead bot", () => {

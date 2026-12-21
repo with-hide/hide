@@ -1393,7 +1393,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   };
   const waitsOf = (id: string | undefined) => cardWaitsFor(id, talkBots, threadRow);
   const askedBy = (item: Extract<DeskItem, { kind: "ask" }>) => {
-    const id = cardBot(item, talk ?? null);
+    const id = cardBot(item, talk?.out?.starter);
     return id === undefined ? undefined : talkBots.find((one) => one.id === id)?.name;
   };
   // A guest's card is its own message, as its answer is; the lead's stands in its message.

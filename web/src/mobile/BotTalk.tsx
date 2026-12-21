@@ -29,8 +29,8 @@ import { useConversationFoot } from "../useConversationFoot";
 import { BotBoxComposer, botRefusalText, phoneVoiceKey, useBotBar } from "./BotBox";
 import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
-import { askerOf, TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
-import { questionLine, seatBot } from "../botTalk";
+import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
+import { seatBot } from "../botTalk";
 import { deskAskItem } from "../ownAsks";
 import { askedOnDevice, workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
@@ -303,9 +303,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
   const talkOn = usePhone((s) => s.botTalks);
   const deskRow = useMemo(() => deskRowOf(row), [row]);
-  const asking = usePhone((s) => questionLine(s.bots, thread));
-  const asker = useMemo(() => askerOf(asking), [asking]);
-  const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null, asker);
+  const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null);
   const botWords = useBotWords(talkOn, row);
   const actions: DeskChatActions = {
     // A computer before `ask_fold` keeps no fold, so its cards show no `×`.

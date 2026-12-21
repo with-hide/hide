@@ -119,8 +119,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     ? [`new:${entered.id}`, ...enteredSessions.map((session) => `session:${session.id}`)]
     : shownTree
       ? [
-        // A third bot a thread cannot take stands dimmed and is not picked (PRD 3).
-        ...moreValue("bots"), ...botRows.rows.filter((one) => !one.dimmed).map((one) => `bot:${one.bot.id}`),
+        // A dimmed bot takes the highlight and is not picked (PRD 3), so ↵ on the bot a person typed never picks another row.
+        ...moreValue("bots"), ...botRows.rows.map((one) => `bot:${one.bot.id}`),
         ...moreValue("files"), ...fileRows.rows.map((file) => `file:${file.relative_path}`),
         ...moreValue("sessions"), ...[...shownTree.rows, ...shownTree.found].map((row) => `session:${row.session.id}`),
         ...moreValue("threads"), ...shownTree.threads.map((thread) => `thread:${thread.number}`),
@@ -160,8 +160,9 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   }, [inSlash, hasCommands]);
   const menuOpen = commandOpen || (at !== null && menu.dismissed !== at.start && (values.length > 0 || tree !== null || botRows.rows.length > 0));
   const menuEmpty = commandOpen ? commandHits.length === 0 : menuOpen && values.length === 0;
-  // ↵ on the menu as it opens picks its first row, never a group's `모두 보기`.
-  const active = values.includes(menu.active) ? menu.active : (values.find((value) => !value.startsWith("more:")) ?? values[0] ?? "");
+  // The menu opens on its first row, never on a group's `모두 보기`, nor, before anything is typed after `@`, on a dimmed bot.
+  const opensOn = (value: string) => !value.startsWith("more:") && (searching || !botRows.rows.some((one) => one.dimmed && value === `bot:${one.bot.id}`));
+  const active = values.includes(menu.active) ? menu.active : (values.find(opensOn) ?? values[0] ?? "");
 
   const pickCommandRow = (name: string) => {
     const command = commandHits.find((one) => one.name === name);

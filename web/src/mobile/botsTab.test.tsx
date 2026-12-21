@@ -136,7 +136,7 @@ it.each([
     expect(said()).toContain(`${line} · Make a new signing key?`);
     await click('[data-desk-line="12"] [data-desk-line-open]');
     const asked = page();
-    await answer({ ok: true, value: { ...asked, row: held, items: asked.items.map((item) => (device ? { ...item, bot: asker.id } : item)) } as PhoneThreadPage });
+    await answer({ ok: true, value: { ...asked, row: held, items: asked.items.map((item) => ({ ...item, bot: asker.id })) } as PhoneThreadPage });
     const head = () => q('[data-desk-ask-card="waiting"]')!.getAttribute("aria-label");
     expect(head()).toBe(`${asker.name} asks you`);
     await lists([ask], []);
