@@ -7,8 +7,8 @@
 //! an agent that started a turn between the check and the end is tried again
 //! the next minute; a node opened again drops its marks, and a child's next
 //! letter to its parent that is not a report, or a letter sent to it that
-//! would wake it asleep (a `request` or `block`, or any letter from the agent
-//! it waits on), drops its report's. A mission checker's record of its line is its
+//! would wake it asleep (a `request` or `block`, a reply to a letter of its
+//! own, or any letter from the agent it waits on), drops its report's. A mission checker's record of its line is its
 //! report (`Origin::Record`).
 
 use std::collections::{HashMap, HashSet};

@@ -368,6 +368,15 @@ impl Ledger {
     }
 }
 
+/// Whether every letter of `kind` wakes its recipient when Hide put it to
+/// sleep, whoever sent it: the one list of those kinds, read for a stored
+/// letter ([`Letter::wakes_a_sleeper`], which says why each does) and for
+/// one about to be sent, which a sleeping plan child may have no place for
+/// (`Runtime::prepare_delivery`).
+pub(crate) fn kind_wakes_a_sleeper(kind: &str) -> bool {
+    matches!(kind, "request" | "block" | "reply")
+}
+
 impl Letter {
     /// The letter as an answer to `reader` shows it, its sender's and
     /// recipient's panes as that reader uses them (`Actor::read_by`).
@@ -425,7 +434,7 @@ impl Letter {
     /// asked for a decision and then slept missed its Conductor's answer
     /// for four hours (mission-174, 2026-12-21).
     pub(crate) fn wakes_a_sleeper(&self) -> bool {
-        matches!(self.kind.as_str(), "request" | "block" | "reply")
+        kind_wakes_a_sleeper(&self.kind)
             || (self.sender.operator_owned()
                 && crate::coordination::human_turn::is_done_intent(&self.intent))
     }

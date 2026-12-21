@@ -1586,7 +1586,8 @@ impl Runtime {
 
     /// Whether a letter from `actor` that would wake its sleeping plan child
     /// `recipient` may go (B6): only while its main's plans have a place for
-    /// it under the cap.
+    /// it under the cap. A child that still holds its place (its end still
+    /// runs, it is waking, or its wake failed) needs no other one.
     pub(crate) fn plan_wake_admission(
         &self,
         actor: &crate::delivery::Actor,
@@ -1618,6 +1619,9 @@ impl Runtime {
             return Ok(());
         }
         let asleep = self.plan_children_away(&ledger, &link.parent_session);
+        if !asleep.contains(&child.id) {
+            return Ok(());
+        }
         if crate::coordination::plan_children(
             &ledger,
             &link.parent_session,

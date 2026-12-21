@@ -1,6 +1,7 @@
-//! Letters to sleeping agents (PRD mission-worker-sleep): a `request` or
-//! `block` letter waking its recipient, and the senders of the letters a
-//! failed wake leaves waiting (PRD letters-missions-simplify B6: the letter
+//! Letters to sleeping agents (PRD mission-worker-sleep): the letters that
+//! wake their recipient (`Ledger::wakes`: a `request`, a `block`, a reply to
+//! a letter of its own), and the senders of the letters a failed wake leaves
+//! waiting (PRD letters-missions-simplify B6: the letter
 //! stays pending until its agent is back or ends). Everything here is
 //! memory beside the sleep records and the published ledger, so a restart
 //! rebuilds it from them; the wakes themselves are the sleep owner's own
@@ -111,13 +112,13 @@ pub(in crate::runtime) struct LetterWakes {
     /// Something that can move a letter wake changed: a published ledger or
     /// a sleep's stage. The coordinator's tick looks only then.
     dirty: bool,
-    /// Sleepers a `request` or `block` letter waits on, in the order the
+    /// Sleepers a letter that wakes them waits on, in the order the
     /// first such letter arrived (B4).
     queue: VecDeque<Route>,
     /// Wakes a letter started that have not woken or failed yet.
     running: BTreeSet<Route>,
     /// Letters a failed wake left waiting, by id (D-16): they wake no one
-    /// again, and the next `request` or `block` tries the wake once more.
+    /// again, and the next letter that wakes tries the wake once more.
     failed: BTreeMap<String, Failure>,
     /// Letters whose wake started, by id, with when: each wakes its
     /// recipient once, so a letter nobody takes in cannot wake the agent
@@ -314,7 +315,7 @@ impl Runtime {
     }
 
     /// Settles the letter wakes when something moved (B2, B4, B6, B7): the
-    /// wakes that ended, the sleepers a `request` or `block` letter waits on,
+    /// wakes that ended, the sleepers a letter that wakes them waits on,
     /// and as many queued wakes as the caps allow. Run by the coordinator's
     /// tick; a tick with nothing moved is one flag test.
     pub(crate) fn drive_letter_wakes(&mut self) -> bool {
@@ -626,7 +627,7 @@ impl Runtime {
         }
     }
 
-    /// Leaves the `request` and `block` letters waiting on `route`'s wake
+    /// Leaves the letters waiting on `route`'s wake
     /// pending with no wake of their own (D-16); a later one tries the wake
     /// again, and its bells bring every letter once the agent is back.
     fn fail_letters(&mut self, ledger: &Ledger, route: &Route, reason: &str) {

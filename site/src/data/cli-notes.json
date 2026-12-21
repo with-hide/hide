@@ -91,7 +91,7 @@
     "example": "hide agent end agent-7"
   },
   "agent sleep": {
-    "line": "Puts a child of yours (or yourself) to sleep, its process ending and its conversation kept, so a request or block letter wakes it again; it is refused while the agent works, waits for the operator or is on the operator's screen.",
+    "line": "Puts a child of yours (or yourself) to sleep, its process ending and its conversation kept, so a request or block letter, or a reply to a letter it sent, wakes it again; it is refused while the agent works, waits for the operator or is on the operator's screen.",
     "example": "hide agent sleep agent-7"
   },
   "agent archive": {

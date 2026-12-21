@@ -1,5 +1,5 @@
 //! PRD mission-worker-sleep through the runtime: a letter to an agent Hide
-//! put to sleep, the wake a `request` or `block` asks for, a finished
+//! put to sleep, the wake a `request`, `block` or reply asks for, a finished
 //! mission's agents put to sleep, and `hide agent sleep`. The engine workers
 //! are not run (the live context's runtime is gone, so nothing they do comes
 //! back); what they hand back is fed in through the calls a worker makes.
@@ -1277,6 +1277,38 @@ fn a_reply_to_its_report_before_the_child_sleeps_keeps_it_awake() {
     assert_eq!(phase(&runtime, WORKER), None);
 }
 
+/// The parent's reply to its child's report, landing while the child's end
+/// still runs, wakes it once that end lands, and once only.
+#[test]
+fn a_reply_to_its_report_while_the_child_falls_asleep_wakes_it_once() {
+    let mut runtime = live(session("w-order:t1", Some("idle")));
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    runtime.sleep_finished_mission_agents(unix_milliseconds());
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    reply(&mut runtime, LEAD, &report);
+    runtime.drive_letter_wakes();
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    runtime.drive_letter_wakes();
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+    runtime.drive_letter_wakes();
+    assert_eq!(runtime.letter_wakes_running(), 1);
+    // Awake again and asleep once more, with nobody having read it: the
+    // same reply starts no second wake.
+    runtime.snapshot.ui_state.agent_sleep.records.remove(WORKER);
+    runtime.letter_wakes.touch();
+    runtime.drive_letter_wakes();
+    runtime
+        .snapshot
+        .ui_state
+        .agent_sleep
+        .records
+        .insert(WORKER.into(), record(WORKER));
+    runtime.letter_wakes.touch();
+    runtime.drive_letter_wakes();
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+}
+
 /// Letters that land in one save are read in the order they were sent: a
 /// report then a progress leaves the child unmarked, a progress then a
 /// report marks it.
@@ -1681,9 +1713,10 @@ fn hide_agent_sleep_takes_a_workers_successor_from_its_conductor() {
 }
 
 /// PRD hide-plan-delegate B6: a `request` that would wake a sleeping plan
-/// child while its main's plans already have three children awake is
-/// refused before the store keeps it; with a place free, or as a `report`
-/// that wakes no one, the letter goes as before.
+/// child, or a reply to its `report` or `request`, while its main's plans
+/// already have three children awake is refused before the store keeps it;
+/// with a place free, as a `report` that wakes no one, or as a retry of a
+/// reply the store kept, the letter goes as before.
 #[test]
 fn a_letter_waking_a_sleeping_plan_child_past_its_mains_cap_is_refused() {
     let (mut runtime, _views) = views(sleepers(&[WORKER]));
@@ -1727,38 +1760,67 @@ fn a_letter_waking_a_sleeping_plan_child_past_its_mains_cap_is_refused() {
         .workspace_control_query(crate::node::TEST_NODE, LEAD, Query::Info)
         .unwrap()
         .context;
-    let send = |runtime: &mut Runtime, kind: &str| {
+    let prepared = |runtime: &mut Runtime, command: crate::delivery::Command| {
         runtime
-            .prepare_delivery(
-                crate::node::TEST_NODE,
-                LEAD,
-                &context,
-                None,
-                crate::delivery::Command::Send {
-                    target: "agent-2".into(),
-                    intent: format!("wake-{kind}"),
-                    body: "Fix the next bug".into(),
-                    kind: kind.into(),
-                    now: false,
-                    force: false,
-                },
-            )
+            .prepare_delivery(crate::node::TEST_NODE, LEAD, &context, None, command)
             .map(drop)
             .unwrap_err()
     };
+    let send = |runtime: &mut Runtime, kind: &str| {
+        prepared(
+            runtime,
+            crate::delivery::Command::Send {
+                target: "agent-2".into(),
+                intent: format!("wake-{kind}"),
+                body: "Fix the next bug".into(),
+                kind: kind.into(),
+                now: false,
+                force: false,
+            },
+        )
+    };
+    // The command `reply` writes, so its retry is one here.
+    let answer = |runtime: &mut Runtime, id: &str| {
+        prepared(
+            runtime,
+            crate::delivery::Command::Reply {
+                id: id.into(),
+                intent: format!("reply-{id}"),
+                body: "Noted".into(),
+                now: false,
+            },
+        )
+    };
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    let asked = letter_from(&mut runtime, WORKER, LEAD, "request");
+    let full = crate::coordination::refusal("plan_delegate_full", "3");
     // Two awake: the woken child is the third, as the store would take it.
     assert_eq!(send(&mut runtime, "request"), "delivery_unavailable");
+    for id in [&report, &asked] {
+        assert_eq!(answer(&mut runtime, id), "delivery_unavailable");
+    }
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     ledger
         .agents
         .push(registration("agent-5", "w-order:t5:p", Some("agent-1")));
     handed(&mut ledger, "c", "agent-5");
-    runtime.delivery_ledger = Ok(Arc::new(ledger));
-    assert_eq!(
-        send(&mut runtime, "request"),
-        crate::coordination::refusal("plan_delegate_full", "3")
-    );
+    runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+    assert_eq!(send(&mut runtime, "request"), full);
+    assert_eq!(answer(&mut runtime, &report), full, "a reply to its report");
+    assert_eq!(answer(&mut runtime, &asked), full, "a reply to its request");
     assert_eq!(send(&mut runtime, "report"), "delivery_unavailable");
+    // The refused reply changed nothing, so the same command goes through
+    // once a child ended.
+    ledger.agents.last_mut().unwrap().ended = true;
+    runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+    assert_eq!(answer(&mut runtime, &report), "delivery_unavailable");
+    // A reply the store kept is answered again whatever the cap says.
+    reply(&mut runtime, LEAD, &report);
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    ledger.agents.last_mut().unwrap().ended = false;
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    assert_eq!(answer(&mut runtime, &asked), full);
+    assert_eq!(answer(&mut runtime, &report), "delivery_unavailable");
 }
 
 /// PRD hide-plan-delegate B5, B6: a child whose sleep is still ending holds
@@ -1817,12 +1879,16 @@ fn a_child_still_ending_its_sleep_holds_its_place_against_a_waking_letter() {
         .workspace_control_query(crate::node::TEST_NODE, LEAD, Query::Info)
         .unwrap()
         .context;
-    let refusal = runtime
-        .prepare_delivery(
-            crate::node::TEST_NODE,
-            LEAD,
-            &context,
-            None,
+    let report = letter_from(&mut runtime, ENDING, LEAD, "report");
+    let prepared = |runtime: &mut Runtime, command: crate::delivery::Command| {
+        runtime
+            .prepare_delivery(crate::node::TEST_NODE, LEAD, &context, None, command)
+            .map(drop)
+            .unwrap_err()
+    };
+    assert_eq!(
+        prepared(
+            &mut runtime,
             crate::delivery::Command::Send {
                 target: "agent-2".into(),
                 intent: "wake-request".into(),
@@ -1831,12 +1897,22 @@ fn a_child_still_ending_its_sleep_holds_its_place_against_a_waking_letter() {
                 now: false,
                 force: false,
             },
-        )
-        .map(drop)
-        .unwrap_err();
-    assert_eq!(
-        refusal,
+        ),
         crate::coordination::refusal("plan_delegate_full", "3")
+    );
+    // The one still ending holds its own place, so a letter to it asks for
+    // no other and goes to the store.
+    assert_eq!(
+        prepared(
+            &mut runtime,
+            crate::delivery::Command::Reply {
+                id: report,
+                intent: "decided".into(),
+                body: "Go on".into(),
+                now: false,
+            },
+        ),
+        "delivery_unavailable"
     );
 }
 
