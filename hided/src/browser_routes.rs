@@ -1320,7 +1320,8 @@ fn forwarded_url(scheme: &str, host: &str, local_addr: SocketAddr, tail: &str) -
 }
 
 /// Where a file route reads its files: the node that holds the checkout, or,
-/// for an outside file's page, this machine by the page's grant, at most `MAX_OUTSIDE_READS` at once across every route.
+/// for an outside file's page, this machine by the page's grant, at most
+/// `MAX_OUTSIDE_READS` at once across every route.
 #[derive(Clone)]
 enum FileReader {
     Node(Arc<dyn NodeLink>),
