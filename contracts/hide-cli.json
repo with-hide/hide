@@ -2409,12 +2409,12 @@
                         },
                         "handed": {
                             "default": false,
-                            "description": "A prompt hook of the recipient's own session asked with the bell line's digest and was handed the letter's body to print. No bell is typed for it again, whether or not the hook's confirmation arrived (`delivery::doorbell`): the next bell's batch for the same recipient, a tool or turn-end hook or `hide inbox` brings it instead, and when its recipient ends with no successor it ends delivered without a receipt (`Ledger::end_letters_to`).",
+                            "description": "Legacy field kept for compatibility with ledgers written by earlier builds, which set it at prompt pull before confirmation arrived. Current builds never set it; `intake_confirmed` still reads it on legacy `delivered` records whose `hook_confirmed` is null, and `Doorbell::settle_owed` still checks it beside `handed_at_unix_ms` after an upgrade.",
                             "type": "boolean"
                         },
                         "handed_at_unix_ms": {
                             "default": null,
-                            "description": "When a hook last handed the letter over, at a prompt (`handed`) or at a tool (`tool_handovers`), on the core's clock: a rest whose state moved after it is a rest that hook had ended before, when the core asks the pane's machine for a confirmation it could not send (`Doorbell::settle_owed`). Null until handed, and for a letter an older build handed.",
+                            "description": "When a hook last pulled the letter, at a prompt, tool, or turn end, on the core's clock: used by `Doorbell` to check `Call::OwedConfirmations` once the pane rests after that pull or before ringing again (`Doorbell::settle_owed`). Recording a pull never marks the letter delivered. Null until pulled, and for a letter an older build handed.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -3030,12 +3030,12 @@
                 },
                 "handed": {
                     "default": false,
-                    "description": "A prompt hook of the recipient's own session asked with the bell line's digest and was handed the letter's body to print. No bell is typed for it again, whether or not the hook's confirmation arrived (`delivery::doorbell`): the next bell's batch for the same recipient, a tool or turn-end hook or `hide inbox` brings it instead, and when its recipient ends with no successor it ends delivered without a receipt (`Ledger::end_letters_to`).",
+                    "description": "Legacy field kept for compatibility with ledgers written by earlier builds, which set it at prompt pull before confirmation arrived. Current builds never set it; `intake_confirmed` still reads it on legacy `delivered` records whose `hook_confirmed` is null, and `Doorbell::settle_owed` still checks it beside `handed_at_unix_ms` after an upgrade.",
                     "type": "boolean"
                 },
                 "handed_at_unix_ms": {
                     "default": null,
-                    "description": "When a hook last handed the letter over, at a prompt (`handed`) or at a tool (`tool_handovers`), on the core's clock: a rest whose state moved after it is a rest that hook had ended before, when the core asks the pane's machine for a confirmation it could not send (`Doorbell::settle_owed`). Null until handed, and for a letter an older build handed.",
+                    "description": "When a hook last pulled the letter, at a prompt, tool, or turn end, on the core's clock: used by `Doorbell` to check `Call::OwedConfirmations` once the pane rests after that pull or before ringing again (`Doorbell::settle_owed`). Recording a pull never marks the letter delivered. Null until pulled, and for a letter an older build handed.",
                     "format": "uint64",
                     "minimum": 0.0,
                     "type": [
@@ -15337,7 +15337,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5d00cd63e8c7081b480d0850847292e26a0fdcac35687445da4f0c8bc76f01c4",
+    "digest": "sha256:337dc0b9c1e848322c2c43707a06fe1c498d6b63e3fcfe53bf0a9576962d5382",
     "envelopes": {
         "access": {
             "answer": "value",

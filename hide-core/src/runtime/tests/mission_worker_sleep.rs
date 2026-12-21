@@ -332,7 +332,8 @@ fn a_request_wakes_its_recipient_once_and_a_taken_one_not_at_all() {
     let taken = letter(&mut runtime, WORKER, "request");
     edit_letter(&mut runtime, &taken, |letter| {
         letter.bell_sent = true;
-        letter.handed = true;
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
     });
     runtime.drive_letter_wakes();
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
@@ -685,12 +686,13 @@ fn a_worker_a_letter_woke_is_not_slept_by_pressure_before_the_letter_reaches_it(
         "the worker's pane takes the letter's bell"
     );
 
-    // The bell is typed and its prompt hook takes the letter: nothing holds
-    // the worker but its idle time.
+    // The bell is typed and its prompt hook takes and confirms the letter:
+    // nothing holds the worker but its idle time.
     edit_letter(&mut runtime, &id, |letter| {
         letter.bell_sent = true;
         letter.bell_typed_at_unix_ms = Some(held + MINUTE / 2);
-        letter.handed = true;
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
     });
     assert_eq!(
         pressure_minute(&mut runtime, held + MINUTE),
@@ -713,12 +715,17 @@ fn a_worker_a_letter_woke_is_not_slept_by_pressure_before_the_letter_reaches_it(
 #[test]
 fn a_letter_whose_bell_was_typed_but_not_taken_wakes_its_recipient_after_a_later_sleep() {
     let (mut runtime, woke_for, woke) = woken_worker();
-    edit_letter(&mut runtime, &woke_for, |letter| letter.handed = true);
-    // A request while it is awake: its bell is typed, and a screen takes it.
+    edit_letter(&mut runtime, &woke_for, |letter| {
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
+    });
+    // A request while it is awake: its bell is typed and pulled, but the hook
+    // timed out before confirming (only `handed_at_unix_ms` was recorded).
     let id = letter(&mut runtime, WORKER, "request");
     edit_letter(&mut runtime, &id, |letter| {
         letter.bell_sent = true;
         letter.bell_typed_at_unix_ms = Some(woke + MINUTE);
+        letter.handed_at_unix_ms = Some(woke + MINUTE + 500);
     });
     assert_eq!(
         pressure_minute(&mut runtime, woke + 31 * MINUTE),
@@ -751,31 +758,25 @@ fn only_a_pending_letter_yet_to_reach_the_conversation_holds_its_recipient() {
         .find(|agent| agent.pane_id == WORKER)
         .cloned()
         .unwrap();
-    for (state, rung, handed, holds) in [
-        (State::Pending, false, false, true),
-        (State::Pending, true, false, false),
-        (State::Pending, false, true, false),
-        (State::Delivered, false, false, false),
-        (State::Acknowledged, false, false, false),
-        (State::Cancelled, false, false, false),
-        (State::Superseded, false, false, false),
-        (State::NoRecipient, false, false, false),
-        (State::Expired, false, false, false),
+    for (state, rung, holds) in [
+        (State::Pending, false, true),
+        (State::Pending, true, false),
+        (State::Delivered, false, false),
+        (State::Acknowledged, false, false),
+        (State::Cancelled, false, false),
+        (State::Superseded, false, false),
+        (State::NoRecipient, false, false),
+        (State::Expired, false, false),
     ] {
         edit_letter(&mut runtime, &id, |letter| {
             letter.state = state;
             letter.bell_sent = rung;
-            letter.handed = handed;
         });
         let waits = crate::agent_sleep::PaneSessions::letters(
             &runtime.delivery_state().unwrap(),
             |actor| runtime.turn_asks(actor),
         );
-        assert_eq!(
-            waits.holds(&worker),
-            holds,
-            "{state:?}, rung {rung}, handed {handed}"
-        );
+        assert_eq!(waits.holds(&worker), holds, "{state:?}, rung {rung}");
     }
     // No bell is coming for a progress letter its recipient waits on no
     // answer of (`Ledger::rings`): it holds no one awake, and asleep it
