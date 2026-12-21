@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { DeskSection, DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
@@ -58,8 +60,13 @@ async function startPaired(page: Page, env: NodeJS.ProcessEnv = {}) {
     // On the first connection, with no restart: the bots told while this Hide learns of the device it was just let into stay.
     const desk = await deskOnce(here.daemon, (held) => held.device_bots?.some((bot) => bot.name === "빌드" && !bot.unreachable) === true, "the other device's bots reached");
     const build = desk.device_bots!.find((bot) => bot.name === "빌드")!;
-    /** The other Hide stopped while `meanwhile` runs, then started again, as that computer restarted. */
+    /**
+     * The other Hide stopped while `meanwhile` runs, then started again, as that computer restarted. Its login shell takes
+     * as long as Hide waits for one there, so its agents are being looked at for that long after its start, as on a
+     * computer with a slow shell profile (a zsh one: `.zlogin` is no file the fixture writes).
+     */
     const away = async (meanwhile: () => Promise<void>) => {
+      fs.writeFileSync(path.join(there.daemon.home, ".zlogin"), "sleep 12\n");
       const again = await there.daemon.restart(meanwhile);
       stops.push(again.stop);
     };

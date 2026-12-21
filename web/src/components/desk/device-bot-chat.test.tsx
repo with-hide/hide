@@ -115,6 +115,14 @@ it("asks about the lost work in the frame's words with its two answers alone, an
   expect(onAsk).toHaveBeenCalledWith(9, "그만하기", "choice");
 });
 
+it("draws the answer to the question about lost work in this screen's words, whatever the core wrote it in", async () => {
+  const held = deviceMoment("device-lost", Date.UTC(2026, 11, 21, 7, 0));
+  const items = held.items.map((item) => (item.kind === "ask" ? { ...item, choices: ["Go on", "Stop here"], answer: { choice: 0, text: "Go on", at_ms: 1, message: 10 } } : item));
+  await act(async () => root.render(<TooltipProvider><Thread row={{ number: held.number, bot: "hide", ...held.row } as DeskThreadRow} items={[...items, { kind: "user", id: 10, text: "Go on", at_ms: 2, mentions: [] }]} /></TooltipProvider>));
+  expect(q("[data-desk-message-mine]")!.textContent).toContain("이어서 시키기");
+  expect(document.body.textContent).not.toContain("Go on");
+});
+
 it("says why a message never reached the bot, as Hide's line and not the bot's message", async () => {
   await draw("device-refused");
   const line = q('[data-desk-notice="bot_refused"]')!;

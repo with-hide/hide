@@ -768,6 +768,35 @@ fn a_message_that_comes_while_the_other_hide_starts_waits_for_its_agent() {
     )));
 }
 
+/// A Hide that has only started tells its bots only once it takes a message
+/// for them: the list is the other machine's word to send at once what this
+/// one did not take meanwhile (hided's `peer_core`), and not 30 seconds on.
+#[test]
+fn a_hide_that_starts_tells_its_bots_once_it_takes_a_message_for_them() {
+    let pair = Pair::start();
+    let agent_is = |state: crate::model::DeskAgentState| {
+        pair.mini.with(|runtime| {
+            runtime.desk_report(Report::Availability(vec![(AdapterId::CLAUDE, state, None)]));
+        });
+    };
+    let told = || pair.mini.outbox(&mac_key()).bots;
+    agent_is(crate::model::DeskAgentState::Checking);
+    assert_eq!(told(), None);
+    pair.asked_build("끝나면 크기도 알려 줘");
+    let first = pair.mac.outbox(&mini_key()).messages;
+    assert_eq!(
+        Pair::hand(&pair.mini, &mac_key(), &first[0]),
+        None,
+        "not taken yet"
+    );
+    agent_is(crate::model::DeskAgentState::Ready);
+    assert!(told().is_some_and(|bots| bots.iter().any(|bot| bot.name == "빌드")));
+    assert!(matches!(
+        Pair::hand(&pair.mini, &mac_key(), &first[0]),
+        Some(CoreMessage::BotTaken { .. })
+    ));
+}
+
 /// The MacBook's Hide has only started: a call the bot at work there makes
 /// for a bot here whose agent is still being looked at is refused as an away
 /// device does and costs no count, and words this machine's own guest is

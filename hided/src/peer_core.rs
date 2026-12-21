@@ -1240,6 +1240,10 @@ impl PeerCore {
                     }
                     _ => None,
                 };
+                // A machine tells its bots once its Hide can take a message
+                // for them, as after a start: what it did not take meanwhile
+                // (`desk_starting`) goes again now, not when it would be due.
+                let ready = matches!(message, CoreMessage::Bots { .. });
                 let granted = self.grants(&key);
                 let core = Arc::clone(&self.core);
                 let answer = match tokio::task::spawn_blocking(move || {
@@ -1261,6 +1265,10 @@ impl PeerCore {
                 // was not kept, is read from the core again.
                 if let Some(id) = answers {
                     lock(&self.sent).remove(&(key, id));
+                    self.moved.notify_one();
+                }
+                if ready {
+                    lock(&self.sent).retain(|(peer, _), _| *peer != key);
                     self.moved.notify_one();
                 }
                 answer
@@ -3259,6 +3267,61 @@ mod tests {
         };
         assert_eq!(pair.pc_service.take(mac, stray, &out, false).await, None);
         assert!(told(&pair.pc_core).is_empty());
+    }
+
+    /// A message the other machine's Hide did not take as it started goes
+    /// again as soon as that machine tells its bots, which it does once it
+    /// takes a message for them, and not when its next sending is due.
+    #[tokio::test]
+    async fn a_message_not_taken_while_the_other_hide_started_goes_again_once_it_tells_its_bots() {
+        let pair = Pair::new(Duration::from_secs(3600)).await;
+        let said = CoreMessage::BotStop {
+            id: "151.1/stop".to_owned(),
+            seat: "151.1".to_owned(),
+            gone: false,
+        };
+        // Taken in, but not answered, as a start that has not read its
+        // agents yet answers nothing.
+        lock(&pair.pc_core.bot_keeps).push_back(false);
+        lock(&pair.mac_core.bots).insert(
+            pair.pc_key.clone(),
+            BotOutbox {
+                bots: None,
+                messages: vec![said.clone()],
+            },
+        );
+        pair.mac_service.outbox_moved();
+        let heard = |core: &Core| {
+            lock(&core.bot_messages)
+                .iter()
+                .filter(|(_, one)| *one == said)
+                .count()
+        };
+        pair.pc_core
+            .until("the message", |core| heard(core) == 1)
+            .await;
+
+        lock(&pair.pc_core.bots).insert(
+            pair.mac_key.clone(),
+            BotOutbox {
+                bots: Some(vec![a_bot("빌드")]),
+                messages: Vec::new(),
+            },
+        );
+        pair.pc_service.outbox_moved();
+        pair.pc_core
+            .until("the message again", |core| heard(core) == 2)
+            .await;
+        pair.mac_core
+            .until("its answer", |core| {
+                lock(&core.bot_messages).iter().any(|(_, message)| {
+                    *message
+                        == CoreMessage::BotTaken {
+                            id: "151.1/stop".to_owned(),
+                        }
+                })
+            })
+            .await;
     }
 
     /// PRD bot-other-device 5: a message to a bot goes again under the same id

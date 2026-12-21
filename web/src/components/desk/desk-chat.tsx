@@ -1529,8 +1529,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     });
   }
   const tagged = (name: ReactNode, tag: MessageTag | undefined, device?: string) => (tag || device ? (
-    <span className="inline-flex min-w-0 items-baseline gap-sm">
-      <span className="min-w-0 truncate">{name}</span>
+    <span className="inline-flex min-w-0 max-w-full items-baseline gap-sm">
+      <span className={cn("min-w-0 truncate", device && "shrink-0")}>{name}</span>
       {device ? <span className="min-w-0 truncate text-caption font-normal text-muted-foreground" data-desk-message-device={device}>{device}</span> : null}
       {tag ? <span className="shrink-0 text-caption font-normal text-muted-foreground" data-desk-talk-tag={tag.kind}>{tagWords(tag, t)}</span> : null}
     </span>
@@ -1569,13 +1569,16 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   };
   const messageSize = size === "desktop" ? undefined : size;
   const railSize: RailSize = size === "phone" ? "phone" : "desktop";
+  // The answer to Hide's question about lost work is one of its own two, which reads in this screen's language whatever the
+  // core wrote it in (PRD bot-other-device, frame 5); what is kept is the core's.
+  const lostAnswers = new Map(items.flatMap((item) => (item.kind === "ask" && item.lost && item.answer && item.answer.choice !== null ? [[item.answer.message, t(item.answer.choice === 0 ? "deviceBot.lost.go" : "deviceBot.lost.stop")] as const] : [])));
   const own = (item: DeskItem, index: number, link: RailLink): ReactNode => {
     switch (item.kind) {
       case "user": {
         const head = runs.heads.get(item.id);
         if (head) return <RunHeadLine head={head} size={size === "phone" ? "phone" : "desktop"} />;
         const menu = posts ? { post: { item: item.id, who: toldBy(item.author), at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
-        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} spoken={item.spoken === true} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
+        return <DeskUserMessage text={lostAnswers.get(item.id) ?? item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} spoken={item.spoken === true} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
       }
       case "model":
         // A line between messages that changes no state: the model changed (B8, B9).
