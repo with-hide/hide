@@ -43,6 +43,29 @@ impl Summary {
     }
 }
 
+/// How a handover's first line starts when words are missing from it, and
+/// when it cites where its summary's sources are read.
+const MISSING_AFTER: &str = "Messages missing after the summary.";
+const MISSING_BEFORE: &str = "No summary. Earlier messages missing.";
+const SOURCES: &str = "Sources: hide thread read ";
+/// What stands in their place for a reader on another device.
+const MISSING_ELSEWHERE: &str = "Earlier messages are missing and cannot be read from this device. Take no external action that depends on them; ask in your reply for what you need.";
+
+/// Handover `carried`, written for a reader on this device, as a bot of
+/// another device is given it (PRD bot-other-device): the thread it was
+/// carried from is not there, so its first line names no command to read it.
+pub(crate) fn elsewhere(carried: &str) -> String {
+    match carried.split_once('\n') {
+        Some((first, rest))
+            if first.starts_with(MISSING_AFTER) || first.starts_with(MISSING_BEFORE) =>
+        {
+            format!("{MISSING_ELSEWHERE}\n{rest}")
+        }
+        Some((first, rest)) if first.starts_with(SOURCES) => rest.to_owned(),
+        _ => carried.to_owned(),
+    }
+}
+
 impl Conversation {
     pub(crate) fn topic(&self) -> Option<u64> {
         self.items
@@ -187,15 +210,15 @@ impl Carry {
     /// word. Its cursor is a placement, never an item number minus one.
     fn gap(&self, thread: u64, first: u64, partial: bool) -> String {
         if self.elsewhere {
-            return "Earlier messages are missing and cannot be read from this device. Take no external action that depends on them; ask in your reply for what you need.\n".to_owned();
+            return format!("{MISSING_ELSEWHERE}\n");
         }
         let read = match &self.summary {
             Some(summary) => format!(
-                "Messages missing after the summary. Run hide thread read {thread} --after {} --json. While newer is true, repeat --after with the last returned item id and stop at #{thread}:{first}.",
+                "{MISSING_AFTER} Run hide thread read {thread} --after {} --json. While newer is true, repeat --after with the last returned item id and stop at #{thread}:{first}.",
                 summary.cover
             ),
             None => format!(
-                "No summary. Earlier messages missing. Run hide thread read {thread} --before {first} --json. While more is true, repeat --before with the first returned item id. Stop at the latest topic or the start."
+                "{MISSING_BEFORE} Run hide thread read {thread} --before {first} --json. While more is true, repeat --before with the first returned item id. Stop at the latest topic or the start."
             ),
         };
         let partial = if partial {
@@ -232,7 +255,7 @@ impl Carry {
         if gap {
             bytes += self.gap(thread, u64::MAX, false).len();
         } else if self.summary.is_some() && !self.elsewhere {
-            bytes += format!("Sources: hide thread read {thread}\n").len();
+            bytes += format!("{SOURCES}{thread}\n").len();
         }
         let mut count = 0;
         for word in &self.words {
@@ -250,7 +273,7 @@ impl Carry {
         let mut out = if gap {
             self.gap(thread, self.words[count - 1].id, partial)
         } else if self.summary.is_some() && !self.elsewhere {
-            format!("Sources: hide thread read {thread}\n")
+            format!("{SOURCES}{thread}\n")
         } else {
             String::new()
         };

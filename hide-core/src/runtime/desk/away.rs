@@ -123,7 +123,15 @@ impl Runtime {
         }
         // The stream to a device can open before this core is told the two
         // are connected: what waited for it, and this machine's bots, go now.
-        self.desk_peers_wake();
+        if self
+            .snapshot
+            .navigator
+            .peers
+            .iter()
+            .any(|machine| machine.connected && machine.bot_talk)
+        {
+            self.desk_peers_wake();
+        }
     }
 
     fn desk_peer_bots_changed(&mut self) {
@@ -315,6 +323,7 @@ impl Runtime {
                 // and the moment it joined.
                 seat: format!("{thread}.{}", crate::links::now_ms()),
                 read: 0,
+                handed: 0,
                 said: Vec::new(),
                 state: None,
                 agent: None,
@@ -360,13 +369,13 @@ impl Runtime {
             .line_mut(thread)
             .and_then(|line| line.away_seat_mut(id))
             .ok_or("thread_not_found")?;
-        if seat.said.iter().any(|said| said.item == item) {
-            return Ok(());
-        }
         if seat.said.len() >= AWAY_SAID_MAX {
             return Err("desk_queued_full");
         }
-        let said = format!("{}/{item}", seat.seat);
+        // The held call of a used-up talk is handed twice, as the last turn
+        // and as the call `3번 더` sends: each is a message of its own.
+        seat.handed += 1;
+        let said = format!("{}/{}", seat.seat, seat.handed);
         seat.said.push(AwaySaid {
             id: said.clone(),
             item,

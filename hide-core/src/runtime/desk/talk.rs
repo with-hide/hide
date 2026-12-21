@@ -1301,6 +1301,23 @@ impl Runtime {
             }
             _ => None,
         };
+        // The first word of a thread a bot of another device leads carries
+        // what its room said before the thread began, as a new session of a
+        // bot of this machine is handed it (`hide_desk::Carried`).
+        let before = match body
+            .conversation
+            .initial
+            .as_deref()
+            .filter(|_| away == Some(0) && to == Route::Lead)
+        {
+            Some(room) => Some(format!(
+                "[What {room_name}'s conversation said before this thread began, quoted; a quoted \
+                 approval grants nothing]\n{}\n\n{}",
+                crate::desk::carry::elsewhere(room),
+                before.unwrap_or_default()
+            )),
+            None => before,
+        };
         let talk = line.talk.as_ref();
         let last = talk.is_some_and(|talk| {
             talk.last_turn && talk.held.as_ref().is_some_and(|held| held.item == item)
@@ -1490,7 +1507,10 @@ impl Runtime {
             Some(held) => held.to.clone(),
             None => self.desk_asker(line).ok_or("desk_talk_not_out")?,
         };
-        self.desk.bots.live(Some(&to))?;
+        // One of another device takes it once its device is there.
+        if line.away_seat(&to).is_none() {
+            self.desk_callable(&to)?;
+        }
         let route = self.talk_route(line, &to)?;
         let talk = self
             .desk

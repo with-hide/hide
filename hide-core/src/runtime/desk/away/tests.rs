@@ -692,6 +692,129 @@ fn bots_of_two_devices_call_each_other_and_only_the_calling_side_counts() {
     let talk = pair.mac.line(thread).talk.unwrap();
     assert_eq!(talk.used, 3);
     assert!(talk.ended.is_some(), "its last answer is the conclusion");
+    // Which returns to the bot that called, as any thread's result does.
+    pair.mac.with(|runtime| runtime.tick_desk_results(u64::MAX));
+    let room = pair.mac.sent();
+    assert!(room.text.contains("지우고 다시 돌렸어요."), "{}", room.text);
+    // A letter finds no seat here to read it, and is refused rather than kept.
+    pair.mac.with(|runtime| {
+        let conversation = runtime
+            .desk
+            .threads
+            .by_source("hide", crate::model::DeskThreadSource::Conversation)
+            .unwrap();
+        let sender = crate::delivery::Actor::desk_thread(conversation, MAC);
+        assert_eq!(
+            runtime.desk_letter_to_work(&sender, &format!("hide:thread:{thread}")),
+            Err("desk_bot_other_device".into())
+        );
+    });
+}
+
+/// PRD 5 (위 대화를 넘길 때): the first word of a thread it leads carries what
+/// the room said before, as a bot of this machine is handed it, with no
+/// command that would read a thread of its own machine.
+#[test]
+fn the_first_word_carries_the_room_before_it_and_the_next_does_not() {
+    let pair = Pair::start();
+    pair.mac
+        .call(json!({"send": {"text": "이번 출시는 1.6이에요", "source": "conversation"}}))
+        .unwrap();
+    let room = pair.mac.sent();
+    let (room_seat, _) = pair.mac.opened(&room);
+    pair.mac
+        .ends(room_seat, &room, "알겠어요.", TurnOutcome::Done);
+    let made = pair
+        .mac
+        .call(json!({"send": {"bot": "hide", "text": "빌드 돌려 줘", "to": [build()]}}))
+        .unwrap();
+    let thread = made["thread"].as_u64().unwrap();
+    pair.carry();
+    let turn = pair.mini.sent();
+    assert!(turn.text.contains("이번 출시는 1.6이에요"), "{}", turn.text);
+    assert!(!turn.text.contains("hide thread read"), "{}", turn.text);
+    let (seat, _) = pair.mini.opened(&turn);
+    pair.mini.ends(seat, &turn, "돌렸어요.", TurnOutcome::Done);
+    pair.carry();
+    pair.mac
+        .call(json!({"send": {"thread": thread, "text": "고마워"}}))
+        .unwrap();
+    pair.carry();
+    let next = pair.mini.sent();
+    assert!(
+        !next.text.contains("이번 출시는 1.6이에요"),
+        "{}",
+        next.text
+    );
+}
+
+/// PRD bot-to-bot-talk 4 between two devices: the count runs out at a call to
+/// the bot that started the talk; it gets the held words as its last turn and,
+/// once the person adds three, as the call it is, each a message of its own.
+#[test]
+fn a_held_call_reaches_the_bot_of_another_device_again_once_three_more_are_added() {
+    let pair = Pair::start();
+    pair.mac
+        .with(|runtime| runtime.desk.bots.list.bots[0].talk_limit = Some(1));
+    let thread = pair.asked_build("문구 맞춰 줘");
+    pair.carry();
+    let turn = pair.mini.sent();
+    let (seat, caller) = pair.mini.opened(&turn);
+    pair.mini
+        .runs(&caller, &calling(Some(MAC), "hide", "A안 어때요?", "q1"))
+        .unwrap();
+    pair.mini.ends(seat, &turn, "", TurnOutcome::Done);
+    pair.carry();
+    // The guest here answers with a call the count has no room for.
+    let guest = pair.mac.sent();
+    let (guest_seat, guest_caller) = pair.mac.opened(&guest);
+    assert_eq!(
+        pair.mac
+            .runs(&guest_caller, &calling(Some(MINI), "b1", "B안이요", "a1"))
+            .unwrap_err(),
+        "desk_talk_used_up"
+    );
+    pair.mac.ends(guest_seat, &guest, "", TurnOutcome::Done);
+    pair.carry();
+    let last = pair.mini.sent();
+    assert!(
+        last.text.contains("used its 1 calls without a conclusion"),
+        "{}",
+        last.text
+    );
+    let (seat, _) = pair.mini.opened(&last);
+    pair.mini
+        .ends(seat, &last, "정하지 못했어요.", TurnOutcome::Done);
+    pair.carry();
+    let talk = pair.mac.line(thread).talk.unwrap();
+    assert!(talk.held.is_some() && talk.ended.is_none());
+    // The person's press, as on a question that waits there.
+    pair.mac.with(|runtime| {
+        let (line, _) = runtime.desk.threads.parts_mut(thread).unwrap();
+        line.ask = Some(crate::desk::thread_store::ThreadAsk {
+            item: 90,
+            at_ms: 1,
+            question: "어느 안으로 할까요?".into(),
+            choices: Vec::new(),
+            session: None,
+            screen: None,
+            screen_host: None,
+            call: None,
+            by: Some(build()),
+            lost: None,
+        });
+    });
+    pair.mac
+        .call(json!({"talk_more": {"thread": thread}}))
+        .unwrap();
+    pair.carry();
+    let sent = pair.mini.sent();
+    assert!(
+        sent.text.contains("calls you in thread") && sent.text.contains("B안이요"),
+        "{}",
+        sent.text
+    );
+    assert_eq!(pair.mini.turns(), 0, "once");
 }
 
 /// PRD 3, 화면 7: in a thread already under way the bot of another device

@@ -63,6 +63,10 @@ impl Runtime {
             return Err("thread_not_found".into());
         }
         self.own_work(room, n)?;
+        // No seat here would read it: its bot is spoken to by a call.
+        if self.desk_away_leads(n) {
+            return Err("desk_bot_other_device".into());
+        }
         Ok(Some(recipient))
     }
 

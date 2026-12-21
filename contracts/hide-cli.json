@@ -9316,6 +9316,7 @@
                 "composer_not_empty",
                 "composer_unconfirmed",
                 "desk_conversation_only",
+                "desk_bot_other_device",
                 "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
@@ -9398,6 +9399,7 @@
                 "composer_not_empty",
                 "composer_unconfirmed",
                 "desk_conversation_only",
+                "desk_bot_other_device",
                 "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
@@ -14548,6 +14550,7 @@
                 "desk_ask_not_bot",
                 "desk_pane_not_own",
                 "desk_ask_unsaved",
+                "desk_ask_other_device",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -15333,7 +15336,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:88ac71a34b898c542b6c5cc85aa061d51ae90175b98efe263d75f118d8a9a4f7",
+    "digest": "sha256:54a0beacbe1c66bbe6b2c9f3b5d517d4ec9bf8159b52b78896b7ccdb2956d204",
     "envelopes": {
         "access": {
             "answer": "value",

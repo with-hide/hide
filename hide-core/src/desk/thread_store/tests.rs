@@ -2133,6 +2133,7 @@ fn a_thread_with_a_bot_of_another_device_is_kept_and_an_older_hide_reads_past_it
                 key: "a1".repeat(32),
                 seat: "7.1".into(),
                 read: 2,
+                handed: 1,
                 said: vec![AwaySaid {
                     id: "7.1/2".into(),
                     item: 2,

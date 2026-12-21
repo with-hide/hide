@@ -421,7 +421,18 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(crate::desk::thread_store::ThreadLine::seat_bot);
-        self.desk_bot_seat_of(self.desk.bots.owner(named))
+        let mut seat = self.desk_bot_seat_of(self.desk.bots.owner(named));
+        // At work for another device it calls no bot of a third, so it is
+        // told of none (`desk_asked_call`).
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.asked.is_some())
+        {
+            seat.brief.others.retain(|other| other.device.is_none());
+        }
+        seat
     }
 
     /// What a session of bot `bot` takes from it, a new post's opened ahead

@@ -110,6 +110,9 @@ pub(crate) struct AwaySeat {
     /// carries the items after it (`ThreadGuest::read`).
     #[serde(default)]
     pub read: u64,
+    /// How many messages it was handed, which numbers each one's id.
+    #[serde(default)]
+    pub handed: u64,
     /// The messages handed to it that have not ended, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<AwaySaid>,
