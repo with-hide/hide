@@ -1347,13 +1347,19 @@ fn start_task_agent(
                 crate::launch::Request::new(&start.kind, start.profile.clone())
                     .with_choice(&choice),
             );
-            (start, held)
+            (start, machine, held)
         }),
         Err(_) => return,
     };
-    let Some((start, held)) = pending else {
+    let Some((mut start, machine, held)) = pending else {
         return;
     };
+    start.codex_daemon = crate::codex_launch::refresh_on_machine(
+        &Arc::downgrade(&runtime),
+        &machine,
+        &start.kind,
+        start.codex_daemon,
+    );
     let generation = runtime
         .lock()
         .ok()

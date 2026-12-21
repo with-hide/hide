@@ -157,6 +157,11 @@ struct Shared {
     /// The write of the session each pane's last hook named, until the core
     /// takes it to answer that hook ([`Engine::saved_wait`]); one per pane.
     named: Mutex<BTreeMap<String, store::SaveTicket>>,
+    /// The machine's Codex CLI daemon capability as reported by its kit
+    /// worker (`Engine::set_codex_daemon`), together with any restored Codex
+    /// panes waiting for that first answer so they are never ended as
+    /// `NotResumed` before the kit answers.
+    codex_resumes: Mutex<restore::CodexResumeGate>,
 }
 
 /// A prompt file as long as a node's may name it, for the bound a start line
@@ -416,6 +421,7 @@ impl OwnEngine<'static> {
                 healed: Mutex::default(),
                 resumed: Mutex::default(),
                 named: Mutex::default(),
+                codex_resumes: Mutex::default(),
             }),
             gates: Vec::new(),
             saver: None,
@@ -1888,6 +1894,10 @@ impl<'g> Engine for OwnEngine<'g> {
         self.changed();
     }
 
+    fn set_codex_daemon(&self, daemon: crate::codex_launch::CodexDaemon) {
+        self.set_codex_daemon_now(daemon);
+    }
+
     fn hook_session(
         &self,
         pane: &str,
@@ -2830,11 +2840,8 @@ impl<'g> Engine for OwnEngine<'g> {
         let line = launch.launch.line(agents::start_argv(
             definition,
             launch.launch.agent_file(launch.program.as_ref()),
-            crate::codex_launch::start_arguments(
-                &definition.id,
-                launch.codex_daemon,
-                launch.args.clone(),
-            )?,
+            launch.codex_daemon,
+            launch.args.clone(),
         )?)?;
         // A first input is read from a file by the node's `hide`, whose
         // words are bounded by the state folder's.
@@ -2864,16 +2871,11 @@ impl<'g> Engine for OwnEngine<'g> {
         let kind = launch.launch.kind();
         let definition = agents::definition(&catalog, kind)
             .ok_or_else(|| refused("unknown_agent", format!("no agent definition names {kind}")))?;
-        let args = crate::codex_launch::start_arguments(
-            &definition.id,
-            launch.codex_daemon,
-            launch.args.clone(),
-        )
-        .map_err(|message| refused("agent_start_refused", message))?;
         let argv = agents::start_argv(
             definition,
             launch.launch.agent_file(launch.program.as_ref()),
-            args,
+            launch.codex_daemon,
+            launch.args.clone(),
         )
         .map_err(|message| refused("agent_start_refused", message))?;
         // A start needs the shell to hold the terminal alone.
@@ -4441,6 +4443,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 2,
             ..HolderRecovery::default()
@@ -4485,6 +4488,7 @@ mod tests {
         *holders.unlanded.lock().unwrap() = Some(stuck.clone());
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![stuck.clone(), kept.clone()],
@@ -7317,6 +7321,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: panes,
@@ -7325,7 +7330,7 @@ mod tests {
         next.restored().unwrap();
         for (pane, resumed) in [
             (&claude, "claude --resume s-1 || printf"),
-            (&codex, "codex resume s-2 || printf"),
+            (&codex, "codex --no-daemon resume s-2 || printf"),
         ] {
             assert!(
                 holders.wait_typed(pane).starts_with(resumed),
@@ -7804,6 +7809,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![claude.clone(), twin.clone(), gemini.clone()],
@@ -7970,6 +7976,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![working.clone(), resting.clone()],
@@ -8071,6 +8078,7 @@ mod tests {
                 self.place.clone(),
             )
             .unwrap();
+            engine.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
             holders.hand(HolderRecovery {
                 owner: 1,
                 ended: self.panes.to_vec(),
@@ -8098,7 +8106,7 @@ mod tests {
         assert!(
             holders
                 .wait_typed(codex)
-                .starts_with("codex resume s-codex || printf"),
+                .starts_with("codex --no-daemon resume s-codex || printf"),
             "{:?}",
             holders.typed(codex)
         );
@@ -8125,7 +8133,7 @@ mod tests {
         next.restored().unwrap();
         for (pane, resume) in [
             (claude, "claude --resume s-claude"),
-            (codex, "codex resume s-codex"),
+            (codex, "codex --no-daemon resume s-codex"),
         ] {
             assert!(
                 holders.wait_typed(pane).starts_with(resume),
@@ -8154,7 +8162,7 @@ mod tests {
         assert!(
             holders
                 .wait_typed(codex)
-                .starts_with("codex resume s-codex"),
+                .starts_with("codex --no-daemon resume s-codex"),
             "{:?}",
             holders.typed(codex)
         );
@@ -8211,7 +8219,7 @@ mod tests {
         assert!(
             holders
                 .wait_typed(codex)
-                .starts_with("codex resume s-codex"),
+                .starts_with("codex --no-daemon resume s-codex"),
             "{:?}",
             holders.typed(codex)
         );
@@ -8257,7 +8265,7 @@ mod tests {
         for (pane, resume) in rebooted
             .panes
             .iter()
-            .zip(["claude --resume", "codex resume"])
+            .zip(["claude --resume", "codex --no-daemon resume"])
         {
             assert!(
                 holders.wait_typed(pane).starts_with(resume),
@@ -8646,6 +8654,7 @@ mod tests {
         holders.idle_shell(52, "zsh");
         let next =
             OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        next.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
         holders.hand(HolderRecovery {
             owner: 1,
             ended: vec![kiro.clone()],
@@ -8966,5 +8975,73 @@ mod tests {
         let began = std::time::Instant::now();
         assert!(engine.pane_places(Wait::Each(bound)).is_err());
         assert!(began.elapsed() < bound * 3, "{:?}", began.elapsed());
+    }
+
+    #[test]
+    fn a_based_on_codex_copy_passes_no_daemon_through_prepare_start_and_start_agent() {
+        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "mycodex.toml".to_owned(),
+                text: concat!(
+                    "schema = 1\n",
+                    "id = \"mycodex\"\n",
+                    "name = \"My Codex\"\n",
+                    "based_on = \"codex\"\n",
+                    "executables = [\"mycodex\"]\n",
+                    "[start]\n",
+                    "args = [\"--profile\", \"work\"]\n",
+                )
+                .to_owned(),
+            },
+        ]);
+        let holders = Arc::new(Holders::default());
+        holders.idle_shell(41, "zsh");
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        engine.set_agent_definitions(Arc::new(catalog));
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+
+        // Unread Codex capability refuses the based_on = "codex" copy at prepare_start.
+        let err = engine
+            .prepare_start(AgentLaunch {
+                codex_daemon: crate::codex_launch::CodexDaemon::Unknown,
+                ..launch(&pane, "worker", "mycodex", &["resume", "s-1"])
+            })
+            .expect_err("unread capability must refuse a based_on = codex copy");
+        assert_eq!(err, crate::codex_launch::CAPABILITY_UNKNOWN);
+
+        // Present puts --no-daemon first before [start] args and resume args.
+        let resume = engine
+            .prepare_start(AgentLaunch {
+                codex_daemon: crate::codex_launch::CodexDaemon::Present,
+                ..launch(&pane, "worker", "mycodex", &["resume", "s-1"])
+            })
+            .unwrap();
+        engine.start_agent(WAIT, &resume).unwrap();
+        assert_eq!(
+            holders.typed(&pane),
+            "mycodex --no-daemon --profile work resume s-1\r"
+        );
+
+        // Confirmed older Codex omits --no-daemon so older Codex stays usable.
+        let (_, pane2) = engine
+            .create_tab(
+                WAIT,
+                &pane[..pane.find(':').unwrap()],
+                "/w",
+                "t2",
+                false,
+                Env::new(),
+            )
+            .unwrap();
+        let older = engine
+            .prepare_start(AgentLaunch {
+                codex_daemon: crate::codex_launch::CodexDaemon::Unsupported,
+                ..launch(&pane2, "worker-old", "mycodex", &[])
+            })
+            .unwrap();
+        engine.start_agent(WAIT, &older).unwrap();
+        assert_eq!(holders.typed(&pane2), "mycodex --profile work\r");
     }
 }

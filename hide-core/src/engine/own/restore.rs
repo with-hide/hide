@@ -16,30 +16,42 @@
 //!
 //! A restarted pane that ran an agent opens its shell and then resumes the
 //! agent's conversation in it (D-7, B13): by its `[resume] session` when the
-//! save knows the session, else by its `[resume] last`. The resumes are typed
-//! one pane at a time once the restore's gate has let other calls through,
-//! each once its shell is ready as any start into a shell waits for it
+//! save knows the session, else by its `[resume] last`, assembled through the
+//! same `agents::start_argv` every other start uses so a Codex CLI (and any
+//! `based_on = "codex"` copy) passes `--no-daemon` when the machine's kit
+//! reports the shared daemon setting. The resumes are typed one pane at a time
+//! once the restore's gate has let other calls through, each once its shell is
+//! ready as any start into a shell waits for it
 //! ([`crate::agent_start::wait_for_shell`]), and no conversation is resumed in
 //! two panes: a second pane with the same session (or, for `last`, the same
 //! agent in the same folder) or one an adopted pane still runs stays a shell.
-//! A pane that cannot be resumed opens with one line saying why, and a resume
-//! whose agent ends with a failure says so in the pane, which is a shell
+//! While the machine's install kit has not yet answered for its Codex CLI
+//! (`Engine::set_codex_daemon`), non-Codex resumes go ahead at once and Codex
+//! resumes wait on the pane's saved `Restored::Resume` state (logged once as
+//! `agent.resume_waiting_codex_capability`) rather than ending their
+//! registration; once the kit answers, an engine thread either resumes the
+//! waiting panes (re-checking that each pane is still at its shell prompt and
+//! its conversation did not open elsewhere) or, if the kit answered that Codex
+//! CLI could not be read, names them `NotResumed` with an operator-readable
+//! reason. A pane that cannot be resumed opens with one line saying why, and a
+//! resume whose agent ends with a failure says so in the pane, which is a shell
 //! again. The saved agent stays the pane's saved agent until its resume is
 //! typed (`Restored::Resume`), so a daemon that ends first, with the resumes
-//! of a dozen panes still waiting their turn, leaves each to the next restore;
-//! a resume that could not be typed is tried once more after the others
-//! ([`RESUME_ATTEMPTS`]). An agent that is not resumed for good, in a pane
-//! that was restarted or adopted at its prompt, is named by its pane's
-//! projection (`NoAgent::NotResumed`), and the core ends its registration, so
-//! its row reads ended rather than running with nothing behind it. That is
-//! the agent whose resume could not be typed and the one whose typed resume
-//! ended without the agent running: its start's deadline passed with no
-//! program shown, or its program left the foreground before the start settled
-//! ([`PaneAgent::resume_missed`]), the same deadline every start has. An
-//! adopted pane whose saved agent is not running, its shell the
-//! terminal's foreground, is resumed the same way: the daemon that typed
-//! its resume ended before the line reached the shell, or the agent ended
-//! while no daemon ran.
+//! of a dozen panes still waiting their turn or waiting for the kit's answer,
+//! leaves each to the next restore; a resume that could not be typed is tried
+//! once more after the others ([`RESUME_ATTEMPTS`]). An agent that is not
+//! resumed for good, in a pane that was restarted or adopted at its prompt, is
+//! named by its pane's projection (`NoAgent::NotResumed`), and the core ends
+//! its registration, so its row reads ended rather than running with nothing
+//! behind it. That is the agent whose resume could not be typed, a Codex pane
+//! whose machine's kit answered that Codex CLI could not be read, and the one
+//! whose typed resume ended without the agent running: its start's deadline
+//! passed with no program shown, or its program left the foreground before the
+//! start settled ([`PaneAgent::resume_missed`]), the same deadline every start
+//! has. An adopted pane whose saved agent is not running, its shell the
+//! terminal's foreground, is resumed the same way: the daemon that typed its
+//! resume ended before the line reached the shell, or the agent ended while no
+//! daemon ran.
 //!
 //! This is the one heal (PRD letters-missions-simplify D-06, D-18, B16): an
 //! engine switch, a reboot, a holder lost under a running daemon (whose
@@ -97,6 +109,26 @@ const FOLDER_WAIT: Duration = Duration::from_secs(10);
 /// was not resumed, whether its shell would not take it or the load had not
 /// settled yet.
 const RESUME_ATTEMPTS: usize = 2;
+
+/// Operator-readable reason recorded on `NotResumed` when the machine's kit
+/// answered that Codex CLI could not be checked (absent or unreadable).
+const CODEX_UNREAD_WHY: &str =
+    "Codex CLI could not be checked on this machine; recheck Settings and restart the agent";
+
+/// Operator-readable reason when a conversation opened in another pane while a
+/// restored Codex pane was waiting for the machine's kit answer.
+const CONVERSATION_OPEN_ELSEWHERE_WHY: &str = "its conversation is already open in another pane";
+
+/// Shared state for restored Codex resumes waiting for the machine's kit
+/// worker to report [`crate::codex_launch::CodexDaemon`] via
+/// [`crate::engine::Engine::set_codex_daemon`]. Held under one mutex so
+/// checking `state` and parking into `waiting` is atomic with answering and
+/// draining `waiting`. Bounded by the saved panes in the restore.
+#[derive(Default)]
+pub(super) struct CodexResumeGate {
+    state: Option<crate::codex_launch::CodexDaemon>,
+    waiting: Vec<Resume>,
+}
 
 /// How many times a transient holder start failure during restore is tried
 /// (one initial attempt plus two retries with jittered backoff), so a busy
@@ -225,7 +257,10 @@ pub(super) struct Resume {
     /// The name it was started under.
     name: Option<String>,
     session: Option<String>,
-    argv: Vec<String>,
+    /// The resume and launch-choice arguments handed to [`agents::start_argv`]
+    /// when the resume runs, so `[start]` and Codex `--no-daemon` rules apply
+    /// through the same path as every other start.
+    args: Vec<String>,
     /// Set when its own pane runs another command: it resumes in a new tab
     /// opened for it (PRD engine-bundle-4-herdr-removal D-8, B15).
     new_tab: Option<NewTab>,
@@ -245,7 +280,7 @@ impl Resume {
             shown: kind.to_owned(),
             name: None,
             session: Some(session.to_owned()),
-            argv: vec![kind.to_owned()],
+            args: Vec::new(),
             new_tab: None,
             profile: Some(crate::launch::LaunchProfile {
                 id: hide_agent_adapter::ProfileId("p1".to_owned()),
@@ -302,8 +337,8 @@ fn plans(
             )),
             Some(definition) => {
                 let shown = definition.name.clone();
-                match agents::resume_argv(definition, agent.session.as_deref())
-                    .map(|argv| with_launch_choice(argv, launches, restart, agent))
+                match agents::resume_args(definition, agent.session.as_deref())
+                    .map(|args| with_launch_choice(args, launches, restart, definition, agent))
                 {
                     None => Plan::Shell(format!(
                         "hide: {shown} says no way to resume a conversation, so this pane is a shell now."
@@ -311,27 +346,35 @@ fn plans(
                     Some(Err(why)) => Plan::Shell(format!(
                         "hide: {shown} was not resumed because {why}; this pane is a shell now."
                     )),
-                    Some(Ok(argv)) => match shell_line::check_resume(&argv) {
-                        Err(why) => Plan::Shell(format!(
-                            "hide: {shown} was not resumed because {why}; this pane is a shell now."
-                        )),
-                        Ok(()) if !running.insert(conversation(agent, &restart.cwd)) => {
-                            Plan::Shell(format!(
-                                "hide: {shown}'s conversation is open in another pane, so this pane is a shell now."
-                            ))
+                    Some(Ok(args)) => {
+                        let candidate = agents::start_argv(
+                            definition,
+                            None,
+                            crate::codex_launch::CodexDaemon::Unsupported,
+                            args.clone(),
+                        );
+                        match candidate.and_then(|argv| shell_line::check_resume(&argv)) {
+                            Err(why) => Plan::Shell(format!(
+                                "hide: {shown} was not resumed because {why}; this pane is a shell now."
+                            )),
+                            Ok(()) if !running.insert(conversation(agent, &restart.cwd)) => {
+                                Plan::Shell(format!(
+                                    "hide: {shown}'s conversation is open in another pane, so this pane is a shell now."
+                                ))
+                            }
+                            Ok(()) => Plan::Resume(Box::new(Resume {
+                                pane: restart.pane.clone(),
+                                kind: definition.id.clone(),
+                                shown,
+                                name: agent.name.clone(),
+                                session: agent.session.clone(),
+                                args,
+                                new_tab: None,
+                                profile: described(launches, restart, agent)
+                                    .and_then(|launch| launch.profile.clone()),
+                            })),
                         }
-                        Ok(()) => Plan::Resume(Box::new(Resume {
-                            pane: restart.pane.clone(),
-                            kind: definition.id.clone(),
-                            shown,
-                            name: agent.name.clone(),
-                            session: agent.session.clone(),
-                            argv,
-                            new_tab: None,
-                            profile: described(launches, restart, agent)
-                                .and_then(|launch| launch.profile.clone()),
-                        })),
-                    },
+                    }
                 }
             }
         };
@@ -340,25 +383,26 @@ fn plans(
     plans
 }
 
-/// `argv`, a resume of `agent` in `restart`'s pane, followed by the model
+/// `args`, a resume of `agent` in `restart`'s pane, followed by the model
 /// and effort its pane's launch record keeps when the record describes it
 /// (`launch_describes`, the rule a pane's row reads the record by). A saved
 /// choice the agent does not take is refused with why, rather than resumed
 /// on another model.
 fn with_launch_choice(
-    mut argv: Vec<String>,
+    mut args: Vec<String>,
     launches: &BTreeMap<String, PaneLaunch>,
     restart: &Restart,
+    definition: &hide_agent_adapter::definition::Definition,
     agent: &PaneAgent,
 ) -> Result<Vec<String>, String> {
     let Some(launch) = described(launches, restart, agent) else {
-        return Ok(argv);
+        return Ok(args);
     };
-    argv.extend(
-        choice_arguments(&agent.kind, &launch.choice)
+    args.extend(
+        choice_arguments(definition.runtime_id(), &launch.choice)
             .map_err(|why| format!("its saved model and effort do not fit it ({why})"))?,
     );
-    Ok(argv)
+    Ok(args)
 }
 
 /// The launch record of `restart`'s pane when it describes `agent`
@@ -947,6 +991,12 @@ impl OwnEngine<'_> {
     /// session as an agent that was not resumed. Each is marked healed from
     /// before its line is typed, so the agent's first hook report never comes
     /// first.
+    ///
+    /// A Codex (or `based_on = "codex"`) resume runs only once the machine's
+    /// kit worker has answered via [`OwnEngine::set_codex_daemon_now`]: while
+    /// no answer has arrived yet (`CodexResumeGate::state == None`), it stays
+    /// parked in `waiting` without delaying non-Codex panes or ending its
+    /// registration.
     /// An engine its owner lets go ends the pass: each resume it had yet to
     /// type is still its pane's saved agent, which the next restore resumes.
     pub(super) fn resume_agents(engine: &std::sync::Weak<super::Shared>, resumes: &[Resume]) {
@@ -966,6 +1016,42 @@ impl OwnEngine<'_> {
                 if engine.check().is_err() {
                     return;
                 }
+                let needs_codex = {
+                    let catalog = engine.shared.definitions.get();
+                    agents::definition(&catalog, &resume.kind).is_some_and(|definition| {
+                        crate::codex_launch::needs_kit_answer(definition.runtime_id())
+                    })
+                };
+                let codex_daemon = if needs_codex {
+                    let mut gate = engine
+                        .shared
+                        .codex_resumes
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match gate.state {
+                        None => {
+                            if !gate.waiting.iter().any(|queued| queued.pane == resume.pane) {
+                                gate.waiting.push(resume.clone());
+                                drop(gate);
+                                crate::diagnostic!(serde_json::json!({
+                                    "component": "own_engine",
+                                    "kind": "agent.resume_waiting_codex_capability",
+                                    "pane_id": resume.pane,
+                                    "agent": resume.kind,
+                                }));
+                            }
+                            continue;
+                        }
+                        Some(crate::codex_launch::CodexDaemon::Unknown) => {
+                            drop(gate);
+                            engine.leave_not_resumed_why(resume, CODEX_UNREAD_WHY);
+                            continue;
+                        }
+                        Some(daemon) => daemon,
+                    }
+                } else {
+                    crate::codex_launch::CodexDaemon::Unknown
+                };
                 // A restarted pane runs the shell a pane with no program runs:
                 // it marks its first prompt when that is the integration's, and
                 // the resume waits for the mark as a start into a tab the core
@@ -1015,7 +1101,7 @@ impl OwnEngine<'_> {
                 // report of the resumed agent: a resume that then fails is
                 // said not resumed (`leave_not_resumed`).
                 engine.say_resumed(&resume.pane, &saved);
-                match engine.resume_agent(resume, shell) {
+                match engine.resume_agent(resume, shell, codex_daemon) {
                     Ok(by_name) => crate::diagnostic!(serde_json::json!({
                         "component": "own_engine",
                         "kind": "agent.resumed",
@@ -1055,17 +1141,133 @@ impl OwnEngine<'_> {
         }
     }
 
+    /// Records the machine's kit answer for Codex CLI and hands any restored
+    /// Codex panes waiting on it to an engine restore thread so the kit worker
+    /// (`KitPump` or `DeviceKitWorker`) never blocks on shell waits or typing.
+    pub(super) fn set_codex_daemon_now(&self, daemon: crate::codex_launch::CodexDaemon) {
+        let waiting = {
+            let mut gate = self
+                .shared
+                .codex_resumes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            gate.state = Some(daemon);
+            std::mem::take(&mut gate.waiting)
+        };
+        if waiting.is_empty() || self.check().is_err() {
+            return;
+        }
+        let shared = Arc::downgrade(&self.shared);
+        if let Err(error) = std::thread::Builder::new()
+            .name("hide-own-engine-codex-resume".into())
+            .spawn(move || {
+                OwnEngine::finish_waiting_codex_resumes(&shared, daemon, waiting);
+            })
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "agent.resume_not_typed",
+                "message": format!("the codex resume thread could not start: {error}"),
+                "final": true,
+            }));
+        }
+    }
+
+    /// Settles restored Codex panes that waited for the kit's first answer:
+    /// `Unknown` ends them cleanly as `NotResumed` with an operator-readable
+    /// reason; `Present` and `Unsupported` re-check each pane against current
+    /// topology (still waiting in `Restored::Resume`, conversation not already
+    /// open elsewhere) before resuming through [`Self::resume_agents`].
+    fn finish_waiting_codex_resumes(
+        engine: &std::sync::Weak<super::Shared>,
+        daemon: crate::codex_launch::CodexDaemon,
+        waiting: Vec<Resume>,
+    ) {
+        let Some(shared) = engine.upgrade() else {
+            return;
+        };
+        let own = OwnEngine {
+            shared,
+            gates: Vec::new(),
+            saver: None,
+        };
+        if own.check().is_err() {
+            return;
+        }
+        if daemon == crate::codex_launch::CodexDaemon::Unknown {
+            for resume in &waiting {
+                let still_waiting = resume.new_tab.is_some()
+                    || own
+                        .topology()
+                        .pane(&resume.pane)
+                        .is_ok_and(|pane| matches!(pane.restored, Some(Restored::Resume(_))));
+                if still_waiting {
+                    own.leave_not_resumed_why(resume, CODEX_UNREAD_WHY);
+                }
+            }
+            return;
+        }
+        let (ready, open_elsewhere) = {
+            let topology = own.topology();
+            let mut running: BTreeSet<(String, String)> = topology
+                .panes()
+                .filter(|(_, pane)| pane.failed.is_none() && pane.restored.is_none())
+                .filter_map(|(_, pane)| Some(conversation(pane.agent.as_ref()?, &pane.cwd)))
+                .collect();
+            let mut ready = Vec::new();
+            let mut open_elsewhere = Vec::new();
+            for resume in waiting {
+                if let Some(tab) = resume.new_tab.as_ref() {
+                    let saved = PaneAgent::resumed(
+                        &resume.kind,
+                        resume.name.as_deref(),
+                        resume.session.clone(),
+                    );
+                    if !running.insert(conversation(&saved, &tab.cwd)) {
+                        open_elsewhere.push(resume);
+                        continue;
+                    }
+                    ready.push(resume);
+                    continue;
+                }
+                let Ok(pane) = topology.pane(&resume.pane) else {
+                    continue;
+                };
+                let Some(Restored::Resume(saved_agent)) = pane.restored.as_ref() else {
+                    continue;
+                };
+                if !running.insert(conversation(saved_agent, &pane.cwd)) {
+                    open_elsewhere.push(resume);
+                    continue;
+                }
+                ready.push(resume);
+            }
+            (ready, open_elsewhere)
+        };
+        for resume in &open_elsewhere {
+            own.leave_not_resumed_why(resume, CONVERSATION_OPEN_ELSEWHERE_WHY);
+        }
+        drop(own);
+        if !ready.is_empty() {
+            OwnEngine::resume_agents(engine, &ready);
+        }
+    }
+
     /// Names the agent of `resume`, which could not be typed into its pane,
     /// as one that was not resumed: the pane's shell stays as it is and the
     /// core ends the agent's registration. Only when the pane runs nothing
     /// of the agent: a resume whose typing is unconfirmed has left its start
     /// pending there, and that start is what settles it.
     fn leave_not_resumed(&self, resume: &Resume, why: &str) {
+        self.leave_not_resumed_why(resume, &format!("its resume could not be typed ({why})"));
+    }
+
+    fn leave_not_resumed_why(&self, resume: &Resume, why: &str) {
         let left = NotResumed {
             pane_id: resume.pane.clone(),
             agent: resume.kind.clone(),
             session: resume.session.clone(),
-            why: format!("its resume could not be typed ({why})"),
+            why: why.to_owned(),
         };
         if self.topology().not_resumed(&resume.pane, left.clone()) {
             self.say_not_resumed(&left);
@@ -1110,10 +1312,22 @@ impl OwnEngine<'_> {
     /// (`start_prompt::start_program_file`, asked about the definition's
     /// first executable, the resume's first word); why it went by its name
     /// instead is what it answers, `None` when the file named it.
-    fn resume_agent(&self, resume: &Resume, shell: ShellStart) -> Result<Option<ByName>, String> {
+    fn resume_agent(
+        &self,
+        resume: &Resume,
+        shell: ShellStart,
+        codex_daemon: crate::codex_launch::CodexDaemon,
+    ) -> Result<Option<ByName>, String> {
+        let catalog = self.shared.definitions.get();
+        let definition = agents::definition(&catalog, &resume.kind)
+            .ok_or_else(|| format!("no agent definition names {}", resume.kind))?;
+        let program = definition
+            .executables
+            .first()
+            .ok_or_else(|| format!("the {} definition names no program", definition.id))?;
         let node = self.node().ok().map(|node| &**node as &dyn NodeLink);
-        let file = match node.zip(resume.argv.first()) {
-            Some((node, program)) => crate::start_prompt::start_program_file(node, program),
+        let file = match node {
+            Some(node) => crate::start_prompt::start_program_file(node, program),
             None => Err(ByName::NodeUnanswered),
         };
         // A profile its machine no longer has, or refuses now, resumes
@@ -1123,9 +1337,13 @@ impl OwnEngine<'_> {
             &crate::launch::Request::recorded(&resume.kind, resume.profile.as_ref()),
         )
         .map_err(|refusal| refusal.detail)?;
-        let argv =
-            agents::named_by_file(resume.argv.clone(), launch.agent_file(file.as_ref().ok()));
-        let by_name = (argv.first() == resume.argv.first())
+        let argv = agents::start_argv(
+            definition,
+            launch.agent_file(file.as_ref().ok()),
+            codex_daemon,
+            resume.args.clone(),
+        )?;
+        let by_name = (argv.first().map(String::as_str) == Some(program.as_str()))
             .then(|| file.as_ref().err().copied().unwrap_or(ByName::AsNamed));
         let line = launch.line(argv)?;
         let argv = line.words;
@@ -1151,6 +1369,11 @@ impl OwnEngine<'_> {
         let group = self
             .processes(&resume.pane)
             .map_err(|error| error.to_string())?;
+        if !group.shell_holds_terminal() {
+            return Err(
+                "the pane runs another program; the shell does not hold its terminal".to_owned(),
+            );
+        }
         let shell = shell_line::shell_of(group.shell_name(), self.shared.windows)
             .ok_or_else(|| "the pane's shell is cmd.exe, which takes no resume line".to_owned())?;
         let typed = shell_line::resume_command(&argv, &resume.shown, shell)
@@ -2086,6 +2309,247 @@ mod tests {
             holders.reserve_count("h1:p1"),
             before_reserves,
             "retry must not call reserve(None) when terminate() hid the incarnation"
+        );
+    }
+
+    #[test]
+    fn restored_claude_resumes_at_once_while_codex_and_based_on_copy_wait_for_kit_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = Catalog::read(vec![hide_agent_adapter::definition::UserFile::Text {
+            name: "mycodex.toml".to_owned(),
+            text: concat!(
+                "schema = 1\n",
+                "id = \"mycodex\"\n",
+                "name = \"My Codex\"\n",
+                "based_on = \"codex\"\n",
+                "executables = [\"mycodex\"]\n",
+            )
+            .to_owned(),
+        }]);
+        let s_claude = "00000000-0000-4000-8000-000000000010";
+        let s1 = "00000000-0000-4000-8000-000000000011";
+        let s2 = "00000000-0000-4000-8000-000000000012";
+        let mut launches = BTreeMap::new();
+        launches.insert(
+            "h1:p3".to_owned(),
+            PaneLaunch {
+                pending: false,
+                start: 0,
+                kind: "mycodex".to_owned(),
+                name: String::new(),
+                choice: hide_agent_adapter::LaunchChoice {
+                    model: Some("gpt-5.4".to_owned()),
+                    effort: Some("high".to_owned()),
+                },
+                profile: None,
+                session: Some(s2.to_owned()),
+            },
+        );
+        let mut place = make_place(root.path());
+        place.definitions = Arc::new(catalog);
+        place.launches = Arc::new(launches);
+        write_saved_session(
+            &place.engine_dir,
+            &place.home,
+            &[
+                ("h1:p1", Some(("claude-code", s_claude))),
+                ("h1:p2", Some(("codex", s1))),
+                ("h1:p3", Some(("mycodex", s2))),
+            ],
+        );
+        let holders = RetryHolders::new(HolderRecovery::default(), 600);
+        let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
+        engine.wait_restored(Duration::from_secs(10)).unwrap();
+
+        // Claude resumes immediately without waiting for Codex kit answer.
+        let line_claude = holders
+            .wait_for_typed("h1:p1", s_claude, Duration::from_secs(10))
+            .expect("claude resume typed without waiting for kit");
+        assert!(
+            line_claude.contains(&format!("claude --resume {s_claude}")),
+            "claude must resume immediately: {line_claude:?}"
+        );
+        // Codex panes wait safely (nothing typed, NOT marked not_resumed).
+        assert!(
+            engine
+                .session(Wait::Each(Duration::from_secs(5)))
+                .unwrap()
+                .not_resumed()
+                .is_empty(),
+            "waiting Codex panes must not be marked not_resumed before kit answers"
+        );
+        assert!(
+            holders
+                .typed
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(pane, _)| pane == "h1:p1"),
+            "Codex panes must wait until set_codex_daemon is called"
+        );
+
+        // Once the kit answers Present, both Codex and the based_on = "codex"
+        // copy (with its saved model/effort choice) resume with --no-daemon.
+        engine.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
+
+        let line1 = holders
+            .wait_for_typed("h1:p2", s1, Duration::from_secs(10))
+            .expect("codex resume typed after set_codex_daemon");
+        let line2 = holders
+            .wait_for_typed("h1:p3", s2, Duration::from_secs(10))
+            .expect("based_on = codex resume typed after set_codex_daemon");
+        assert!(
+            line1.contains(&format!("codex --no-daemon resume {s1}")),
+            "restored codex must pass --no-daemon: {line1:?}"
+        );
+        assert!(
+            line2.contains(&format!("mycodex --no-daemon resume {s2}"))
+                && line2.contains("--model gpt-5.4")
+                && line2.contains("model_reasoning_effort=high"),
+            "restored based_on = codex copy must pass --no-daemon and saved launch choice: {line2:?}"
+        );
+    }
+
+    #[test]
+    fn restored_older_codex_omits_no_daemon_and_unread_kit_answer_ends_wait_clearly() {
+        let s_old = "00000000-0000-4000-8000-000000000021";
+        let root_old = tempfile::tempdir().unwrap();
+        let place_old = make_place(root_old.path());
+        write_saved_session(
+            &place_old.engine_dir,
+            &place_old.home,
+            &[("h1:p1", Some(("codex", s_old)))],
+        );
+        let holders_old = RetryHolders::new(HolderRecovery::default(), 700);
+        let engine_old =
+            OwnEngine::open(Arc::clone(&holders_old) as Arc<dyn PaneHolders>, place_old).unwrap();
+        engine_old.wait_restored(Duration::from_secs(10)).unwrap();
+        engine_old.set_codex_daemon(crate::codex_launch::CodexDaemon::Unsupported);
+        let line_old = holders_old
+            .wait_for_typed("h1:p1", s_old, Duration::from_secs(10))
+            .expect("older codex resume typed");
+        assert!(
+            line_old.contains(&format!("codex resume {s_old}"))
+                && !line_old.contains("--no-daemon"),
+            "confirmed older codex must resume without --no-daemon: {line_old:?}"
+        );
+
+        let s_unread = "00000000-0000-4000-8000-000000000022";
+        let root_unread = tempfile::tempdir().unwrap();
+        let place_unread = make_place(root_unread.path());
+        write_saved_session(
+            &place_unread.engine_dir,
+            &place_unread.home,
+            &[("h1:p1", Some(("codex", s_unread)))],
+        );
+        let holders_unread = RetryHolders::new(HolderRecovery::default(), 800);
+        let engine_unread = OwnEngine::open(
+            Arc::clone(&holders_unread) as Arc<dyn PaneHolders>,
+            place_unread,
+        )
+        .unwrap();
+        let changed = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let signal = Arc::clone(&changed);
+        engine_unread.changes(Arc::new(move || {
+            let mut count = signal.0.lock().unwrap();
+            *count += 1;
+            signal.1.notify_all();
+        }));
+        engine_unread
+            .wait_restored(Duration::from_secs(10))
+            .unwrap();
+
+        // Wait until the restore pass has parked the Codex pane, then deliver
+        // an explicit Unknown answer from the kit (codex_daemon: None).
+        engine_unread.set_codex_daemon(crate::codex_launch::CodexDaemon::Unknown);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = changed.0.lock().unwrap();
+        loop {
+            let session = engine_unread
+                .session(Wait::Each(Duration::from_secs(5)))
+                .unwrap();
+            if let Some(left) = session.not_resumed().iter().find(|n| n.pane_id == "h1:p1") {
+                assert_eq!(left.why, CODEX_UNREAD_WHY);
+                assert!(
+                    !left.why.contains("could not be typed")
+                        && !left.why.contains(crate::codex_launch::CAPABILITY_UNKNOWN),
+                    "reason must be operator-readable, got {left:?}"
+                );
+                break;
+            }
+            let left_time = deadline
+                .checked_duration_since(Instant::now())
+                .expect("unread codex must settle as not_resumed once kit answers None");
+            let (next, _) = changed.1.wait_timeout(seen, left_time).unwrap();
+            seen = next;
+        }
+        assert!(
+            holders_unread.typed.0.lock().unwrap().is_empty(),
+            "unread codex must never type a bare resume line"
+        );
+    }
+
+    #[test]
+    fn late_codex_resume_skips_conversation_opened_elsewhere_while_waiting() {
+        let s1 = "00000000-0000-4000-8000-000000000031";
+        let root = tempfile::tempdir().unwrap();
+        let place = make_place(root.path());
+        write_saved_session(
+            &place.engine_dir,
+            &place.home,
+            &[("h1:p1", Some(("codex", s1))), ("h1:p2", None)],
+        );
+        let holders = RetryHolders::new(HolderRecovery::default(), 900);
+        let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
+        let changed = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let signal = Arc::clone(&changed);
+        engine.changes(Arc::new(move || {
+            let mut count = signal.0.lock().unwrap();
+            *count += 1;
+            signal.1.notify_all();
+        }));
+        engine.wait_restored(Duration::from_secs(10)).unwrap();
+
+        // Wait until restore_agents parked h1:p1 into codex_resumes.waiting.
+        let park_deadline = Instant::now() + Duration::from_secs(10);
+        while !engine
+            .shared
+            .codex_resumes
+            .lock()
+            .unwrap()
+            .waiting
+            .iter()
+            .any(|r| r.pane == "h1:p1")
+        {
+            assert!(Instant::now() < park_deadline, "h1:p1 never parked");
+            std::thread::yield_now();
+        }
+
+        // Meanwhile another pane opens the same conversation.
+        engine
+            .report_agent_session(Wait::Each(Duration::from_secs(5)), "h1:p2", "codex", s1, 1)
+            .unwrap();
+        engine.set_codex_daemon(crate::codex_launch::CodexDaemon::Present);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = changed.0.lock().unwrap();
+        loop {
+            let session = engine.session(Wait::Each(Duration::from_secs(5))).unwrap();
+            if let Some(left) = session.not_resumed().iter().find(|n| n.pane_id == "h1:p1") {
+                assert_eq!(left.why, CONVERSATION_OPEN_ELSEWHERE_WHY);
+                break;
+            }
+            let left_time = deadline
+                .checked_duration_since(Instant::now())
+                .expect("duplicate late resume must settle as not_resumed");
+            let (next, _) = changed.1.wait_timeout(seen, left_time).unwrap();
+            seen = next;
+        }
+        assert!(
+            holders.typed.0.lock().unwrap().is_empty(),
+            "conversation already open elsewhere must not be resumed twice"
         );
     }
 }

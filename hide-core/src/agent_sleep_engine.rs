@@ -694,11 +694,18 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
     thread::Builder::new()
         .name("hide-core-agent-wake".into())
         .spawn(move || {
+            let codex_daemon = crate::codex_launch::refresh_for_pane(
+                &context.runtime,
+                &request.pane_id,
+                &request.kind,
+                request.codex_daemon,
+            );
             let outcome = start_agent(
                 context.engine.as_ref(),
                 context.node.as_ref(),
                 &WakeRequest {
                     pane_id: context.engine_pane_id.clone(),
+                    codex_daemon,
                     ..request.clone()
                 },
             );
@@ -1682,5 +1689,86 @@ mod tests {
             WakeOutcome::Failed { ref reason, ref detail, passing: false } if reason == WAKE_FOLDER_MISSING && detail.contains("/nonexistent/agent-sleep-test")
         ));
         assert!(fake.methods().is_empty());
+    }
+
+    #[test]
+    fn a_based_on_codex_wake_carries_no_daemon_and_refuses_when_unread() {
+        let _tables = crate::test_tables::own();
+        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "mycodex.toml".to_owned(),
+                text: concat!(
+                    "schema = 1\n",
+                    "id = \"mycodex\"\n",
+                    "name = \"My Codex\"\n",
+                    "based_on = \"codex\"\n",
+                    "executables = [\"mycodex\"]\n",
+                )
+                .to_owned(),
+            },
+        ]);
+        hide_agent_adapter::replace_copies(&catalog.definitions);
+
+        for (case, daemon, expected_args) in [
+            (
+                "present passes --no-daemon",
+                crate::codex_launch::CodexDaemon::Present,
+                Some(json!(["--no-daemon", "resume", "abc"])),
+            ),
+            (
+                "confirmed older omits flag",
+                crate::codex_launch::CodexDaemon::Unsupported,
+                Some(json!(["resume", "abc"])),
+            ),
+            (
+                "unread refuses before engine call",
+                crate::codex_launch::CodexDaemon::Unknown,
+                None,
+            ),
+        ] {
+            let fake = FakeEngine::start(move |method, _| match method {
+                "renew_holder" => reply(HolderRenewal::Current),
+                "pane_processes" => process_info(42, 42),
+                "start_agent" => reply(crate::engine::StartedAgent {
+                    pane_id: "w1:p1".into(),
+                    terminal_id: Some("term_1".into()),
+                }),
+                other => panic!("unexpected {other} in {case}"),
+            });
+            let outcome = start_agent(
+                fake.engine().as_ref(),
+                &hide_node::Local::of_process(),
+                &WakeRequest {
+                    codex_daemon: daemon,
+                    profile: None,
+                    pane_id: "w1:p1".into(),
+                    kind: "mycodex".into(),
+                    name: "one".into(),
+                    mode: WakeMode::Resume,
+                    args: vec!["resume".into(), "abc".into()],
+                    cwd: None,
+                    session_id: None,
+                },
+            );
+            match expected_args {
+                Some(expected) => {
+                    assert_eq!(outcome, WakeOutcome::Started, "{case}");
+                    let starts = fake.calls_of("start_agent");
+                    assert_eq!(starts.len(), 1, "{case}");
+                    assert_eq!(starts[0]["args"], expected, "{case}");
+                }
+                None => {
+                    assert!(
+                        matches!(
+                            outcome,
+                            WakeOutcome::Failed { ref reason, .. }
+                                if reason == crate::codex_launch::CAPABILITY_UNKNOWN
+                        ),
+                        "{case}: {outcome:?}"
+                    );
+                    assert!(fake.methods().is_empty(), "{case}");
+                }
+            }
+        }
     }
 }

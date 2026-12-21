@@ -144,11 +144,11 @@ impl KitPump {
                     let Some(core) = runtime.upgrade() else {
                         break;
                     };
-                    let Ok(changed) = core.lock().map(|mut locked| {
+                    let Ok((changed, codex_handoff)) = core.lock().map(|mut locked| {
                         // Core stops this owner before closing its fixed node.
                         // No reply from that retiring connection may publish.
                         if cancelled.load(Ordering::Acquire) || link.closed_reason().is_some() {
-                            return false;
+                            return (false, None);
                         }
                         let mut changed = match stored {
                             Some(answered) => locked.ingest_store_answer(node.as_str(), answered),
@@ -167,6 +167,11 @@ impl KitPump {
                             }
                             None => false,
                         };
+                        let codex_handoff = report.is_some().then(|| {
+                            locked
+                                .engine_for_machine(node.as_str())
+                                .map(|engine| (engine, locked.codex_daemon(node.as_str())))
+                        });
                         if let Some(profiles) = profiles {
                             changed |= locked.ingest_profiles(node.as_str(), profiles);
                         }
@@ -177,11 +182,14 @@ impl KitPump {
                             Some(None) => changed |= locked.hook_diagnosis_failed(),
                             None => {}
                         }
-                        changed
+                        (changed, codex_handoff.flatten())
                     }) else {
                         break;
                     };
                     drop(core);
+                    if let Some((engine, daemon)) = codex_handoff {
+                        engine.set_codex_daemon(daemon);
+                    }
                     if changed {
                         notifier.notify();
                     }
@@ -344,7 +352,7 @@ pub(crate) fn spawn_device_worker(
                 let Some(core) = runtime.upgrade() else {
                     return;
                 };
-                let Ok(changed) = core.lock().map(|mut locked| {
+                let Ok((changed, codex_handoff)) = core.lock().map(|mut locked| {
                     if let DeviceKitAnswer::Report(report) = &answer {
                         locked.complete_device_connect_kit(
                             &device_id,
@@ -352,16 +360,27 @@ pub(crate) fn spawn_device_worker(
                             report,
                         );
                     }
+                    let answered_report = matches!(answer, DeviceKitAnswer::Report(_));
                     let mut changed =
                         locked.ingest_device_kit_answer(&device_id, answer, call.daemon_off_run);
+                    let codex_handoff = answered_report
+                        .then(|| {
+                            locked
+                                .engine_for_machine(&device_id)
+                                .map(|engine| (engine, locked.codex_daemon(&device_id)))
+                        })
+                        .flatten();
                     if let Some(profiles) = profiles {
                         changed |= locked.ingest_profiles(&device_id, profiles);
                     }
-                    changed
+                    (changed, codex_handoff)
                 }) else {
                     return;
                 };
                 drop(core);
+                if let Some((engine, daemon)) = codex_handoff {
+                    engine.set_codex_daemon(daemon);
+                }
                 if changed {
                     notifier.notify();
                 }

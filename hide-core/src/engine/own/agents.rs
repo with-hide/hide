@@ -198,23 +198,29 @@ fn inferred_screen_blocker(screen: &ScreenRead, definition: Option<&Definition>)
         && matching.all(|rule| !rule.visible_blocker)
 }
 
-/// The words a start of `definition` types: its program, its `[start]`
-/// arguments, then the caller's, the program named as [`named_by_file`]
-/// says.
+/// The words a start or resume of `definition` types: its program, then
+/// `--no-daemon` when `definition` runs on Codex with the shared daemon
+/// (`codex_launch::start_arguments`, following `based_on` through
+/// `definition.runtime_id()`), then its `[start]` arguments and the caller's,
+/// the program named as [`named_by_file`] says. Every start and restore
+/// passes through here so no Codex path can omit `--no-daemon`.
 pub(super) fn start_argv(
     definition: &Definition,
     file: Option<&crate::engine::StartProgram>,
+    codex_daemon: crate::codex_launch::CodexDaemon,
     args: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let program = definition
         .executables
         .first()
         .ok_or_else(|| format!("the {} definition names no program", definition.id))?;
+    let args = crate::codex_launch::start_arguments(
+        definition.runtime_id(),
+        codex_daemon,
+        definition.start_args.iter().cloned().chain(args).collect(),
+    )?;
     Ok(named_by_file(
-        std::iter::once(program.clone())
-            .chain(definition.start_args.iter().cloned())
-            .chain(args)
-            .collect(),
+        std::iter::once(program.clone()).chain(args).collect(),
         file,
     ))
 }
@@ -240,19 +246,34 @@ pub(super) fn named_by_file(
     }
 }
 
-/// The words a resume of `definition` types: its `[resume] session` with
-/// `session` in place, or its `[resume] last` when the session is not
-/// known; `None` when it resumes neither way.
-pub(super) fn resume_argv(definition: &Definition, session: Option<&str>) -> Option<Vec<String>> {
-    let args = match (session, &definition.resume_session, &definition.resume_last) {
-        (Some(session), Some(template), _) => template
-            .iter()
-            .map(|word| word.replace("{session}", session))
-            .collect(),
-        (_, _, Some(last)) => last.clone(),
-        _ => return None,
-    };
-    start_argv(definition, None, args).ok()
+/// The arguments a resume of `definition` passes to its program: its
+/// `[resume] session` with `session` in place, or its `[resume] last` when
+/// the session is not known; `None` when it resumes neither way. Callers
+/// turn these into a command line through [`start_argv`] so `[start]` and
+/// Codex `--no-daemon` rules apply uniformly.
+pub(super) fn resume_args(definition: &Definition, session: Option<&str>) -> Option<Vec<String>> {
+    match (session, &definition.resume_session, &definition.resume_last) {
+        (Some(session), Some(template), _) => Some(
+            template
+                .iter()
+                .map(|word| word.replace("{session}", session))
+                .collect(),
+        ),
+        (_, _, Some(last)) => Some(last.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn resume_argv(definition: &Definition, session: Option<&str>) -> Option<Vec<String>> {
+    let args = resume_args(definition, session)?;
+    start_argv(
+        definition,
+        None,
+        crate::codex_launch::CodexDaemon::Unsupported,
+        args,
+    )
+    .ok()
 }
 
 /// The session a program's arguments resume, by `definition`'s `[resume]

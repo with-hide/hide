@@ -1114,6 +1114,7 @@ impl Runtime {
                 return;
             }
         }
+        let codex_daemon = self.codex_daemon(&record.node_id);
         let Some(context) = self.live.clone() else {
             self.fail_dormant(id, "The sleeping session's connection is unavailable");
             return;
@@ -1150,7 +1151,9 @@ impl Runtime {
                 Some(&work.record.native_session_id),
             );
         }
-        if let Err(reason) = agent_sleep_engine::spawn_dormant_start(context, work, args) {
+        if let Err(reason) =
+            agent_sleep_engine::spawn_dormant_start(context, work, args, codex_daemon)
+        {
             self.fail_dormant(id, &reason);
         }
     }
