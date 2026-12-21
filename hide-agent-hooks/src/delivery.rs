@@ -17,8 +17,9 @@ use crate::hook_request::{Caller, HookCommand, PullPoint, Timing};
 const CONTEXT_LIMIT: usize = 8 * 1024;
 pub const CONFIRM_RESERVE: Duration = Duration::from_millis(400);
 /// How long a hook keeps a confirmation it owes the core ([`crate::owed`])
-/// before it drops it: a letter whose confirmation was dropped stays its
-/// recipient's until its agent ends, which ends it delivered.
+/// before it drops it: if the record expires before the core reads it, the
+/// letter stays unconfirmed so the core rings again or ends it `NoRecipient`
+/// once its recipient exits.
 pub const OWED_KEPT_MS: u64 = 60 * 60 * 1_000;
 
 #[derive(Deserialize)]

@@ -144,7 +144,7 @@ impl Kit {
                             clippy::disallowed_methods,
                             reason = "deliberately delays stdin delivery inside PROMPT_PAYLOAD_BUDGET to exercise the outer/inner deadline race"
                         )]
-                        std::thread::sleep(stdin_delay);
+                        std::thread::sleep(stdin_delay); // wait-ok: late stdin consumes hook budget
                     }
                     let _ = stdin.write_all(&bytes);
                     drop(stdin);
