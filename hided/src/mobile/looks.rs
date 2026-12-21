@@ -537,7 +537,7 @@ async fn send(
             };
             let image = shown == Shown::Image;
             let read = match &view.external {
-                Some(file) => read_outside(mobile, view, &file.grant, None, cap, image).await,
+                Some(file) => read_outside(mobile, view, file, None, cap, image).await,
                 None => read(mobile, request_id, view, &view.path, cap, image).await,
             };
             match read {
@@ -751,7 +751,7 @@ async fn html_page(
     let origin = match &view.external {
         // An outside page's files are the ones in its folder, which its
         // grant covers; the page is that folder's root.
-        Some(file) => Origin::Outside(&file.grant),
+        Some(file) => Origin::Outside(file),
         None => {
             let path = html_path(view).ok_or("failed")?;
             Origin::Checkout(Place::of(&view.checkout_path, &path).ok_or("failed")?)
@@ -825,7 +825,7 @@ enum Origin<'a> {
     /// A file of the View's checkout, through the desktop's file readers.
     Checkout(Place),
     /// A file outside every checkout, by its grant.
-    Outside(&'a str),
+    Outside(&'a hide_core::ExternalFile),
 }
 
 impl Origin<'_> {
@@ -843,28 +843,30 @@ impl Origin<'_> {
                 let path = place.wire(file.unwrap_or(&place.page));
                 read(mobile, request_id, view, &path, cap, true).await
             }
-            Self::Outside(grant) => {
+            Self::Outside(page) => {
                 let file = file.map(hide_platform::path::RelPath::as_str);
-                read_outside(mobile, view, grant, file, cap, true).await
+                read_outside(mobile, view, page, file, cap, true).await
             }
         }
     }
 }
 
-/// Reads the outside file `grant` names, now, or with `file` one in its
+/// Reads the outside file the View shows, now, or with `file` one in its
 /// folder. The error is the `look_result` state to answer, and why is logged.
 async fn read_outside(
     mobile: &Arc<Mobile>,
     view: &LookView,
-    grant: &str,
+    shown: &hide_core::ExternalFile,
     file: Option<&str>,
     cap: u64,
     refuse_past_cap: bool,
 ) -> Result<Read, &'static str> {
     let files = Arc::clone(mobile.outside_files());
-    let (grant, file) = (grant.to_owned(), file.map(str::to_owned));
+    let (grant, agent_opened) = (shown.grant.clone(), shown.agent_opened);
+    let file = file.map(str::to_owned);
     let answer =
-        tokio::task::spawn_blocking(move || files.read(&grant, file.as_deref(), cap)).await;
+        tokio::task::spawn_blocking(move || files.read(&grant, agent_opened, file.as_deref(), cap))
+            .await;
     let reason = match answer {
         Ok(Ok(read)) => {
             if refuse_past_cap && read.total > cap {
@@ -1964,7 +1966,9 @@ mod tests {
         let looked = outside('a', "shot.png", ExternalKind::Image);
         assert_eq!(answer(&answered(&mobile, looked).await), "too_large");
 
-        let mut clicked = outside('d', "shot.png", ExternalKind::Image);
+        // The operator clicked the very page the agent opened, in another
+        // agent's terminal: the same grant, and still the window's to read.
+        let mut clicked = outside('c', "mock.html", ExternalKind::Html);
         clicked.external.as_mut().unwrap().agent_opened = false;
         assert_eq!(answer(&answered(&mobile, clicked).await), "no_window");
 

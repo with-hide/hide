@@ -22,14 +22,14 @@
 //! window that granted the file reads it, as it reads a clicked one.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
 use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hide_core::workspace_control::ExternalKind;
-use hide_platform::fs::identity::{canonical, file_id_nofollow, file_id_of};
+use hide_platform::fs::identity::canonical;
+use hide_platform::fs::{is_link_refusal, open_physical};
 use hide_platform::path::RelPath;
 use serde_json::json;
 use tokio::sync::{Notify, Semaphore};
@@ -63,7 +63,8 @@ struct Held {
 enum Unread {
     /// The file itself, by the window's own words for it.
     Because(&'static str),
-    /// No agent's open View stands on it: the window's file alone.
+    /// The View is not an agent's open, or its file has no place here: the
+    /// window's file alone.
     NotHeld,
     /// macOS keeps the folder from this process.
     NotAllowed,
@@ -73,7 +74,15 @@ enum Unread {
 
 pub struct OutsideFiles {
     windows: Arc<BrowserControl>,
+    /// The places, by grant: never more than the Views agents have open,
+    /// since each change keeps the core's list of those alone. The window
+    /// bounds that list at `MAX_REMEMBERED_FILES`, past which it forgets the
+    /// file seen longest ago and the core closes its tab.
     held: Mutex<HashMap<String, Held>>,
+    /// Held while the core is asked which Views are open and its answer is
+    /// applied, so no answer from before a View opened drops its place, and
+    /// no read waits for the core.
+    settling: Mutex<()>,
     /// Told of a place held, for `follow`, which rests while there is none.
     placed: Notify,
     reads: Arc<Semaphore>,
@@ -84,6 +93,7 @@ impl OutsideFiles {
         Self {
             windows,
             held: Mutex::default(),
+            settling: Mutex::default(),
             placed: Notify::new(),
             reads: Arc::new(Semaphore::new(MAX_READS)),
         }
@@ -93,11 +103,13 @@ impl OutsideFiles {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn settle(&self) -> MutexGuard<'_, ()> {
+        self.settling.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Keeps where `grant`'s file lies once its View opened, if an agent's
     /// open is what opened it: `live` names the grants of such Views now
-    /// (`CoreHandle::agent_outside_grants`), and every other place goes. It
-    /// is asked under this lock, so a View that opens meanwhile is never
-    /// judged by an answer from before it.
+    /// (`CoreHandle::agent_outside_grants`), and every other place goes.
     pub fn hold(
         &self,
         grant: String,
@@ -105,9 +117,10 @@ impl OutsideFiles {
         kind: ExternalKind,
         live: impl FnOnce() -> HashSet<String>,
     ) {
+        let _settling = self.settle();
+        let live = live();
         let mut held = self.held();
         held.insert(grant, Held { real, kind });
-        let live = live();
         held.retain(|grant, _| live.contains(grant));
         drop(held);
         self.placed.notify_one();
@@ -116,33 +129,40 @@ impl OutsideFiles {
     /// Forgets every place whose View `live` no longer names, and answers
     /// whether any is left.
     fn forget_closed(&self, live: impl FnOnce() -> HashSet<String>) -> bool {
-        let mut held = self.held();
-        if !held.is_empty() {
-            let live = live();
-            held.retain(|grant, _| live.contains(grant));
+        let _settling = self.settle();
+        if self.held().is_empty() {
+            return false;
         }
+        let live = live();
+        let mut held = self.held();
+        held.retain(|grant, _| live.contains(grant));
         !held.is_empty()
     }
 
     /// The first `limit` bytes of `grant`'s file, or with `file` of a file
     /// in its folder that its page names, and the file's whole size, read
-    /// now. The reason it is not is one of the window's
+    /// now, for a View an agent opened (`agent_opened`). The same file the
+    /// operator clicked elsewhere has the same grant, and that View is the
+    /// window's to read even while a place is held for the agent's. The reason it is not is one of the window's
     /// (`ExternalFiles.readPart`), or `outside_file_no_window` for a file only
     /// a window may read while none is open.
     pub fn read(
         &self,
         grant: &str,
+        agent_opened: bool,
         file: Option<&str>,
         limit: u64,
     ) -> Result<OutsideBytes, String> {
-        let held = self.held().get(grant).cloned();
+        let held = agent_opened
+            .then(|| self.held().get(grant).cloned())
+            .flatten();
         let read = held.as_ref().map_or(Err(Unread::NotHeld), |held| {
             self.read_here(held, file, limit)
         });
         match read {
             Ok(read) => Ok(read),
             Err(Unread::Because(reason)) => Err(reason.to_owned()),
-            Err(unread) => self.read_in_window(held.as_ref(), grant, file, limit, &unread),
+            Err(unread) => self.read_in_window(grant, file, limit, &unread),
         }
     }
 
@@ -172,10 +192,10 @@ impl OutsideFiles {
     }
 
     /// Reads through the window that granted the file: one it alone holds, or
-    /// one macOS may let it read and not this process.
+    /// one macOS may let it read and not this process. The window judges what
+    /// it read by the same cases (`ExternalFiles.readPart`).
     fn read_in_window(
         &self,
-        held: Option<&Held>,
         grant: &str,
         file: Option<&str>,
         limit: u64,
@@ -185,12 +205,8 @@ impl OutsideFiles {
             "component": "outside_files", "kind": "read.asked_window",
             "grant": grant, "reason": format!("{unread:?}"),
         }));
-        let shown = |read: &OutsideBytes| {
-            file.is_some() || held.is_none_or(|held| still_shown(held, &read.bytes, read.total))
-        };
         match self.windows.external_read(grant, file, limit) {
-            Ok(Ok(read)) if shown(&read) => Ok(read),
-            Ok(Ok(_)) => Err("changed".to_owned()),
+            Ok(Ok(read)) => Ok(read),
             Ok(Err(reason)) => Err(reason),
             // Opening the app would not make the file system answer.
             Err(("outside_file_no_window", _)) if *unread == Unread::NoAnswer => {
@@ -226,15 +242,22 @@ pub async fn follow(
 
 fn read_held(held: &Held, file: Option<&str>, limit: u64) -> Result<OutsideBytes, Unread> {
     let opened = match file {
-        None => open_physical(&held.real)?,
-        Some(file) => open_physical(&folder_file(held, file)?)?,
-    };
-    let total = opened.metadata().map_err(unread)?.len();
+        None => open_physical(&held.real),
+        Some(file) => open_physical(&folder_file(held, file)?),
+    }
+    .map_err(unread)?;
+    let asked = limit.max(HEAD_BYTES as u64);
     let mut bytes = Vec::new();
-    opened
-        .take(limit.max(HEAD_BYTES as u64))
+    (&opened)
+        .take(asked)
         .read_to_end(&mut bytes)
         .map_err(unread)?;
+    // A read that reached the end has the whole file, whatever its size was
+    // a moment earlier.
+    let total = match bytes.len() as u64 {
+        read if read < asked => read,
+        read => opened.metadata().map_err(unread)?.len().max(read),
+    };
     if file.is_none() && !still_shown(held, &bytes, total) {
         return Err(Unread::Because("changed"));
     }
@@ -247,12 +270,11 @@ fn read_held(held: &Held, file: Option<&str>, limit: u64) -> Result<OutsideBytes
 fn folder_file(held: &Held, file: &str) -> Result<PathBuf, Unread> {
     const OUTSIDE: Unread = Unread::Because("outside_folder");
     let folder = held.real.parent().ok_or(OUTSIDE)?;
-    let named = RelPath::parse(file)
-        .and_then(|file| file.to_native())
-        .map_err(|_| OUTSIDE)?;
-    if held.kind != ExternalKind::Html {
+    let named = RelPath::parse(file).map_err(|_| OUTSIDE)?;
+    if held.kind != ExternalKind::Html || named.is_root() {
         return Err(OUTSIDE);
     }
+    let named = named.to_native().map_err(|_| OUTSIDE)?;
     let real = canonical(folder.join(named)).map_err(unread)?;
     if hide_platform::path::strip_prefix(folder, &real).is_err() {
         return Err(OUTSIDE);
@@ -260,33 +282,12 @@ fn folder_file(held: &Held, file: &str) -> Result<PathBuf, Unread> {
     Ok(real)
 }
 
-/// Opens the regular file at `path`, a physical path. What is judged is the
-/// open file, never the name beforehand: after the open, `path` must still
-/// be its own physical spelling and name that very file, so a link swapped
-/// in at the file or at any folder above it opens nothing. A file another
-/// program replaced between the two looks is opened once more.
-fn open_physical(path: &Path) -> Result<File, Unread> {
-    for _ in 0..2 {
-        let file =
-            hide_platform::fs::open_regular(path).map_err(
-                |error| match std::fs::symlink_metadata(path) {
-                    Ok(entry) if entry.file_type().is_symlink() => Unread::Because("not_physical"),
-                    _ => unread(error),
-                },
-            )?;
-        if canonical(path).map_err(unread)? != path {
-            return Err(Unread::Because("not_physical"));
-        }
-        if file_id_of(&file).map_err(unread)? == file_id_nofollow(path).map_err(unread)? {
-            return Ok(file);
-        }
-    }
-    Err(Unread::Because("changed"))
-}
-
 fn unread(error: io::Error) -> Unread {
     if hide_platform::privacy::kept_from_this_program(&error) {
         return Unread::NotAllowed;
+    }
+    if is_link_refusal(&error) {
+        return Unread::Because("not_physical");
     }
     Unread::Because(match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => "missing",
@@ -327,6 +328,7 @@ fn is_text(head: &[u8], whole: bool) -> bool {
 pub(crate) mod tests {
     use super::*;
     use serde_json::Value;
+    use std::path::Path;
 
     /// What a scripted desktop window answers `/external-read` with: the
     /// bytes and the file's size, or `ExternalFiles.readPart`'s reason.
@@ -401,9 +403,10 @@ pub(crate) mod tests {
         files.hold(grant, canonical(path).unwrap(), kind, || live);
     }
 
+    /// The bytes of the grant of `byte` for the View of an agent's open.
     fn read(files: &OutsideFiles, byte: char, file: Option<&str>) -> Result<Vec<u8>, String> {
         files
-            .read(&byte.to_string().repeat(32), file, 1024)
+            .read(&byte.to_string().repeat(32), true, file, 1024)
             .map(|read| read.bytes)
     }
 
@@ -423,9 +426,16 @@ pub(crate) mod tests {
         hold(&files, 'a', &notes, ExternalKind::Text);
         assert_eq!(read(&files, 'a', None), Ok(b"first".to_vec()));
         std::fs::write(&notes, "second, longer").unwrap();
-        let cut = files.read(&"a".repeat(32), None, 6).unwrap();
+        let cut = files.read(&"a".repeat(32), true, None, 6).unwrap();
         assert_eq!((cut.bytes.as_slice(), cut.total), (&b"second"[..], 14));
         assert_eq!(read(&files, 'b', None), said("outside_file_no_window"));
+
+        // The operator clicked the same file elsewhere: one grant, and that
+        // View is still the window's alone.
+        assert_eq!(
+            files.read(&"a".repeat(32), false, None, 1024).err(),
+            Some("outside_file_no_window".to_owned())
+        );
 
         // An open the core did not take as an agent's holds nothing.
         files.hold(
@@ -516,6 +526,7 @@ pub(crate) mod tests {
         assert_eq!(read(&files, 'a', Some("art/gone.png")), said("missing"));
         let secret = place.path().join("secret.css");
         for escape in [
+            "",
             "../secret.css",
             "art/../../secret.css",
             secret.to_str().unwrap(),
@@ -535,47 +546,54 @@ pub(crate) mod tests {
         }
     }
 
-    /// A file the operator clicked, and one macOS keeps from this process or
-    /// never answers for, the window that granted it reads, the last two
-    /// judged the same; with no window, only the
-    /// first says that opening the app would help.
+    /// A file the operator clicked, and one macOS keeps from this process,
+    /// the window that granted it reads, whose own judgement is its reason;
+    /// with no window, opening the app is what helps.
     #[test]
     fn what_only_the_window_may_read_is_read_by_the_window() {
-        let place = tempfile::tempdir().unwrap();
-        let notes = Held {
-            real: place.path().join("notes.txt"),
-            kind: ExternalKind::Text,
-        };
         let ask = |files: &OutsideFiles, byte: char, unread: Unread| {
             files
-                .read_in_window(
-                    Some(&notes),
-                    &byte.to_string().repeat(32),
-                    None,
-                    1024,
-                    &unread,
-                )
+                .read_in_window(&byte.to_string().repeat(32), None, 1024, &unread)
                 .map(|read| read.bytes)
         };
         let files = with_window(|body| match &body["grant"].as_str().unwrap()[..1] {
             "a" => WindowRead::Bytes(b"words", 5),
-            "b" => WindowRead::Bytes(b"\x7fELF", 4),
-            _ => WindowRead::Refused("missing"),
+            _ => WindowRead::Refused("changed"),
         });
         assert_eq!(ask(&files, 'a', Unread::NotAllowed), Ok(b"words".to_vec()));
-        assert_eq!(ask(&files, 'a', Unread::NoAnswer), Ok(b"words".to_vec()));
         assert_eq!(ask(&files, 'b', Unread::NotAllowed), said("changed"));
-        assert_eq!(ask(&files, 'c', Unread::NotAllowed), said("missing"));
-        // A file the operator clicked is the open window's, as it judges it.
         assert_eq!(read(&files, 'a', None), Ok(b"words".to_vec()));
-        assert_eq!(read(&files, 'c', None), said("missing"));
-
-        let files = no_window();
+        assert_eq!(read(&files, 'b', None), said("changed"));
         assert_eq!(
-            ask(&files, 'a', Unread::NotAllowed),
+            ask(&no_window(), 'a', Unread::NotAllowed),
             said("outside_file_no_window")
         );
-        assert_eq!(ask(&files, 'a', Unread::NoAnswer), said("no_answer"));
+    }
+
+    /// While every read that may run waits for a file system that does not
+    /// answer, a further one is the window's, or fails with no window, which
+    /// opening the app would not help; once one of them ends, reads run here
+    /// again.
+    #[test]
+    fn past_the_reads_that_may_run_the_window_reads_until_one_ends() {
+        let place = tempfile::tempdir().unwrap();
+        let notes = place.path().join("notes.txt");
+        std::fs::write(&notes, "here").unwrap();
+        for (files, past) in [
+            (
+                with_window(|_| WindowRead::Bytes(b"window", 6)),
+                Ok(b"window".to_vec()),
+            ),
+            (no_window(), said("no_answer")),
+        ] {
+            hold(&files, 'a', &notes, ExternalKind::Text);
+            let mut waiting: Vec<_> = (0..MAX_READS)
+                .map(|_| Arc::clone(&files.reads).try_acquire_owned().unwrap())
+                .collect();
+            assert_eq!(read(&files, 'a', None), past);
+            waiting.pop();
+            assert_eq!(read(&files, 'a', None), Ok(b"here".to_vec()));
+        }
     }
 
     /// The window's judgement and this one are one rule: both read the

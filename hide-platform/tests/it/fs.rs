@@ -2386,6 +2386,103 @@ fn only_a_regular_file_opens_as_one_and_a_link_at_its_name_is_not_followed() {
     }
 }
 
+/// What lies at the physical path opens; a link at the file, or at a folder
+/// above it, a folder and a pipe do not.
+#[test]
+fn a_physical_path_opens_only_with_no_link_at_any_of_its_names() {
+    let outer = folder();
+    let root = identity::canonical(outer.path()).unwrap();
+    let (real, secret) = (root.join("real"), root.join("secret"));
+    for at in [&real, &secret] {
+        fs::create_dir(at).unwrap();
+    }
+    fs::write(real.join("notes.txt"), "notes").unwrap();
+    fs::write(secret.join("notes.txt"), "secret").unwrap();
+    let read = |path: &Path| {
+        let mut contents = String::new();
+        hide_platform::fs::open_physical(path)?.read_to_string(&mut contents)?;
+        Ok::<_, std::io::Error>(contents)
+    };
+    assert_eq!(read(&real.join("notes.txt")).unwrap(), "notes");
+    assert_eq!(read(&real).unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        read(&real.join("gone.txt")).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    // A folder's link needs no privilege on Windows (a junction).
+    let above = root.join("above");
+    link::create_link(&secret, &above).unwrap();
+    let refused = |path: &Path| {
+        hide_platform::fs::is_link_refusal(&read(path).expect_err("a link was followed"))
+    };
+    assert!(refused(&above.join("notes.txt")));
+    let at = root.join("link.txt");
+    if file_link(&secret.join("notes.txt"), &at) {
+        assert!(refused(&at));
+    }
+    assert!(!hide_platform::fs::is_link_refusal(
+        &read(&real.join("gone.txt")).unwrap_err()
+    ));
+    #[cfg(unix)]
+    {
+        let pipe = root.join("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(read(&pipe).unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
+}
+
+/// While the folder above a file is swapped for a link to another folder and
+/// back, over and over, a read gives the file that lies there or nothing.
+#[test]
+fn a_folder_swapped_for_a_link_while_its_file_opens_never_lends_another_file() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let outer = folder();
+    let root = identity::canonical(outer.path()).unwrap();
+    let (real, secret) = (root.join("real"), root.join("secret"));
+    for at in [&real, &secret] {
+        fs::create_dir(at).unwrap();
+    }
+    fs::write(real.join("notes.txt"), "notes").unwrap();
+    fs::write(secret.join("notes.txt"), "secret").unwrap();
+    let (aside, linked) = (root.join("aside"), root.join("linked"));
+    link::create_link(&secret, &linked).unwrap();
+    let (done, swaps) = (AtomicBool::new(false), AtomicUsize::new(0));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Windows refuses to rename a folder while a file in it is open.
+            while !done.load(Ordering::Relaxed) {
+                if fs::rename(&real, &aside).is_err() {
+                    continue;
+                }
+                if fs::rename(&linked, &real).is_ok() {
+                    swaps.fetch_add(1, Ordering::Relaxed);
+                    while fs::rename(&real, &linked).is_err() {}
+                }
+                while fs::rename(&aside, &real).is_err() {}
+            }
+        });
+        let (mut asked, mut lent) = (0, None);
+        while lent.is_none() && (asked < 2000 || swaps.load(Ordering::Relaxed) < 50) {
+            asked += 1;
+            let mut contents = String::new();
+            if let Ok(mut file) = hide_platform::fs::open_physical(&real.join("notes.txt"))
+                && file.read_to_string(&mut contents).is_ok()
+                && contents != "notes"
+            {
+                lent = Some(contents);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(lent, None);
+    });
+}
+
 #[test]
 fn a_stamp_holds_through_a_read_and_moves_with_a_write() {
     let outer = folder();

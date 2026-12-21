@@ -238,6 +238,20 @@ describe("ExternalFiles", () => {
     expect(await files.readPart(id, "secret.md", 1024)).toEqual({ failure: "outside_folder" });
   });
 
+  it("gives nothing of an awake file that turned into something its viewer does not show", async () => {
+    const files = remembered();
+    const shot = file("turned/shot.png", "png");
+    const note = file("turned/note.md", "words");
+    const [image, text] = [files.grant(shot, "image")!, files.grant(note, "text")!];
+    fs.writeFileSync(shot, MACH_O);
+    fs.writeFileSync(note, "%PDF-1.7\n");
+    // Judged by the file's first bytes whatever part was asked for.
+    expect(await files.readPart(image.id, null, 1024)).toEqual({ failure: "changed" });
+    expect(await files.readPart(text.id, null, 2)).toEqual({ failure: "changed" });
+    fs.writeFileSync(note, "words again");
+    expect(await files.readPart(text.id, null, 5)).toEqual({ bytes: new Uint8Array(Buffer.from("words")), total: 11 });
+  });
+
   it("lets an HTML page's files come from its folder alone, links resolved, while the grant lasts (D-03)", () => {
     const files = remembered();
     const page = file("site/index.html", "<p>hi</p>");

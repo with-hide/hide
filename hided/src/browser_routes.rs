@@ -205,16 +205,20 @@ impl PageSources for MachinePages {
         file: Option<&str>,
         limit: u64,
     ) -> Result<OutsideBytes, &'static str> {
-        self.outside.read(grant, file, limit).map_err(|reason| {
-            hide_core::diagnostic!(serde_json::json!({
-                "component": "browser_routes", "kind": "outside_read.refused",
-                "grant": grant, "reason": reason,
-            }));
-            match reason.as_str() {
-                "browser_control_busy" => "browser_control_busy",
-                _ => "file_unavailable",
-            }
-        })
+        // The core names a screen no grant but an agent's own open's
+        // (`browser_route_source`).
+        self.outside
+            .read(grant, true, file, limit)
+            .map_err(|reason| {
+                hide_core::diagnostic!(serde_json::json!({
+                    "component": "browser_routes", "kind": "outside_read.refused",
+                    "grant": grant, "reason": reason,
+                }));
+                match reason.as_str() {
+                    "browser_control_busy" => "browser_control_busy",
+                    _ => "file_unavailable",
+                }
+            })
     }
 }
 
