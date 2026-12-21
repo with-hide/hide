@@ -3380,6 +3380,46 @@ mod tests {
         assert_eq!(operator["context"], "");
     }
 
+    /// Reproduction for handed-truth: when the store processes a prompt hook's
+    /// pull after the hook timed out, was killed, or lost its connection before
+    /// printing the letter (so no confirmation and no owed confirmation file
+    /// exists), the letter must remain pending and unconfirmed and be belled
+    /// again without `hide inbox`.
+    #[test]
+    fn an_unconfirmed_pull_does_not_mark_the_letter_delivered_and_rings_again() {
+        let bell = Bell::start(json!({}));
+        let home = tempfile::tempdir().unwrap();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            guard.install_delivery_client(bell.client.clone());
+            guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                home.path().to_path_buf(),
+            ))));
+        }
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(bell.typed().len(), 1);
+        // The store processes the prompt hook's pull, while the hook itself
+        // gave up before printing (no Command::Confirm and no owed record).
+        let pulled = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(pulled["ids"], json!([bell.letter]));
+        // The bell's turn ends and the quiet period passes.
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start + 10,
+        );
+        let settled = start + 10 + super::INPUT_QUIET_MS + 1_000;
+        bell.pass(&mut doorbell, settled);
+        assert_eq!(
+            bell.typed().len(),
+            2,
+            "an unconfirmed pull must not suppress the next bell"
+        );
+        assert_eq!(letter_state(&bell), (State::Pending, Some(false)));
+    }
+
     /// The state of `bell`'s letter and whether its receipt came.
     fn letter_state(bell: &Bell) -> (State, Option<bool>) {
         let guard = bell.runtime.lock().unwrap();
