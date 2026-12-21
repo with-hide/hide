@@ -3146,9 +3146,7 @@ async fn scoped_client_loop(
                                                     &outside_files,
                                                     &path,
                                                     page,
-                                                    || {
-                                                        desktop_renderers.load(Ordering::SeqCst) > 0
-                                                    },
+                                                    || desktop_renderers.load(Ordering::SeqCst) > 0,
                                                     || seen.phone(),
                                                 )
                                                 .map_err(|(reason, next_action)| {
@@ -7106,9 +7104,7 @@ impl Seen<'_> {
 
     /// Whether a phone that is still let in is paired.
     pub(crate) fn phone(&self) -> bool {
-        *self
-            .phone
-            .get_or_init(|| (self.screens.phone_let_in)())
+        *self.phone.get_or_init(|| (self.screens.phone_let_in)())
     }
 
     /// A pane's query told only what can show its pages now.

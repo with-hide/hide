@@ -669,7 +669,12 @@ fn an_open_with_no_screen_attached_moves_nothing_the_next_window_shows() {
     open(&mut runtime, &checkout, &directory, "a.md");
     view_event(&mut runtime, serde_json::json!({"open": true}));
     runtime.sync_workspace_view();
-    let called = runtime.snapshot.workspace_view.as_ref().unwrap().lane_called;
+    let called = runtime
+        .snapshot
+        .workspace_view
+        .as_ref()
+        .unwrap()
+        .lane_called;
     let active = runtime.snapshot.editor.active_tab_id.clone();
     runtime.ui_attached = false;
     control_file(&mut runtime, "w-order:t1:p", &directory, "b.md", "alone");

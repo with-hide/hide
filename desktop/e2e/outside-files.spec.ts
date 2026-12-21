@@ -10,6 +10,7 @@
 // outside the test.
 
 import { expect, type ElectronApplication, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -37,8 +38,20 @@ let scratch: string | null = null;
 // A one-pixel PNG.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+/** A test whose daemon has a phone paired with it, which is someone to see what opens while no window is. */
+const PAIRED = "@paired-phone";
+
 test.beforeEach(async () => {
-  stack = await startStack("outside-files", { agents: false });
+  stack = await startStack("outside-files", {
+    agents: false,
+    prepare: (_fixture, prepared) => {
+      if (!test.info().tags.includes(PAIRED)) return;
+      const now = Date.now();
+      const phone = { id: "phone", name: "iPhone", credential_sha256: createHash("sha256").update("phone").digest("hex"), paired_at_ms: now, last_seen_ms: now, origin: "relay" };
+      fs.mkdirSync(prepared.env.HIDE_STATE_DIR!, { recursive: true });
+      fs.writeFileSync(path.join(prepared.env.HIDE_STATE_DIR!, "phones.json"), JSON.stringify({ phones: [phone] }));
+    },
+  });
   fixture = stack.fixture;
   run = stack.run;
   scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hide-outside-")));
@@ -303,6 +316,31 @@ test("hide file open and hide browser open of outside files open External tabs b
   const grants = hostLog(run.env).filter((line) => line.event.startsWith("external."));
   expect(grants.length).toBeGreaterThan(0);
   for (const line of grants) expect(JSON.stringify(line)).not.toMatch(/cli-shot|report\.html|hide-outside-/);
+});
+
+// @platform: hided grants the file by its own system's paths, and the app takes the grant over by the same spelling.
+test("outside files opened with no window, for a paired phone to see, go on as tabs of the window that opens later", { tag: ["@platform", PAIRED] }, async () => {
+  const notes = path.join(scratch!, "unwatched.txt");
+  fs.writeFileSync(notes, "written with no window open");
+  const report = path.join(scratch!, "mockup.html");
+  fs.writeFileSync(report, "<!doctype html><title>Unwatched page</title><h1>Mockup</h1>");
+  expect(await shellHide(["file", "open", notes])).toMatchObject({ ok: true });
+  expect(await shellHide(["browser", "open", report])).toMatchObject({ ok: true });
+
+  // The window that opens holds both tabs, each asleep until it is shown, and closes neither as it names its files.
+  const { page } = await start();
+  await showExplorer(page);
+  await outsideTab(page, "unwatched.txt").click({ timeout: 20_000 });
+  await expect(outsideTab(page, "unwatched.txt")).toHaveAttribute("data-external", "held");
+  await expect(page.locator("[data-external-text] .cm-content")).toHaveText("written with no window open");
+  await outsideTab(page, "mockup.html").click();
+  await expect.poll(() => pageEval<string>("Unwatched page", "document.querySelector('h1').textContent"), { timeout: 20_000 }).toBe("Mockup");
+  await screenshot(page, "outside-opened-with-no-window");
+  // The window's own open of the same file is the same grant, so it comes to the same tab.
+  expect(await shellHide(["file", "open", notes])).toMatchObject({ ok: true });
+  await expect(page.locator("[data-external-text] .cm-content")).toHaveText("written with no window open");
+  await expect(outsideTab(page, "unwatched.txt")).toHaveCount(1);
+  for (const line of hostLog(run.env).filter((line) => line.event.startsWith("external."))) expect(JSON.stringify(line)).not.toMatch(/unwatched|mockup|hide-outside-/);
 });
 
 // macOS only: the fixture agent (`agentPane`) has not been started in a

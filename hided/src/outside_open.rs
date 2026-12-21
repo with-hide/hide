@@ -92,7 +92,10 @@ pub(crate) enum Place {
     Window(Option<(String, PathBuf, ExternalKind)>),
     /// hided granted it and holds the place already, kept through the open
     /// by this; and the grant it forgot to make room, whose tab is to close.
-    Here(#[allow(dead_code, reason = "held for its drop")] Here, Option<String>),
+    Here(
+        #[allow(dead_code, reason = "held for its drop")] Here,
+        Option<String>,
+    ),
 }
 
 const NO_WINDOW: Failure = (

@@ -417,11 +417,9 @@ pub async fn follow(
             () = tokio::time::sleep(FORGET_EVERY), if any => {}
         }
         let (files, core) = (Arc::clone(&files), Arc::clone(&core));
-        any = tokio::task::spawn_blocking(move || {
-            files.forget_closed(|| core.outside_grants())
-        })
-        .await
-        .unwrap_or(false);
+        any = tokio::task::spawn_blocking(move || files.forget_closed(|| core.outside_grants()))
+            .await
+            .unwrap_or(false);
     }
 }
 
@@ -452,8 +450,8 @@ fn judge_first(path: &Path, page: bool) -> Result<(PathBuf, ExternalKind), &'sta
         .read_to_end(&mut head)
         .and_then(|_| opened.metadata());
     let total = read.map_err(|error| not_opened(&error))?.len();
-    let kind = viewer_of(&real, &head, total.max(head.len() as u64), !page)
-        .ok_or("unsupported_kind")?;
+    let kind =
+        viewer_of(&real, &head, total.max(head.len() as u64), !page).ok_or("unsupported_kind")?;
     if page && kind != ExternalKind::Html {
         return Err("not_html");
     }
@@ -649,8 +647,11 @@ pub(crate) mod tests {
     /// place held before staying.
     pub(crate) fn hold(files: &OutsideFiles, byte: char, path: &Path, kind: ExternalKind) {
         let grant = byte.to_string().repeat(32);
-        let mut live: HashMap<String, bool> =
-            files.held().keys().map(|grant| (grant.clone(), true)).collect();
+        let mut live: HashMap<String, bool> = files
+            .held()
+            .keys()
+            .map(|grant| (grant.clone(), true))
+            .collect();
         live.insert(grant.clone(), true);
         files.hold(grant, canonical(path).unwrap(), kind, || live);
     }
@@ -947,11 +948,7 @@ pub(crate) mod tests {
         let source = granted(&files, &page, false).unwrap_or_else(|why| panic!("{why:?}"));
         assert_ne!(source.grant, shown.grant);
         assert_eq!(source.kind, ExternalKind::Text);
-        let bytes = |grant: &str| {
-            files
-                .read(grant, true, None, 1024)
-                .map(|read| read.bytes)
-        };
+        let bytes = |grant: &str| files.read(grant, true, None, 1024).map(|read| read.bytes);
         assert_eq!(bytes(&shown.grant), Ok(b"<p>page</p>".to_vec()));
 
         // While an open is under way its place stays though the core names no
@@ -996,10 +993,7 @@ pub(crate) mod tests {
             refused(place.path(), false),
             Some(NotGranted::Because("unsupported_kind"))
         );
-        assert_eq!(
-            refused(&notes, true),
-            Some(NotGranted::Because("not_html"))
-        );
+        assert_eq!(refused(&notes, true), Some(NotGranted::Because("not_html")));
         assert_eq!(
             files.grant("notes.txt", false, || false).err(),
             Some(NotGranted::Because("invalid_path"))
