@@ -127,6 +127,10 @@ impl Runtime {
         pick: crate::model::DeskSelection,
     ) -> Result<bool, &'static str> {
         let agent = pick.agent.ok_or("agent_not_ready")?;
+        if self.desk_away_leads(thread) {
+            // Its agent is its bot's, on that device.
+            return Err("agent_not_ready");
+        }
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         if line.agent == Some(agent) {
             let Some(line) = self.desk.threads.line_mut(thread) else {

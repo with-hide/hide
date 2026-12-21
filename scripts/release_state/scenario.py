@@ -351,6 +351,26 @@ class Scenario:
         # retired-spellings: kept to here
         return f"core-a -> core:{device}:agent:{agent} (request)"
 
+    def away_bot(self):
+        """A Hide Bot thread the operator opened with `@` of a bot of a
+        machine paired with the core (PRD bot-other-device): the thread's line
+        keeps that bot's id with its device and the connection key of its
+        seat, and `desk.json` the bots that device told. The scenario pairs no
+        machine, so every release records the step as not done until a
+        generator starts a second Hide beside the core; `hide-core`'s tests
+        write these records over each released folder until then
+        (`docs/TESTING.md`, Upgrading a released state folder)."""
+        bots = ((self.daemon.snapshot() or {}).get("desk") or {}).get("device_bots") or []
+        bot = next((bot for bot in bots if not bot.get("unreachable")), None)
+        if bot is None:
+            raise NotInRelease("the core names no bot of a paired machine")
+        self.send("desk_thread_call", {"request_id": self.rid("away-bot"), "call": {"send": {
+            "bot": "hide", "text": "release state away bot", "mentions": [], "to": [bot["id"]],
+            "intent": "release-state-away-bot"}}})
+        thread = self.wait(lambda rest: next((row["number"] for row in ((rest.get("desk_threads") or {}).get("rows") or [])
+                                              if row.get("lead") == bot["id"]), None), "the thread that bot leads")
+        return f"thread {thread} is led by {bot['id']}"
+
     def memory(self):
         rest = self.daemon.snapshot()
         for device, path in ((True, DEVICE_REPO), (False, str(CORE_REPO))):
@@ -970,6 +990,7 @@ class Scenario:
             self.step("pair view of a device agent's tab", self.pair)
             self.step("a Hide Bot thread's desk with a device page", self.thread_desk)
             self.step("a bot room's device session at its right", self.bot_room_side)
+            self.step("a thread with a bot of a paired machine", self.away_bot)
             self.step("outside connections", self.connections)
             self.step("sleeping device agent", self.sleep)
             self.step("Pi on the core asleep with its pane closed", self.dormant)

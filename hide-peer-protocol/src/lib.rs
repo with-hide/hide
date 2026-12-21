@@ -13,6 +13,7 @@
 //! test fails until the two agree.
 
 pub mod addr;
+pub mod bots;
 pub mod build;
 pub mod close;
 pub mod contract;

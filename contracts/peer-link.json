@@ -54,8 +54,121 @@
       "store",
       "usage",
       "catalog",
-      "project"
+      "project",
+      "bot_call"
     ],
+    "bots": {
+      "answer_fields": [
+        "option",
+        "text",
+        "to"
+      ],
+      "bot_fields": [
+        "id",
+        "look",
+        "name",
+        "role"
+      ],
+      "call_fields": [
+        "body",
+        "bot",
+        "expect",
+        "intent",
+        "said",
+        "seat",
+        "there"
+      ],
+      "card_fields": [
+        "command",
+        "folder",
+        "id",
+        "kind",
+        "options",
+        "plan_runs",
+        "reason",
+        "runs"
+      ],
+      "card_kinds": [
+        "command",
+        "edit",
+        "read",
+        "other"
+      ],
+      "choice_fields": [
+        "id",
+        "kind",
+        "name"
+      ],
+      "choice_kinds": [
+        "allow_once",
+        "allow_always",
+        "reject_once",
+        "reject_always",
+        "other"
+      ],
+      "look_fields": [
+        "animal",
+        "color"
+      ],
+      "max_answer_bytes": 16384,
+      "max_bots": 32,
+      "max_card_runs": 16,
+      "max_card_text_bytes": 16384,
+      "max_cards": 8,
+      "max_code_bytes": 64,
+      "max_id_bytes": 128,
+      "max_live_bytes": 32768,
+      "max_name_chars": 200,
+      "max_option_id_bytes": 256,
+      "max_options": 12,
+      "max_prompt_bytes": 163840,
+      "max_reply_bytes": 262144,
+      "max_role_chars": 160,
+      "max_words_bytes": 65536,
+      "question_fields": [
+        "choices",
+        "id",
+        "text"
+      ],
+      "reply_fields": [
+        "agent",
+        "reason",
+        "state",
+        "text",
+        "worked_ms"
+      ],
+      "reply_states": [
+        "done",
+        "stopped"
+      ],
+      "said_fields": [
+        "bot",
+        "call",
+        "from",
+        "prompt",
+        "text",
+        "thread"
+      ],
+      "seat_now_fields": [
+        "agent",
+        "cards",
+        "effort",
+        "model",
+        "question",
+        "state",
+        "words"
+      ],
+      "seat_states": [
+        "waiting",
+        "thinking",
+        "asking",
+        "resting"
+      ],
+      "speaker_fields": [
+        "id",
+        "name"
+      ]
+    },
     "items": [
       "agent",
       "pane"
@@ -68,6 +181,74 @@
     "max_work_name_chars": 160,
     "max_work_names": 128,
     "messages": {
+      "bot_answer": {
+        "fields": [
+          "answer",
+          "id",
+          "seat"
+        ],
+        "since": 1
+      },
+      "bot_lost": {
+        "fields": [
+          "id",
+          "said",
+          "seat"
+        ],
+        "since": 1
+      },
+      "bot_refused": {
+        "fields": [
+          "id",
+          "reason"
+        ],
+        "since": 1
+      },
+      "bot_reply": {
+        "fields": [
+          "id",
+          "reply",
+          "said",
+          "seat"
+        ],
+        "since": 1
+      },
+      "bot_said": {
+        "fields": [
+          "id",
+          "said",
+          "seat"
+        ],
+        "since": 1
+      },
+      "bot_seat": {
+        "fields": [
+          "id",
+          "now",
+          "seat"
+        ],
+        "since": 1
+      },
+      "bot_stop": {
+        "fields": [
+          "gone",
+          "id",
+          "seat"
+        ],
+        "since": 1
+      },
+      "bot_taken": {
+        "fields": [
+          "id"
+        ],
+        "since": 1
+      },
+      "bots": {
+        "fields": [
+          "bots"
+        ],
+        "since": 1
+      },
       "call": {
         "fields": [
           "ask",
@@ -440,7 +621,8 @@
       "notice_state",
       "agent_catalog",
       "project_kind",
-      "peer_update"
+      "peer_update",
+      "bot_talk"
     ],
     "fields": [
       "build",

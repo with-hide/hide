@@ -103,6 +103,17 @@ impl CoreLink for Wire {
         Ok(serde_json::to_vec(&export).unwrap())
     }
 
+    /// A bot's call counted by the other core, as its owner thread runs it.
+    fn bot_call(&self, _: &str, call: Value, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        let call = serde_json::from_value(call).map_err(|_| "invalid_request")?;
+        there
+            .lock()
+            .unwrap()
+            .desk_away_called(&self.here, &call)
+            .map(|(value, _)| value)
+    }
+
     fn outbox_moved(&self) {
         self.moved.fetch_add(1, Ordering::SeqCst);
     }

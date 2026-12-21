@@ -1745,6 +1745,10 @@ impl crate::core_calls::CoreLink for HostCore {
     fn catalog(&self, _: &str, _: Duration) -> Result<Value, String> {
         unreachable!("a start with a parent asks only about its folder")
     }
+    fn bot_call(&self, _: &str, _: Value, _: Duration) -> Result<Value, String> {
+        Err("machine_unavailable".into())
+    }
+
     fn outbox_moved(&self) {}
 }
 

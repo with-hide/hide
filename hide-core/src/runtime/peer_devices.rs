@@ -23,9 +23,9 @@ fn held(machine: &PeerMachine) -> bool {
     )
 }
 
-/// The machines whose told work is held at once. One more is refused and
-/// recorded.
-const MAX_TOLD: usize = 16;
+/// The machines whose told work, and whose told bots, are held at once. One
+/// more is refused and recorded.
+pub(super) const MAX_TOLD: usize = 16;
 
 fn active(machine: &PeerMachine) -> bool {
     machine.opens == Some(PeerOpens::Active)

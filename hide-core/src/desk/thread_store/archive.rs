@@ -456,6 +456,7 @@ fn gap(id: u64) -> DeskItem {
         notice: DeskNotice::HistoryGap,
         agent: None,
         detail: None,
+        bot: None,
     }
 }
 
@@ -713,6 +714,7 @@ impl ThreadBody {
             },
             queued: Vec::new(),
             settled_ask: self.settled_ask,
+            heard: Vec::new(),
         }
     }
 

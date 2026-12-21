@@ -77,6 +77,11 @@ pub struct PhoneBots {
     /// be posted or read.
     #[serde(skip_serializing_if = "is_false")]
     pub unreadable: bool,
+    /// The bots of the devices this computer opens, which the box's `@` lists
+    /// after its own (`DeskSnapshot::device_bots`, PRD bot-other-device);
+    /// absent while none and from a computer before them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub device_bots: Vec<crate::model::DeskDeviceBot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -243,6 +248,13 @@ pub struct PhoneThreadRow {
     pub participants: Vec<crate::model::DeskThreadParticipant>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub talk: Option<crate::model::DeskThreadTalk>,
+    /// The bots of other devices it names, and the device it waits for to
+    /// connect again, as the desktop's row (PRD bot-other-device); absent
+    /// otherwise, so an older phone reads past them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub device_bots: Vec<crate::model::DeskDeviceBot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconnecting: Option<crate::model::DeskReconnecting>,
     /// Moves on every change of the thread, so a phone holding its page
     /// reads it again.
     pub rev: u64,
@@ -324,6 +336,13 @@ pub struct PhoneBotAsk {
     pub in_thread: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// `asker` when it is a bot of another device, and whether Hide asks
+    /// about work that went when that device stopped, as the desktop's line
+    /// (PRD bot-other-device); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_bot: Option<crate::model::DeskDeviceBot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost: Option<crate::model::DeskLostWork>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -449,7 +468,8 @@ impl PhoneBots {
             + wire_len(&agents)
             + wire_len(&added_agents)
             + wire_len(&asks)
-            + wire_len(&resting);
+            + wire_len(&resting)
+            + wire_len(&desk.device_bots);
         let budget = LIST_BUDGET.saturating_sub(beside);
         let dropped_sources = fit(&mut sources, budget);
         if dropped_sources > 0 {
@@ -478,6 +498,7 @@ impl PhoneBots {
             asks,
             resting,
             unreadable: threads.unreadable,
+            device_bots: desk.device_bots.clone(),
         }
     }
 
@@ -623,6 +644,8 @@ impl PhoneThreadRow {
             lead: row.lead.clone(),
             participants: row.participants.clone(),
             talk: row.talk.clone(),
+            device_bots: row.device_bots.clone(),
+            reconnecting: row.reconnecting.clone(),
             rev: row.rev,
         }
     }
@@ -639,6 +662,8 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         asker: ask.asker.clone(),
         in_thread: ask.in_thread,
         more: ask.more,
+        device_bot: ask.device_bot.clone(),
+        lost: ask.lost,
     }
 }
 
@@ -774,6 +799,7 @@ mod tests {
             bots,
             spoken_posts: true,
             bot_talk: true,
+            device_bots: Vec::new(),
         }
     }
 
@@ -858,7 +884,77 @@ mod tests {
             lead: None,
             participants: Vec::new(),
             talk: None,
+            device_bots: Vec::new(),
+            reconnecting: None,
         }
+    }
+
+    /// PRD bot-other-device 4 (옛 버전): the fields for bots of other devices
+    /// stand only where there is one, so an older phone and an older Mac's
+    /// window read every other frame as they did; where there is one the
+    /// phone gets the desktop's own.
+    #[test]
+    fn bots_of_other_devices_add_no_field_where_there_are_none_and_reach_the_phone_where_there_are()
+    {
+        const NEW: [&str; 5] = [
+            "\"device_bots\"",
+            "\"reconnecting\"",
+            "\"device_bot\"",
+            "\"lost\"",
+            "\"unreachable\"",
+        ];
+        let plain = desk(true, vec![bot("hide", true)]);
+        let section = DeskThreadsSection {
+            rows: vec![row(1, "hide")],
+            ..DeskThreadsSection::default()
+        };
+        let phone = PhoneBots::project(Some(&plain), Some(&section));
+        for wire in [
+            serde_json::to_string(&plain).unwrap(),
+            serde_json::to_string(&section).unwrap(),
+            serde_json::to_string(&phone).unwrap(),
+        ] {
+            for field in NEW {
+                assert!(!wire.contains(field), "{field} in {wire}");
+            }
+        }
+
+        let there = crate::model::DeskDeviceBot {
+            id: "core:mini:bot:b3".into(),
+            device_id: "mini".into(),
+            device: "맥미니".into(),
+            name: "빌드".into(),
+            look: None,
+            role: Some("밤마다 빌드해요.".into()),
+            unreachable: Some(crate::model::DeskBotUnreachable::NotConnected),
+        };
+        let desk = DeskSnapshot {
+            device_bots: vec![there.clone()],
+            ..plain
+        };
+        let waits = crate::model::DeskReconnecting {
+            device_id: "mini".into(),
+            device: "맥미니".into(),
+        };
+        let section = DeskThreadsSection {
+            rows: vec![DeskThreadRow {
+                lead: Some(there.id.clone()),
+                device_bots: vec![there.clone()],
+                reconnecting: Some(waits.clone()),
+                ..row(1, "hide")
+            }],
+            ..DeskThreadsSection::default()
+        };
+        let phone = PhoneBots::project(Some(&desk), Some(&section));
+        assert_eq!(phone.device_bots, std::slice::from_ref(&there));
+        assert_eq!(phone.rows[0].device_bots, [there]);
+        assert_eq!(phone.rows[0].reconnecting, Some(waits));
+        assert_eq!(
+            serde_json::to_value(&phone.device_bots).unwrap(),
+            serde_json::json!([{"id": "core:mini:bot:b3", "device_id": "mini",
+                "device": "맥미니", "name": "빌드", "role": "밤마다 빌드해요.",
+                "unreachable": "not_connected"}])
+        );
     }
 
     /// mission-135: what a thread's sessions made reaches the phone without
@@ -1013,6 +1109,8 @@ mod tests {
                 more: false,
                 asker: None,
                 in_thread: None,
+                device_bot: None,
+                lost: None,
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
@@ -1106,6 +1204,8 @@ mod tests {
             more: false,
             asker: None,
             in_thread: None,
+            device_bot: None,
+            lost: None,
         };
         let threads = DeskThreadsSection {
             rows: vec![row(4, "hide")],
@@ -1384,6 +1484,8 @@ mod tests {
                 more: false,
                 asker: None,
                 in_thread: None,
+                device_bot: None,
+                lost: None,
             }],
             ..DeskThreadsSection::default()
         };

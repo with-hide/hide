@@ -9316,6 +9316,7 @@
                 "composer_not_empty",
                 "composer_unconfirmed",
                 "desk_conversation_only",
+                "desk_bot_other_device",
                 "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
@@ -9398,6 +9399,7 @@
                 "composer_not_empty",
                 "composer_unconfirmed",
                 "desk_conversation_only",
+                "desk_bot_other_device",
                 "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
@@ -14548,6 +14550,7 @@
                 "desk_ask_not_bot",
                 "desk_pane_not_own",
                 "desk_ask_unsaved",
+                "desk_ask_other_device",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -14565,6 +14568,14 @@
             ],
             "command": "thread call",
             "options": [
+                {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
                 {
                     "name": "--body",
                     "required": true,
@@ -14620,7 +14631,12 @@
                 "desk_threads_unreadable",
                 "desk_conversation_unreadable",
                 "message_size",
-                "desk_thread_unsaved"
+                "desk_thread_unsaved",
+                "device_unavailable",
+                "device_not_permitted",
+                "update_needed",
+                "desk_call_third_device",
+                "desk_queued_full"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -15321,7 +15337,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:4cdbe561bc8ec2015c3d675315b027d5afbf09c2a3b552843aee0015092ba53b",
+    "digest": "sha256:31f56243766b82f885784be0ce18aa0435211ebc60fa3803bfc482e22134dbc4",
     "envelopes": {
         "access": {
             "answer": "value",

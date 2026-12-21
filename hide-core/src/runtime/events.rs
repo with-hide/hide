@@ -3002,6 +3002,7 @@ impl Runtime {
                     self.list_peer_work();
                     self.reconcile_peer_devices(&before);
                     self.feed_usage_sources();
+                    self.desk_peers_moved();
                 }
                 self.core_machines_told();
                 let failed = changed && self.note_peer_update_failures();
