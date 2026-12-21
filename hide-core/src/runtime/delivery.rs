@@ -3019,15 +3019,6 @@ impl Runtime {
                 let first = named
                     .as_ref()
                     .and_then(|named| self.delivery_target(named, repeated_kind(&command)));
-                // A letter that wakes a sleeping plan child waits for a place
-                // under its main's cap, and is not kept without one (PRD
-                // hide-plan-delegate B6).
-                if let (Command::Send { kind, .. }, Some(observation)) = (&command, &first)
-                    && matches!(kind.as_str(), "request" | "block")
-                    && self.asleep_route(&observation.actor).is_some()
-                {
-                    self.plan_wake_admission(&actor, &observation.actor)?;
-                }
                 if first.is_none() && !self.delivery_overflow.is_empty() {
                     return Err("capacity".into());
                 }
@@ -3035,6 +3026,35 @@ impl Runtime {
             }
             _ => None,
         };
+        // A letter that wakes a sleeping plan child, a reply to the child's
+        // own among them, waits for a place under its main's cap, and is not
+        // kept without one (PRD hide-plan-delegate B6). A retry of a stored
+        // letter asks for no new place.
+        let waking = match &command {
+            Command::Send { kind, .. } if !repeated => target
+                .as_ref()
+                .map(|target| (kind.as_str(), target.actor.clone())),
+            Command::Reply {
+                id, intent, body, ..
+            } => self.delivery_ledger.as_ref().ok().and_then(|ledger| {
+                crate::delivery::mailbox::new_reply_recipient(
+                    ledger,
+                    &actor,
+                    id,
+                    intent,
+                    body,
+                    unix_milliseconds(),
+                )
+                .map(|recipient| ("reply", recipient))
+            }),
+            _ => None,
+        };
+        if let Some((kind, recipient)) = waking
+            && crate::delivery::ledger::kind_wakes_a_sleeper(kind)
+            && self.asleep_route(&recipient).is_some()
+        {
+            self.plan_wake_admission(&actor, &recipient)?;
+        }
         // Judge the resolved recipient, including a registered alias.
         // A retry of a stored letter starts no new work.
         if !repeated
