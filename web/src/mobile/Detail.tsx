@@ -20,11 +20,14 @@ import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { wakeFailureReason, wakingLine } from "../sleep";
 import type { AgentSleep } from "../snapshot";
 import { AgentLead, copyOnPhone, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
+import type { AskLine } from "../components/open-asks";
+import { AnswerBand } from "../components/desk/post-menu";
+import { sessionAnswer } from "../deskQuote";
 import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { QuickKeys } from "./QuickKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
@@ -101,6 +104,8 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const [composing, setComposing] = useState(false);
   // The words being written, kept here so the bar keeps them as it moves between the conversation, which hands it its tray, and the other tabs.
   const [text, setText] = useState("");
+  // The question of the tray the next reply answers (`답하기`), for the agent it was pressed on.
+  const [question, setQuestion] = useState<{ agent: string; id: string; text: string } | null>(null);
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
   const folded = usePhone((s) => s.folded);
@@ -128,11 +133,19 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const unlisted = gone && !onTerminal;
   const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
   const offline = unreachable && !connected;
+  const open = detail ? `${detail.key.device_id}|${detail.key.pane_id}` : null;
+  const answers = question !== null && question.agent === open && showsConversation ? question : null;
+  const answerQuestion = (ask: AskLine | null) => {
+    setQuestion(ask && open ? { agent: open, id: ask.id, text: ask.text } : null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-phone-reply]")?.focus());
+  };
   // The reply bar, every tab's; over the conversation it takes the tray the conversation hands it, directly over its field.
   const bar = (tray: ReactNode) => (
     <ReplyBar
       text={text}
       setText={setText}
+      answers={answers}
+      onAnswers={answerQuestion}
       disabled={gone || !connected || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
       keys={!showsConversation && tab !== "looks"}
@@ -209,7 +222,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
       ) : conversation ? (
-        <SessionConversation conversation={conversation} agent={agent ?? null} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || !connected || sleep !== null} bar={bar} />
+        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || !connected || sleep !== null} bar={bar} />
       ) : (
         <div className="min-h-0 flex-1 bg-background px-lg py-md">
           <p className="text-body text-muted-foreground">{t("mobile.loading")}</p>
@@ -429,7 +442,7 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
  * (`open_asks`), the Views not looked at yet (볼 것's list, opening on 볼 것) and what it still runs, a running child opening its
  * detail. A pull to the top reads the page before.
  */
-function SessionConversation({ conversation, agent, ask, disabled, bar }: { conversation: Conversation; agent: PhoneAgent | null; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
+function SessionConversation({ conversation, agent, answering, onAnswer, ask, disabled, bar }: { conversation: Conversation; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const { before } = conversation;
   // The phone holds at most `MAX_MESSAGES` messages and reads no page past them: the conversation then has nothing more to
@@ -443,6 +456,9 @@ function SessionConversation({ conversation, agent, ask, disabled, bar }: { conv
   const running = usePhone((s) => s.detail?.running ?? null);
   const key = usePhone((s) => s.detail?.key ?? null);
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
+  // A computer that puts no session's question away from the phone shows no `×`.
+  const folds = usePhone((s) => s.sessionAskFolds);
+  const answersLines = usePhone((s) => s.answer);
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const working = agent ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
@@ -488,6 +504,13 @@ function SessionConversation({ conversation, agent, ask, disabled, bar }: { conv
         inputBox={bar}
         ask={ask ? <AskCard ask={ask} disabled={disabled} /> : null}
         asks={agent?.open_asks}
+        // The question goes on a line of its own before the words, which a computer of one-line replies refuses.
+        onAnswer={answersLines ? onAnswer : undefined}
+        answering={answering}
+        onAsk={folds && key ? (id, status) => {
+          if (status === "dismissed" && answering === id) onAnswer(null);
+          foldSessionAsk(key, id, status);
+        } : undefined}
         views={views}
         onReachTop={older ? loadOlder : undefined}
         olderLeft={older}
@@ -552,7 +575,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, disabled, about, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, answers, onAnswers, disabled, about, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [composing, setComposingHere] = useState(false);
   const setComposing = (next: boolean) => {
@@ -564,6 +587,8 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
   const error = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
+  const clearAnswers = useRef(() => onAnswers(null));
+  clearAnswers.current = () => onAnswers(null);
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
   const filesReady = files.every((file) => file.state === "ready");
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
@@ -577,11 +602,13 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
   useEffect(
     () =>
       onReplyResult((ok) => {
-        if (ok) setText("");
+        if (!ok) return;
+        setText("");
+        clearAnswers.current();
       }),
     [],
   );
-  const reply = about ? replyAbout(about.name, text) : text;
+  const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text;
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
   const blocked = disabled || pending !== null;
   const shown = tooLong ? inputFailure("too_long", lines) : error;
@@ -596,6 +623,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
             <LeftoverStrip leftover={leftover} touch disabled={blocked} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
           </div>
         ) : null}
+        {answers ? <div className="pb-sm"><AnswerBand line={answers.text} size="phone" onRemove={() => onAnswers(null)} /></div> : null}
         {takesFiles ? (
           <>
             <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />
@@ -611,7 +639,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
           onSubmit={() => sendReply(reply)}
           lines={lines}
           placeholder={
-            about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
+            answers ? t("desk.asks.write") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
           disabled={disabled}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}

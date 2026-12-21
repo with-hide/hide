@@ -25,6 +25,7 @@ export const BOT_AUTOMATION_SCENES = [
   { state: "quiet", label: "S5 · 조용한 회차: 스레드 170 안에서 날짜 줄과 접힌 한 줄" },
   { state: "call", label: "S7 ② · 매번 울리기: 메인 맨 아래 ◷ 울림 카드, [했어] [30분 뒤에 다시]" },
   { state: "asks", label: "S12 ① · 로그인 풀림: 메인 맨 아래 ↻ 물음, 스레드 170 안의 같은 물음" },
+  { state: "answer", label: "답하기 · 스레드 하나를 깨우는 자동화 둘, 질문 카드는 하나: 답하기가 입력칸에 띠를 놓고 ×가 치워요" },
   { state: "stopped", label: "S13 ② · 못 봄 세 번: 메인 맨 아래 멈춤 물음 [다시 켜기] [스레드로]" },
   { state: "groups", label: "S16 ② · 자동화 탭: 할 말 있음 · 켜짐(다음 도는 순) · 꺼짐(켜기) · 끝남(접힘)" },
   { state: "overview", label: "S17 ① · 개요: 지금, 다가오는 자동화 셋" },
@@ -153,6 +154,15 @@ function sceneCase(state: SceneState, now: number): Case {
       const call = automation("tax", "세무사 서류 보내기", { schedule: { kind: "once", date: "2026-12-24", time: "09:00" }, reads_as: { kind: "once", date: "2026-12-24", time: "09:00" }, notify: "call", next_run_at_unix_ms: now + 5 * DAY });
       const ended = [1, 2, 3, 4].map((index) => automation(`ended-${index}`, `지난 일 ${index}`, { thread: { number: 100 + index, bot: BOT, state: "done" }, ended_at_unix_ms: now - index * DAY }));
       return { ...base, automations: [asking, found, clicks, quiet, publish, off, call, ep03, ...ended] };
+    }
+    case "answer": {
+      const thread = { number: 121, bot: BOT, state: "asking" as const, ask: { id: "desk:121:3", question: "지난 영상 댓글 정리도 매주 같이 할까요?", at_ms: at(3) } };
+      return {
+        ...base,
+        items: [...talk, user(3, at(12), "광고 예산은 매일 봐 줘"), reply(4, at(11), "매일 10시에 보고, 볼 게 있으면 여기에 알려 드릴게요.")],
+        rows: [...base.rows, row(121, now, "광고 예산 점검", { state: "asking", mark: "turn" })],
+        automations: [ads, automation("budget", "광고 예산 점검", { schedule: daily("10:00"), reads_as: daily("10:00"), thread }), automation("report", "광고 주간 보고", { schedule: daily("11:00"), reads_as: daily("11:00"), thread })],
+      };
     }
     case "overview":
       return {

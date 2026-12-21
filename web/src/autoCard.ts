@@ -250,8 +250,8 @@ export function rowWhen(automation: AutoFacts, words: Words): string {
  * thread asking, the automation's own call, or an automation stopped for a person, with no words of an AI's.
  */
 export type BottomAsk =
-  | { kind: "ask"; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
-  | { kind: "call"; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
+  | { kind: "ask"; id: string | null; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
+  | { kind: "call"; id: string | null; automation: AutoFacts; thread: number; item: number | null; question: string; choices: readonly string[]; at: number }
   | { kind: "stop"; automation: AutoFacts; thread: number | null; question: string; at: number };
 
 /** When its newest run started, 0 for one that never ran. */
@@ -274,7 +274,7 @@ export function bottomAsks(automations: readonly AutoFacts[], bot: string, t: Tr
     if (thread && thread.bot === bot && thread.ask) {
       if (asker.get(thread.number) !== automation) continue;
       const ask = thread.ask;
-      asks.push({ kind: ask.call ? "call" : "ask", automation, thread: thread.number, item: ask.item ?? null, question: ask.question, choices: ask.choices ?? [], at: ask.at_ms });
+      asks.push({ kind: ask.call ? "call" : "ask", id: ask.id ?? null, automation, thread: thread.number, item: ask.item ?? null, question: ask.question, choices: ask.choices ?? [], at: ask.at_ms });
     } else if (automation.paused && !quietPause(automation.paused.reason) && automation.paused.reason === "unchecked" && (thread?.bot ?? bot) === bot) {
       const note = automation.outcomes?.last?.note;
       asks.push({ kind: "stop", automation, thread: thread?.number ?? null, question: note ? t("autoCard.stop.because", { note }) : t("autoCard.stop.plain"), at: automation.paused.at_unix_ms });
