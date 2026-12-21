@@ -273,12 +273,12 @@ test("a guest whose device is away is still picked with @, and what it is told g
     await (await tell("어젯밤 빌드도 봐 줘")).send();
     await expect.poll(fromBuild, { timeout: 30_000 }).toBe(1); // wait-ok: the seat on the other device answers
     await stack.away(async () => {
-      await expect(side.locator("[data-desk-drop]")).toBeVisible({ timeout: 30_000 }); // wait-ok: this Hide sees the other one gone
       const { row, send } = await tell("끝나면 크기도 알려 줘");
-      await expect(row.locator("[data-desk-mention-bot-role]")).toContainText("연결되면 전할게요");
+      await expect(row.locator("[data-desk-mention-bot-role]")).toContainText("연결되면 전할게요", { timeout: 30_000 }); // wait-ok: this Hide sees the other one gone
       await screenshot(page, "device-bot-6-guest-away");
       await send();
       await expect(side.locator("[data-desk-message-mine]").filter({ hasText: "끝나면 크기도 알려 줘" })).toBeVisible();
+      await expect(side.locator("[data-desk-drop]"), "the thread waits for the device now").toBeVisible();
     });
     await expect.poll(fromBuild, { timeout: 60_000 }).toBe(2); // wait-ok: the device is back and its seat answers the message that waited
     // One more message and its answer follow it, so a second sending of the first would have been answered by now.
