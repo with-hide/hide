@@ -260,7 +260,8 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
         | Hold::ComposerUnread
         | Hold::Rides
         | Hold::Queued
-        | Hold::Background => None,
+        | Hold::Background
+        | Hold::OwedConfirmations => None,
     }
 }
 
