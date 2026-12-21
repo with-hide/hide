@@ -3475,6 +3475,12 @@ mod tests {
             }
         }
 
+        /// The hook never kept its confirmation.
+        fn forget(&self) {
+            let folder = hide_agent_hooks::owed::folder_in(&self.records);
+            std::fs::remove_file(folder.join("recipient.json")).unwrap();
+        }
+
         /// Whether the pane's machine still keeps the confirmation.
         fn kept(&self) -> bool {
             hide_agent_hooks::owed::folder_in(&self.records)
@@ -3518,6 +3524,37 @@ mod tests {
         assert_eq!(letter_state(&owing.bell), (State::Delivered, Some(true)));
         assert!(!owing.kept());
         assert_eq!(owing.bell.typed().len(), 1, "no second bell");
+    }
+
+    /// A handover whose hook printed nothing, as one whose pull timed out
+    /// before the store answered it (issue 4160's review, PR 4257): the
+    /// pane's machine keeps no confirmation, so once the pane rested the
+    /// letter is belled again like one never handed over, three bells at
+    /// most.
+    #[test]
+    fn a_letter_whose_handover_never_reached_the_agent_is_belled_again() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        let owing = Owing::start(Vec::new());
+        owing.forget();
+        let bell = &owing.bell;
+        let mut doorbell = Doorbell::default();
+        let mut at = owing.later;
+        for bells in 2..=BELLS {
+            observe_turn_ended(&mut bell.runtime.lock().unwrap(), "recipient", at);
+            let rested = at + 2 + crate::delivery::INPUT_QUIET_MS;
+            bell.pass(&mut doorbell, rested);
+            bell.pass(&mut doorbell, rested + 1);
+            assert_eq!(bell.typed().len(), usize::from(bells));
+            let again = prompt_pull(bell, &bell.line().unwrap());
+            assert_eq!(again["ids"], json!([bell.letter]), "bell {bells} brings it");
+            at = rested + 60_000;
+        }
+        observe_turn_ended(&mut bell.runtime.lock().unwrap(), "recipient", at);
+        for pass in 0..3 {
+            bell.pass(&mut doorbell, at + 60_000 + pass);
+        }
+        assert_eq!(bell.typed().len(), usize::from(BELLS), "no fourth bell");
+        assert_eq!(letter_state(bell), (State::Pending, Some(false)));
     }
 
     /// A turn no read saw working, one that began and ended between two
