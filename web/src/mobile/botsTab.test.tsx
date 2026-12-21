@@ -1153,9 +1153,12 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     expect(head.querySelectorAll("[data-agent-pr]")).toHaveLength(1);
     expect(head.querySelector("[data-agent-pr]")!.textContent).toContain("3733");
     expect(head.querySelector("[data-workspace-chip], [data-desk-thread-files]")).toBeNull();
-    // `뷰 2` asks hided for the thread's 볼 것 by the thread alone, and lists what it answers as an agent's 볼 것 lists it.
-    await click("[data-phone-thread-views]");
+    // The thread's own page reads its 볼 것 by the thread alone, which its replies draw theirs from (mission-177), and `뷰 2` reads it
+    // again and lists what it answers as an agent's 볼 것 lists it.
+    const asked = () => sent().filter((message) => message.type === "thread_looks").length;
     expect(sent().filter((message) => message.type === "thread_looks")).toEqual([{ type: "thread_looks", thread: 12 }]);
+    await click("[data-phone-thread-views]");
+    expect(asked()).toBe(2);
     expect(q("[data-phone-thread-looks]")).not.toBeNull();
     await serve({ type: "looks", thread: 12, views: [{ id: "v1", kind: "doc", name: "plan.md", unseen: true, at: NOW - 5_000 }, { id: "v2", kind: "page", name: "Preview", unseen: false, at: NOW - 9_000 }], omitted: 0 });
     expect(q("[data-phone-looks]")!.getAttribute("data-phone-looks")).toBe("2");
@@ -1163,7 +1166,7 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     const looked = { ...made, outputs: made.outputs.map((one) => ({ ...one, seen: true })) };
     await serve({ ...BOTS, rows: [row(12, { made: looked })] } as ServerFrame);
     await serve({ ...BOTS, rows: [row(12, { made: looked })] } as ServerFrame);
-    expect(sent().filter((message) => message.type === "thread_looks")).toHaveLength(2);
+    expect(asked()).toBe(3);
     // A row opens its View full screen, asked by the thread and the View's id, and back returns to the list, then to the thread.
     await click('[data-phone-look="v1"]');
     const open = sent().filter((message) => message.type === "look_open").at(-1)!;

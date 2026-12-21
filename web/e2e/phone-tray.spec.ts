@@ -52,14 +52,13 @@ test("a session's conversation draws the desktop's tray over its reply bar, and 
   await both(page, "phone-tray-session-running");
   await tray.locator("[data-running-head]").tap();
 
-  // A View pressed in the tray opens full screen, as a row of 볼 것 does.
+  // A View pressed in the tray opens full screen, as a row of 볼 것 does, and its back is the conversation it was pressed in.
   await tray.locator("[data-tray-views-head]").tap();
   await tray.locator('[data-desk-view-row="v-notes"]').tap();
   await expect(page.locator("[data-phone-viewing]")).toHaveAttribute("data-phone-viewing", "release-notes.md");
   await expect(page.locator("[data-phone-detail]")).toContainText("새 단축키");
   await both(page, "phone-tray-view-open");
-  await page.locator('[data-phone-back="looks"]').tap();
-  await page.locator('[data-phone-view="conversation"]').tap();
+  await page.locator('[data-phone-back="conversation"]').tap();
 
   // The note the operator sent opens in the same viewer, read by the name Hide kept it under, and back is the conversation.
   await page.locator('[data-desk-thread-line="user"] [data-desk-attachment-open="release-notes.md"]').tap();

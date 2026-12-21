@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "fake-indexeddb/auto";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { LookRow, PhoneAgent, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
@@ -247,10 +248,11 @@ it("asks for changed files' lines one at a time by their place in the list, and 
     await press('[data-phone-look="v2"]');
     const list = last("look_open").request_id as string;
     await serve(LIST(list));
+    // The first file stands open, so its lines are asked for as the list comes (frame ②).
     await act(async () => { openLookFile(1); openLookFile(0); openLookFile(2); openLookFile(7); });
     // The computer sends one read at a time, so the others wait; a place outside the list asks nothing.
     expect(asked()).toHaveLength(1);
-    expect(asked()[0]).toEqual({ type: "look_code", request_id: expect.any(String), device_id: "local", pane_id: "w1:p1", view_id: "v2", list, file: 1 });
+    expect(asked()[0]).toEqual({ type: "look_code", request_id: expect.any(String), device_id: "local", pane_id: "w1:p1", view_id: "v2", list, file: 0 });
     const answer = async (hunks: string) => {
       const request_id = last("look_code").request_id as string;
       const size = hunks.length;
@@ -259,8 +261,8 @@ it("asks for changed files' lines one at a time by their place in the list, and 
       await serve({ type: "look_end", request_id, view_id: "v2" });
     };
     await answer(HUNK);
-    expect((await changesOnScreen()).code[1]).toMatchObject({ state: "code", lines: [{ kind: "hunk" }, { kind: "added", newLine: 1 }] });
-    expect(asked().map((message) => message.file)).toEqual([1, 0]);
+    expect((await changesOnScreen()).code[0]).toMatchObject({ state: "code", lines: [{ kind: "hunk" }, { kind: "added", newLine: 1 }] });
+    expect(asked().map((message) => message.file)).toEqual([0, 1]);
     await answer(HUNK);
     await serve({ type: "look_result", request_id: last("look_code").request_id as string, view_id: "v2", state: "binary" });
     expect((await changesOnScreen()).code[2]).toEqual({ state: "binary" });
@@ -672,6 +674,253 @@ describe("the tray over the conversation's reply bar", () => {
       await serve(conversation);
       expect(container.querySelector("[data-phone-conversation]")).not.toBeNull();
       expect(container.querySelector("[data-desk-thread-asks]")).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+});
+
+// mission-177: one viewer wherever a View is pressed, and what the phone keeps of it.
+describe("a result pressed in the conversation", () => {
+  beforeEach(() => {
+    watchResizes();
+    layOutConversation();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const OPENED: LookRow[] = [
+    { id: "o1", kind: "changes", name: "cart.ts", unseen: true, at: Date.now() - 1_000 },
+    { id: "o2", kind: "doc", name: "quote.md", unseen: true, at: Date.now() - 2_000, outside: true },
+    { id: "o3", kind: "page", name: "Payments guide", unseen: true, at: Date.now() - 3_000, url: "https://docs.example.com/start", public: true },
+    { id: "o4", kind: "doc", name: "older.md", unseen: false, at: Date.now() - 9_000 },
+  ];
+  const at = Date.now() - 60_000;
+  const words = (id: number, who: "user" | "agent", text: string) => ({ id, update: { sessionUpdate: `${who}_message_chunk` as const, content: { type: "text" as const, text }, messageId: `m${id}`, _meta: { hide: { at_ms: at + id } } } });
+  const opens = (id: number, view: string) => ({ id, update: { sessionUpdate: "tool_call" as const, toolCallId: `open-${view}`, title: "", kind: "execute" as const, status: "completed" as const } });
+  /** A turn that opened a change, a file and a page before its last words, and one since closed; the second turn opened nothing. */
+  const TURNS = {
+    type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null, sessions: {},
+    updates: [words(1, "user", "고쳐 줘"), opens(2, "o1"), opens(3, "o2"), opens(4, "gone"), words(5, "agent", "고쳤어요."), opens(6, "o3"), words(7, "user", "고마워"), words(8, "agent", "천만에요.")],
+    parts: Object.fromEntries(["o1", "o2", "o3", "gone"].map((id) => [`open-${id}`, { kind: "view", view: id === "o1" ? "diff" : "file", target: id, view_id: id }])),
+  } as ServerFrame;
+
+  async function openTurns() {
+    const phone = await openLooks(OPENED);
+    await phone.serve(TURNS);
+    await act(async () => phone.container.querySelector('[data-phone-view="conversation"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    return phone;
+  }
+
+  it("stands under the words of the turn that opened it, each as 볼 것 lists it, and one closed since has no row", async () => {
+    const { container, serve, unmount } = await openTurns();
+    try {
+      const rows = () => [...container.querySelectorAll("[data-phone-turn-look]")].map((row) => row.getAttribute("data-phone-turn-look"));
+      expect(rows()).toEqual(["o1", "o2", "o3"]);
+      const drawn = [...container.querySelectorAll<HTMLElement>("[data-thread-row]")].map((row) => row.querySelector("[data-phone-turn-looks]") ? "looks" : row.textContent);
+      const said = drawn.findIndex((text) => text?.includes("고쳤어요."));
+      expect(drawn[said + 1]).toBe("looks");
+      expect(container.querySelector('[data-phone-turn-look="o2"]')!.getAttribute("aria-label")).toBe("Not seen, quote.md, Document · Outside the project");
+      // The desktop closes one: it leaves the conversation as it leaves the list.
+      await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: OPENED.filter((row) => row.id !== "o1"), omitted: 0 });
+      expect(rows()).toEqual(["o2", "o3"]);
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens the viewer, pages through the list in its order with the ends off, and goes back to the conversation", async () => {
+    const { container, last, press, serve, unmount } = await openTurns();
+    try {
+      const pager = () => container.querySelector("[data-phone-look-pager]")!.getAttribute("data-phone-look-pager");
+      const off = (which: string) => container.querySelector<HTMLButtonElement>(`[data-phone-look-page="${which}"]`)!.disabled;
+      await press('[data-phone-turn-look="o1"]');
+      expect(last("look_open")).toMatchObject({ view_id: "o1" });
+      expect([pager(), off("previous"), off("next")]).toEqual(["1/4", true, false]);
+      await press('[data-phone-look-page="next"]');
+      expect(last("look_open")).toMatchObject({ view_id: "o2" });
+      // It is seen now, which moves it in the list and not under the reader.
+      await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: OPENED.map((row) => (row.id === "o2" ? { ...row, unseen: false } : row)), omitted: 0 });
+      expect(pager()).toBe("2/4");
+      // A page of the internet reached by paging waits for a press, and the computer is not asked for its picture.
+      await press('[data-phone-look-page="next"]');
+      expect(last("look_open")).toMatchObject({ view_id: "o2" });
+      expect(container.querySelector('[data-phone-look-state="web"]')!.textContent).toContain("https://docs.example.com/start");
+      await press('[data-phone-look-page="next"]');
+      expect([pager(), off("previous"), off("next")]).toEqual(["4/4", false, true]);
+      await press('[data-phone-back="conversation"]');
+      expect(container.querySelector("[data-phone-viewing]")).toBeNull();
+      expect(container.querySelector("[data-phone-conversation]")).not.toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens a page of the internet outside at once, seen, with no viewer over the conversation", async () => {
+    const clicked: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicked.push(this.href); });
+    const { container, socket, last, press, unmount } = await openTurns();
+    try {
+      await press('[data-phone-turn-look="o3"]');
+      expect(clicked).toEqual(["https://docs.example.com/start"]);
+      expect(last("look_seen")).toMatchObject({ view_id: "o3" });
+      expect(socket.sent.some((message) => message.type === "look_open")).toBe(false);
+      expect(container.querySelector("[data-phone-viewing]")).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+});
+
+it("draws no pager for an agent's only View", async () => {
+  const { container, press, unmount } = await openLooks([ROWS[0]!]);
+  try {
+    await press('[data-phone-look="v1"]');
+    expect(container.querySelector("[data-phone-viewing]")).not.toBeNull();
+    expect(container.querySelector("[data-phone-look-pager]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("folds each changed file, the first open with its numbered lines, and names the lines between two changes", async () => {
+  const { container, serve, last, press, unmount } = await openLooks();
+  try {
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", look_code: true });
+    await press('[data-phone-look="v2"]');
+    await serve(LIST(last("look_open").request_id as string));
+    const hunks = "@@ -18,2 +18,3 @@\n total\n-old\n+new\n+more\n@@ -32,1 +33,1 @@\n-label\n+won\n";
+    const request_id = last("look_code").request_id as string;
+    await serve({ type: "look_head", request_id, view_id: "v2", mode: "diff", size: hunks.length, total: hunks.length, truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id, seq: 0, data: base64(hunks) });
+    await serve({ type: "look_end", request_id, view_id: "v2" });
+    const file = (path: string) => container.querySelector(`[data-phone-look-file="${path}"]`)!;
+    const lines = [...file("a.ts").querySelectorAll<HTMLElement>("[data-phone-look-line], [data-phone-look-gap]")].map((line) => line.dataset.phoneLookLine ?? `gap ${line.dataset.phoneLookGap}`);
+    expect(lines).toEqual(["context", "removed", "added", "added", "gap 12", "removed", "added"]);
+    expect(file("a.ts").textContent).toContain("12 unchanged lines");
+    const fold = (path: string) => file(path).querySelector<HTMLElement>("[data-phone-look-fold]")!;
+    expect([fold("a.ts"), fold("b.ts")].map((button) => button.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
+    await act(async () => { fold("a.ts").click(); fold("b.ts").click(); });
+    expect(file("a.ts").querySelector("[data-phone-look-lines]")).toBeNull();
+    expect(last("look_code")).toMatchObject({ file: 1 });
+  } finally {
+    await unmount();
+  }
+});
+
+it("says when the day's share opens again, in the phone's own clock, with nothing to retry and the reply still there", async () => {
+  const { container, serve, last, press, socket, unmount } = await openLooks();
+  try {
+    await press('[data-phone-look="v3"]');
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(9, 0, 0, 0);
+    await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v3", state: "budget_spent", opens_at: tomorrow.getTime() });
+    const body = container.querySelector('[data-phone-look-state="budget_spent"]')!;
+    expect(body.textContent).toMatch(/You've used today's share.*opens again tomorrow at 9:00\sAM\..*keep talking/);
+    expect(container.querySelector("[data-phone-look-retry]")).toBeNull();
+    expect(container.querySelector("[data-phone-reply]")).not.toBeNull();
+    expect(socket.sent.some((message) => message.type === "look_seen")).toBe(false);
+  } finally {
+    await unmount();
+  }
+});
+
+describe("a View this phone kept", () => {
+  const DOC = "# Kept words";
+  /** Opens v1 to its words over `serve`, on a phone let in with a credential, so it is kept. */
+  async function kept() {
+    const phone = await openLooks();
+    await phone.serve({ type: "paired", credential: "phone-credential", phone_id: "phone-a", name: "Phone" });
+    const { listKept } = await import("./keptStore");
+    const { TEST_QR } = await import("./pairingPage");
+    const by = { room: TEST_QR.room, credential: "phone-credential" };
+    const read = async (text = DOC) => {
+      const request_id = phone.last("look_open").request_id as string;
+      await phone.serve({ type: "look_head", request_id, view_id: "v1", mode: "markdown", size: text.length, total: text.length, truncated: false, chunks: 1 });
+      await phone.serve({ type: "look_chunk", request_id, seq: 0, data: base64(text) });
+      await phone.serve({ type: "look_end", request_id, view_id: "v1" });
+    };
+    await phone.press('[data-phone-look="v1"]');
+    await read();
+    await vi.waitFor(async () => expect(await listKept(by)).toHaveLength(1));
+    await phone.press('[data-phone-back="looks"]');
+    const body = () => phone.container.querySelector('[data-phone-look-state="markdown"]')?.textContent ?? null;
+    const copy = () => phone.container.querySelector("[data-phone-look-copy]")?.getAttribute("data-phone-look-copy") ?? null;
+    /** Another storage turn, in which the phone reads what it kept. */
+    const settle = (check: () => void) => vi.waitFor(async () => { await act(async () => { await new Promise((done) => setTimeout(done, 5)); }); check(); });
+    return { ...phone, by, read, body, copy, settle, listKept };
+  }
+
+  it("shows at once while the computer sends it anew, which then takes its place", async () => {
+    const { press, read, body, copy, settle, last, unmount } = await kept();
+    try {
+      await press('[data-phone-look="v1"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      // Being renewed is no news, so no line says the copy is old.
+      expect(copy()).toBeNull();
+      expect(last("look_open")).toMatchObject({ view_id: "v1" });
+      await read("# Newer words");
+      expect(body()).toBe("Newer words");
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens with no connection, saying when it came, and is read anew once connected", async () => {
+    const { container, press, body, copy, settle, socket, unmount } = await kept();
+    const { patch, usePhone } = await import("./store");
+    try {
+      await act(async () => patch({ connected: false, unreachable: true }));
+      const asked = socket.sent.length;
+      await press('[data-phone-look="v1"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      expect(copy()).toBe("kept");
+      expect(container.querySelector("[data-phone-look-copy]")!.textContent).toMatch(/received \d+\D* ago$/);
+      expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.placeholder).toBe("You can reply once connected");
+      expect(socket.sent).toHaveLength(asked);
+      // One never opened has nothing to show here.
+      await press('[data-phone-look-page="next"]');
+      await settle(() => expect(container.querySelector('[data-phone-look-state="failed"]')).not.toBeNull());
+      await press('[data-phone-look-page="previous"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      await act(async () => socket.onmessage?.({ data: JSON.stringify({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" }) }));
+      expect(socket.sent.at(-1)).toMatchObject({ type: "look_open", view_id: "v1" });
+      expect(usePhone.getState().detail!.look).toMatchObject({ refreshing: true });
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("stays under an answer that brings nothing newer, and goes with one that says the View is gone", async () => {
+    const { container, press, serve, last, body, copy, settle, by, listKept, unmount } = await kept();
+    try {
+      await press('[data-phone-look="v1"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state: "budget_spent", opens_at: Date.now() + 1 });
+      expect([body(), copy()]).toEqual(["Kept words", "kept"]);
+      await press('[data-phone-back="looks"]');
+      await press('[data-phone-look="v1"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      await serve({ type: "look_result", request_id: last("look_open").request_id as string, view_id: "v1", state: "closed" });
+      expect(container.querySelector('[data-phone-look-state="closed"]')).not.toBeNull();
+      await vi.waitFor(async () => expect(await listKept(by)).toEqual([]));
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("is listed when the app opens with its computer out of reach, opens from there, and goes when the computer lets this phone go", async () => {
+    const { container, press, body, settle, serve, by, listKept, unmount } = await kept();
+    const { patch } = await import("./store");
+    try {
+      await act(async () => patch({ detail: null, groups: null, connected: false, unreachable: true, installHint: false }));
+      await settle(() => expect(container.querySelector("[data-phone-kept-looks]")).not.toBeNull());
+      await press('[data-phone-kept-looks] [data-phone-look="v1"]');
+      await settle(() => expect(body()).toBe("Kept words"));
+      await press('[data-phone-back="kept"]');
+      expect(container.querySelector("[data-phone-kept-look]")).toBeNull();
+      await serve({ type: "refused", reason: "revoked" } as ServerFrame);
+      await vi.waitFor(async () => expect(await listKept(by)).toEqual([]));
     } finally {
       await unmount();
     }
