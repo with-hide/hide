@@ -3000,6 +3000,23 @@ impl Runtime {
                 changed = true;
             }
         }
+        // A turn that waits for an adapter not in place fetches it, whatever
+        // it waits with: a message placed before the agents were looked at or
+        // before an update moved the pin, or what its sessions owe it. A
+        // failed fetch is not `NotFetched`, so this never fetches in a loop.
+        let unfetched: Vec<_> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| self.desk_goes(line))
+            .filter(|line| self.desk.threads.body(line.number).is_some())
+            .filter_map(|line| Some((line.number, self.desk_next_agent(line)?)))
+            .filter(|(_, agent)| self.desk_agent_state(*agent) == DeskAgentState::NotFetched)
+            .collect();
+        for (number, agent) in unfetched {
+            self.desk_fetch_adapter(number, agent);
+            changed = true;
+        }
         let mut wanting: Vec<_> = self
             .desk
             .threads

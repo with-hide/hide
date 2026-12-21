@@ -149,6 +149,10 @@ A project whose GitHub repository is known ends in the GitHub mark, named `owner
 The repository is the one Project Settings shows (`projectRepository` in `web/src/projectSettings.ts`): the confirmed override, else the detected one; a folder, a project with no GitHub repository and a non-GitHub remote draw no mark.
 The mark is always shown, beside the `+` and `⋯` slot that appears on hover rather than inside it, so it stays pressable while they show, and it takes the row's other controls' hover, focus ring and keyboard reach.
 Delegated children are reached through their root's tree, including work in another checkout or device.
+Projects omits an unregistered, unpinned Git project when every pane is a child reachable under a mission conductor in another project on this device (`web/src/missionProjects.ts`).
+For each conductor, the mission must show work in that repository or name a worker or checker there. A replaced or ended worker still counts while its pane remains in that tree.
+A Hide Bot thread has no conductor row in the tree, so its project stays visible.
+A shell, a tab the operator named, a draft, an open document or a pane whose route is uncertain keeps the row. This changes only the list and its shortcut order, leaving the catalog, terminals and mission records alone.
 The same root-only sidebar and 태스크 list rules apply while an SSH device is in front.
 A checkout whose root came from another checkout prefixes its purpose line with the Return glyph and the parent checkout's branch, adding `+N` when more than one external root raised it.
 Folding a project by its row or chevron, or using a checkout chevron changes the list only: the center, the focused pane and tab, read state, groups and running processes stay as they were.

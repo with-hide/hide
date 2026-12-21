@@ -9314,6 +9314,47 @@ mod tests {
         assert_eq!(sent(&received).text, "hello");
     }
 
+    /// A message that waited before the look found its agent's adapter not
+    /// in place (one placed while the agents were still read, or kept in its
+    /// line through an update that pins another lock) has it fetched, with no
+    /// new message; an agent nothing waits for is not fetched, and a failed
+    /// fetch is not tried again by itself.
+    #[test]
+    fn a_message_already_waiting_fetches_the_adapter_a_look_finds_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        let look = |runtime: &mut Runtime, agent, state| {
+            runtime.desk_report(Report::Availability(vec![(agent, state, None)]));
+        };
+        let fetched = || {
+            received
+                .try_iter()
+                .filter_map(|order| match order {
+                    Order::Install { adapter, .. } => Some(adapter),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        look(&mut runtime, AdapterId::CODEX, DeskAgentState::Preparing);
+        event(&mut runtime, "desk_select", json!({"agent": "codex"}));
+        assert!(say(&mut runtime, json!({"text": "hello"})));
+        assert_eq!(fetched(), []);
+
+        look(&mut runtime, AdapterId::PI, DeskAgentState::NotFetched);
+        assert_eq!(fetched(), []);
+        look(&mut runtime, AdapterId::CODEX, DeskAgentState::NotFetched);
+        assert_eq!(fetched(), [AdapterId::CODEX]);
+        look(
+            &mut runtime,
+            AdapterId::CODEX,
+            DeskAgentState::InstallFailed,
+        );
+        assert_eq!(fetched(), []);
+
+        look(&mut runtime, AdapterId::CODEX, DeskAgentState::Ready);
+        assert_eq!(sent(&received).text, "hello");
+    }
+
     #[test]
     fn an_adapters_fetch_shows_in_the_bar_and_the_operators_retry_in_its_thread() {
         let root = tempfile::tempdir().unwrap();
