@@ -61,7 +61,6 @@ if sys.argv[-1] == "bootstrap":
     count.write_text(str(n + 1))
     answer = config["replies"][min(n, len(config["replies"]) - 1)]
 else:
-    pathlib.Path(config["reference"]).with_suffix(".claimed").touch()
     answer = config["claim"]
 out = answer.get("out", "")
 if out == "accepted":

@@ -373,14 +373,16 @@ class Runtime:
         # owns the pane. Unclaimed references expire before a legal long scene.
         # hided validates the capability before its renderer gate, and the
         # CLI claims the reference even when Info has no renderer to answer.
-        # That explicit refusal is expected in this headless measurement.
+        # That explicit refusal is expected in this headless measurement, and
+        # it is the proof of the claim: a read whose claim the daemon did not
+        # acknowledge ends in the CLI's own refusal (`credential_expired`)
+        # instead of the daemon's answer. The daemon keeps the claim; no file
+        # beside the reference records it (with-hide/hide#4260).
         try:
             self.pane_command(pane, [str(self.hide), "checkout", "show"], name + "-claim").answer(
                 allowed_refusals=("renderer_unavailable",))
         except ProcessError as error:
             raise ProtectionError(f"private_pane_reference_not_claimed: {error}") from error
-        if not reference.with_suffix(".claimed").is_file():
-            raise ProtectionError("private_pane_reference_not_claimed: claim_file_missing")
         return workspace, pane, cwd
 
     def bootstrap(self, pane, name):

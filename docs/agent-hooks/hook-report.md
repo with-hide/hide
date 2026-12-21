@@ -45,7 +45,7 @@ A persistent credential (the reference the SessionStart probe gets for its pane,
 Outside a pane or a Hide Bot seat, the CLI can act as the operator or use a selected bot key ([Bots](../adr/0023-bots.md)).
 A pane or seat keeps its hook identity even when its home also has keys.
 A one-shot Workspace command is never claimed: the daemon revokes its credential when the command's connection ends, and the CLI removes its reference; a `hide browser` relay claims its credential, one-shot or not, because the daemon starts a relay only for a claimed one.
-The CLI writes the claimed marker only after the daemon acknowledges that claim, so a caller killed before acknowledgement leaves an unclaimed reference that expires.
+The daemon keeps the claim it acknowledged, and a caller killed before acknowledgement leaves an unclaimed reference that expires; the CLI writes a `.claimed` marker beside the reference only for one a device's node issued, since the node reads the claim from it, and an agent's sandbox may refuse a file there (with-hide/hide#4260).
 A repeated SessionStart in the same attested pane reuses its live persistent reference, including when an earlier hook stopped after claiming but before delivering context.
 The SSH bridge tracks every reference it issues and revokes the corresponding daemon token when its file disappears, its unclaimed period expires, its eight-hour lifetime ends, its pane shell exits, or its one-shot caller exits.
 A failed bootstrap reply revokes only a newly issued reference; it leaves a reused live reference intact.
