@@ -76,13 +76,16 @@ describe("externalRoute", () => {
     }
     expect(HTML_EXTENSIONS).toEqual(kinds.html);
     // Every extension of the table goes where the table says, so neither side can keep a list of its own.
-    for (const [listed, answer] of [[kinds.image, "image"], [kinds.video, "video"], [kinds.audio, "unsupported_kind"], [kinds.installer, "unsupported_kind"]] as const) {
+    for (const [listed, answer] of [[kinds.image, "image"], [kinds.video, "video"], [kinds.audio, "unsupported_kind"], [kinds.installer, "unsupported_kind"], [judgement.text_extensions, "text"]] as const) {
       for (const extension of listed) {
         const opened = await agentOpen(files, file(`first/table.${extension}`, "words"), false);
         expect("grant" in opened ? opened.grant.kind : opened.refused, extension).toBe(answer);
       }
     }
-    const large = file("first/large.txt", "words");
+    // Its first bytes are text, so what refuses the second is its size alone; the rest is a hole on the disk.
+    const large = file("first/large.txt", "words\n".repeat(2_000));
+    fs.truncateSync(large, kinds.max_file_bytes);
+    expect(await agentOpen(files, large, false)).toMatchObject({ grant: { kind: "text" } });
     fs.truncateSync(large, kinds.max_file_bytes + 1);
     expect(await agentOpen(files, large, false)).toEqual({ refused: "unsupported_kind" });
     fs.rmSync(large);

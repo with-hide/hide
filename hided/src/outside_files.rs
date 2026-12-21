@@ -932,7 +932,10 @@ pub(crate) mod tests {
         let table: Value =
             serde_json::from_str(include_str!("../../contracts/outside-kinds.json")).unwrap();
         assert_eq!(table["html"], json!(hide_platform::path::HTML_EXTENSIONS));
+        let text: Vec<String> =
+            serde_json::from_value(contract["text_extensions"].clone()).unwrap();
         for (listed, answer) in [
+            (&text, "text"),
             (&KINDS.image, "image"),
             (&KINDS.video, "video"),
             (&KINDS.audio, "unsupported_kind"),
