@@ -384,7 +384,10 @@ mod tests {
         finished(&own, "", now);
         assert!(unused(root.path(), adapter, now).is_empty());
         at(&own.join(LOCK), old);
-        assert_eq!(unused(root.path(), adapter, now), [left.clone()]);
+        assert_eq!(
+            unused(root.path(), adapter, now),
+            std::slice::from_ref(&left)
+        );
         remove(&left);
         assert!(!left.exists());
     }
