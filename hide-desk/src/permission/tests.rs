@@ -7,7 +7,9 @@ use serde_json::json;
 
 const HIDE: &str = "/Applications/hide.app/Contents/Resources/hide";
 const WORK: &str = "/state/desk/work";
-const PROJECT: &str = "/r/herdr-ide";
+/// Its first folder is longer than one letter: Windows reads `/r` as Git
+/// Bash's mount of drive R.
+const PROJECT: &str = "/repo/herdr-ide";
 
 fn place() -> Place<'static> {
     Place {
@@ -286,7 +288,7 @@ fn codex_s_request_is_read_with_the_call_it_announced() {
     // codex-acp 2.3 sent the request with only the id and the kind.
     let announced = json!({"sessionUpdate": "tool_call", "toolCallId": "exec-1",
         "kind": "execute", "title": "touch x",
-        "rawInput": {"command": ["/bin/zsh", "-lc", "touch x"], "cwd": "/r"}});
+        "rawInput": {"command": ["/bin/zsh", "-lc", "touch x"], "cwd": PROJECT}});
     let request = read_request(
         &json!({"toolCall": {"toolCallId": "exec-1", "kind": "execute", "status": "pending"},
             "options": [{"optionId": "allow_once", "kind": "allow_once"},
@@ -295,7 +297,7 @@ fn codex_s_request_is_read_with_the_call_it_announced() {
     );
     let card = card(&request.action, &place());
     assert_eq!(card.command, "touch x");
-    assert_eq!(card.folder.as_deref(), Some("/r"));
+    assert_eq!(card.folder.as_deref(), Some(PROJECT));
     assert_eq!(allow_once(&request.choices), Some("allow_once"));
 }
 
@@ -380,11 +382,11 @@ fn every_card_names_its_folder() {
         .folder
     };
     assert_eq!(
-        edit(&["/r/herdr-ide/web/a.ts", "/r/herdr-ide/web/src/b.ts"]).as_deref(),
-        Some("/r/herdr-ide/web")
+        edit(&["/repo/herdr-ide/web/a.ts", "/repo/herdr-ide/web/src/b.ts"]).as_deref(),
+        Some("/repo/herdr-ide/web")
     );
     assert_eq!(edit(&["notes.md"]).as_deref(), Some(WORK));
-    assert_eq!(edit(&["/a/x", "/b/y"]).as_deref(), Some("/"));
+    assert_eq!(edit(&["/one/x", "/two/y"]).as_deref(), Some("/"));
     // A Windows drive's root, read by the wire's spelling on every system.
     assert_eq!(edit(&["C:/a/x", "C:/b/y"]).as_deref(), Some("C:/"));
     assert_eq!(edit(&["C:/a/x", "D:/a/y"]), None);
