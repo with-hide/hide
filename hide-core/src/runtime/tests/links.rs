@@ -2100,7 +2100,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
     let worker = super::super::links::spawn_worker(&shared, ChangeNotifier::noop())
         .expect("the link worker starts");
     wait(&shared, "the first session's start", |_| {
-        !statistics.0.lock().unwrap().is_empty()
+        !statistics.events.lock().unwrap().is_empty()
     });
     assert_eq!(
         statistics.take(),
@@ -2127,7 +2127,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
         runtime.feed_links();
     }
     wait(&shared, "the second session's start", |_| {
-        !statistics.0.lock().unwrap().is_empty()
+        !statistics.events.lock().unwrap().is_empty()
     });
     assert_eq!(
         statistics.take(),
@@ -2213,7 +2213,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
     let worker = super::super::links::spawn_worker(&shared, ChangeNotifier::noop())
         .expect("the link worker starts again");
     wait(&shared, "the third and fourth sessions' starts", |_| {
-        statistics.0.lock().unwrap().len() >= 2
+        statistics.events.lock().unwrap().len() >= 2
     });
     // The worker is joined first, so a recount in the same pass is seen.
     drop(worker);
