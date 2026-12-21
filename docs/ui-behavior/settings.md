@@ -137,6 +137,7 @@ Usage follows Notifications in the App group, with a gauge mark and the localize
 The page walks the shared adapter declaration so all six agents appear even before a read.
 An agent with limit support has one card: its mark and name with Hide, then a row for each declared account window with its current value and a pin switch.
 A window the account reports as not offered has no row or switch.
+A window that could not be read keeps its row with `Unavailable`: a pin already on it can be switched off, and with no pin its switch is disabled.
 When a fresh reading marks a window not offered, the core removes its saved pin so an invisible row cannot hold a chip slot; an unreadable window and loading, failed and retained readings preserve choices, and an unreadable window takes no new pin.
 The initial choices are the weekly window for Claude and Codex; the core stores the choices for every connected window and retains them across restart.
 At three pins, an unselected switch is disabled with “The sidebar shows at most three chips. Switch one off to pick this one.” beneath that row; removing a pin enables it again.
