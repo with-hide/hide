@@ -623,7 +623,11 @@ fn whole_shell() -> [String; 2] {
 fn asked_as(script: &str) -> [String; 2] {
     let [shell, flag] = whole_shell();
     [
-        cut(&format!("/bin/zsh -lc {}", shlex::try_quote(script).unwrap())).to_owned(),
+        cut(&format!(
+            "/bin/zsh -lc {}",
+            shlex::try_quote(script).unwrap()
+        ))
+        .to_owned(),
         shlex::try_join([shell.as_str(), flag.as_str(), script]).unwrap(),
     ]
 }
@@ -699,11 +703,7 @@ fn a_wrapped_line_that_does_more_than_hide_stays_the_operator_s() {
             run(),
             vec![],
         ),
-        (
-            "hide automation edit 1 --wait-run 'touch y'",
-            run(),
-            vec![],
-        ),
+        ("hide automation edit 1 --wait-run 'touch y'", run(), vec![]),
         (
             r#"hide mission plan --inline '{"nodes":[{"wait":{"run":"touch y"}}]}'"#,
             vec![],
@@ -713,7 +713,10 @@ fn a_wrapped_line_that_does_more_than_hide_stays_the_operator_s() {
         for text in asked_as(script) {
             let (card, answered) = asked_by(AdapterId::CODEX, &text);
             assert!(!answered, "{text}");
-            assert_eq!((card.runs, card.plan_runs), (runs.clone(), plan_runs.clone()));
+            assert_eq!(
+                (card.runs, card.plan_runs),
+                (runs.clone(), plan_runs.clone())
+            );
         }
     }
 }
