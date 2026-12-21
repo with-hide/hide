@@ -739,6 +739,10 @@ fn a_shell_or_a_quoting_hide_does_not_know_is_the_operator_s() {
     ] {
         assert!(!asked_by(AdapterId::CODEX, text).1, "{text}");
     }
+    // `/bin/zsh -lc '/usr/bin/bash -lc hide'` and `/usr/bin/bash -lc hide`
+    // are asked for in one text.
+    #[cfg(unix)]
+    assert!(!asked_by(AdapterId::CODEX, "/usr/bin/bash -lc hide").1);
     assert!(!asked_by(AdapterId::CLAUDE, "\"hide show 'x'\"").1);
     assert!(asked_by(AdapterId::CLAUDE, "hide show 'x'").1);
 }
@@ -768,6 +772,29 @@ fn a_script_sent_as_it_is_is_read_as_it_is_or_asked() {
     assert!(!asked_by(AdapterId::CODEX, &cut_twice).1, "{cut_twice}");
 }
 
+/// The rule itself: of a line sent as it is, Hide accepts nothing but that
+/// very line, whatever quotes stand in it.
+#[test]
+fn a_raw_line_is_accepted_only_as_the_line_the_shell_would_run() {
+    let pieces = ["!", "$a", " ", "'x'", "'\"'", "\"'\"", "\\", ";touch y;"];
+    let mut lines = vec![String::from("hide ")];
+    let mut from = 0;
+    for _ in 0..5 {
+        let to = lines.len();
+        for at in from..to {
+            for piece in pieces {
+                lines.push(format!("{}{piece}", lines[at]));
+            }
+        }
+        from = to;
+    }
+    for line in &lines {
+        let (card, answered) = asked_by(AdapterId::CODEX, line);
+        assert_eq!(card.command, line.trim());
+        assert!(!answered || is_hide_line(line), "{line}");
+    }
+}
+
 /// The words Codex starts, as codex-acp 2.3 announced them, name the script
 /// already: nothing more comes off it.
 #[test]
@@ -788,6 +815,29 @@ fn a_command_given_as_words_is_unwrapped_once() {
         let (card, answered) = asked(script);
         assert!(!answered, "{script}");
         assert_eq!(card.command, script);
+    }
+}
+
+/// PowerShell's own flags: only the two Codex starts it with name a script.
+#[cfg(windows)]
+#[test]
+fn only_the_flags_codex_starts_powershell_with_come_off() {
+    let [shell, _] = whole_shell();
+    let asked = |given: &[&str]| {
+        let words = [shell.as_str()].into_iter().chain(given.iter().copied());
+        asked_by(AdapterId::CODEX, &shlex::try_join(words).unwrap()).1
+    };
+    let script = "hide show 'x'";
+    assert!(asked(&["-Command", script]));
+    assert!(asked(&["-NoProfile", "-Command", script]));
+    for given in [
+        vec!["-EncodedCommand", script],
+        vec!["-File", script],
+        vec!["-Command", script, "y"],
+        vec!["-Command", "touch y", script],
+        vec!["-NoProfile", script],
+    ] {
+        assert!(!asked(&given), "{given:?}");
     }
 }
 

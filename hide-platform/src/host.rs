@@ -358,8 +358,9 @@ pub(crate) fn is_program(candidate: &Path) -> bool {
 pub fn is_system_shell(program: &str) -> bool {
     if cfg!(windows) {
         let at = |folder: &str, rest: &str| {
-            std::env::var(folder)
-                .is_ok_and(|folder| program.eq_ignore_ascii_case(&format!("{folder}{rest}")))
+            std::env::var(folder).is_ok_and(|folder| {
+                !folder.is_empty() && program.eq_ignore_ascii_case(&format!("{folder}{rest}"))
+            })
         };
         at(
             "SystemRoot",
