@@ -2409,12 +2409,12 @@
                         },
                         "handed": {
                             "default": false,
-                            "description": "A prompt hook of the recipient's own session asked with the bell line's digest and was handed the letter's body to print. No bell is typed for it again, whether or not the hook's confirmation arrived (`delivery::doorbell`): the next bell's batch for the same recipient, a tool or turn-end hook or `hide inbox` brings it instead, and when its recipient ends with no successor it ends delivered without a receipt (`Ledger::end_letters_to`).",
+                            "description": "A hook or extension of the recipient's own session was handed the letter's body, and whether it reached the agent is being checked: no bell is typed and no tool is handed it meanwhile. The recipient's receipt ends it, and so does its machine's answer that it owes none (`Doorbell::settle_owed`), after which the letter is as one never handed over.",
                             "type": "boolean"
                         },
                         "handed_at_unix_ms": {
                             "default": null,
-                            "description": "When a hook last handed the letter over, at a prompt (`handed`) or at a tool (`tool_handovers`), on the core's clock: a rest whose state moved after it is a rest that hook had ended before, when the core asks the pane's machine for a confirmation it could not send (`Doorbell::settle_owed`). Null until handed, and for a letter an older build handed.",
+                            "description": "When the letter was last handed over (`handed`), on the core's clock: its check is made once the pane rested past it, and ends only that handover. Null while it is not handed, and for a letter an older build handed.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -2502,7 +2502,7 @@
                         },
                         "tool_handovers": {
                             "default": 0,
-                            "description": "How many tool events handed the letter over while its recipient worked (PRD letters-to-busy-agents D-11): a handover is confirmed by the script once the host kept it, and after three unconfirmed ones the letter waits for the next prompt or `hide inbox`, as it does after three bells.",
+                            "description": "How many tool or turn-end events handed the letter over while its recipient worked: a record of how it travelled, which decides nothing.",
                             "format": "uint8",
                             "minimum": 0.0,
                             "type": "integer"
@@ -3030,12 +3030,12 @@
                 },
                 "handed": {
                     "default": false,
-                    "description": "A prompt hook of the recipient's own session asked with the bell line's digest and was handed the letter's body to print. No bell is typed for it again, whether or not the hook's confirmation arrived (`delivery::doorbell`): the next bell's batch for the same recipient, a tool or turn-end hook or `hide inbox` brings it instead, and when its recipient ends with no successor it ends delivered without a receipt (`Ledger::end_letters_to`).",
+                    "description": "A hook or extension of the recipient's own session was handed the letter's body, and whether it reached the agent is being checked: no bell is typed and no tool is handed it meanwhile. The recipient's receipt ends it, and so does its machine's answer that it owes none (`Doorbell::settle_owed`), after which the letter is as one never handed over.",
                     "type": "boolean"
                 },
                 "handed_at_unix_ms": {
                     "default": null,
-                    "description": "When a hook last handed the letter over, at a prompt (`handed`) or at a tool (`tool_handovers`), on the core's clock: a rest whose state moved after it is a rest that hook had ended before, when the core asks the pane's machine for a confirmation it could not send (`Doorbell::settle_owed`). Null until handed, and for a letter an older build handed.",
+                    "description": "When the letter was last handed over (`handed`), on the core's clock: its check is made once the pane rested past it, and ends only that handover. Null while it is not handed, and for a letter an older build handed.",
                     "format": "uint64",
                     "minimum": 0.0,
                     "type": [
@@ -3123,7 +3123,7 @@
                 },
                 "tool_handovers": {
                     "default": 0,
-                    "description": "How many tool events handed the letter over while its recipient worked (PRD letters-to-busy-agents D-11): a handover is confirmed by the script once the host kept it, and after three unconfirmed ones the letter waits for the next prompt or `hide inbox`, as it does after three bells.",
+                    "description": "How many tool or turn-end events handed the letter over while its recipient worked: a record of how it travelled, which decides nothing.",
                     "format": "uint8",
                     "minimum": 0.0,
                     "type": "integer"
@@ -15321,7 +15321,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:debe2a5f8dd55a23c6e2e7aed2df99b7bc60a1235d052e76d3de66f836e9a7c8",
+    "digest": "sha256:4cdbe561bc8ec2015c3d675315b027d5afbf09c2a3b552843aee0015092ba53b",
     "envelopes": {
         "access": {
             "answer": "value",

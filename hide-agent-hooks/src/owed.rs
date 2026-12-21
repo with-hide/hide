@@ -6,17 +6,17 @@
 //! pane runs on. The hook's deadline is the agent's, so no later hook is
 //! a better place to send them: the node of that machine hands the record
 //! over when the core asks for it ([`take`]), which the core does once the
-//! pane rests, and the core confirms the letters then. Without it the
-//! letters, handed and never belled again, stayed pending until another
-//! hook happened to confirm them or their deadline passed.
+//! pane rests, and the core confirms the letters then. A handed letter the
+//! node owes nothing for never reached the agent as far as anyone knows, and
+//! the core rings for it again.
 //!
 //! One record per pane holds one bundle and the session it reached; the
-//! core takes only the ids of letters to that session. A record older than
-//! a letter's deadline, counted from its first miss, is dropped, since the
-//! core ended its letters then. At most [`OWED_PANES`] panes owe at once:
-//! past it a new confirmation is not kept and the miss is reported, and its
-//! letters end at their deadline as before. The same code runs on every
-//! system and in a device's hooks, under the hooks' own records folder.
+//! core takes only the ids of letters to that session. A record no one asked
+//! for within [`OWED_KEPT_MS`] of its first miss is dropped at any pane's
+//! next miss. At most [`OWED_PANES`] panes owe at once: past it a new
+//! confirmation is not kept and the miss is reported, and its letters are
+//! rung for again. The same code runs on every system and in a device's
+//! hooks, under the hooks' own records folder.
 //!
 //! Two builds of one installation read this folder: the one that wrote a
 //! record and the one an update or a rollback put in its place (PRD
@@ -24,8 +24,7 @@
 //! is kept when it writes the record again, and a record it cannot read
 //! (another version, or not a record at all) is another build's: it is
 //! never handed over, replaced or removed for being unreadable, only once
-//! the file is older than a letter's deadline, when no build has a letter
-//! left to confirm by it.
+//! the file is older than [`OWED_KEPT_MS`].
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -87,7 +86,7 @@ fn path(folder: &Path, pane: &str) -> PathBuf {
 /// first miss's time; one of another session is replaced. Refused past
 /// [`OWED_PANES`] with `owed_capacity`, and with `owed_record` past
 /// [`RECORD_LIMIT`] or while the pane's place holds a record this build
-/// cannot read. Every pane's record past a letter's deadline is dropped
+/// cannot read. Every pane's record past [`OWED_KEPT_MS`] is dropped
 /// first.
 pub fn owe(
     home: &Path,
@@ -115,7 +114,7 @@ pub fn owe_in(
         Ok(Some(record)) if record.session == session => {
             (record.ids, record.owed_at_unix_ms, record.later)
         }
-        // Another build's record, still inside a letter's deadline: it
+        // Another build's record, not past [`OWED_KEPT_MS`]: it
         // keeps its place, and this miss is reported as not kept.
         Ok(None) => return Err("owed_record"),
         Err(error)
@@ -157,53 +156,61 @@ pub fn owe_in(
 
 /// Hands over what `pane` owes, from the records in `folder`, and forgets
 /// it: the node answers the core's ask with it, and the core confirms the
-/// letters of the record's session that wait for it. `None` when nothing is
-/// owed, for a record past a letter's deadline, which is dropped, and for
-/// one this build cannot read, which stays for the build that can; one the
-/// system does not let it take now is left for a later ask.
+/// letters of the record's session that wait for it. `None` says nothing is
+/// owed, so a record that is there and was not read, another build's or one
+/// the system does not let it take now, is an error instead, and stays for a
+/// later ask: the core rings again for a letter it is told nothing is owed
+/// for.
 ///
 /// The record is moved aside before it is read, so a hook that misses
 /// again meanwhile writes a record of its own for the next ask rather than
 /// adding to one being forgotten. A record of a session that ended in the
-/// pane is handed over and forgotten too: the core confirms nothing by it,
-/// and its letters end at their deadline as they would.
-pub fn take(folder: &Path, pane: &str, now: u64) -> Option<Owed> {
+/// pane is handed over and forgotten too: the core confirms nothing by it.
+pub fn take(folder: &Path, pane: &str) -> std::io::Result<Option<Owed>> {
+    let unread = || std::io::Error::other("the pane's owed record is not one this build reads");
     let path = path(folder, pane);
-    let file_name = path.file_name()?.to_str()?;
     // Another build's record is not moved from its place.
-    read(&path).ok()??;
-    let taken = folder.join(format!(".{file_name}.taken"));
-    hide_platform::fs::atomic::replace_file(&path, &taken).ok()?;
+    match read(&path) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(unread()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let mut taken = std::ffi::OsString::from(".");
+    taken.push(path.file_name().ok_or_else(unread)?);
+    taken.push(".taken");
+    let taken = folder.join(taken);
+    hide_platform::fs::atomic::replace_file(&path, &taken)?;
     let record = match read(&taken) {
         Ok(Some(record)) => record,
-        Ok(None) | Err(_) => {
+        unreadable => {
             // Back under its name for a later ask, unless a new miss took
             // the name meanwhile.
             if hide_platform::fs::atomic::rename_no_replace_path(&taken, &path).is_err() {
                 let _ = std::fs::remove_file(&taken);
             }
-            return None;
+            return Err(unreadable.err().unwrap_or_else(unread));
         }
     };
     let _ = std::fs::remove_file(&taken);
-    (!expired(&record, now)).then_some(Owed {
+    Ok(Some(Owed {
         session: record.session,
         ids: record.ids,
-    })
+    }))
 }
 
 fn expired(record: &Record, now: u64) -> bool {
     now.saturating_sub(record.owed_at_unix_ms) >= OWED_KEPT_MS
 }
 
-/// Drops the records whose letters are past their deadline: one this build
+/// Drops the records past [`OWED_KEPT_MS`]: one this build
 /// reads by its first miss, and one it cannot read by when its file was
 /// last written. One the system did not let it read now is left alone.
 fn sweep(folder: &Path, now: u64) {
     for path in records(folder) {
         let past = match read(&path) {
             Ok(Some(record)) => expired(&record, now),
-            Ok(None) => written_before_deadline(&path, now),
+            Ok(None) => written_past_keeping(&path, now),
             Err(_) => false,
         };
         if past {
@@ -212,9 +219,9 @@ fn sweep(folder: &Path, now: u64) {
     }
 }
 
-/// Whether the file at `path` was last written a letter's deadline ago or
+/// Whether the file at `path` was last written [`OWED_KEPT_MS`] ago or
 /// more; false when the system does not say when.
-fn written_before_deadline(path: &Path, now: u64) -> bool {
+fn written_past_keeping(path: &Path, now: u64) -> bool {
     std::fs::metadata(path)
         .and_then(|metadata| metadata.modified())
         .ok()
@@ -268,8 +275,8 @@ mod tests {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    fn taken(home: &Path, pane: &str, now: u64) -> Option<Owed> {
-        take(&folder_of_home(home), pane, now)
+    fn taken(home: &Path, pane: &str) -> Option<Owed> {
+        take(&folder_of_home(home), pane).unwrap()
     }
 
     fn folder_of_home(home: &Path) -> PathBuf {
@@ -290,28 +297,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            taken(home.path(), "w1:p1", NOW + 1_000),
+            taken(home.path(), "w1:p1"),
             Some(Owed {
                 session: "s1".to_owned(),
                 ids: ids(&["letter-1", "letter-2"]),
             })
         );
-        assert_eq!(taken(home.path(), "w1:p1", NOW + 2_000), None);
-        assert_eq!(
-            taken(home.path(), "w1:p2", NOW + 2_000),
-            None,
-            "nothing owed"
-        );
-    }
-
-    /// A record past a letter's deadline has letters the core already
-    /// ended: it is not handed over, and it is gone.
-    #[test]
-    fn a_past_deadline_record_is_dropped_unsent() {
-        let home = tempfile::tempdir().unwrap();
-        owe(home.path(), "w1:p1", "s1", &ids(&["letter-1"]), NOW).unwrap();
-        assert_eq!(taken(home.path(), "w1:p1", NOW + OWED_KEPT_MS), None);
-        assert_eq!(count(&folder_of_home(home.path())), 0);
+        assert_eq!(taken(home.path(), "w1:p1"), None);
+        assert_eq!(taken(home.path(), "w1:p2"), None, "nothing owed");
     }
 
     /// PRD device-connect-iroh D-77 (8): a rollback runs an older build
@@ -320,7 +313,7 @@ mod tests {
     /// it, and no sweep removes it while a letter of it can still be
     /// confirmed.
     #[test]
-    fn a_record_another_build_wrote_is_left_in_its_place_until_its_deadline() {
+    fn a_record_another_build_wrote_is_left_in_its_place_until_it_is_an_hour_old() {
         let home = tempfile::tempdir().unwrap();
         let folder = folder_of_home(home.path());
         std::fs::create_dir_all(&folder).unwrap();
@@ -332,7 +325,10 @@ mod tests {
         let record = path(&folder, "w1:p1");
         std::fs::write(&record, newer).unwrap();
 
-        assert_eq!(take(&folder, "w1:p1", now), None);
+        assert!(
+            take(&folder, "w1:p1").is_err(),
+            "an unread record is not an answer that nothing is owed"
+        );
         assert_eq!(
             owe_in(&folder, "w1:p1", "s1", &ids(&["letter-2"]), now),
             Err("owed_record"),
@@ -342,7 +338,7 @@ mod tests {
         assert_eq!(std::fs::read(&record).unwrap(), newer);
 
         // Once no letter can be confirmed by it any more, it frees its
-        // place. The file was written after `now` was read, so the deadline
+        // place. The file was written after `now` was read, so the hour
         // is counted with a minute to spare.
         owe_in(
             &folder,
@@ -382,7 +378,7 @@ mod tests {
         );
         assert_eq!(written["owed_at_unix_ms"], NOW);
         assert_eq!(
-            take(&folder, "w1:p1", NOW + 2),
+            take(&folder, "w1:p1").unwrap(),
             Some(Owed {
                 session: "s1".to_owned(),
                 ids: ids(&["letter-1", "letter-2"]),
@@ -397,10 +393,10 @@ mod tests {
     fn a_miss_after_a_take_is_kept_for_the_next_ask() {
         let home = tempfile::tempdir().unwrap();
         owe(home.path(), "w1:p1", "s1", &ids(&["letter-1"]), NOW).unwrap();
-        assert!(taken(home.path(), "w1:p1", NOW).is_some());
+        assert!(taken(home.path(), "w1:p1").is_some());
         owe(home.path(), "w1:p1", "s1", &ids(&["letter-2"]), NOW).unwrap();
         assert_eq!(
-            taken(home.path(), "w1:p1", NOW).map(|owed| owed.ids),
+            taken(home.path(), "w1:p1").map(|owed| owed.ids),
             Some(ids(&["letter-2"]))
         );
         assert_eq!(count(&folder_of_home(home.path())), 0);
@@ -456,7 +452,8 @@ mod tests {
     }
 
     /// Another pane's record the system does not let a miss read now is
-    /// left for later, not dropped as damaged.
+    /// left for later, not dropped as damaged, and an ask of it is no answer
+    /// that nothing is owed.
     #[cfg(unix)]
     #[test]
     fn a_record_not_read_now_is_left_alone() {
@@ -467,13 +464,15 @@ mod tests {
         std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o000)).unwrap();
         owe(home.path(), "w1:p2", "s2", &ids(&["letter-2"]), NOW).unwrap();
         assert!(other.exists());
+        assert!(take(&folder_of_home(home.path()), "w1:p1").is_err());
         std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(taken(home.path(), "w1:p1").is_some());
     }
 
-    /// A second miss of the session does not make its letters' deadline
-    /// later: the record ends a letter's deadline after its first miss.
+    /// A second miss of the session does not make its record's time later:
+    /// it is counted from the first miss.
     #[test]
-    fn a_second_miss_keeps_the_first_misses_deadline() {
+    fn a_second_miss_keeps_the_first_misses_time() {
         let home = tempfile::tempdir().unwrap();
         owe(home.path(), "w1:p1", "s1", &ids(&["letter-1"]), NOW).unwrap();
         owe(
@@ -484,7 +483,15 @@ mod tests {
             NOW + OWED_KEPT_MS - 1,
         )
         .unwrap();
-        assert_eq!(taken(home.path(), "w1:p1", NOW + OWED_KEPT_MS), None);
+        owe(
+            home.path(),
+            "w1:p2",
+            "s1",
+            &ids(&["letter-3"]),
+            NOW + OWED_KEPT_MS,
+        )
+        .unwrap();
+        assert_eq!(taken(home.path(), "w1:p1"), None);
     }
 
     /// Two misses of one session are confirmed together; one of a new
@@ -514,9 +521,9 @@ mod tests {
 
     /// Past the cap a new pane's confirmation is refused, which the caller
     /// reports; a pane already owing still adds to its own, and a record
-    /// past its deadline frees its place.
+    /// past its hour frees its place.
     #[test]
-    fn owed_confirmations_are_capped_by_pane_and_a_past_deadline_frees_a_place() {
+    fn owed_confirmations_are_capped_by_pane_and_an_hour_old_one_frees_a_place() {
         let home = tempfile::tempdir().unwrap();
         for pane in 0..OWED_PANES {
             owe(

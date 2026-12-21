@@ -142,21 +142,18 @@ pub struct Letter {
     pub bell_line: Option<String>,
     #[serde(default)]
     pub bell_turn: Option<BellTurn>,
-    /// A prompt hook of the recipient's own session asked with the bell
-    /// line's digest and was handed the letter's body to print. No bell is
-    /// typed for it again, whether or not the hook's confirmation arrived
-    /// (`delivery::doorbell`): the next bell's batch for the same recipient,
-    /// a tool or turn-end hook or `hide inbox` brings it instead, and when its
-    /// recipient ends with no successor it ends delivered without a receipt
-    /// (`Ledger::end_letters_to`).
+    /// A hook or extension of the recipient's own session was handed the
+    /// letter's body, and whether it reached the agent is being checked: no
+    /// bell is typed and no tool is handed it meanwhile. The recipient's
+    /// receipt ends it, and so does its machine's answer that it owes none
+    /// (`Doorbell::settle_owed`), after which the letter is as one never
+    /// handed over.
     #[serde(default)]
     pub handed: bool,
-    /// When a hook last handed the letter over, at a prompt (`handed`) or at
-    /// a tool (`tool_handovers`), on the core's clock: a rest whose state
-    /// moved after it is a rest that hook had ended before, when the core
-    /// asks the pane's machine for a confirmation it could not send
-    /// (`Doorbell::settle_owed`). Null until handed, and for a letter an
-    /// older build handed.
+    /// When the letter was last handed over (`handed`), on the core's
+    /// clock: its check is made once the pane rested past it, and ends only
+    /// that handover. Null while it is not handed, and for a letter an older
+    /// build handed.
     #[serde(default)]
     pub handed_at_unix_ms: Option<u64>,
     /// Sent with `hide letter send --now`: delivered at the recipient's
@@ -173,11 +170,9 @@ pub struct Letter {
     /// letter waits as a `--now` letter.
     #[serde(default)]
     pub forced: bool,
-    /// How many tool events handed the letter over while its recipient
-    /// worked (PRD letters-to-busy-agents D-11): a handover is confirmed by
-    /// the script once the host kept it, and after three unconfirmed ones
-    /// the letter waits for the next prompt or `hide inbox`, as it does
-    /// after three bells.
+    /// How many tool or turn-end events handed the letter over while its
+    /// recipient worked: a record of how it travelled, which decides
+    /// nothing.
     #[serde(default)]
     pub tool_handovers: u8,
     /// When the doorbell last typed this letter's bell into its recipient's
@@ -280,7 +275,7 @@ impl Ledger {
 
     /// The pending letters a bell is still to name to their recipient: one
     /// rings for them (`Ledger::rings`, with `asking` as there), none of
-    /// their own was typed, no prompt hook was handed them, and no bell was
+    /// their own was typed, no hook was handed them, and no bell was
     /// typed into the same recipient's pane since they were queued. A bell at
     /// rest names every letter waiting for its recipient (` · and N more`,
     /// `doorbell::Hold::Announced`), and the prompt hook that takes it is
@@ -454,10 +449,9 @@ impl Letter {
 
     pub(crate) fn intake_confirmed(&self) -> bool {
         // Only legacy Delivered proves a hook confirmation. A legacy Ack
-        // may have preceded intake, so its missing receipt remains unknown,
-        // as does a handed letter's that ended without one.
+        // may have preceded intake, so its missing receipt remains unknown.
         self.hook_confirmed
-            .unwrap_or(self.state == State::Delivered && !self.handed)
+            .unwrap_or(self.state == State::Delivered)
     }
 
     /// The part of the body its sender wrote ([`Letter::written`]).
@@ -636,9 +630,15 @@ impl Letter {
         self.bell_failure = None;
         self.input_noticed = 0;
         self.input_noticed_at_unix_ms = 0;
+        self.end_handover();
+        self.tool_handovers = 0;
+    }
+
+    /// Ends the letter's handover with nothing received: it is again as one
+    /// never handed over.
+    pub(crate) fn end_handover(&mut self) {
         self.handed = false;
         self.handed_at_unix_ms = None;
-        self.tool_handovers = 0;
     }
 
     /// Ends the letter, which nothing else ends, `state` at `now`: its
@@ -650,20 +650,9 @@ impl Letter {
     }
 
     /// Ends the letter awaiting intake whose agent ended with no agent after
-    /// it in its pane: a pending one `no_recipient`, unless a hook already
-    /// handed it into that agent's session, which ends it `delivered`
-    /// without a receipt; one an older build acknowledged without a receipt
-    /// stops awaiting intake. A report handed so returns the pair whose
-    /// watch it ends.
-    fn recipient_ended(&mut self, now: u64) -> Option<(Actor, Actor)> {
-        if self.state == State::Pending && self.handed {
-            self.state = State::Delivered;
-            self.hook_confirmed = None;
-            if !self.open() {
-                self.finished_at_unix_ms = Some(now);
-            }
-            return (self.kind == "report").then(|| (self.sender.clone(), self.recipient.clone()));
-        }
+    /// it in its pane: a pending one `no_recipient`; one an older build
+    /// acknowledged without a receipt stops awaiting intake.
+    fn recipient_ended(&mut self, now: u64) {
         if self.state == State::Pending {
             self.end(State::NoRecipient, now);
             crate::diagnostic!(serde_json::json!({
@@ -671,13 +660,12 @@ impl Letter {
                 "letter_id": self.id, "agent_id": self.to,
                 "pane_id": self.recipient.pane_id,
             }));
-            return None;
+            return;
         }
         self.hook_confirmed = None;
         if !self.open() {
             self.finished_at_unix_ms.get_or_insert(now);
         }
-        None
     }
 
     fn end(&mut self, state: State, now: u64) {
@@ -881,12 +869,10 @@ impl Ledger {
     }
 
     /// Ends each pending letter to the registration `id`, which ended with no
-    /// agent after it in its pane (B2): `no_recipient`, unless a hook already
-    /// handed it into that agent's session, which ends it `delivered` without
-    /// a receipt. A letter with no registration of its own addressed to the
-    /// same agent (`actor`) ends with it. A letter an older build
-    /// acknowledged without a receipt stops awaiting intake. Returns whether
-    /// any letter ended.
+    /// agent after it in its pane (B2): `no_recipient`. A letter with no
+    /// registration of its own addressed to the same agent (`actor`) ends
+    /// with it. A letter an older build acknowledged without a receipt stops
+    /// awaiting intake. Returns whether any letter ended.
     pub(crate) fn end_letters_to(&mut self, id: &str, actor: &Actor, now: u64) -> bool {
         self.end_letters_where(
             |letter| match &letter.to {
@@ -941,16 +927,12 @@ impl Ledger {
 
     fn end_letters_where(&mut self, ends: impl Fn(&Letter) -> bool, now: u64) -> bool {
         let mut ended = false;
-        let mut reports = Vec::new();
         for letter in &mut self.letters {
             if !ends(letter) || !letter.awaiting_intake() {
                 continue;
             }
-            reports.extend(letter.recipient_ended(now));
+            letter.recipient_ended(now);
             ended = true;
-        }
-        for (sender, recipient) in reports {
-            self.end_report_watch(&sender, &recipient);
         }
         ended
     }

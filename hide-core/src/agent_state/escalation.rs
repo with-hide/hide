@@ -1092,11 +1092,7 @@ mod tests {
         // A legacy acknowledgement with no receipt is not proof either.
         ledger.letters[0].hook_confirmed = None;
         assert_eq!(unanswered(&ledger).as_deref(), Some("Verifier"));
-        // Nor is a handed letter that ended without one.
         ledger.letters[0].state = State::Delivered;
-        ledger.letters[0].handed = true;
-        assert_eq!(unanswered(&ledger).as_deref(), Some("Verifier"));
-        ledger.letters[0].handed = false;
         ledger.letters[0].hook_confirmed = Some(true);
         assert_eq!(unanswered(&ledger), None);
     }

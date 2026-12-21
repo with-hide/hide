@@ -2004,12 +2004,13 @@ pub fn handle_with_progress(
                 )
             })?;
             let folder = hide_kit::layout::owed_confirmations_in(&records);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| {
-                    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-                });
-            to_value(hide_agent_hooks::owed::take(&folder, &pane, now))
+            let owed = hide_agent_hooks::owed::take(&folder, &pane).map_err(|error| {
+                HostError::new(
+                    ErrorCode::Io,
+                    format!("the pane's owed confirmations could not be read: {error}"),
+                )
+            })?;
+            to_value(owed)
         }
         Call::HerdrSave => {
             let home = env.home("HOME is not set, so this account has no Herdr save")?;

@@ -8159,7 +8159,7 @@ mod tests {
 
     /// B2, B7: an agent that ends with no agent after it in its pane ends
     /// the letters still waiting for it with no recipient, which its sender
-    /// gets back; one a hook already handed it ends delivered.
+    /// gets back, one a hook handed it without a receipt too.
     #[test]
     fn a_registration_with_no_successor_ends_its_waiting_letters_with_no_recipient() {
         let (mut ledger, parent, _, other) = succession_fixture();
@@ -8189,7 +8189,7 @@ mod tests {
         use crate::delivery::ledger::State;
         assert_eq!(letter_of(&ledger, &waiting).state, State::NoRecipient);
         assert!(!letter_of(&ledger, &waiting).waiting_answer);
-        assert_eq!(letter_of(&ledger, &handed).state, State::Delivered);
+        assert_eq!(letter_of(&ledger, &handed).state, State::NoRecipient);
         let inbox = crate::delivery::mailbox::apply(
             &mut ledger,
             &other,

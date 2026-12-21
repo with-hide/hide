@@ -58,7 +58,7 @@ The route asks for the one records folder it names and never for a listing of th
 Listing the state folder refused every hook in such a run, so a state folder that denies its contents is met at `<state folder>/agent-hooks`, which that mode cannot stat either, and a records folder nothing has made yet is absence rather than a failure.
 A hook whose route does not read writes nothing at all there - no pane record, no failure record, no log line and no delivery diagnostic - and creates no folder of another daemon's; the failure reaches the agent on standard error, and `doctor` and the journey name the same folder through `Diagnosis.records_error`.
 An older build wrote a moved daemon's records under the account's `~/.hide/agent-hooks`, since it had no other place; they stay there and nothing deletes them.
-The daemon reads none of them after the update and writes its own from its panes' next events, so what they held is read once more by no one: a pane's counts still come back from the state folder's `hook-facts.json`, its plan record is written again by its next letter pull or `hide task`, and a confirmation it owed ends at its deadline unsent as it would have anyway.
+The daemon reads none of them after the update and writes its own from its panes' next events, so what they held is read once more by no one: a pane's counts still come back from the state folder's `hook-facts.json`, its plan record is written again by its next letter pull or `hide task`, and a letter whose confirmation it owed is rung for once more.
 The one reading that is lost is the turn the older build last recorded, so a restore after the update may not name a cut-off turn once.
 
 The guardrails policy (`guardrails.json`) and the folder-trust records are not among them: they hold what the operator chose for a machine, and stay at `~/.hide/agent-hooks/guardrails.json` (`guardrails::policy_path`) and each agent's own `-trust.json`.
@@ -81,7 +81,7 @@ A hook's request to its daemon (the letter pull, Memory) answers a reason for th
 | Only a daemon or node of another installation answered, refusing the pane before anything ran | `other_install` | `other_install` |
 
 The daemon's own refusals keep the causes a hook acts on (`ledger`, `capacity`, `identity`), and any other reason is `refused`; an answer with no reason is `format`, and `cli` means the helper could not form its request.
-A letter confirmation the hook owes its pane's next turn end and could not keep is recorded as `owed_record` (its file could not be written, or would pass 64 KiB) or `owed_capacity` (64 panes already owe one) ([delivery.md](../delivery.md#a-confirmation-that-missed-its-hook)).
+A letter confirmation the hook owes the core and could not keep is recorded as `owed_record` (its file could not be written, or would pass 64 KiB) or `owed_capacity` (64 panes already owe one) ([delivery.md](../delivery.md#a-confirmation-that-missed-its-hook)).
 The `hide` whose request failed also writes `hook.request_failed` on its standard error, with the request id, the reason and the system's error kind.
 Memory's request records an answer that did not come in time (the hook's deadline or the request's `timeout`) as `memory_deadline` and every other failure as `memory_unavailable`, with the step's cause kept beside it under `step`, so the file says where it stopped; a file an earlier helper wrote has no `step` and is read as it is.
 A pane record that could not keep what a session's start owes it is `memory_owed_record`: the session goes on without what its start missed.

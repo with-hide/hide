@@ -527,12 +527,9 @@ pub(crate) enum Effect {
     /// that wait for them now end, before anything starts (B2, B7; see
     /// `Runtime::delivery_closed`). The store answers once they are saved.
     EndClosed(Vec<crate::agent_sleep::DormantRegistration>),
-    /// What the hooks of `recipient`'s pane could not confirm, as the node
-    /// of its machine handed it over (`mailbox::confirm_owed`).
-    Owed {
-        recipient: Actor,
-        owed: hide_agent_hooks::owed::Owed,
-    },
+    /// What the node of `recipient`'s machine answered about the handovers
+    /// it was asked of (`mailbox::settle_owed`).
+    Owed(super::doorbell::OwedAnswer),
     /// The core on connection `key` took letter `id` for the agent it
     /// calls `name` (`Ledger::settle_core`).
     CoreSettled {
@@ -1104,10 +1101,19 @@ fn apply(
             }
             return Ok((json!({"ended": ended}), ended));
         }
-        Effect::Owed { recipient, owed } => {
-            let confirmed = mailbox::confirm_owed(ledger, recipient, owed, now);
-            let changed = !confirmed.is_empty();
-            return Ok((json!(confirmed), changed));
+        Effect::Owed(answer) => {
+            let (confirmed, released) = mailbox::settle_owed(
+                ledger,
+                &answer.recipient,
+                answer.owed.as_ref(),
+                &answer.asked,
+                now,
+            );
+            let changed = !confirmed.is_empty() || !released.is_empty();
+            return Ok((
+                json!({ "confirmed": confirmed, "released": released }),
+                changed,
+            ));
         }
         Effect::CoreSettled { id, key, name } => {
             let settled = ledger.settle_core(id, key, name, now);
@@ -1271,10 +1277,10 @@ fn apply(
                 language,
                 mailbox::Bundling::of(command),
             )?;
-            // The handover is counted before the answer leaves, so a receipt
-            // that never comes cannot make the same letter ride every tool;
-            // the count moves nothing on screen.
-            mailbox::record_tool_handover(ledger, &intake, now);
+            // Marked before the answer leaves, so a receipt that never comes
+            // cannot make the same letter ride every tool; it moves nothing
+            // on screen.
+            mailbox::hand_over(ledger, &intake, true, now);
             return Ok((json!(intake), false));
         }
         command => mailbox::apply_in(

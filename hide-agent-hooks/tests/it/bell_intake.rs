@@ -251,12 +251,8 @@ fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_
     kit.hook("Stop", &stop, &pane);
     assert_eq!(confirms(), 1, "a turn end sends nothing: {:?}", kit.asked());
     let folder = kit.daemon.records().join("owed-confirmations");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
     assert_eq!(
-        hide_agent_hooks::owed::take(&folder, "w1:p1", now),
+        hide_agent_hooks::owed::take(&folder, "w1:p1").unwrap(),
         Some(hide_agent_hooks::owed::Owed {
             session: "fixture-session".to_owned(),
             ids: vec!["letter-1".to_owned()],

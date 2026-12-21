@@ -459,23 +459,22 @@ fn answers_wait(waiting: &Letter, letter: &Letter) -> bool {
 }
 
 /// Makes letter `answer` the answer to letter `wait`: the wait ends as a
-/// reply ends it when the asked agent was given the request, and otherwise
-/// as its deadline ends it, the request still pending for the asked agent.
+/// reply ends it when the asked agent took the request in, and otherwise as
+/// its deadline ends it, the request still pending for the asked agent.
 fn link(ledger: &mut Ledger, wait: usize, answer: usize, now: u64) {
     let id = ledger.letters[wait].id.clone();
     ledger.letters[answer].answers = Some(id);
     let waiting = &mut ledger.letters[wait];
-    let read = !waiting.waits_for_intake();
+    let read = waiting.state != State::Pending;
     let report = end_answered(waiting, read, now);
     end_report_watches(ledger, report);
 }
 
 /// Ends `waiting`'s wait for its answer, which has come. One its recipient
-/// was given (`read`) is taken in, since the answer is proof it was read,
-/// so a reader that had not confirmed it yet (a Hide Bot thread whose turn
-/// has not ended) is never handed it again, and it finishes; one it was not
-/// given stays pending for it. Returns the pair whose report watch the
-/// intake ends.
+/// `read` finishes: a reply names the letter it answers, which is proof it
+/// was read, so a reader that had not confirmed it yet (a Hide Bot thread
+/// whose turn has not ended) is never handed it again. Any other stays
+/// pending for it. Returns the pair whose report watch the intake ends.
 fn end_answered(waiting: &mut Letter, read: bool, now: u64) -> Option<(Actor, Actor)> {
     waiting.waiting_answer = false;
     if !read {
@@ -811,19 +810,16 @@ pub fn apply_in(
             ..
         } if rang(ledger, actor, digest) => {
             let intake = pull_in(ledger, actor, language, Bundling::of(command))?;
-            // Handed over now, whether or not the hook's confirmation, a
-            // second process inside its last 400 ms, ever arrives.
-            mark_handed(ledger, &intake, now);
+            hand_over(ledger, &intake, false, now);
             Ok(json!(intake))
         }
         // An agent no bell rings for takes its letters on its next prompt,
         // whoever typed it: no turn of Hide's own will ever bring them.
-        Command::Pull { .. } if next_prompt_letters(&actor.kind) => Ok(json!(pull_in(
-            ledger,
-            actor,
-            language,
-            Bundling::of(command)
-        )?)),
+        Command::Pull { .. } if next_prompt_letters(&actor.kind) => {
+            let intake = pull_in(ledger, actor, language, Bundling::of(command))?;
+            hand_over(ledger, &intake, false, now);
+            Ok(json!(intake))
+        }
         Command::Pull { prompt_digest, .. } => {
             if prompt_digest.is_none() {
                 note_unidentified_prompt(ledger, actor);
@@ -857,38 +853,55 @@ pub fn apply_in(
     }
 }
 
-/// The letters a pane's hooks handed to `recipient` and could not confirm
-/// in time, which the node of the pane's machine handed over
-/// (`hide_agent_hooks::owed`, `doorbell::Doorbell::settle_owed`): each that
-/// is a letter to `recipient` still awaiting intake is taken in as the
-/// hook's confirmation would have taken it. A record of another session,
-/// which ended in the pane, confirms nothing. Returns the letters confirmed.
-pub(crate) fn confirm_owed(
+/// One handover a pane's machine was asked about: the letter and when it was
+/// handed over (`Letter::handed_at_unix_ms`).
+pub(crate) type Handover = (String, Option<u64>);
+
+/// Ends the check of the handovers `asked` about, as the node of the pane's
+/// machine answered it (`hide_agent_hooks::owed`,
+/// `doorbell::Doorbell::settle_owed`). Each letter to `recipient` still
+/// awaiting intake that `owed` names is taken in as the hook's confirmation
+/// would have taken it; a record of another session, which ended in the
+/// pane, confirms nothing. Each other handover `asked` about never reached
+/// the agent, so its letter is again as one never handed over, unless it was
+/// confirmed or handed over again since. Returns the letters confirmed and
+/// those released.
+pub(crate) fn settle_owed(
     ledger: &mut Ledger,
     recipient: &Actor,
-    owed: &hide_agent_hooks::owed::Owed,
+    owed: Option<&hide_agent_hooks::owed::Owed>,
+    asked: &[Handover],
     now: u64,
-) -> Vec<String> {
-    let session = Some(owed.session.as_str())
-        .filter(|session| super::valid_session(session))
-        .and_then(crate::engine::tokens::session_digest);
-    if session.is_none() || session != recipient.session {
-        return Vec::new();
-    }
-    let mut confirmed = Vec::new();
+) -> (Vec<String>, Vec<String>) {
+    let owed = owed.filter(|owed| {
+        let session = Some(owed.session.as_str())
+            .filter(|session| super::valid_session(session))
+            .and_then(crate::engine::tokens::session_digest);
+        session.is_some() && session == recipient.session
+    });
+    let (mut confirmed, mut released) = (Vec::new(), Vec::new());
     let mut reports = Vec::new();
-    for letter in ledger.letters.iter_mut().filter(|letter| {
-        letter.recipient.same_identity(recipient)
-            && letter.awaiting_intake()
-            && owed.ids.contains(&letter.id)
-    }) {
-        reports.extend(record_intake(letter, now));
-        confirmed.push(letter.id.clone());
+    for letter in ledger
+        .letters
+        .iter_mut()
+        .filter(|letter| letter.recipient.same_identity(recipient) && letter.awaiting_intake())
+    {
+        if owed.is_some_and(|owed| owed.ids.contains(&letter.id)) {
+            reports.extend(record_intake(letter, now));
+            confirmed.push(letter.id.clone());
+        } else if letter.handed
+            && asked
+                .iter()
+                .any(|(id, at)| *id == letter.id && *at == letter.handed_at_unix_ms)
+        {
+            letter.end_handover();
+            released.push(letter.id.clone());
+        }
     }
     for report in reports {
         end_report_watches(ledger, Some(report));
     }
-    confirmed
+    (confirmed, released)
 }
 
 /// Refuses `ids` unless each names a letter to `actor`, and at most one
@@ -1141,11 +1154,6 @@ pub(crate) fn tool_letters(kind: &str) -> bool {
     hide_agent_adapter::adapter(kind).is_some_and(|row| row.tool_letters.is_some())
 }
 
-/// How many times a tool event hands one letter over without a receipt
-/// before it waits for the next prompt or `hide inbox`, as a letter does
-/// after its three bells (PRD letters-to-busy-agents D-11).
-pub(crate) const TOOL_HANDOVERS: u8 = 3;
-
 #[cfg(test)]
 pub(crate) fn tool_pull(
     ledger: &Ledger,
@@ -1166,7 +1174,8 @@ pub(crate) fn tool_pull(
 }
 
 /// At a safe gap, take this session's bell batch immediately, then letters
-/// whose wait during uninterrupted work is over. Both hooks share the caps.
+/// whose wait during uninterrupted work is over, but none whose last
+/// handover is still being checked (`Letter::handed`).
 /// A turn end continues the agent's turn for what it hands over, so it takes
 /// letters only when one of them rings (`Ledger::rings`), the rest riding
 /// with it: a `progress` letter alone starts no turn there, as it rings no
@@ -1202,7 +1211,7 @@ pub(crate) fn gap_pull(
         .filter(|letter| {
             letter.recipient.same_identity(actor)
                 && letter.awaiting_intake()
-                && letter.tool_handovers < TOOL_HANDOVERS
+                && !letter.handed
                 && (letter
                     .bell_turn
                     .as_ref()
@@ -1223,32 +1232,18 @@ pub(crate) fn gap_pull(
     Ok(render(due, language, bundling))
 }
 
-/// Counts the handover of the letters `intake` carries, so that a letter
-/// whose receipt never comes is handed over at most [`TOOL_HANDOVERS`] times.
-pub(crate) fn record_tool_handover(ledger: &mut Ledger, intake: &Intake, now: u64) -> bool {
-    let mut changed = false;
+/// Marks the letters `intake` carries as handed over (`Letter::handed`), the
+/// one rule of every handover: a prompt's, a tool event's and a turn end's
+/// (`at_gap` for the last two, which are counted).
+pub(crate) fn hand_over(ledger: &mut Ledger, intake: &Intake, at_gap: bool, now: u64) {
     for letter in ledger
         .letters
         .iter_mut()
         .filter(|letter| intake.ids.contains(&letter.id))
     {
-        letter.tool_handovers = letter.tool_handovers.saturating_add(1);
-        letter.handed_at_unix_ms = Some(now);
-        changed = true;
-    }
-    changed
-}
-
-/// Marks the pending letters `intake` hands over as handed: no bell is typed
-/// for them again.
-fn mark_handed(ledger: &mut Ledger, intake: &Intake, now: u64) {
-    for letter in ledger
-        .letters
-        .iter_mut()
-        .filter(|letter| letter.state == State::Pending && intake.ids.contains(&letter.id))
-    {
         letter.handed = true;
         letter.handed_at_unix_ms = Some(now);
+        letter.tool_handovers = letter.tool_handovers.saturating_add(u8::from(at_gap));
     }
 }
 
@@ -2426,7 +2421,7 @@ mod tests {
             .unwrap();
             assert_eq!(intake.ids, ids);
             assert!(!intake.context.contains("late-body"));
-            record_tool_handover(&mut ledger, &intake, 1001);
+            hand_over(&mut ledger, &intake, true, 1001);
             apply(
                 &mut ledger,
                 &recipient,
@@ -2733,7 +2728,7 @@ mod tests {
         assert!(counted(pull_for(&mut ledger, &recipient, LINE)));
         let bell = pull_for(&mut ledger, &recipient, second);
         assert_eq!(bell.ids, [ledger.letters[0].id.clone()]);
-        // The bell's pull handed it over: no bell is typed for it again.
+        // The bell's pull handed it over: no bell while that is checked.
         assert!(ledger.letters[0].handed);
         assert_eq!(
             ledger.letters[0].reserve_bell(LINE.into()),
@@ -2755,11 +2750,10 @@ mod tests {
 
     /// A letter the bell's pull handed over but no confirmation took in
     /// rides the next bell's batch for the same recipient, is not counted as
-    /// a bell still coming, and when its agent ends ends delivered without a
-    /// receipt, never with no recipient; a letter never handed ends with no
-    /// recipient.
+    /// a bell still coming, and ends with no recipient when its agent ends,
+    /// as a letter never handed does: only a receipt says it was taken.
     #[test]
-    fn a_handed_letter_rides_the_next_bell_and_never_ends_with_no_recipient() {
+    fn a_handed_letter_rides_the_next_bell_and_ends_with_no_recipient() {
         let mut ledger = Ledger::default();
         let recipient = actor("recipient");
         let first = pending_for(&mut ledger, &recipient, 1).remove(0);
@@ -2819,9 +2813,9 @@ mod tests {
                 letter.intake_confirmed(),
             )
         };
-        assert_eq!(state(&ledger, &first), (State::Delivered, None, false));
-        assert_eq!(state(&ledger, &next), (State::Delivered, None, false));
-        assert_eq!(state(&ledger, &unrung).0, State::NoRecipient);
+        for id in [&first, &next, &unrung] {
+            assert_eq!(state(&ledger, id).0, State::NoRecipient);
+        }
         // A confirmation that comes late still takes it in.
         apply(
             &mut ledger,
@@ -2838,8 +2832,8 @@ mod tests {
 
     /// What a pane's node hands over confirms only the letters to its
     /// recipient's own session that still await intake, as the hook's
-    /// confirmation would: a report ends its watch at once rather than at
-    /// its deadline, and another session's record confirms nothing.
+    /// confirmation would: a report ends its watch at once, and another
+    /// session's record confirms nothing.
     #[test]
     fn owed_confirmations_take_in_only_the_recipients_own_sessions_letters() {
         let mut ledger = Ledger::default();
@@ -2878,10 +2872,13 @@ mod tests {
             session: session.to_owned(),
             ids: vec![report.clone(), to_child.clone()],
         };
-        assert!(confirm_owed(&mut ledger, &parent, &owed("other-native"), 3).is_empty());
+        let settle = |ledger: &mut Ledger, session: &str, now| {
+            settle_owed(ledger, &parent, Some(&owed(session)), &[], now).0
+        };
+        assert!(settle(&mut ledger, "other-native", 3).is_empty());
         assert_eq!(ledger.letters[0].state, State::Pending);
         assert_eq!(
-            confirm_owed(&mut ledger, &parent, &owed("parent-native"), 4),
+            settle(&mut ledger, "parent-native", 4),
             std::slice::from_ref(&report)
         );
         assert_eq!(
@@ -2890,47 +2887,68 @@ mod tests {
         );
         assert!(ledger.watches.is_empty(), "the report ended its watch");
         assert_eq!(ledger.letters[1].state, State::Pending, "not the parent's");
-        assert!(confirm_owed(&mut ledger, &parent, &owed("parent-native"), 5).is_empty());
+        assert!(settle(&mut ledger, "parent-native", 5).is_empty());
     }
 
-    /// A report a prompt hook handed over ends its parent's watch when the
-    /// parent ends, as a confirmation would; one no hook handed ends with no
-    /// recipient and leaves the watch.
+    /// An answer that nothing is owed ends only the handover it was asked
+    /// about: one made since is another, still checked, and a letter whose
+    /// late confirmation came first stays delivered. One that comes after
+    /// the letter was released is still its receipt.
     #[test]
-    fn a_handed_report_ends_its_watch_when_its_parent_ends_and_an_unhanded_one_does_not() {
-        for handed in [true, false] {
-            let mut ledger = Ledger::default();
-            let parent = actor("parent");
-            let child = actor("child");
-            super::super::watch::start(&mut ledger, &parent, &child, 0).unwrap();
-            let report = send(
-                &mut ledger,
-                &child,
-                &parent,
-                "done",
-                "body-0",
-                "report",
-                None,
-                1,
-            )
-            .unwrap()
-            .id;
-            let line = "🦉 child 보고: body-0";
-            ring(&mut ledger, 0, line);
-            if handed {
-                assert_eq!(pull_for(&mut ledger, &parent, line).ids, [report.as_str()]);
-            }
-            assert!(ledger.end_letters_to("agent-parent", &parent, 1_000));
-            let state = ledger.letters[0].state;
-            assert_eq!(
-                (state, ledger.watches.is_empty()),
-                if handed {
-                    (State::Delivered, true)
-                } else {
-                    (State::NoRecipient, false)
-                }
-            );
-        }
+    fn an_answer_that_nothing_is_owed_ends_only_the_handover_it_was_asked_about() {
+        let mut ledger = Ledger::default();
+        let recipient = actor("recipient");
+        let ids = pending_for(&mut ledger, &recipient, 1);
+        ring(&mut ledger, 0, LINE);
+        pull_for(&mut ledger, &recipient, LINE);
+        let first = [(ids[0].clone(), ledger.letters[0].handed_at_unix_ms)];
+        let again = tool_pull(&ledger, &recipient, None, 0).unwrap();
+        assert!(again.ids.is_empty());
+        let intake = pull(&ledger, &recipient).unwrap();
+        hand_over(&mut ledger, &intake, false, 9_000);
+        let nothing = (vec![], vec![]);
+        assert_eq!(
+            settle_owed(&mut ledger, &recipient, None, &first, 9_001),
+            nothing
+        );
+        assert!(ledger.letters[0].handed, "the newer handover stands");
+        let second = [(ids[0].clone(), Some(9_000))];
+        assert_eq!(
+            settle_owed(&mut ledger, &recipient, None, &second, 9_002),
+            (vec![], ids.clone())
+        );
+        assert!(!ledger.letters[0].handed);
+        ledger.letters[0].reserve_bell(LINE.into()).unwrap();
+        let confirm = Command::Confirm { ids };
+        apply(&mut ledger, &recipient, None, &confirm, 9_003).unwrap();
+        assert_eq!(ledger.letters[0].state, State::Delivered);
+        assert_eq!(
+            settle_owed(&mut ledger, &recipient, None, &second, 9_004),
+            nothing
+        );
+        assert_eq!(ledger.letters[0].state, State::Delivered);
+    }
+
+    /// Only a reply is proof that the letter it names was read: another
+    /// letter of the asked agent ends the wait of a request handed to it,
+    /// and the request still waits for its receipt.
+    #[test]
+    fn an_answer_that_is_no_reply_does_not_take_in_a_handed_request() {
+        let mut ledger = Ledger::default();
+        let recipient = actor("recipient");
+        pending_for(&mut ledger, &recipient, 1);
+        ring(&mut ledger, 0, LINE);
+        pull_for(&mut ledger, &recipient, LINE);
+        letters_from(
+            &mut ledger,
+            &recipient,
+            &actor("sender-0"),
+            &["progress"],
+            200,
+        );
+        let request = &ledger.letters[0];
+        assert!(!request.waiting_answer);
+        assert_eq!(request.state, State::Pending);
     }
 
     #[test]
@@ -3037,17 +3055,17 @@ mod tests {
                     .iter()
                     .all(|letter| letter.state == State::Pending)
             );
-            // Handed over three times without a receipt, a letter waits for
-            // the next prompt; its batch-mate still goes.
-            for _ in 0..TOOL_HANDOVERS {
-                let intake = tool_pull(&ledger, &recipient, Some(1000), 1001).unwrap();
-                assert!(record_tool_handover(&mut ledger, &intake, 1001), "{kind}");
-            }
-            assert_eq!(ledger.letters[1].tool_handovers, TOOL_HANDOVERS);
-            assert!(pull(&ledger, Some(1000), 1001).is_empty(), "{kind}: spent");
+            // Handed over, a letter is not handed again while that is
+            // checked; its batch-mate still goes. Its machine owing no
+            // confirmation, it goes again.
+            hand_over(&mut ledger, &intake, true, 1001);
+            assert_eq!(ledger.letters[1].tool_handovers, 1);
+            assert!(pull(&ledger, Some(1000), 1001).is_empty(), "{kind}");
             assert_eq!(pull(&ledger, Some(1000), 1000 + wait), ids[..1], "{kind}");
-            let none = tool_pull(&ledger, &recipient, Some(1000), 1001).unwrap();
-            assert!(!record_tool_handover(&mut ledger, &none, 1001), "{kind}");
+            let asked = [(ids[1].clone(), Some(1001))];
+            let settled = settle_owed(&mut ledger, &recipient, None, &asked, 1002);
+            assert_eq!(settled, (vec![], ids[1..].to_vec()), "{kind}");
+            assert_eq!(pull(&ledger, Some(1000), 1002), ids[1..], "{kind}");
         }
         for kind in ["claude", "codex", "gemini", "cursor", "future-agent"] {
             assert!(!tool_letters(kind), "{kind}");
