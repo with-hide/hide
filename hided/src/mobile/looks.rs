@@ -313,7 +313,7 @@ pub struct CodeRequest<'a> {
 }
 
 /// Reads the part of a `look_code` that `look_open` does not have; the rest
-/// is read by [`request`], which `without_code` leaves it to.
+/// is answered as the `look_open` it then is, for [`request`] to read.
 pub fn code_request(message: &Value) -> Result<(CodeRequest<'_>, Value), Malformed> {
     let Some(fields) = message.as_object() else {
         return Err(Malformed::Invalid);
