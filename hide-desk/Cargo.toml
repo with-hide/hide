@@ -12,7 +12,7 @@ name = "hide_desk"
 hide-agent-adapter = { path = "../hide-agent-adapter" }
 hide-platform = { path = "../hide-platform" }
 hide-shell = { path = "../hide-shell" }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 shlex = "=1.3.0"

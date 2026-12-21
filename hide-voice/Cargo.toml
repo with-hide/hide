@@ -15,7 +15,7 @@ hide-kit = { path = "../hide-kit" }
 hide-platform = { path = "../hide-platform" }
 # `atexit`, so the process's exit ends the engine before whisper.cpp's own
 # teardown (`engine::stop_at_exit`).
-libc = "=0.2.190"
+libc = "=0.2.191"
 sha2 = "=0.10.9"
 # CPU on Windows and Linux; Metal on macOS, below.
 whisper-rs = "=0.16.0"
