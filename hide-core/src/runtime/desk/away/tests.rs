@@ -92,7 +92,7 @@ struct Side {
     /// daemon reads as each message comes.
     granted: std::cell::Cell<bool>,
     orders: Receiver<Order>,
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
 }
 
 impl Side {
@@ -104,7 +104,7 @@ impl Side {
             runtime: Arc::new(Mutex::new(runtime)),
             granted: std::cell::Cell::new(false),
             orders,
-            _root: root,
+            root,
         }
     }
 
@@ -124,18 +124,37 @@ impl Side {
     /// This machine's Hide stops as it stands and starts again on what was
     /// on its disk: its seats are gone, and its daemon has told it nothing.
     fn restart(&mut self) {
+        self.restart_over(|_| ());
+    }
+
+    /// The same, `between` changing the threads' index as it stands on disk.
+    fn restart_over(&mut self, between: impl FnOnce(&std::path::Path)) {
         let node = self.with(|runtime| runtime.node.as_str().to_owned());
         let link = self.with(|runtime| runtime.core_link());
         let hold = tempfile::tempdir().unwrap();
         let (held, _) = started_on(hold.path(), &node);
         drop(std::mem::replace(&mut *self.runtime.lock().unwrap(), held));
-        let (mut runtime, orders) = started_on(self._root.path(), &node);
+        between(&self.index());
+        let (mut runtime, orders) = started_on(self.root.path(), &node);
         runtime.desk.stored.settings.threads_cap = None;
         if let Some(link) = link {
             runtime.set_core_link(link);
         }
         *self.runtime.lock().unwrap() = runtime;
         self.orders = orders;
+    }
+
+    /// Where this core keeps its threads' index.
+    fn index(&self) -> std::path::PathBuf {
+        let state = self.root.path().join("state");
+        hide_kit::layout::desk_threads_index(&hide_kit::layout::desk_threads_dir(&state))
+    }
+
+    /// This core's threads' index, once what it wrote last is on disk.
+    fn index_now(&self) -> Vec<u8> {
+        let written = self.with(|runtime| runtime.desk.threads.save_index_written());
+        written.expect("a store").wait(WITHIN).unwrap();
+        std::fs::read(self.index()).unwrap()
     }
 
     /// Seat `seat`'s agent asks to run `command`, as request `rpc`.

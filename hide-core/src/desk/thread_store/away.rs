@@ -170,6 +170,45 @@ impl AwaySeat {
                 .iter()
                 .any(|card| card.answer.as_ref().is_some_and(|(answer, _)| answer == id))
     }
+
+    /// Hands it `said` under an id of its own, which this answers.
+    pub(crate) fn hand(&mut self, said: AwaySaid) -> String {
+        self.handed += 1;
+        let id = format!("{}/{}", self.seat, self.handed);
+        self.read = self.read.max(said.item);
+        self.said.push(AwaySaid {
+            id: id.clone(),
+            ..said
+        });
+        id
+    }
+
+    /// The id the answer to its card that is item `item` here goes under.
+    pub(crate) fn answer_id(&self, item: u64) -> String {
+        format!("{}/answer/{item}", self.seat)
+    }
+
+    /// Its question that is item `item` waits here no more: its device is to
+    /// be told, with the choice and the words it was answered with, if it
+    /// was. Whether it had one.
+    pub(crate) fn question_left(&mut self, item: u64, answer: Option<(Option<u32>, &str)>) -> bool {
+        use hide_peer_protocol::bots;
+        let id = self.answer_id(item);
+        let Some(card) = self.cards.iter_mut().find(|card| card.item == item) else {
+            return false;
+        };
+        card.answer = Some((
+            id,
+            bots::Answer {
+                to: card.id.clone(),
+                option: answer
+                    .and_then(|(choice, _)| choice)
+                    .map(|choice| choice.to_string()),
+                text: answer.map(|(_, words)| bots::words(words, bots::MAX_ANSWER_BYTES)),
+            },
+        ));
+        true
+    }
 }
 
 /// The item of an [`AwaySaid`] that is no message ([`AwaySaid::left_running`]).
@@ -416,6 +455,48 @@ impl AskedSeat {
 }
 
 impl super::ThreadLine {
+    /// Puts back on the line what the words `body` say became of a question
+    /// of a bot of another device, where a stop came between the two: its
+    /// device is told that it waits no more, and the message that answered
+    /// it goes there. Whether there was one.
+    pub(crate) fn settle_away(&mut self, body: &super::ThreadBody) -> bool {
+        let waits = self.ask.as_ref().map(|ask| ask.item);
+        let mut moved = false;
+        for seat in self.away.iter_mut().filter_map(|bot| bot.seat.as_mut()) {
+            let left: Vec<_> = seat
+                .cards
+                .iter()
+                .filter(|card| card.answer.is_none() && Some(card.item) != waits)
+                .filter_map(|card| {
+                    body.conversation.items.iter().find_map(|one| match one {
+                        DeskItem::Ask { id, answer, .. } if *id == card.item => {
+                            Some((*id, answer.as_ref()))
+                        }
+                        _ => None,
+                    })
+                })
+                .collect();
+            for (item, answer) in left {
+                seat.question_left(
+                    item,
+                    answer.map(|answer| (answer.choice, answer.text.as_str())),
+                );
+                if let Some(answer) = answer.filter(|answer| answer.message > seat.read) {
+                    seat.hand(AwaySaid {
+                        id: String::new(),
+                        item: answer.message,
+                        since: seat.read,
+                        taken: false,
+                        called: false,
+                        lost: None,
+                    });
+                }
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// Ends the messages of a hidden seat a stop cut the turn of: message
     /// `item`, or each with no end at a start, before any turn runs.
     /// Whether it had one.

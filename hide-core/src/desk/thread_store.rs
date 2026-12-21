@@ -1925,7 +1925,10 @@ pub(crate) fn restore(
                         continue;
                     }
                 }
-                if line.settle_ask(&mut body) | line.settle_asked(&body, None) {
+                if line.settle_ask(&mut body)
+                    | line.settle_asked(&body, None)
+                    | line.settle_away(&body)
+                {
                     rebuilt.push(line.number);
                 }
                 bodies.insert(line.number, body);

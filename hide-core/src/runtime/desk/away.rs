@@ -444,18 +444,16 @@ impl Runtime {
             .line_mut(thread)
             .and_then(|line| line.away_seat_mut(id))
             .ok_or("thread_not_found")?;
-        seat.handed += 1;
-        let name = format!("{}/{}", seat.seat, seat.handed);
+        let again = said.lost.is_some();
+        let name = seat.hand(said);
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.away_said",
             "thread": thread,
             "bot": id,
             "message": name,
-            "again": said.lost.is_some(),
+            "again": again,
         }));
-        seat.read = seat.read.max(said.item);
-        seat.said.push(AwaySaid { id: name, ..said });
         self.desk.threads.line_changed(thread);
         self.desk_peers_wake();
         Ok(())
@@ -1168,7 +1166,7 @@ impl Runtime {
         self.desk_away_reach(&bot, Some(&seat.key))
             .map_err(unreachable_code)?;
         let press = super::Press::read(options, &payload)?;
-        let message = format!("{}/answer/{}", seat.seat, card.item);
+        let message = seat.answer_id(card.item);
         let answer = bots::Answer {
             to: card.id.clone(),
             option: payload.option.clone(),
@@ -1218,28 +1216,16 @@ impl Runtime {
         ask: &ThreadAsk,
         answer: Option<(Option<u32>, &str)>,
     ) {
-        let found = self.desk.threads.line(thread).and_then(|line| {
+        let left = self.desk.threads.line_mut(thread).is_some_and(|line| {
             line.away
-                .iter()
-                .filter_map(|bot| bot.seat.as_ref())
-                .find_map(|seat| {
-                    let card = seat.cards.iter().find(|card| card.item == ask.item)?;
-                    Some((seat.seat.clone(), card.id.clone()))
-                })
+                .iter_mut()
+                .filter_map(|bot| bot.seat.as_mut())
+                .any(|seat| seat.question_left(ask.item, answer))
         });
-        let Some((seat, to)) = found else {
-            return;
-        };
-        let answer = bots::Answer {
-            to,
-            option: answer
-                .and_then(|(choice, _)| choice)
-                .map(|choice| choice.to_string()),
-            text: answer.map(|(_, words)| bots::words(words, bots::MAX_ANSWER_BYTES)),
-        };
-        let id = format!("{seat}/answer/{}", ask.item);
-        self.desk_away_answering(thread, ask.item, id, answer);
-        self.desk_peers_wake();
+        if left {
+            self.desk.threads.line_changed(thread);
+            self.desk_peers_wake();
+        }
     }
 
     /// The seat of bot `bot` has the answer to item `item` of thread

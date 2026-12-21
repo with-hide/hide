@@ -314,6 +314,42 @@ fn work_left_running_after_the_answer_is_asked_about_only_when_a_restart_took_it
     assert_eq!(pair.mac.row(thread).state, DeskThreadState::Done);
 }
 
+/// The MacBook's Hide stopped between the thread's two files as the person
+/// answered: the words have the answer and the line still the question. The
+/// next start sends both, so the question waits there no more and the bot
+/// hears the answer, once.
+#[test]
+fn an_answer_a_stop_kept_off_the_line_still_reaches_the_bot() {
+    let mut pair = Pair::start();
+    let (thread, turn, seat, caller) = pair.at_work("정리해 줘");
+    pair.mini
+        .asks_person(&caller, "어느 폴더를 지울까요?", &["11월", "12월"], None)
+        .unwrap();
+    pair.mini.ends(seat, &turn, "", TurnOutcome::Done);
+    pair.carry();
+    let before = pair.mac.index_now();
+    presses(&pair, thread, 1).unwrap();
+    pair.mac.index_now();
+    pair.mac
+        .restart_over(|index| std::fs::write(index, before).unwrap());
+    pair.paired(true, true, true);
+    pair.carry();
+    let next = pair.mini.sent();
+    assert!(
+        next.text.contains("어느 폴더를 지울까요?") && next.text.contains("12월"),
+        "{}",
+        next.text
+    );
+    assert_eq!(pair.mini.turns(), 0, "once");
+    assert!(pair.mini.hidden()[0].ask.is_none(), "it waits no more");
+    pair.mini
+        .ends(seat, &next, "12월 것을 지웠어요.", TurnOutcome::Done);
+    pair.carry();
+    assert_eq!(pair.mac.row(thread).state, DeskThreadState::Done);
+    assert_eq!(questions(&pair.mac.items(thread)), []);
+    assert_eq!(pair.carry(), []);
+}
+
 /// The MacBook's Hide stopped between the thread's two files as it heard of
 /// lost work, so its line does not hold it: told again, it asks, for a
 /// message's work and for what a turn left running alike; and once the
