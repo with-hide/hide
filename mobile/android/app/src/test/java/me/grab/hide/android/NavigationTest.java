@@ -34,6 +34,9 @@ public class NavigationTest {
             "javascript:alert(1)",
             "data:text/html,hi",
             "capacitor://localhost/",
+            "https:",
+            "https:github.com",
+            "https:///x",
             "not a url",
             "",
         };

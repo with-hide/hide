@@ -19,7 +19,7 @@ public final class NavigationPolicy {
     public enum Decision {
         /** The app's own origin, or a frame the page makes of itself: the web view loads it. */
         INSIDE,
-        /** Any other https address, another port of the app's host included: the phone's browser opens it. */
+        /** Any other https address, another port of the app's host included: a browser opens it, never the web view. */
         OUTSIDE,
         /** Every other scheme. */
         CANCEL,
@@ -36,7 +36,8 @@ public final class NavigationPolicy {
         }
         String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(Locale.ROOT);
         if (scheme.equals("about") || scheme.equals("blob")) return Decision.INSIDE;
-        if (!scheme.equals("https")) return Decision.CANCEL;
+        // An https address names a host: `https:x` has none, and no page is there to open.
+        if (!scheme.equals("https") || url.getRawAuthority() == null) return Decision.CANCEL;
         return BridgeGate.isAppOrigin(url) ? Decision.INSIDE : Decision.OUTSIDE;
     }
 }

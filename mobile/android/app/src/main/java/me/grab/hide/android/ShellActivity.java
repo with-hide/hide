@@ -149,7 +149,8 @@ public class ShellActivity extends BridgeActivity {
         applyAppearance();
     }
 
-    private boolean dark() {
+    /** Whether the page shows dark: its own choice, or the system's. */
+    boolean dark() {
         if (!appearance.equals("system")) return appearance.equals("dark");
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }

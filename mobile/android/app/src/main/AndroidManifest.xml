@@ -10,13 +10,17 @@
          microphone still installs the app, whose box then says it cannot dictate. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <!-- Android 11 and later show an app only the services it names: the phone's speech recognition and its voice. -->
+    <!-- Android 11 and later show an app only the services it names: the phone's speech recognition and its voice, and the
+         browsers whose tab opens a web page over the app (HideApp.openWeb). -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
     </queries>
     <!-- No library may add the advertising id permission: the app shows no ads and tracks no one. -->

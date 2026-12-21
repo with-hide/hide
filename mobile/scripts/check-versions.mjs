@@ -20,6 +20,7 @@ export const LINKED_SWIFT_PRODUCTS = ['Capacitor', 'Cordova'];
 export const LINKED_ANDROID_LIBRARIES = [
   "project(':capacitor-android')",
   'androidx.appcompat:appcompat',
+  'androidx.browser:browser',
   'androidx.webkit:webkit',
   'com.google.android.gms:play-services-code-scanner',
   'com.google.firebase:firebase-messaging',

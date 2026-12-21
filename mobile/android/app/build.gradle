@@ -64,6 +64,7 @@ android {
 dependencies {
     implementation project(':capacitor-android')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.browser:browser:$androidxBrowserVersion"
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation "com.google.android.gms:play-services-code-scanner:$codeScannerVersion"
     implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"

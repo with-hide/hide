@@ -121,9 +121,9 @@ final class NavigationPolicyTests: XCTestCase {
             XCTAssertTrue(policy.allows(URL(string: allowed)), allowed)
         }
         // Only https goes outside the app, by a navigation or by a new window.
-        XCTAssertTrue(policy.opensOutside(URL(string: "https://github.com")))
-        for inside in ["capacitor://localhost/", "about:blank", "tel:1", "http://example.com"] {
-            XCTAssertFalse(policy.opensOutside(URL(string: inside)), inside)
+        XCTAssertTrue(NavigationPolicy.opensOutside(URL(string: "https://github.com")))
+        for inside in ["capacitor://localhost/", "about:blank", "tel:1", "http://example.com", "https:", "https:github.com", "https:///x"] {
+            XCTAssertFalse(NavigationPolicy.opensOutside(URL(string: inside)), inside)
         }
         for refused in ["tel:+821012345678", "sms:1", "http://example.com", "capacitor://other/x", "file:///etc/passwd",
                         "data:text/html,hi", "javascript:alert(1)", "itms-apps://apps.apple.com/app/x", "hide://pair"] {
