@@ -765,6 +765,8 @@ fn a_message_past_what_may_wait_for_another_device_stands_nowhere() {
     let guest = pair.mac.sent();
     let (_, caller) = pair.mac.opened(&guest);
     let placed = pair.mac.items(thread).len();
+    // Back, with what waited still to go.
+    pair.paired(true, true, true);
     assert_eq!(
         pair.mac
             .runs(&caller, &calling(Some(MINI), "b1", "왜 멈췄어?", "why")),
