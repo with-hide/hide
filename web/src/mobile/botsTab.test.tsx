@@ -264,7 +264,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean } = {}) {
+async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -2297,5 +2297,64 @@ it("asks about the work that went with a computer and sends the answer as any qu
     expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, ask: 9, way: "choice", text: "Go on" } });
   } finally {
     await unmount();
+  }
+});
+
+const CARD = { kind: "approval" as const, id: 9, card: "command" as const, command: "rm -rf ~/nightly/build-12-10", folder: "~/nightly", state: "waiting" as const, options: [{ id: "yes", kind: "allow_once" as const, name: "Yes" }, { id: "always", kind: "allow_always" as const, name: "Yes, always" }, { id: "no", kind: "reject_once" as const, name: "No" }] };
+const cardButtons = () => [...document.body.querySelectorAll<HTMLButtonElement>("[data-desk-approval-kind]")];
+
+it.each([
+  ["this computer's", () => started(12, 3), {}, "The bot wants to do this"],
+  ["another computer's", () => buildLed({ state: "asking", mark: "turn" }), { bot: BUILD.id }, "Build wants to do this on Mac mini"],
+] as const)("answers %s bot's approval card with the agent's own option, once however often it is pressed", async (_, row, by, title) => {
+  const phone = await connect(false, { bot_approval: true });
+  const { q, click, calls, answer, unmount } = phone;
+  try {
+    await openBuild(phone, row(), [{ ...CARD, ...by }]);
+    expect(q('[data-desk-approval="waiting"]')!.textContent).toContain(title);
+    expect(cardButtons().map((one) => one.textContent)).toEqual(["Reject…", "Always allow", "Allow once"]);
+    await click('[data-desk-approval-option="yes"]');
+    await click('[data-desk-approval-option="yes"]');
+    expect(calls().filter((one) => "approval" in one.call).map((one) => one.call)).toEqual([{ approval: { thread: 12, id: 9, option: "yes" } }]);
+    // Taken: the page is read again, and the card folds to how it was answered.
+    await answer({ ok: true, value: {} });
+    await answer({ ok: true, value: talkPage({ row: row(), items: [{ ...CARD, ...by, options: undefined, state: "allowed", chosen: "allow_once" }] }) });
+    expect(q('[data-desk-approval-answered="allowed"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("sends a refusal with its line, says why one was not taken and reads a card another screen answered first again", async () => {
+  const phone = await connect(false, { bot_approval: true });
+  const { q, click, type, calls, answer, unmount } = phone;
+  try {
+    await openBuild(phone, started(12, 3), [CARD]);
+    await click('[data-desk-approval-kind="reject_once"]');
+    await type("[data-desk-approval-refusal]", "Keep that folder");
+    await click('[data-desk-approval-answer="reject_send"]');
+    expect(calls().at(-1)!.call).toEqual({ approval: { thread: 12, id: 9, option: "no", text: "Keep that folder" } });
+    await answer({ ok: false, code: "busy" });
+    expect(q("[data-phone-bot-card-refusal]")!.dataset.phoneBotCardRefusal).toBe("busy");
+    await click('[data-desk-approval-answer="reject_send"]');
+    await answer({ ok: false, code: "approval_unknown" });
+    expect(q("[data-phone-bot-card-refusal]"), "the card says how it was answered").toBeNull();
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
+  } finally {
+    await unmount();
+  }
+});
+
+it.each([
+  ["to a computer that takes no answer to it", {}, { options: undefined }],
+  ["whose words were cut on the way", { bot_approval: true }, { truncated: true as const }],
+] as const)("only shows a card %s", async (_, hello, over) => {
+  const phone = await connect(false, hello);
+  try {
+    await openBuild(phone, started(12, 3), [{ ...CARD, ...over }]);
+    expect(phone.q('[data-desk-approval="waiting"]')!.textContent).toContain("Answer it on the desktop");
+    expect(cardButtons()).toHaveLength(0);
+  } finally {
+    await phone.unmount();
   }
 });

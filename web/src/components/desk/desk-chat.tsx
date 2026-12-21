@@ -683,7 +683,7 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
   const words = item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" role={failed ? "alert" : "status"} data-desk-item="notice" data-desk-notice={item.notice}>
-      <span className={cn("min-w-0", tone)}>{words}</span>
+      <span className={cn("min-w-0 break-keep", tone)}>{words}</span>
       {item.notice === "login_needed" && item.detail ? (
         <span className="inline-flex min-w-0 items-center gap-xxs rounded-xs bg-secondary px-xs font-mono text-micro text-foreground">
           <TerminalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
@@ -800,7 +800,7 @@ const BUTTON_WORD: Record<ApprovalWord, MessageKey> = {
  * dimmed and says it can be answered once it is back (PRD bot-other-device,
  * frame 3). On the phone (`size` `touch`) every press is a finger's height.
  */
-export function DeskApprovalCard({ item, place = null, waits = null, size = "compact", onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The bot of another device whose agent asks. */ place?: { name: string; device: string } | null; /** The device the card waits for, which no answer reaches now. */ waits?: string | null; size?: "compact" | "touch"; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (the phone), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
+export function DeskApprovalCard({ item, place = null, waits = null, size = "compact", onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The bot of another device whose agent asks. */ place?: { name: string; device: string } | null; /** The device the card waits for, which no answer reaches now. */ waits?: string | null; size?: "compact" | "touch"; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (a phone whose computer takes no answer to it, or was sent it cut), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
   const title = place ? cardWords("approval", place, t, i18n.language) : t("desk.approval.title");
   const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
@@ -820,7 +820,7 @@ export function DeskApprovalCard({ item, place = null, waits = null, size = "com
       </p>
     );
   }
-  // Answered on the desktop (the phone): the card shows what it asks and says where it waits, with no buttons.
+  // Answered on the desktop alone: the card shows what it asks and says where it waits, with no buttons.
   if (!onAnswer) {
     return (
       <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state} data-desk-approval-elsewhere="true">
@@ -913,8 +913,10 @@ function ApprovalFact({ label, value, tag }: { label: string; value: string; tag
 
 export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
-  /** Absent where the card is answered elsewhere (the phone, which is not sent the agent's options): the card says so in place of its buttons. */
+  /** Absent where the card is answered elsewhere (a phone whose computer takes no answer to it): the card says so in place of its buttons. */
   onApproval?: (id: number, option: string | null, text?: string) => void;
+  /** The waiting cards this screen was sent cut (the phone): a person allows only what they can read, so those are answered on the desktop. */
+  approvalsCut?: ReadonlySet<number>;
   questionFold?: QuestionFold;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
   onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
@@ -1605,7 +1607,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           </RuleLine>
         );
       case "approval":
-        return <DeskApprovalCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} size={size === "phone" ? "touch" : "compact"} hideOnly={outsideReaches} onAnswer={actions.onApproval ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
+        return <DeskApprovalCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} size={size === "phone" ? "touch" : "compact"} hideOnly={outsideReaches} onAnswer={actions.onApproval && !actions.approvalsCut?.has(item.id) ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
       case "notice":
         // A guest coming in or leaving is a line between messages, where the core placed it (PRD bot-to-bot-talk 3, 5).
         if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} row={threadRow} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;

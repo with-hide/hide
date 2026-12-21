@@ -81,6 +81,7 @@ test("@ calls another device's bot, its answer comes back under its name and dev
     const build = desk.device_bots!.find((bot) => bot.name === "빌드")!;
 
     const { card, sent } = await withCard(page);
+    await page.goto("about:blank");
     await page.goto(`${here.daemon.origin}/#token=${here.daemon.token}`);
     await enterWorkspace(page, "fixture");
     await look(page, "light");

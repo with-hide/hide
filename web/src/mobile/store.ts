@@ -349,6 +349,8 @@ type PhoneState = {
   spokenPosts: boolean;
   /** Whether the open computer takes a person's `@` of bots (`send.to`) and `3번 더` (`talk_more`): `bot_talk` in its hello on this page (PRD bot-to-bot-talk 3); false until it says so, since one before it refuses both. */
   botTalks: boolean;
+  /** Whether the open computer takes the answer to a Hide Bot thread's approval card (`bot_approval` in its hello on this page, PRD bot-other-device); false until it says so, so a card on a computer before it is shown alone. */
+  botApprovals: boolean;
   /** Whether the open computer folds a Hide Bot thread's question card in its core (`ask_fold` in its hello on this page, `bot_ask_fold`); false until it says so, so a card on a computer before it shows no `×`. */
   askFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
@@ -503,6 +505,7 @@ const initial: PhoneState = {
   switches: false,
   spokenPosts: false,
   botTalks: false,
+  botApprovals: false,
   askFolds: false,
   queues: false,
   terminalKeys: false,
@@ -614,6 +617,7 @@ export function applyFrame(frame: ServerFrame): void {
         switches: frame.switch === true,
         spokenPosts: frame.spoken === true,
         botTalks: frame.bot_talk === true,
+        botApprovals: frame.bot_approval === true,
         askFolds: frame.ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,

@@ -32,7 +32,7 @@ import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDe
 import { askerOf, TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { asksIn, seatBot } from "../botTalk";
 import { boxWaitsFor } from "../deviceBots";
-import { answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
+import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
 import { lookOutputs } from "./Looks";
 import { MessageSheet } from "./MessageSheet";
@@ -297,6 +297,8 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
   const working = useMemo(() => (boxWaitsFor(row, seatBot(row)) === null ? threadTurnLine(null, row, row.state === "asking", null) : null), [row]);
   const askFolds = usePhone((s) => s.askFolds);
+  const approvals = usePhone((s) => s.botApprovals);
+  const approvalsCut = useMemo(() => new Set(pageItems(page).flatMap((item) => (item.kind === "approval" && item.truncated ? [item.id] : []))), [page]);
   // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
   const talkOn = usePhone((s) => s.botTalks);
   const deskRow = useMemo(() => deskRowOf(row), [row]);
@@ -308,6 +310,9 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
     // A computer before `ask_fold` keeps no fold, so its cards show no `×`.
     questionFold: askFolds && page.page ? questionFoldOf(thread, page.page, foldAsk) : undefined,
     onAsk: (card, text, way) => answerBot(thread, card, text, way === "choice" ? "choice" : "direct"),
+    // The desktop's card with the agent's own options, to a computer that takes the answer; its words cut on the way, it is read whole on the desktop.
+    onApproval: approvals ? (id, option, text) => answerApproval(thread, id, option, text) : undefined,
+    approvalsCut,
     onCopy: copyOnPhone,
     onMention: openMention,
     onMission: (id) => (missions?.some((one) => one.id === id) ? openMission(id) : undefined),

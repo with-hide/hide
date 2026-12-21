@@ -226,7 +226,7 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
       case "ask":
         return [{ kind: "ask", id: item.id, question: item.question, choices: item.choices, session: item.session ? { agent_id: null, pane_id: "", name: item.session } : null, at_ms: item.at_ms, answer: item.answer, replaced: item.replaced, ...(item.screen ? { screen: "" } : {}), ...(item.bot ? { bot: item.bot } : {}), ...(item.lost ? { lost: item.lost } : {}) }];
       case "approval":
-        return [{ kind: "approval", id: item.id, card: item.card, command: item.command, folder: null, reason: null, options: [], state: item.state, chosen: null, refusal: null, ...(item.bot ? { bot: item.bot } : {}) }];
+        return [{ kind: "approval", id: item.id, card: item.card, command: cutWords(item.command, item.truncated), folder: item.folder ?? null, reason: item.reason ?? null, options: item.options ?? [], state: item.state, chosen: item.chosen ?? null, ...(item.answer ? { answer: item.answer } : {}), refusal: item.refusal ?? null, ...(item.runs ? { runs: item.runs } : {}), ...(item.plan_runs ? { plan_runs: item.plan_runs } : {}), ...(item.bot ? { bot: item.bot } : {}) }];
       case "notice":
         if (GUEST_NOTICES.has(item.notice)) return item.detail ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail }] : [];
         // The computer names the bot and the code of a message that never reached it (PRD bot-other-device 5).

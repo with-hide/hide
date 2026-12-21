@@ -143,7 +143,7 @@ function phoneItems(items: readonly DeskItem[]): PhoneThreadPage["items"] {
       case "user": return [{ kind: "user", id: item.id, text: item.text, at_ms: item.at_ms, mentions: [], files: [] }];
       case "reply": return [{ kind: "reply", id: item.id, agent: item.agent, text: item.text, at_ms: item.at_ms, state: item.state, sessions: [], missions: [], ...(item.bot ? { bot: item.bot } : {}) }];
       case "ask": return [{ kind: "ask", id: item.id, question: item.question, choices: item.choices, session: null, at_ms: item.at_ms, answer: null, replaced: false, ...(item.bot ? { bot: item.bot } : {}), ...(item.lost ? { lost: item.lost } : {}) }];
-      case "approval": return [{ kind: "approval", id: item.id, card: item.card, command: item.command, state: item.state, ...(item.bot ? { bot: item.bot } : {}) }];
+      case "approval": return [{ kind: "approval", id: item.id, card: item.card, command: item.command, state: item.state, options: item.options, ...(item.folder ? { folder: item.folder } : {}), ...(item.bot ? { bot: item.bot } : {}) }];
       case "notice": return [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, ...(item.detail ? { detail: item.detail } : {}), ...(item.bot ? { bot: item.bot } : {}) }];
       default: return [];
     }
@@ -163,7 +163,7 @@ function devicePhoneState(state: DevicePhoneScene) {
   const lasting: PhoneThreadRow = { ...BOT_ROW, bot: "hide", number: talk, title: "Hide", source: "conversation" };
   const room: BotPage = { thread: talk, page: { row: lasting, head: { item: 1, text: "1.6 변경 내역 정리해 줘.", mentions: [], files: [], at_unix_ms: held.at }, items: phoneItems([{ kind: "reply", id: 2, agent: "claude", text: "정리했어요. 어젯밤 빌드 결과만 확인하면 돼요.", at_ms: held.at, state: "done", thought_ms: null, mentions: [], missions: [] }]), more: false, queued: [] }, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false };
   return {
-    tab: "agents" as const, botOpen: "hide", threadOpen: thread, botTalks: true,
+    tab: "agents" as const, botOpen: "hide", threadOpen: thread, botTalks: true, botApprovals: true,
     bots: { bots: [{ ...TALK_BOTS[0]!, conversation: { number: talk, rev: 1, row: lasting } }, TALK_BOTS[1]!], agents: BOT_AGENTS, rows: thread === null ? [] : [row], omitted: 0, asks, unreadable: false, device_bots: held.row.device_bots },
     botTalk: room,
     botPage: thread === null ? null : { thread, page, state: "ok" as const, stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false },

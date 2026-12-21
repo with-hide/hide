@@ -62,6 +62,8 @@ type Waiting =
   | { kind: "topic" }
   /** `3번 더` on a talk's last question (PRD bot-to-bot-talk 4): whether the core took it. */
   | { kind: "more"; settle: (answer: TalkMoreAnswer) => void }
+  /** An answer to approval card `id` of a thread, whose page says how it was answered. */
+  | { kind: "approval"; thread: number; id: number }
   /** Whether the core took the new thread's press `sent`, by its intent alone; `then` is what was pressed since, sent once it did not. */
   | { kind: "receipt"; from: StartBox; box: string; sent: Unanswered; unanswered: string; then: Pressed | null };
 
@@ -376,6 +378,21 @@ export function talkMoreFromPhone(thread: number): Promise<TalkMoreAnswer> {
   });
 }
 
+/**
+ * The answer to approval card `id` of thread `thread`, the desktop's own `desk_approval`: one of the agent's options by id, or
+ * null for `거절…` on a card with no refusing one, `text` the line written with a refusal. To a computer whose hello says
+ * `bot_approval`. A press while one of the same card is on its way sends nothing more; a card another screen answered first is
+ * read again, which says how, and any other refusal is said under the conversation as a question's is (`botRefusal`).
+ */
+export function answerApproval(thread: number, id: number, option: string | null, text?: string): void {
+  if ([...waiting.values()].some((one) => one.kind === "approval" && one.thread === thread && one.id === id)) return;
+  const sent = call(requestId(), { approval: { thread, id, ...(option === null ? {} : { option }), ...(text ? { text } : {}) } }, { kind: "approval", thread, id });
+  patch({ botRefusal: sent ? null : { box: cardBox(thread, id), code: "offline" } });
+}
+
+/** The box a card's refusal stands under (`botRefusal`). */
+const cardBox = (thread: number, id: number) => boxKey({ kind: "answer", thread, ask: id, way: "choice" });
+
 /** `×` or `다시 보기` on a thread's question card `id` (`desk:<thread>:<item>`), kept in the computer's core. */
 export function foldAsk(id: string, status: "open" | "dismissed"): void {
   sendMessage({ type: "bot_ask_fold", id, status });
@@ -459,6 +476,10 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       return;
     }
     case "topic":
+      return;
+    case "approval":
+      if (!frame.ok && frame.code !== "approval_unknown") return patch({ botRefusal: { box: cardBox(pending.thread, pending.id), code: frame.code ?? "failed" } });
+      readThread(pending.thread);
       return;
     case "more":
       return pending.settle(frame.ok ? { ok: true } : { ok: false, code: frame.code ?? "failed" });
@@ -569,12 +590,13 @@ export function refuseWaitingBotCalls(): void {
     if (pending.kind === "threads") pending.settle(null);
     else if (pending.kind === "more") pending.settle({ ok: false, code: "offline" });
   }
+  const card = [...waiting.values()].find((one) => one.kind === "approval");
   waiting.clear();
   const state = usePhone.getState();
   const still = (page: BotPage | null) => (page?.olderReading ? { ...page, olderReading: false } : page);
   patch({
     botSending: null,
-    botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : state.botRefusal,
+    botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : card ? { box: cardBox(card.thread, card.id), code: "offline" } : state.botRefusal,
     botPage: still(state.botPage),
     botTalk: still(state.botTalk),
     botRoomOlder: state.botRoomOlder ? { ...state.botRoomOlder, reading: false, rowsRev: null, refreshFailed: false } : null,
