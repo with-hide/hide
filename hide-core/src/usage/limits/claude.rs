@@ -96,6 +96,7 @@ fn api_outcome(kind: WindowKind, window: &Value) -> WindowOutcome {
 fn parse_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
     let mut windows = Vec::new();
     let mut recognized = false;
+    let mut unknown_line = false;
     let mut valid_lines = 0;
     for line in text
         .lines()
@@ -103,37 +104,17 @@ fn parse_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
         .filter(|line| line.starts_with("Current "))
     {
         recognized = true;
-        let (kind, scope, canonical) = if let Some(body) = line.strip_prefix("Current session:") {
-            (
-                WindowKind::FiveHour,
-                Scope::All,
-                format!("Current week (all models):{body}"),
-            )
-        } else if let Some(rest) = line.strip_prefix("Current week (") {
-            let Some((label, _)) = rest.split_once("):") else {
-                continue;
-            };
-            if label.len() > 64 {
-                return Err(Cause::Capped);
-            }
-            (
-                WindowKind::Weekly,
-                if label == "all models" {
-                    Scope::All
-                } else {
-                    Scope::Model {
-                        label: label.into(),
-                    }
-                },
-                line.into(),
-            )
-        } else {
+        let Some((kind, scope, printed)) = usage_line(line) else {
+            unknown_line = true;
             continue;
         };
+        if matches!(&scope, Scope::Model { label } if label.len() > 64) {
+            return Err(Cause::Capped);
+        }
         if windows.len() >= 16 {
             return Err(Cause::Capped);
         }
-        let outcome = match parse_usage_line(&canonical) {
+        let outcome = match parse_printed_window(printed) {
             None => WindowOutcome::Unreadable {
                 cause: Cause::FormatChanged,
             },
@@ -177,6 +158,17 @@ fn parse_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
     if valid_lines == 0 {
         return Err(Cause::FormatChanged);
     }
+    // Only an answer read whole says the plan has no five-hour window: a line
+    // of no known window may be that one under another name.
+    if unknown_line && !windows.iter().any(|w| w.kind == WindowKind::FiveHour) {
+        windows.push(WindowReading {
+            kind: WindowKind::FiveHour,
+            scope: Scope::All,
+            outcome: WindowOutcome::Unreadable {
+                cause: Cause::FormatChanged,
+            },
+        });
+    }
     complete(LimitSource::ClaudeUsage, windows, now_s)
 }
 
@@ -201,14 +193,28 @@ fn text_without_windows(text: &str) -> Cause {
     Cause::FormatChanged
 }
 
-/// One `Current week …` line, as printed: `Current week (<scope>): <n>%
-/// (used|left)[ · resets <wall time>]`.
+/// The window a `Current …` line names and what it prints after the colon;
+/// `None` for a line of no window this parser knows.
+fn usage_line(line: &str) -> Option<(WindowKind, Scope, &str)> {
+    if let Some(printed) = line.strip_prefix("Current session:") {
+        return Some((WindowKind::FiveHour, Scope::All, printed));
+    }
+    let (label, printed) = line.strip_prefix("Current week (")?.split_once("):")?;
+    let scope = match label {
+        "" => return None,
+        "all models" => Scope::All,
+        label => Scope::Model {
+            label: label.into(),
+        },
+    };
+    Some((WindowKind::Weekly, scope, printed))
+}
+
+/// What one line prints of its window.
 #[derive(Clone, Debug, PartialEq)]
-struct UsageLine {
-    /// `all models` or a model name.
-    scope: String,
+struct PrintedWindow {
     used_percent: f64,
-    /// The wall time after ` · resets `, unparsed; absent when the CLI
+    /// The wall time after `resets `, unparsed; absent when the CLI
     /// printed no reset.
     reset: Option<String>,
 }
@@ -224,28 +230,41 @@ struct WallTime {
     zone: String,
 }
 
-fn parse_usage_line(line: &str) -> Option<UsageLine> {
-    static LINE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let pattern = LINE.get_or_init(|| {
-        regex::Regex::new(
-            r"^Current week \(([^)]+)\): (\d+(?:\.\d+)?)% (used|left)(?: · resets (.+))?$",
-        )
-        .expect("the usage line pattern compiles")
+/// ` <n>% (used|left)` and then any number of ` · ` segments, of which
+/// `resets <wall time>` is the reset and every other one is ignored: Claude
+/// Code 2.1.352 put `day <n> of 7` between the two. `None` when the percent is
+/// not first, two resets disagree, or a reset is there only in other words.
+fn parse_printed_window(printed: &str) -> Option<PrintedWindow> {
+    static PERCENT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern = PERCENT.get_or_init(|| {
+        regex::Regex::new(r"^ (\d+(?:\.\d+)?)% (used|left)$").expect("the percent pattern compiles")
     });
-    let captures = pattern.captures(line)?;
-    let percent = captures[2].parse::<f64>().ok()?;
+    let mut segments = printed.split(" · ");
+    let captures = pattern.captures(segments.next()?)?;
+    let percent = captures[1].parse::<f64>().ok()?;
     if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
         return None;
     }
-    let used_percent = if &captures[3] == "used" {
+    let used_percent = if &captures[2] == "used" {
         percent
     } else {
         100.0 - percent
     };
-    Some(UsageLine {
-        scope: captures[1].to_owned(),
+    let mut reset = None;
+    let mut reworded = false;
+    for segment in segments {
+        match segment.strip_prefix("resets ") {
+            Some(wall_time) if reset.is_some_and(|known| known != wall_time) => return None,
+            Some(wall_time) => reset = Some(wall_time),
+            None => reworded |= segment.contains("reset"),
+        }
+    }
+    if reset.is_none() && reworded {
+        return None;
+    }
+    Some(PrintedWindow {
         used_percent,
-        reset: captures.get(4).map(|reset| reset.as_str().to_owned()),
+        reset: reset.map(str::to_owned),
     })
 }
 

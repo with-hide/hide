@@ -318,10 +318,7 @@ fn a_time_whose_weekly_usage_could_not_be_read_starts_the_run() {
     runtime.ingest_usage(vec![row]);
 
     assert!(runtime.tick_automations(due));
-    assert_eq!(
-        run_row(&records(&mut runtime, &id)[0]).0,
-        json!("starting")
-    );
+    assert_eq!(run_row(&records(&mut runtime, &id)[0]).0, json!("starting"));
 }
 
 /// B23: an account read signed out stops nothing by itself, since the read

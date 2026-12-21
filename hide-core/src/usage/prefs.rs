@@ -33,8 +33,9 @@ impl Default for UsagePreferences {
     }
 }
 impl UsagePreferences {
-    /// An explicitly absent account window cannot keep an invisible chip slot.
-    /// Transient failures and retained readings keep the operator's choices.
+    /// A window the plan does not offer cannot keep an invisible chip slot.
+    /// One that could not be read this time says nothing about the plan, so
+    /// it keeps the operator's choice, as a failed or retained reading does.
     pub fn reconcile(&mut self, usage: &UsageSnapshot) -> bool {
         let before = self.pinned.len();
         self.pinned.retain(|pin| {
@@ -52,10 +53,7 @@ impl UsagePreferences {
             !value.windows.iter().any(|window| {
                 window.kind == pin.window
                     && window.scope == Scope::All
-                    && matches!(
-                        window.outcome,
-                        WindowOutcome::NotOffered | WindowOutcome::Unreadable { .. }
-                    )
+                    && window.outcome == WindowOutcome::NotOffered
             })
         });
         before != self.pinned.len()
@@ -91,6 +89,9 @@ impl UsagePreferences {
         if !supported(&pin.agent, pin.window) {
             return Err("usage.unsupported_window");
         }
+        if self.pinned.contains(&pin) == enabled {
+            return Ok(false);
+        }
         if enabled
             && let Some(row) = usage.own_agent(&pin.agent)
             && let Cell::Reading {
@@ -108,9 +109,6 @@ impl UsagePreferences {
                 WindowOutcome::Unreadable { .. } => return Err("usage.unreadable_window"),
                 _ => {}
             }
-        }
-        if self.pinned.contains(&pin) == enabled {
-            return Ok(false);
         }
         if enabled {
             if self.pinned.len() >= MAX_PINS {
