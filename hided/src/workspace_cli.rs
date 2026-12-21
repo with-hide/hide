@@ -864,10 +864,9 @@ fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
         | Command::Stop { .. }
         | Command::Call { .. }
         | Command::Ask { .. } => (true, THREAD_CHANGE_TIMEOUT),
-        Command::List { .. }
-        | Command::Search { .. }
-        | Command::Read { .. }
-        | Command::Bots {} => (false, TIMEOUT),
+        Command::List { .. } | Command::Search { .. } | Command::Read { .. } | Command::Bots {} => {
+            (false, TIMEOUT)
+        }
     }
 }
 
@@ -2026,8 +2025,8 @@ mod tests {
             let (stream, _) = listener.accept().unwrap();
             let mut socket = tokio_tungstenite::tungstenite::accept(stream).unwrap();
             let _token = socket.read().unwrap();
-            let asked: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap())
-                .unwrap();
+            let asked: Value =
+                serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
             let answer = json!({
                 "type":"workspace_result","request_id":asked["request_id"],"ok":true,
                 "result":{"thread":7}
