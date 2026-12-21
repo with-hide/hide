@@ -152,13 +152,13 @@ function CodeLines({ code }: { code: Extract<LookContent, { state: "code" }> }) 
   const left = rows.length - shown;
   return (
     <div className="border-t border-border bg-card py-xs font-mono text-caption leading-relaxed" data-phone-look-lines="code">
-      {rows.length === 0 ? <p className="px-lg py-xs text-muted-foreground">{t("mobile.look.noLines")}</p> : null}
+      {rows.length === 0 ? <p className="px-lg py-xs font-sans text-muted-foreground">{t("mobile.look.noLines")}</p> : null}
       {rows.slice(0, shown).map((row, index) => <CodeLine key={index} row={row} digits={digits} />)}
       {left > 0 ? (
         <Button variant="text" className="min-h-(--size-touch-target) w-full px-lg text-body" data-phone-look-more-lines={left} onClick={() => setShown((now) => now + LINES_AT_ONCE)}>
           {t("mobile.look.moreLines", { count: left })}
         </Button>
-      ) : code.cut ? <p className="px-lg py-xs text-muted-foreground" data-phone-look-truncated="true">{t("mobile.look.truncated")}</p> : null}
+      ) : code.cut ? <p className="px-lg py-xs font-sans text-muted-foreground" data-phone-look-truncated="true">{t("mobile.look.truncated")}</p> : null}
     </div>
   );
 }
@@ -173,7 +173,7 @@ function CodeLine({ row, digits }: { row: DiffRow; digits: number }) {
     return (
       <p className="flex gap-sm px-lg text-muted-foreground" data-phone-look-gap={row.kind === "gap" ? row.count : undefined}>
         <span aria-hidden="true" className="shrink-0" style={number} />
-        <span className="min-w-0">{row.kind === "gap" ? t("mobile.look.unchanged", { count: row.count }) : t("mobile.look.noNewline")}</span>
+        <span className="min-w-0 font-sans">{row.kind === "gap" ? t("mobile.look.unchanged", { count: row.count }) : t("mobile.look.noNewline")}</span>
       </p>
     );
   }

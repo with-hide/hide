@@ -135,12 +135,11 @@ it("asks for a View by its id alone, draws a Markdown document from its chunks, 
     expect(body.textContent).toContain("설치하기");
     expect(body.textContent).toContain("본문이에요.");
     expect(socket.sent.filter((message) => message.type === "look_seen")).toEqual([{ type: "look_seen", device_id: "local", pane_id: "w1:p1", view_id: "v1" }]);
-    // Doop 11: the View's name, then its kind, the agent that opened it and how long ago; a screen reader hears who opened it.
+    // The View's name, then what it is, and where it stands among the agent's Views (mission-177).
     const head = container.querySelector("[data-phone-viewing]")!;
     expect(head.querySelector("h1")!.textContent).toBe("NOTES.md");
-    expect(head.querySelector("[data-phone-viewing-opener]")!.textContent).toBe("리뷰 반영");
-    expect(head.querySelector(".sr-only")!.textContent).toBe("Opened by 리뷰 반영");
-    expect(head.textContent).toMatch(/Document·.*리뷰 반영·1m$/);
+    expect(head.querySelector("[data-phone-head-line]")!.textContent).toBe("Document");
+    expect(head.querySelector("[data-phone-look-pager]")!.getAttribute("data-phone-look-pager")).toBe("1/4");
 
     // A reply sent while looking carries the name of what is on screen in front (B30), and the quick keys are not offered. The
     // field says only what it is about, which no long name cuts (Doop 12), and a computer whose hello has no attachments offers no +.
@@ -183,7 +182,7 @@ it("drops the frames of a read the phone gave up, and a chunk out of order fails
   }
 });
 
-it("lists the changed files with their counts and no code, and says when nothing changed", async () => {
+it("lists the changed files of a computer that sends no lines with their counts alone, and says when nothing changed", async () => {
   const { container, serve, last, press, unmount } = await openLooks();
   try {
     await press('[data-phone-look="v2"]');
@@ -211,8 +210,9 @@ it("lists the changed files with their counts and no code, and says when nothing
     expect(row("src/fresh.ts")).toContain("New file");
     expect(row("src/fresh.ts")).not.toMatch(/Binary|\+0/);
     expect(row("assets/logo.png")).toContain("Binary");
-    expect(body.textContent).toContain("See the code on your Mac");
-    expect(container.querySelector("pre")).toBeNull();
+    // A computer from before the lines: no file folds, and one line says what would bring them.
+    expect(body.querySelector("[data-phone-look-fold]")).toBeNull();
+    expect(body.querySelector("[data-phone-look-code-on-mac]")!.textContent).toContain("Update Hide on the computer");
     expect(last("look_seen")).toMatchObject({ view_id: "v2" });
 
     await press('[data-phone-back="looks"]');
@@ -431,7 +431,7 @@ it("says why a file outside the project cannot be read, with nothing to retry, a
     const reasons = [
       ["grant_expired", "Hide can't open this file anymore", "Open it again on the Mac to see it here"],
       ["file_replaced", "This file was replaced", "It became a link or a folder after the agent opened it"],
-      ["no_window", "The Hide app isn't open on the Mac", "Files outside the project show while the Mac app is open"],
+      ["no_window", "Open Hide on the computer to see it", "The Hide app there has to read this file for the phone"],
     ] as const;
     for (const [state, title, reason] of reasons) {
       await press('[data-phone-look="v1"]');

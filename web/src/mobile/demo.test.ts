@@ -76,16 +76,16 @@ describe("the sample host", () => {
     connection.openDetail({ device_id: "local", pane_id: "a1" });
     await settle();
     const opening = state().detail!.conversation;
-    expect(opening && opening !== "none" && opening.messages.map((message) => message.who)).toEqual(["you", "agent", "agent"]);
+    const words = (conversation: typeof opening) => conversation && conversation !== "none" ? conversation.updates.flatMap(({ update }) => ("content" in update && update.content && !Array.isArray(update.content) && update.content.type === "text" ? [{ who: update.sessionUpdate, text: update.content.text }] : [])) : [];
+    expect(words(opening).map((message) => message.who)).toEqual(["user_message_chunk", "agent_message_chunk", "agent_message_chunk"]);
     expect(connection.sendReply("Apply all three")).toBe(true);
     await settle(2000);
-    const after = state().detail!.conversation;
-    if (!after || after === "none") throw new Error("conversation lost");
+    const after = words(state().detail!.conversation);
     expect(state().pendingInput).toBeNull();
     expect(state().inputError).toBeNull();
-    expect(after.messages.at(-2)).toMatchObject({ who: "you", text: "Apply all three" });
-    expect(after.messages.at(-1)).toMatchObject({ who: "agent" });
-    expect(after.messages.at(-1)!.text).toMatch(/sample answer/i);
+    expect(after.at(-2)).toEqual({ who: "user_message_chunk", text: "Apply all three" });
+    expect(after.at(-1)!.who).toBe("agent_message_chunk");
+    expect(after.at(-1)!.text).toMatch(/sample answer/i);
   });
 
   it("starts a sample agent from the start sheet and opens its detail", async () => {
@@ -105,12 +105,12 @@ describe("the sample host", () => {
     expect(state().detail?.key.pane_id).toMatch(/^s\d+$/);
   });
 
-  it("draws one HTML result, one image and one change's lines through the phone's own look transfer", async () => {
+  it("draws an HTML result, an image, a PDF and a change's lines through the phone's own look transfer", async () => {
     const { connection, settle, state } = await demoPhone();
     connection.openDetail({ device_id: "local", pane_id: "a2" }, "looks");
     await settle();
     const rows = state().detail!.looks!.rows;
-    expect(rows.map((row) => row.kind).sort()).toEqual(["changes", "html", "image"]);
+    expect(rows.map((row) => row.kind).sort()).toEqual(["changes", "html", "image", "pdf"]);
     connection.openLook(rows.find((row) => row.kind === "html")!);
     await settle();
     expect(state().detail!.look!.content).toMatchObject({ state: "html" });
@@ -118,6 +118,10 @@ describe("the sample host", () => {
     connection.openLook(rows.find((row) => row.kind === "image")!);
     await settle();
     expect(state().detail!.look!.content).toMatchObject({ state: "image" });
+    connection.closeLook();
+    connection.openLook(rows.find((row) => row.kind === "pdf")!);
+    await settle();
+    expect(state().detail!.look!.content).toMatchObject({ state: "pdf" });
     connection.closeLook();
     connection.openLook(rows.find((row) => row.kind === "changes")!);
     await settle();
