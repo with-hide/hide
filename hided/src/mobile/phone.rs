@@ -6711,14 +6711,10 @@ mod tests {
         assert!(usage["preferences"]["pinned"].is_array(), "{usage}");
         assert!(!usage["agents"].as_array().unwrap().is_empty(), "{usage}");
         assert!(mobile.usage_announced());
-        drop(line);
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while mobile.usage_announced() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("no phone shows it any more");
+        // Its session over, no phone shows it any more.
+        line.task.abort();
+        let _ = (&mut line.task).await;
+        assert!(!mobile.usage_announced());
         mobile.shutdown().await;
     }
 
