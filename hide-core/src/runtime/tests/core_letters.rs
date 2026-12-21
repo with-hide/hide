@@ -1725,7 +1725,7 @@ fn a_hide_bot_thread_reads_and_writes_across_a_paired_machine_it_opens() {
             .unwrap()
             .prepare_pane_command(
                 crate::node::TEST_NODE,
-                &crate::workspace_control::access_caller_id(&whole, 1),
+                &crate::workspace_control::access_caller_id(&whole, None),
                 &operator_context,
                 PaneCommand::Read {
                     pane: format!("core:{MINI}:pane:worker"),
