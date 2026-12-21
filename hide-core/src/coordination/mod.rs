@@ -3284,11 +3284,67 @@ fn insert_record(
     check: bool,
     holds: &dyn Holds,
 ) -> Result<Value, String> {
-    if let Some(existing) = ledger
+    if let Some(index) = ledger
         .agents
         .iter()
-        .find(|existing| !existing.ended && existing.actor.same_identity(&record.actor))
+        .position(|existing| !existing.ended && existing.actor.same_identity(&record.actor))
     {
+        let existing = &ledger.agents[index];
+        // An unnamed root registered automatically when its session appeared
+        // (`register_observed`) may be given a name by `hide agent register`
+        // without changing its registration id or colliding; changing a name
+        // already given, or any parent or origin, is still a conflict.
+        let naming_unnamed_root = existing.name.is_none()
+            && existing.parent.is_none()
+            && existing.origin.is_none()
+            && !existing.forked
+            && record.parent.is_none()
+            && record.origin.is_none()
+            && !record.forked
+            && record.name.is_some();
+        if naming_unnamed_root {
+            if !record.actor.code_owned()
+                && record
+                    .name
+                    .as_deref()
+                    .is_some_and(crate::delivery::reserved_name)
+            {
+                return Err("reserved_name".into());
+            }
+            if ledger
+                .agents
+                .iter()
+                .enumerate()
+                .any(|(other_index, other)| {
+                    other_index != index
+                        && !other.ended
+                        && other.machine == record.machine
+                        && other.host_scope == record.host_scope
+                        && other.name == record.name
+                })
+            {
+                return Err("name_in_use".into());
+            }
+            if check {
+                return Ok(json!(RegisterCheck {
+                    registered: false,
+                    name: record.name.clone().ok_or("invalid_registration")?,
+                    pane: record.pane.clone(),
+                }));
+            }
+            let updated = &mut ledger.agents[index];
+            updated.name.clone_from(&record.name);
+            if updated.project.is_none() && record.project.is_some() {
+                updated.project.clone_from(&record.project);
+            }
+            let existing = &ledger.agents[index];
+            return Ok(view(
+                existing,
+                ledger,
+                &RegistrationFacts::NONE,
+                crate::address::Reader::On(&existing.machine),
+            ));
+        }
         if existing.parent != record.parent
             || existing.origin != record.origin
             || existing.name != record.name
@@ -3352,6 +3408,89 @@ pub(crate) fn register_party(
         return Ok(());
     }
     insert_record(ledger, record, false, holds).map(drop)
+}
+
+/// Registers each observed pane agent whose confirmed session Hide has not
+/// recorded yet, as an unnamed operator root (`Runtime::observe_unregistered_agents`).
+/// Runs in the delivery store's upkeep after `rebind`, `succeed` and `end_gone`
+/// so carried continuations, pane handovers and ended panes settle first.
+/// Never duplicates a live or previously ended registration for the same
+/// execution (`hide agent end --keep-pane`), never occupies a pane with an
+/// active registration, `identity_wait` or running spawn, and leaves the
+/// ledger intact on `capacity`.
+pub(crate) fn register_observed(
+    ledger: &mut Ledger,
+    records: &[AgentRecord],
+    holds: &dyn Holds,
+) -> Vec<AgentRecord> {
+    if records.is_empty() {
+        return Vec::new();
+    }
+    let active_spawn = running();
+    let mut registered = Vec::new();
+    for candidate in records {
+        if candidate.actor.code_owned()
+            || candidate.parent.is_some()
+            || candidate.origin.is_some()
+            || candidate.forked
+            || candidate.actor.require_native_identity().is_err()
+            || kept_session(&candidate.session).is_err()
+        {
+            continue;
+        }
+        if ledger
+            .agents
+            .iter()
+            .any(|existing| existing.actor.same_identity(&candidate.actor))
+        {
+            continue;
+        }
+        if ledger.agents.iter().any(|existing| {
+            !existing.ended
+                && existing.machine == candidate.machine
+                && existing.pane == candidate.pane
+        }) {
+            continue;
+        }
+        if ledger
+            .identity_waits
+            .iter()
+            .any(|wait| wait.machine == candidate.machine && wait.pane == candidate.pane)
+        {
+            continue;
+        }
+        if active_spawn.as_deref().is_some_and(|spawn_id| {
+            ledger.spawns.iter().any(|spawn| {
+                spawn.id == spawn_id
+                    && spawn.pane.as_deref() == Some(candidate.pane.as_str())
+                    && spawn_machine(ledger, spawn) == Some(candidate.machine.as_str())
+            })
+        }) {
+            continue;
+        }
+        let mut record = candidate.clone();
+        record.name = None;
+        record.ended = false;
+        record.successor = None;
+        match room::for_agent(ledger, holds).and_then(|()| allocate(ledger, "agent")) {
+            Ok(id) => {
+                record.id = id;
+                ledger.agents.push(record.clone());
+                registered.push(record);
+            }
+            Err(code) => {
+                crate::diagnostic!(json!({
+                    "component": "coordination",
+                    "kind": "agent.observe_registration_refused",
+                    "machine": candidate.machine,
+                    "pane_id": candidate.pane,
+                    "code": code,
+                }));
+                break;
+            }
+        }
+    }
+    registered
 }
 
 /// Whether `actor` is an external tool whose connection `connections`, the

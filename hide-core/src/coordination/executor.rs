@@ -1112,10 +1112,9 @@ fn adopt(
     };
     let heir = if facts.already_registered {
         None
-    } else if let Some(record) = facts.caller_record {
-        Some(Box::new(record))
     } else {
-        // Avoid querying the engine on clear eligibility refusals.
+        // Avoid querying the engine on clear eligibility refusals; fallback
+        // covers calls made before session sync has observed the caller's session.
         let ledger = state(client)?;
         super::check_adopt(&ledger, actor, &id, facts.mission_role, facts.same_project)?;
         Some(Box::new(build_own_record(

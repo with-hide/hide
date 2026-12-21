@@ -1353,6 +1353,10 @@ pub struct Runtime {
     /// with that agent's registration, which the delivery store hands them
     /// over to (`Runtime::observe_successions`, `coordination::succeed`).
     registration_successions: std::collections::BTreeMap<String, crate::coordination::Succession>,
+    /// Unregistered pane agents whose confirmed session Hide observed, for the
+    /// delivery store's upkeep to register once as unnamed operator roots
+    /// (`Runtime::observe_unregistered_agents`, `coordination::register_observed`).
+    observed_registrations: std::collections::BTreeMap<String, crate::coordination::AgentRecord>,
     /// Archive deletes whose record lines the link worker is removing.
     archive_deletes_sent: HashSet<crate::session_archive::ArchiveId>,
     /// What the session archive last handed the link worker.
@@ -2671,6 +2675,7 @@ impl Runtime {
             registered_panes: delivery::RegisteredPanes::default(),
             registration_rebinds: std::collections::BTreeMap::new(),
             registration_successions: std::collections::BTreeMap::new(),
+            observed_registrations: std::collections::BTreeMap::new(),
             archive_deletes_sent: HashSet::new(),
             archive_retention_sent: Arc::default(),
             recorded_pulls: Default::default(),

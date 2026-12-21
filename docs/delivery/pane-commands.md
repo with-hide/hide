@@ -5,7 +5,12 @@
 
 ### A registration that waits for its agent's session
 
-An agent Hide started is registered from the session the engine shows in its pane, and some agents show none until their first turn.
+Every pane agent whose confirmed session Hide observes is registered automatically as an unnamed operator root (`Runtime::observe_unregistered_agents` and `coordination::register_observed`), on this machine and on connected devices alike (with-hide/hide#4195): UI-opened tabs, new-worktree and branch-migration starts, agents typed in a terminal, and restored panes all share that single path without consuming an `identity_wait` slot or waiting for prior collaboration.
+The registration runs in the delivery store's upkeep after `rebind`, `succeed` and `end_gone`, so carried continuations (sleep wakes, archive resumes, Reopen closed, moved panes) keep their original registration, pane session handovers keep their parent, and explicit `hide agent end --keep-pane` records are never resurrected for the same execution.
+`hide agent show here` stays strictly read-only and never registers; calling `hide agent register --name <name>` on an unnamed root names it in place while preserving its id and keeping conflict checks for already-named or parented agents.
+Code-owned identities (Hide Bot threads, Hide AI, the operator) have no pane and are excluded from observed registration, so Hide Bot threads still register lazily on their first letter (`Runtime::sender_thread_registration`), while `Command::RegisterSelf`, `executor::adopt`'s `build_own_record` fallback and `executor::link_fork`'s source registration cover calls made before session sync observes a pane's session.
+
+An agent Hide started via `hide agent spawn` or Fork is registered from the session the engine shows in its pane, and some agents show none until their first turn.
 Codex 0.163.0 runs the session hook that Hide's integration reports from only when its first turn starts, for `codex fork <id>` as for a new start; Claude Code runs its hook when it starts, so its spawns and forks register at once.
 Instead of failing after a fixed time, such a registration waits in the ledger (`identity_waits`, `coordination::identity_wait`) until the engine shows the session, and the core finishes it then.
 

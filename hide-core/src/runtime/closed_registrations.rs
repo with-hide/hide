@@ -92,6 +92,25 @@ impl Runtime {
             .any(|continuation| continuation.registration.id == id && to(&continuation.pane))
     }
 
+    /// Whether a Reopen continuation holds `pane` or the conversation `actor`
+    /// runs, so automatic registration waits for the carried registration to
+    /// rebind instead of creating a duplicate root.
+    pub(super) fn reopen_continuation_holds(
+        &self,
+        device: &str,
+        pane: &str,
+        actor: &crate::delivery::Actor,
+    ) -> bool {
+        self.reopen_continuations.iter().any(|continuation| {
+            crate::address::same_pane(self.node.as_str(), device, &continuation.pane, pane)
+                || (continuation.registration.actor.device_id == actor.device_id
+                    && hide_agent_adapter::canonical_kind(&continuation.registration.actor.kind)
+                        == hide_agent_adapter::canonical_kind(&actor.kind)
+                    && actor.session.is_some()
+                    && continuation.registration.actor.session == actor.session)
+        })
+    }
+
     /// Whether Reopen closed holds `actor`'s registration, so a watch on it
     /// is neither read nor ended while it is away.
     pub(super) fn reopen_holds_actor(&self, actor: &crate::delivery::Actor) -> bool {

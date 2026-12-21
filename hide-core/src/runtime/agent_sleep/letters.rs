@@ -784,6 +784,7 @@ pub(in crate::runtime) fn asleep_observation(actor: Actor) -> Observation {
         at_work: None,
         writes_in_flight: 0,
         session: None,
+        session_value: None,
         thread: None,
         host_scope: None,
         turn: Turn::NotReported,

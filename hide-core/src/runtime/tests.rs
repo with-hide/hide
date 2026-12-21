@@ -157,6 +157,8 @@ mod node_agent_areas;
 mod node_issues;
 #[path = "tests/notice_table.rs"]
 mod notice_table;
+#[path = "tests/observed_registration.rs"]
+mod observed_registration;
 #[path = "tests/open_asks.rs"]
 mod open_asks;
 #[path = "tests/operator_focus.rs"]
