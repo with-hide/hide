@@ -855,3 +855,32 @@ fn only_a_linux_machine_reads_whether_it_is_a_wsl_distribution() {
         assert_eq!(answer.unwrap_err().kind(), ErrorKind::Unsupported);
     }
 }
+
+/// A shell only where the system holds it: a program an agent wrote under a
+/// shell's name is none, and neither is cmd.exe.
+#[test]
+fn only_a_shell_in_the_system_s_own_place_is_a_system_shell() {
+    let (own, others) = if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap();
+        (
+            format!(r"{root}\system32\WindowsPowerShell\v1.0\POWERSHELL.EXE"),
+            vec![
+                format!(r"{root}\System32\cmd.exe"),
+                r"C:\Users\u\powershell.exe".to_owned(),
+                "powershell.exe".to_owned(),
+            ],
+        )
+    } else {
+        (
+            "/bin/sh".to_owned(),
+            ["/tmp/sh", "sh", "/bin/../tmp/sh", "/bin/ls", "/usr/bin/env"]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+    };
+    assert!(hide_platform::host::is_system_shell(&own));
+    assert!(Path::new(&own).is_file(), "{own}");
+    for other in others {
+        assert!(!hide_platform::host::is_system_shell(&other), "{other}");
+    }
+}
