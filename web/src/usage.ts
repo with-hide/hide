@@ -3,7 +3,8 @@
 import type { TFunction } from "i18next";
 import { AGENT_ADAPTERS } from "./agentAdapters";
 import type { AgentUsage, LimitCell, UsagePreferences, WindowKind, WindowReading } from "./generated/hided-ws";
-
+import { formatDateTime } from "./i18n/format";
+import type { InterfaceLanguage } from "./i18n/locale";
 
 export type UsageAdapter = (typeof AGENT_ADAPTERS)[number];
 export const WINDOW_ORDER: readonly WindowKind[] = ["five_hour", "weekly", "monthly"];
@@ -74,8 +75,22 @@ export function resetCountdown(resetsAtUnixSeconds: number, nowMs: number, t: TF
 }
 
 
+/** When a window resets: the time of day today, with the weekday within the week, and with the date from a week on, where a weekday would name the wrong one. */
+export function resetTime(language: InterfaceLanguage, unixMs: number, now = new Date()): string {
+  const day = (at: Date) => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86_400_000;
+  const ahead = day(new Date(unixMs)) - day(now);
+  const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+  return formatDateTime(language, unixMs, ahead === 0 ? time : ahead < 7 ? { weekday: "short", ...time } : { month: "short", day: "numeric", ...time });
+}
+
 export function windowPercent(window: WindowReading | undefined, now: number): number | null {
   return window?.outcome.state === "open" && window.outcome.resets_at_s * 1000 > now ? window.outcome.used_percent : null;
+}
+/** The windows an account's limits draw, in order, a model's under its account's: none that is over, that the account does not offer or that could not be read. */
+export function drawnWindows(cell: LimitCell | undefined, now: number): WindowReading[] {
+  if (cell?.state !== "reading") return [];
+  const drawn = cell.value.windows.filter((window) => window.outcome.state === "not_started" || windowPercent(window, now) !== null);
+  return WINDOW_ORDER.flatMap((kind) => drawn.filter((window) => window.kind === kind).sort((a, b) => Number(a.scope.kind === "model") - Number(b.scope.kind === "model")));
 }
 export const SHORT_WINDOW: Record<WindowKind, string> = { five_hour: "5h", weekly: "7d", monthly: "mo" };
 export type UsageChip = { agent: string; window?: WindowKind; named: boolean; percent: number | null; state: string };

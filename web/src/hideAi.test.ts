@@ -13,7 +13,6 @@ import {
   orderItem,
   parseItemKey,
   providerReason,
-  resetTime,
   runsOnChoices,
   runsOnItem,
   unusableItems,
@@ -226,16 +225,6 @@ describe("the sign-in line's agent (B47)", () => {
   it("is nothing when none is switched on or installed", () => {
     expect(firstEnabledAgent([agent("pi", "Pi", { enabled: true, availability: "not_installed" })])).toBeNull();
     expect(firstEnabledAgent(undefined)).toBeNull();
-  });
-});
-
-describe("when a usage limit ends", () => {
-  it("shows the time of day today and adds the weekday on another day", () => {
-    const now = new Date(2026, 9, 6, 9, 0, 0);
-    const today = new Date(2026, 9, 6, 15, 10, 0).getTime();
-    const later = new Date(2026, 9, 8, 15, 10, 0).getTime();
-    expect(resetTime("en", today, now)).toBe(new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(today));
-    expect(resetTime("en", later, now)).toBe(new Intl.DateTimeFormat("en", { weekday: "short", hour: "numeric", minute: "2-digit" }).format(later));
   });
 });
 

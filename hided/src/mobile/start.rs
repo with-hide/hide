@@ -12,7 +12,7 @@
 //! request id.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -65,6 +65,13 @@ pub struct Target {
     /// names in its language from the catalog's `core_platform`.
     pub device_label: Option<String>,
     pub connected: bool,
+    /// While its machine lists a profile of any agent, the profile a start of
+    /// each kind here runs with, by the name the operator gave it; a kind
+    /// left out runs in the agent's default account. `None` while the machine
+    /// lists none, when the sheet shows no account's usage, as the desktop's
+    /// start menu does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<BTreeMap<&'static str, String>>,
 }
 
 /// Where a target id leads, kept on the Mac.
@@ -165,6 +172,12 @@ impl Catalog {
             catalog.add_device(id, Some(label), false, connected, &workspaces, &mut used);
         }
         catalog.keep_recent(&used);
+        for target in &mut catalog.targets {
+            let device = devices
+                .iter()
+                .find(|device| str_of(device, "id") == target.device_id);
+            target.profiles = profile_names(rest, device, &target.project_id);
+        }
         for kind in KINDS {
             let provider = array_of(rest.pointer("/status/background_ai/providers"))
                 .iter()
@@ -274,6 +287,7 @@ impl Catalog {
                     main: index == main,
                     device_label: device_label.map(str::to_owned),
                     connected,
+                    profiles: None,
                 });
                 used.push(at);
             }
@@ -291,6 +305,33 @@ impl Catalog {
             "omitted": self.omitted,
         })
     }
+}
+
+/// The profile a start of each kind in the project `workspace` runs with, by
+/// name: the core's own choice (`status.start_profiles`), which such a start
+/// takes since it names none. `None` while `device` lists no profile.
+fn profile_names(
+    rest: &Value,
+    device: Option<&Value>,
+    workspace: &str,
+) -> Option<BTreeMap<&'static str, String>> {
+    let listed = array_of(device.and_then(|device| device.pointer("/kit/profiles/profiles")));
+    if listed.is_empty() {
+        return None;
+    }
+    let chosen = rest
+        .pointer("/status/start_profiles")
+        .and_then(|projects| projects.get(workspace))
+        .and_then(|project| project.get("profiles"));
+    let name = |kind: &'static str| {
+        let agent = hide_agent_adapter::adapter(kind)?.id;
+        let id = chosen?.get(agent)?.as_str()?;
+        let profile = listed
+            .iter()
+            .find(|profile| str_of(profile, "id") == id && str_of(profile, "kind") == agent)?;
+        Some((kind, str_of(profile, "name").to_owned()))
+    };
+    Some(KINDS.into_iter().filter_map(name).collect())
 }
 
 /// How the core answered one start request.
@@ -903,6 +944,39 @@ mod tests {
         assert!(!text.contains("/Users"), "{text}");
         assert!(!text.contains("/srv"), "{text}");
         assert!(!text.contains("path"), "{text}");
+    }
+
+    /// The sheet's agent list says whose account a start runs in, by the
+    /// core's own choice: named where it is a profile's, and nothing on a
+    /// machine that lists none; no profile id or account folder goes along.
+    #[test]
+    fn a_target_names_the_profile_each_kind_starts_with() {
+        let mut value = rest();
+        value["navigator"]["devices"][0]["kit"] = json!({"profiles": {
+            "state": "listed", "defaults": {},
+            "profiles": [
+                {"id": "p-secret-1", "kind": "claude-code", "name": "회사", "account": "/Users/example/.claude-work"},
+                {"id": "p-secret-2", "kind": "codex", "name": "side", "account": "/Users/example/.codex-side"},
+            ],
+        }});
+        value["status"]["start_profiles"] = json!({
+            "w1": {"device_id": "local", "root": "/Users/example/projects/hide",
+                "profiles": {"claude-code": "p-secret-1", "codex": "default"}},
+            "w2": {"device_id": "local", "root": "/Users/example/notes",
+                "profiles": {"claude-code": "p-removed", "codex": "p-secret-2"}},
+            "rw1": {"device_id": "mini", "root": "/srv/contong",
+                "profiles": {"claude-code": "default", "codex": "default"}},
+        });
+        let frame = Catalog::of(&value, "local").frame();
+        assert_eq!(frame["targets"][0]["profiles"], json!({"claude": "회사"}));
+        assert_eq!(frame["targets"][2]["profiles"], json!({"codex": "side"}));
+        assert!(
+            frame["targets"][3].get("profiles").is_none(),
+            "mini lists no profile"
+        );
+        let text = frame.to_string();
+        assert!(!text.contains("p-secret"), "{text}");
+        assert!(!text.contains(".claude-work"), "{text}");
     }
 
     #[test]
