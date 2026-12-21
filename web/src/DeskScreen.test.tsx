@@ -2195,18 +2195,18 @@ describe("Hide Bot's room", () => {
   });
 
   // Operator 2026-12-03: a long list of recent sessions pushed the other groups far below, and the arrow keys moved
-  // the highlight out of sight. With nothing after `@` each group shows five rows and `더 보기 n` at its end, which ↵
-  // opens in place; every move brings the highlighted row into view; a search lists every match.
-  it("shows five rows a group with 더 보기 n while nothing is searched, opens it in place, and keeps the highlight in view", async () => {
-    const many: DeskMentions = { sessions: Array.from({ length: 8 }, (_, at) => session(`w1:s${at}`, `s${at}`)), projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }] };
+  // the highlight out of sight. With nothing after `@` each group shows three rows and `n개 모두 보기` on its title
+  // (operator 2026-12-21), which ↵ opens in place; every move brings the highlighted row into view; a search lists every match.
+  it("shows three rows a group with n개 모두 보기 while nothing is searched, opens it in place, and keeps the highlight in view", async () => {
+    const many: DeskMentions = { sessions: [...Array.from({ length: 8 }, (_, at) => session(`w1:s${at}`, `s${at}`)), session("w1:kid", "kid", "w1:s0")], projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }] };
     const shown: Element[] = [];
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
     setBox(ROOM, { text: "@", mentions: [] });
     await render(desk(), many);
-    expect(listed()).toEqual(["w1:s0", "w1:s1", "w1:s2", "w1:s3", "w1:s4"]);
+    expect(listed()).toEqual(["w1:s0", "w1:s1", "w1:s2"]);
     const more = () => document.body.querySelector<HTMLElement>("[data-desk-mention-more='sessions']");
-    expect(more()?.textContent).toBe("3 more");
-    // The projects stay in reach under the sessions' five rows.
+    expect(more()?.textContent).toBe("Show all 8");
+    // The projects stay in reach under the sessions' three rows.
     expect(document.body.querySelector("[data-desk-mention-project]")).not.toBeNull();
     // Review round 1 (C5): the box points at the panel's list and at each row the arrows reach, so a screen reader
     // reads it while the keyboard stays in the box.
@@ -2214,21 +2214,25 @@ describe("Hide Bot's room", () => {
     const pointed = () => document.getElementById(box().getAttribute("aria-activedescendant") ?? "");
     expect(document.getElementById(box().getAttribute("aria-controls") ?? "")?.getAttribute("role")).toBe("listbox");
     expect(pointed()?.getAttribute("data-desk-mention-session")).toBe("w1:s0");
-    for (let step = 0; step < 5; step += 1) await key("ArrowDown");
-    expect(more()?.getAttribute("aria-selected")).toBe("true");
-    expect(pointed(), "더 보기 too").toBe(more());
-    expect(shown.at(-1), "the highlighted row is brought into view going down").toBe(more());
-    await key("ArrowUp");
-    expect(shown.at(-1), "and going up").toBe(document.body.querySelector("[data-desk-mention-session='w1:s4']"));
+    // An opened parent's children come with it and take no other session's row.
+    await key("ArrowRight");
+    expect(listed()).toEqual(["w1:s0", "w1:kid", "w1:s1", "w1:s2"]);
+    await key("ArrowLeft");
     await key("ArrowDown");
+    expect(shown.at(-1), "the highlighted row is brought into view going down").toBe(document.body.querySelector("[data-desk-mention-session='w1:s1']"));
+    await key("ArrowUp");
+    await key("ArrowUp");
+    expect(more()?.getAttribute("aria-selected"), "over the group's first row").toBe("true");
+    expect(pointed(), "모두 보기 too").toBe(more());
+    expect(shown.at(-1), "and going up").toBe(more());
     await key("Enter");
     expect(listed()).toHaveLength(8);
-    expect(document.body.querySelector("[data-desk-mention-session='w1:s5']")?.getAttribute("aria-selected"), "the first row it brought in").toBe("true");
+    expect(document.body.querySelector("[data-desk-mention-session='w1:s3']")?.getAttribute("aria-selected"), "the first row it brought in").toBe("true");
     expect(held(ROOM)?.draft.text, "opening a group writes nothing").toBe("@");
-    // The open group's last row folds it again.
+    // The open group's title folds it again.
     expect(more()?.textContent).toBe("Show fewer");
     await press("[data-desk-mention-more='sessions']");
-    expect(listed()).toHaveLength(5);
+    expect(listed()).toHaveLength(3);
     await key("Escape");
     expect(box().getAttribute("aria-activedescendant"), "a closed menu is pointed at no more").toBeNull();
     expect(box().getAttribute("aria-controls")).toBeNull();

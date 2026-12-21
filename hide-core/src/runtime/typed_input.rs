@@ -1088,6 +1088,7 @@ pub(crate) mod tests {
                     project: None,
                     actor: parent.clone(),
                     ended: false,
+                    ended_explicitly: false,
                     terminal_id: None,
                     forked: false,
                     successor: None,

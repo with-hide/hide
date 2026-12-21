@@ -596,6 +596,7 @@ mod tests {
             project: None,
             actor: actor(pane, session),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

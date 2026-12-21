@@ -4878,6 +4878,7 @@ mod tests {
                     session: crate::engine::tokens::session_digest(&format!("{id}-session")),
                 },
                 ended,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,

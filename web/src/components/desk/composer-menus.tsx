@@ -4,25 +4,19 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { mentionBots, type MentionBot, type MentionPlace } from "../../botTalk";
 import type { DraftMention } from "../../deskBoxes";
 import { useShellStore } from "../../store";
-import { chipTitle, commandAt, commandRows, mentionAt, mentionTree, type MentionFile, type MentionProject, type MentionSession, type MentionThread } from "../../deskComposer";
+import { chipTitle, commandAt, commandRows, mentionAt, mentionGroup, mentionTree, type MentionFile, type MentionMore, type MentionProject, type MentionSession, type MentionThread } from "../../deskComposer";
 import { composingKey } from "../../keys";
 import type { DeskCommand, DeskCommandsUnread, DeskMentions } from "../../snapshot";
 import { DeskCommandMenu, type DeskCommandPanel } from "./desk-command-menu";
 import { DeskMentionMenu } from "./desk-mention-menu";
 import type { DeskMenuIds } from "./desk-menu";
 
-/** How many rows each group of the `@` menu shows before its `더 보기 n` while nothing follows `@` (operator 2026-12-03). */
-export const MENTION_GROUP_CAP = 5;
-
 /** A group of the `@` menu, in the order it lists them. */
 export type MentionGroup = "bots" | "files" | "sessions" | "threads" | "projects";
 
-/** What a group's last row says: `더 보기 n` for the rows it holds back, `접기` once it is open, none when it shows whole. */
-export type MentionMore = number | "open";
-
 /**
  * Where the `@` menu stands: the `@` Esc closed, the project ⇥ entered, the highlighted row, the operator's folds and
- * the groups whose `더 보기` was pressed.
+ * the groups whose `모두 보기` was pressed.
  */
 type MenuPlace = { dismissed: number | null; entered: string | null; active: string; folds: Record<string, boolean>; more: readonly MentionGroup[] };
 
@@ -105,34 +99,32 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: (listed === "all" ? found.threads : listed ? found.threads.filter((thread) => rowBot(thread) === listed.id) : []).filter(named) } : found;
   const shownFiles = at && !source.projects ? files : [];
   const desk = useShellStore((s) => (source.bots ? s.desk : null));
-  const shownBots: MentionBot[] = at && source.bots ? mentionBots(desk, source.bots, at.query) : [];
+  const held = useShellStore((s) => (source.bots ? s.deskThreads : null));
+  const shownBots: MentionBot[] = at && source.bots ? mentionBots(desk, source.bots, at.query, held ? [...held.live_rows, ...held.rows] : []) : [];
   const enteredSessions = entered && mentions ? mentions.sessions.filter((session) => entered.sessions.includes(session.id)) : [];
-  // With nothing after `@`, each group shows its first rows and `더 보기 n`, which opens it in place, so a long list of
-  // recent sessions leaves the threads, files and projects in reach; a search lists every match.
+  // With nothing after `@`, each group shows its first rows and its title's `n개 모두 보기`, which opens it in place, so
+  // every group stands on first open; a search lists every match.
   const searching = at !== null && at.query !== "";
-  // An opened group keeps its row at its end as `접기`, which folds it back to five.
-  const cap = <T,>(group: MentionGroup, rows: readonly T[]): { rows: T[]; more: MentionMore } =>
-    searching || rows.length <= MENTION_GROUP_CAP ? { rows: [...rows], more: 0 }
-      : menu.more.includes(group) ? { rows: [...rows], more: "open" }
-      : { rows: rows.slice(0, MENTION_GROUP_CAP), more: rows.length - MENTION_GROUP_CAP };
+  const cap = <T,>(group: MentionGroup, rows: readonly T[], counts?: (row: T) => boolean) => mentionGroup(rows, { whole: searching, open: menu.more.includes(group), counts });
   const botRows = cap("bots", shownBots);
   const fileRows = cap("files", shownFiles);
-  const sessionRows = cap("sessions", tree?.rows ?? []);
+  const sessionRows = cap("sessions", tree?.rows ?? [], (row) => row.depth === 0);
   const threadRows = cap("threads", tree?.threads ?? []);
   const projectRows = cap("projects", tree?.projects ?? []);
-  const shownTree = tree ? { ...tree, rows: sessionRows.rows, threads: threadRows.rows, projects: projectRows.rows } : null;
+  const shownTree = tree ? { ...tree, rows: [...sessionRows.rows], threads: [...threadRows.rows], projects: [...projectRows.rows] } : null;
   const more: Record<MentionGroup, MentionMore> = { bots: botRows.more, files: fileRows.more, sessions: sessionRows.more, threads: threadRows.more, projects: projectRows.more };
+  // The keys go down the panel as it reads: a group's `모두 보기` on its title, then its rows.
   const moreValue = (group: MentionGroup) => (more[group] !== 0 ? [`more:${group}`] : []);
   const values = entered
     ? [`new:${entered.id}`, ...enteredSessions.map((session) => `session:${session.id}`)]
     : shownTree
       ? [
         // A third bot a thread cannot take stands dimmed and is not picked (PRD 3).
-        ...botRows.rows.filter((one) => !one.dimmed).map((one) => `bot:${one.bot.id}`), ...moreValue("bots"),
-        ...fileRows.rows.map((file) => `file:${file.relative_path}`), ...moreValue("files"),
-        ...[...shownTree.rows, ...shownTree.found].map((row) => `session:${row.session.id}`), ...moreValue("sessions"),
-        ...shownTree.threads.map((thread) => `thread:${thread.number}`), ...moreValue("threads"),
-        ...shownTree.projects.map((project) => `project:${project.id}`), ...moreValue("projects"),
+        ...moreValue("bots"), ...botRows.rows.filter((one) => !one.dimmed).map((one) => `bot:${one.bot.id}`),
+        ...moreValue("files"), ...fileRows.rows.map((file) => `file:${file.relative_path}`),
+        ...moreValue("sessions"), ...[...shownTree.rows, ...shownTree.found].map((row) => `session:${row.session.id}`),
+        ...moreValue("threads"), ...shownTree.threads.map((thread) => `thread:${thread.number}`),
+        ...moreValue("projects"), ...shownTree.projects.map((project) => `project:${project.id}`),
       ]
       : [];
 
@@ -168,7 +160,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   }, [inSlash, hasCommands]);
   const menuOpen = commandOpen || (at !== null && menu.dismissed !== at.start && (values.length > 0 || tree !== null || botRows.rows.length > 0));
   const menuEmpty = commandOpen ? commandHits.length === 0 : menuOpen && values.length === 0;
-  const active = values.includes(menu.active) ? menu.active : (values[0] ?? "");
+  // ↵ on the menu as it opens picks its first row, never a group's `모두 보기`.
+  const active = values.includes(menu.active) ? menu.active : (values.find((value) => !value.startsWith("more:")) ?? values[0] ?? "");
 
   const pickCommandRow = (name: string) => {
     const command = commandHits.find((one) => one.name === name);
@@ -191,16 +184,16 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     setMenu(NO_PLACE);
     source.onFile?.(at, file);
   };
-  // `더 보기 n` opens its group in place, with the first row it brought in highlighted; `접기` folds it again and stays
-  // highlighted.
+  // `n개 모두 보기` opens its group in place, with the first row it brought in highlighted; `접기` folds it again and
+  // stays highlighted.
   const openGroup = (group: MentionGroup) => {
     if (menu.more.includes(group)) return setMenu({ ...menu, more: menu.more.filter((one) => one !== group), active: `more:${group}` });
-    const next = group === "bots" ? (shownBots[MENTION_GROUP_CAP] ? `bot:${shownBots[MENTION_GROUP_CAP].bot.id}` : null)
-      : group === "files" ? (shownFiles[MENTION_GROUP_CAP] ? `file:${shownFiles[MENTION_GROUP_CAP].relative_path}` : null)
-      : group === "sessions" ? (tree?.rows[MENTION_GROUP_CAP] ? `session:${tree.rows[MENTION_GROUP_CAP].session.id}` : null)
-      : group === "threads" ? (tree?.threads[MENTION_GROUP_CAP] ? `thread:${tree.threads[MENTION_GROUP_CAP].number}` : null)
-      : (tree?.projects[MENTION_GROUP_CAP] ? `project:${tree.projects[MENTION_GROUP_CAP].id}` : null);
-    setMenu({ ...menu, more: [...menu.more, group], active: next ?? menu.active });
+    const next = group === "bots" ? shownBots.slice(botRows.rows.length).filter((one) => !one.dimmed).map((one) => `bot:${one.bot.id}`)
+      : group === "files" ? shownFiles.slice(fileRows.rows.length).map((file) => `file:${file.relative_path}`)
+      : group === "sessions" ? (tree?.rows ?? []).slice(sessionRows.rows.length).map((row) => `session:${row.session.id}`)
+      : group === "threads" ? (tree?.threads ?? []).slice(threadRows.rows.length).map((thread) => `thread:${thread.number}`)
+      : (tree?.projects ?? []).slice(projectRows.rows.length).map((project) => `project:${project.id}`);
+    setMenu({ ...menu, more: [...menu.more, group], active: next[0] ?? `more:${group}` });
   };
   const choose = (value: string) => {
     const [kind, ...rest] = value.split(":");

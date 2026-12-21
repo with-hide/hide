@@ -251,6 +251,7 @@ fn agent_record(
             session: None,
         },
         ended,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,

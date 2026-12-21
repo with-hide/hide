@@ -3872,6 +3872,7 @@ fn runs_in_panes(runtime: &mut Runtime, runs: &[(&str, u64)]) {
                 session: None,
             },
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

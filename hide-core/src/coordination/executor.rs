@@ -919,6 +919,7 @@ pub(crate) fn registration(
         project,
         actor: native.actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: native.terminal_id,
         forked: false,
         successor: None,
@@ -1112,10 +1113,9 @@ fn adopt(
     };
     let heir = if facts.already_registered {
         None
-    } else if let Some(record) = facts.caller_record {
-        Some(Box::new(record))
     } else {
-        // Avoid querying the engine on clear eligibility refusals.
+        // Avoid querying the engine on clear eligibility refusals; fallback
+        // covers calls made before session sync has observed the caller's session.
         let ledger = state(client)?;
         super::check_adopt(&ledger, actor, &id, facts.mission_role, facts.same_project)?;
         Some(Box::new(build_own_record(
@@ -1263,6 +1263,7 @@ pub(crate) fn code_owned_record(actor: &Actor, caller: &str) -> Result<AgentReco
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -4050,6 +4051,7 @@ mod tests {
                         origin: None,
                         project: None,
                         ended: false,
+                        ended_explicitly: false,
                         terminal_id: None,
                         forked: false,
                         successor: None,
@@ -4289,6 +4291,7 @@ mod tests {
                 origin: None,
                 project: None,
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -4406,6 +4409,7 @@ mod tests {
                 project: Some("/fixture/topic".into()),
                 actor: child_actor.clone(),
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,

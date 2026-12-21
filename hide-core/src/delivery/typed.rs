@@ -450,6 +450,7 @@ mod tests {
             at_work: None,
             writes_in_flight: 0,
             session: None,
+            session_value: None,
             thread: None,
             host_scope: None,
             turn: Turn::NotReported,
