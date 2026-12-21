@@ -8472,22 +8472,27 @@ mod tests {
     #[test]
     fn an_owed_confirmation_settles_a_pulled_letter_after_its_recipient_ended() {
         let owing = Owing::start(Vec::new());
-        // First upkeep registers the observed `recipient` in `ledger.agents`.
-        owing
-            .bell
-            .client
-            .submit(Effect::Upkeep, Duration::from_secs(1))
-            .unwrap();
+        let recipient = crate::runtime::delivery::tests::observed(
+            &owing.bell.runtime.lock().unwrap(),
+            "recipient",
+        )
+        .actor;
         // Recipient exits before `settle_owed` runs: the runtime drops its
-        // observation and marks its registration gone, so `Effect::Upkeep`
-        // ends the unconfirmed pending letter `no_recipient` in the store.
+        // observation and the store ends its unconfirmed pending letter as
+        // `no_recipient` via `Effect::EndClosed`.
         crate::runtime::delivery::tests::observe_recipient_gone(
             &mut owing.bell.runtime.lock().unwrap(),
         );
         owing
             .bell
             .client
-            .submit(Effect::Upkeep, Duration::from_secs(1))
+            .submit(
+                Effect::EndClosed(vec![crate::agent_sleep::DormantRegistration {
+                    id: "agent-recipient".into(),
+                    actor: recipient,
+                }]),
+                Duration::from_secs(1),
+            )
             .unwrap();
         {
             let guard = owing.bell.runtime.lock().unwrap();
