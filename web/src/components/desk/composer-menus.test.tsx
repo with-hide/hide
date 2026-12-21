@@ -31,7 +31,7 @@ function Box({ text }: { text: string }) {
 function mount() {
   useShellStore.setState({
     desk: { bots: [bot("hide", "Hide", ""), bot("mk", "마케팅", "영상, 공지, 블로그 글을 맡아요")], bot_talk: true } as unknown as DeskSection,
-    deskThreads: { bots: [{ bot: "hide", conversation: { number: 4_503_599_627_370_496 } }] } as unknown as DeskThreadsSection,
+    deskThreads: { rows: [], live_rows: [], bots: [{ bot: "hide", conversation: { number: 4_503_599_627_370_496 } }] } as unknown as DeskThreadsSection,
   } as never);
   const host = document.createElement("div");
   document.body.append(host);
