@@ -12,7 +12,7 @@ import type { PressedAnswer } from "../missionAnswer";
 import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -148,9 +148,10 @@ export type Looks = { rows: LookRow[]; omitted: number };
 
 /**
  * One View opened full screen (B13). `requestId` names the read in flight, so a late frame of an earlier read, or of one the
- * phone retried, is ignored; `shown` is set once the phone told hided it saw the content (D-15).
+ * phone retried, is ignored; `shown` is set once the phone told hided it saw the content (D-15). `reading` is the changed file
+ * whose lines are being read under a request of their own, one at a time; a file asked meanwhile waits as `loading`.
  */
-export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean };
+export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean; reading: { requestId: string; file: number } | null };
 
 /**
  * A Hide Bot thread's 볼 것 (mission-135): the Views of what its sessions and its bot made (`thread_looks`), null until hided
@@ -355,6 +356,10 @@ type PhoneState = {
   askFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
+  /** Whether the open computer sends the changed lines of a change list's files (`look_code` in its hello on this page); false until it says so, so a list from one before it is its names and counts alone. */
+  looksCode: boolean;
+  /** The agents' usage on the open computer, from its last `usage` frame; null until one came and from a computer that sends none. */
+  usage: PhoneUsage | null;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
   /** The one line under a box's files: what was left out, or why an upload stopped. */
@@ -509,6 +514,8 @@ const initial: PhoneState = {
   askFolds: false,
   queues: false,
   terminalKeys: false,
+  looksCode: false,
+  usage: null,
   files: [],
   fileNotices: {},
   otherMachines: [],
@@ -621,7 +628,11 @@ export function applyFrame(frame: ServerFrame): void {
         askFolds: frame.ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
+        looksCode: frame.look_code === true,
       });
+      return;
+    case "usage":
+      patch({ usage: { preferences: frame.preferences, agents: frame.agents } });
       return;
     case "queue":
       // Only the open detail's: a frame for one that closed since is not this one's.
@@ -762,10 +773,10 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "look_result":
-      showLook(frame.request_id, resultContent(frame.state, frame.url, frame.reason));
+      showLook(frame.request_id, resultContent(frame.state, frame.url, frame.reason, frame.opens_at));
       return;
     case "look_changes":
-      showLook(frame.request_id, { state: "changes", files: frame.files, count: frame.count, added: frame.added, removed: frame.removed });
+      showLook(frame.request_id, { state: "changes", list: frame.request_id, files: frame.files, count: frame.count, added: frame.added, removed: frame.removed, code: {} });
       return;
     case "start_catalog":
       patch({ startCatalog: { targets: frame.targets, core_platform: frame.core_platform, kinds: frame.kinds, remembered: frame.remembered, omitted: frame.omitted ?? 0 } });
@@ -795,9 +806,13 @@ export function putLook(look: Viewing | null): void {
   else if (detail) patch({ detail: { ...detail, look } });
 }
 
-/** Puts `content` on the View the phone is looking at, when it is the answer to the read in flight. */
+/** Puts `content` on the View the phone is looking at, or on its changed file, when it is the answer to the read in flight. */
 export function showLook(requestId: string, content: LookContent): void {
   const look = lookOn()?.look;
+  if (look?.reading?.requestId === requestId && look.content.state === "changes") {
+    putLook({ ...look, reading: null, content: { ...look.content, code: { ...look.content.code, [look.reading.file]: content } } });
+    return;
+  }
   if (!look || look.requestId !== requestId) return;
   putLook({ ...look, content, refreshing: false });
 }

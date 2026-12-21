@@ -1,4 +1,4 @@
-// The read of one View in flight on this phone (PRD mobile-companion-ui B23, D-10, D-20): hided sends a head, then chunks
+// The read of one View, or of one changed file's lines, in flight on this phone (PRD mobile-companion-ui B23, D-10, D-20): hided sends a head, then chunks
 // under a window of four the phone confirms one by one, then an end. One read at a time, named by its request id; a frame of
 // any other read is a late frame of one the phone gave up, and is dropped without a confirmation.
 
@@ -14,7 +14,8 @@ export function dropTransfer(): void {
 }
 
 function current(requestId: string): boolean {
-  return lookOn()?.look?.requestId === requestId;
+  const look = lookOn()?.look;
+  return look?.requestId === requestId || look?.reading?.requestId === requestId;
 }
 
 /** Applies a head, a chunk or an end of the read in flight; `confirm` sends the phone's `look_ack` for a chunk it took. */

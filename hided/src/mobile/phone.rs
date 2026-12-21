@@ -648,8 +648,7 @@ impl Drop for Detail {
 fn spawn_detail(
     mobile: Arc<Mobile>,
     key: AgentKey,
-    form: Form,
-    reads: looks::Reads,
+    (form, reads): (Form, looks::Reads),
     frames: mpsc::Sender<Value>,
     mut asks: tokio::sync::watch::Receiver<Ask>,
     mut older: mpsc::Receiver<u64>,
@@ -1409,52 +1408,57 @@ pub(super) async fn serve_socket(
         refuse(&mut socket, reason).await;
         return;
     }
-    // A bundle that confirms every message it reads says so in its first
-    // frame (an addition: an older computer ignores the field and never asks
-    // for one), and this connection then paces every message by it.
-    let pace = Arc::new(Pace::new(first.get("acks") == Some(&Value::Bool(true))));
-    // One that shows the agents' usage says so too: it is sent it, and the
-    // core reads it for as long as the phone is connected.
-    let usage = first.get("usage") == Some(&Value::Bool(true));
-    if usage {
+    let asked = Asked::of(&first);
+    if asked.usage {
         mobile.set_shows_usage(connection);
     }
-    let asked = Asked {
-        reads: looks::Reads::of(&first),
-        usage,
-    };
     run(
         &mut socket,
         &mobile,
         connection,
         &phone.id,
         close,
-        pace,
         asked,
         paired,
     )
     .await;
 }
 
-/// What a phone's first frame says its bundle draws beyond an older one's,
-/// so an older one is sent nothing it would misread.
+/// What a phone's first frame says its bundle does beyond an older one's, so
+/// an older one is sent nothing it would misread. Each is an addition: an
+/// older computer ignores the field.
 #[derive(Clone, Copy)]
 struct Asked {
+    /// It confirms every message it reads, and this connection then paces
+    /// every message by it (`pace.rs`).
+    acks: bool,
     reads: looks::Reads,
+    /// It shows the agents' usage: it is sent it, and the core reads it for
+    /// as long as the phone is connected.
     usage: bool,
 }
 
-#[expect(clippy::too_many_arguments, reason = "one call, from serve_socket")]
+impl Asked {
+    fn of(first: &Value) -> Self {
+        let says = |field: &str| first.get(field) == Some(&Value::Bool(true));
+        Self {
+            acks: says("acks"),
+            reads: looks::Reads { pdf: says("pdf") },
+            usage: says("usage"),
+        }
+    }
+}
+
 async fn run(
     socket: &mut Socket,
     mobile: &Arc<Mobile>,
     connection: u64,
     phone_id: &str,
     close: Arc<tokio::sync::Notify>,
-    pace: Arc<Pace>,
     asked: Asked,
     paired: Option<Value>,
 ) {
+    let pace = Arc::new(Pace::new(asked.acks));
     let mut projection = mobile.subscribe_projection();
     let mut missions = mobile.subscribe_missions();
     let mut prs = mobile.subscribe_prs();
@@ -1791,8 +1795,7 @@ async fn handle(
             let task = spawn_detail(
                 Arc::clone(mobile),
                 key.clone(),
-                form,
-                open.reads,
+                (form, open.reads),
                 frames.clone(),
                 asks,
                 older_asks,

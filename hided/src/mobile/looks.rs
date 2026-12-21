@@ -95,14 +95,6 @@ pub struct Reads {
     pub pdf: bool,
 }
 
-impl Reads {
-    pub fn of(first: &Value) -> Self {
-        Self {
-            pdf: first.get("pdf") == Some(&Value::Bool(true)),
-        }
-    }
-}
-
 /// How a phone treats a View, from what the list already knows of it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Shown {
@@ -1408,10 +1400,6 @@ mod tests {
         let mut deck = view("deck.pdf", DisplayKind::File);
         deck.output = Some("pdf");
         assert_eq!(Shown::of(&deck, Reads::default()), Shown::NameOnly);
-        assert_eq!(
-            Reads::of(&json!({"client_kind": "phone"})),
-            Reads::default()
-        );
         // An outside file is shown as its grant's viewer: a page, an image,
         // a PDF or text is drawn, a video is named.
         let outside = |kind| {
@@ -1720,7 +1708,14 @@ mod tests {
             let total = bytes.len() as u64;
             let read = Read::file(bytes, total);
             let looked = view("photo.png", DisplayKind::File);
-            chunks(&request_id, &looked, Shown::Image, read, &outlet).await;
+            chunks(
+                &request_id,
+                &looked,
+                Shown::Image,
+                read,
+                &unmetered(&frames, &pace),
+            )
+            .await;
         })
     }
 
@@ -2004,8 +1999,7 @@ mod tests {
                 &looked,
                 Shown::Document,
                 read,
-                &frames,
-                &paced("r-3"),
+                &unmetered(&frames, &paced("r-3")),
             )
             .await;
             assert_eq!(sent_next(&mut sent).await["mode"], mode, "{name}");
@@ -2028,7 +2022,14 @@ mod tests {
                 device_id: "mac-1".to_owned(),
             }),
         };
-        chunks("r-5", &looked, Shown::Page, read, &frames, &paced("r-5")).await;
+        chunks(
+            "r-5",
+            &looked,
+            Shown::Page,
+            read,
+            &unmetered(&frames, &paced("r-5")),
+        )
+        .await;
         let head = sent_next(&mut sent).await;
         assert_eq!(head["type"], "look_head");
         assert_eq!(head["mode"], "page");
@@ -2110,8 +2111,7 @@ mod tests {
             &looked,
             Shown::Document,
             read,
-            &frames,
-            &paced("r-2"),
+            &unmetered(&frames, &paced("r-2")),
         )
         .await;
         let answer = sent_next(&mut sent).await;
@@ -2141,7 +2141,14 @@ mod tests {
     async fn answered(mobile: &Arc<Mobile>, looked: LookView) -> Vec<Value> {
         let pace = Arc::new(Pace::default());
         let (frames, mut sent) = mpsc::channel(64);
-        let _transfer = open(mobile, &pace, "r-1", looked, frames);
+        let _transfer = open(
+            mobile,
+            &unmetered(&frames, &pace),
+            "r-1",
+            looked,
+            Reads::default(),
+            &Lists::default(),
+        );
         let mut got = Vec::new();
         loop {
             let frame = sent_next(&mut sent).await;
@@ -2270,7 +2277,7 @@ mod tests {
 
         let pace = Arc::new(Pace::default());
         let (frames, mut sent) = mpsc::channel(64);
-        let _transfer = open_still(&mobile, &pace, "s-1", name, frames.clone());
+        let _transfer = open_still(&mobile, &unmetered(&frames, &pace), "s-1", name);
         let head = sent_next(&mut sent).await;
         assert_eq!(
             (
@@ -2302,7 +2309,7 @@ mod tests {
         assert_eq!(joined, jpeg);
 
         let gone = "f".repeat(32);
-        let _transfer = open_still(&mobile, &pace, "s-2", &gone, frames);
+        let _transfer = open_still(&mobile, &unmetered(&frames, &pace), "s-2", &gone);
         assert_eq!(
             sent_next(&mut sent).await,
             json!({"type": "look_result", "request_id": "s-2", "view_id": gone, "state": "not_found"})
