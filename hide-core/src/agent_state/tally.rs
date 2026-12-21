@@ -328,9 +328,9 @@ pub mod phone {
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
         PhoneMerge, PhonePr, PhoneProject, PhonePrs, PhoneReason, PhoneWrite,
     };
-    pub use usage::{PhoneAgentUsage, PhoneProfileUsage, PhoneUsage};
     #[cfg(test)]
     pub(crate) use tree::fixture::with_tasks;
+    pub use usage::{PhoneAgentUsage, PhoneProfileUsage, PhoneUsage};
 
     use std::borrow::Cow;
     use std::collections::HashMap;
