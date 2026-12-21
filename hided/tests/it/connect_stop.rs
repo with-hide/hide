@@ -143,6 +143,61 @@ fn connect_starts_the_daemon_beside_the_cli_and_stop_ends_it() {
     assert_eq!(after["running"], false, "{after}");
 }
 
+/// `hide serve` runs the `hided` beside it in its own stead: on Unix it
+/// becomes that program under the same pid, on Windows it waits for it, and on
+/// both it ends when the daemon is stopped, with the daemon's exit code.
+#[test]
+#[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline
+fn serve_runs_the_daemon_beside_the_cli_and_ends_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+
+    let mut serve = isolated(&home, &state)
+        .args(["serve", "--keep-alive"])
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("hide serve starts");
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let running = loop {
+        let (_, status) = json(isolated(&home, &state).args(["status", "--json"]));
+        if status["running"] == true {
+            break status;
+        }
+        if let Some(ended) = serve.try_wait().unwrap() {
+            panic!("hide serve ended with {ended} before its daemon ran");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hide serve's daemon did not run within 30 s: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let pid = running["pid"].as_u64().expect("a daemon pid") as u32;
+    // The daemon is `hided`, not code inside `hide`.
+    #[cfg(unix)]
+    assert_eq!(pid, serve.id(), "hide serve became the daemon");
+    #[cfg(windows)]
+    assert_ne!(pid, serve.id(), "hide serve waits for the hided it started");
+    let program = hide_platform::process::image_path(pid).expect("the daemon's program");
+    assert_eq!(
+        program.file_stem().and_then(|name| name.to_str()),
+        Some("hided"),
+        "{}",
+        program.display()
+    );
+
+    let (stopped, _) = run(isolated(&home, &state).arg("stop"));
+    assert!(stopped, "hide stop failed");
+    let ended = serve.wait().expect("hide serve ends");
+    assert!(ended.success(), "hide serve ended with {ended}");
+}
+
 /// Runs `hide` to the end and returns its exit status and what it printed on
 /// each stream.
 fn finished(command: &mut Command) -> (Option<i32>, String, String) {

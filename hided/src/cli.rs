@@ -1515,7 +1515,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::Restart { daemon, started } => restart(&env, daemon, started),
         CommandKind::ImportHerdr { yes } => import_herdr(&env, yes),
         CommandKind::RuntimePrepare => runtime_prepare(&env.home),
-        CommandKind::Serve { keep_alive } => serve(env, keep_alive),
+        CommandKind::Serve { keep_alive } => serve(&env, keep_alive),
         CommandKind::Dev => dev(env),
         CommandKind::BrowserOpen {
             target,
@@ -3644,12 +3644,16 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     Ok(())
 }
 
-fn serve(mut env: Env, keep_alive: bool) -> Result<(), String> {
-    env.keep_alive = keep_alive || env.keep_alive;
-    // The daemon runs inside this CLI here; its build is the `hided` this
-    // CLI ships beside, the one `hide connect` compares against.
-    env.build = Some(crate::build_id::of_file(&daemon_binary()?)?);
-    crate::run_daemon_process(env, "hide-serve")
+/// Runs the `hided` beside this CLI in this process's stead and ends with its
+/// exit code. The daemon never runs inside the CLI: calling it here would link
+/// all of it into `hide` a second time, which made `hide` as large as `hided`
+/// and the slowest step of a release build (docs/build/build-output.md, The
+/// release profile).
+fn serve(env: &Env, keep_alive: bool) -> Result<(), String> {
+    let command = daemon_command(env, keep_alive || env.keep_alive)?;
+    let code = hide_platform::process::stand_in(command)
+        .map_err(|error| format!("hided could not start: {error}"))?;
+    std::process::exit(code)
 }
 
 fn dev(mut env: Env) -> Result<(), String> {
@@ -3665,7 +3669,7 @@ fn dev(mut env: Env) -> Result<(), String> {
         env.bind.port(),
         env.vite_origin.as_deref().unwrap_or("")
     );
-    serve(env, true)
+    serve(&env, true)
 }
 
 /// The `hided` beside this CLI's real file (`hided.exe` on Windows). A CLI
@@ -3683,16 +3687,25 @@ fn daemon_binary() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| format!("no hided beside {}", exe.display()))
 }
 
-fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
+/// The `hided` beside this CLI, told what this CLI decided; it reads the rest
+/// of its configuration from the environment it inherits.
+fn daemon_command(env: &Env, keep_alive: bool) -> Result<Command, String> {
     let mut command = Command::new(daemon_binary()?);
     command.env("HIDE_STATE_DIR", &env.state_dir);
+    if env.bind.port() != 0 {
+        command.env("HIDE_PORT", env.bind.port().to_string());
+    }
     if keep_alive {
         command.env("HIDE_KEEP_ALIVE", "1");
     }
     if let Some(origin) = &env.vite_origin {
         command.env("HIDE_VITE_ORIGIN", origin);
     }
-    spawn_owned(&mut command).map_err(|error| error.to_string())
+    Ok(command)
+}
+
+fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
+    spawn_owned(&mut daemon_command(env, keep_alive)?).map_err(|error| error.to_string())
 }
 
 /// How long `hide connect` waits, on the wall clock, for the daemon it
