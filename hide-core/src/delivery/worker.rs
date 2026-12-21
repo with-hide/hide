@@ -1345,10 +1345,12 @@ fn run(
         );
     }
     let mut maintenance_at = 0;
-    // Remembers the ledger's `(agents, ended)` when observed registration hit
-    // capacity so idle maintenance ticks do not repeat `room::for_agent` and
-    // spam logs until an agent ends or leaves.
-    let mut observed_capacity_at: Option<(usize, usize)> = None;
+    // Remembers the ledger's capacity watermark `(agents, ended_agents,
+    // letters, open_letters, spawns)` when observed registration hit either
+    // `AGENT_LIMIT` or the 16 MiB `FILE_LIMIT`, so neither idle maintenance
+    // ticks nor unrelated batched requests retry and spam logs until a record
+    // ends or drops and frees room.
+    let mut observed_capped_at: Option<(usize, usize, usize, usize, usize)> = None;
     while !stop.load(Ordering::Acquire) {
         let mut batch = Vec::new();
         match requests.recv_timeout(Duration::from_millis(250)) {
@@ -1404,11 +1406,17 @@ fn run(
                 continue;
             }
         };
-        let agent_counts = (
-            state.agents.len(),
-            state.agents.iter().filter(|agent| agent.ended).count(),
-        );
-        let observed = if observed_capacity_at == Some(agent_counts) && batch.is_empty() {
+        let cap_watermark = |ledger: &Ledger| {
+            (
+                ledger.agents.len(),
+                ledger.agents.iter().filter(|agent| agent.ended).count(),
+                ledger.letters.len(),
+                ledger.letters.iter().filter(|letter| letter.open()).count(),
+                ledger.spawns.len(),
+            )
+        };
+        let state_watermark = cap_watermark(&state);
+        let observed = if observed_capped_at == Some(state_watermark) {
             Vec::new()
         } else {
             observed
@@ -1441,7 +1449,6 @@ fn run(
                 continue;
             }
         }
-        let had_observed = !observed.is_empty();
         let upkeep = Upkeep {
             gone,
             ends,
@@ -1463,18 +1470,10 @@ fn run(
             made_room,
             rooms,
         } = settle(&runtime, &state, &upkeep, &batch, now);
-        if had_observed
-            && upkept.registered.is_empty()
-            && candidate.agents.len() >= crate::coordination::AGENT_LIMIT
-        {
-            observed_capacity_at = Some((
-                candidate.agents.len(),
-                candidate.agents.iter().filter(|agent| agent.ended).count(),
-            ));
-        } else if !upkept.registered.is_empty()
-            || candidate.agents.len() < crate::coordination::AGENT_LIMIT
-        {
-            observed_capacity_at = None;
+        if upkept.observed_capped {
+            observed_capped_at = Some(cap_watermark(&candidate));
+        } else if !upkept.registered.is_empty() || observed_capped_at != Some(state_watermark) {
+            observed_capped_at = None;
         }
         transitions |= upkept.any();
         let changed = fits.is_some();
@@ -1648,6 +1647,9 @@ fn settle(
     let mut results = Vec::with_capacity(batch.len());
     let mut accepted = vec![false; batch.len()];
     let mut rooms = vec![None; batch.len()];
+    if let Some(made) = upkept.observed_room {
+        rooms.push(Some(made));
+    }
     let mut transitions = upkept.tools;
     for (index, request) in batch.iter().enumerate() {
         let result = match current(runtime, request, &candidate, now) {
@@ -1945,6 +1947,11 @@ struct Upkept {
     succeeded: Succeeded,
     ended: Ended,
     registered: Vec<crate::coordination::AgentRecord>,
+    /// Whether automatic observed registration stopped at `AGENT_LIMIT` or
+    /// backed out at the 16 MiB `FILE_LIMIT`.
+    observed_capped: bool,
+    /// Room made by `room::for_size` to fit newly observed registrations.
+    observed_room: Option<crate::coordination::room::Made>,
     /// Whether it ended letters waiting for a closed agent or one in its
     /// background.
     closed: bool,
@@ -1998,7 +2005,63 @@ impl Upkeep {
         // Recorded before the gone end, which may end the registration.
         let judged = crate::coordination::turn_end::record(ledger, &self.ends);
         let ended = crate::coordination::end_gone(ledger, &self.gone, now);
-        let registered = crate::coordination::register_observed(ledger, &self.observed, holds);
+        let (registered, observed_capped, observed_room) = if self.observed.is_empty() {
+            (Vec::new(), false, None)
+        } else {
+            let before_observed = ledger.clone();
+            let (registered, mut capped) =
+                crate::coordination::register_observed(ledger, &self.observed, holds);
+            let mut room = None;
+            if !registered.is_empty() {
+                match crate::coordination::room::for_size(ledger, holds) {
+                    Ok(made) => room = made,
+                    Err(code) => {
+                        // Back out only the automatic observed registrations so
+                        // `settle`'s batch requests (including `ack`/`end` that
+                        // free room) still apply cleanly.
+                        *ledger = before_observed;
+                        capped = true;
+                        for candidate in &registered {
+                            crate::diagnostic!(json!({
+                                "component": "coordination",
+                                "kind": "agent.observe_registration_refused",
+                                "machine": candidate.machine,
+                                "pane_id": candidate.pane,
+                                "code": code,
+                            }));
+                        }
+                        return Upkept {
+                            judged,
+                            moved,
+                            succeeded,
+                            ended,
+                            registered: Vec::new(),
+                            observed_capped: capped,
+                            observed_room: None,
+                            closed: self.end_closed_and_background(ledger, now),
+                            tools: self.end_gone_tools_and_cores(ledger, now),
+                        };
+                    }
+                }
+            }
+            (registered, capped, room)
+        };
+        let closed = self.end_closed_and_background(ledger, now);
+        let tools = self.end_gone_tools_and_cores(ledger, now);
+        Upkept {
+            judged,
+            moved,
+            succeeded,
+            ended,
+            registered,
+            observed_capped,
+            observed_room,
+            closed,
+            tools,
+        }
+    }
+
+    fn end_closed_and_background(&self, ledger: &mut Ledger, now: u64) -> bool {
         let mut closed = false;
         for agent in &self.closed {
             closed |= ledger.end_letters_to(&agent.id, &agent.actor, now);
@@ -2006,6 +2069,10 @@ impl Upkeep {
         for agent in &self.background {
             closed |= ledger.end_letters_in_background(&agent.id, &agent.actor, now);
         }
+        closed
+    }
+
+    fn end_gone_tools_and_cores(&self, ledger: &mut Ledger, now: u64) -> bool {
         let tools = self
             .tools
             .as_deref()
@@ -2015,15 +2082,7 @@ impl Upkeep {
             .as_deref()
             .is_some_and(|cores| crate::coordination::end_gone_cores(ledger, cores, now));
         crate::coordination::shed_finished_briefs(ledger);
-        Upkept {
-            judged,
-            moved,
-            succeeded,
-            ended,
-            registered,
-            closed,
-            tools: tools | cores,
-        }
+        tools | cores
     }
 }
 
@@ -3867,6 +3926,7 @@ mod tests {
             project: None,
             actor: actor(pane),
             ended,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

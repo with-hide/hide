@@ -1523,6 +1523,7 @@ pub(in crate::runtime) mod tests {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

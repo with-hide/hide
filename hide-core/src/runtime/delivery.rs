@@ -436,6 +436,7 @@ impl Runtime {
         let mut present = HashSet::new();
         let mut excess = false;
         let mut unreadable_moved = false;
+        let mut identities_moved = false;
         let engine = self.read_mark(device);
         // What the device's node reads of a session; unknown while the link
         // is down.
@@ -588,6 +589,14 @@ impl Runtime {
             // its turn works, which a submission started (`lay_delivery_turns`).
             let draft_kept =
                 previous.is_none() && self.composer_marks.iter().any(|mark| mark.matches(&actor));
+            let session_value = agent
+                .agent_session
+                .as_ref()
+                .map(|reference| reference.value.clone())
+                .filter(|value| crate::coordination::kept_session(value).is_ok());
+            identities_moved |= previous.is_none_or(|old| {
+                !old.actor.same_identity(&actor) || old.session_value != session_value
+            });
             let observation = Observation {
                 actor,
                 raw_pane_id: pane.to_owned(),
@@ -624,11 +633,7 @@ impl Runtime {
                 at_work: previous.and_then(|old| old.at_work),
                 writes_in_flight: previous.map_or(0, |old| old.writes_in_flight),
                 session,
-                session_value: agent
-                    .agent_session
-                    .as_ref()
-                    .map(|reference| reference.value.clone())
-                    .filter(|value| crate::coordination::kept_session(value).is_ok()),
+                session_value,
                 thread: super::session_thread::ThreadReference::of(agent, account),
                 host_scope: host_scope
                     .filter(|scope| scope.len() <= 4096)
@@ -686,7 +691,13 @@ impl Runtime {
         self.settle_dormant_registrations();
         self.follow_resumed_conductors(device, payload);
         self.follow_session_thread(device, payload);
-        self.observe_unregistered_agents();
+        identities_moved |= !departed.is_empty();
+        if identities_moved
+            || !self.observed_registrations.is_empty()
+            || self.observed_registrations_deferred
+        {
+            self.observe_unregistered_agents();
+        }
         ObservedPass(generation)
     }
 
@@ -1261,11 +1272,15 @@ impl Runtime {
             .any(|record| record.actor.same_identity(actor))
     }
 
-    /// Whether a sleep wake, archive resume, Reopen closed, moved-pane rebind
-    /// or pane succession is currently carrying a registration for `pane_id`
-    /// or for the same conversation (`device`, canonical kind, session), so
-    /// automatic registration must wait instead of creating a duplicate root.
-    fn registration_continuation_holds(&self, device: &str, pane_id: &str, actor: &Actor) -> bool {
+    /// Single judge for whether Hide currently carries an existing
+    /// registration onto `pane_id` or for the conversation `actor` runs:
+    /// moved-pane rebind, pane succession, an active dormant sleep wake
+    /// (`SavingWake`/`Creating`/`SavingStart`/`Starting`/`WakeUnknown`, never
+    /// merely `Sleeping` or `Failed`), an active archive resume, or an active
+    /// Reopen closed (`reopen_settled` + `reopen_continuations`, never items
+    /// merely sitting on `recent_closed`).
+    fn carried_conversation_holds(&self, device: &str, pane_id: &str, actor: &Actor) -> bool {
+        use crate::agent_sleep::DormantPhase;
         let same_conversation = |other: &Actor| {
             other.device_id == actor.device_id
                 && hide_agent_adapter::canonical_kind(&other.kind)
@@ -1274,23 +1289,31 @@ impl Runtime {
                 && other.session == actor.session
         };
         let node = self.node.as_str();
+        let to_pane =
+            |destination: &str| crate::address::same_pane(node, device, destination, pane_id);
         let ui = &self.snapshot.ui_state;
         self.registration_rebinds
             .values()
-            .any(|rebind| rebind.to.pane_id == pane_id || same_conversation(&rebind.to))
+            .any(|rebind| to_pane(&rebind.to.pane_id) || same_conversation(&rebind.to))
             || self
                 .registration_successions
                 .values()
-                .any(|succession| succession.successor.actor.pane_id == pane_id)
+                .any(|succession| to_pane(&succession.successor.actor.pane_id))
             || ui.agent_sleep.dormant.values().any(|record| {
-                record
-                    .wake_pane_id
-                    .as_deref()
-                    .is_some_and(|wake| crate::address::same_pane(node, device, wake, pane_id))
-                    || record
-                        .registration
-                        .as_ref()
-                        .is_some_and(|held| same_conversation(&held.actor))
+                let waking = matches!(
+                    record.phase,
+                    DormantPhase::SavingWake
+                        | DormantPhase::Creating
+                        | DormantPhase::SavingStart
+                        | DormantPhase::Starting
+                        | DormantPhase::WakeUnknown
+                );
+                record.wake_pane_id.as_deref().is_some_and(to_pane)
+                    || (waking
+                        && record
+                            .registration
+                            .as_ref()
+                            .is_some_and(|held| same_conversation(&held.actor)))
             })
             || ui
                 .session_archive
@@ -1301,26 +1324,44 @@ impl Runtime {
                     let resuming = member.resume.in_flight()
                         || matches!(member.resume, crate::session_archive::Resume::Done { .. });
                     resuming
-                        && (member.resume.made_pane().is_some_and(|made| {
-                            crate::address::same_pane(node, device, made, pane_id)
-                        }) || member
-                            .registration
-                            .as_ref()
-                            .is_some_and(|held| same_conversation(&held.actor)))
+                        && (member.resume.made_pane().is_some_and(to_pane)
+                            || member
+                                .registration
+                                .as_ref()
+                                .is_some_and(|held| same_conversation(&held.actor)))
                 })
-            || self.reopen_continuation_holds(device, pane_id, actor)
+            || self
+                .reopening_registrations()
+                .any(|held| same_conversation(&held.actor))
+            || self.reopen_continuations_hold_pane(device, pane_id)
+    }
+
+    /// Whether an in-flight Fork owns `pane_id` on `device`.
+    fn fork_holds_pane(&self, device: &str, pane_id: &str) -> bool {
+        let node = self.node.as_str();
+        self.forks_in_flight.values().any(|pending| {
+            pending.pane_id.as_deref().is_some_and(|fork_pane| {
+                crate::address::same_pane(node, device, fork_pane, pane_id)
+            })
+        })
     }
 
     /// Queues every observed pane agent whose confirmed session has no
     /// registration yet for automatic registration as an unnamed operator root
     /// (`coordination::register_observed`), and wakes the delivery store when
-    /// new candidates appear. Skips code-owned actors, panes with an existing
-    /// live or ended registration for the same execution, panes holding a live
-    /// registration for another session (handled by `observe_successions`),
-    /// active spawns/forks (`identity_waits`, running spawn, `forks_in_flight`),
-    /// and carried continuations (sleep wake, archive resume, Reopen closed,
-    /// moved panes).
+    /// new candidates appear. Uses one ledger-side index (`ObservedIndex`) and
+    /// one runtime-side continuation judge (`carried_conversation_holds`) for
+    /// both pruning queued entries and selecting new candidates, keeping the
+    /// pass strictly `O(agents + waits + observations)` under `Mutex<Runtime>`.
+    /// Records `observed_registrations_deferred` whenever a session-bearing
+    /// pane is skipped for a transient reason (hold, fork, wait, running spawn,
+    /// or missing machine id/scope) so the next `observe_delivery` retries
+    /// even when the payload's identities did not move.
     pub(super) fn observe_unregistered_agents(&mut self) {
+        self.observed_registrations_deferred = false;
+        if self.delivery_observations.is_empty() && self.observed_registrations.is_empty() {
+            return;
+        }
         self.observed_registrations.retain(|pane, record| {
             self.delivery_observations
                 .get(pane)
@@ -1330,22 +1371,13 @@ impl Runtime {
             return;
         };
         let running = crate::coordination::running();
-        let node = self.node.as_str().to_owned();
+        let index = crate::coordination::ObservedIndex::of(&ledger, running.as_deref());
         let mut queued = std::mem::take(&mut self.observed_registrations);
         queued.retain(|pane, record| {
             let device = record.machine.as_str();
-            !ledger
-                .agents
-                .iter()
-                .any(|existing| existing.actor.same_identity(&record.actor))
-                && !ledger.agents.iter().any(|existing| {
-                    !existing.ended && existing.machine == device && existing.pane == record.pane
-                })
-                && !ledger
-                    .identity_waits
-                    .iter()
-                    .any(|wait| wait.machine == device && wait.pane == record.pane)
-                && !self.registration_continuation_holds(device, pane, &record.actor)
+            !index.blocks(&record.actor, device, record.pane.as_str())
+                && !self.fork_holds_pane(device, pane)
+                && !self.carried_conversation_holds(device, pane, &record.actor)
         });
         self.observed_registrations = queued;
         let mut candidates = Vec::new();
@@ -1365,45 +1397,14 @@ impl Runtime {
             }
             let device = observation.actor.device_id.as_str();
             let raw_pane = observation.raw_pane_id.as_str();
-            // Already registered (live) or previously ended (e.g. `end --keep-pane`).
-            if ledger
-                .agents
-                .iter()
-                .any(|existing| existing.actor.same_identity(&observation.actor))
+            if index.settled_blocks(&observation.actor, device, raw_pane) {
+                continue;
+            }
+            if index.transient_blocks(device, raw_pane)
+                || self.fork_holds_pane(device, pane_id)
+                || self.carried_conversation_holds(device, pane_id, &observation.actor)
             {
-                continue;
-            }
-            // Another live registration already holds this pane (handled by succession/end).
-            if ledger.agents.iter().any(|existing| {
-                !existing.ended && existing.machine == device && existing.pane == raw_pane
-            }) {
-                continue;
-            }
-            // A spawn or fork wait owns this pane's registration.
-            if ledger
-                .identity_waits
-                .iter()
-                .any(|wait| wait.machine == device && wait.pane == raw_pane)
-            {
-                continue;
-            }
-            if running.as_deref().is_some_and(|spawn_id| {
-                ledger.spawns.iter().any(|spawn| {
-                    spawn.id == spawn_id
-                        && spawn.pane.as_deref() == Some(raw_pane)
-                        && crate::coordination::spawn_machine(&ledger, spawn) == Some(device)
-                })
-            }) {
-                continue;
-            }
-            if self.forks_in_flight.values().any(|pending| {
-                pending.pane_id.as_deref().is_some_and(|fork_pane| {
-                    crate::address::same_pane(&node, device, fork_pane, pane_id)
-                })
-            }) {
-                continue;
-            }
-            if self.registration_continuation_holds(device, pane_id, &observation.actor) {
+                self.observed_registrations_deferred = true;
                 continue;
             }
             let session = crate::sidebar::SessionAgentSessionPayload {
@@ -1418,6 +1419,8 @@ impl Runtime {
                 self.observed_registration(device, observation, Some(&session), None, project)
             {
                 candidates.push((pane_id.clone(), record));
+            } else {
+                self.observed_registrations_deferred = true;
             }
         }
         if candidates.is_empty() {
@@ -5266,6 +5269,7 @@ pub(crate) mod tests {
                 project: None,
                 actor,
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -5345,6 +5349,7 @@ pub(crate) mod tests {
                     project: None,
                     actor: guard.delivery_observations[pane].actor.clone(),
                     ended: false,
+                    ended_explicitly: false,
                     terminal_id: Some(format!("{pane}-terminal")),
                     forked: false,
                     successor: None,
@@ -5456,6 +5461,7 @@ pub(crate) mod tests {
                     project: None,
                     actor: guard.delivery_observations[pane].actor.clone(),
                     ended: false,
+                    ended_explicitly: false,
                     terminal_id: None,
                     forked: false,
                     successor: None,
@@ -5546,6 +5552,7 @@ pub(crate) mod tests {
                 project: None,
                 actor: parent.clone(),
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -5706,6 +5713,7 @@ pub(crate) mod tests {
                 project: None,
                 actor,
                 ended,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -7068,6 +7076,7 @@ pub(crate) mod tests {
                 project: None,
                 actor: runtime.delivery_observations[pane].actor.clone(),
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,

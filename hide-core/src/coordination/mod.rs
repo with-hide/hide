@@ -668,6 +668,14 @@ pub struct AgentRecord {
     pub project: Option<String>,
     pub actor: Actor,
     pub ended: bool,
+    /// Ended intentionally by `hide agent end` (including `--keep-pane`), as
+    /// opposed to an automatic end (`agent_exited`, `agent_not_resumed`,
+    /// `pane_left`, `pane_absent`, `succeed`). Automatic observed registration
+    /// skips explicitly ended executions so `--keep-pane` stays ended, while
+    /// allowing an exited or unresumed conversation resumed in the same pane
+    /// to register again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended_explicitly: bool,
     /// Made by Fork agent: the conversation is another execution's, resumed
     /// as a new session. The registration owns the fact, so it follows the
     /// registration to the pane that wakes it. A fork made before forks were
@@ -714,6 +722,8 @@ struct AgentRecordOnDisk {
     project: Option<String>,
     actor: Actor,
     ended: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ended_explicitly: bool,
     #[serde(default)]
     forked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -743,6 +753,7 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             project: record.project,
             actor: record.actor,
             ended: record.ended,
+            ended_explicitly: record.ended_explicitly,
             forked: record.forked,
             successor: record.successor,
             end: record.end,
@@ -772,6 +783,7 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             project: disk.project,
             actor: disk.actor,
             ended: disk.ended,
+            ended_explicitly: disk.ended_explicitly,
             forked: disk.forked,
             successor: disk.successor,
             end: disk.end,
@@ -2197,7 +2209,11 @@ pub(crate) fn apply_with(
                     "by": caller.name,
                 }));
             }
-            end_record(ledger, id, now);
+            if end_record(ledger, id, now)
+                && let Some(ended) = ledger.agents.iter_mut().find(|record| &record.id == id)
+            {
+                ended.ended_explicitly = true;
+            }
             Ok(view(
                 ledger
                     .agents
@@ -3292,17 +3308,48 @@ fn insert_record(
         let existing = &ledger.agents[index];
         // An unnamed root registered automatically when its session appeared
         // (`register_observed`) may be given a name by `hide agent register`
-        // without changing its registration id or colliding; changing a name
-        // already given, or any parent or origin, is still a conflict.
-        let naming_unnamed_root = existing.name.is_none()
+        // without changing its registration id or colliding; when `--parent`
+        // is given by that parent, the parent may also claim and name the
+        // unnamed root in place if it has never collaborated (no letters,
+        // watches, children, spawns, human turns, or held mission/plan roles)
+        // and is not parenting itself. Changing an already-named, parented,
+        // origin-bearing, forked, or collaborated record is still a conflict.
+        let is_unnamed_root = existing.name.is_none()
             && existing.parent.is_none()
             && existing.origin.is_none()
             && !existing.forked
-            && record.parent.is_none()
             && record.origin.is_none()
             && !record.forked
             && record.name.is_some();
-        if naming_unnamed_root {
+        let claiming_with_parent = is_unnamed_root
+            && record.parent.is_some()
+            && record.parent.as_deref() != Some(existing.id.as_str())
+            && !ledger.letters.iter().any(|letter| {
+                letter.from.as_deref() == Some(existing.id.as_str())
+                    || letter.to.as_deref() == Some(existing.id.as_str())
+                    || letter.sender.same_identity(&existing.actor)
+                    || letter.recipient.same_identity(&existing.actor)
+            })
+            && !ledger.watches.iter().any(|watch| {
+                watch.parent.same_identity(&existing.actor)
+                    || watch.target.same_identity(&existing.actor)
+            })
+            && !ledger.agents.iter().any(|other| {
+                other.parent.as_deref() == Some(existing.id.as_str())
+                    || other.origin.as_deref() == Some(existing.id.as_str())
+            })
+            && !ledger.spawns.iter().any(|spawn| {
+                spawn.parent == existing.id || spawn.child.as_deref() == Some(existing.id.as_str())
+            })
+            && !ledger.human_turns.contains_key(&existing.id);
+        let can_update_unnamed_root = if is_unnamed_root && record.parent.is_none() {
+            true
+        } else if claiming_with_parent {
+            !holds.held()?.agents.contains(existing.id.as_str())
+        } else {
+            false
+        };
+        if can_update_unnamed_root {
             if !record.actor.code_owned()
                 && record
                     .name
@@ -3334,6 +3381,12 @@ fn insert_record(
             }
             let updated = &mut ledger.agents[index];
             updated.name.clone_from(&record.name);
+            if updated.parent.is_none() && record.parent.is_some() {
+                updated.parent.clone_from(&record.parent);
+            }
+            if updated.terminal_id.is_none() && record.terminal_id.is_some() {
+                updated.terminal_id.clone_from(&record.terminal_id);
+            }
             if updated.project.is_none() && record.project.is_some() {
                 updated.project.clone_from(&record.project);
             }
@@ -3410,67 +3463,152 @@ pub(crate) fn register_party(
     insert_record(ledger, record, false, holds).map(drop)
 }
 
+/// Pre-indexed view of a ledger's exclusions for automatic observed
+/// registration, shared by `Runtime::observe_unregistered_agents` and
+/// `register_observed` so both apply the exact same ledger-side rule in
+/// `O(agents + waits)` setup and `O(1)` per candidate.
+pub(crate) struct ObservedIndex<'a> {
+    /// Execution identities `(pane_id, device_id, session)` currently blocked
+    /// from observed registration: any live record blocks, and when all
+    /// records for an identity have ended, only the newest record's
+    /// `ended_explicitly` decides (so an old `--keep-pane` does not block
+    /// after a later explicit `register` that ended automatically).
+    identities: std::collections::HashSet<(&'a str, &'a str, Option<&'a str>)>,
+    /// `(machine, pane)` pairs occupied by a live registration (steady-state
+    /// until the ledger changes).
+    live_panes: std::collections::HashSet<(&'a str, &'a str)>,
+    /// `(machine, pane)` pairs held by a pending `identity_wait` (transient).
+    waiting_panes: std::collections::HashSet<(&'a str, &'a str)>,
+    /// `(machine, pane)` of the spawn currently executing in-process (transient).
+    running_spawn_pane: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> ObservedIndex<'a> {
+    pub(crate) fn of(ledger: &'a Ledger, active_spawn: Option<&str>) -> Self {
+        let mut live_identities = std::collections::HashSet::with_capacity(ledger.agents.len());
+        let mut newest_explicit = std::collections::HashMap::with_capacity(ledger.agents.len());
+        let mut live_panes = std::collections::HashSet::with_capacity(ledger.agents.len());
+        for existing in &ledger.agents {
+            let key = (
+                existing.actor.pane_id.as_str(),
+                existing.actor.device_id.as_str(),
+                existing.actor.session.as_deref(),
+            );
+            if !existing.ended {
+                live_identities.insert(key);
+                live_panes.insert((existing.machine.as_str(), existing.pane.as_str()));
+            }
+            newest_explicit.insert(key, existing.ended_explicitly);
+        }
+        let mut identities = live_identities;
+        for (key, explicit) in newest_explicit {
+            if explicit {
+                identities.insert(key);
+            }
+        }
+        let mut waiting_panes =
+            std::collections::HashSet::with_capacity(ledger.identity_waits.len());
+        for wait in &ledger.identity_waits {
+            waiting_panes.insert((wait.machine.as_str(), wait.pane.as_str()));
+        }
+        let running_spawn_pane = active_spawn.and_then(|spawn_id| {
+            ledger.spawns.iter().find_map(|spawn| {
+                (spawn.id == spawn_id).then(|| {
+                    spawn
+                        .pane
+                        .as_deref()
+                        .zip(spawn_machine(ledger, spawn))
+                        .map(|(pane, machine)| (machine, pane))
+                })?
+            })
+        });
+        Self {
+            identities,
+            live_panes,
+            waiting_panes,
+            running_spawn_pane,
+        }
+    }
+
+    /// Steady-state ledger blockers (a live registration, a newest-record
+    /// explicit end, or another live occupant in the pane) that only change
+    /// when a new ledger publishes.
+    pub(crate) fn settled_blocks(&self, actor: &Actor, machine: &str, pane: &str) -> bool {
+        self.identities.contains(&(
+            actor.pane_id.as_str(),
+            actor.device_id.as_str(),
+            actor.session.as_deref(),
+        )) || self.live_panes.contains(&(machine, pane))
+    }
+
+    /// Transient ledger/in-process blockers (`identity_wait` or running spawn).
+    pub(crate) fn transient_blocks(&self, machine: &str, pane: &str) -> bool {
+        self.waiting_panes.contains(&(machine, pane))
+            || self.running_spawn_pane == Some((machine, pane))
+    }
+
+    pub(crate) fn blocks(&self, actor: &Actor, machine: &str, pane: &str) -> bool {
+        self.settled_blocks(actor, machine, pane) || self.transient_blocks(machine, pane)
+    }
+}
+
 /// Registers each observed pane agent whose confirmed session Hide has not
 /// recorded yet, as an unnamed operator root (`Runtime::observe_unregistered_agents`).
 /// Runs in the delivery store's upkeep after `rebind`, `succeed` and `end_gone`
 /// so carried continuations, pane handovers and ended panes settle first.
-/// Never duplicates a live or previously ended registration for the same
-/// execution (`hide agent end --keep-pane`), never occupies a pane with an
-/// active registration, `identity_wait` or running spawn, and leaves the
-/// ledger intact on `capacity`.
+/// Never duplicates a live or explicitly-ended registration (`hide agent end
+/// --keep-pane`), allows automatically-ended executions (`agent_exited`,
+/// `agent_not_resumed`) resumed in the same pane to register anew, never
+/// occupies a pane with an active registration, `identity_wait` or running
+/// spawn, and leaves the ledger intact on `capacity`. Returns the registered
+/// records and whether registration stopped at capacity.
 pub(crate) fn register_observed(
     ledger: &mut Ledger,
     records: &[AgentRecord],
     holds: &dyn Holds,
-) -> Vec<AgentRecord> {
+) -> (Vec<AgentRecord>, bool) {
     if records.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let active_spawn = running();
-    let mut registered = Vec::new();
-    for candidate in records {
-        if candidate.actor.code_owned()
-            || candidate.parent.is_some()
-            || candidate.origin.is_some()
-            || candidate.forked
-            || candidate.actor.require_native_identity().is_err()
-            || kept_session(&candidate.session).is_err()
-        {
-            continue;
-        }
-        if ledger
-            .agents
+    let eligible: Vec<&AgentRecord> = {
+        let index = ObservedIndex::of(ledger, active_spawn.as_deref());
+        let mut seen_identities: std::collections::HashSet<(&str, &str, Option<&str>)> =
+            std::collections::HashSet::new();
+        let mut seen_panes: std::collections::HashSet<(&str, &str)> =
+            std::collections::HashSet::new();
+        records
             .iter()
-            .any(|existing| existing.actor.same_identity(&candidate.actor))
-        {
-            continue;
-        }
-        if ledger.agents.iter().any(|existing| {
-            !existing.ended
-                && existing.machine == candidate.machine
-                && existing.pane == candidate.pane
-        }) {
-            continue;
-        }
-        if ledger
-            .identity_waits
-            .iter()
-            .any(|wait| wait.machine == candidate.machine && wait.pane == candidate.pane)
-        {
-            continue;
-        }
-        if active_spawn.as_deref().is_some_and(|spawn_id| {
-            ledger.spawns.iter().any(|spawn| {
-                spawn.id == spawn_id
-                    && spawn.pane.as_deref() == Some(candidate.pane.as_str())
-                    && spawn_machine(ledger, spawn) == Some(candidate.machine.as_str())
+            .filter(|candidate| {
+                if candidate.actor.code_owned()
+                    || candidate.parent.is_some()
+                    || candidate.origin.is_some()
+                    || candidate.forked
+                    || candidate.actor.require_native_identity().is_err()
+                    || kept_session(&candidate.session).is_err()
+                {
+                    return false;
+                }
+                if index.blocks(&candidate.actor, &candidate.machine, &candidate.pane) {
+                    return false;
+                }
+                let id_key = (
+                    candidate.actor.pane_id.as_str(),
+                    candidate.actor.device_id.as_str(),
+                    candidate.actor.session.as_deref(),
+                );
+                let pane_key = (candidate.machine.as_str(), candidate.pane.as_str());
+                seen_identities.insert(id_key) && seen_panes.insert(pane_key)
             })
-        }) {
-            continue;
-        }
+            .collect()
+    };
+    let mut registered = Vec::new();
+    let mut capped = false;
+    for candidate in eligible {
         let mut record = candidate.clone();
         record.name = None;
         record.ended = false;
+        record.ended_explicitly = false;
         record.successor = None;
         match room::for_agent(ledger, holds).and_then(|()| allocate(ledger, "agent")) {
             Ok(id) => {
@@ -3486,11 +3624,12 @@ pub(crate) fn register_observed(
                     "pane_id": candidate.pane,
                     "code": code,
                 }));
+                capped = true;
                 break;
             }
         }
     }
-    registered
+    (registered, capped)
 }
 
 /// Whether `actor` is an external tool whose connection `connections`, the
@@ -4163,6 +4302,7 @@ mod tests {
                 session: crate::engine::tokens::session_digest(session),
             },
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -4211,6 +4351,7 @@ mod tests {
             project: None,
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

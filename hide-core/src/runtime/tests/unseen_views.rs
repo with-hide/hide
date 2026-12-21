@@ -1435,6 +1435,7 @@ fn registration(id: &str, pane: &str, session: &str) -> crate::coordination::Age
             session: Some(session.into()),
         },
         ended: true,
+        ended_explicitly: false,
         forked: false,
         successor: None,
         end: None,

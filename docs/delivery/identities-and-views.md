@@ -124,7 +124,7 @@ An agent has two kinds of name, and each is made in one place.
 
 - The wire name is what a program reads and compares: the envelope header, the `name` of a letter's or a watch's sender, recipient, target and observer, an agent's `name` in `hide agent show` and `list`, and the `parent_name` the label worker matches a parent's request against.
   It is the name the agent registered under, or its stable registration id (`agent-12`) if it has no name or had registered as `Hide`.
-  `hide letter send` and `--parent` already resolve that id; an agent that never registered is called by the only identifier the engine gave it, its agent name there or else its pane id.
+  `hide letter send` and `--parent` already resolve that id; an agent that has not registered yet (one with no confirmed session) is called by the only identifier the engine gave it, its agent name there or else its pane id.
   `coordination::wire_name` makes it, the writing side (`mailbox::send`, `watch::start`) and the reading side (`link_parent_facts`) both call it, and nothing else may spell it, because the label worker accepts a parent's request as the child's work only when the two strings are equal ([status-model.md](../status-model.md#task-identity)).
   It never follows a screen title, which changes every turn.
 - The screen name is what a person reads: the name it registered under, else the title Hide's screens give it while its pane hosts it, else its runtime's name (the bell line, the turn card's letters, the sidebar and Sessions rows).
@@ -138,7 +138,7 @@ A parent that `hide agent spawn --parent here` registers for the caller takes th
 On disk the field stays a string on every record, so a build before this one reads the ledger this one writes: an unnamed record is written under its registration id, and reading a name equal to the record's own id or to its pane as no name turns that back (`AgentRecordOnDisk`).
 A ledger written by an earlier build can hold a pane id as a name; reading it that way gives such a record no name, with no migration file, and a code-owned identity keeps its name, which is also its pane.
 A letter keeps the endpoint names it was written with, so a letter written before this rule keeps a pane id in its history until its one-day retention ends.
-`hide inbox` and a letter's envelope show the registration id of an unnamed sender, not its title, and show the pane id of a sender that never registered and that the engine never named.
+`hide inbox` and a letter's envelope show the registration id of an unnamed sender, not its title, and show the pane id of a sender that has not registered yet (no confirmed session) and that the engine never named.
 
 ## A person's turn
 

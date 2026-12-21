@@ -92,22 +92,27 @@ impl Runtime {
             .any(|continuation| continuation.registration.id == id && to(&continuation.pane))
     }
 
-    /// Whether a Reopen continuation holds `pane` or the conversation `actor`
-    /// runs, so automatic registration waits for the carried registration to
-    /// rebind instead of creating a duplicate root.
-    pub(super) fn reopen_continuation_holds(
-        &self,
-        device: &str,
-        pane: &str,
-        actor: &crate::delivery::Actor,
-    ) -> bool {
+    /// Registrations whose Reopen closed is actively under way: those settled
+    /// by `settle_reopen` before any agent starts (single, multi-pane, and
+    /// tree members alike) plus active `reopen_continuations`. Closed items
+    /// merely sitting on `recent_closed` are NOT included so manual resume in
+    /// another tab is never blocked.
+    pub(super) fn reopening_registrations(&self) -> impl Iterator<Item = &DormantRegistration> {
+        self.closed_registrations()
+            .filter(|registration| self.reopen_settled.contains(&registration.id))
+            .chain(
+                self.reopen_continuations
+                    .iter()
+                    .map(|continuation| &continuation.registration),
+            )
+    }
+
+    /// Whether an in-flight Reopen continuation already targets `pane` on
+    /// `device`. Conversation-level holds across an active reopen are read
+    /// through [`Self::reopening_registrations`].
+    pub(super) fn reopen_continuations_hold_pane(&self, device: &str, pane: &str) -> bool {
         self.reopen_continuations.iter().any(|continuation| {
             crate::address::same_pane(self.node.as_str(), device, &continuation.pane, pane)
-                || (continuation.registration.actor.device_id == actor.device_id
-                    && hide_agent_adapter::canonical_kind(&continuation.registration.actor.kind)
-                        == hide_agent_adapter::canonical_kind(&actor.kind)
-                    && actor.session.is_some()
-                    && continuation.registration.actor.session == actor.session)
         })
     }
 
