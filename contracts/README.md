@@ -132,3 +132,9 @@ Both judges read it, the desktop window (`desktop/src/main/externalFiles.ts`) an
 `outside-judgement.json` is the table of cases that holds the rest of the two judgements equal: where an agent's first open of a file goes, as a file or as its page, or why it is refused (`opens`), names that are in no list and open as text (`text_extensions`), and whether a file granted in a viewer still opens in it (`cases`), by its name and its first bytes.
 The desktop window judges a file it grants or wakes (`externalRoute` and `agentOpen`, `desktop/src/main/externalFiles.test.ts`), and hided judges one it grants with no window open and every read it makes for a phone or another computer's screen (`viewer_of` and `judge_first`, `hided/src/outside_files.rs`); each test runs every case, so a rule changed on one side fails the other's.
 Add a case when either side's rule gains a branch.
+
+# Local network hosts
+
+`local-network-hosts.json` is the table of cases that holds two judges of a host equal: which hosts are this machine's or a private network's (`local`) and which are the internet's (`public`), each spelled as in an address.
+The desktop decides by it what a page may reach (`isLocalNetworkHost`, `web/src/loopbackHost.ts`), and hided which page a phone is offered to open itself (`opens_on_the_internet`, `hided/src/mobile/public_page.rs`, which also refuses a tailnet's name); each side's test runs every case.
+Add a case when either side's rule gains a branch.
