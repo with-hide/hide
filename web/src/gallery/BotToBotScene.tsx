@@ -14,10 +14,11 @@ import { DESK_ROOM_CLOSED, enterBox, openBot, openSettings, openThread, type Des
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { NOTHING_UNDER_WAY } from "../pairing";
-import type { DeskBot, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "../snapshot";
+import type { DeskBot, DeskDeviceBot, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS } from "./deskSceneData";
+import { BUILD, deviceMoment } from "./deviceBotData";
 
 export const BOT_TO_BOT_SCENES = [
   { state: "at-menu", label: "1 · @ in Hide's room: the 봇 group first, each bot's face, name and its role's first sentence, then the threads and projects" },
@@ -29,6 +30,14 @@ export const BOT_TO_BOT_SCENES = [
   { state: "bot-settings", label: "6 · Bot settings: 역할 with its hint, and `봇끼리 주고받기 [− 6 +] 번까지`" },
   { state: "at-in-thread", label: "7 · @마케팅 inside Hide's thread: 마케팅 joined as a guest, its answer tagged `@로 부름`, the box's hint" },
   { state: "at-full", label: "7 · A third bot in a thread two bots already hold: dimmed with `방에서 부르면 새 스레드로 열려요`" },
+  { state: "device-call", label: "Another device 1 · The Mac mini's 빌드 in the one 봇 group, its device before its role" },
+  { state: "device-answer", label: "Another device 2 · 빌드's answer in my thread: its device beside its name, `맥미니의 빌드` at the head, its agent shown and set there" },
+  { state: "device-approval", label: "Another device 3 · Its card: `빌드가 맥미니에서 이 일을 하려고 해요`, a 기기 line, the agent's own buttons" },
+  { state: "device-approval-away", label: "Another device 3 · The same card while the Mac mini is away: dimmed, `맥미니가 연결되면 답할 수 있어요`" },
+  { state: "device-drop", label: "Another device 4 · A short drop: one grey line, the box waits, the `@` menu's 빌드 dimmed and last with why" },
+  { state: "device-lost", label: "Another device 5 · The Mac mini restarted and the work went: `이어서 시키기` or `그만하기`" },
+  { state: "device-refused", label: "Another device · A message its device refused, with why" },
+  { state: "device-guest", label: "Another device · 빌드 as a guest in Hide's thread, its card under its own name" },
 ] as const;
 
 type SceneState = (typeof BOT_TO_BOT_SCENES)[number]["state"];
@@ -82,7 +91,7 @@ function row(number: number, bot: string, title: string, at: number, item: numbe
 
 /** A side thread's messages and its first post. */
 type Side = { head: { at: number; text: string; by: "operator" | string }; items: DeskItem[] };
-type Drawn = { bot: string; talk: Record<string, DeskItem[]>; rows: DeskThreadRow[]; asks: DeskThreadAsk[]; sides: Record<number, Side>; room: DeskRoomWindow; boxes: Record<string, DeskBox> };
+type Drawn = { bot: string; talk: Record<string, DeskItem[]>; rows: DeskThreadRow[]; asks: DeskThreadAsk[]; sides: Record<number, Side>; room: DeskRoomWindow; boxes: Record<string, DeskBox>; /** The bots of the devices this one opens. */ devices?: DeskDeviceBot[]; /** What each thread runs on, when not the scene's. */ runs?: { model: string; effort: string } };
 
 const written = (text: string, mentions: DeskBox["draft"]["mentions"] = []): DeskBox => ({ ...EMPTY_BOX, draft: { text, mentions } });
 
@@ -148,6 +157,31 @@ function drawn(state: SceneState, now: number): Drawn {
       const talk = [...together, says(8, at(1), "마케팅과 공지 문구를 정했어요. “봇이 봇을 부르고, 받아쓰기는 두 배.” 점검은 개발이 하나 물어본 게 있어요.")];
       return { bot: HIDE, talk: { [HIDE]: talk }, rows: out ? [notice, check] : [changes, notice, check], asks, sides, room: openThread(room, out ? 148 : 147, HIDE), boxes: {} };
     }
+    case "device-call": {
+      const talk = [me(1, at(4), "1.6 변경 내역 정리해 줘."), says(2, at(3), "정리했어요. 어젯밤 빌드 결과만 확인하면 돼요.")];
+      const rows = [row(139, HIDE, "받아쓰기 속도 재기", at(60 * 24), null, { summary: "평균 0.8초에서 0.4초로" }), row(143, HIDE, "1.6 변경 내역 정리", at(2), null, { summary: "바뀐 점 세 가지를 정리했어요", unread: true, mark: "done" })];
+      return { bot: HIDE, talk: { [HIDE]: talk }, rows, asks, sides: {}, room: enterBox(room, "centre"), boxes: { [botBox(HIDE)]: written("@") }, devices: [BUILD] };
+    }
+    case "device-answer":
+    case "device-approval":
+    case "device-approval-away":
+    case "device-drop":
+    case "device-lost":
+    case "device-refused":
+    case "device-guest": {
+      const drop = state === "device-drop";
+      const held = deviceMoment(state, now);
+      const guest = state === "device-guest";
+      const sent = me(3, held.at, held.said);
+      const thread = row(held.number, HIDE, held.title, held.at, 3, { origin: { conversation: TALK[HIDE]!, item: 3, opened_by: "operator", asked_in: "conversation" }, ...held.row });
+      if (held.ask) asks.push({ ...held.ask, id: held.ask.id.replace("desk:0:", `desk:${held.number}:`), thread: held.number, bot: HIDE, title: held.title });
+      return {
+        bot: HIDE, talk: { [HIDE]: [me(1, at(guest ? 13 : 61), "1.6 변경 내역 정리해 줘."), says(2, at(guest ? 12 : 60), "정리했어요. 어젯밤 빌드 결과만 확인하면 돼요."), sent] }, rows: [thread], asks,
+        sides: { [held.number]: { head: { at: held.at, text: held.said, by: "operator" }, items: held.items } },
+        room: drop ? enterBox(openThread(room, held.number, HIDE), "centre") : openThread(room, held.number, HIDE), boxes: drop ? { [botBox(HIDE)]: written("@") } : {},
+        devices: held.row.device_bots, runs: { model: "sonnet", effort: "medium" },
+      };
+    }
     case "marketing-room":
     case "bot-settings": {
       const own = [
@@ -200,7 +234,7 @@ function section(shown: Drawn, now: number): DeskThreadsSection {
 }
 
 function pageOf(shown: Drawn, number: number, current: DeskThreadsSection): DeskThreadPage | null {
-  const frame = { model: "opus", effort: "high", more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [] };
+  const frame = { model: shown.runs?.model ?? "opus", effort: shown.runs?.effort ?? "high", more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [] };
   const talkOf = Object.entries(TALK).find(([, talk]) => talk === number)?.[0];
   if (talkOf) {
     const conversation = current.bots?.find((one) => one.bot === talkOf)?.conversation;
@@ -241,7 +275,7 @@ export function BotToBotScene({ params }: { params: URLSearchParams }) {
       return true;
     });
     useShellStore.setState({
-      connection: "live", agents: [], desk: crowded ? { ...DESK, bots: [...BOTS, ...MORE_BOTS.map(([label, role, animal, color], i) => face(`more${i}`, label, { animal, color }, role, role))] } : DESK, deskThreads: current, deskLive: { threads: {} },
+      connection: "live", agents: [], desk: crowded ? { ...DESK, bots: [...BOTS, ...MORE_BOTS.map(([label, role, animal, color], i) => face(`more${i}`, label, { animal, color }, role, role))] } : shown.devices ? { ...DESK, bots: BOTS.slice(0, 2), device_bots: shown.devices } : DESK, deskThreads: current, deskLive: { threads: {} },
       deskMentions: {
         sessions: crowded ? MANY_SESSIONS.map((label, i) => ({ id: `s${i}`, name: label, agent_kind: i % 3 === 1 ? "codex" : "claude", mark: i === 1 ? "turn" : i < 5 ? "going" : "quiet", detail: null, parent: null, project: MANY_PROJECTS[i % 4]!, branch: "main", last_prompt_at_unix_ms: now - (i + 1) * 9 * MINUTE })) : [],
         projects: crowded ? MANY_PROJECTS.map((label, i) => ({ id: `p${i}`, name: label, sessions: Array.from({ length: i % 4 }, (_, n) => `x${n}`) })) : [{ id: PROJECT.id, name: PROJECT.label, sessions: [] }],

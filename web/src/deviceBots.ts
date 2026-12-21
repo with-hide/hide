@@ -61,7 +61,8 @@ const REFUSED = {
 
 /** Why a message never reached a bot of another device (`bot_refused`), by the core's code; one it does not name says that alone. */
 export function refusedWords(code: string | null, bot: { name: string; device: string }, t: T, language: string): string {
-  return t(code !== null && code in REFUSED ? REFUSED[code as keyof typeof REFUSED] : "deviceBot.refused.other", nameWords(bot, language));
+  const known = (Object.keys(REFUSED) as (keyof typeof REFUSED)[]).find((one) => one === code);
+  return t(known ? REFUSED[known] : "deviceBot.refused.other", nameWords(bot, language));
 }
 
 const DEVICE_LINES = {

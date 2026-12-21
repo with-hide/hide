@@ -904,7 +904,7 @@ export function DeskApprovalCard({ item, place = null, waits = null, size = "com
 /** A card's label and what it says on one line: where the command runs. */
 function ApprovalFact({ label, value, tag }: { label: string; value: string; tag: "device" | "folder" }) {
   return (
-    <p className="flex min-w-0 items-baseline gap-xs text-micro text-muted-foreground" data-desk-approval-fact={tag}>
+    <p className="flex min-w-0 items-baseline gap-md text-micro text-muted-foreground" data-desk-approval-fact={tag}>
       <span className="shrink-0">{label}</span>
       <span className={cn("min-w-0 truncate", tag === "folder" ? "font-mono text-subtle-foreground" : "font-medium text-foreground")} title={value}>{value}</span>
     </p>
@@ -1432,13 +1432,15 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         return talk && item.bot && item.bot !== talk.seat ? { key: `talk:${item.bot}`, talkBot: item.bot, at: item.at_ms, agent: item.agent } : { key: "bot", at: item.at_ms, agent: item.agent };
       case "ask":
         // A used-up talk's question is its starting bot's, standing on its own between messages (PRD bot-to-bot-talk 4, frame 5).
-        if (item.id === lastAsk) return null;
+        // So does Hide's own about work that went with its device, which no bot asks (PRD bot-other-device frame 5).
+        if (item.id === lastAsk || standsAlone(item)) return null;
         return cardWriter(item.bot, item.at_ms) ?? { key: "bot", at: item.at_ms, agent: writer.agent };
       case "letter":
       case "answered":
         return { key: "bot", at: item.at_ms, agent: writer.agent };
       case "notice":
-        if (guestNotice(item)) return null;
+        // A message that never reached a bot of another device is Hide's word, not that bot's (PRD bot-other-device 5).
+        if (guestNotice(item) || item.notice === "bot_refused") return null;
         return { key: "bot", at: null, agent: writer.agent };
       case "approval":
         return cardWriter(item.bot, null) ?? { key: "bot", at: null, agent: writer.agent };
@@ -1607,7 +1609,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "notice":
         // A guest coming in or leaving is a line between messages, where the core placed it (PRD bot-to-bot-talk 3, 5).
         if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} row={threadRow} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;
-        return <DeskNotice item={item} place={placeOf(item.bot)} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice" && !guestNotice(later))} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
+        if (item.notice === "bot_refused") return <div className="px-lg py-xs"><DeskNotice item={item} place={placeOf(item.bot)} onCopy={actions.onCopy} /></div>;
+        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice" && !guestNotice(later))} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
       case "handed":
       case "letter": {
         const letter = item.kind === "handed" ? sentLetter(item) : receivedLetter(item);
@@ -1634,7 +1637,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       {
         const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={talk?.out ? talk.names(talk.out.starter) : talk?.asker?.item === item.id ? talk.names(talk.asker.bot) : (bot?.name || posts?.bot || undefined)} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
         // Standing alone between messages, it takes the messages' inset.
-        return item.id === lastAsk ? <div className="px-lg py-sm">{card}</div> : card;
+        return item.id === lastAsk || standsAlone(item) ? <div className="px-lg py-sm">{card}</div> : card;
       }
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
@@ -1718,6 +1721,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
 }
 
 const NO_BOT_WORDS: readonly string[] = [];
+
+/** A question about lost work stands between messages, folded too: it is Hide's, not the bot's. */
+const standsAlone = (item: Extract<DeskItem, { kind: "ask" }>) => item.lost !== undefined;
 
 /** Which tag a message of several rows wears: the one its count stopped, then its call, then its conclusion, then a guest's answer. */
 const TAG_RANK: Record<MessageTag["kind"], number> = { out: 3, woke: 2, end: 1, called: 0 };

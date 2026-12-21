@@ -2225,3 +2225,77 @@ it.each([true, false])("talks in a bot's room on a sheet, sending each turn at t
     await unmount();
   }
 });
+
+// A bot of another computer on the phone (PRD bot-other-device 3, 5; Doop page `다른 기기 봇과 대화 (12-21)`): the desktop's words and rules over
+// what the phone is sent of it.
+const BUILD = { id: "core:mini:bot:b2", device_id: "mini", device: "Mac mini", name: "Build", look: { animal: "penguin" as const, color: "teal" as const }, role: "Builds every night" };
+const buildLed = (over: Partial<PhoneThreadRow> = {}) => started(12, 3, { lead: BUILD.id, participants: [{ bot: BUILD.id, role: "lead", state: "done" }], device_bots: [BUILD], ...over });
+const withDevice = (frame: ServerFrame, build: Partial<typeof BUILD> & { unreachable?: "not_connected" } = {}) => ({ ...frame, device_bots: [{ ...BUILD, ...build }] }) as ServerFrame;
+/** Opens thread 12, which Build leads, on `row`, with the page's items `items`. */
+async function openBuild(phone: Awaited<ReturnType<typeof connect>>, row: PhoneThreadRow, items: PhoneThreadPage["items"]) {
+  await openTalk(phone, withDevice(talking({ rows: [row] })));
+  await phone.click('[data-desk-line="12"] [data-desk-line-open]');
+  await phone.answer({ ok: true, value: talkPage({ row, items, selection: { agent: "claude", model: "Sonnet 5.5", effort: "medium" } }) });
+}
+
+it("calls another computer's bot from the box's @ by its id, and offers one that is away dimmed with why", async () => {
+  const phone = await connect();
+  const { click, type, calls, serve, store, unmount } = phone;
+  const picked = () => document.body.querySelector<HTMLButtonElement>(`[data-phone-bot-pick="${BUILD.id}"]`)!;
+  try {
+    await openTalk(phone, withDevice(talking()));
+    await act(async () => store.patch({ botTalks: true }));
+    await type('[data-phone-bot-input="bot:deploy"]', "@bui");
+    expect(picked().textContent).toBe("BuildMac mini · Builds every night");
+    await act(async () => picked().click());
+    await type('[data-phone-bot-input="bot:deploy"]', "@Build why did it fail?");
+    await click('[data-phone-bot-box="bot:deploy"] [data-phone-bot-send]');
+    expect(calls().at(-1)!.call).toEqual({ send: { bot: "deploy", start: "new", text: "@Build why did it fail?", to: [BUILD.id], intent: expect.any(String) } });
+    await phone.answer({ ok: true, value: { thread: 14 } });
+    await serve(withDevice(talking(), { unreachable: "not_connected" }));
+    await type('[data-phone-bot-input="bot:deploy"]', "@");
+    expect(picked().disabled).toBe(true);
+    expect(picked().textContent).toBe("BuildYou can call it once Mac mini is connected");
+  } finally {
+    await unmount();
+  }
+});
+
+it("names the computer beside its bot's name, holds the box while that computer is away and lets it go when it is back", async () => {
+  const phone = await connect();
+  const { q, serve, type, unmount } = phone;
+  try {
+    await openBuild(phone, buildLed(), [{ ...replied(4, "The disk is full."), bot: BUILD.id } as PhoneThreadPage["items"][number]]);
+    expect(q("[data-desk-thread-with]")!.textContent).toBe("Build on Mac mini");
+    expect(q("[data-desk-message-device]")!.textContent).toBe("Mac mini");
+    // Its agent is set on its own computer: the bar shows it and opens nothing.
+    expect(q('[data-phone-bot-box="thread:12"] [data-desk-agent-bar]')!.dataset.deskAgentBar).toBe("still");
+    await type('[data-phone-bot-input="thread:12"]', "Clear it");
+    const send = () => q('[data-phone-bot-box="thread:12"] [data-phone-bot-send]') as HTMLButtonElement;
+    expect(send().disabled).toBe(false);
+    const away = buildLed({ state: "working", device_bots: [{ ...BUILD, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } });
+    await serve(withDevice(talking({ rows: [away] }), { unreachable: "not_connected" }));
+    expect(q("[data-desk-drop]")!.textContent).toBe("Lost the connection to Mac mini. Its answers come over once it is back.");
+    expect((q('[data-phone-bot-input="thread:12"]') as HTMLTextAreaElement).placeholder).toBe("You can send once Mac mini is connected");
+    expect(send().disabled).toBe(true);
+    await serve(withDevice(talking({ rows: [buildLed()] })));
+    expect(q("[data-desk-drop]")).toBeNull();
+    expect(send().disabled).toBe(false);
+  } finally {
+    await unmount();
+  }
+});
+
+it("asks about the work that went with a computer and sends the answer as any question's", async () => {
+  const phone = await connect();
+  const { q, click, calls, unmount } = phone;
+  try {
+    await openBuild(phone, buildLed({ state: "asking", mark: "turn" }), [{ kind: "ask", id: 9, question: "core words", choices: ["Go on", "Stop"], session: null, at_ms: NOW, answer: null, replaced: false, bot: BUILD.id, lost: { at_unix_ms: NOW } }]);
+    expect(q("[data-desk-ask-question]")!.textContent).toBe("What Build was doing stopped partway. Should it see how far it got and go on?");
+    expect([...document.body.querySelectorAll("[data-desk-ask-choice]")].map((one) => one.textContent)).toEqual(["Have it go on", "Stop here"]);
+    await click('[data-desk-ask-choice="0"]');
+    expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, ask: 9, way: "choice", text: "Go on" } });
+  } finally {
+    await unmount();
+  }
+});

@@ -23,9 +23,10 @@ import { PrDetail } from "../mobile/PrDetail";
 import { PrsScreen } from "../mobile/PrsScreen";
 import { confirmOf, prHostOf } from "../mobile/prModel";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadPage, PhoneThreadRow } from "../mobile/protocol";
-import type { DeskAgent } from "../snapshot";
+import type { DeskAgent, DeskItem } from "../snapshot";
+import { DEVICE_BOT_MOMENTS, deviceMoment } from "./deviceBotData";
 import { noticeItem } from "../noticeStandIn";
-import { patch, usePhone } from "../mobile/store";
+import { patch, usePhone, type BotDraft, type BotPage } from "../mobile/store";
 import "../mobile/mobile.css";
 import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMissionsData";
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
@@ -33,7 +34,7 @@ import { ASKING, START_ITEM, TALK, phoneBotAutomations, phoneBotTalk, trailerMis
 import { PHONE_FILLED, PHONE_VOICE_SCENES, phoneVoiceStandIn, usePhoneVoiceScene, type PhoneVoiceSceneState } from "./voiceScene";
 import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneLookDetail, phoneLookGroups, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
-export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-notices" | "phone-bot-thread" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | BotToBotPhoneScene;
+export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-notices" | "phone-bot-thread" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | BotToBotPhoneScene | DevicePhoneScene;
 
 /** A bot's lasting conversation (drawings 14-1 to 14-5): the conversation, a new thread written from a message, a thread that asks, its threads, and its box while its agent is signed out. */
 const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-start", "phone-bot-talk-thread", "phone-bot-talk-threads", "phone-bot-talk-blocked", "phone-bot-auto", "phone-bot-auto-list", ...PHONE_VOICE_SCENES.map((one) => one.state)] as const;
@@ -130,6 +131,46 @@ function talkPage(state: BotToBotPhoneScene): PhoneThreadPage {
   return { row, head: { item: 100, text: "공지 문구를 맞춘다.", mentions: [], files: [], at_unix_ms: at(11), author: { kind: "bot", id: "hide", name: "Hide" } }, items, more: false, queued: [] };
 }
 
+/** A bot of another computer on the phone (PRD bot-other-device, frames 1-5): the desktop's moments, drawn from what the phone is sent of them. */
+const DEVICE_PHONE = DEVICE_BOT_MOMENTS.map((moment) => `phone-${moment}` as const);
+type DevicePhoneScene = (typeof DEVICE_PHONE)[number];
+const isDevicePhone = (state: string): state is DevicePhoneScene => (DEVICE_PHONE as readonly string[]).includes(state);
+
+/** The desktop's items as the phone's page carries them. */
+function phoneItems(items: readonly DeskItem[]): PhoneThreadPage["items"] {
+  return items.flatMap((item): PhoneThreadPage["items"] => {
+    switch (item.kind) {
+      case "user": return [{ kind: "user", id: item.id, text: item.text, at_ms: item.at_ms, mentions: [], files: [] }];
+      case "reply": return [{ kind: "reply", id: item.id, agent: item.agent, text: item.text, at_ms: item.at_ms, state: item.state, sessions: [], missions: [], ...(item.bot ? { bot: item.bot } : {}) }];
+      case "ask": return [{ kind: "ask", id: item.id, question: item.question, choices: item.choices, session: null, at_ms: item.at_ms, answer: null, replaced: false, ...(item.bot ? { bot: item.bot } : {}), ...(item.lost ? { lost: item.lost } : {}) }];
+      case "approval": return [{ kind: "approval", id: item.id, card: item.card, command: item.command, state: item.state, ...(item.bot ? { bot: item.bot } : {}) }];
+      case "notice": return [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, ...(item.detail ? { detail: item.detail } : {}), ...(item.bot ? { bot: item.bot } : {}) }];
+      default: return [];
+    }
+  });
+}
+
+/** What the store holds in a scene of a bot of another computer. */
+function devicePhoneState(state: DevicePhoneScene) {
+  const moment = state.slice("phone-".length) as (typeof DEVICE_BOT_MOMENTS)[number];
+  const held = deviceMoment(moment === "device-call" ? "device-answer" : moment, BOT_NOW);
+  const { summary, ...own } = held.row;
+  const thread = moment === "device-call" ? null : held.number;
+  const row: PhoneThreadRow = { ...BOT_ROW, bot: "hide", number: held.number, title: held.title, at_unix_ms: held.at, last_at_unix_ms: held.at, line: summary ? { kind: "text", text: summary } : null, ...own };
+  const page: PhoneThreadPage = { row, head: { item: 1, text: held.said, mentions: [], files: [], at_unix_ms: held.at }, items: phoneItems(held.items), more: false, queued: [], selection: { agent: "claude", model: "sonnet", effort: "medium" } };
+  const asks: PhoneBotAsk[] = held.ask ? [{ ...held.ask, id: held.ask.id.replace("desk:0:", `desk:${held.number}:`), thread: held.number, bot: "hide", title: held.title }] : [];
+  const talk = 4_503_599_627_370_498;
+  const lasting: PhoneThreadRow = { ...BOT_ROW, bot: "hide", number: talk, title: "Hide", source: "conversation" };
+  const room: BotPage = { thread: talk, page: { row: lasting, head: { item: 1, text: "1.6 변경 내역 정리해 줘.", mentions: [], files: [], at_unix_ms: held.at }, items: phoneItems([{ kind: "reply", id: 2, agent: "claude", text: "정리했어요. 어젯밤 빌드 결과만 확인하면 돼요.", at_ms: held.at, state: "done", thought_ms: null, mentions: [], missions: [] }]), more: false, queued: [] }, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false };
+  return {
+    tab: "agents" as const, botOpen: "hide", threadOpen: thread, botTalks: true,
+    bots: { bots: [{ ...TALK_BOTS[0]!, conversation: { number: talk, rev: 1, row: lasting } }, TALK_BOTS[1]!], agents: BOT_AGENTS, rows: thread === null ? [] : [row], omitted: 0, asks, unreadable: false, device_bots: held.row.device_bots },
+    botTalk: room,
+    botPage: thread === null ? null : { thread, page, state: "ok" as const, stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false },
+    botDrafts: (moment === "device-call" ? { "bot:hide": { text: "@" } } : {}) as Record<string, BotDraft>,
+  };
+}
+
 /** This computer's bots in the 에이전트 tab's bot section: the default Hide bot and one with a reply not read. */
 const PHONE_BOTS: PhoneBot[] = [
   { id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false },
@@ -142,7 +183,7 @@ function reviewAsk(): PhoneBotAsk {
 }
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-conversation-notices", "phone-bot-thread", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", ...BOT_TO_BOT_PHONE];
+export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-conversation-notices", "phone-bot-thread", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -228,6 +269,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
         ...(state === "phone-bot-to-bot-at" ? { botDrafts: { "thread:147": { text: "@" } } } : {}),
       });
     }
+    if (isDevicePhone(state)) patch(devicePhoneState(state));
     if (state === "phone-bot-thread") {
       patch({ tab: "agents", botOpen: PHONE_BOT.id, threadOpen: BOT_THREAD, bots: { bots: [PHONE_BOT], rows: [BOT_ROW], omitted: 0, asks: [], unreadable: false }, botPage: { thread: BOT_THREAD, page: BOT_PAGE, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false } });
     }
@@ -253,6 +295,10 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
         ) : talkScene ? <div className="flex h-screen flex-col"><TalkScene state={state as PhoneTalkScene} /></div> : (BOT_TO_BOT_PHONE as readonly string[]).includes(state) ? (
           <div className="flex h-screen flex-col">
             <BotThread bot={TALK_BOTS[0]!} thread={147} />
+          </div>
+        ) : isDevicePhone(state) ? (
+          <div className="flex h-screen flex-col">
+            {state === "phone-device-call" ? <BotRoom bot={devicePhoneState(state).bots.bots[0]!} /> : <BotThread bot={TALK_BOTS[0]!} thread={devicePhoneState(state).threadOpen!} />}
           </div>
         ) : state === "phone-bot-thread" || MODEL_SCENES.includes(state) ? (
           <div className="flex h-screen flex-col">
