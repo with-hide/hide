@@ -1,4 +1,4 @@
-/* global __dirname */
+/* global __dirname, setTimeout */
 // A stand-in ACP seat. Only Desk can give its process the authority to run
 // these CLI calls as the thread. No credential leaves this process.
 const { spawnSync } = require("node:child_process");
