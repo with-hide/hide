@@ -292,8 +292,11 @@ impl Runtime {
             self.desk.asked.start = crate::links::now_ms();
         }
         for (number, doing) in now {
-            // The first of a start is told whatever it is: a card a stop
-            // took with its turn stands in the calling thread until then.
+            // The first of a start is told whatever it is, a seat at rest
+            // too: that it came to rest, or that a card went with its turn,
+            // may not have been taken before the stop, and the calling
+            // thread would read at work, or hold the card, for good. Once a
+            // start for each of at most `ASKED_SEATS_MAX` seats.
             let n = match self.desk.asked.seats.get(&number) {
                 Some(told) if tells_the_same(&told.now, &doing) => continue,
                 Some(told) => told.n + 1,
@@ -893,7 +896,7 @@ impl Runtime {
             if let Some(seat) = self.desk.seats.of(line) {
                 self.desk_seat_close(seat, super::seats::Close::GrantPaused);
             }
-            self.desk_asked_question_closed(line);
+            self.desk.threads.close_ask(line);
         }
         for line in unasked {
             self.desk_asked_unasked(line);
@@ -918,29 +921,7 @@ impl Runtime {
                 self.set_approval(line, approval.item, DeskApprovalState::Closed, None, None);
             }
         }
-        self.desk_asked_question_closed(line);
-    }
-
-    /// The question hidden seat `line` waits with is over; whether one was.
-    fn desk_asked_question_closed(&mut self, line: u64) -> bool {
-        let Some((held, body)) = self.desk.threads.parts_mut(line) else {
-            return false;
-        };
-        let Some(ask) = held.ask.take() else {
-            return false;
-        };
-        held.unfold(ask.item);
-        body.settled_ask = body.settled_ask.max(ask.item);
-        if let Some(DeskItem::Ask { replaced, .. }) = body
-            .conversation
-            .items
-            .iter_mut()
-            .find(|item| item.id() == ask.item)
-        {
-            *replaced = true;
-        }
-        self.desk.threads.changed(line);
-        true
+        self.desk.threads.close_ask(line);
     }
 
     /// The person's answer to a card or a question of hidden seat `seat` of
@@ -979,7 +960,7 @@ impl Runtime {
             })
             .map(|approval| approval.item);
         if asks {
-            self.desk_asked_question_closed(line);
+            self.desk.threads.close_ask(line);
         } else if let Some(item) = waits {
             self.desk_answer(
                 line,

@@ -34,9 +34,6 @@ const AWAY_BOTS_KEPT: usize = 8;
 /// dropped and logged: its device then keeps a hidden seat that rests, which
 /// its own cap lets go.
 const SEATS_GONE_KEPT: usize = 256;
-/// The item of work that went after its message had ended: what the turn
-/// that answered it had left running, which no message of the thread names.
-const LEFT_RUNNING: u64 = 0;
 /// What a seat asks while a stop is on its way to it.
 pub(super) const STOPPING: &str = "desk_bot_stopping";
 /// A message of a seat no thread here has: the device that sent it lets the
@@ -935,24 +932,14 @@ impl Runtime {
         if self.desk_away_card_waits(thread, item) {
             self.set_approval(thread, item, DeskApprovalState::Closed, None, None);
         }
-        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
-            return;
-        };
-        if line.ask.as_ref().is_none_or(|ask| ask.item != item) {
-            return;
+        let asks = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.ask.as_ref());
+        if asks.is_some_and(|ask| ask.item == item) {
+            self.desk.threads.close_ask(thread);
         }
-        line.ask = None;
-        line.unfold(item);
-        body.settled_ask = body.settled_ask.max(item);
-        if let Some(DeskItem::Ask { replaced, .. }) = body
-            .conversation
-            .items
-            .iter_mut()
-            .find(|one| one.id() == item)
-        {
-            *replaced = true;
-        }
-        self.desk.threads.changed(thread);
     }
 
     /// Whether approval `item` stands unanswered in thread `thread`.
@@ -969,13 +956,15 @@ impl Runtime {
     /// bot `bot`'s: its words on the way to it first, then its cards, with
     /// the agent's own options, and its question.
     fn desk_away_cards_new(&mut self, thread: u64, bot: &str, now: &bots::SeatNow) {
+        // One answered here may still be named by a doing read late.
         let known = |runtime: &Self, id: &str| {
-            runtime
-                .desk
-                .threads
-                .line(thread)
-                .and_then(|line| line.away_seat(bot))
-                .is_none_or(|seat| seat.cards.iter().any(|card| card.id == id))
+            let Some((line, body)) = runtime.desk.threads.parts(thread) else {
+                return true;
+            };
+            line.away_seat(bot).is_none_or(|seat| {
+                seat.cards.iter().any(|card| card.id == id)
+                    || body.heard(&card_heard(&seat.seat, id))
+            })
         };
         let cards: Vec<&bots::Card> = now
             .cards
@@ -1264,14 +1253,16 @@ impl Runtime {
                 .iter()
                 .any(|one| one.id() == item && matches!(one, DeskItem::Approval { .. }))
         });
-        if let Some(seat) = self
-            .desk
-            .threads
-            .line_mut(thread)
-            .and_then(|line| line.away_seat_mut(bot))
+        let mut pressed = None;
+        if let Some((line, body)) = self.desk.threads.parts_mut(thread)
+            && let Some(seat) = line.away_seat_mut(bot)
         {
             if over || !approval {
-                seat.cards.retain(|card| card.item != item);
+                if let Some(at) = seat.cards.iter().position(|card| card.item == item) {
+                    let card = seat.cards.remove(at);
+                    body.hear(&card_heard(&seat.seat, &card.id), Some(item));
+                    pressed = card.answer.filter(|_| refused.is_none());
+                }
             } else {
                 for card in seat.cards.iter_mut().filter(|card| card.item == item) {
                     card.answer = None;
@@ -1294,8 +1285,38 @@ impl Runtime {
                 "code": refused,
             }));
         }
-        self.desk.threads.line_changed(thread);
+        if let Some((_, answer)) = pressed {
+            self.desk_away_pressed(thread, item, answer);
+        }
+        self.desk.threads.changed(thread);
         self.desk_changed();
+    }
+
+    /// The device of approval `item` of thread `thread` took the press
+    /// `answer`. The words say so since the press, unless a stop came after
+    /// the line that kept it and before them.
+    fn desk_away_pressed(&mut self, thread: u64, item: u64, answer: bots::Answer) {
+        let options = self.desk.threads.body(thread).and_then(|body| {
+            body.conversation.items.iter().find_map(|one| match one {
+                DeskItem::Approval {
+                    id,
+                    state: DeskApprovalState::Waiting,
+                    options,
+                    ..
+                } if *id == item => Some(options.clone()),
+                _ => None,
+            })
+        });
+        let payload = super::ApprovalPayload {
+            thread: Some(thread),
+            id: item,
+            option: answer.option,
+            text: answer.text,
+        };
+        if let Some(press) = options.and_then(|options| super::Press::read(&options, &payload).ok())
+        {
+            self.set_approval(thread, item, press.state(), press.option, press.text);
+        }
     }
 
     /// The first approval of a bot of another device that stands unanswered
@@ -1346,7 +1367,10 @@ impl Runtime {
             .threads
             .parts_mut(thread)
             .ok_or("desk_thread_unavailable")?;
-        if body.heard.iter().any(|heard| heard.said == id) {
+        // Kept on the line alone, so a stop between the thread's two files
+        // cannot leave it heard with nothing to ask; the words say what the
+        // person decided on since.
+        if body.heard(id) {
             return Ok(());
         }
         let held = line.away_seat_mut(&bot).ok_or(SEAT_UNKNOWN)?;
@@ -1367,18 +1391,20 @@ impl Runtime {
             };
             open.taken = true;
             open.lost = lost;
+        } else if held.said.iter().any(AwaySaid::left_running) {
+            // A seat leaves work running once at a time, and is asked about
+            // once.
+            return Ok(());
         } else {
             held.said.push(AwaySaid {
                 id: id.to_owned(),
-                item: LEFT_RUNNING,
+                item: crate::desk::thread_store::away::LEFT_RUNNING,
                 since: held.read,
                 taken: true,
                 called: true,
                 lost,
             });
         }
-        body.hear(id, None);
-        self.desk.threads.changed(thread);
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.away_lost",
@@ -1444,29 +1470,28 @@ impl Runtime {
         item: u64,
         choice: Option<u32>,
     ) -> Result<(), &'static str> {
-        let seat = self
+        let (line, body) = self
             .desk
             .threads
-            .line_mut(thread)
-            .and_then(|line| line.away_seat_mut(bot))
+            .parts_mut(thread)
             .ok_or("thread_not_found")?;
+        let seat = line.away_seat_mut(bot).ok_or("thread_not_found")?;
         let gone = seat
             .said
             .iter()
             .position(AwaySaid::gone)
             .map(|at| seat.said.remove(at));
-        self.desk.threads.line_changed(thread);
+        if let Some(gone) = gone.as_ref().filter(|gone| gone.left_running()) {
+            body.hear(&gone.id, Some(item));
+        }
+        self.desk.threads.changed(thread);
         match (choice, gone) {
             (Some(0), Some(gone)) => self.desk_away_send(
                 thread,
                 bot,
                 AwaySaid {
                     // No message to hand again: the answer itself goes.
-                    item: if gone.item == LEFT_RUNNING {
-                        item
-                    } else {
-                        gone.item
-                    },
+                    item: if gone.left_running() { item } else { gone.item },
                     taken: false,
                     ..gone
                 },
@@ -1805,6 +1830,12 @@ impl Runtime {
             seat.effort.clone(),
         ))
     }
+}
+
+/// What card `id` of seat `seat` is heard by once it was answered
+/// ([`crate::desk::thread_store::ThreadBody::hear`]).
+fn card_heard(seat: &str, id: &str) -> String {
+    format!("{seat}/card/{id}")
 }
 
 /// Whether thread `line` has room for Hide's question about lost work: it

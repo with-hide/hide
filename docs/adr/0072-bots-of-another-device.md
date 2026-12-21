@@ -73,6 +73,7 @@ A start of the working Hide reads what the stop cut from the seat's own words (`
 The same is told of work a finished turn had left running, or of a turn the agent had begun by itself (`AskedSeat::behind`, written only when it moves, from the record of what the agent runs); while it goes on, the thread here reads at work.
 Hide then asks the person, once and as the thread's one question, after any that waits and was not put away: `이어서 시키기` hands the same message again under a new id, saying what became of it, so a call keeps its place in its talk; `그만하기` leaves it; and words of their own go in its place.
 Nothing is started again by itself.
+Lost work is kept on the thread's line alone, at most one a seat besides its messages, and the words keep that the person decided on it, so telling it again asks nothing twice and loses no question to a stop between the two files.
 
 An agent that goes on by itself after its turn, as when work it left running ended, answers no message: its reply crosses under the last message's id with an id of its own, joins the thread once and ends no talk, as a guest's of this machine does.
 

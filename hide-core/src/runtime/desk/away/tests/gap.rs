@@ -314,6 +314,85 @@ fn work_left_running_after_the_answer_is_asked_about_only_when_a_restart_took_it
     assert_eq!(pair.mac.row(thread).state, DeskThreadState::Done);
 }
 
+/// The MacBook's Hide stopped between the thread's two files as it heard of
+/// lost work, so its line does not hold it: told again, it asks, for a
+/// message's work and for what a turn left running alike; and once the
+/// person decided, told again it asks nothing.
+#[test]
+fn lost_work_a_stop_kept_off_the_line_is_asked_about_when_told_again() {
+    for left_running in [false, true] {
+        let mut pair = Pair::start();
+        let (thread, turn, seat, _) = pair.at_work("1.6 빌드 다시 돌려 줘");
+        if left_running {
+            pair.mini
+                .ends(seat, &turn, "시작했어요.", TurnOutcome::Done);
+            pair.mini.runs_behind(seat, 1);
+            pair.carry();
+        }
+        mini_restarts(&mut pair);
+        let lost = lost_out(&pair);
+        let before = pair.mac.line(thread).away;
+        Pair::hand(&pair.mac, &mini_key(), &lost[0]);
+        pair.mac.with(|runtime| {
+            let line = runtime.desk.threads.line_mut(thread).unwrap();
+            line.away = before;
+            line.ask = None;
+        });
+        assert_eq!(pair.mac.lines_asking(), []);
+        let again = Pair::hand(&pair.mac, &mini_key(), &lost[0]);
+        assert!(matches!(again, Some(CoreMessage::BotTaken { .. })));
+        let lines = pair.mac.lines_asking();
+        assert_eq!(lines.len(), 1, "left running: {left_running}");
+        assert!(lines[0].lost.is_some());
+        pair.mac
+            .call(json!({"send": {"thread": thread, "text": "처음부터 해 줘"}}))
+            .unwrap();
+        Pair::hand(&pair.mac, &mini_key(), &lost[0]);
+        assert_eq!(pair.mac.lines_asking(), [], "it is decided");
+    }
+}
+
+/// A device that tells of lost work over and over under new ids: a seat
+/// leaves work running once at a time, so the thread keeps one and asks
+/// once, however many came.
+#[test]
+fn a_device_that_tells_of_lost_work_over_and_over_is_asked_about_once() {
+    let pair = Pair::start();
+    let (thread, turn, seat, _) = pair.at_work("하나");
+    pair.mini.ends(seat, &turn, "했어요.", TurnOutcome::Done);
+    pair.carry();
+    let name = pair
+        .mac
+        .line(thread)
+        .away_seat(&build())
+        .unwrap()
+        .seat
+        .clone();
+    for n in 0..100 {
+        let lost = CoreMessage::BotLost {
+            id: format!("{name}/1/behind/{n}"),
+            seat: name.clone(),
+            said: format!("{name}/1"),
+        };
+        assert!(matches!(
+            Pair::hand(&pair.mac, &mini_key(), &lost),
+            Some(CoreMessage::BotTaken { .. })
+        ));
+    }
+    assert_eq!(
+        pair.mac
+            .line(thread)
+            .away_seat(&build())
+            .unwrap()
+            .said
+            .len(),
+        1
+    );
+    presses(&pair, thread, 1).unwrap();
+    assert_eq!(pair.mac.lines_asking(), []);
+    assert_eq!(pair.carry(), []);
+}
+
 /// The room's bot hears the answer of the bot it called at once, whatever
 /// that left running; what it writes later joins the thread alone.
 #[test]

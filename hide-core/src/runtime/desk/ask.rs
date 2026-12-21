@@ -309,11 +309,9 @@ impl Runtime {
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
-        let ask = line.ask.take()?;
-        line.unfold(ask.item);
-        let bot = line.bot.clone();
         // Written with the answer, before the index lets the question go.
-        body.settled_ask = body.settled_ask.max(ask.item);
+        let ask = line.take_ask(body)?;
+        let bot = line.bot.clone();
         let card = body
             .conversation
             .items
@@ -485,11 +483,9 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
-        let Some(ask) = line.ask.take() else {
+        let Some(ask) = line.take_ask(body) else {
             return;
         };
-        line.unfold(ask.item);
-        body.settled_ask = body.settled_ask.max(ask.item);
         if let Some(DeskItem::Ask { answer, .. }) = body
             .conversation
             .items

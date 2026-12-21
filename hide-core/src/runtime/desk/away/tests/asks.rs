@@ -482,6 +482,46 @@ fn a_seat_s_doing_read_late_takes_back_no_card() {
     );
 }
 
+/// A doing that still names a card, read on the other stream only after the
+/// card's answer was taken, puts it up no more; and an answer kept on the
+/// line alone by a stop here stands in the words once its device took it.
+#[test]
+fn a_card_answered_here_comes_back_by_neither_a_late_doing_nor_a_stop() {
+    let pair = Pair::start();
+    let (thread, _, seat, _) = pair.at_work("정리해 줘");
+    pair.mini.asks(seat, 1, "rm -rf a");
+    pair.carry();
+    pair.mini.answers();
+    pair.mini.asks(seat, 2, "rm -rf b");
+    let late = pair.mini.outbox(&mac_key()).messages;
+    let [late @ CoreMessage::BotSeat { .. }] = late.as_slice() else {
+        panic!("its doing: {late:?}");
+    };
+    let card = approvals(&pair.mac.items(thread))[0].0;
+    pair.mac
+        .call(json!({"approval": {"thread": thread, "id": card, "option": "allow-once"}}))
+        .unwrap();
+    let waiting = |pair: &Pair| {
+        pair.mac.with(|runtime| {
+            runtime.set_approval(thread, card, DeskApprovalState::Waiting, None, None);
+        });
+    };
+    waiting(&pair);
+    Pair::pass(&pair.mac, &pair.mini, &mini_key(), &mac_key());
+    assert_eq!(pair.mini.answers().0, [(json!(1), selected("allow-once"))]);
+    assert_eq!(
+        approvals(&pair.mac.items(thread))[0].2,
+        DeskApprovalState::Allowed
+    );
+    Pair::hand(&pair.mac, &mini_key(), late);
+    let cards = approvals(&pair.mac.items(thread));
+    let commands: Vec<&str> = cards
+        .iter()
+        .map(|(_, command, _)| command.as_str())
+        .collect();
+    assert_eq!(commands, ["rm -rf a", "rm -rf b"], "each once");
+}
+
 /// A bot whose agent goes on by itself after its turn, as when work it left
 /// running ended: its reply joins the thread once and ends no talk, as a
 /// guest's of this machine does, and what it asks a person crosses too.

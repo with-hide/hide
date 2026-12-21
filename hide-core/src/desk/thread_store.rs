@@ -892,6 +892,16 @@ impl ThreadLine {
         self.folded.retain(|folded| *folded != item);
     }
 
+    /// The line lets go of the question it waits with, `body` saying so
+    /// first ([`ThreadBody::settled_ask`]); its card there is the caller's to
+    /// settle.
+    pub(crate) fn take_ask(&mut self, body: &mut ThreadBody) -> Option<ThreadAsk> {
+        let ask = self.ask.take()?;
+        self.unfold(ask.item);
+        body.settled_ask = body.settled_ask.max(ask.item);
+        Some(ask)
+    }
+
     /// Its agent's own question (`hide thread ask`) while it waits and the
     /// operator did not fold it.
     pub(crate) fn open_ask(&self) -> Option<&ThreadAsk> {
@@ -1378,7 +1388,13 @@ pub(crate) struct ThreadBody {
 }
 
 impl ThreadBody {
-    /// Keeps that the reply to message `said` is item `item` here.
+    /// Whether `said` was heard and is over here ([`Self::hear`]).
+    pub(crate) fn heard(&self, said: &str) -> bool {
+        self.heard.iter().any(|heard| heard.said == said)
+    }
+
+    /// Keeps that what `said` names is over here, as item `item`: a message
+    /// by its reply, a card by its answer, lost work by what the person said.
     pub(crate) fn hear(&mut self, said: &str, item: Option<u64>) {
         let over = (self.heard.len() + 1).saturating_sub(2 * away::AWAY_SAID_MAX);
         self.heard.drain(..over);

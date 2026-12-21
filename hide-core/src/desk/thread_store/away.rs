@@ -172,6 +172,9 @@ impl AwaySeat {
     }
 }
 
+/// The item of an [`AwaySaid`] that is no message ([`AwaySaid::left_running`]).
+pub(crate) const LEFT_RUNNING: u64 = 0;
+
 /// One message to a bot of another device, not ended yet.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AwaySaid {
@@ -201,6 +204,12 @@ impl AwaySaid {
     /// Its work went, and no one said yet whether to go on.
     pub(crate) fn gone(&self) -> bool {
         self.taken && self.lost.is_some()
+    }
+
+    /// Whether it is work the turn that answered a message had left running,
+    /// which no message of the thread names, and which went.
+    pub(crate) fn left_running(&self) -> bool {
+        self.gone() && self.item == LEFT_RUNNING
     }
 }
 
@@ -244,10 +253,12 @@ pub(crate) struct AskedSeat {
     pub behind: bool,
 }
 
-/// The reply of a bot of another device a thread's words hold already.
+/// What a bot of another device told that a thread's words hold the end of
+/// already: a reply, a card answered, lost work the person decided on.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct HeardReply {
-    /// The message it answers, by its id on the wire.
+    /// The message it answers, by its id on the wire, or the card's or the
+    /// lost work's own.
     pub said: String,
     /// The item it is; none for a turn that wrote nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -334,6 +334,27 @@ impl Threads {
         }
     }
 
+    /// The question thread `number` waits with is over with no answer, its
+    /// card saying so. Whether one was.
+    pub(super) fn close_ask(&mut self, number: u64) -> bool {
+        let Some((line, body)) = self.parts_mut(number) else {
+            return false;
+        };
+        let Some(ask) = line.take_ask(body) else {
+            return false;
+        };
+        if let Some(crate::model::DeskItem::Ask { replaced, .. }) = body
+            .conversation
+            .items
+            .iter_mut()
+            .find(|item| item.id() == ask.item)
+        {
+            *replaced = true;
+        }
+        self.changed(number);
+        true
+    }
+
     /// The lines a person's lists read: every thread but a guest's seat
     /// (`ThreadLine::listed`, PRD bot-to-bot-talk scene 4).
     pub(super) fn listed(&self) -> impl DoubleEndedIterator<Item = &ThreadLine> {
