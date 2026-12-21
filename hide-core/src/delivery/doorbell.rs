@@ -3580,13 +3580,15 @@ mod tests {
         let pulled = prompt_pull(&bell, &bell.line().unwrap());
         assert_eq!(pulled["ids"], json!([bell.letter]));
         assert_eq!(letter_state(&bell), (State::Pending, Some(false)));
-        // The bell's turn ends and the quiet period passes.
+        // The bell's turn ends and the quiet period has settled (dated in the
+        // past so the store's wall clock also reads the pane quiet when
+        // reserving bell #2).
         crate::runtime::delivery::tests::observe_turn_ended(
             &mut bell.runtime.lock().unwrap(),
             "recipient",
-            start + 10,
+            start - 60_000,
         );
-        let settled = start + 10 + crate::delivery::INPUT_QUIET_MS + 1_000;
+        let settled = start + crate::delivery::INPUT_QUIET_MS + 1_000;
         bell.pass(&mut doorbell, settled);
         assert_eq!(
             bell.typed().len(),
@@ -3601,6 +3603,49 @@ mod tests {
         assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
         passes_after_the_turn(&bell, &mut doorbell, settled);
         assert_eq!(bell.typed().len(), 2, "delivered once after retry");
+    }
+
+    /// The same rule holds for a `reply` letter (the exact case reported in
+    /// review-4257-r2.md): an unconfirmed pull leaves the reply pending and
+    /// rings again without `hide inbox`.
+    #[test]
+    fn an_unconfirmed_pull_for_a_reply_rings_again_until_confirmed() {
+        let bell = Bell::start(json!({}));
+        let home = tempfile::tempdir().unwrap();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            guard.install_delivery_client(bell.client.clone());
+            guard.use_own_node(Arc::new(hide_node::Local::new(Some(
+                home.path().to_path_buf(),
+            ))));
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == bell.letter)
+                .unwrap()
+                .kind = "reply".into();
+            guard.publish_delivery(Arc::new(ledger), false);
+        }
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(bell.typed().len(), 1);
+        let pulled = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(pulled["ids"], json!([bell.letter]));
+        assert_eq!(letter_state(&bell), (State::Pending, Some(false)));
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 60_000,
+        );
+        let settled = start + crate::delivery::INPUT_QUIET_MS + 1_000;
+        bell.pass(&mut doorbell, settled);
+        assert_eq!(bell.typed().len(), 2, "unconfirmed reply rings again");
+        let retry_pull = prompt_pull(&bell, &bell.line().unwrap());
+        assert_eq!(retry_pull["ids"], json!([bell.letter]));
+        prompt_confirm(&bell, vec![bell.letter.clone()]);
+        assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
     }
 
     /// Even if the recipient's pane never changes episode after an unconfirmed
@@ -3680,9 +3725,9 @@ mod tests {
         crate::runtime::delivery::tests::observe_turn_ended(
             &mut bell.runtime.lock().unwrap(),
             "recipient",
-            start + 10,
+            start - 60_000,
         );
-        let settled = start + 10 + crate::delivery::INPUT_QUIET_MS + 1_000;
+        let settled = start + crate::delivery::INPUT_QUIET_MS + 1_000;
         bell.pass(&mut doorbell, settled);
         assert_eq!(bell.typed().len(), 2, "unconfirmed legacy pull rings again");
         assert_eq!(
@@ -3863,7 +3908,8 @@ mod tests {
             ))));
         }
         let mut doorbell = Doorbell::default();
-        let mut at = now();
+        let start = now();
+        let mut at = start;
         for expected in 1..=3 {
             bell.pass(&mut doorbell, at);
             assert_eq!(bell.typed().len(), expected);
@@ -3891,7 +3937,7 @@ mod tests {
             crate::runtime::delivery::tests::observe_turn_ended(
                 &mut bell.runtime.lock().unwrap(),
                 "recipient",
-                at + 10,
+                start - 60_000 + (expected as u64) * 100,
             );
             at += crate::delivery::INPUT_QUIET_MS + 1_000;
         }

@@ -122,7 +122,7 @@ Every `capacity` refusal of a letter writes one `letter.capacity_refused` diagno
 
 | Resource or clock | Bound |
 | --- | --- |
-| Pending letter | No deadline: it waits for its agent, asleep, away on another machine or at rest, until the agent takes it or ends (then `delivered` when a hook handed it, else passed to the agent after it in its pane or `no_recipient`) |
+| Pending letter | No deadline: it waits for its agent, asleep, away on another machine or at rest, until intake is confirmed (`delivered`/`acknowledged`) or the agent ends (passed to the agent after it in its pane, or `no_recipient`) |
 | Quiet period | 30 seconds since hide last routed a key and since the engine last changed the pane's status |
 | Doorbell reservations per letter | Three total, persisted across restart |
 | First inactivity warning | 20 minutes without activity (30 for a code-owned observer); one minute (one tick) when the target stopped on a question or is held at an engine-blocked prompt and the observer is a pane |

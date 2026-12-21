@@ -282,11 +282,18 @@ echo '{"ok":false,"reason":"request_timeout"}'
     });
     let stdout = kit.hook("UserPromptSubmit", &prompt, &pane);
     assert_eq!(stdout, "");
-    assert_eq!(
-        kit.asked(),
-        [format!(
-            "hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session"
-        )]
+    let asked = kit.asked();
+    assert!(
+        asked.iter().any(|line| {
+            line == &format!(
+                "hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session"
+            )
+        }),
+        "{asked:?}"
+    );
+    assert!(
+        !asked.iter().any(|line| line.starts_with("hook letter_confirm")),
+        "a timed-out pull must never confirm: {asked:?}"
     );
     let folder = kit.daemon.records().join("owed-confirmations");
     let now = std::time::SystemTime::now()
