@@ -90,7 +90,8 @@ A device's pane has no conversation here, so it has neither: [INSTALL.md](../../
 
 The phone reads the changed lines of a change list's file, which mobile-companion-ui D-10 and D-16 kept on the computer until 2026-12-21 (operator decision, mission-177).
 `look_code` names the View and the pane or thread as `look_open` does, with `list`, the request id of the `look_changes` that listed the file, and `file`, its place in that list; a field beyond those is refused as `look_open`'s is, so the phone still names no path.
-hided keeps the paths of the last list it sent on each connection (`looks::SentList`) and nothing else of it: another list, a place it does not have, a reconnected phone's older list or a file no longer changed is `look_result` `list_changed`, and the phone reads the list again.
+hided keeps the paths of the last list it sent on each connection and the change it read them of, its device, checkout, View and side (`looks::SentList`), since each checkout numbers its own Views and an id alone would open one checkout's file by another's list.
+Another list, a View of any other change, a place the list does not have, a reconnected phone's older list or a file no longer changed is `look_result` `list_changed`, and the phone reads the list again.
 The View has to be open for that pane now, as for any read.
 The lines come from the read a window's diff View makes (`PreparedChanges::read_diff`, `changes::read`), so they are taken against the same side, by the node of the machine that holds the checkout, under the host's cap for one diff (`MAX_DIFF_BYTES`, 256 KiB).
 They leave as a `look_head` of mode `diff`, its chunks and a `look_end`: the unified diff from its first hunk on, which holds each line's number, kind and text and none of the names above it, cut at its last whole line with `truncated` when the diff passed the cap.
