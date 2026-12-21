@@ -191,8 +191,8 @@ impl Runtime {
         if let Some(file) = &display.external {
             // An outside file an agent of this machine opened itself (not a
             // link pressed in a terminal): an HTML file's page, or an image,
-            // a PDF or a text file, read through the window here that
-            // granted it, which needs no engine. Desk's tab panel shows no
+            // a PDF or a text file, read on this machine by its grant,
+            // which needs no engine. Desk's tab panel shows no
             // outside file, and a video is not read here.
             if desk
                 || !file.agent_opened
@@ -247,6 +247,20 @@ impl Runtime {
             outside_kind: None,
         })
     }
+
+    /// The grants of the outside files of this machine that an agent opened
+    /// itself and whose View is open now, wherever it stands: what hided may
+    /// keep a place for (`hided/src/outside_files.rs`). A file the operator
+    /// clicked, and one a pane with no agent opened, is not among them.
+    pub fn agent_outside_grants(&self) -> std::collections::HashSet<String> {
+        self.every_view()
+            .filter(|(key, _)| key.0 == self.node.as_str())
+            .filter_map(|(_, display)| display.external.as_ref())
+            .filter(|file| file.agent_opened)
+            .map(|file| file.grant.clone())
+            .collect()
+    }
+
     fn check_action_request(
         &mut self,
         device_id: &str,

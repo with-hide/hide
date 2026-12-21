@@ -3,8 +3,9 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import judgement from "../../../contracts/outside-judgement.json";
 import {
-  ExternalFiles, MAX_ASLEEP_FILES, MAX_AWAKE_FILES, MAX_EXTERNAL_TEXT_BYTES, MAX_REMEMBERED_FILES, MAX_WAKES_JUDGING, PAGE_SLOTS, UNNAMED_GRANT_GRACE_MS, WAKE_JUDGE_MS,
+  ExternalFiles, MAX_ASLEEP_FILES, MAX_AWAKE_FILES, MAX_EXTERNAL_BYTES, MAX_EXTERNAL_TEXT_BYTES, MAX_REMEMBERED_FILES, MAX_WAKES_JUDGING, PAGE_SLOTS, UNNAMED_GRANT_GRACE_MS, WAKE_JUDGE_MS,
   agentOpen, clickedRoute, externalPartition, externalRoute, outsideFilesPath, outsideFilesStore, parseRemembered, type LetGo,
 } from "./externalFiles";
 
@@ -53,6 +54,17 @@ describe("externalRoute", () => {
     fs.mkdirSync(path.join(root, "folder"), { recursive: true });
     expect(await externalRoute(path.join(root, "folder"), false)).toEqual({ action: "system", reason: "folder" });
     expect(await externalRoute(file("blob.bin", new Uint8Array([1, 0, 2, 0])), false)).toEqual({ action: "system", reason: "binary" });
+  });
+
+  // hided judges the file again on every read it makes for a phone or another computer's screen, by these same cases
+  // (`a_file_is_judged_as_the_window_judges_it` in hided/src/outside_files.rs), so the two never disagree.
+  it("judges a file as hided does: every case of the shared contract", async () => {
+    expect(judgement.max_file_bytes).toBe(MAX_EXTERNAL_BYTES);
+    for (const { name, kind, bytes, shown, fill = 0 } of judgement.cases) {
+      const contents = Buffer.concat([Buffer.alloc(fill, "a"), Buffer.from(bytes)]);
+      const route = await externalRoute(file(`judged/${name}`, contents), kind !== "html");
+      expect(route.action === "grant" && route.kind === kind, `${kind} ${name} ${contents.subarray(0, 16).toString("latin1")}`).toBe(shown);
+    }
   });
 
   it("still grants a file it cannot read, so its tab says it cannot be opened (B16)", async () => {
@@ -224,6 +236,20 @@ describe("ExternalFiles", () => {
     const { id } = files.grant(note, "text")!;
     expect(await files.readPart(id, null, 1024)).toEqual({ bytes: new Uint8Array(Buffer.from("# todo")), total: 6 });
     expect(await files.readPart(id, "secret.md", 1024)).toEqual({ failure: "outside_folder" });
+  });
+
+  it("gives nothing of an awake file that turned into something its viewer does not show", async () => {
+    const files = remembered();
+    const shot = file("turned/shot.png", "png");
+    const note = file("turned/note.md", "words");
+    const [image, text] = [files.grant(shot, "image")!, files.grant(note, "text")!];
+    fs.writeFileSync(shot, MACH_O);
+    fs.writeFileSync(note, "%PDF-1.7\n");
+    // Judged by the file's first bytes whatever part was asked for.
+    expect(await files.readPart(image.id, null, 1024)).toEqual({ failure: "changed" });
+    expect(await files.readPart(text.id, null, 2)).toEqual({ failure: "changed" });
+    fs.writeFileSync(note, "words again");
+    expect(await files.readPart(text.id, null, 5)).toEqual({ bytes: new Uint8Array(Buffer.from("words")), total: 11 });
   });
 
   it("lets an HTML page's files come from its folder alone, links resolved, while the grant lasts (D-03)", () => {

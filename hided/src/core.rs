@@ -424,6 +424,9 @@ enum Command {
         load: u64,
         reply: Sender<Option<hide_core::workspace_control::BrowserRouteSource>>,
     },
+    AgentOutsideGrants {
+        reply: Sender<std::collections::HashSet<String>>,
+    },
     WorkspaceQuery {
         device_id: String,
         pane_id: String,
@@ -2115,6 +2118,14 @@ impl CoreHandle {
             .map_err(|_| "core owner thread dropped browser route source".to_owned())
     }
 
+    /// The grants of the outside files an agent opened whose View is open
+    /// now (`outside_files.rs`); none once the owner thread is gone.
+    pub fn agent_outside_grants(&self) -> std::collections::HashSet<String> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.commands.send(Command::AgentOutsideGrants { reply });
+        rx.recv().unwrap_or_default()
+    }
+
     /// What a hook's Memory read for the pane in `context` is answered from,
     /// as the core knows it now; the node call and the store read run on the
     /// caller's blocking task. The owner's answer is waited for until the
@@ -2974,6 +2985,9 @@ fn owner_loop(
                     &view_id,
                     load,
                 ));
+            }
+            Command::AgentOutsideGrants { reply } => {
+                let _ = reply.send(core.agent_outside_grants());
             }
             Command::WorkspaceQuery {
                 device_id,

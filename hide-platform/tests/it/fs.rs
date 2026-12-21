@@ -2386,6 +2386,124 @@ fn only_a_regular_file_opens_as_one_and_a_link_at_its_name_is_not_followed() {
     }
 }
 
+/// What lies at the physical path opens; a link at the file, or at a folder
+/// above it, a folder and a pipe do not.
+#[test]
+fn a_physical_path_opens_only_with_no_link_at_any_of_its_names() {
+    let outer = folder();
+    let root = identity::canonical(outer.path()).unwrap();
+    let (real, secret) = (root.join("real"), root.join("secret"));
+    for at in [&real, &secret] {
+        fs::create_dir(at).unwrap();
+    }
+    fs::write(real.join("notes.txt"), "notes").unwrap();
+    fs::write(secret.join("notes.txt"), "secret").unwrap();
+    let read = |path: &Path| {
+        let mut contents = String::new();
+        hide_platform::fs::open_physical(path)?.read_to_string(&mut contents)?;
+        Ok::<_, std::io::Error>(contents)
+    };
+    assert_eq!(read(&real.join("notes.txt")).unwrap(), "notes");
+    assert_eq!(read(&real).unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        read(&real.join("gone.txt")).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    // A folder's link needs no privilege on Windows (a junction).
+    let above = root.join("above");
+    link::create_link(&secret, &above).unwrap();
+    let refused = |path: &Path| {
+        hide_platform::fs::is_link_refusal(&read(path).expect_err("a link was followed"))
+    };
+    assert!(refused(&above.join("notes.txt")));
+    let at = root.join("link.txt");
+    if file_link(&secret.join("notes.txt"), &at) {
+        assert!(refused(&at));
+    }
+    assert!(!hide_platform::fs::is_link_refusal(
+        &read(&real.join("gone.txt")).unwrap_err()
+    ));
+    #[cfg(unix)]
+    {
+        let pipe = root.join("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(read(&pipe).unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
+}
+
+/// While the folder above a file is swapped for a link to another folder and
+/// back, over and over, a read gives the file that lies there or nothing.
+#[test]
+fn a_folder_swapped_for_a_link_while_its_file_opens_never_lends_another_file() {
+    use std::sync::atomic::AtomicUsize;
+    let outer = folder();
+    let root = identity::canonical(outer.path()).unwrap();
+    let (real, secret) = (root.join("real"), root.join("secret"));
+    // Many folders deep where a path may be long, since each look at a name
+    // walks them all: an open that checks the name afterwards lends the other
+    // file within a few tries there, and in one folder hardly ever.
+    let deep: PathBuf = std::iter::repeat_n("d", if cfg!(unix) { 200 } else { 1 }).collect();
+    for (at, contents) in [(&real, "notes"), (&secret, "secret")] {
+        fs::create_dir_all(at.join(&deep)).unwrap();
+        fs::write(at.join(&deep).join("notes.txt"), contents).unwrap();
+    }
+    let notes = real.join(&deep).join("notes.txt");
+    let linked = root.join("linked");
+    #[cfg(windows)]
+    let aside = root.join("aside");
+    link::create_link(&secret, &linked).unwrap();
+    let (done, swaps) = (AtomicBool::new(false), AtomicUsize::new(0));
+    // One step where the system has one, so every look at a name can find the
+    // other entry. Windows renames in four, and refuses while a file in the
+    // folder is open.
+    let swap = || {
+        #[cfg(unix)]
+        atomic::exchange(
+            &hide_platform::fs::open_dir(&root).unwrap(),
+            OsStr::new("real"),
+            OsStr::new("linked"),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        {
+            if fs::rename(&real, &aside).is_err() {
+                return;
+            }
+            if fs::rename(&linked, &real).is_ok() {
+                while fs::rename(&real, &linked).is_err() {}
+            }
+            while fs::rename(&aside, &real).is_err() {}
+        }
+        swaps.fetch_add(1, Ordering::Relaxed);
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                swap();
+            }
+        });
+        let (mut asked, mut lent) = (0, None);
+        while lent.is_none() && (asked < 20_000 || swaps.load(Ordering::Relaxed) < 50) {
+            asked += 1;
+            let mut contents = String::new();
+            if let Ok(mut file) = hide_platform::fs::open_physical(&notes)
+                && file.read_to_string(&mut contents).is_ok()
+                && contents != "notes"
+            {
+                lent = Some(contents);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(lent, None);
+    });
+}
+
 #[test]
 fn a_stamp_holds_through_a_read_and_moves_with_a_write() {
     let outer = folder();

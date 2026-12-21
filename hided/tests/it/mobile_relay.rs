@@ -1383,7 +1383,7 @@ async fn a_phone_slower_than_hided_is_paced_and_never_refused_by_the_relay() {
     }
     assert_eq!(
         refusals(),
-        Vec::<&str>::new(),
+        vec![],
         "the relay refused a phone hided sent more than it read"
     );
     // The phone reads now, confirming every message it has as it goes.
@@ -1424,7 +1424,7 @@ async fn a_phone_slower_than_hided_is_paced_and_never_refused_by_the_relay() {
     // The first lists, then the newest value: not each of the changes the
     // phone was too slow to take.
     assert!(modes.len() <= 3, "{modes:?}");
-    assert_eq!(refusals(), Vec::<&str>::new());
+    assert_eq!(refusals(), vec![]);
     served.abort();
     running.stop();
 }

@@ -8,7 +8,11 @@
 //! as any open, so its tab is recorded with its opener and waits for the
 //! operator as theirs do; Desk's lands on its thread's desk.
 //!
-//! The path passes through and is neither kept nor logged here.
+//! The path passes through here and is never logged. Once the core opened the
+//! View as an agent's, where the file lies is kept in `outside_files.rs`, which
+//! reads it for the screens that are not that window.
+
+use std::path::PathBuf;
 
 use hide_core::workspace_control::{Action, ExternalKind};
 use serde::Deserialize;
@@ -72,15 +76,35 @@ enum Answer {
     Refused { refused: String },
 }
 
+/// A file the window granted: the action that opens it, and, for
+/// `OutsideFiles::hold` once it opened, its grant, where it lies and its
+/// viewer.
+pub(crate) struct Opening {
+    pub action: Action,
+    pub place: Option<(String, PathBuf, ExternalKind)>,
+}
+
 /// The `open_external` action for `path`, once this machine's window has
-/// granted it, or the refusal its caller acts on.
-pub(crate) fn grant(control: &BrowserControl, path: &str, page: bool) -> Result<Action, Failure> {
-    let answer: Value = control.external_open(path, page)?;
+/// granted it, or the refusal its caller acts on. The links of `path` are
+/// resolved here first (`/tmp` is one on macOS), so the file the window
+/// judges is the one whose place is kept; a path that does not resolve goes
+/// as it is written, for the window to say why.
+pub(crate) fn grant(control: &BrowserControl, path: &str, page: bool) -> Result<Opening, Failure> {
+    let real = hide_platform::path::from_wire(path)
+        .ok()
+        .and_then(|native| hide_platform::fs::identity::canonical(native).ok());
+    let physical = real
+        .as_deref()
+        .and_then(|real| hide_platform::path::to_wire(real).ok());
+    let answer: Value = control.external_open(physical.as_deref().unwrap_or(path), page)?;
     match serde_json::from_value::<Answer>(answer) {
-        Ok(Answer::Grant { grant }) => Ok(Action::OpenExternal {
-            grant: grant.id,
-            name: grant.name,
-            kind: grant.kind,
+        Ok(Answer::Grant { grant }) => Ok(Opening {
+            place: real.map(|real| (grant.id.clone(), real, grant.kind)),
+            action: Action::OpenExternal {
+                grant: grant.id,
+                name: grant.name,
+                kind: grant.kind,
+            },
         }),
         Ok(Answer::Refused { refused }) => Err(refusal(&refused)),
         Err(_) => Err(refusal("")),

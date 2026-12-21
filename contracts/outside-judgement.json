@@ -1,0 +1,26 @@
+{
+  "description": "Whether an outside file granted in a viewer still opens in it (`shown`), by its name and its bytes (`fill` times the letter a, then `bytes`): the desktop window's judgement (`externalRoute` in desktop/src/main/externalFiles.ts) and hided's (`still_shown` in hided/src/outside_files.rs) both run these cases. Past `max_file_bytes` no viewer opens a file.",
+  "max_file_bytes": 268435456,
+  "cases": [
+    {"name": "notes.txt", "kind": "text", "bytes": [104, 101, 108, 108, 111, 10], "shown": true},
+    {"name": "empty.txt", "kind": "text", "bytes": [], "shown": true},
+    {"name": "run.sh", "kind": "text", "bytes": [35, 33, 47, 98, 105, 110, 47, 115, 104, 10], "shown": true, "note": "a script is text"},
+    {"name": "notes.txt", "kind": "text", "bytes": [207, 250, 237, 254, 0, 0, 0, 0], "shown": false, "note": "Mach-O"},
+    {"name": "notes.txt", "kind": "text", "bytes": [202, 254, 186, 190, 0, 0, 0, 2], "shown": false, "note": "Mach-O, fat"},
+    {"name": "notes.txt", "kind": "text", "bytes": [127, 69, 76, 70, 2, 1], "shown": false, "note": "ELF"},
+    {"name": "notes.txt", "kind": "text", "bytes": [77, 90, 32, 119, 111, 114, 100, 115], "shown": false, "note": "a DOS or Windows program's first bytes"},
+    {"name": "notes.txt", "kind": "text", "bytes": [37, 80, 68, 70, 45, 49, 46, 55, 10], "shown": false},
+    {"name": "notes.txt", "kind": "text", "bytes": [1, 0, 2, 0], "shown": false, "note": "binary"},
+    {"name": "notes.txt", "kind": "text", "bytes": [99, 97, 102, 195], "shown": false, "note": "a character cut short at the file's end"},
+    {"name": "long.txt", "kind": "text", "bytes": [195, 169, 32, 103, 111, 101, 115, 32, 111, 110], "shown": true, "fill": 8191, "note": "a character the first 8192 bytes cut in two"},
+    {"name": "page.html", "kind": "text", "bytes": [60, 112, 62, 115, 111, 117, 114, 99, 101, 60, 47, 112, 62], "shown": true},
+    {"name": "page.html", "kind": "html", "bytes": [60, 112, 62, 112, 97, 103, 101, 60, 47, 112, 62], "shown": true},
+    {"name": "page.html", "kind": "html", "bytes": [127, 69, 76, 70, 2, 1], "shown": false},
+    {"name": "shot.png", "kind": "image", "bytes": [137, 80, 78, 71, 13, 10, 26, 10], "shown": true},
+    {"name": "shot.png", "kind": "image", "bytes": [207, 250, 237, 254, 0, 0, 0, 0], "shown": false},
+    {"name": "report.pdf", "kind": "pdf", "bytes": [37, 80, 68, 70, 45, 49, 46, 55, 10], "shown": true},
+    {"name": "report.pdf", "kind": "pdf", "bytes": [119, 111, 114, 100, 115], "shown": false},
+    {"name": "clip.mp4", "kind": "video", "bytes": [0, 0, 0, 24, 102, 116, 121, 112], "shown": true},
+    {"name": "clip.mp4", "kind": "video", "bytes": [37, 80, 68, 70, 45, 49, 46, 55, 10], "shown": false}
+  ]
+}

@@ -368,6 +368,15 @@ impl Ledger {
     }
 }
 
+/// Whether every letter of `kind` wakes its recipient when Hide put it to
+/// sleep, whoever sent it: the one list of those kinds, read for a stored
+/// letter ([`Letter::wakes_a_sleeper`], which says why each does) and for
+/// one about to be sent, which a sleeping plan child may have no place for
+/// (`Runtime::prepare_delivery`).
+pub(crate) fn kind_wakes_a_sleeper(kind: &str) -> bool {
+    matches!(kind, "request" | "block" | "reply")
+}
+
 impl Letter {
     /// The letter as an answer to `reader` shows it, its sender's and
     /// recipient's panes as that reader uses them (`Actor::read_by`).
@@ -406,19 +415,26 @@ impl Letter {
 
     /// The `request` or `block` this letter is the answer to (`answers`):
     /// a reply names one only when its original still waited on it, so a
-    /// reply to a report or a progress letter answers no wait.
+    /// reply to a report or a progress letter answers no wait, though it
+    /// still wakes a sleeper as every reply does ([`Letter::wakes_a_sleeper`]).
     pub(crate) fn answered(&self) -> Option<&str> {
         self.answers.as_deref()
     }
 
     /// Whether this letter wakes its recipient when Hide put it to sleep:
-    /// one that asks something of it (`request`, `block`), or the
+    /// one that asks something of it (`request`, `block`), a `reply`, which
+    /// answers a letter its recipient sent whatever that letter's kind (only
+    /// `hide letter reply` writes one, to its original's sender), or the
     /// operator's Done on its person's turn, which it is to act on now
     /// though no answer is owed (PRD ask-human B20). Every other report or
     /// progress waits for the next wake, unless its recipient waits on its
     /// sender's answer ([`Ledger::wakes`]).
+    ///
+    /// A reply to a report woke no one before, so a worker whose report
+    /// asked for a decision and then slept missed its Conductor's answer
+    /// for four hours (mission-174, 2026-12-21).
     pub(crate) fn wakes_a_sleeper(&self) -> bool {
-        matches!(self.kind.as_str(), "request" | "block")
+        kind_wakes_a_sleeper(&self.kind)
             || (self.sender.operator_owned()
                 && crate::coordination::human_turn::is_done_intent(&self.intent))
     }

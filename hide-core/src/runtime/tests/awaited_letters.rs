@@ -10,7 +10,7 @@
 
 use super::mission_worker_sleep::{
     LEAD, MINUTE, WORKER, actor, edit_letter, letter, letter_from, live, marks, origins, phase,
-    registration, session, session_with, show, sleepers,
+    registration, reply, session, session_with, show, sleepers,
 };
 use super::*;
 use crate::agent_sleep::{PaneSessions, SleepPhase};
@@ -220,31 +220,11 @@ fn a_parents_answer_to_a_reported_child_that_asks_drops_its_report_sleep() {
     assert!(marks(&runtime).is_empty());
 }
 
-/// The reply `from` writes to letter `id` with `hide letter reply`, as the
-/// store keeps it.
-fn reply(runtime: &mut Runtime, from: &str, id: &str) -> String {
-    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
-    let reply = crate::delivery::mailbox::apply(
-        &mut ledger,
-        &actor(from),
-        None,
-        &crate::delivery::Command::Reply {
-            id: id.into(),
-            intent: format!("reply-{id}"),
-            body: "Noted".into(),
-            now: false,
-        },
-        unix_milliseconds(),
-    )
-    .unwrap();
-    runtime.publish_delivery(Arc::new(ledger), true);
-    reply["id"].as_str().unwrap().to_owned()
-}
-
 /// A reply answers a wait only when its original waited on one: the
-/// parent's reply to its child's report leaves the report's sleep and rings
-/// as a reply does, while its reply to the child's request is that
-/// request's answer.
+/// parent's reply to its child's report answers nothing and rings as a
+/// reply does, while its reply to the child's request is that request's
+/// answer. Either one wakes the child asleep, so either drops its report's
+/// sleep (`Letter::wakes_a_sleeper`).
 #[test]
 fn a_reply_is_an_answer_only_to_a_letter_that_waited() {
     let mut runtime = live(session("w-order:t1", Some("idle")));
@@ -252,7 +232,7 @@ fn a_reply_is_an_answer_only_to_a_letter_that_waited() {
     let report = letter_from(&mut runtime, WORKER, LEAD, "report");
     assert_eq!(marks(&runtime), ["agent-2"]);
     let to_report = reply(&mut runtime, LEAD, &report);
-    assert_eq!(marks(&runtime), ["agent-2"], "a reply to a report");
+    assert!(marks(&runtime).is_empty(), "a reply to a report");
     assert_eq!(answers(&runtime, &to_report), None);
     assert_eq!(verdict(&runtime, &to_report), Ok(false));
     taken(&mut runtime, &to_report);
@@ -261,22 +241,6 @@ fn a_reply_is_an_answer_only_to_a_letter_that_waited() {
     let answer = reply(&mut runtime, LEAD, &asked);
     assert_eq!(answers(&runtime, &answer).as_deref(), Some(asked.as_str()));
     assert_eq!(verdict(&runtime, &answer), Ok(true));
-}
-
-/// Asleep, a child is woken by the reply to its request, which it waits
-/// on, and not by the reply to its report, which it does not.
-#[test]
-fn a_reply_wakes_a_sleeping_child_only_when_its_letter_waited() {
-    let mut runtime = sleepers(&[WORKER]);
-    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
-    let to_report = reply(&mut runtime, LEAD, &report);
-    runtime.drive_letter_wakes();
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
-    taken(&mut runtime, &to_report);
-    let asked = letter_from(&mut runtime, WORKER, LEAD, "request");
-    reply(&mut runtime, LEAD, &asked);
-    assert!(runtime.drive_letter_wakes());
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
 }
 
 /// The letter `id` answers, as the store keeps it.

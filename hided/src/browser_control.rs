@@ -533,6 +533,7 @@ impl BrowserControl {
     }
 
     /// Reads, through the window registered here, an outside file it granted
+    /// that macOS keeps from this process (`outside_files.rs`)
     /// (`desktop/src/main/externalFiles.ts`, `ExternalFiles.readPart`): the
     /// granted file itself, or with `file` one inside its folder that its
     /// page names, read now and up to `limit` bytes. The core holds only

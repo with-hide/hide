@@ -591,6 +591,9 @@ pub struct Config {
     /// The desktop windows' gateways, which a page View's screenshot goes
     /// through (`page_shot.rs`).
     pub browser_control: Arc<crate::browser_control::BrowserControl>,
+    /// The outside files agents opened, which a View of one is read from
+    /// (`looks.rs`).
+    pub outside_files: Arc<crate::outside_files::OutsideFiles>,
     /// The store a phone's attached files are uploaded into: the desktop's
     /// uploads' own, with its caps, eviction and release (`uploads.rs`).
     pub attachments: Arc<crate::attachments::Attachments>,
@@ -2772,6 +2775,10 @@ impl Mobile {
         &self.config.browser_control
     }
 
+    pub fn outside_files(&self) -> &Arc<crate::outside_files::OutsideFiles> {
+        &self.config.outside_files
+    }
+
     /// Marks a View the phone showed seen, with the event Desk sends when
     /// its lane shows an output (PRD mobile-companion-ui D-15, B24). Seen is
     /// the View's own state, so the desktop's eye and count follow at once.
@@ -3550,6 +3557,7 @@ pub(super) fn test_mobile_from(
 ) -> Arc<Mobile> {
     let core = Arc::new(crate::core::CoreHandle::bare(directory));
     let boundary = Arc::new(crate::boundary::Boundary::new(directory).unwrap());
+    let windows = Arc::<crate::browser_control::BrowserControl>::default();
     Mobile::start(Config {
         state_dir: directory.join("state"),
         home: directory.to_path_buf(),
@@ -3571,7 +3579,8 @@ pub(super) fn test_mobile_from(
             Arc::new(crate::watch::WatchService::new(Arc::clone(&core))),
             Arc::new(crate::index::IndexService::new()),
         )),
-        browser_control: Arc::default(),
+        browser_control: Arc::clone(&windows),
+        outside_files: Arc::new(crate::outside_files::OutsideFiles::new(windows)),
         attachments: Arc::new(crate::attachments::Attachments::new(
             &directory.join("state"),
         )),

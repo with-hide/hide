@@ -15,11 +15,11 @@
 //! node's connection to its core. [`PageSources`] is what each side
 //! supplies.
 //!
-//! An outside file an agent of this machine opened is one only this
-//! machine's desktop window can read, through the grant it holds: a view's
-//! route serves an HTML file's page and the files it declares through that
-//! window ([`PageSources::outside_read`]), never through a path, and an
-//! image, a PDF or a text file is read whole for the view's own viewers
+//! An outside file an agent of this machine opened is named by its grant,
+//! and only this machine knows where it lies (`outside_files.rs`): a view's
+//! route serves an HTML file's page and the files it declares by that grant
+//! ([`PageSources::outside_read`]), never through a path, and an image, a PDF
+//! or a text file is read whole for the view's own viewers
 //! ([`BrowserRoutes::read_outside_for_screen`]) by the same decision.
 
 use std::collections::HashMap;
@@ -44,8 +44,9 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore, oneshot, watch};
 
 use crate::browser_assets::{self, Asset};
-use crate::browser_control::{BrowserControl, MAX_EXTERNAL_READ_BYTES, OutsideBytes};
+use crate::browser_control::{MAX_EXTERNAL_READ_BYTES, OutsideBytes};
 use crate::core::CoreHandle;
+use crate::outside_files::OutsideFiles;
 use crate::page_forward::{PageForward, PageLink};
 use crate::state_file::new_token;
 use hide_node::pane_proof::process_start;
@@ -66,10 +67,10 @@ const MAX_SCREEN_ROUTE_BUILDS: usize = 4;
 const MAX_DEVICE_ENDPOINTS: usize = 8;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_REQUESTS: usize = 8;
-/// Outside-file reads every view's routes ask of this machine's window at
-/// once; a further one waits for one of them. The window answers eight
-/// requests at once (`browser_control`), so four stay free for `hide
-/// browser`'s page commands and the phone.
+/// Outside-file reads every view's routes ask for at once; a further one
+/// waits for one of them. Eight run at once on this machine, and its window
+/// answers as many requests (`browser_control`) for a file only it may read,
+/// so four stay free for the phone and `hide browser`'s page commands.
 const MAX_OUTSIDE_READS: usize = 4;
 /// What a routed file page may run and load, as a local page may: its own
 /// scripts, inline ones and `eval` included, and the styles, scripts, fonts,
@@ -97,8 +98,8 @@ pub trait PageSources: Send + Sync + 'static {
     /// The way to `device`'s network and files.
     fn way(&self, device: &str) -> Result<Way, &'static str>;
     /// An outside file's page (`file` absent) or one file in its folder that
-    /// the page names, read now through this machine's desktop window that
-    /// holds `grant`, up to `limit` bytes, and the file's whole size.
+    /// the page names, read now on this machine, up to `limit` bytes, and
+    /// the file's whole size: `grant`'s, while an agent's View of it is open.
     fn outside_read(
         &self,
         grant: &str,
@@ -150,10 +151,10 @@ fn owner_alive(screens: Option<&dyn ScreenViews>, owner: &Owner) -> bool {
 }
 
 /// This machine's pages, where its core runs: the core's Views, and the
-/// outside files its desktop windows granted.
+/// outside files its agents opened.
 pub struct MachinePages {
     pub core: Arc<CoreHandle>,
-    pub windows: Arc<BrowserControl>,
+    pub outside: Arc<OutsideFiles>,
 }
 
 impl PageSources for MachinePages {
@@ -204,13 +205,20 @@ impl PageSources for MachinePages {
         file: Option<&str>,
         limit: u64,
     ) -> Result<OutsideBytes, &'static str> {
-        match self.windows.external_read(grant, file, limit) {
-            Ok(Ok(read)) => Ok(read),
-            // The window's reason (the grant gone with a quit app, a file
-            // that left the folder) is in its own log.
-            Ok(Err(_)) => Err("file_unavailable"),
-            Err((reason, _)) => Err(reason),
-        }
+        // The core names a screen no grant but an agent's own open's
+        // (`browser_route_source`).
+        self.outside
+            .read(grant, true, file, limit)
+            .map_err(|reason| {
+                hide_core::diagnostic!(serde_json::json!({
+                    "component": "browser_routes", "kind": "outside_read.refused",
+                    "grant": grant, "reason": reason,
+                }));
+                match reason.as_str() {
+                    "browser_control_busy" => "browser_control_busy",
+                    _ => "file_unavailable",
+                }
+            })
     }
 }
 
@@ -487,15 +495,15 @@ impl BrowserRoutes {
 
     /// An image, a PDF or a text file outside every checkout that an agent
     /// of this machine opened, for another machine's view of this one: the
-    /// granted file itself and nothing beside it, whole, read now through
-    /// the window that holds its grant (`PageSources::outside_read`). It
+    /// granted file itself and nothing beside it, whole, read now
+    /// (`PageSources::outside_read`). It
     /// waits for the same `MAX_OUTSIDE_READS` as a route's read, and, as a
     /// route's read does (`serve_file`), decides only once its turn came, in
     /// the same blocking task as the read: the view still seated and the
     /// display, its load and the agent's open still current
     /// (`browser_route_source`), so a tab that closed or moved to another
     /// load while the read waited reads nothing, whatever other tab keeps
-    /// the window's grant alive. An HTML file is routed instead. Past
+    /// the grant alive. An HTML file is routed instead. Past
     /// `MAX_EXTERNAL_READ_BYTES` it is `too_large`.
     pub async fn read_outside_for_screen(
         &self,
@@ -1316,8 +1324,8 @@ fn forwarded_url(scheme: &str, host: &str, local_addr: SocketAddr, tail: &str) -
 }
 
 /// Where a file route reads its files: the node that holds the checkout, or,
-/// for an outside file's page, this machine's window that granted it, at
-/// most `MAX_OUTSIDE_READS` at once across every route.
+/// for an outside file's page, this machine by the page's grant, at most
+/// `MAX_OUTSIDE_READS` at once across every route.
 #[derive(Clone)]
 enum FileReader {
     Node(Arc<dyn NodeLink>),
@@ -1365,7 +1373,7 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
     let Ok(permit) = route.requests.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
-    // An outside file's read waits its turn at the window here.
+    // An outside file's read waits its turn here.
     let outside_turn = match &route.reader {
         FileReader::Outside { reads, .. } => match Arc::clone(reads).acquire_owned().await {
             Ok(turn) => Some(turn),
@@ -2589,8 +2597,8 @@ mod tests {
             }
         }
 
-        /// Stands in for the desktop window's `/external-read`, which
-        /// itself keeps a read inside the grant's folder.
+        /// Stands in for `OutsideFiles::read`, which itself keeps a read
+        /// inside the grant's folder.
         fn outside_read(
             &self,
             grant: &str,
@@ -3075,14 +3083,14 @@ mod tests {
 
     // docs/BROWSER_DISPLAYS.md, Its outside files: an outside HTML file an
     // agent of this machine opened loads in another machine's view from a
-    // route the view owns, each file read through the window here that
-    // granted it, by its grant and never a path: the page and the files it
+    // route the view owns, each file read on this machine by its grant and
+    // never a path: the page and the files it
     // declares in its folder, under the policy of a checkout's file page,
     // and nothing else of the folder. This machine's own window, which
-    // loads the grant itself, gets no route; a grant the window let go of
+    // loads the grant itself, gets no route; a grant no longer held
     // reads nothing, and the View's next load ends the route.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_view_s_outside_page_is_read_through_the_window_that_granted_it() {
+    async fn a_view_s_outside_page_is_read_by_its_grant() {
         let place = tempfile::tempdir().unwrap();
         let folder = place.path().join("scratchpad");
         std::fs::create_dir_all(folder.join("img")).unwrap();
@@ -3158,14 +3166,14 @@ mod tests {
 
     // docs/BROWSER_DISPLAYS.md, Its outside files: an image, a PDF or a text
     // file outside every checkout that an agent of this machine opened is
-    // read whole for another machine's view, through the window here that
-    // granted it, by the View and never a path or a grant: the granted file
+    // read whole for another machine's view, on this machine, by the View
+    // and never a path or a grant: the granted file
     // and nothing beside it in its folder, which no page route serves. A
     // View the core does not name to a screen (a closed tab, a file the
     // operator clicked, a video), an old load, an HTML page (which is
     // routed), this machine's own window and an ended view read nothing; a
-    // grant the window let go of reads nothing; past the window's cap the
-    // file is too large.
+    // grant no longer held reads nothing; past the cap of one read the file
+    // is too large.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_view_reads_an_outside_file_whole_and_nothing_beside_it() {
         let place = tempfile::tempdir().unwrap();
@@ -3239,7 +3247,7 @@ mod tests {
     // A screen's read that waited for a turn among the outside reads is
     // decided when its turn comes, not when it was asked: the tab that
     // authorized it closed meanwhile, so it reads nothing, even though the
-    // window still holds the grant (another tab of the same file keeps it).
+    // grant is still held (another tab of the same file keeps it).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_screen_read_waiting_its_turn_reads_nothing_once_its_tab_closed() {
         let place = tempfile::tempdir().unwrap();

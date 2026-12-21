@@ -158,6 +158,12 @@ pub fn path_of(handle: &impl Handle) -> io::Result<PathBuf> {
     sys::path_of(handle)
 }
 
+/// [`path_of`] in [`canonical`]'s spelling.
+#[cfg(windows)]
+pub(crate) fn canonical_path_of(handle: &impl Handle) -> io::Result<PathBuf> {
+    sys::path_of(handle).map(sys::short)
+}
+
 /// Whether `folder` tells `Name` from `name`. It is a property of the folder
 /// and not of the system: a Mac or a Windows volume may be either, and
 /// Windows can make one folder case sensitive.
@@ -549,7 +555,7 @@ mod sys {
     }
 
     /// The path without the `\\?\` prefix wherever it means the same.
-    fn short(real: PathBuf) -> PathBuf {
+    pub(super) fn short(real: PathBuf) -> PathBuf {
         real.to_str()
             .and_then(super::strip_verbatim)
             .map_or(real, PathBuf::from)

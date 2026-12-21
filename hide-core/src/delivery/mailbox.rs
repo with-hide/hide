@@ -633,17 +633,7 @@ pub fn apply_in(
             if !original.recipient.same_identity(actor) {
                 return Err("recipient_required".into());
             }
-            // The answer goes to the agent that runs in its sender's place
-            // now; a sender with no agent after it gets it as no recipient.
-            let (recipient, ended) = match original
-                .from
-                .as_deref()
-                .and_then(|from| crate::coordination::live_successor(ledger, from))
-            {
-                Some(Ok(record)) => (record.actor.clone(), None),
-                Some(Err(record)) => (record.actor.clone(), Some(record.id.clone())),
-                None => (original.sender.clone(), None),
-            };
+            let (recipient, ended) = reply_recipient(ledger, &original);
             let mut reply = send(
                 ledger,
                 actor,
@@ -997,6 +987,52 @@ fn show<'a>(
 
 fn is_party(letter: &Letter, actor: &Actor) -> bool {
     letter.sender.same_identity(actor) || letter.recipient.same_identity(actor)
+}
+
+/// Who a reply to `original` goes to: the agent that runs in its sender's
+/// place now. A sender with no agent after it gets it as no recipient, and
+/// its ended registration is named beside it.
+fn reply_recipient(ledger: &Ledger, original: &Letter) -> (Actor, Option<String>) {
+    match original
+        .from
+        .as_deref()
+        .and_then(|from| crate::coordination::live_successor(ledger, from))
+    {
+        Some(Ok(record)) => (record.actor.clone(), None),
+        Some(Err(record)) => (record.actor.clone(), Some(record.id.clone())),
+        None => (original.sender.clone(), None),
+    }
+}
+
+/// The agent `actor`'s reply to letter `id` would newly reach, read before
+/// the store takes it. None for a retry, which the store answers with the
+/// letter it kept, and for a reply the store refuses: a letter `actor` is
+/// not the recipient of.
+pub(crate) fn new_reply_recipient(
+    ledger: &Ledger,
+    actor: &Actor,
+    id: &str,
+    intent: &str,
+    body: &str,
+    now: u64,
+) -> Option<Actor> {
+    let original = authorized(ledger, actor, id).ok()?;
+    if !original.recipient.same_identity(actor)
+        || retried_send(
+            ledger,
+            actor,
+            intent,
+            "reply",
+            body,
+            Some(id),
+            |_| true,
+            now,
+        )
+        .is_some()
+    {
+        return None;
+    }
+    Some(reply_recipient(ledger, original).0)
 }
 
 fn authorized<'a>(ledger: &'a Ledger, actor: &Actor, id: &str) -> Result<&'a Letter, String> {

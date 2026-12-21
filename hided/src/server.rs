@@ -86,6 +86,9 @@ pub struct AppState {
     pub pane_capabilities: Arc<Registry>,
     pub browser_routes: Arc<crate::browser_routes::BrowserRoutes>,
     pub browser_control: Arc<crate::browser_control::BrowserControl>,
+    /// Where the outside files agents of this machine opened lie
+    /// (`outside_files.rs`).
+    pub outside_files: Arc<crate::outside_files::OutsideFiles>,
     /// What the desktop host hears of its screen requests (`screen_notes.rs`).
     pub screen_notes: Arc<crate::screen_notes::ScreenNotes>,
     /// The operator's Comment mode on browser Views (PRD
@@ -1790,7 +1793,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Hide could not read the recipient's input as empty (a menu or dialog may be open), so nothing was typed or recorded; send it again without --force"
         }
         "force_target_asleep" => {
-            "The recipient is asleep; send it again without --force, and a request or block wakes it"
+            "The recipient is asleep; send it again without --force, and a request, a block or a reply to its own letter wakes it"
         }
         "machine_not_permitted" => hide_core::access::MACHINE_NOT_PERMITTED_NEXT,
         "recipient_not_agent" => {
@@ -2630,6 +2633,7 @@ async fn scoped_client_loop(
                         let registry = Arc::clone(&state.pane_capabilities);
                         let screens = Screens::of(&state);
                         let browser_control = Arc::clone(&state.browser_control);
+                        let outside_files = Arc::clone(&state.outside_files);
                         let screen_notes = Arc::clone(&state.screen_notes);
                         let query_token = token.clone();
                         let command_request_id = request_id.clone();
@@ -3128,6 +3132,7 @@ async fn scoped_client_loop(
                                             )
                                         })
                                         .flatten();
+                                        let mut placed = None;
                                         let action = match outside {
                                             Some((path, page)) => {
                                                 if desktop_renderers.load(Ordering::SeqCst) == 0 {
@@ -3136,14 +3141,16 @@ async fn scoped_client_loop(
                                                         "Open the Hide desktop app on this computer and retry",
                                                     ));
                                                 }
-                                                crate::outside_open::grant(
+                                                let granted = crate::outside_open::grant(
                                                     &browser_control,
                                                     &path,
                                                     page,
                                                 )
                                                 .map_err(|(reason, next_action)| {
                                                     (reason.to_owned(), next_action)
-                                                })?
+                                                })?;
+                                                placed = granted.place;
+                                                granted.action
                                             }
                                             None => action,
                                         };
@@ -3192,6 +3199,14 @@ async fn scoped_client_loop(
                                             .map_err(|refusal| {
                                                 (refusal.reason.to_owned(), refusal.next_action)
                                             })?;
+                                        // The View is open: other screens of
+                                        // this machine read an agent's file
+                                        // by where it lies.
+                                        if let Some((grant, real, kind)) = placed {
+                                            outside_files.hold(grant, real, kind, || {
+                                                core.agent_outside_grants()
+                                            });
+                                        }
                                         if result.context != cap.context {
                                             let (reason, next_action) = cap.changed_refusal();
                                             return Err((reason.to_owned(), next_action));
@@ -4851,8 +4866,27 @@ fn openable(path: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Whether the file's own header says it is a program: Mach-O (thin or fat,
-/// either byte order), ELF, or the DOS/PE MZ family. A real MZ executable
+/// Whether a file's first bytes are a Mach-O program's (thin or fat, either
+/// byte order) or an ELF one's.
+pub(crate) fn program_magic(head: &[u8]) -> bool {
+    matches!(
+        head,
+        // Mach-O 32/64 and their byte-swapped forms, 32 and 64-bit fat
+        [0xFE, 0xED, 0xFA, 0xCE, ..]
+            | [0xFE, 0xED, 0xFA, 0xCF, ..]
+            | [0xCE, 0xFA, 0xED, 0xFE, ..]
+            | [0xCF, 0xFA, 0xED, 0xFE, ..]
+            | [0xCA, 0xFE, 0xBA, 0xBE, ..]
+            | [0xBE, 0xBA, 0xFE, 0xCA, ..]
+            | [0xCA, 0xFE, 0xBA, 0xBF, ..]
+            | [0xBF, 0xBA, 0xFE, 0xCA, ..]
+            // ELF
+            | [0x7F, b'E', b'L', b'F', ..]
+    )
+}
+
+/// Whether the file's own header says it is a program: `program_magic`, or
+/// the DOS/PE MZ family. A real MZ executable
 /// either carries the zero fields its header format requires or the loader
 /// signature its header points at, while a document that merely begins with
 /// those letters has neither.
@@ -4864,21 +4898,7 @@ fn is_executable_header(file: &mut fs::File) -> Result<bool, &'static str> {
     if head.len() < 4 {
         return Ok(false);
     }
-    let magic4 = [head[0], head[1], head[2], head[3]];
-    if matches!(
-        magic4,
-        // Mach-O 32/64 and their byte-swapped forms, 32 and 64-bit fat
-        [0xFE, 0xED, 0xFA, 0xCE]
-            | [0xFE, 0xED, 0xFA, 0xCF]
-            | [0xCE, 0xFA, 0xED, 0xFE]
-            | [0xCF, 0xFA, 0xED, 0xFE]
-            | [0xCA, 0xFE, 0xBA, 0xBE]
-            | [0xBE, 0xBA, 0xFE, 0xCA]
-            | [0xCA, 0xFE, 0xBA, 0xBF]
-            | [0xBF, 0xBA, 0xFE, 0xCA]
-            // ELF
-            | [0x7F, b'E', b'L', b'F']
-    ) {
+    if program_magic(head) {
         return Ok(true);
     }
     if head[0] != b'M' || head[1] != b'Z' {

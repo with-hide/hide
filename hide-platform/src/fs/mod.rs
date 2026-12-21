@@ -117,6 +117,23 @@ pub fn open_dir_nofollow(path: &std::path::Path) -> std::io::Result<std::fs::Fil
 /// Windows, which opens the link as itself), and a folder, a pipe or a device
 /// neither blocks the open nor is accepted (`InvalidInput`).
 pub fn open_regular(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    regular(open_entry(path)?)
+}
+
+/// `file` when it is a regular one.
+fn regular(file: std::fs::File) -> std::io::Result<std::fs::File> {
+    if file.metadata()?.is_file() {
+        return Ok(file);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "the path is not a regular file",
+    ))
+}
+
+/// Opens the entry `path` names, a link at it never followed: an error on
+/// Unix, the link itself on Windows.
+fn open_entry(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -131,12 +148,97 @@ pub fn open_regular(path: &std::path::Path) -> std::io::Result<std::fs::File> {
         // folder opens and is refused below like anything else.
         options.custom_flags(0x0020_0000 | 0x0200_0000);
     }
-    let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "the path is not a regular file",
-        ));
+    options.open(path)
+}
+
+/// Opens the file at `path`, an absolute path, for reading only when no name
+/// of it is a link, the folders above the file included, and it is a regular
+/// file ([`open_regular`]). `path` is a physical one ([`identity::canonical`]):
+/// what opens is the file that lies there and never one a link swapped in at
+/// any of its names leads to, however often it is swapped while this runs,
+/// because the open itself refuses the link and nothing is looked up by name
+/// before or after it. Windows, which has no such open, asks the open file
+/// where it lies instead. [`is_link_refusal`] tells a link from any other
+/// failure.
+pub fn open_physical(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    regular(open_with_no_link(path)?)
+}
+
+/// `ELOOP`, or what Windows answers for a name it cannot resolve through a
+/// link (`ERROR_CANT_RESOLVE_FILENAME`).
+#[cfg(unix)]
+const LINK_REFUSED: i32 = libc::ELOOP;
+#[cfg(windows)]
+const LINK_REFUSED: i32 = 1921;
+
+/// Whether [`open_physical`] refused the path for a link at one of its names.
+pub fn is_link_refusal(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(LINK_REFUSED)
+}
+
+#[cfg(target_os = "macos")]
+fn open_with_no_link(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Each folder is opened below the one before it as itself, with no right to
+/// read it asked for (`O_PATH`), so a folder the account may only pass through
+/// is no obstacle. Such an open takes a link as itself too, which is then
+/// refused.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_with_no_link(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Component;
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let open_at = |dir: libc::c_int, name: &std::ffi::OsStr, flags: libc::c_int| {
+        let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| refused())?;
+        // SAFETY: `name` is NUL-terminated and outlives the call, and `dir`
+        // is an open folder or `AT_FDCWD`.
+        let fd = unsafe {
+            libc::openat(
+                dir,
+                name.as_ptr(),
+                flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: openat returned a new descriptor that nothing else owns.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    };
+    let mut names = path.components();
+    if names.next() != Some(Component::RootDir) {
+        return Err(refused());
+    }
+    let mut at = open_at(libc::AT_FDCWD, std::ffi::OsStr::new("/"), libc::O_PATH)?;
+    let mut names = names.peekable();
+    while let Some(name) = names.next() {
+        let Component::Normal(name) = name else {
+            return Err(refused());
+        };
+        if names.peek().is_none() {
+            let file = open_at(at.as_raw_fd(), name, libc::O_RDONLY | libc::O_NONBLOCK)?;
+            return Ok(std::fs::File::from(file));
+        }
+        at = open_at(at.as_raw_fd(), name, libc::O_PATH)?;
+        if duplicate(&at)?.metadata()?.is_symlink() {
+            return Err(std::io::Error::from_raw_os_error(LINK_REFUSED));
+        }
+    }
+    Err(refused())
+}
+
+#[cfg(windows)]
+fn open_with_no_link(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let file = open_entry(path)?;
+    if file.metadata()?.is_symlink() || identity::canonical_path_of(&file)? != path {
+        return Err(std::io::Error::from_raw_os_error(LINK_REFUSED));
     }
     Ok(file)
 }
