@@ -77,6 +77,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0069. Dictation on this machine](adr/0069-dictation-on-this-machine.md) | `hide-voice/`, `vendor/whisper-rs-sys/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-kit/src/https.rs`, `.github/workflows/voice-engine.yml` |
 | [0070. One thread per bot automation](adr/0070-one-thread-per-bot-automation.md) | `hide-core/src/automations.rs`, `hide-core/src/runtime/automations.rs`, `hide-core/src/runtime/desk/automation_threads.rs`, `hide-core/src/runtime/desk/automation_posts.rs`, `hided/src/automation_cli.rs`, `hided/assets/automation/help.md`, `hide-desk/src/instructions.md` |
 | [0071. Bots talk to bots in a thread](adr/0071-bots-talk-in-a-thread.md) | `hide-core/src/desk/thread_store/talk.rs`, `hide-core/src/runtime/desk/talk.rs`, `hide-core/src/runtime/desk/delegate.rs`, `hide-core/src/runtime/desk/results.rs`, `hided/src/thread_cli.rs`, `hide-desk/src/lib.rs` |
+| [0072. A thread talks with a bot of another device](adr/0072-bots-of-another-device.md) | `hide-peer-protocol/src/bots.rs`, `hide-core/src/desk/thread_store/away.rs`, `hide-core/src/runtime/desk/away.rs`, `hide-core/src/runtime/desk/asked.rs`, `hided/src/peer_core.rs` |
 
 ## Product usage statistics
 

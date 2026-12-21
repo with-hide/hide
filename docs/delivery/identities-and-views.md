@@ -68,6 +68,7 @@ Bot openings share four of the eight waiting places across all bots.
 At either limit (`desk_bot_posts_full` or `desk_posts_full`), tell the operator and wait for a seat.
 Starting a session or creating a mission from the conversation returns `desk_open_thread` with the command to run first.
 To hand work to another bot, the bot runs `hide thread call <bot> --body <text> --intent <key>` instead: a thread that bot leads opens under the same reply, path and caps, and the call is the first of that thread's talk ([ADR 0071](../adr/0071-bots-talk-in-a-thread.md)).
+A bot of a device this one opens is named with `--device <device id>` beside its id, as `hide bot list` prints it; called from a bot at work for another device, the command is counted by that device's core, and a third device's bot is refused `desk_call_third_device` ([ADR 0072](../adr/0072-bots-of-another-device.md)).
 
 `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` addresses existing work even before the thread has a registered child.
 The sender and receiver keep the other thread's number on the letter.
