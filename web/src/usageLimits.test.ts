@@ -32,6 +32,20 @@ it("orders window chips independently of pin order and collapses account failure
   expect(usageChips(rows, { ...prefs, hidden: ["claude"] }, 1000)).toEqual([]);
 });
 
+it("keeps a chip for each pinned window that could not be read, unlike one the plan lacks", () => {
+  const prefs: UsagePreferences = { hidden: [], pinned: [{ agent: "agy", window: "five_hour" }, { agent: "agy", window: "weekly" }] };
+  const chips = (fiveHour: WindowOutcome, weekly: WindowOutcome) => usageChips([{ agent: "agy", consumption: { state: "unsupported" }, limits: { state: "reading", freshness: "fresh", observed_at_ms: 1000, value: { windows: [
+    { kind: "five_hour", scope: { kind: "all" }, outcome: fiveHour }, { kind: "weekly", scope: { kind: "all" }, outcome: weekly },
+  ] } } }], prefs, 1000);
+  const unreadable: WindowOutcome = { state: "unreadable", cause: "format_changed" };
+  expect(chips({ state: "open", used_percent: 11, resets_at_s: 601 }, unreadable)).toMatchObject([
+    { window: "five_hour", named: true, percent: 11 }, { window: "weekly", named: true, percent: null, state: "unreadable" },
+  ]);
+  // The agent itself answered (a model's window can still be read), so its pins do not fold into one mark.
+  expect(chips(unreadable, unreadable)).toMatchObject([{ window: "five_hour", named: true }, { window: "weekly", named: true }]);
+  expect(chips({ state: "not_offered" }, unreadable)).toMatchObject([{ window: "weekly", named: true, percent: null }]);
+});
+
 it("never substitutes a percent for a not-started or expired window", () => {
   expect(limitValue(read({ state: "not_started" }), "five_hour", 1000, t)).toBe("Not started");
   expect(limitValue(read({ state: "expired", reset_at_s: 1 }), "five_hour", 1000, t)).toBe("Reset passed");
