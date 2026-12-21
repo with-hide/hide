@@ -74,6 +74,19 @@ it("heads its card with the bot and where the work runs, and sends the agent's o
   expect(onApproval).toHaveBeenCalledWith(9, "allow-once", undefined);
 });
 
+it("says a card its bot's turn left, and a question of it, are closed, and gives a card back the press its device did not take", async () => {
+  const held = deviceMoment("device-approval", Date.UTC(2026, 11, 21, 7, 0));
+  const show = (state: "waiting" | "allowed" | "closed") => act(async () => root.render(<TooltipProvider><Thread row={{ number: held.number, bot: "hide", ...held.row } as DeskThreadRow} items={held.items.map((item) => (item.kind === "approval" ? { ...item, state } : item))} /></TooltipProvider>));
+  await show("closed");
+  expect(q('[data-desk-approval="closed"]')!.textContent).toContain("실행 안 함 · 묻던 일이 끝나 닫힘");
+  await show("allowed");
+  await show("waiting");
+  expect(q<HTMLButtonElement>('[data-desk-approval-kind="allow_once"]')!.disabled).toBe(false);
+  const asked = deviceMoment("device-lost", Date.UTC(2026, 11, 21, 7, 0));
+  await act(async () => root.render(<TooltipProvider><Thread row={{ number: asked.number, bot: "hide", ...asked.row } as DeskThreadRow} items={asked.items.map((item) => (item.kind === "ask" ? { ...item, replaced: true } : item))} /></TooltipProvider>));
+  expect(q('[data-desk-ask-card="replaced"]')!.textContent).toMatch(/^닫힘/u);
+});
+
 it("dims a card of a device that is away with when it can be answered, and gives its buttons back once it is there", async () => {
   await draw("device-approval-away");
   expect(q("[data-desk-card-waits]")!.textContent).toBe("맥미니가 연결되면 답할 수 있어요");

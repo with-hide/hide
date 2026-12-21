@@ -2232,10 +2232,10 @@ const BUILD = { id: "core:mini:bot:b2", device_id: "mini", device: "Mac mini", n
 const buildLed = (over: Partial<PhoneThreadRow> = {}) => started(12, 3, { lead: BUILD.id, participants: [{ bot: BUILD.id, role: "lead", state: "done" }], device_bots: [BUILD], ...over });
 const withDevice = (frame: ServerFrame, build: Partial<typeof BUILD> & { unreachable?: "not_connected" } = {}) => ({ ...frame, device_bots: [{ ...BUILD, ...build }] }) as ServerFrame;
 /** Opens thread 12, which Build leads, on `row`, with the page's items `items`. */
-async function openBuild(phone: Awaited<ReturnType<typeof connect>>, row: PhoneThreadRow, items: PhoneThreadPage["items"]) {
+async function openBuild(phone: Awaited<ReturnType<typeof connect>>, row: PhoneThreadRow, items: PhoneThreadPage["items"], over: Partial<PhoneThreadPage> = {}) {
   await openTalk(phone, withDevice(talking({ rows: [row] })));
   await phone.click('[data-desk-line="12"] [data-desk-line-open]');
-  await phone.answer({ ok: true, value: talkPage({ row, items, selection: { agent: "claude", model: "Sonnet 5.5", effort: "medium" } }) });
+  await phone.answer({ ok: true, value: talkPage({ row, items, selection: { agent: "claude", model: "Sonnet 5.5", effort: "medium" }, ...over }) });
 }
 
 it("calls another computer's bot from the box's @ by its id, and offers one that is away dimmed with why", async () => {
@@ -2346,6 +2346,19 @@ it("sends a refusal with its line, says why one was not taken and reads a card a
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
   } finally {
     await unmount();
+  }
+});
+
+it.each([
+  ["an approval", { ask: { kind: "approval" as const, card: "command" as const } }, { ...CARD, bot: BUILD.id }, "Allow the work on Mac mini"],
+  ["a question about lost work", { ask: { kind: "bot" as const, line: "core words" } }, { kind: "ask" as const, id: 9, question: "core words", choices: ["Go on", "Stop"], session: null, at_ms: NOW, answer: null, replaced: false, bot: BUILD.id, lost: { at_unix_ms: NOW } }, "Its work stopped · have it go on?"],
+] as const)("says %s of another computer's bot over the box as the desktop does, from a page that names neither", async (_, asked, card, words) => {
+  const phone = await connect(false, { bot_approval: true });
+  try {
+    await openBuild(phone, buildLed({ state: "asking", mark: "turn" }), [card as PhoneThreadPage["items"][number]], { question: { id: "desk:12:9", since_unix_ms: NOW, ...asked } });
+    expect(phone.q("[data-desk-thread-ask-words]")!.textContent).toBe(words);
+  } finally {
+    await phone.unmount();
   }
 });
 

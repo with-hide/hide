@@ -40,11 +40,35 @@ function exercise(step) {
 }
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+
+/** What a spec has the next message do in place of a plain reply (`nextTurn` in bot-seat.ts), once; none for a plain one. */
+function nextTurn() {
+  const file = path.join(__dirname, "next-turn.json");
+  if (!fs.existsSync(file)) return null;
+  const turn = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.unlinkSync(file);
+  return turn;
+}
+
+/** The turn under way: its prompt's id and session, until it ends. */
+let turn = null;
+const end = (words, stopReason = "end_turn") => {
+  if (!turn) return;
+  const { id, sessionId } = turn;
+  turn = null;
+  if (words) send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words } } } });
+  send({ id, result: { stopReason } });
+};
+
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method, params } = JSON.parse(line);
+  const { id, method, params, result } = JSON.parse(line);
+  // The answer to the card this turn put up: the option pressed, said back as the agent was handed it.
+  if (method === undefined) return end(result?.outcome?.optionId ? "Pressed " + result.outcome.optionId : "", result?.outcome?.optionId ? "end_turn" : "cancelled");
   if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
   if (method === "session/new") return send({ id, result: { sessionId: "seat-" + process.pid } });
+  if (method === "session/cancel") return end("", "cancelled");
   if (method === "session/prompt") {
+    turn = { id, sessionId: params.sessionId };
     const text = params.prompt.map((part) => part.text).join(" ");
     // What the agent was handed, for a spec that checks what reached it beside what the thread draws.
     fs.writeFileSync(path.join(__dirname, "last-prompt.txt"), text);
@@ -60,10 +84,18 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       fs.writeFileSync(out + ".tmp", JSON.stringify(answer));
       fs.renameSync(out + ".tmp", out);
     }
-    send({ method: "session/update", params: { sessionId: params.sessionId, update: {
-      sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done" },
-    } } });
-    return send({ id, result: { stopReason: "end_turn" } });
+    const next = nextTurn();
+    if (next?.run) {
+      return send({ id: "card-" + id, method: "session/request_permission", params: { sessionId: params.sessionId,
+        toolCall: { toolCallId: "card-" + id, title: next.run, kind: "execute", rawInput: { command: next.run } }, options: next.options } });
+    }
+    if (next?.ask) {
+      const asked = spawnSync(cli, ["thread", "ask", next.ask, ...next.choices.flatMap((choice) => ["--option", choice])], { encoding: "utf8", timeout: 60_000 });
+      if (asked.status !== 0) return end("ask failed: " + asked.stderr);
+    }
+    // Work that goes on until the seat is stopped.
+    if (next?.goesOn) return undefined;
+    return end("Done");
   }
   if (id !== undefined) send({ id, result: {} });
 });

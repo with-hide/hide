@@ -36,12 +36,12 @@ export const BOT_ASK_FRAME = "flex min-w-0 flex-col border border-warning/50";
  * shows its words, writer and time (`by`; PRD external-connections B11, B12; final3.html ③:
  * `답함 · "응 보내줘" · Hermes 13:14`), so the line says who answered; the operator's says the question.
  */
-export function BotAskFold({ answered, question, size, by = null, ...data }: { answered: boolean; question: string; size: "compact" | "touch"; by?: DeskAskAnswer | null } & Record<`data-${string}`, string | undefined>) {
+export function BotAskFold({ answered, over = false, question, size, by = null, ...data }: { answered: boolean; /** The question of a bot of another device: it goes with its turn as well as for its next one, so it reads as closed. */ over?: boolean; question: string; size: "compact" | "touch"; by?: DeskAskAnswer | null } & Record<`data-${string}`, string | undefined>) {
   const { t } = useInterfaceTranslation();
   return (
     <p className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", size === "compact" ? "text-micro" : "text-body")} title={question} {...data}>
       <MessageCircleQuestionIcon aria-hidden="true" className={cn("shrink-0", size === "compact" ? "size-(--size-icon-sm)" : "size-(--size-icon)")} />
-      <span className="shrink-0">{t(answered ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
+      <span className="shrink-0">{t(answered ? "desk.botAsk.answered" : over ? "deviceBot.ask.closed" : "desk.botAsk.replaced")}</span>
       <span aria-hidden="true">·</span>
       {by ? (
         <>
@@ -170,7 +170,7 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
   const [moreRefused, setMoreRefused] = useState<string | null>(null);
   if (item.answer || item.replaced) {
     const answer = item.answer;
-    return <BotAskFold answered={answer !== null} question={lost ? lost.question : item.screen === undefined ? item.question : askedParts(item.question).line} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
+    return <BotAskFold answered={answer !== null} over={place !== null} question={lost ? lost.question : item.screen === undefined ? item.question : askedParts(item.question).line} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
   // Hide's own question takes one of its two answers; anything else is said in the thread's box.
@@ -214,9 +214,9 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
         {lost ? (
           <span className="flex min-w-0 items-center gap-xs text-caption font-medium text-warning" data-desk-ask-lost={lost.at}>
             <RotateCwIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-            <span className="min-w-0 truncate">{lost.head}</span>
+            <span className="min-w-0 break-keep">{lost.head}</span>
             <span aria-hidden="true">·</span>
-            <ClockWords at={lost.at} />
+            <span className="shrink-0"><ClockWords at={lost.at} /></span>
           </span>
         ) : (
           <>

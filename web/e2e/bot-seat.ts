@@ -65,6 +65,14 @@ export function installBotSeat(engine: AgentFixture, home: string): string {
   return seat;
 }
 
+/** What a seat's next message has it do in place of a plain reply: ask leave to run a command, ask the operator, or work on with no end. */
+export type SeatTurn = { run: string; options: { optionId: string; name: string; kind: string }[] } | { ask: string; choices: string[] } | { goesOn: true };
+
+/** Has the stand-in at `seat` do `turn` for the next message it is handed, once (`bot-mission-seat.cjs`). */
+export function nextTurn(seat: string, turn: SeatTurn): void {
+  fs.writeFileSync(path.join(seat, "next-turn.json"), JSON.stringify(turn));
+}
+
 /** Hide Bot on, on Claude Code, in the state folder `stateDir` before its daemon starts. */
 export function seedDeskStore(stateDir: string): void {
   fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });

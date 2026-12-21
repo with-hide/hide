@@ -31,7 +31,8 @@ import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
 import { askerOf, TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { asksIn, seatBot } from "../botTalk";
-import { workUnheard } from "../deviceBots";
+import { deskAskItem } from "../ownAsks";
+import { askedOnDevice, workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
 import { lookOutputs } from "./Looks";
@@ -166,8 +167,9 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
   const question = useMemo(() => {
     const asked = held?.question ?? null;
-    return asked && asked.pane_id && asked.ask.kind === "session" ? { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } } : asked;
-  }, [held?.question]);
+    if (asked && asked.pane_id && asked.ask.kind === "session") return { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } };
+    return asked && { ...asked, ...askedOnDevice(deskAskItem(asked.id), desk.items, row) };
+  }, [held?.question, desk.items, row]);
   const tray = useThreadTray({ question, folds: false, held: held?.held_question ?? null, head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
   const outputs = row?.made?.outputs;
   const views = useMemo(() => outputTrayViews(lookOutputs(outputs ?? []), (output) => {

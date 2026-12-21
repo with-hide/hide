@@ -466,7 +466,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // Waiting messages stand where they will go, dimmed (frame ④); a line ■ stopped or a refusal holds keeps the line's own controls.
   const quietLine = !paused && !held;
   // A bot of another device writes nothing here while it works; ■ stops it there, and while that device is away the thread's menu does.
-  const answering = live !== null || (row !== null && !row.reconnecting && deviceAtWork(row));
+  const answering = live !== null || (row !== null && !row.reconnecting && deviceAtWork(row, asks));
   // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);

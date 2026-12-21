@@ -1,49 +1,27 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { DeskSection, DeskThreadPage } from "../src/snapshot";
 import { deskCall, look } from "./bot-calls";
-import { prepareBotSeat } from "./bot-seat";
+import { nextTurn, prepareBotSeat, type SeatTurn } from "./bot-seat";
 import { bundledExecutable } from "./bundled-app";
 import { startFixture } from "./engine-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
 import { startHided, type Daemon } from "./hided-fixture";
+import { startLoopbackRelay } from "./loopback-relay";
 import { freePeerPort, loopbackMachine, pairHides } from "./pair-hides";
+import { pairPhone } from "./phone-pair";
 import { fixtureHomeEnv, inheritedFixtureEnv } from "./platform-fixture";
 import { afterCleanup } from "./worker-owned";
 import { enterWorkspace, screenshot } from "./wire";
 
-// A bot of another device called into a thread here (PRD bot-other-device 3; Doop page `다른 기기 봇과 대화 (12-21)`, frames 1-3):
-// two private Hides paired on loopback, each on its own engine with the stand-in seat (`bot-seat.ts`). The call, the thread,
-// its count and the answer are the two daemons' own. The approval card is laid over the thread's page on its way to this
-// window, because the working device refuses an approval at once until its cards cross (docs/adr/0072-bots-of-another-device.md,
-// Consequences); what the window sends for a press is read as it leaves. The other Hide is stopped for real while a message
-// waits for its bot (PRD 5; operator 2026-12-22).
+// A bot of another device called into a thread here (PRD bot-other-device 3-5; Doop page `다른 기기 봇과 대화 (12-21)`): two private
+// Hides paired on loopback, each on its own engine with the stand-in seat (`bot-seat.ts`). The call, the thread, its count,
+// the answers, the cards and what is asked about lost work are the two daemons' own; only the agent at the far end is a
+// stand-in. The other Hide is stopped for real where its computer goes away (operator 2026-12-22).
+
+test.use({ actionTimeout: 15_000 });
 
 const HERE = "device-bot-here";
 const THERE = "device-bot-there";
-
-type Sent = { kind: string; payload: Record<string, unknown> };
-
-/** Lays an approval of bot `bot` over the page of thread `card.thread` once `card.on`, and keeps the answers this window sends for it. */
-async function withCard(page: Page): Promise<{ card: { on: boolean; bot: string }; sent: Sent[] }> {
-  const card = { on: false, bot: "" };
-  const sent: Sent[] = [];
-  await page.routeWebSocket(/\/ws$/, (socket) => {
-    const server = socket.connectToServer();
-    socket.onMessage((message) => {
-      const event = typeof message === "string" && message.startsWith("{") ? (JSON.parse(message) as Sent) : null;
-      if (event?.kind === "desk_approval") return void sent.push(event);
-      server.send(message);
-    });
-    server.onMessage((message) => {
-      const frame = card.on && typeof message === "string" && message.startsWith("{") ? JSON.parse(message) : null;
-      const value = frame?.type === "desk_thread_result" ? (frame.payload?.value as Partial<DeskThreadPage> | undefined) : undefined;
-      if (!value?.items || value.row?.lead !== card.bot) return socket.send(message);
-      value.items.push({ kind: "approval", id: 9_000, card: "command", command: "rm -rf ~/nightly/build-12-10", folder: "~/nightly", reason: null, options: [{ id: "once", kind: "allow_once", name: "Yes" }, { id: "no", kind: "reject_once", name: "No" }], state: "waiting", chosen: null, refusal: null, bot: card.bot });
-      socket.send(JSON.stringify(frame));
-    });
-  });
-  return { card, sent };
-}
 
 /** The desk this daemon publishes once `ready` holds of it. */
 async function deskOnce(daemon: Daemon, ready: (desk: DeskSection) => boolean, what: string): Promise<DeskSection> {
@@ -57,17 +35,17 @@ async function deskOnce(daemon: Daemon, ready: (desk: DeskSection) => boolean, w
   });
 }
 
-/** Two private Hides paired on loopback, 빌드 made in the other one's own window; `here`'s page is `page`, not opened yet. */
-async function startPaired(page: Page) {
+/** Two private Hides paired on loopback, 빌드 made in the other one's own window; `here` runs with `env` too, and its page is `page`, not opened yet. */
+async function startPaired(page: Page, env: NodeJS.ProcessEnv = {}) {
   const stops: (() => void)[] = [];
   const stop = () => { for (const one of stops.splice(0).reverse()) one(); };
   try {
     const start = async (machine: string, port = 0) => {
       const engine = await startFixture({ agents: false });
       stops.push(engine.stop);
-      const { daemon } = await prepareBotSeat(engine, await startHided(engine, machine, undefined, loopbackMachine(machine, port), true));
+      const { daemon, seat } = await prepareBotSeat(engine, await startHided(engine, machine, undefined, { ...loopbackMachine(machine, port), ...(machine === HERE ? env : {}) }, true));
       stops.push(daemon.stop);
-      return { engine, daemon };
+      return { engine, daemon, seat };
     };
     const there = await start(THERE, await freePeerPort());
     const here = await start(HERE);
@@ -85,7 +63,7 @@ async function startPaired(page: Page) {
       const again = await there.daemon.restart(meanwhile);
       stops.push(again.stop);
     };
-    return { here: here.daemon, build, away, stop };
+    return { here: here.daemon, there: there.daemon, seat: there.seat, build, away, stop };
   } catch (error) {
     throw afterCleanup(error, stop);
   }
@@ -119,23 +97,75 @@ async function callBuild(page: Page, here: Daemon, build: { id: string; device: 
   return { line, side };
 }
 
-test("@ calls another device's bot, its answer comes back under its name and device, and its card is answered here", async ({ page }) => {
+/** The agent on `daemon` asks before each command, as 권한 `물어보기` has it. */
+const asksFirst = async (daemon: Daemon) => useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => control.send("agent_permission_set", { device_id: daemon.node, agent: "claude", mode: "ask" }));
+const CLEANS: SeatTurn = { run: "rm -rf nightly/build-12-10", options: [{ optionId: "always", name: "Yes, and don't ask again", kind: "allow_always" }, { optionId: "once", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] };
+
+const say = async (page: Page, side: Locator, words: string) => {
+  await side.locator("[data-desk-composer-input]").click();
+  await page.keyboard.type(words);
+  await page.keyboard.press("Enter");
+};
+
+test("@ calls another device's bot, and its answer, its card and its question come back and are answered here", async ({ page }) => {
   test.setTimeout(120_000); // wait-ok: two private daemons start, pair and connect
   const stack = await startPaired(page);
   try {
-    const { build } = stack;
-    const { card, sent } = await withCard(page);
-    const { line, side } = await callBuild(page, stack.here, build, "어젯밤 빌드 왜 실패했어?");
+    const { here, there, seat, build } = stack;
+    await asksFirst(there);
+    const { line, side } = await callBuild(page, here, build, "어젯밤 빌드 왜 실패했어?");
+    const answer = side.locator("[data-conversation-text]");
 
-    // The card's own part: the page read again carries it, headed by the bot and its device; a press sends the agent's own option.
-    Object.assign(card, { on: true, bot: build.id });
-    await page.locator("[data-desk-thread-back]").click();
-    await line.click();
-    const asked = side.locator('[data-desk-approval="waiting"]');
-    await expect(asked).toContainText(`빌드가 ${build.device}에서 이 일을 하려고 해요`);
+    nextTurn(seat, CLEANS);
+    await say(page, side, "지난 빌드 폴더 지우고 다시 돌려 줘");
+    const card = side.locator("[data-desk-approval]");
+    await expect(card).toHaveAttribute("data-desk-approval", "waiting", { timeout: 30_000 }); // wait-ok: the seat on the other device asks
+    await expect(card).toContainText(`빌드가 ${build.device}에서 이 일을 하려고 해요`);
+    await expect(card).toContainText("rm -rf nightly/build-12-10");
+    await expect(line).toContainText(`${build.device}에서 할 일을 허락해 주세요`);
+    await expect(side.locator("[data-desk-composer-stop]"), "its turn waits on the card, so ■ ends it").toBeVisible();
     await screenshot(page, "device-bot-3-approval");
-    await asked.locator('[data-desk-approval-kind="allow_once"]').click();
-    await expect.poll(() => sent.map((event) => event.payload)).toEqual([expect.objectContaining({ id: 9_000, option: "once" })]);
+    await card.locator('[data-desk-approval-kind="allow_once"]').click();
+    await expect(answer.filter({ hasText: "Pressed once" }), "its agent was handed its own option").toBeVisible({ timeout: 30_000 }); // wait-ok: the press crosses and the seat answers
+    await expect(card).toHaveAttribute("data-desk-approval", "allowed");
+    await expect(side.locator("[data-desk-composer-stop]")).toHaveCount(0);
+
+    nextTurn(seat, { ask: "로그도 지울까요?", choices: ["지워 줘", "그냥 둬"] });
+    await say(page, side, "로그 폴더도 봐 줘");
+    const asked = side.locator('[data-desk-ask-card="waiting"]');
+    await expect(asked.locator("[data-desk-ask-question]")).toHaveText("로그도 지울까요?", { timeout: 30_000 }); // wait-ok: the seat on the other device asks
+    await expect(asked).toContainText("빌드");
+    await screenshot(page, "device-bot-3-question");
+    const before = await answer.filter({ hasText: "Done" }).count();
+    await asked.locator('[data-desk-ask-choice="1"]').click();
+    await expect(side.locator('[data-desk-ask-card="answered"]')).toHaveCount(1);
+    await expect(answer.filter({ hasText: "Done" })).toHaveCount(before + 1, { timeout: 30_000 }); // wait-ok: the choice crosses as a message and the seat answers
+  } finally {
+    stack.stop();
+  }
+});
+
+test("work that went with the other device is asked about once, and goes on with one press", async ({ page }) => {
+  test.setTimeout(120_000); // wait-ok: two private daemons start, pair and connect, and one of them stops and starts again
+  const stack = await startPaired(page);
+  try {
+    const { here, seat, build } = stack;
+    const { line, side } = await callBuild(page, here, build, "1.6 빌드 준비됐어?");
+    nextTurn(seat, { goesOn: true });
+    await say(page, side, "그럼 다시 돌려 줘");
+    await expect(line).toHaveAttribute("data-desk-line-state", "thinking", { timeout: 30_000 }); // wait-ok: the seat on the other device takes the message
+    await stack.away(async () => {
+      await expect(side.locator("[data-desk-drop]")).toBeVisible({ timeout: 30_000 }); // wait-ok: this Hide sees the other one gone
+      await screenshot(page, "device-bot-4-drop");
+    });
+    const card = side.locator('[data-desk-ask-card="waiting"]');
+    await expect(card.locator("[data-desk-ask-lost]")).toContainText(`${build.device}`, { timeout: 60_000 }); // wait-ok: the device is back and tells what its stop cut
+    await expect(line).toContainText("하던 일이 멈췄어요 · 다시 시킬까요?");
+    await expect(card.locator("[data-desk-ask-choice]")).toHaveText(["이어서 시키기", "그만하기"]);
+    await screenshot(page, "device-bot-5-lost");
+    await card.locator('[data-desk-ask-choice="0"]').click();
+    await expect(side.locator("[data-conversation-text]").filter({ hasText: "Done" })).toHaveCount(2, { timeout: 30_000 }); // wait-ok: the same message goes again and the seat answers
+    await expect(side.locator('[data-desk-ask-card="waiting"]')).toHaveCount(0);
   } finally {
     stack.stop();
   }
@@ -154,9 +184,7 @@ test("a message to a bot whose device is away waits for it and goes once, while 
     const fromBuild = () => answers((id) => id === build.id);
     await stack.away(async () => {
       await expect(side.locator("[aria-placeholder]")).toHaveAttribute("aria-placeholder", new RegExp(`${build.device}.+ 연결되면 전할게요`, "u"), { timeout: 30_000 }); // wait-ok: this Hide sees the other one gone
-      await box.click();
-      await page.keyboard.type("끝나면 크기도 알려 줘");
-      await page.keyboard.press("Enter");
+      await say(page, side, "끝나면 크기도 알려 줘");
       // Kept: it stands in the thread, the box is empty again and the thread says which device it waits for.
       await expect(side.locator("[data-desk-message-mine]").filter({ hasText: "끝나면 크기도 알려 줘" })).toBeVisible();
       await expect(box).toHaveText("");
@@ -177,13 +205,58 @@ test("a message to a bot whose device is away waits for it and goes once, while 
     await expect.poll(fromBuild, { timeout: 60_000 }).toBe(2); // wait-ok: the device is back and its seat answers the message that waited
     await expect(side.locator("[data-desk-drop]")).toHaveCount(0);
     // One more message and its answer follow it, so a second sending of the first would have been answered by now.
-    await box.click();
-    await page.keyboard.type("고마워");
-    await page.keyboard.press("Enter");
+    await say(page, side, "고마워");
     await expect.poll(fromBuild, { timeout: 30_000 }).toBe(3); // wait-ok: the seat on the other device answers
     const { items } = await read();
     expect(items.filter((item) => item.kind === "user" && item.text.includes("크기도"))).toHaveLength(1);
   } finally {
     stack.stop();
+  }
+});
+
+test("the phone calls another device's bot, answers its card, and says a drop and the lost work as the desktop does", async ({ page, browser }) => {
+  test.setTimeout(120_000); // wait-ok: two private daemons start, pair and connect, a phone pairs, and one daemon stops and starts again
+  const relay = await startLoopbackRelay();
+  let stack: Awaited<ReturnType<typeof startPaired>> | null = null;
+  let context: Awaited<ReturnType<typeof pairPhone>>["context"] | null = null;
+  try {
+    stack = await startPaired(page, relay.env);
+    const { here, there, seat, build } = stack;
+    await asksFirst(there);
+    const paired = await pairPhone(browser, here, relay, { locale: "ko-KR" });
+    context = paired.context;
+    const { phone } = paired;
+    await phone.locator('[data-phone-bot="hide"] button').tap();
+    const box = phone.locator('[data-phone-bot-input="bot:hide"]');
+    await box.fill("@빌");
+    await phone.locator(`[data-phone-bot-pick="${build.id}"]`).tap();
+    nextTurn(seat, CLEANS);
+    await box.pressSequentially("지난 빌드 폴더 지워 줘");
+    await phone.locator('[data-phone-bot-box="bot:hide"] [data-phone-bot-send]').tap();
+    await phone.locator('[data-phone-bot-room="hide"] [data-desk-line-open]').first().tap();
+    const thread = phone.locator("[data-phone-bot-thread]");
+    const card = thread.locator("[data-desk-approval]");
+    await expect(card).toContainText(`빌드가 ${build.device}에서 이 일을 하려고 해요`, { timeout: 30_000 }); // wait-ok: the seat on the other device asks
+    await screenshot(phone, "device-bot-phone-3-approval");
+    await card.locator('[data-desk-approval-kind="allow_once"]').tap();
+    await expect(thread.locator("[data-conversation-text]").filter({ hasText: "Pressed once" })).toBeVisible({ timeout: 30_000 }); // wait-ok: the press crosses and the seat answers
+
+    nextTurn(seat, { goesOn: true });
+    await phone.locator('[data-phone-bot-input^="thread:"]').fill("다시 돌려 줘");
+    await phone.locator('[data-phone-bot-box^="thread:"] [data-phone-bot-send]').tap();
+    await expect(thread.locator(`[data-working-line="thinking"]`)).toBeVisible({ timeout: 30_000 }); // wait-ok: the seat on the other device takes the message
+    await stack.away(async () => {
+      await expect(thread.locator("[data-desk-drop]")).toContainText("연결이 끊겼어요. 다시 이어지면 그동안의 답을 가져올게요.", { timeout: 30_000 }); // wait-ok: this Hide sees the other one gone
+      await screenshot(phone, "device-bot-phone-4-drop");
+    });
+    const lost = thread.locator('[data-desk-ask-card="waiting"]');
+    await expect(lost.locator("[data-desk-ask-lost]")).toContainText(build.device, { timeout: 60_000 }); // wait-ok: the device is back and tells what its stop cut
+    await screenshot(phone, "device-bot-phone-5-lost");
+    await lost.locator('[data-desk-ask-choice="0"]').tap();
+    await expect(thread.locator("[data-conversation-text]").filter({ hasText: "Done" })).toBeVisible({ timeout: 30_000 }); // wait-ok: the same message goes again and the seat answers
+  } finally {
+    await context?.close();
+    stack?.stop();
+    await relay.stop();
   }
 });

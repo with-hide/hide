@@ -42,11 +42,11 @@ export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, no
       };
     }
     case "device-drop":
-      return { ...again, at: at(3), ask: null, row: { ...led("working", BUILD_AWAY), mark: "waiting", replies: 1, summary: "시작했어요", reconnecting: { device_id: MINI, device: "맥미니" } }, items: [says(2, 2, "시작했어요. 20분쯤 걸려요.")] };
+      return { ...again, at: at(3), ask: null, row: { ...led("thinking", BUILD_AWAY), mark: "waiting", replies: 1, summary: "시작했어요", reconnecting: { device_id: MINI, device: "맥미니" } }, items: [says(2, 2, "시작했어요. 20분쯤 걸려요.")] };
     case "device-lost":
       return {
-        ...again, at: at(33), ask: { ...ask(9, { kind: "bot", line: "빌드가 하던 일이 중간에 멈췄어요." }, 1), lost: { at_unix_ms: at(1) } }, row: { ...led("asking"), mark: "turn", replies: 1 },
-        items: [says(2, 32, "시작했어요. 20분쯤 걸려요."), { kind: "ask", id: 9, question: "빌드가 하던 일이 중간에 멈췄어요.", choices: ["이어서 시키기", "그만하기"], session: null, at_ms: at(1), answer: null, bot: BUILD_BOT, lost: { at_unix_ms: at(1) } }],
+        ...again, at: at(33), ask: { ...ask(9, { kind: "bot", line: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?" }, 1), lost: { at_unix_ms: at(1) } }, row: { ...led("asking"), mark: "turn", replies: 1 },
+        items: [says(2, 32, "시작했어요. 20분쯤 걸려요."), { kind: "ask", id: 9, question: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?", choices: ["이어서 시키기", "그만하기"], session: null, at_ms: at(1), answer: null, bot: BUILD_BOT, lost: { at_unix_ms: at(1) } }],
       };
     case "device-refused":
       return { ...again, at: at(3), ask: null, row: { ...led("done", { ...BUILD, unreachable: "update_needed" }), mark: "quiet", replies: 1, summary: "시작했어요" }, items: [says(2, 2, "시작했어요. 20분쯤 걸려요."), mine(3, 1, "끝나면 크기도 알려 줘"), { kind: "notice", id: 4, notice: "bot_refused", agent: null, detail: "update_needed", bot: BUILD_BOT }] };

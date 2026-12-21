@@ -1657,7 +1657,7 @@ describe("Hide Bot's room", () => {
   // that device is away, since the core keeps the message for it; the empty box only says when it goes.
   it("sends a reply to a bot whose device is away, and keeps the words of one the core has no room for", async () => {
     const build = { id: "core:mini:bot:b2", device_id: "mini", device: "Mac mini", name: "Build" };
-    const led = thread([], { row: { lead: build.id, participants: [{ bot: build.id, role: "lead", state: "working" }], device_bots: [{ ...build, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } } });
+    const led = thread([], { row: { lead: build.id, participants: [{ bot: build.id, role: "lead", state: "thinking" }], device_bots: [{ ...build, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } } });
     await render(desk(), undefined, led);
     expect(document.body.querySelector<HTMLElement>(`${OPEN} [aria-placeholder]`)?.getAttribute("aria-placeholder")).toBe("Goes to Mac mini once it is connected");
     await act(async () => setReplyDraft("Clear it and run again"));
@@ -1684,6 +1684,25 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-line-action='cancel']")).toBeNull();
     const menu = threadRowMenu(threadRowOf(away, 2), clientI18n.t);
     expect(menu.filter((entry) => entry.id === "stop" || entry.id === "cancel").map((entry) => [entry.id, entry.unavailable === null])).toEqual([["stop", true], ["cancel", false]]);
+  });
+
+  it("stops the turn that waits on a card of a bot of another device, and offers no ■ for what it left running or only asked", async () => {
+    const build = { id: "core:mini:bot:b2", device_id: "mini", device: "Mac mini", name: "Build" };
+    const at = (state: "asking" | "working", items: DeskItem[] = []) => thread(items, { state, row: { lead: build.id, participants: [{ bot: build.id, role: "lead", state }], device_bots: [build] } });
+    const stop = () => document.body.querySelector(`${OPEN} [data-desk-composer-stop]`);
+    const menuStops = (of: Thread) => threadRowMenu(threadRowOf(of, 2), clientI18n.t).find((entry) => entry.id === "stop")!.unavailable === null;
+    const card: DeskItem = { kind: "approval", id: 9, card: "command", command: "make", folder: "/w", reason: null, options: [], state: "waiting", chosen: null, refusal: null, bot: build.id };
+    const waits = at("asking", [card]);
+    await render(desk(), undefined, waits);
+    const section = useShellStore.getState().deskThreads!;
+    await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:1:9", thread: 1, bot: "hide", title: "Build", since_unix_ms: 1, ask: { kind: "approval", card: "command" }, asker: build.id, device_bot: build }] } }));
+    expect(stop()).not.toBeNull();
+    expect(menuStops(waits)).toBe(true);
+    for (const rest of [at("working"), at("asking")]) {
+      await show(desk(), rest);
+      expect(stop()).toBeNull();
+      expect(menuStops(rest)).toBe(false);
+    }
   });
 
   it("lets a reply the agent could not take go from the box, since the core keeps it first in the held line (B6)", async () => {

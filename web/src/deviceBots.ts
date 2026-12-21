@@ -7,7 +7,7 @@ import type { TFunction } from "i18next";
 import type { DeskBotFaceOf } from "./components/bot-mark";
 import type { MessageKey } from "./i18n/catalogs";
 import { withParticle } from "./i18n/particle";
-import type { DeskBotUnreachable, DeskDeviceBot, DeskThreadRow } from "./snapshot";
+import type { DeskBotUnreachable, DeskDeviceBot, DeskItem, DeskLostWork, DeskThreadRow } from "./snapshot";
 
 type T = TFunction<"translation">;
 
@@ -113,9 +113,22 @@ export function workUnheard(row: WorkRow, seat: string): boolean {
 }
 
 /**
- * Whether a bot of another device has work of the thread under way or waiting there: a stop ends it on both (■ and the
- * menu's), while `취소`, which takes back a thread still waiting for a seat of this machine, has nothing to take back.
+ * Whether a bot of another device has work of the thread that a stop ends there (■ and the menu's), while `취소`, which
+ * takes back a thread still waiting for a seat of this machine, has nothing to take back: its turn, a message of it that
+ * waits, or an `approval` of its that stands, which holds its turn. A question it asked, or work it left running after its
+ * turn (`working`), leaves no turn to stop, as with this machine's bots.
  */
-export function deviceAtWork(row: WorkRow): boolean {
-  return row.participants?.some((one) => (one.state === "thinking" || one.state === "waiting" || one.state === "working") && row.device_bots?.some((bot) => bot.id === one.bot)) === true;
+export function deviceAtWork(row: WorkRow, approval = false): boolean {
+  return row.participants?.some((one) => (one.state === "thinking" || one.state === "waiting" || (approval && one.state === "asking")) && row.device_bots?.some((bot) => bot.id === one.bot)) === true;
+}
+
+/**
+ * Whose question card `item` of a thread is and whether Hide asks it about lost work, read from the card itself: a phone's
+ * page is told what waits without either (`question`), and words its line as the desktop's (`deskAskLine`).
+ */
+export function askedOnDevice(item: number | null, items: readonly DeskItem[], row: DeviceRow | null): { device_bot?: DeskDeviceBot; lost?: DeskLostWork } {
+  const card = item === null ? undefined : items.find((one) => one.id === item);
+  if (card?.kind !== "approval" && card?.kind !== "ask") return {};
+  const bot = row?.device_bots?.find((one) => one.id === card.bot);
+  return { ...(bot ? { device_bot: bot } : {}), ...(card.kind === "ask" && card.lost ? { lost: card.lost } : {}) };
 }

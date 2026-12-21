@@ -814,7 +814,7 @@ export function DeskApprovalCard({ item, place = null, waits = null, size = "com
       <p className="flex min-w-0 items-center gap-xs text-micro text-muted-foreground" title={item.command} data-desk-item="approval" data-desk-approval={item.state} data-desk-approval-answered={item.state} data-desk-approval-chosen={item.chosen ?? undefined}>
         <Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" data-desk-approval-card={item.card} />
         {/* An option Hide has no word for reads as the agent named it. */}
-        <span className="shrink-0">{item.chosen === "other" && item.answer ? item.answer : t(answeredWord(item))}</span>
+        <span className="shrink-0">{item.chosen === "other" && item.answer ? item.answer : t(place && item.state === "closed" ? "deviceBot.approval.closed" : answeredWord(item))}</span>
         <span aria-hidden="true">·</span>
         <span className="min-w-0 truncate font-mono">{item.command}</span>
       </p>
@@ -826,7 +826,7 @@ export function DeskApprovalCard({ item, place = null, waits = null, size = "com
       <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state} data-desk-approval-elsewhere="true">
         <p className="flex min-w-0 items-baseline gap-sm">
           <span className="shrink-0 text-micro font-semibold text-warning" data-desk-approval-kind-label={item.card}>{t(APPROVAL_CARD[item.card])}</span>
-          <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
+          <span className={cn("min-w-0 font-medium text-foreground", place ? "break-keep" : "truncate")}>{title}</span>
         </p>
         <ApprovalCommand command={item.command} />
         {place ? <ApprovalFact label={t("deviceBot.approval.device")} value={place.device} tag="device" /> : null}
@@ -841,7 +841,7 @@ export function DeskApprovalCard({ item, place = null, waits = null, size = "com
     <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state}>
       <p className="flex min-w-0 items-baseline gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning" data-desk-approval-kind-label={item.card}>{t(APPROVAL_CARD[item.card])}</span>
-        <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
+        <span className={cn("min-w-0 font-medium text-foreground", place ? "break-keep" : "truncate")}>{title}</span>
       </p>
       <div className={cn("flex min-w-0 flex-col gap-xs", waits !== null && "opacity-(--opacity-dimmed)")}>
       <ApprovalCommand command={item.command} />
