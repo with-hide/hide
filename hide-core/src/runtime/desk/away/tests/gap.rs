@@ -791,10 +791,17 @@ fn a_hide_that_starts_tells_its_bots_once_it_takes_a_message_for_them() {
     );
     agent_is(crate::model::DeskAgentState::Ready);
     assert!(told().is_some_and(|bots| bots.iter().any(|bot| bot.name == "빌드")));
-    assert!(matches!(
-        Pair::hand(&pair.mini, &mac_key(), &first[0]),
-        Some(CoreMessage::BotTaken { .. })
-    ));
+    // Sent again on each telling of the list, it is the same message: taken
+    // once, its turn started once.
+    for _ in 0..2 {
+        assert!(matches!(
+            Pair::hand(&pair.mini, &mac_key(), &first[0]),
+            Some(CoreMessage::BotTaken { .. })
+        ));
+    }
+    pair.carry();
+    assert!(pair.mini.sent().text.contains("끝나면 크기도 알려 줘"));
+    assert_eq!(pair.mini.turns(), 0, "one turn");
 }
 
 /// The MacBook's Hide has only started: a call the bot at work there makes

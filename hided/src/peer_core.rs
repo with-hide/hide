@@ -3322,6 +3322,35 @@ mod tests {
                 })
             })
             .await;
+        // Answered, it waits no more, so a list told again sends nothing.
+        lock(&pair.mac_core.bots).insert(pair.pc_key.clone(), BotOutbox::default());
+        lock(&pair.pc_core.bots).insert(
+            pair.mac_key.clone(),
+            BotOutbox {
+                bots: Some(vec![a_bot("밤 빌드")]),
+                messages: Vec::new(),
+            },
+        );
+        pair.pc_service.outbox_moved();
+        pair.mac_core
+            .until("the renamed bot", |core| {
+                lock(&core.bot_messages).iter().any(|(_, message)| {
+                    *message
+                        == CoreMessage::Bots {
+                            bots: vec![a_bot("밤 빌드")],
+                        }
+                })
+            })
+            .await;
+        pair.mac_service.outbox_moved();
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("a letter's answer after it", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        assert_eq!(heard(&pair.pc_core), 2);
     }
 
     /// PRD bot-other-device 5: a message to a bot goes again under the same id

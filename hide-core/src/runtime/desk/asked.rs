@@ -448,6 +448,9 @@ impl Runtime {
 
     /// Whether a message to one of this machine's bots would still be refused
     /// as [`STARTING`]: its Hide has just started and reads their agents.
+    /// It ends: the kit's first check answers, and the worker's first look
+    /// tells a state for every agent, none of them `Checking`, and for one it
+    /// was installing then, once that install ends (`worker::check`, `look`).
     fn desk_bots_starting(&self) -> bool {
         self.desk
             .bots
