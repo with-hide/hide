@@ -7,6 +7,7 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import { rowBot, rowBotFace } from "../../deskBots";
+import { deviceAtWork } from "../../deviceBots";
 import { threadRowReference } from "../../agentReference";
 import { threadQuote } from "../../deskQuote";
 import { botBox } from "../../deskBoxes";
@@ -29,7 +30,7 @@ type DeleteFailure = "thread" | "sessions";
 export type ThreadRowAction = "open" | "repeat" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
 type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
-  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending" | "source">>;
+  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending" | "source" | "participants" | "device_bots" | "reconnecting">>;
 
 /**
  * What a bot's lasting conversation leaves out where it stands in a list as its bot's own work (operator 2026-12-18):
@@ -57,8 +58,8 @@ function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterface
     // The words a session row's `이름·ID 복사` copies, in a thread's shape, which an agent reads with `hide thread read`.
     { id: "reference", label: t("panes.menu.copyReference"), unavailable: null },
     { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
-    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" ? null : t("deskBots.row.stopNone"), separated: true },
-    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" ? null : t("deskBots.row.cancelNone") },
+    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" || deviceAtWork(row) ? null : t("deskBots.row.stopNone"), separated: true },
+    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" && !deviceAtWork(row) ? null : t("deskBots.row.cancelNone") },
     { id: "delete", label: t("deskBots.row.delete"), unavailable: null, separated: true, destructive: true },
   ];
 }

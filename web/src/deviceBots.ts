@@ -17,6 +17,9 @@ export type TalkBotFace = DeskBotFaceOf & { id: string; device?: string; device_
 /** What a thread's row says of the devices its bots live on. */
 export type DeviceRow = Pick<DeskThreadRow, "device_bots" | "reconnecting">;
 
+/** And of what each bot taking part does. */
+export type WorkRow = DeviceRow & Pick<DeskThreadRow, "participants">;
+
 /** A device's bot in the shape every face and name is drawn from: with no look it is that device's default bot, which wears Hide's icon. */
 export function deviceBotFace(bot: DeskDeviceBot): TalkBotFace {
   return { id: bot.id, name: bot.name, default: bot.look == null, look: bot.look ?? null, photo: null, device: bot.device, device_id: bot.device_id, role: bot.role ?? null, ...(bot.unreachable ? { unreachable: bot.unreachable } : {}) };
@@ -104,7 +107,15 @@ export function seatAway(row: DeviceRow, seat: string): string | null {
 }
 
 /** Whether the work a thread's row says goes on is only the away device's, which nothing is heard of meanwhile: the drop line stands for it, and a bot of a device that is here keeps its working line. */
-export function workUnheard(row: DeviceRow & Pick<DeskThreadRow, "participants">, seat: string): boolean {
+export function workUnheard(row: WorkRow, seat: string): boolean {
   const away = row.device_bots?.filter((bot) => bot.unreachable === "not_connected").map((bot) => bot.id) ?? [];
   return away.includes(seat) && !row.participants?.some((one) => !away.includes(one.bot) && (one.state === "working" || one.state === "thinking"));
+}
+
+/**
+ * Whether a bot of another device has work of the thread under way or waiting there: a stop ends it on both (■ and the
+ * menu's), while `취소`, which takes back a thread still waiting for a seat of this machine, has nothing to take back.
+ */
+export function deviceAtWork(row: WorkRow): boolean {
+  return row.participants?.some((one) => (one.state === "thinking" || one.state === "waiting" || one.state === "working") && row.device_bots?.some((bot) => bot.id === one.bot)) === true;
 }

@@ -4,11 +4,25 @@
 
 import { expect } from "@playwright/test";
 import { spawn } from "node:child_process";
+import { createSocket } from "node:dgram";
 import { WebSocket } from "ws";
 import { ownUntilWorkerExit } from "./worker-owned";
 
-/** What makes a fixture daemon a machine of its own named `machine` that pairs on loopback only: a direct peer address and a relay no one answers. */
-export const loopbackMachine = (machine: string) => ({ HIDE_MACHINE_ID: machine, HIDE_PEER_DIRECT: "127.0.0.1:0" });
+/**
+ * What makes a fixture daemon a machine of its own named `machine` that pairs on loopback only: a direct peer address and a
+ * relay no one answers. `port` 0 takes a new one at each start; one that is to be found again after a restart, with no relay
+ * and no local search to say where it went, keeps the port it was paired at (`freePeerPort`).
+ */
+export const loopbackMachine = (machine: string, port = 0) => ({ HIDE_MACHINE_ID: machine, HIDE_PEER_DIRECT: `127.0.0.1:${port}` });
+
+/** A loopback UDP port nothing holds now. */
+export async function freePeerPort(): Promise<number> {
+  const socket = createSocket("udp4");
+  await new Promise<void>((resolve, reject) => { socket.once("error", reject); socket.bind(0, "127.0.0.1", resolve); });
+  const { port } = socket.address();
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
 
 /** `guest`, the environment of the Hide whose `hide` is `cli`, opens the devices of `host` from here on: the same share and answer events and terminal confirmation as pairing's wire contract. */
 export async function pairHides(host: { origin: string; token: string }, cli: string, guest: NodeJS.ProcessEnv): Promise<void> {

@@ -6,7 +6,7 @@ import { bundledExecutable } from "./bundled-app";
 import { startFixture } from "./engine-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
 import { startHided, type Daemon } from "./hided-fixture";
-import { loopbackMachine, pairHides } from "./pair-hides";
+import { freePeerPort, loopbackMachine, pairHides } from "./pair-hides";
 import { fixtureHomeEnv, inheritedFixtureEnv } from "./platform-fixture";
 import { afterCleanup } from "./worker-owned";
 import { enterWorkspace, screenshot } from "./wire";
@@ -62,14 +62,14 @@ async function startPaired(page: Page) {
   const stops: (() => void)[] = [];
   const stop = () => { for (const one of stops.splice(0).reverse()) one(); };
   try {
-    const start = async (machine: string) => {
+    const start = async (machine: string, port = 0) => {
       const engine = await startFixture({ agents: false });
       stops.push(engine.stop);
-      const { daemon } = await prepareBotSeat(engine, await startHided(engine, machine, undefined, loopbackMachine(machine), true));
+      const { daemon } = await prepareBotSeat(engine, await startHided(engine, machine, undefined, loopbackMachine(machine, port), true));
       stops.push(daemon.stop);
       return { engine, daemon };
     };
-    const there = await start(THERE);
+    const there = await start(THERE, await freePeerPort());
     const here = await start(HERE);
     const other = await page.context().newPage();
     await other.goto(`${there.daemon.origin}/#token=${there.daemon.token}`);
@@ -146,12 +146,10 @@ test("a message to a bot whose device is away waits for it and goes once, while 
   const stack = await startPaired(page);
   try {
     const { here, build } = stack;
-    const { side } = await callBuild(page, here, build, "1.6 빌드 다시 돌려 줘");
+    const { line, side } = await callBuild(page, here, build, "1.6 빌드 다시 돌려 줘");
+    const thread = Number(await line.getAttribute("data-desk-line"));
     const box = side.locator("[data-desk-composer-input]");
-    const read = async () => {
-      const [row] = (await deskCall({ page, daemon: here }, { threads: { bot: "hide", outside: false, find: "", from: null } })).rows as { number: number }[];
-      return (await deskCall({ page, daemon: here }, { read: { thread: row!.number } })) as unknown as DeskThreadPage;
-    };
+    const read = async () => (await deskCall({ page, daemon: here }, { read: { thread } })) as unknown as DeskThreadPage;
     const answers = async (bot: (id: string | undefined) => boolean) => (await read()).items.filter((item) => item.kind === "reply" && bot(item.bot)).length;
     const fromBuild = () => answers((id) => id === build.id);
     await stack.away(async () => {
@@ -163,6 +161,7 @@ test("a message to a bot whose device is away waits for it and goes once, while 
       await expect(side.locator("[data-desk-message-mine]").filter({ hasText: "끝나면 크기도 알려 줘" })).toBeVisible();
       await expect(box).toHaveText("");
       await expect(side.locator("[data-desk-drop]")).toBeVisible();
+      await expect(line.locator("[data-desk-line-action]"), "nothing to press while it waits").toHaveCount(0);
       await screenshot(page, "device-bot-4-away");
       // A bot of this computer named meanwhile answers with the other device still stopped.
       await page.keyboard.type("@Hide");

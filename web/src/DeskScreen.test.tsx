@@ -13,6 +13,7 @@ import { DeskScreen, DeskSettingsPage } from "./DeskScreen";
 import { BotWindows } from "./BotWindows";
 import { clientI18n } from "./i18n/translator";
 import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadAsk, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, DetailItem, InputQueueCleared, Mission, SnapshotRest } from "./snapshot";
+import { threadRowMenu } from "./components/desk/thread-row-menu";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { installKeyboard } from "./keyboard";
@@ -1668,6 +1669,21 @@ describe("Hide Bot's room", () => {
     await press(`${OPEN} [data-desk-composer-send]`);
     expect(replyDraft().text).toBe("And the size");
     expect(document.body.querySelector(OPEN)?.textContent).toContain("The waiting line is full");
+  });
+
+  it("stops a bot of another device at work with ■, and with the thread's menu while that device is away", async () => {
+    const build = { id: "core:mini:bot:b2", device_id: "mini", device: "Mac mini", name: "Build" };
+    const led = (state: "thinking" | "waiting", over: Partial<DeskThreadRow> = {}) => thread([], { state, row: { lead: build.id, participants: [{ bot: build.id, role: "lead", state }], device_bots: [build], ...over } });
+    await render(desk(), undefined, led("thinking"));
+    await press(`${OPEN} [data-desk-composer-stop]`);
+    expect(stops()).toEqual([{ thread: 1 }]);
+    const away = led("waiting", { device_bots: [{ ...build, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "Mac mini" } });
+    await show(desk(), away);
+    expect(document.body.querySelector(`${OPEN} [data-desk-composer-stop]`), "the frame's box keeps its send").toBeNull();
+    // `취소` takes back a thread waiting for a seat here; the core refuses it for this one, so its line offers none.
+    expect(document.body.querySelector("[data-desk-line-action='cancel']")).toBeNull();
+    const menu = threadRowMenu(threadRowOf(away, 2), clientI18n.t);
+    expect(menu.filter((entry) => entry.id === "stop" || entry.id === "cancel").map((entry) => [entry.id, entry.unavailable === null])).toEqual([["stop", true], ["cancel", false]]);
   });
 
   it("lets a reply the agent could not take go from the box, since the core keeps it first in the held line (B6)", async () => {

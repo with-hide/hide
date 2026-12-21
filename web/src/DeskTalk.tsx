@@ -15,7 +15,7 @@ import { AuthorFace, authorKey, authorMine, postName } from "./components/desk/p
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { asksIn, boxWords, seatBot, type MentionPlace } from "./botTalk";
-import { deviceLine, seatAway, workUnheard } from "./deviceBots";
+import { deviceAtWork, deviceLine, seatAway, workUnheard } from "./deviceBots";
 import { askerOf, TalkBar, talkMore, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
@@ -465,7 +465,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const cleared = page?.queued_cleared ?? null;
   // Waiting messages stand where they will go, dimmed (frame ④); a line ■ stopped or a refusal holds keeps the line's own controls.
   const quietLine = !paused && !held;
-  const answering = live !== null;
+  // A bot of another device writes nothing here while it works; ■ stops it there, and while that device is away the thread's menu does.
+  const answering = live !== null || (row !== null && !row.reconnecting && deviceAtWork(row));
   // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);

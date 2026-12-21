@@ -103,7 +103,7 @@ A person's `@` or a bot's call of one that cannot be reached is refused with not
 A message its device refused after it was sent stands as `bot_refused` with the bot and the reason, and a call's count goes back to the bot that made it.
 Its reply is its words; the steps of its turn and the files it opened stay on its device, and a file of a message reaches it by name alone.
 An approval its agent needs there is refused at once and `hide thread ask` there does not cross, until both stand in the thread as cards; the bot is told so and says in its reply what it could not do.
-■ in the thread stops it on its device, and deleting the thread lets its seat there go, once the two are connected.
+■ in the thread stops it on its device, as `멈추기` in the thread's menu does while that device is away, and deleting the thread lets its seat there go, once the two are connected; `취소`, which takes back a thread waiting for a seat of this machine, stands on none of its lines (`deviceAtWork` in `web/src/deviceBots.ts`).
 
 The desktop and the phone draw it with the parts and rules of any bot in a thread, found by its id in one lookup over this machine's bots, the thread's own `device_bots`, which keep one that left, and the menu's (`useTalkBots` in `web/src/components/desk/bot-talk.tsx`; `web/src/deviceBots.ts` decides every word; Doop page `다른 기기 봇과 대화 (12-21)`, frames 1-5).
 Its device's name stands beside its own over each message (`빌드 맥미니 16:03`), and a head, a line and a list say it as `맥미니의 빌드`, which is all a head says after `#n` while it leads the thread alone.
