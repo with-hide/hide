@@ -60,10 +60,11 @@ The footer draws up to three pinned account windows at its left edge, and, while
 It stays at the sidebar's foot whatever list the sidebar shows, a device's or a tool's, empty or full: the list's slot fills the column above it (`data-sidebar-list` in `web/src/sidebar.tsx`), so no list moves it.
 Defaults pin the weekly window of each agent that is on by default and reports one (Claude Code and Codex), leaving a slot for the operator's own pin.
 Each chip shows the agent mark and its rounded percent, naming the window when the agent has multiple visible chips.
-A numberless not-started or expired chip always names its window.
+A numberless not-started, expired or unreadable chip draws its mark dimmed and always names its window.
 Each chip has its own accessible name with agent, window and value.
 Success is below 70%, warning starts at 70%, danger at 90%.
 Loading or unavailable agents collapse their pins into one dimmed mark; recent stale and fallback readings keep their values until the reset.
+An agent that answered keeps a chip for each pinned window it could not read, every one of them included, with `Unavailable` in its accessible name.
 At narrow widths the footer wraps rather than clipping its controls.
 
 Any chip opens the 320-wide Usage popover above the footer.

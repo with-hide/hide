@@ -30,7 +30,7 @@ async function renderTab(agents: AgentUsage[], pinned: UsagePreferences["pinned"
 }
 
 // docs/ui-behavior/settings.md, Usage settings: a window that could not be read keeps its row for every agent with limits.
-it.each(["claude", "antigravity"])("lets the operator switch off %s's pinned week that could not be read", async (agent) => {
+it.each(["claude", "agy"])("lets the operator switch off %s's pinned week that could not be read", async (agent) => {
   const tab = await renderTab([unreadableWeek(agent)], [{ agent, window: "weekly" }]);
   try {
     expect(tab.row(agent).textContent).toContain("Unavailable");
