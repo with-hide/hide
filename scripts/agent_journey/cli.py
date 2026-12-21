@@ -59,7 +59,7 @@ SYSTEM_NAMES = {"darwin": "macOS", "linux": "Linux", "win32": "Windows"}
 # The daemon's tree holds the agent under measurement twice at most, a fork
 # beside its source (the `fork` cell; Journey.close ends every other pane
 # before the next start), each with an agent's limits (Limits). One Codex
-# 0.163.0 holds about 1 GB on its own and 1.7 GB while it first downloads its
+# 0.163.0 holds about 1 GB on its own and 1.8 GB while it first downloads its
 # plugin catalog (with-hide/hide#4298), so a fork and its source passed a single
 # agent's 2 GiB and ended the daemon under every later agent (with-hide/hide#3514).
 SESSIONS_AT_ONCE = 2
