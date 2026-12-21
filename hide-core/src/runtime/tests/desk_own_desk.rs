@@ -2086,6 +2086,19 @@ fn a_bots_open_with_no_screen_attached_leaves_its_desk_as_it_was() {
     let desk = runtime.front_desk_key();
     assert!(unseen(&runtime, &desk, &page.view_id));
     assert_eq!(runtime.outside_grants().get(grant), Some(&true));
+    // The phone's 볼 것 of the thread names it as the bot's own open.
+    runtime.compose_desk_jobs();
+    runtime.compose_desk_threads();
+    let thread = runtime.test_thread();
+    let looks = runtime.thread_looks(thread).expect("its thread");
+    assert!(
+        looks.views.iter().any(|view| view.unseen
+            && view
+                .external
+                .as_ref()
+                .is_some_and(|file| file.grant == grant && file.agent_opened)),
+        "{looks:?}"
+    );
 }
 
 /// A window naming a desk starts its count of opens there again
