@@ -44,6 +44,9 @@ The messages travel on the `core` stream both already hold ([ADR 0041, The two c
 Every message with an id waits in its sender's own thread files until it is answered, and goes again after 30 seconds or on the next stream, as a letter does.
 A reader answers only once what it made of the message is on its disk, and knows an id it took before, so a message that comes twice starts work once and a reply that comes twice is placed once.
 A message is worded from the thread each time it is sent, never stored a second time.
+A stop is applied once: what a person writes after it is sent only when the stop was taken, and the seat keeps the stop applied last (`AskedSeat::stopped`), so the same one read again leaves later work alone.
+A thread's words and its line are two files, written in that order, so what came is known by the words too when a start finds the line without it: a message by its id as its writer's retry key (`ThreadBody::sent_with`), a reply by `ThreadBody::heard`.
+A refusal names a code (`bots::valid_code`); anything else a peer sends in its place is read as `invalid_response`, and is neither shown, handed to an agent nor logged.
 
 ### Calling, counting and refusing
 

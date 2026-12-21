@@ -705,6 +705,7 @@ fn bots_shape() -> Value {
         "max_options": bots::MAX_OPTIONS,
         "max_cards": bots::MAX_CARDS,
         "max_answer_bytes": bots::MAX_ANSWER_BYTES,
+        "max_code_bytes": bots::MAX_CODE_BYTES,
     })
 }
 

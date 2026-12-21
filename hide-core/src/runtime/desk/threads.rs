@@ -1019,7 +1019,8 @@ impl Threads {
         let gone: Vec<u64> = swept
             .iter()
             .flat_map(|line| {
-                std::iter::once(line.number).chain(line.guest.as_ref().map(|guest| guest.line))
+                std::iter::once(line.number)
+                    .chain(line.guest.as_ref().and_then(|guest| guest.seat_line()))
             })
             .collect();
         let stays_over = swept.len() < over;
@@ -4054,6 +4055,7 @@ mod tests {
                 conversation: crate::desk::Conversation::default(),
                 queued: Vec::new(),
                 settled_ask: 0,
+                heard: Vec::new(),
             };
             let source =
                 (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);

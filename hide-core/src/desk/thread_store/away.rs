@@ -180,6 +180,20 @@ pub(crate) struct AskedSeat {
     /// The messages it was handed, oldest first, at most [`ASKED_KEPT`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<AskedSaid>,
+    /// The stop applied last, by its message id: the same one read again
+    /// stops nothing that came after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
+}
+
+/// The reply of a bot of another device a thread's words hold already.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct HeardReply {
+    /// The message it answers, by its id on the wire.
+    pub said: String,
+    /// The item it is; none for a turn that wrote nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
 
 /// One message a hidden seat was handed.
@@ -277,6 +291,7 @@ mod tests {
             seat: "s1".into(),
             thread: 151,
             said: Vec::new(),
+            stopped: None,
         };
         for n in 0..ASKED_KEPT {
             assert!(seat.keep(format!("m{n}"), n as u64));

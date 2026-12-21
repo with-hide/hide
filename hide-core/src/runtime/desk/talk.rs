@@ -1127,6 +1127,7 @@ impl Runtime {
             conversation: crate::desk::Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            heard: Vec::new(),
         };
         let seat_line = self.desk.threads.create(line, body);
         if let Some(line) = self.desk.threads.line_mut(host) {
@@ -1744,7 +1745,9 @@ impl Runtime {
         bot: &str,
         said: &crate::desk::thread_store::away::AwaySaid,
     ) -> Option<hide_peer_protocol::bots::Said> {
-        use hide_peer_protocol::bots::{MAX_NAME_CHARS, MAX_PROMPT_BYTES, MAX_WORDS_BYTES, words};
+        use hide_peer_protocol::bots::{
+            MAX_NAME_CHARS, MAX_PROMPT_BYTES, MAX_WORDS_BYTES, label, words,
+        };
         let route = if line.lead.as_deref() == Some(bot) {
             Route::Lead
         } else {
@@ -1762,7 +1765,7 @@ impl Runtime {
             from: match &handed.author {
                 DeskThreadOpener::Bot { id, name } => Some(hide_peer_protocol::bots::Speaker {
                     id: id.clone(),
-                    name: words(name, MAX_NAME_CHARS),
+                    name: label(name, MAX_NAME_CHARS),
                 }),
                 _ => None,
             },

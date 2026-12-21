@@ -24,7 +24,17 @@ use crate::workspace_control::Caller;
 /// The hidden seats kept for the threads of other devices, together. Past it
 /// the one that rested longest goes; with every one at work a new one is
 /// refused `desk_posts_full`.
-const ASKED_SEATS_MAX: usize = crate::desk::thread_store::MAX_THREADS;
+pub(super) const ASKED_SEATS_MAX: usize = crate::desk::thread_store::MAX_THREADS;
+
+/// Why another device refused something, as the code it named: a peer's own
+/// words are neither shown, handed to an agent nor logged.
+fn told_code(code: &str) -> &str {
+    if bots::valid_code(code) {
+        code
+    } else {
+        "invalid_response"
+    }
+}
 
 /// A failure of this machine's own store, which says nothing of a message:
 /// it is not answered, and comes again.
@@ -83,7 +93,7 @@ impl AskedCall {
             .map_err(|code| match code.as_str() {
                 // The call may have been counted: the same intent answers it.
                 "delivery_timeout" => "machine_unavailable".to_owned(),
-                _ => code,
+                code => told_code(code).to_owned(),
             })
     }
 }
@@ -126,7 +136,7 @@ impl Runtime {
             .take(bots::MAX_BOTS)
             .map(|bot| Bot {
                 id: bot.id.clone(),
-                name: bots::words(&bot.name, bots::MAX_NAME_CHARS),
+                name: bots::label(&bot.name, bots::MAX_NAME_CHARS),
                 look: (!bot.is_default()).then(|| bot.face()).and_then(|face| {
                     Some(bots::Look {
                         animal: word(serde_json::to_value(face.animal))?,
@@ -135,7 +145,7 @@ impl Runtime {
                 }),
                 role: bot
                     .role()
-                    .map(|role| role.chars().take(bots::MAX_ROLE_CHARS).collect()),
+                    .map(|role| bots::label(&role, bots::MAX_ROLE_CHARS)),
             })
             .collect()
     }
@@ -207,7 +217,7 @@ impl Runtime {
         let label = |value: &Option<String>| {
             value
                 .as_deref()
-                .map(|value| bots::words(value, bots::MAX_NAME_CHARS))
+                .map(|value| bots::label(value, bots::MAX_NAME_CHARS))
         };
         SeatNow {
             state,
@@ -270,6 +280,31 @@ impl Runtime {
             return Err("desk_threads_unreadable".into());
         }
         let bot = self.desk.bots.live(Some(&said.bot))?.id.clone();
+        // Its words stand in the seat's file, and a stop came before the
+        // index said so: it is known again, and never placed twice.
+        if let Some(line) = known
+            && let Some(item) = self
+                .desk
+                .threads
+                .body(line)
+                .and_then(|body| body.sent_with(&writer_of(said), id))
+            && let Some(asked) = self
+                .desk
+                .threads
+                .line_mut(line)
+                .and_then(|line| line.asked.as_mut())
+        {
+            if !asked.keep(id.to_owned(), item) {
+                return Err("desk_queued_full".into());
+            }
+            self.desk_changed();
+            return Ok(self
+                .desk
+                .threads
+                .changed_written(line)
+                .into_iter()
+                .collect());
+        }
         let line = match known {
             Some(line) => {
                 let runs = self
@@ -335,14 +370,9 @@ impl Runtime {
                 ask: None,
                 way: None,
                 surface: None,
-                author: match &said.from {
-                    Some(from) => DeskThreadOpener::Bot {
-                        id: from.id.clone(),
-                        name: from.name.clone(),
-                    },
-                    None => DeskThreadOpener::default(),
-                },
-                intent: None,
+                author: writer_of(said),
+                // Kept with its words, in one write.
+                intent: Some(id.to_owned()),
                 context: None,
                 pick: None,
                 spoken: false,
@@ -414,6 +444,7 @@ impl Runtime {
                 seat: seat.to_owned(),
                 thread,
                 said: Vec::new(),
+                stopped: None,
             }),
             model: selection.model,
             effort: selection.effort,
@@ -434,6 +465,7 @@ impl Runtime {
             conversation: crate::desk::Conversation::default(),
             queued: Vec::new(),
             settled_ask: 0,
+            heard: Vec::new(),
         };
         let number = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(number, agent);
@@ -476,12 +508,14 @@ impl Runtime {
         Ok(())
     }
 
-    /// Device `key` stops its hidden seat `seat`: the turn under way and what
-    /// waits behind it; with `gone` the seat goes, its thread being gone
-    /// there. A seat this machine does not have is stopped already.
+    /// Stop `id` of device `key` for its hidden seat `seat`: the turn under
+    /// way and what waits behind it; with `gone` the seat goes, its thread
+    /// being gone there. A seat this machine does not have is stopped already,
+    /// and a stop applied before stops nothing that came after it.
     pub(super) fn desk_asked_stop(
         &mut self,
         key: &str,
+        id: &str,
         seat: &str,
         gone: bool,
     ) -> Result<Vec<Written>, String> {
@@ -489,6 +523,15 @@ impl Runtime {
         let Some(line) = self.desk_asked_thread(key, seat) else {
             return Ok(Vec::new());
         };
+        let applied = self
+            .desk
+            .threads
+            .line(line)
+            .and_then(|line| line.asked.as_ref())
+            .is_some_and(|asked| asked.stopped.as_deref() == Some(id));
+        if applied && !gone {
+            return Ok(self.desk.threads.save_index_written().into_iter().collect());
+        }
         let written = if gone {
             self.desk_threads_leave(&[line], super::seats::Close::ThreadDeleted)
                 .unwrap_or_default()
@@ -513,6 +556,9 @@ impl Runtime {
             self.desk_stop(line);
             if let Some(held) = self.desk.threads.line_mut(line) {
                 held.paused = false;
+                if let Some(asked) = &mut held.asked {
+                    asked.stopped = Some(id.to_owned());
+                }
             }
             self.desk
                 .threads
@@ -921,13 +967,26 @@ impl Runtime {
         granted: bool,
         message: &CoreMessage,
     ) -> Option<Result<Vec<Written>, String>> {
+        if message
+            .bot_message_id()
+            .is_some_and(|id| !bots::valid_id(id))
+        {
+            // Nothing of it is kept, answered or logged: its id is its
+            // sender's own words.
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.bot_message_unnamed",
+                "peer": key.get(..16).unwrap_or(key),
+            }));
+            return None;
+        }
         Some(match message {
             CoreMessage::BotTaken { id } => {
                 self.desk_bot_acked(key, id, None);
                 return None;
             }
             CoreMessage::BotRefused { id, reason } => {
-                self.desk_bot_acked(key, id, Some(reason));
+                self.desk_bot_acked(key, id, Some(told_code(reason)));
                 // A message this side took and could not start is refused
                 // later, under the same id, and wants its answer.
                 Ok(self.desk.threads.save_index_written().into_iter().collect())
@@ -939,7 +998,7 @@ impl Runtime {
             CoreMessage::BotSaid { id, seat, said } => {
                 self.desk_asked_said(key, granted, id, seat, said)
             }
-            CoreMessage::BotStop { seat, gone, .. } => self.desk_asked_stop(key, seat, *gone),
+            CoreMessage::BotStop { id, seat, gone } => self.desk_asked_stop(key, id, seat, *gone),
             CoreMessage::BotReply {
                 seat, said, reply, ..
             } => self
@@ -1019,6 +1078,17 @@ impl Runtime {
 const NO_APPROVAL: &str = "[You work here for a conversation on another of the operator's devices. A \
 command that needs the operator's approval is refused at once here, and `hide thread ask` cannot \
 reach them: say in your reply what you could not do and what you need.]";
+
+/// Who wrote `said`, as a message of this machine names its writer.
+fn writer_of(said: &bots::Said) -> DeskThreadOpener {
+    match &said.from {
+        Some(from) => DeskThreadOpener::Bot {
+            id: from.id.clone(),
+            name: from.name.clone(),
+        },
+        None => DeskThreadOpener::default(),
+    }
+}
 
 fn seat_told_id(seat: &str, rev: u64) -> String {
     format!("{seat}/now/{rev}")

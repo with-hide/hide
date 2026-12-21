@@ -527,6 +527,24 @@ pub fn valid_phone_name(phone: &str) -> bool {
 }
 
 impl CoreMessage {
+    /// The id a message about bots goes by, which its answer names; none for
+    /// [`CoreMessage::Bots`], which takes no answer, and for every message
+    /// about anything else. The one list of them: a message that is to wait
+    /// for its answer and is not here is never sent.
+    pub fn bot_message_id(&self) -> Option<&str> {
+        match self {
+            Self::BotSaid { id, .. }
+            | Self::BotTaken { id }
+            | Self::BotRefused { id, .. }
+            | Self::BotReply { id, .. }
+            | Self::BotLost { id, .. }
+            | Self::BotSeat { id, .. }
+            | Self::BotAnswer { id, .. }
+            | Self::BotStop { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
     pub const TYPES: [&'static str; 22] = [
         "letter",
         "letter_taken",

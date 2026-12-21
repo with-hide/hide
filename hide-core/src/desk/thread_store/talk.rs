@@ -55,6 +55,14 @@ pub(crate) struct ThreadGuest {
     pub owed: Vec<u64>,
 }
 
+impl ThreadGuest {
+    /// The line of this machine its seat runs on; none for a bot of another
+    /// device, whose seat is there.
+    pub(crate) fn seat_line(&self) -> Option<u64> {
+        (self.line != super::away::ELSEWHERE).then_some(self.line)
+    }
+}
+
 /// Where a talk began (PRD 3, 용어 `체인`): a person's message, the room's
 /// one for a talk the room's bot opened from it, or an automation's run.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

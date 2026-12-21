@@ -334,6 +334,21 @@ impl Runtime {
     /// in there. Nothing is made there until its first message.
     pub(super) fn desk_away_join(&mut self, thread: u64, id: &str) -> Result<(), &'static str> {
         let (machine, bot) = self.desk_away_reach(id, None).map_err(unreachable_code)?;
+        // This core's own name for the seat: the thread and the moment the
+        // bot joined, or the next one free where the clock went back or two
+        // joined at once.
+        let used = |name: &String| {
+            let gone = self.desk.stored.seats_gone.iter().map(|gone| &gone.seat);
+            let away = self.desk.threads.line(thread).into_iter();
+            away.flat_map(|line| &line.away)
+                .filter_map(|bot| Some(&bot.seat.as_ref()?.seat))
+                .chain(gone)
+                .any(|seat| seat == name)
+        };
+        let seat = (crate::links::now_ms()..)
+            .map(|at| format!("{thread}.{at}"))
+            .find(|name| !used(name))
+            .ok_or("desk_thread_unavailable")?;
         let joined = AwayBot {
             id: id.to_owned(),
             device: machine.name.clone(),
@@ -341,9 +356,7 @@ impl Runtime {
             look: look_of(bot.look.as_ref()),
             seat: Some(AwaySeat {
                 key: machine.key.clone(),
-                // This core's own name for it, never used again: the thread
-                // and the moment it joined.
-                seat: format!("{thread}.{}", crate::links::now_ms()),
+                seat,
                 read: 0,
                 handed: 0,
                 said: Vec::new(),
@@ -522,6 +535,9 @@ impl Runtime {
                         seat: seat.seat.clone(),
                         gone: false,
                     });
+                    // What was written since goes once the stop is applied
+                    // there, so it is never one of those it stops.
+                    continue;
                 }
                 for said in seat.said.iter().filter(|said| !said.taken) {
                     // A thread whose words are away is read in first
@@ -676,8 +692,11 @@ impl Runtime {
             .body_mut(thread)
             .ok_or("desk_thread_unavailable")?;
         let done = reply.state == bots::ReplyState::Done;
-        let mut placed = None;
-        if !reply.text.trim().is_empty() || !done {
+        // Its words stand here, and a stop came before the index said so.
+        let heard = body.heard.iter().find(|heard| heard.said == said.id);
+        let mut placed = heard.and_then(|heard| heard.item);
+        let heard = heard.is_some();
+        if !heard && (!reply.text.trim().is_empty() || !done) {
             let id = body.conversation.next_id();
             body.conversation.push(DeskItem::Reply {
                 id,
@@ -710,7 +729,10 @@ impl Runtime {
             });
             placed = Some(id);
         }
-        if let Some(reason) = &reply.reason {
+        if !heard {
+            body.hear(&said.id, placed);
+        }
+        if !heard && let Some(reason) = &reply.reason {
             self.push_notice(
                 thread,
                 crate::model::DeskNotice::TurnFailed,
@@ -786,6 +808,10 @@ impl Runtime {
                 continue;
             };
             stopped = true;
+            // What never went is handed with its next message.
+            for said in seat.said.iter().filter(|said| !said.taken) {
+                seat.read = seat.read.min(said.since);
+            }
             seat.said.retain(|said| said.taken);
             // Told even when nothing it took stands here: one sent whose
             // answer is still on its way is at work there.

@@ -561,6 +561,7 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
         conversation: Conversation::default(),
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     });
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
@@ -589,6 +590,7 @@ fn a_reply_preview_keeps_its_time_after_a_newer_operator_message() {
         },
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     };
     line.last_at_ms = 1;
     line.summarize(&body);
@@ -630,6 +632,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         conversation,
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     });
     assert_eq!(
         line.preview,
@@ -654,6 +657,7 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         },
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
     });
     assert_eq!(
         line.preview,
@@ -718,6 +722,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             conversation,
             queued: Vec::new(),
             settled_ask,
+            heard: Vec::new(),
         }
     };
     // Thread 1's index and body as a stop left them, read at a start.
@@ -2183,6 +2188,7 @@ fn a_thread_with_a_bot_of_another_device_is_kept_and_an_older_hide_reads_past_it
                 }),
             },
         ],
+        stopped: Some("151.1/stop/1".into()),
     });
     assert_eq!(written(seat.clone()), seat);
     assert!(!seat.listed() && seat.host_here().is_none());
@@ -2250,4 +2256,104 @@ fn a_talk_and_its_bots_are_kept_across_the_index_and_a_retry_after_counts_once()
     let seat = written(seat);
     assert!(seat.is_guest_seat());
     assert_eq!(seat.host, Some(7));
+}
+
+/// A thread with a bot of another device keeps that device's id and the key
+/// of its connection, the hidden seat it asked for keeps the calling one's,
+/// and `desk.json` keeps the bots each told and the seats to let go: written
+/// by this build over every folder a release wrote, a second start changes
+/// none of it and the loaders read it back (docs/TESTING.md, Upgrading a
+/// released state folder). No release writes them yet.
+#[test]
+fn a_bot_of_another_device_over_a_released_state_folder_is_the_same_at_the_next_start() {
+    use super::away::{AskedSeat, AwayBot, AwaySeat, ELSEWHERE, away_id};
+    use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+    use crate::runtime::{PeerBots, SeatGone};
+    let key = "a1".repeat(32);
+    let device = "de510000000000000000000000000002";
+    let folders = fixtures();
+    assert!(!folders.is_empty(), "no released state folder was found");
+    for folder in folders {
+        let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+        let state = started(&folder);
+        let desk = hide_kit::layout::desk_store(state.path());
+        let threads = hide_kit::layout::desk_threads_dir(state.path());
+        hide_platform::fs::private::create_dir_all(&threads).unwrap();
+
+        let mut stored = crate::desk::DeskStore::new(desk.clone()).restore();
+        stored.peer_bots = vec![PeerBots {
+            key: key.clone(),
+            bots: vec![hide_peer_protocol::bots::Bot {
+                id: "b1".into(),
+                name: "빌드".into(),
+                look: None,
+                role: Some("밤마다 빌드해요.".into()),
+            }],
+        }];
+        stored.seats_gone = vec![SeatGone {
+            key: key.clone(),
+            seat: "3.1".into(),
+        }];
+        hide_platform::fs::atomic::write_file(
+            &desk,
+            &crate::desk::encode(&stored).unwrap(),
+            hide_platform::fs::Access::Private,
+        )
+        .unwrap();
+
+        let path = hide_kit::layout::desk_threads_index(&threads);
+        let mut index: ThreadIndex = match std::fs::read(&path) {
+            Ok(bytes) => decode(&bytes).unwrap(),
+            Err(_) => ThreadIndex::default(),
+        };
+        let mut thread = ThreadLine::new(1, None, "글", &[]);
+        thread.number = index.next_number;
+        thread.lead = Some(away_id(device, "b1"));
+        thread.away = vec![AwayBot {
+            id: away_id(device, "b1"),
+            device: "맥미니".into(),
+            name: "빌드".into(),
+            look: None,
+            seat: Some(AwaySeat {
+                key: key.clone(),
+                seat: "7.1".into(),
+                read: 0,
+                handed: 0,
+                said: Vec::new(),
+                state: None,
+                agent: None,
+                model: None,
+                effort: None,
+                cards: Vec::new(),
+                stop: None,
+            }),
+        }];
+        let mut seat = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+        seat.number = index.next_number + 1;
+        seat.host = Some(ELSEWHERE);
+        seat.asked = Some(AskedSeat {
+            key: key.clone(),
+            seat: "151.1".into(),
+            thread: 151,
+            said: Vec::new(),
+            stopped: None,
+        });
+        let mut body = ThreadBody::lost(&mut thread);
+        body.hear("7.1/1", Some(4));
+        let file = hide_kit::layout::desk_thread_file(&threads, thread.number);
+        write(&file, &ThreadFile::Body(Box::new(body.clone()))).unwrap();
+        index.next_number += 2;
+        index.lines.extend([thread.clone(), seat.clone()]);
+        write(&path, &ThreadFile::index(index)).unwrap();
+
+        assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+        let read = crate::desk::DeskStore::new(desk).restore();
+        assert_eq!(read.peer_bots, stored.peer_bots, "{tag}");
+        assert_eq!(read.seats_gone, stored.seats_gone, "{tag}");
+        let read: ThreadIndex = decode(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(read.lines.contains(&thread), "{tag}: the thread");
+        assert!(read.lines.contains(&seat), "{tag}: the hidden seat");
+        let read = decode_body(&std::fs::read(&file).unwrap(), thread.number).unwrap();
+        assert_eq!(read.heard, body.heard, "{tag}");
+    }
 }

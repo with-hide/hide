@@ -145,20 +145,6 @@ fn agent_in(agent: hide_peer::protocol::core::Agent) -> Agent {
 /// for the next pass; no message has it.
 const BOTS_RETOLD: &str = "bots";
 
-/// The id a message about bots waits for its answer under.
-fn bot_message_id(message: &CoreMessage) -> Option<String> {
-    match message {
-        CoreMessage::BotSaid { id, .. }
-        | CoreMessage::BotRefused { id, .. }
-        | CoreMessage::BotReply { id, .. }
-        | CoreMessage::BotLost { id, .. }
-        | CoreMessage::BotSeat { id, .. }
-        | CoreMessage::BotAnswer { id, .. }
-        | CoreMessage::BotStop { id, .. } => Some(id.clone()),
-        _ => None,
-    }
-}
-
 fn letter_out(letter: Letter) -> CoreMessage {
     CoreMessage::Letter {
         id: letter.id,
@@ -1507,11 +1493,13 @@ impl PeerCore {
             .into_iter()
             .map(|letter| (letter.id.clone(), letter_out(letter)))
             .collect();
-        waiting.extend(
-            bots.messages
-                .into_iter()
-                .filter_map(|message| Some((bot_message_id(&message)?, message))),
-        );
+        for message in bots.messages {
+            match message.bot_message_id().map(str::to_owned) {
+                Some(id) => waiting.push((id, message)),
+                // Nothing could answer it, so it is never sent.
+                None => record("peer_core.bot_message_unnamed", &key, Value::Null),
+            }
+        }
         let mut sent = lock(&self.sent);
         // A message no longer waiting was answered or ended.
         sent.retain(|(peer, id), _| *peer != key || waiting.iter().any(|(held, _)| held == id));
@@ -1978,13 +1966,16 @@ mod tests {
             message: CoreMessage,
         ) -> Option<CoreMessage> {
             lock(&self.bot_grants).push(granted);
-            let id = bot_message_id(&message);
+            let id = match &message {
+                CoreMessage::BotTaken { .. } => None,
+                message => message.bot_message_id().map(str::to_owned),
+            };
             // An answered message waits no longer, as in the core.
             if let CoreMessage::BotTaken { id } = &message
                 && let Some(held) = lock(&self.bots).get_mut(key)
             {
                 held.messages
-                    .retain(|waiting| bot_message_id(waiting).as_ref() != Some(id));
+                    .retain(|waiting| waiting.bot_message_id() != Some(id));
             }
             lock(&self.bot_messages).push((key.to_owned(), message));
             self.moved();
