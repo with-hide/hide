@@ -361,6 +361,9 @@ pub fn next_action(code: &str) -> &'static str {
         "update_needed" => {
             "The Hide on that device is too old to talk with bots of another: tell the operator to update it there"
         }
+        "desk_queued_full" => {
+            "That bot has as many messages waiting as it may: go on without it, or call it again after its next reply"
+        }
         "desk_ask_other_device" => {
             "You work for a conversation on another device, where no question crosses yet: write the question in your reply"
         }

@@ -814,6 +814,16 @@ impl ThreadLine {
         self.away.iter_mut().find(|bot| bot.id == id)?.seat.as_mut()
     }
 
+    /// Whether one more message fits what waits for bot `id` of another
+    /// device: asked before anything is placed, so a refused message stands
+    /// nowhere. Any other bot has its own line.
+    pub(crate) fn away_room(&self, id: &str) -> Result<(), &'static str> {
+        match self.away_seat(id) {
+            Some(seat) if seat.said.len() >= away::AWAY_SAID_MAX => Err("desk_queued_full"),
+            _ => Ok(()),
+        }
+    }
+
     /// Whether it stands on the lists a person reads (PRD bot-to-bot-talk,
     /// scene 4): every thread but a guest's seat, which its host thread
     /// stands for. The one predicate every list, count, unread, 내 차례

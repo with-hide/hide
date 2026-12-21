@@ -4276,6 +4276,7 @@ pub const COMMANDS: &[Spec] = &[
             "machine_not_permitted",
             "update_needed",
             "desk_call_third_device",
+            "desk_queued_full",
         ],
     },
     spec(&["memory", "show"], CARD, &[switch("--json")], &[]),

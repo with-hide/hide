@@ -534,15 +534,22 @@ impl Runtime {
             n,
         };
         let author = self.desk_talk_author(target, from);
-        let sent = self
-            .desk_talk_place(
-                target,
-                author,
-                ask.body,
-                Some(ask.intent),
-                Some(call),
-                (Vec::new(), Vec::new()),
-            )
+        let room = self
+            .desk
+            .threads
+            .line(target)
+            .map_or(Ok(()), |line| line.away_room(to));
+        let sent = room
+            .and_then(|()| {
+                self.desk_talk_place(
+                    target,
+                    author,
+                    ask.body,
+                    Some(ask.intent),
+                    Some(call),
+                    (Vec::new(), Vec::new()),
+                )
+            })
             .and_then(|item| self.desk_talk_hand(target, route, to, item).map(|()| item));
         let item = match sent {
             Ok(item) => item,
@@ -605,13 +612,22 @@ impl Runtime {
     /// The bot in hidden seat `call.seat` of device `key` calls a bot in the
     /// thread here it works for (`hide thread call`, PRD bot-other-device):
     /// the call is this core's to count. It goes to a bot of this machine or
-    /// of its own, and never to a third device's.
+    /// of its own, and never to a third device's. The seat, which this core
+    /// had made there, is what lets it call; the paired machines' list, which
+    /// can say where the device stands later than the call comes, refuses it
+    /// only where this machine opens the device no more.
     pub(crate) fn desk_away_called(
         &mut self,
         key: &str,
         call: &hide_peer_protocol::bots::Call,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
-        if self.peer_keyed(key)?.opens != Some(crate::peer_machines::PeerOpens::Active) {
+        use crate::peer_machines::PeerOpens;
+        if self.peer_keyed(key).is_ok_and(|machine| {
+            !matches!(
+                machine.opens,
+                Some(PeerOpens::Confirming | PeerOpens::Active | PeerOpens::PausedThere)
+            )
+        }) {
             return Err(crate::access::MACHINE_NOT_PERMITTED.into());
         }
         if !call.valid() {
@@ -998,6 +1014,7 @@ impl Runtime {
             // A bot of another device that takes part already is written to
             // while its device is away too: the message waits for it.
             let id = if line.away_seat(bot).is_some() {
+                line.away_room(bot)?;
                 bot.clone()
             } else {
                 self.desk_callable(bot)?
