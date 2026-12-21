@@ -201,6 +201,13 @@ test.describe("a short screen", () => {
     const bounds = await scroller.boundingBox();
     expect(bounds).not.toBeNull();
     const start = { x: bounds!.x + bounds!.width / 2, y: bounds!.y + 24 };
+    // The lifted finger leaves the room coasting, and a place read while it coasts is not where the reader stops.
+    await scroller.evaluate((box) => {
+      const rested = new Promise<void>((done) => {
+        box.addEventListener("touchend", () => box.addEventListener("scrollend", () => done(), { once: true }), { once: true });
+      });
+      (window as unknown as { roomRested: Promise<void> }).roomRested = rested;
+    });
     const input = await page.context().newCDPSession(page);
     try {
       await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...start, id: 0 }] });
@@ -211,6 +218,7 @@ test.describe("a short screen", () => {
     } finally {
       await input.detach();
     }
+    await page.evaluate(() => (window as unknown as { roomRested: Promise<void> }).roomRested);
     await expect.poll(foot).toBeGreaterThan(48);
     // Read up to the first thread's row, then open the second from there.
     await room.locator('[data-desk-line="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
