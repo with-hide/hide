@@ -3726,7 +3726,7 @@ mod tests {
                     .unwrap();
                 letter.handed = true;
                 letter.handed_at_unix_ms = Some(start);
-                guard.publish_delivery(Arc::new(ledger));
+                guard.publish_delivery(Arc::new(ledger), false);
             }
             if with_owed {
                 let records =
@@ -3828,7 +3828,7 @@ mod tests {
                 .find(|letter| letter.id == owing.bell.letter)
                 .unwrap()
                 .immediate = true;
-            guard.publish_delivery(Arc::new(ledger));
+            guard.publish_delivery(Arc::new(ledger), false);
         }
         owing.bell.working_since(owing.later);
         // Past the 30s quiet period while still working, the doorbell checks
