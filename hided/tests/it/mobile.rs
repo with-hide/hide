@@ -30,7 +30,7 @@ use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 use crate::mobile_relay::Device;
 use crate::support::fake_tailscale::{DNS, FakeTailscale};
 
-type Socket =
+pub(crate) type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn env(dir: &Path, tailscale: &Path, relay_port: u16) -> Env {
@@ -65,7 +65,7 @@ fn env(dir: &Path, tailscale: &Path, relay_port: u16) -> Env {
     }
 }
 
-async fn connect(port: u16, origin: &str) -> Socket {
+pub(crate) async fn connect(port: u16, origin: &str) -> Socket {
     let mut request = format!("ws://127.0.0.1:{port}/ws")
         .into_client_request()
         .unwrap();
@@ -78,13 +78,13 @@ async fn connect(port: u16, origin: &str) -> Socket {
         .0
 }
 
-fn loopback(port: u16) -> String {
+pub(crate) fn loopback(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
 /// What reads one JSON frame at a time: a window's socket, or a phone's
 /// session. `None` once it closed or went quiet for 15 s.
-trait Frames {
+pub(crate) trait Frames {
     async fn frame(&mut self) -> Option<Value>;
 }
 
@@ -101,13 +101,13 @@ impl Frames for Socket {
     }
 }
 
-async fn next_frame(socket: &mut impl Frames) -> Option<Value> {
+pub(crate) async fn next_frame(socket: &mut impl Frames) -> Option<Value> {
     socket.frame().await
 }
 
-/// A phone on the direct door: the room its QR names, then the Noise
-/// session against the key in that QR, as the phone app opens it.
-struct Phone {
+/// A phone on the direct door or a relay: the room its QR names, then the
+/// Noise session against the key in that QR, as the phone app opens it.
+pub(crate) struct Phone {
     socket: Socket,
     session: Session,
 }
@@ -120,15 +120,22 @@ impl Phone {
     /// Opens the door with `headers` on the upgrade, as `tailscale serve`
     /// adds its own.
     async fn open_with(port: u16, qr: &PairingQr, headers: &[(&'static str, &str)]) -> Self {
-        let mut request = format!("ws://127.0.0.1:{port}/phone")
-            .into_client_request()
-            .unwrap();
+        Self::open_at(&format!("ws://127.0.0.1:{port}/phone"), qr, headers).await
+    }
+
+    /// Joins the room at `url`, the door's or a relay's.
+    pub(crate) async fn open_at(
+        url: &str,
+        qr: &PairingQr,
+        headers: &[(&'static str, &str)],
+    ) -> Self {
+        let mut request = url.into_client_request().unwrap();
         for (name, value) in headers {
             request.headers_mut().insert(*name, value.parse().unwrap());
         }
         let mut socket = tokio_tungstenite::connect_async(request)
             .await
-            .expect("the door opens")
+            .expect("the road opens")
             .0;
         let join = ClientMessage::Phone {
             version: 1,
@@ -139,7 +146,7 @@ impl Phone {
             .await
             .unwrap();
         let Some(Ok(Message::Text(text))) = socket.next().await else {
-            panic!("the door answers the join");
+            panic!("the join is answered");
         };
         let ServerMessage::Joined { connection, .. } = ServerMessage::decode(&text).unwrap() else {
             panic!("joined, not {text}");
@@ -193,7 +200,7 @@ impl Frames for Phone {
     }
 }
 
-async fn send_phone(socket: &mut Phone, message: Value) {
+pub(crate) async fn send_phone(socket: &mut Phone, message: Value) {
     socket.try_send(message).await.unwrap();
 }
 
@@ -286,10 +293,15 @@ impl Daemon {
 
 /// A renderer (the desktop shell) on the shell token; returns its socket.
 async fn renderer(running: &hided::RunningDaemon) -> Socket {
-    let mut socket = connect(running.port, &loopback(running.port)).await;
+    shell(running.port, &running.token).await
+}
+
+/// The shell of the daemon at `port` whose token is `token`.
+pub(crate) async fn shell(port: u16, token: &str) -> Socket {
+    let mut socket = connect(port, &loopback(port)).await;
     socket
         .send(Message::Text(
-            json!({"token": running.token, "schema_version": 2, "client_kind": "desktop"})
+            json!({"token": token, "schema_version": 2, "client_kind": "desktop"})
                 .to_string()
                 .into(),
         ))
@@ -304,7 +316,7 @@ async fn renderer(running: &hided::RunningDaemon) -> Socket {
 /// waited on (no phones before one was paired) matches a frame published
 /// before that step. Wait first for a frame that only the step before it can
 /// have made, then for the one this step makes.
-async fn mobile_frame(socket: &mut Socket, accept: impl Fn(&Value) -> bool) -> Value {
+pub(crate) async fn mobile_frame(socket: &mut Socket, accept: impl Fn(&Value) -> bool) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         assert!(
@@ -318,7 +330,7 @@ async fn mobile_frame(socket: &mut Socket, accept: impl Fn(&Value) -> bool) -> V
     }
 }
 
-async fn event(socket: &mut Socket, kind: &str, payload: Value) {
+pub(crate) async fn event(socket: &mut Socket, kind: &str, payload: Value) {
     socket
         .send(Message::Text(
             json!({"schema_version": 2, "kind": kind, "payload": payload})
@@ -1501,40 +1513,42 @@ async fn only_a_desktop_window_turns_agent_notifications_on() {
     daemon.stop();
 }
 
-/// mission-123: a View an agent opened reads on the phone after its pane
-/// closed, for as long as the desktop has the View open. The state a daemon
-/// finds on disk then is seeded: the project, the View with its opener, and
-/// the opener's registration; no pane runs. What the pane has not open now is
-/// closed, and the phone's list is what it may read.
-#[tokio::test]
-async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
-    let dir = tempfile::tempdir().unwrap();
-    seed_project(dir.path());
-    let state = dir.path().join("state");
+/// Views the agent of the pane `w1:p7`, closed since, opened on files of the
+/// seeded project and that are still open: each its id, its file's name and
+/// its kind. Answers this machine's id and the project's folder.
+fn seed_opened(dir: &Path, views: &[(&str, &str, &str)]) -> (String, std::path::PathBuf) {
+    seed_project(dir);
+    let state = dir.join("state");
     hide_platform::fs::private::restrict_to_owner(&state).unwrap();
     let private = |name: &str, content: Value| {
         let mut file = hide_platform::fs::private::create_new_file(&state.join(name)).unwrap();
         std::io::Write::write_all(&mut file, content.to_string().as_bytes()).unwrap();
     };
     let node = hide_platform::host::machine_id().unwrap();
-    let work = hide_platform::fs::identity::canonical(dir.path().join("work")).unwrap();
-    std::fs::write(work.join("metrics.html"), "<h1>Usage metrics</h1>\n").unwrap();
+    let work = hide_platform::fs::identity::canonical(dir.join("work")).unwrap();
     // The digest of the native session below, as every registration keeps it.
     let digest = "78b61bd4cb4a536692684f0b0151f2017c9fd027bd5be6f38ec278960ad90bd1";
     let opener = json!({
         "device_id": node, "terminal_id": "term-run", "session": digest,
         "provider": "claude", "name": "run",
     });
+    let displays: Vec<Value> = views
+        .iter()
+        .map(|(id, name, kind)| {
+            json!({
+                "id": id, "path": work.join(name).to_string_lossy(), "kind": kind,
+                "committed": (*kind == "diff").then_some(false),
+                "opener": opener, "openers": [opener],
+            })
+        })
+        .collect();
     private(
         "workspace-views.json",
         json!({"schema_version": 6, "workspaces": [{
             "device_id": node, "path": work.to_string_lossy(),
             "shelf": {
-                "root": {"area": {"id": "a1", "active": "d2", "displays": [{
-                    "id": "d2", "path": work.join("metrics.html").to_string_lossy(), "kind": "file",
-                    "opener": opener, "openers": [opener],
-                }]}},
-                "active_area": "a1", "next_id": 3,
+                "root": {"area": {"id": "a1", "active": displays[0]["id"], "displays": displays}},
+                "active_area": "a1", "next_id": 10,
             },
         }]}),
     );
@@ -1574,6 +1588,45 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
         "delivery-ledger.json",
         serde_json::to_value(&ledger).unwrap(),
     );
+    (node, work)
+}
+
+/// The head of the read `request_id`, or the one frame that answered it, with
+/// the bytes of its chunks.
+async fn look_read(socket: &mut Phone, request_id: &str) -> (Value, Vec<u8>) {
+    let (mut head, mut bytes) = (Value::Null, Vec::new());
+    loop {
+        let frame = next_frame(socket).await.expect("the read's answer");
+        if frame["request_id"] != request_id {
+            continue;
+        }
+        match frame["type"].as_str() {
+            Some("look_head") => head = frame,
+            Some("look_chunk") => {
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(frame["data"].as_str().unwrap())
+                    .unwrap();
+                bytes.extend(data);
+                let ack =
+                    json!({"type": "look_ack", "request_id": request_id, "seq": frame["seq"]});
+                send_phone(socket, ack).await;
+            }
+            Some("look_end") => return (head, bytes),
+            _ => return (frame, bytes),
+        }
+    }
+}
+
+/// mission-123: a View an agent opened reads on the phone after its pane
+/// closed, for as long as the desktop has the View open. The state a daemon
+/// finds on disk then is seeded: the project, the View with its opener, and
+/// the opener's registration; no pane runs. What the pane has not open now is
+/// closed, and the phone's list is what it may read.
+#[tokio::test]
+async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, work) = seed_opened(dir.path(), &[("d2", "metrics.html", "file")]);
+    std::fs::write(work.join("metrics.html"), "<h1>Usage metrics</h1>\n").unwrap();
     let mut daemon = Daemon::start(dir.path()).await;
     let (mut socket, qr, _phone_id, _credential) = daemon.paired_phone().await;
     let _ = &qr;
@@ -1647,6 +1700,122 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
         }
     };
     assert_eq!(refused["state"], "refused", "{refused}");
+    daemon.stop();
+}
+
+/// A change an agent opened reads on the phone as a list and then, a file by
+/// its place in that list, as its changed lines; a PDF as its bytes to a
+/// phone that says it draws one, and by name alone past the cap or to an
+/// older phone.
+#[tokio::test]
+async fn changed_lines_and_a_pdf_read_on_the_phone_that_draws_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let opened = [
+        ("d1", "total.txt", "diff"),
+        ("d2", "report.pdf", "file"),
+        ("d3", "large.pdf", "file"),
+    ];
+    let (node, work) = seed_opened(dir.path(), &opened);
+    let git = |arguments: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "core.autocrlf=false"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "git {arguments:?}: {ran:?}");
+    };
+    git(&["init", "-q"]);
+    std::fs::write(work.join("logo.bin"), [0, 1, 2, 3]).unwrap();
+    std::fs::write(work.join("total.txt"), "one\ntwo\nthree\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+    std::fs::write(work.join("logo.bin"), [0, 9, 9, 9]).unwrap();
+    std::fs::write(work.join("total.txt"), "one\nTWO\nthree\n").unwrap();
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.resize(200_000, 7);
+    std::fs::write(work.join("report.pdf"), &pdf).unwrap();
+    pdf.resize(10 * 1024 * 1024 + 1, 7);
+    std::fs::write(work.join("large.pdf"), &pdf).unwrap();
+
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut older, qr, _phone_id, credential) = daemon.paired_phone().await;
+    let mut newer = Phone::open(daemon.port(), &qr).await;
+    let first = json!({"client_kind": "phone", "token": credential, "pdf": true});
+    send_phone(&mut newer, first).await;
+    let pane = |mut message: Value| {
+        message["device_id"] = json!(node);
+        message["pane_id"] = json!("w1:p7");
+        message
+    };
+    for (socket, kind) in [(&mut older, "other"), (&mut newer, "pdf")] {
+        send_phone(socket, pane(json!({"type": "open"}))).await;
+        let looks = loop {
+            let frame = next_frame(socket).await.expect("the pane's Views");
+            if frame["type"] == "looks" {
+                break frame;
+            }
+        };
+        let rows = looks["views"].as_array().unwrap();
+        let of = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(
+            (&of("d1")["kind"], &of("d2")["kind"]),
+            (&json!("changes"), &json!(kind))
+        );
+    }
+    let read = |id: &str, view: &str| {
+        pane(json!({"type": "look_open", "request_id": id, "view_id": view}))
+    };
+    send_phone(&mut older, read("r-1", "d2")).await;
+    assert_eq!(look_read(&mut older, "r-1").await.0["state"], "other");
+    send_phone(&mut newer, read("r-1", "d2")).await;
+    let (head, bytes) = look_read(&mut newer, "r-1").await;
+    assert_eq!((&head["mode"], bytes.len()), (&json!("pdf"), 200_000));
+    assert!(bytes == pdf[..200_000]);
+    send_phone(&mut newer, read("r-2", "d3")).await;
+    assert_eq!(look_read(&mut newer, "r-2").await.0["state"], "too_large");
+
+    send_phone(&mut newer, read("list-1", "d1")).await;
+    let (list, _) = look_read(&mut newer, "list-1").await;
+    let files = list["files"].as_array().unwrap();
+    let at = |path: &str| files.iter().position(|file| file["path"] == path).unwrap();
+    let code = |id: &str, list: &str, file: usize| {
+        pane(json!({
+            "type": "look_code", "request_id": id, "view_id": "d1", "list": list, "file": file,
+        }))
+    };
+    send_phone(&mut newer, code("c-1", "list-1", at("total.txt"))).await;
+    let (head, lines) = look_read(&mut newer, "c-1").await;
+    assert_eq!(
+        (&head["mode"], &head["truncated"]),
+        (&json!("diff"), &json!(false))
+    );
+    assert_eq!(
+        String::from_utf8(lines).unwrap(),
+        "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
+    );
+    send_phone(&mut newer, code("c-2", "list-1", at("logo.bin"))).await;
+    assert_eq!(look_read(&mut newer, "c-2").await.0["state"], "binary");
+    // A list the phone was not sent last, and a file taken back since.
+    send_phone(&mut newer, code("c-3", "list-0", 0)).await;
+    assert_eq!(
+        look_read(&mut newer, "c-3").await.0["state"],
+        "list_changed"
+    );
+    std::fs::write(work.join("total.txt"), "one\ntwo\nthree\n").unwrap();
+    send_phone(&mut newer, code("c-4", "list-1", at("total.txt"))).await;
+    assert_eq!(
+        look_read(&mut newer, "c-4").await.0["state"],
+        "list_changed"
+    );
+    // The older phone, on its own connection, was sent no list to name.
+    send_phone(&mut older, code("c-5", "list-1", 0)).await;
+    assert_eq!(
+        look_read(&mut older, "c-5").await.0["state"],
+        "list_changed"
+    );
     daemon.stop();
 }
 

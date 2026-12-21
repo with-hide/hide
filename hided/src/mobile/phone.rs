@@ -6687,13 +6687,23 @@ mod tests {
         let rest = hide_core::RestSections::capture(&snapshot, None, 1);
         mobile.publish_usage(PhoneUsage::project(&snapshot.usage, &rest, "test-node"));
 
+        // The usage is the last of the first lists, so what comes after them
+        // for an older phone is the next thing asked.
         let mut older = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
-        let mut types = Vec::new();
+        older.say(json!({"type": "ping", "id": 1})).await;
+        let sent = std::cell::RefCell::new(Vec::new());
+        older
+            .until(|frame| {
+                sent.borrow_mut().push(frame["type"].clone());
+                frame["type"] == "pong"
+            })
+            .await;
         while let Some(frame) = older.next().await {
-            types.push(frame["type"].as_str().unwrap().to_owned());
+            sent.borrow_mut().push(frame["type"].clone());
         }
-        assert!(types.contains(&"notices".to_owned()), "{types:?}");
-        assert!(!types.contains(&"usage".to_owned()), "{types:?}");
+        let sent = sent.into_inner();
+        assert!(sent.contains(&json!("notices")), "{sent:?}");
+        assert!(!sent.contains(&json!("usage")), "{sent:?}");
         assert!(!mobile.usage_announced());
 
         let mut line = Line::connect(&mobile, &credential, 2, Road::Relay, json!({"usage": true}));
