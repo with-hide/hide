@@ -1561,6 +1561,7 @@ async fn a_view_still_open_after_its_agents_pane_closed_reads_on_the_phone() {
                 session: Some(digest.into()),
             },
             ended: true,
+            ended_explicitly: false,
             forked: false,
             successor: None,
             end: None,

@@ -1,5 +1,5 @@
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, HouseIcon, PlusIcon } from "lucide-react";
-import type { MentionFile, MentionProject, MentionRow, MentionSession, MentionThread, MentionTree } from "../../deskComposer";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HouseIcon, PlusIcon } from "lucide-react";
+import type { MentionFile, MentionMore, MentionProject, MentionRow, MentionSession, MentionThread, MentionTree } from "../../deskComposer";
 import { THREAD_STATE, threadStateWord } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
 import { FileMark } from "../file-mark";
@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { DeskMenuList, MENTION_ROWS, type DeskMenuIds } from "./desk-menu";
 import type { MentionBot } from "../../botTalk";
-import type { MentionGroup, MentionMore } from "./composer-menus";
+import type { MentionGroup } from "./composer-menus";
 
 /** A menu whose groups all show whole. */
 const NO_MORE: Readonly<Record<MentionGroup, MentionMore>> = { bots: 0, files: 0, sessions: 0, threads: 0, projects: 0 };
@@ -25,6 +25,9 @@ const NO_MORE: Readonly<Record<MentionGroup, MentionMore>> = { bots: 0, files: 0
 export type { MentionFile, MentionProject, MentionSession } from "../../deskComposer";
 
 const NO_BOTS: readonly MentionBot[] = [];
+
+/** A group of the menu: apart from the one over it by room, its title's `모두 보기` on the title's line. */
+const GROUP = "relative mt-sm first:mt-none";
 
 /** How far a child row sits in under its parent, by depth (D-84); a deeper one stays at the last. */
 const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
@@ -46,10 +49,10 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  */
 export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack, onIds }: {
   tree: MentionTree;
-  /** A Hide Bot box's other bots, first (PRD bot-to-bot-talk 3): each its face, its name and its role's first sentence, a third one a thread cannot take dimmed with why. */
+  /** A Hide Bot box's other bots, first (PRD bot-to-bot-talk 3): each its face, its name and its role's first sentence, by when each was last called, a third one a thread cannot take dimmed with why. */
   bots?: readonly MentionBot[];
   onBot?: (bot: MentionBot) => void;
-  /** Each group's last row: the rows it holds past the ones shown, which `더 보기 n` opens in place, or `접기` once open (`MENTION_GROUP_CAP`). */
+  /** What each group's title says at its right: `n개 모두 보기`, which opens the group in place, or `접기` once open (`mentionGroup`). */
   more?: Readonly<Record<MentionGroup, MentionMore>>;
   onMore?: (group: MentionGroup) => void;
   /** The bot whose threads the menu lists, whose face each wears (PRD Hide Bot 2 B6, B15); each thread's own bot's when null. */
@@ -71,13 +74,12 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
   onIds?: (ids: DeskMenuIds | null) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const moreRow = (group: MentionGroup) => {
+  const moreOf = (group: MentionGroup) => {
     const held = more[group];
     if (held === 0) return null;
     return (
-      <CommandItem key={`more:${group}`} value={`more:${group}`} onSelect={() => onMore?.(group)} className="text-caption text-muted-foreground" data-desk-mention-more={group} data-desk-mention-more-open={held === "open" ? "true" : undefined}>
-        {held === "open" ? <ChevronUpIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
-        <span className="flex-1">{held === "open" ? t("desk.mention.less") : t("desk.mention.more", { count: held })}</span>
+      <CommandItem value={`more:${group}`} onSelect={() => onMore?.(group)} className="absolute top-0 right-0 py-none! text-micro text-muted-foreground" data-desk-mention-more={group} data-desk-mention-more-open={held === "open" ? "true" : undefined}>
+        {held === "open" ? t("desk.mention.less") : t("desk.mention.more", { count: held })}
       </CommandItem>
     );
   };
@@ -143,7 +145,8 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
         ) : (
           <>
             {bots.length ? (
-              <CommandGroup heading={t("botTalk.menu.group")} data-desk-mention-group="bots">
+              <CommandGroup className={GROUP} heading={t("botTalk.menu.group")} data-desk-mention-group="bots">
+                {moreOf("bots")}
                 {bots.map((one) => (
                   <CommandItem key={one.bot.id} value={`bot:${one.bot.id}`} disabled={one.dimmed} onSelect={() => onBot?.(one)} className={cn(one.dimmed && "opacity-(--opacity-disabled)")} data-desk-mention-bot={one.bot.id} data-desk-mention-bot-dimmed={one.dimmed ? "true" : undefined}>
                     <BotFace bot={one.bot} size="line" />
@@ -151,12 +154,11 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
                     <span className="min-w-0 flex-1 truncate text-right text-caption text-muted-foreground" data-desk-mention-bot-role={one.dimmed ? "full" : "role"}>{one.dimmed ? t("botTalk.menu.full") : (one.bot.role ?? "")}</span>
                   </CommandItem>
                 ))}
-                {moreRow("bots")}
               </CommandGroup>
             ) : null}
-            {bots.length && files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length > 0 ? <CommandSeparator /> : null}
             {files.length ? (
-              <CommandGroup heading={t("desk.mention.files")} data-desk-mention-group="files">
+              <CommandGroup className={GROUP} heading={t("desk.mention.files")} data-desk-mention-group="files">
+                {moreOf("files")}
                 {files.map((file) => {
                   const parts = file.relative_path.split("/");
                   return (
@@ -167,22 +169,20 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
                     </CommandItem>
                   );
                 })}
-                {moreRow("files")}
               </CommandGroup>
             ) : null}
-            {files.length && (tree.rows.length || tree.found.length) ? <CommandSeparator /> : null}
-            {tree.rows.length ? <CommandGroup heading={t(searching ? "desk.mention.matched" : "desk.mention.sessions")} data-desk-mention-group="sessions">{tree.rows.map(session)}{moreRow("sessions")}</CommandGroup> : null}
-            {tree.found.length ? <CommandGroup heading={t("desk.mention.childSessions")} data-desk-mention-group="children">{tree.found.map(session)}</CommandGroup> : null}
+            {tree.rows.length ? <CommandGroup className={GROUP} heading={t(searching ? "desk.mention.matched" : "desk.mention.sessions")} data-desk-mention-group="sessions">{moreOf("sessions")}{tree.rows.map(session)}</CommandGroup> : null}
+            {tree.found.length ? <CommandGroup className={GROUP} heading={t("desk.mention.childSessions")} data-desk-mention-group="children">{tree.found.map(session)}</CommandGroup> : null}
             {tree.threads.length ? (
-              <CommandGroup heading={t("desk.mention.threads")} data-desk-mention-group="threads">
+              <CommandGroup className={GROUP} heading={t("desk.mention.threads")} data-desk-mention-group="threads">
+                {moreOf("threads")}
                 {tree.threads.map((thread) => <MentionThreadItem key={thread.number} thread={thread} face={threadFace} value={`thread:${thread.number}`} onSelect={() => onThread?.(thread)} />)}
-                {moreRow("threads")}
               </CommandGroup>
             ) : null}
             {bots.length + files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
-            {(tree.rows.length || tree.found.length || tree.threads.length) && tree.projects.length ? <CommandSeparator /> : null}
             {tree.projects.length ? (
-              <CommandGroup heading={t("desk.mention.projects")} data-desk-mention-group="projects">
+              <CommandGroup className={GROUP} heading={t("desk.mention.projects")} data-desk-mention-group="projects">
+                {moreOf("projects")}
                 {tree.projects.map((project) => (
                   <CommandItem key={project.id} value={`project:${project.id}`} onSelect={() => onProject(project)} data-desk-mention-project={project.id}>
                     <HouseIcon aria-hidden="true" className="size-(--size-icon-sm) text-mention-project" />
@@ -191,7 +191,6 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
                     <Kbd>⇥</Kbd>
                   </CommandItem>
                 ))}
-                {moreRow("projects")}
               </CommandGroup>
             ) : null}
           </>

@@ -92,6 +92,30 @@ impl Runtime {
             .any(|continuation| continuation.registration.id == id && to(&continuation.pane))
     }
 
+    /// Registrations whose Reopen closed is actively under way: those settled
+    /// by `settle_reopen` before any agent starts (single, multi-pane, and
+    /// tree members alike) plus active `reopen_continuations`. Closed items
+    /// merely sitting on `recent_closed` are NOT included so manual resume in
+    /// another tab is never blocked.
+    pub(super) fn reopening_registrations(&self) -> impl Iterator<Item = &DormantRegistration> {
+        self.closed_registrations()
+            .filter(|registration| self.reopen_settled.contains(&registration.id))
+            .chain(
+                self.reopen_continuations
+                    .iter()
+                    .map(|continuation| &continuation.registration),
+            )
+    }
+
+    /// Whether an in-flight Reopen continuation already targets `pane` on
+    /// `device`. Conversation-level holds across an active reopen are read
+    /// through [`Self::reopening_registrations`].
+    pub(super) fn reopen_continuations_hold_pane(&self, device: &str, pane: &str) -> bool {
+        self.reopen_continuations.iter().any(|continuation| {
+            crate::address::same_pane(self.node.as_str(), device, &continuation.pane, pane)
+        })
+    }
+
     /// Whether Reopen closed holds `actor`'s registration, so a watch on it
     /// is neither read nor ended while it is away.
     pub(super) fn reopen_holds_actor(&self, actor: &crate::delivery::Actor) -> bool {

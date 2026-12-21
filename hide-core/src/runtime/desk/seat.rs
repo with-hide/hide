@@ -1614,7 +1614,7 @@ impl SeatWorker {
             .pointer("/toolCall/toolCallId")
             .and_then(Value::as_str);
         let announced = call_id.and_then(|id| running.announced.get(id));
-        let request = permission::read_request(params, announced);
+        let request = permission::read_request(params, announced).run_by(running.adapter);
         let places = self.platform.places();
         let hide = places.hide_dir.join(hide_program());
         let cwd = hide_platform::path::to_wire_lossy(&running.work);
@@ -1629,7 +1629,7 @@ impl SeatWorker {
         // A line that would have Hide run a command line of the agent's, or
         // names a plan that cannot be read, is the operator's to approve
         // (D2, D3, mission-151); a plan file is read here, off the lock.
-        let (card, hide_line) = permission::ask(&request.action, &place);
+        let (card, hide_line) = request.ask(&place);
         let grant = running.grant;
         self.tell(SeatReport::Permission {
             grant,

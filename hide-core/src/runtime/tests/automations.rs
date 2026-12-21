@@ -1030,6 +1030,7 @@ fn lay_start(
         project: Some(REPO.into()),
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -1582,7 +1583,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Briefing,
             schedule: AutomationSchedule::Repeat,
-            runner: crate::product_analytics::AutomationRunner::Agent,
+            bot: None,
         }]
     );
     harness.once_in("Webhooks", 30);
@@ -1591,7 +1592,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Once,
-            runner: crate::product_analytics::AutomationRunner::Agent,
+            bot: None,
         }]
     );
     let id = harness.run_now();
@@ -1600,7 +1601,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Repeat,
-            runner: crate::product_analytics::AutomationRunner::Agent,
+            bot: None,
         }]
     );
     harness.tick(1);

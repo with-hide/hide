@@ -193,6 +193,7 @@ fn removing_devices_retires_only_their_pane_reads_and_rejects_late_publications(
             project: None,
             actor: child.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

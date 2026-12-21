@@ -519,7 +519,7 @@ fn reopen_refuses_what_it_cannot_do_with_a_code_and_never_for_a_missing_hook() {
     );
 
     // A Codex whose capability was never read does not know whether to leave
-    // the shared server, so it starts nothing.
+    // the shared server, so when no kit worker can refresh it it starts nothing.
     let mut kit = runtime.kit_state(crate::node::TEST_NODE);
     kit.codex_daemon = None;
     runtime.set_kit_state(crate::node::TEST_NODE, kit);
@@ -531,6 +531,16 @@ fn reopen_refuses_what_it_cannot_do_with_a_code_and_never_for_a_missing_hook() {
             reason: PaneReopenFailure::CodexUnread
         })
     );
+    // When the machine's kit worker is running, reopen hands off to the worker
+    // so it can refresh the capability through the kit before judging CodexUnread.
+    runtime.set_local_kit_running(true);
+    assert!(reopen(&mut runtime, "w1:p2"));
+    assert_eq!(
+        reopen_of(&runtime, "w1:p2"),
+        Some(PaneReopenSnapshot::Pending)
+    );
+    runtime.pane_reopens.remove("w1:p2");
+    runtime.set_local_kit_running(false);
 
     // Before the engine reports a native session there is no warning or recovery
     // control; even a stale request must not start a reopen.

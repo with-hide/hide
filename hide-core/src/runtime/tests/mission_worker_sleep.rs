@@ -57,6 +57,7 @@ pub(super) fn registration(id: &str, pane: &str, parent: Option<&str>) -> AgentR
         project: None,
         actor: actor(pane),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,

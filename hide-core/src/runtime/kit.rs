@@ -232,6 +232,58 @@ impl Runtime {
         self.settle_first_run_apply();
     }
 
+    pub(crate) fn set_local_kit_running(&mut self, running: bool) {
+        self.local_kit_running = running;
+    }
+
+    /// Whether `device_id`'s sole kit worker (`KitPump` or `DeviceKitWorker`)
+    /// is running and can answer a read-only `KitJob::Status` request now.
+    pub(crate) fn can_refresh_codex_kit(&self, device_id: &str) -> bool {
+        let runnable = self.kit_states.get(device_id).is_none_or(|kit| {
+            matches!(
+                kit.unavailable,
+                None | Some(crate::model::KitUnavailable::Unreadable)
+            )
+        });
+        if !runnable {
+            return false;
+        }
+        if device_id == self.node.as_str() {
+            self.local_kit_running
+        } else {
+            self.device_kit_declined(device_id).is_none()
+                && matches!(
+                    self.device_hosts.get(device_id).map(|host| &host.phase),
+                    Some(super::hosts::HostPhase::Ready { .. })
+                )
+        }
+    }
+
+    /// Whether a Codex start on `device_id` with cached capability `known`
+    /// should ask that machine's kit worker for a fresh read at `now`:
+    /// `Unknown` refreshes whenever the kit worker can answer; `Unsupported`
+    /// refreshes once [`crate::codex_launch::UNSUPPORTED_RECHECK_INTERVAL`]
+    /// has elapsed since the last confirmed capability read on `device_id`.
+    pub(crate) fn needs_codex_recheck(
+        &self,
+        device_id: &str,
+        known: crate::codex_launch::CodexDaemon,
+        now: Instant,
+    ) -> bool {
+        self.can_refresh_codex_kit(device_id)
+            && crate::codex_launch::needs_recheck(
+                known,
+                self.codex_capability_checked_at.get(device_id).copied(),
+                now,
+            )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_codex_capability_checked_at(&mut self, device_id: &str, at: Instant) {
+        self.codex_capability_checked_at
+            .insert(device_id.to_owned(), at);
+    }
+
     /// The worker exists: the launch pass is its first job (B1, B10).
     pub(crate) fn queue_local_kit_launch(&mut self) {
         self.local_kit_pending = Some(Scope::automatic());
@@ -459,6 +511,10 @@ impl Runtime {
     /// lands while an install is queued for that machine keeps it busy.
     pub(crate) fn ingest_kit_report(&mut self, device_id: &str, report: &KitReport) -> bool {
         self.start_pass_finished(device_id);
+        if report.codex_daemon.is_some() {
+            self.codex_capability_checked_at
+                .insert(device_id.to_owned(), Instant::now());
+        }
         self.diagnose_unknown_kit_agents(device_id, report);
         // What an older layout left (the standalone hcoord plugin, folders
         // `~/.hide` replaced) is no part either (PRD hide-home-layout D-13).
@@ -1918,7 +1974,7 @@ impl Runtime {
 
     /// What a Codex start on this machine passes about the shared daemon,
     /// from its kit's last report (PRD overview-request-view D-20).
-    pub(super) fn codex_daemon(&self, device_id: &str) -> crate::codex_launch::CodexDaemon {
+    pub(crate) fn codex_daemon(&self, device_id: &str) -> crate::codex_launch::CodexDaemon {
         self.kit_states
             .get(device_id)
             .map(crate::codex_launch::CodexDaemon::from_kit)

@@ -843,30 +843,40 @@ pub fn request_thread(
     })
 }
 
-/// How long the exchange of a thread command waits for its answer: a
-/// `read --wait` the daemon holds up to [`hide_core::DESK_WAIT_MS`], ended by
-/// the daemon and not by this side, and a post or reply long enough for its
-/// files to be copied (PRD external-connections D-31, B14). A post or reply
-/// is an action, so its answer stands once the daemon gave it.
+/// Whether a thread command is an action, whose answer stands once the
+/// daemon gave it, and how long its exchange waits: a `read --wait` the
+/// daemon holds up to [`hide_core::DESK_WAIT_MS`], ended by the daemon and
+/// not by this side, and a command that changes a thread long enough for
+/// the daemon's own answer to come first, after its files are copied (PRD
+/// external-connections D-31, B14) or its thread is saved
+/// ([`hide_core::DESK_ASK_SAVED_WITHIN`]). A side that gave up sooner told
+/// a bot that a call the core had taken failed.
 fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
+    use hide_core::DeskThreadCommand as Command;
     match command {
-        hide_core::DeskThreadCommand::Read { wait: true, .. } => (
+        Command::Read { wait: true, .. } => (
             false,
             Duration::from_millis(hide_core::DESK_WAIT_MS) + THREAD_WAIT_MARGIN,
         ),
-        hide_core::DeskThreadCommand::Send { .. } | hide_core::DeskThreadCommand::Reply { .. } => {
-            (true, THREAD_SEND_TIMEOUT)
+        Command::Send { .. }
+        | Command::Reply { .. }
+        | Command::Open { .. }
+        | Command::Stop { .. }
+        | Command::Call { .. }
+        | Command::Ask { .. } => (true, THREAD_CHANGE_TIMEOUT),
+        Command::List { .. } | Command::Search { .. } | Command::Read { .. } | Command::Bots {} => {
+            (false, TIMEOUT)
         }
-        _ => (false, TIMEOUT),
     }
 }
 
 /// What a wait's exchange waits past the daemon's own end of the wait, for
 /// its last read.
 const THREAD_WAIT_MARGIN: Duration = Duration::from_secs(30);
-/// A post's or reply's exchange: its files, at most 40 MiB, are copied
-/// before the core takes it.
-const THREAD_SEND_TIMEOUT: Duration = Duration::from_secs(60);
+/// The exchange of a command that changes a thread: a post's or reply's
+/// files, at most 40 MiB, are copied before the core takes it, and the core
+/// answers a call, an ask or an opened thread once it is saved.
+const THREAD_CHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `hide mission`: a Conductor's command over its mission, answered by
 /// the core without a shell. Running it again converges: a plan or node
@@ -1485,10 +1495,13 @@ async fn relay_once(
             answer["next_action"].as_str().map(str::to_owned),
         ));
     }
-    tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path))
-        .await
-        .map_err(|_| ("credential_expired".to_owned(), None))?
-        .map_err(|reason| (reason, None))?;
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        claim(&mut socket, path, &reference.route),
+    )
+    .await
+    .map_err(|_| ("credential_expired".to_owned(), None))?
+    .map_err(|reason| (reason, None))?;
     let (selected, source) = relay_facts(&answer["result"]);
     // The display is shown on this machine, whose daemon relays it: the
     // CDP runs here and never crosses to the core.
@@ -1647,9 +1660,12 @@ fn run_exchange_within(
         return Ok(value);
     }
     let claimed = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path))
-            .await
-            .map_err(|_| "credential_expired".to_owned())?
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            claim(&mut socket, path, &reference.route),
+        )
+        .await
+        .map_err(|_| "credential_expired".to_owned())?
     });
     if let Err(reason) = claimed {
         eprintln!(
@@ -1836,7 +1852,14 @@ async fn exchange_response_with_limit(
     }
 }
 
-async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> {
+/// Claims the credential at `path` on `socket`, so it outlives its
+/// unclaimed period. This machine's daemon keeps the claim it acknowledged;
+/// a device's node reads it from the `.claimed` marker beside the reference
+/// (`hide_host::panes`), so only a reference routed through a node writes
+/// one. A command an agent's sandbox runs can read its reference but not
+/// create a file beside it (Codex CLI's Windows sandbox), and the daemon's
+/// claim needs none (with-hide/hide#4247).
+async fn claim(socket: &mut WorkspaceSocket, path: &Path, route: &Route) -> Result<(), String> {
     socket
         .send(Message::Text(
             json!({"type":"workspace_claim"}).to_string().into(),
@@ -1850,6 +1873,15 @@ async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> 
                 .is_some_and(|answer| answer["type"] == "workspace_claimed") => {}
         _ => return Err("credential_expired".to_owned()),
     }
+    if matches!(route, Route::Daemon { .. }) {
+        return Ok(());
+    }
+    mark_claimed(path)
+}
+
+/// Writes the `.claimed` marker a device's node reads beside the reference
+/// at `path`; one already there, this account's own, stands.
+fn mark_claimed(path: &Path) -> Result<(), String> {
     let marker = path.with_extension("claimed");
     match private::create_new_file(&marker) {
         Ok(_) => Ok(()),
@@ -1941,7 +1973,90 @@ mod tests {
             files: vec![],
             intent: Some("k".into()),
         };
-        assert_eq!(thread_exchange(&reply), (true, THREAD_SEND_TIMEOUT));
+        assert_eq!(thread_exchange(&reply), (true, THREAD_CHANGE_TIMEOUT));
+    }
+
+    /// The daemon answers a call, an ask or an opened thread once it is
+    /// saved, up to [`hide_core::DESK_ASK_SAVED_WITHIN`] after the core took
+    /// it: this side waits past that, and keeps the answer.
+    #[test]
+    fn a_command_that_changes_a_thread_outlasts_the_daemons_save() {
+        for command in [
+            a_call(),
+            hide_core::DeskThreadCommand::Ask {
+                question: "x".into(),
+                options: vec![],
+                pane: None,
+                thread: None,
+            },
+            hide_core::DeskThreadCommand::Open {
+                brief: "x".into(),
+                intent: "k".into(),
+            },
+            hide_core::DeskThreadCommand::Stop { thread: 1 },
+        ] {
+            let (action, waits) = thread_exchange(&command);
+            assert!(action, "{command:?}");
+            assert!(
+                waits > hide_core::DESK_ASK_SAVED_WITHIN + TIMEOUT,
+                "{command:?} {waits:?}"
+            );
+        }
+    }
+
+    fn a_call() -> hide_core::DeskThreadCommand {
+        hide_core::DeskThreadCommand::Call {
+            bot: "b2".into(),
+            body: "x".into(),
+            intent: "k".into(),
+            thread: None,
+            expect: None,
+        }
+    }
+
+    /// A bot's call the core took is answered as taken even when the
+    /// daemon's acknowledgement of the claim after it is lost: a bot told it
+    /// failed gives up on a talk that runs.
+    #[test]
+    fn a_call_the_core_took_survives_a_lost_claim_ack() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut socket = tokio_tungstenite::tungstenite::accept(stream).unwrap();
+            let _token = socket.read().unwrap();
+            let asked: Value =
+                serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+            let answer = json!({
+                "type":"workspace_result","request_id":asked["request_id"],"ok":true,
+                "result":{"thread":7}
+            });
+            socket
+                .send(Message::Text(answer.to_string().into()))
+                .unwrap();
+            // The connection ends with the claim unanswered.
+            asked["command"].clone()
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reference.json");
+        let reference = Reference {
+            token: "a".repeat(64),
+            route: Route::Daemon {
+                port,
+                origin_port: port,
+            },
+        };
+        private::create_new_file(&path)
+            .unwrap()
+            .write_all(&serde_json::to_vec(&reference).unwrap())
+            .unwrap();
+        let env = env_at(directory.path());
+        let answer = request_thread(&mut Credential::named(&env, path), &a_call()).unwrap();
+        assert_eq!(answer["result"]["thread"], 7);
+        assert_eq!(
+            server.join().unwrap(),
+            serde_json::to_value(a_call()).unwrap()
+        );
     }
     use hide_agent_hooks::hook_request::install::{INSTALL_UNCONFIRMED, OTHER_INSTALL};
     use std::sync::{Arc, mpsc};
@@ -3038,6 +3153,74 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answer["result"]["view_id"], "view-1");
+        server.join().unwrap();
+    }
+
+    /// with-hide/hide#4247: a command an agent's sandbox runs reads its
+    /// reference but cannot create a file beside it (Codex CLI's Windows
+    /// sandbox). This machine's daemon keeps the claim it acknowledged, so
+    /// a read's answer stands and nothing is written beside the reference.
+    #[test]
+    fn a_daemon_claim_stands_where_nothing_can_be_written_beside_the_reference() {
+        let (sender, receiver) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                sender.send(listener.local_addr().unwrap().port()).unwrap();
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let _ = socket.next().await;
+                let _ = socket.next().await;
+                let answer = json!({
+                    "type":"workspace_result","request_id":"1-read","ok":true,
+                    "result":{"thread":2}
+                });
+                socket
+                    .send(Message::Text(answer.to_string().into()))
+                    .await
+                    .unwrap();
+                let claim = socket.next().await;
+                assert!(
+                    matches!(&claim, Some(Ok(Message::Text(text))) if text.contains("workspace_claim")),
+                    "{claim:?}"
+                );
+                socket
+                    .send(Message::Text(
+                        json!({"type":"workspace_claimed"}).to_string().into(),
+                    ))
+                    .await
+                    .unwrap();
+                let _ = socket.next().await;
+            });
+        });
+        let port = receiver.recv().unwrap();
+        let reference = Reference {
+            token: "a".repeat(64),
+            route: Route::Daemon {
+                port,
+                origin_port: port,
+            },
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reference.json");
+        // A folder where the marker would go stands for the sandbox: no
+        // file can be created there.
+        fs::create_dir(path.with_extension("claimed")).unwrap();
+        let answer = run_exchange(
+            &path,
+            &reference,
+            json!({"type":"workspace_query","request_id":"1-read"}),
+            "1-read",
+            false,
+            AfterAnswer::Claim,
+        )
+        .unwrap();
+        assert_eq!(answer["result"]["thread"], 2);
+        assert!(path.with_extension("claimed").is_dir());
         server.join().unwrap();
     }
 }

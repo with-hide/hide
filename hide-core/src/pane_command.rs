@@ -577,8 +577,10 @@ impl Prepared {
                     still,
                 );
             }
-            // A Hide Bot thread never reaches another core's pane: that
-            // core's boundary passes on no code-owned identity.
+            // A Hide Bot thread may read another core's pane, never type into
+            // one: `prepare_pane_command` already refuses non-owned sends with
+            // `desk_thread_send_target` and sets `thread_answer` to `None` on
+            // `Step::Core`.
             Step::Core(_) if thread_answer.is_some() => {
                 return Err(crate::access::DESK_NOT_OWN_PANE.into());
             }

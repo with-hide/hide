@@ -2013,6 +2013,7 @@ fn hide_memory_reads_a_person_only_in_a_pane_no_agent_runs_in() {
             session: None,
         },
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,

@@ -38,6 +38,10 @@ use crate::automations::{
 use crate::coordination::SPAWN_BUSY;
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::InterfaceLanguage;
+use crate::product_analytics::{
+    AutomationOutcome, AutomationRunner, AutomationSchedule, AutomationStart, AutomationTrigger,
+    BotAutomation, Event,
+};
 use crate::view_layout::{DisplayKind, KeptView};
 
 mod waits;
@@ -1241,19 +1245,44 @@ impl Runtime {
                     }
                     None => {}
                 }
-                self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
                 // A quiet run that leaves it one that found nothing for long
                 // returns to the main bot too (round-3 `정리 묻기`), its
                 // result not yet drawn: a thread returns once its run ended.
-                if self
-                    .automation_mut(&key.0)
-                    .is_some_and(|automation| automation.conclude(key.1, now))
-                {
+                if self.conclude_bot_run(key, now) {
                     self.desk_automation_speaks(post.number, true);
                 }
                 true
             }
         }
+    }
+
+    /// Ends bot run `key` by what its agent reported, and counts that result
+    /// once (ADR 0062): the one way a run is concluded
+    /// (`Automation::conclude`), so one that ended already is neither
+    /// concluded nor counted again. Whether its main bot is told that the
+    /// automation found nothing for long.
+    fn conclude_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
+        let Some((reported, trigger)) = self
+            .run_of(key)
+            .filter(|run| run.state.active())
+            .map(|run| (run.outcome, run.trigger))
+        else {
+            return false;
+        };
+        self.finish_run(key, RunState::Succeeded, None, Close::Now, now);
+        let Some(automation) = self.automation_mut(&key.0) else {
+            return false;
+        };
+        let bot = BotAutomation::of(automation);
+        let tells = automation.conclude(key.1, now);
+        if let (Some(sink), Some(bot)) = (&self.product_analytics, bot) {
+            sink.capture(Event::AutomationRunResult {
+                result: reported,
+                trigger: AutomationTrigger::of(trigger),
+                bot,
+            });
+        }
+        tells
     }
 
     /// The thread run `key` wakes is gone (round-3 decision 7): the run
@@ -1331,12 +1360,8 @@ impl Runtime {
         if again {
             automation.bot_run.again_at_unix_ms = Some(now.saturating_add(CALL_AGAIN_MS));
         } else {
-            let key = (id.to_owned(), number);
-            self.finish_run(&key, RunState::Succeeded, None, Close::Now, now);
             // A call is its own notice: no quiet stretch of it is told.
-            if let Some(automation) = self.automation_mut(id) {
-                automation.conclude(number, now);
-            }
+            self.conclude_bot_run(&(id.to_owned(), number), now);
         }
         crate::diagnostic!(json!({
             "component": "automations", "kind": "automation.call_answered",
@@ -1599,18 +1624,10 @@ impl Runtime {
             automation.look_run = Some(key.1);
         }
         if ended && let Some(sink) = &self.product_analytics {
-            use crate::product_analytics::{
-                AutomationOutcome, AutomationRunner, AutomationTrigger, Event,
-            };
             let outcome = match state {
                 RunState::Succeeded => AutomationOutcome::Succeeded,
                 RunState::Stopped => AutomationOutcome::Stopped,
                 _ => AutomationOutcome::Failed,
-            };
-            let trigger = match trigger {
-                Trigger::Scheduled => AutomationTrigger::Scheduled,
-                Trigger::Missed => AutomationTrigger::Missed,
-                Trigger::Manual => AutomationTrigger::Manual,
             };
             let runner = if bot {
                 AutomationRunner::Bot
@@ -1619,7 +1636,7 @@ impl Runtime {
             };
             sink.capture(Event::AutomationRunEnded {
                 outcome,
-                trigger,
+                trigger: AutomationTrigger::of(trigger),
                 runner,
             });
         }
@@ -3562,7 +3579,7 @@ impl Runtime {
             crate::automations::Runner::Bot(bot) => answer["bot"] = json!(bot.id),
         }
         let once = automation.schedule.is_once();
-        let runs_bot = automation.bot().is_some();
+        let bot = BotAutomation::of(&automation);
         self.automations.book.automations.push(automation);
         // The form starts from the agent last chosen for an agent automation.
         if let Some(agent) = agent {
@@ -3570,9 +3587,6 @@ impl Runtime {
         }
         if let Some(sink) = &self.product_analytics {
             use crate::automations::Example;
-            use crate::product_analytics::{
-                AutomationRunner, AutomationSchedule, AutomationStart, Event,
-            };
             let start = match draft.example {
                 Some(Example::Report) => AutomationStart::Report,
                 Some(Example::Briefing) => AutomationStart::Briefing,
@@ -3584,15 +3598,10 @@ impl Runtime {
             } else {
                 AutomationSchedule::Repeat
             };
-            let runner = if runs_bot {
-                AutomationRunner::Bot
-            } else {
-                AutomationRunner::Agent
-            };
             sink.capture(Event::AutomationCreated {
                 start,
                 schedule,
-                runner,
+                bot,
             });
         }
         // The operator works in the screen that said the book before was

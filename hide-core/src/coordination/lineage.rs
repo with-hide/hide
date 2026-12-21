@@ -715,6 +715,7 @@ mod tests {
                 session: crate::engine::tokens::session_digest(session),
             },
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

@@ -558,6 +558,7 @@ fn registered(runtime: &mut Runtime) {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

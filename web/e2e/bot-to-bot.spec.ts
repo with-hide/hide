@@ -79,9 +79,12 @@ test("@마케팅 in Hide's room opens a thread 마케팅 leads, and @ inside a t
     await own.click();
     await callBot(page, side.locator("[data-desk-composer-input]"), "b2", "개", "출시 전에 점검할 것만 봐 줘");
     await expect(page.locator("[data-desk-thread-with]")).toContainText("개발");
-    // Two bots take part now: 마케팅 stands dimmed with why, and is not picked.
+    // Two bots take part now: Hide, which leads, stands first so `@Hide @개발` can be written, and 마케팅 stands dimmed with why.
     await side.locator("[data-desk-composer-input]").click();
     await page.keyboard.type("@");
+    const lead = page.locator("[data-desk-mention-bot]").first();
+    await expect(lead).toHaveAttribute("data-desk-mention-bot", "hide");
+    await expect(lead).not.toHaveAttribute("data-desk-mention-bot-dimmed", "true");
     const third = page.locator('[data-desk-mention-bot="b1"]');
     await expect(third).toHaveAttribute("data-desk-mention-bot-dimmed", "true");
     // Its reason (`방에서 부르면 새 스레드로 열려요`) stands where its role would.

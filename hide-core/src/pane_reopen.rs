@@ -140,10 +140,16 @@ pub(crate) fn reopen(
     }
 }
 
-pub(crate) fn spawn_reopen(context: LiveContext, request: ReopenRequest) -> Result<(), String> {
+pub(crate) fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-pane-reopen".into())
         .spawn(move || {
+            request.codex_daemon = crate::codex_launch::refresh_for_pane(
+                &context.runtime,
+                &request.pane_id,
+                &request.kind,
+                request.codex_daemon,
+            );
             let result = reopen(context.engine.as_ref(), context.node.as_ref(), &request);
             let Some(runtime) = context.runtime.upgrade() else {
                 return;

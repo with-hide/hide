@@ -1353,6 +1353,15 @@ pub struct Runtime {
     /// with that agent's registration, which the delivery store hands them
     /// over to (`Runtime::observe_successions`, `coordination::succeed`).
     registration_successions: std::collections::BTreeMap<String, crate::coordination::Succession>,
+    /// Unregistered pane agents whose confirmed session Hide observed, for the
+    /// delivery store's upkeep to register once as unnamed operator roots
+    /// (`Runtime::observe_unregistered_agents`, `coordination::register_observed`).
+    observed_registrations: std::collections::BTreeMap<String, crate::coordination::AgentRecord>,
+    /// True when the last `observe_unregistered_agents` pass skipped an
+    /// observed session-bearing pane for a transient reason (in-flight hold,
+    /// fork, running spawn, wait, or missing machine id/scope), so the next
+    /// `observe_delivery` retries even if the payload identities did not move.
+    observed_registrations_deferred: bool,
     /// Archive deletes whose record lines the link worker is removing.
     archive_deletes_sent: HashSet<crate::session_archive::ArchiveId>,
     /// What the session archive last handed the link worker.
@@ -1640,6 +1649,13 @@ pub struct Runtime {
     local_kit_next_status: Option<Instant>,
     /// A Settings tab asked for one read of this Mac's kit.
     local_kit_check_requested: bool,
+    /// Whether this Mac's `KitPump` worker thread is running and can answer
+    /// `ask_start_read`. False in bare runtime unit tests without a pump.
+    local_kit_running: bool,
+    /// When each machine's kit last confirmed a Codex daemon capability
+    /// (`codex_daemon.is_some()`), used to bound re-checks of `Unsupported`
+    /// (`codex_launch::UNSUPPORTED_RECHECK_INTERVAL`).
+    codex_capability_checked_at: BTreeMap<String, Instant>,
     /// The kit call each device's helper runs next, merged across requests,
     /// keyed by device id.
     device_kit_pending: BTreeMap<String, KitJob>,
@@ -2664,6 +2680,8 @@ impl Runtime {
             registered_panes: delivery::RegisteredPanes::default(),
             registration_rebinds: std::collections::BTreeMap::new(),
             registration_successions: std::collections::BTreeMap::new(),
+            observed_registrations: std::collections::BTreeMap::new(),
+            observed_registrations_deferred: false,
             archive_deletes_sent: HashSet::new(),
             archive_retention_sent: Arc::default(),
             recorded_pulls: Default::default(),
@@ -2761,6 +2779,8 @@ impl Runtime {
             automations: automations::AutomationsRuntime::default(),
             local_kit_next_status: None,
             local_kit_check_requested: false,
+            local_kit_running: false,
+            codex_capability_checked_at: BTreeMap::new(),
             device_kit_pending: BTreeMap::new(),
             stores: kit_store::Stores::default(),
             store_runs: store_cli::StoreRuns::default(),
@@ -3113,6 +3133,11 @@ impl Runtime {
         self.live_generation = self.live_generation.saturating_add(1);
         for request in &mut self.tab_focus_requests {
             request.pane_focus_confirmed = false;
+        }
+        if self.kit_states.contains_key(self.node.as_str()) {
+            context
+                .engine
+                .set_codex_daemon(self.codex_daemon(self.node.as_str()));
         }
         self.live = Some(context);
         // A sleeping session can wake only over a connection.

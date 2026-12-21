@@ -2520,6 +2520,7 @@ mod tests {
             at_work: None,
             writes_in_flight: 0,
             session: None,
+            session_value: None,
             thread: None,
             host_scope: None,
             turn: if kind == "codex" {
@@ -4387,6 +4388,7 @@ mod tests {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -5594,6 +5596,7 @@ mod tests {
             project: None,
             actor: sender.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

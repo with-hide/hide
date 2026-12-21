@@ -27,9 +27,38 @@ describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
     expect(mentionBots({ bots: BOTS }, { room: "hide" }, "")).toEqual([]);
   });
 
-  it("in a thread leaves out the bot taking its messages and dims a third once two bots take part", () => {
-    expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["dev", false], ["ops", false]]);
-    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", false], ["dev", true], ["ops", true]]);
+  it("in a thread offers the bot taking its messages first and dims a third once two bots take part", () => {
+    expect(mentionBots(DESK, { row: ALONE }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["mk", false], ["dev", false], ["ops", false]]);
+    expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", false], ["hide", false], ["dev", false], ["ops", false]]);
+    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", false], ["mk", false], ["dev", true], ["ops", true]]);
+    expect(mentionBots(DESK, { row: LED }, "마케").map((one) => one.bot.id)).toEqual(["mk"]);
+  });
+
+  it("stands the bot called last first, one never called after them, and the bots taking part before both", () => {
+    const at = (last_at_unix_ms: number, part: Partial<DeskThreadRow>) => ({ ...row(part), last_at_unix_ms });
+    const rows = [
+      at(10, { lead: "dev", participants: [{ bot: "dev", role: "lead", state: "done" }, { bot: "hide", role: "caller", state: "done" }] }),
+      at(20, { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: "ops", role: "guest", state: "done" }] }),
+      // A thread of the bot's own room is no call of it.
+      at(30, { bot: "mk" }),
+    ];
+    const ids = (place: Parameters<typeof mentionBots>[1]) => mentionBots(DESK, place, "", rows).map((one) => one.bot.id);
+    expect(ids({ room: "hide" })).toEqual(["ops", "dev", "mk"]);
+    expect(ids({ row: GUEST }), "the guest, though others were called later").toEqual(["hide", "mk", "ops", "dev"]);
+  });
+
+  it("offers no bot while Hide has one bot alone, in a room or a thread", () => {
+    const alone = { bots: [bot("hide", "Hide")], bot_talk: true };
+    expect(mentionBots(alone, { room: "hide" }, "")).toEqual([]);
+    expect(mentionBots(alone, { row: ALONE }, "")).toEqual([]);
+  });
+
+  it("sends `@lead @guest` written in a thread to both, each once", () => {
+    const [lead, guest] = mentionBots(DESK, { row: LED }, "");
+    const first = pickMention({ text: "@", mentions: [] }, { start: 0, query: "" }, { kind: "bot", id: lead!.bot.id, name: lead!.bot.name });
+    const second = pickMention({ ...first.draft, text: `${first.draft.text}@` }, { start: first.draft.text.length, query: "" }, { kind: "bot", id: guest!.bot.id, name: guest!.bot.name });
+    const sent = outgoing({ ...second.draft, text: `${second.draft.text}둘 다 한 줄씩 줘` });
+    expect(sent).toEqual({ text: "@마케팅 @Hide 둘 다 한 줄씩 줘", mentions: [], to: ["mk", "hide"] });
   });
 
   it("sends a picked bot by id in `to`, its @name staying in the words, and a deleted chip sends none", () => {

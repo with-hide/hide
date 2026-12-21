@@ -144,6 +144,7 @@ Every other opening only highlights; a pane's `개요에서 보기` chooses the 
 To show it, the map shows its hidden project again and unfolds its folded project and the folded team it is in, as one change each the core keeps; the filter stays, and the chosen session is drawn even when the filter or `잠든 세션 포함` would leave it out, until its choice closes (B7, B8).
 A session outside the graph budget opens its project scope with the session chosen, and a session the map does not know yet opens Work with nothing chosen and a line in the diagnostic log only (B9, B10).
 The first camera, and Fit graph, put the operator at the centre of the view at the zoom that shows the whole map; when that zoom is too small to read, the first camera instead centres the current session (or the operator) at a readable zoom.
+The map takes its first camera again each time it comes back on screen: after a filter that matched no session, after the Sessions list, and after a failed placement's retry.
 Fit graph, Current pane and Reset layout remain explicit keyboard-accessible controls.
 Two things drag, neither opening details (D-18).
 A project's name, or its folded circle, moves every session of the project and nothing else, and the project stays where it is put.

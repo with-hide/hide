@@ -35,7 +35,7 @@ impl Runtime {
         command.check()?;
         // Desk and the operator at a terminal have no pane to open another beside.
         let mut thread_answer = None;
-        let (caller_pane, context) = match Caller::parse(caller) {
+        let (caller_pane, broad_actor, context) = match Caller::parse(caller) {
             Caller::Pane(caller_pane) => {
                 let context = self
                     .resolve_caller(device, Caller::Pane(caller_pane))
@@ -43,7 +43,7 @@ impl Runtime {
                 if context != *expected {
                     return Err("caller_context_changed".into());
                 }
-                (caller_pane, context)
+                (caller_pane, None, context)
             }
             broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
                 // A Hide Bot thread types only into the prompts of its own
@@ -59,14 +59,17 @@ impl Runtime {
                         .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
                     thread_answer = Some(self.desk_thread_send_target(thread, device, pane)?);
                 }
-                self.broad_authority(device, broad, crate::access::pane_need(&command))?;
-                ("", expected.clone())
+                let actor =
+                    self.broad_authority(device, broad, crate::access::pane_need(&command))?;
+                ("", Some(actor), expected.clone())
             }
             _ => return Err("pane_required".into()),
         };
         // A pane or an agent of another machine's core is read by that
         // core (PRD device-connect-iroh D-72).
-        if let Some(forward) = self.core_pane_forward(caller_pane, &command)? {
+        if let Some(forward) =
+            self.core_pane_forward(caller_pane, broad_actor.as_ref(), &command)?
+        {
             return Ok(Prepared {
                 engine: None,
                 step: Step::Core(Box::new(forward)),
@@ -1520,6 +1523,7 @@ pub(in crate::runtime) mod tests {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

@@ -113,6 +113,22 @@ export function mentionTree(section: DeskMentions, query: string, folds: Readonl
   return { rows, found, threads, projects: section.projects.filter((project) => hit(project.name)) };
 }
 
+/** How many rows each group of an `@` list shows while nothing follows `@`, so every group stands in one look (operator 2026-12-21). */
+export const MENTION_GROUP_CAP = 3;
+
+/** What an `@` group's title says at its right: how many it holds behind `n개 모두 보기`, `접기` once it is open, nothing when it shows whole. */
+export type MentionMore = number | "open";
+
+/**
+ * The rows an `@` group shows: its first three until `모두 보기` opened it, every one while a search is on (`whole`).
+ * Only what `counts` is counted and cut, so a session's opened children come along with it.
+ */
+export function mentionGroup<T>(rows: readonly T[], { whole, open, counts = () => true }: { whole: boolean; open: boolean; counts?: (row: T) => boolean }): { rows: readonly T[]; more: MentionMore } {
+  const counted = rows.flatMap((row, at) => (counts(row) ? [at] : []));
+  if (whole || counted.length <= MENTION_GROUP_CAP) return { rows, more: 0 };
+  return open ? { rows, more: "open" } : { rows: rows.slice(0, counted[MENTION_GROUP_CAP]), more: counted.length };
+}
+
 /** A title as a chip carries it in `@thread(<n> <title>)`: no brackets and no line breaks, so the token stays whole (D-14, B20). */
 export function chipTitle(title: string): string {
   return title.replace(/[()[\]{}]/gu, "").replace(/\s+/gu, " ").trim();

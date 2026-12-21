@@ -58,22 +58,44 @@ export type ListedBot = Pick<DeskBot, "id" | "name" | "default" | "look"> & { ph
 /** One bot of the `@` menu's 봇 group: dimmed when the thread already holds two bots and this one is not among them. */
 export type MentionBot<B extends ListedBot = DeskBot> = { bot: B; dimmed: boolean };
 
+/** What the `@` menu reads of the threads this window holds to know which bots were called, and when. */
+export type CalledRow = Pick<DeskThreadRow, "bot" | "lead" | "participants" | "last_at_unix_ms">;
+
+/** When each bot last took part in a thread of another bot's room, which is where a call takes it. */
+function lastCalls(rows: readonly CalledRow[]): ReadonlyMap<string, number> {
+  const calls = new Map<string, number>();
+  for (const row of rows) {
+    const called = [row.lead, ...(row.participants ?? []).map((one) => one.bot)];
+    for (const bot of called) if (bot && bot !== rowBot(row)) calls.set(bot, Math.max(calls.get(bot) ?? 0, row.last_at_unix_ms));
+  }
+  return calls;
+}
+
 /** Where the box with the `@` menu writes: a bot's room conversation, or a thread. */
 export type MentionPlace = { room: string } | { row: TalkRow };
 
 /**
  * The `@` menu's 봇 group (PRD 3, `@` 메뉴): in a room every other bot, which a pick opens a new thread with; in a thread
- * every bot but the one taking its messages, a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
- * What follows `@` finds a bot by its name or its role. None from a core that cannot take a bot's `@`.
+ * every bot, the one taking its messages first so `@lead @guest` reaches both once (`@lead` alone goes as a message with
+ * no `@` does), then the other one taking part, a third one dimmed once two bots take part (`방에서 부르면 새 스레드로 열려요`).
+ * The rest stand by when each was last called in `rows`, the threads this window holds, newest first, and one never
+ * called there after them in Hide's own order (operator 2026-12-21).
+ * What follows `@` finds a bot by its name or its role. None while Hide has one bot alone, which no `@` of a bot would
+ * change, nor from a core that cannot take a bot's `@`.
  */
-export function mentionBots<B extends ListedBot = DeskBot>(desk: { bots?: readonly B[]; bot_talk?: boolean } | null | undefined, place: MentionPlace, query: string): MentionBot<B>[] {
-  if (!botTalkOn(desk)) return [];
+export function mentionBots<B extends ListedBot = DeskBot>(desk: { bots?: readonly B[]; bot_talk?: boolean } | null | undefined, place: MentionPlace, query: string, rows: readonly CalledRow[] = []): MentionBot<B>[] {
+  if (!botTalkOn(desk) || (desk?.bots?.length ?? 0) < 2) return [];
   const needle = query.toLocaleLowerCase();
   const hit = (bot: B) => !needle || bot.name.toLocaleLowerCase().includes(needle) || (bot.role ?? "").toLocaleLowerCase().includes(needle);
-  const own = "room" in place ? place.room : seatBot(place.row);
-  const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
+  const calls = lastCalls(rows);
+  const bots = (desk?.bots ?? []).filter(hit).sort((a, b) => (calls.get(b.id) ?? 0) - (calls.get(a.id) ?? 0));
+  if ("room" in place) return bots.filter((bot) => bot.id !== place.room).map((bot) => ({ bot, dimmed: false }));
+  const lead = seatBot(place.row);
+  const taking = (place.row.participants ?? []).map((one) => one.bot);
   const full = taking.length >= 2;
-  return (desk?.bots ?? []).filter((bot) => bot.id !== own && hit(bot)).map((bot) => ({ bot, dimmed: full && !taking.includes(bot.id) }));
+  const standing = (bot: B) => (bot.id === lead ? 0 : taking.includes(bot.id) ? 1 : 2);
+  return [...bots].sort((a, b) => standing(a) - standing(b))
+    .map((bot) => ({ bot, dimmed: full && bot.id !== lead && !taking.includes(bot.id) }));
 }
 
 /**

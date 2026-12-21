@@ -505,6 +505,14 @@ impl AdapterId {
     pub fn context_in_reply(self) -> bool {
         self.key() == Some(AgentId::Grok)
     }
+
+    /// Whether the agent's adapter asks for a command in a text it cut from
+    /// the shell line the agent runs ([`crate::permission::Request::run_by`]):
+    /// Codex's, codex-acp 2.5.0. Every other agent asks with the line as it
+    /// wrote it.
+    pub fn cuts_its_shell(self) -> bool {
+        self.key() == Some(AgentId::Codex)
+    }
 }
 
 /// Where a profile's own program takes the agent's place in its Desk

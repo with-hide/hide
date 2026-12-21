@@ -497,7 +497,7 @@ pub fn resume_arguments(agent: &ClosedAgent) -> Option<Vec<String>> {
     if !hide_session::valid_native_id(session_id) {
         return None;
     }
-    let dialect = hide_agent_adapter::builtin_adapter(&agent.kind)?.resume?;
+    let dialect = hide_agent_adapter::adapter(&agent.kind)?.resume?;
     Some(vec![dialect.resume_flag().into(), session_id.clone()])
 }
 
@@ -793,6 +793,33 @@ mod tests {
                     .map(String::from)
                     .collect()
             )
+        );
+    }
+
+    #[test]
+    fn resume_arguments_follow_based_on_copies() {
+        let _tables = crate::test_tables::own();
+        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "mycodex.toml".to_owned(),
+                text: concat!(
+                    "schema = 1\n",
+                    "id = \"mycodex\"\n",
+                    "name = \"My Codex\"\n",
+                    "based_on = \"codex\"\n",
+                    "executables = [\"mycodex\"]\n",
+                )
+                .to_owned(),
+            },
+        ]);
+        hide_agent_adapter::replace_copies(&catalog.definitions);
+        assert_eq!(
+            resume_arguments(&ClosedAgent {
+                kind: "mycodex".into(),
+                session_id: Some("session-copy".into()),
+                ..Default::default()
+            }),
+            Some(vec!["resume".to_owned(), "session-copy".to_owned()])
         );
     }
 

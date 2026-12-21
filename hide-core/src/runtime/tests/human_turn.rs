@@ -45,6 +45,7 @@ fn ledger_with_sender(sender: &Actor) -> Ledger {
         project: None,
         actor: sender.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
