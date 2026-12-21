@@ -57,6 +57,8 @@ export function installBotSeat(engine: AgentFixture, home: string): string {
   fs.copyFileSync("../web/e2e/bot-mission-seat.cjs", path.join(seat, "index.js"));
   fs.writeFileSync(path.join(seat, "fixture.json"), JSON.stringify({ cli: bundledExecutable("hide"), repo }));
   fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name, version }));
+  // An install counts only when it was made from the lock the daemon pins.
+  fs.copyFileSync("../contracts/desk-adapters/claude/package-lock.json", path.join(dir, "package-lock.json"));
   fs.writeFileSync(path.join(dir, ".hide-installed"), "");
   fs.copyFileSync(process.execPath, path.join(engine.root, "bin", fixtureExecutable("node")));
   return seat;

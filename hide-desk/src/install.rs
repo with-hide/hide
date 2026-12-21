@@ -6,7 +6,10 @@
 //! every package checked against its integrity, into a staging folder that
 //! is renamed into place only once the program is there, so a failed or
 //! interrupted install leaves nothing that looks installed and the next
-//! try (`다시 받기`, or Desk turned on again) starts over. An installed version needs no network afterwards.
+//! try (`다시 받기`, or Desk turned on again) starts over. What is installed
+//! needs no network until a build pins another version or another lock: a
+//! dependency's fix moves the lock and not the adapter's version, so the lock
+//! an install was made from is part of whether it is in place.
 //! Node 22 or later and npm come from the account's `PATH`: Hide does not
 //! fetch Node.
 
@@ -24,6 +27,8 @@ pub const MIN_NODE_MAJOR: u32 = 22;
 /// How long one install may take.
 pub const INSTALL_DEADLINE: Duration = Duration::from_secs(10 * 60);
 const VERSION_DEADLINE: Duration = Duration::from_secs(20);
+/// The lock an install is made from, which stays in its folder.
+const LOCK: &str = "package-lock.json";
 /// Written last into a finished install.
 const DONE: &str = ".hide-installed";
 
@@ -49,12 +54,15 @@ fn version_dir(root: &Path, adapter: AdapterId, pin: &Pin) -> PathBuf {
 }
 
 /// The installed package folder, when `adapter` has a pinned package and
-/// this version is in place.
+/// this version is in place, installed from the lock this build pins.
 pub fn installed(root: &Path, adapter: AdapterId) -> Option<PathBuf> {
     let pin = adapter.pin()?;
     let dir = version_dir(root, adapter, &pin);
     let package = dir.join("node_modules").join(pin.package);
-    (dir.join(DONE).is_file() && package.join(pin.entry).is_file()).then_some(package)
+    let from_this_lock =
+        std::fs::read(dir.join(LOCK)).is_ok_and(|lock| lock == pin.lock.as_bytes());
+    (from_this_lock && dir.join(DONE).is_file() && package.join(pin.entry).is_file())
+        .then_some(package)
 }
 
 /// Checks the account's Node, which every adapter runs on.
@@ -119,7 +127,7 @@ pub fn install(
     }
     hide_platform::fs::private::create_dir_all(&staging).map_err(failed)?;
     std::fs::write(staging.join("package.json"), pin.manifest).map_err(failed)?;
-    std::fs::write(staging.join("package-lock.json"), pin.lock).map_err(failed)?;
+    std::fs::write(staging.join(LOCK), pin.lock).map_err(failed)?;
     let mut command = npm.command();
     command
         .args([
@@ -160,8 +168,7 @@ pub fn install(
     std::fs::write(staging.join(DONE), pin.version).map_err(failed)?;
     let target = version_dir(root, adapter, &pin);
     if target.exists() {
-        // A folder without the done marker is an install that never
-        // finished.
+        // An install that never finished, or one made from another lock.
         std::fs::remove_dir_all(&target).map_err(failed)?;
     }
     std::fs::rename(&staging, &target).map_err(failed)?;
@@ -175,21 +182,17 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::Instant;
 
-    /// An `npm` that marks its start in the folder it runs in and then runs
-    /// until it is ended.
-    fn stuck_npm(folder: &Path) -> Program {
+    /// An `npm` that runs `cmd` on Windows and `sh` elsewhere, in the folder
+    /// it is started in.
+    fn stand_in_npm(folder: &Path, sh: &str, cmd: &str) -> Program {
         let search = std::env::var_os("PATH").unwrap_or_default();
         if cfg!(windows) {
             let path = folder.join("npm.cmd");
-            std::fs::write(
-                &path,
-                "@echo off\r\necho started> started\r\nping -n 120 127.0.0.1 > nul\r\n",
-            )
-            .unwrap();
+            std::fs::write(&path, format!("@echo off\r\n{cmd}\r\n")).unwrap();
             Program::named(path, search)
         } else {
             let path = folder.join("npm");
-            std::fs::write(&path, "#!/bin/sh\necho $$ > started\nexec sleep 120\n").unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\n{sh}\n")).unwrap();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -207,7 +210,12 @@ mod tests {
     fn a_stopped_install_ends_npm_and_leaves_no_staging_folder() {
         let root = tempfile::tempdir().unwrap();
         let bin = tempfile::tempdir().unwrap();
-        let npm = stuck_npm(bin.path());
+        // Marks its start and then runs until it is ended.
+        let npm = stand_in_npm(
+            bin.path(),
+            "echo $$ > started\nexec sleep 120",
+            "echo started> started\r\nping -n 120 127.0.0.1 > nul",
+        );
         let adapter = AdapterId::PI;
         let staging = root.path().join(format!(
             ".{}-{}.staging",
@@ -251,8 +259,43 @@ mod tests {
         let package = dir.join("node_modules").join("pi-acp");
         std::fs::create_dir_all(package.join("dist")).unwrap();
         std::fs::write(package.join("dist/index.js"), "").unwrap();
+        std::fs::write(dir.join(LOCK), AdapterId::PI.pin().unwrap().lock).unwrap();
         assert_eq!(installed(root.path(), AdapterId::PI), None);
         std::fs::write(dir.join(DONE), "0.0.34").unwrap();
         assert_eq!(installed(root.path(), AdapterId::PI), Some(package));
+    }
+
+    /// A dependency's fix changes the lock and leaves the adapter's version:
+    /// the install an earlier build made is not used, and the next install
+    /// puts the pinned packages in its place.
+    #[test]
+    fn an_install_from_another_lock_is_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let adapter = AdapterId::PI;
+        let pin = adapter.pin().unwrap();
+        let dir = version_dir(root.path(), adapter, &pin);
+        let package = dir.join("node_modules").join("pi-acp");
+        std::fs::create_dir_all(package.join("dist")).unwrap();
+        std::fs::write(package.join("dist/index.js"), "earlier").unwrap();
+        std::fs::write(dir.join(LOCK), "{}").unwrap();
+        std::fs::write(dir.join(DONE), pin.version).unwrap();
+        assert_eq!(installed(root.path(), adapter), None);
+
+        let npm = stand_in_npm(
+            bin.path(),
+            "mkdir -p node_modules/pi-acp/dist\nprintf pinned > node_modules/pi-acp/dist/index.js",
+            "mkdir node_modules\\pi-acp\\dist\r\n<nul set /p=pinned> node_modules\\pi-acp\\dist\\index.js\r\nexit /b 0",
+        );
+        let stop = AtomicBool::new(false);
+        assert_eq!(
+            install(root.path(), adapter, &npm, &stop),
+            Ok(package.clone())
+        );
+        assert_eq!(installed(root.path(), adapter), Some(package.clone()));
+        assert_eq!(
+            std::fs::read_to_string(package.join("dist/index.js")).unwrap(),
+            "pinned"
+        );
     }
 }
