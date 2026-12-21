@@ -16,7 +16,9 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private let inbox: PairLinkInbox
-    private var observer: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+    /// The web page `openWeb` shows; the presentation owns it.
+    private weak var web: SFSafariViewController?
 
     public override init() {
         inbox = .shared
@@ -30,13 +32,18 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
 
     open override func load() {
         // The event carries no link: the page asks for it with `takeLink`, so a secret never travels in an event.
-        observer = NotificationCenter.default.addObserver(forName: .hidePairLinkArrived, object: inbox, queue: .main) { [weak self] _ in
+        let center = NotificationCenter.default
+        observers = [center.addObserver(forName: .hidePairLinkArrived, object: inbox, queue: .main) { [weak self] _ in
             self?.notifyListeners("link", data: [:])
+        }]
+        // A tapped notification or a pairing link opens something in the page, which a web page over it would hide.
+        observers += [Notification.Name.hidePairLinkArrived, .hidePushOpenArrived].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.web?.dismiss(animated: true) }
         }
     }
 
     deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
     @objc func info(_ call: CAPPluginCall) {
@@ -81,6 +88,7 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
             let browser = SFSafariViewController(url: url)
             // A presented controller does not take its presenter's own style.
             browser.overrideUserInterfaceStyle = presenter.overrideUserInterfaceStyle
+            self?.web = browser
             presenter.present(browser, animated: true) { call.resolve() }
         }
     }

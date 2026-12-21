@@ -42,7 +42,7 @@ The page tells the host its light or dark choice through `HideApp.appearance`, w
 It rejects with a code: `refused_address` for anything `NavigationPolicy` does not let outside (another scheme, an address with no host, and on Android the app's own origin), `busy` while something already covers the page, and `unavailable` on an Android phone with no browser.
 The page asks first whether the app has it, since an app built before it does not: `Capacitor.PluginHeaders`, the list Capacitor writes into the app's main frame, has an entry named `HideApp` whose `methods` hold one named `openWeb`.
 Nothing tells the page that the view closed: the page was never left, and its connection goes on by the rule it already has for a page that was hidden (`web/src/mobile/connection.ts`).
-On iOS the view is `SFSafariViewController`, in the light or dark the page chose, and its Done button closes it.
+On iOS the view is `SFSafariViewController`, in the light or dark the page chose; its own close button closes it, and so does a tapped notification or a pairing link, whose answer is in the page underneath (on Android the app's activity coming forward closes the tab).
 The phone screens use page state rather than WebKit history.
 One native left-edge recognizer activates the visible `data-phone-back` button, within the top sheet when one is open, so the page remains the sole owner of its back action.
 At a notification cold start, the scene offers the response before creating the web view; the inbox suppresses the delegate delivery of that same request.

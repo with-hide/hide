@@ -267,7 +267,7 @@ final class ShellViewControllerTests: XCTestCase {
 
     /// The page finds `openWeb` in the header Capacitor writes for `HideApp`, an address that is not an https page is
     /// refused with nothing shown, an https one is up in Safari's view when the call answers, a second one meanwhile is
-    /// `busy`, and the page is where it was once that view closes.
+    /// `busy`, and a tapped notification closes the view, so the page, where it was, can show the agent it names.
     func testThePageOpensAWebPageOverItselfAndIsThereAfterwards() throws {
         try """
         <!doctype html><body><script>
@@ -307,10 +307,10 @@ final class ShellViewControllerTests: XCTestCase {
         XCTAssertEqual(result, expected)
         let browser = try XCTUnwrap(shell.presentedViewController as? SFSafariViewController)
         XCTAssertEqual(browser.traitCollection.userInterfaceStyle, .dark)
-        let closed = expectation(description: "the web page closed")
-        browser.dismiss(animated: true) { closed.fulfill() }
+        PushOpenInbox.shared.offer(["room": String(repeating: "r", count: 43), "device_id": "d", "pane_id": "p"])
+        XCTAssertNotNil(PushOpenInbox.shared.take())
+        let closed = expectation(for: NSPredicate { _, _ in shell.presentedViewController == nil }, evaluatedWith: nil)
         wait(for: [closed], timeout: 10)
-        XCTAssertNil(shell.presentedViewController)
         XCTAssertEqual(page(), expected)
     }
 

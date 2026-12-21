@@ -60,6 +60,8 @@ public class OpenWebTest {
     @Before
     public void start() throws Exception {
         scenario = ActivityScenario.launch(ShellActivity.class);
+        // After the launch, which the monitor would take too.
+        instrumentation.addMonitor(browser);
         AtomicReference<WebView> view = new AtomicReference<>();
         scenario.onActivity((activity) -> {
             activity.setAppearance("dark");
@@ -68,14 +70,14 @@ public class OpenWebTest {
         });
         webView = view.get();
         until("typeof window.ask === 'function'");
-        instrumentation.addMonitor(browser);
     }
 
     @After
     public void end() throws Exception {
-        instrumentation.removeMonitor(browser);
         shell("pm enable " + BROWSER);
-        if (scenario != null) scenario.close();
+        if (scenario == null) return;
+        instrumentation.removeMonitor(browser);
+        scenario.close();
     }
 
     @Test
