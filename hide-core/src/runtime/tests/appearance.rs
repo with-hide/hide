@@ -837,70 +837,121 @@ fn usage_pins_are_bounded_shared_and_survive_restart_and_stale_saves() {
     );
 }
 
-#[test]
-fn an_absent_pin_frees_a_shared_slot_and_stays_removed_after_restart() {
-    use crate::usage::model::{
-        AgentUsage, Cell, Freshness, LimitReading, Scope, WindowKind, WindowOutcome, WindowReading,
-    };
-    for outcome in [
-        WindowOutcome::NotOffered,
-        WindowOutcome::Unreadable {
-            cause: crate::usage::model::Cause::FormatChanged,
-        },
-    ] {
-        let (_state, path) = state_path("usage-absent-pin");
-        let mut runtime = runtime_at(&path);
-        let pin = |agent: &str| {
-            serde_json::to_vec(&serde_json::json!({
-                "schema_version": SCHEMA_VERSION, "kind":"usage_pin_set",
-                "payload":{"agent":agent,"window":"five_hour","enabled":true},
-            }))
-            .unwrap()
-        };
-        assert!(runtime.dispatch_json(&pin("codex")));
-        let mut rows = AgentUsage::initial_rows();
-        let codex = rows.iter_mut().find(|row| row.agent == "codex").unwrap();
-        codex.limits = Cell::Reading {
-            value: LimitReading {
-                windows: vec![WindowReading {
-                    kind: WindowKind::FiveHour,
+/// The agent's own reading with one all-models `window` at `outcome`, beside a
+/// model's window that reads, as a partly read `/usage` answers.
+fn usage_window(
+    agent: &str,
+    window: crate::usage::model::WindowKind,
+    outcome: crate::usage::model::WindowOutcome,
+    freshness: crate::usage::model::Freshness,
+) -> Vec<crate::usage::model::AgentUsage> {
+    use crate::usage::model::*;
+    let mut rows = AgentUsage::initial_rows();
+    let row = rows.iter_mut().find(|row| row.agent == agent).unwrap();
+    row.limits = Cell::Reading {
+        value: LimitReading {
+            windows: vec![
+                WindowReading {
+                    kind: window,
                     scope: Scope::All,
                     outcome,
-                }],
-            },
-            freshness: Freshness::Stale,
-            observed_at_ms: 1000,
-        };
-        runtime.ingest_usage(rows.clone());
-        assert_eq!(
-            runtime.snapshot.ui_state.usage.pinned.len(),
-            3,
-            "retained readings preserve the choice"
-        );
-        if let Cell::Reading { freshness, .. } = &mut rows
-            .iter_mut()
-            .find(|row| row.agent == "codex")
-            .unwrap()
-            .limits
-        {
-            *freshness = Freshness::Fresh;
-        }
-        runtime.ingest_usage(rows);
-        assert_eq!(runtime.snapshot.ui_state.usage.pinned.len(), 2);
-        runtime.dispatch_json(&pin("codex"));
-        assert_eq!(
-            runtime.snapshot.ui_state.usage.pinned.len(),
-            2,
-            "a late event from another window cannot restore an inaccessible pin"
-        );
-        assert!(
-            runtime.dispatch_json(&pin("claude")),
-            "the newly freed slot is selectable"
-        );
-        let expected = runtime.snapshot.ui_state.usage.clone();
-        drop(runtime);
-        assert_eq!(runtime_at(&path).snapshot.ui_state.usage, expected);
-    }
+                },
+                WindowReading {
+                    kind: WindowKind::Weekly,
+                    scope: Scope::Model {
+                        label: "Fable".into(),
+                    },
+                    outcome: WindowOutcome::Open {
+                        used_percent: 5.0,
+                        resets_at_s: 4_102_444_800,
+                    },
+                },
+            ],
+        },
+        freshness,
+        observed_at_ms: 1000,
+    };
+    rows
+}
+
+fn usage_pin_set(agent: &str, window: &str, enabled: bool) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "schema_version": SCHEMA_VERSION, "kind": "usage_pin_set",
+        "payload": {"agent": agent, "window": window, "enabled": enabled},
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_pin_the_plan_does_not_offer_frees_its_slot_and_stays_removed_after_restart() {
+    use crate::usage::model::{Freshness, WindowKind, WindowOutcome};
+    let (_state, path) = state_path("usage-absent-pin");
+    let mut runtime = runtime_at(&path);
+    assert!(runtime.dispatch_json(&usage_pin_set("codex", "five_hour", true)));
+    let rows = |freshness| {
+        usage_window(
+            "codex",
+            WindowKind::FiveHour,
+            WindowOutcome::NotOffered,
+            freshness,
+        )
+    };
+    runtime.ingest_usage(rows(Freshness::Stale));
+    assert_eq!(
+        runtime.snapshot.ui_state.usage.pinned.len(),
+        3,
+        "retained readings preserve the choice"
+    );
+    runtime.ingest_usage(rows(Freshness::Fresh));
+    assert_eq!(runtime.snapshot.ui_state.usage.pinned.len(), 2);
+    runtime.dispatch_json(&usage_pin_set("codex", "five_hour", true));
+    assert_eq!(
+        runtime.snapshot.ui_state.usage.pinned.len(),
+        2,
+        "a late event from another window cannot restore an inaccessible pin"
+    );
+    assert!(
+        runtime.dispatch_json(&usage_pin_set("claude", "five_hour", true)),
+        "the newly freed slot is selectable"
+    );
+    let expected = runtime.snapshot.ui_state.usage.clone();
+    drop(runtime);
+    assert_eq!(runtime_at(&path).snapshot.ui_state.usage, expected);
+}
+
+/// with-hide/hide#4276: one read whose weekly line could not be read took the
+/// operator's pin away for good.
+#[test]
+fn a_window_that_could_not_be_read_keeps_its_pin_until_the_operator_unpins_it() {
+    use crate::usage::model::{Cause, Freshness, WindowKind, WindowOutcome};
+    let (_state, path) = state_path("usage-unreadable-pin");
+    let mut runtime = runtime_at(&path);
+    // Any saved choice, so the file on disk holds the pins.
+    assert!(runtime.dispatch_json(&usage_pin_set("claude", "five_hour", true)));
+    let chosen = runtime.snapshot.ui_state.usage.clone();
+    assert!(runtime.ingest_usage(usage_window(
+        "claude",
+        WindowKind::Weekly,
+        WindowOutcome::Unreadable {
+            cause: Cause::FormatChanged,
+        },
+        Freshness::Fresh,
+    )));
+    assert_eq!(runtime.snapshot.ui_state.usage, chosen);
+    assert!(
+        runtime.dispatch_json(&usage_pin_set("claude", "weekly", false)),
+        "the operator can unpin a window that cannot be read"
+    );
+    let unpinned = runtime.snapshot.ui_state.usage.clone();
+    assert_eq!(unpinned.pinned.len(), chosen.pinned.len() - 1);
+    assert!(
+        !unpinned
+            .pinned
+            .iter()
+            .any(|pin| pin.agent == "claude" && pin.window == WindowKind::Weekly)
+    );
+    drop(runtime);
+    assert_eq!(runtime_at(&path).snapshot.ui_state.usage, unpinned);
 }
 
 fn agent_logo_mode_set(mode: &str) -> Vec<u8> {
