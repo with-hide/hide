@@ -176,7 +176,7 @@ fn serve_runs_the_daemon_beside_the_cli_and_ends_with_it() {
             std::time::Instant::now() < deadline,
             "hide serve's daemon did not run within 30 s: {status}"
         );
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50)); // wait-ok: the next ask of whether the daemon hide serve started is running
     };
     let pid = running["pid"].as_u64().expect("a daemon pid") as u32;
     // The daemon is `hided`, not code inside `hide`.
