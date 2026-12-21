@@ -1084,7 +1084,9 @@ fn run_prompt_hook(arguments: &[String], started: Instant) {
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, deadline: Instant) {
@@ -1097,8 +1099,8 @@ fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, dea
         .saturating_duration_since(Instant::now())
         .saturating_sub(INNER_HEADROOM)
         .min(INTAKE_BUDGET);
-    let target_ms = now_unix_ms()
-        .saturating_add(u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
+    let target_ms =
+        now_unix_ms().saturating_add(u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
     command.args([DEADLINE_ARGUMENT, &target_ms.to_string()]);
     match payload {
         None => {
