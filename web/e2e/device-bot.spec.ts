@@ -67,13 +67,16 @@ test("@ calls another device's bot, its answer comes back under its name and dev
       return { engine, daemon };
     };
     const there = await start(THERE);
-    const here = await start(HERE);
+    let here = await start(HERE);
     // 빌드 lives on the other device alone, made in that device's own window.
     const other = await page.context().newPage();
     await other.goto(`${there.daemon.origin}/#token=${there.daemon.token}`);
     await enterWorkspace(other, "fixture");
     await deskCall({ page: other, daemon: there.daemon }, { bot_create: { name: "빌드", agent: "claude", words: "밤마다 빌드하고 원인을 찾아요. 로그는 줄여서 말해요." } });
     await pairHides(there.daemon, bundledExecutable("hide"), { ...inheritedFixtureEnv(), ...fixtureHomeEnv(here.daemon.home), PATH: here.engine.fixturePath, HIDE_STATE_DIR: here.daemon.stateDir, ...loopbackMachine(HERE) });
+    // The bots told while this Hide learns of the device it was just let into are kept from the next connection on.
+    here = { ...here, daemon: await here.daemon.restart() };
+    stops.push(here.daemon.stop);
     const desk = await deskOnce(here.daemon, (held) => held.device_bots?.some((bot) => bot.name === "빌드" && !bot.unreachable) === true, "the other device's bots reached");
     const build = desk.device_bots!.find((bot) => bot.name === "빌드")!;
 
@@ -100,7 +103,7 @@ test("@ calls another device's bot, its answer comes back under its name and dev
     await line.click();
     await expect(page.locator("[data-desk-thread-with]")).toContainText(`${build.device}의 빌드`);
     const side = page.locator("[data-desk-thread-drop]");
-    await expect(side.locator('[data-desk-item="reply"], [data-conversation-text]').filter({ hasText: "Done" })).toBeVisible({ timeout: 30_000 }); // wait-ok: the seat on the other device answers
+    await expect(side.locator("[data-conversation-text]").filter({ hasText: "Done" })).toBeVisible({ timeout: 30_000 }); // wait-ok: the seat on the other device answers
     await expect(side.locator("[data-desk-message-device]")).toHaveText(build.device);
     await screenshot(page, "device-bot-2-answer");
 
