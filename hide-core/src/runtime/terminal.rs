@@ -1763,8 +1763,13 @@ impl Runtime {
                 // the pane was made, and the rest of the report, still on its
                 // way, said the pane was attached once its node had let it
                 // go, so the terminal stayed blank and took no key
-                // (with-hide/hide#4332).
-                let listed = if self.snapshot.pane_layouts.is_empty() {
+                // (with-hide/hide#4332). Before any session is read, no
+                // layout says nothing: the panes a restart brings back are
+                // attached by their holders' starts by then, and the states
+                // kept are how the ones off screen are released.
+                let session_lists_none = self.snapshot.pane_layouts.is_empty()
+                    && self.snapshot.status.engine.state == "connected";
+                let listed = if session_lists_none {
                     self.projects_terminal_pane(&pane)
                 } else {
                     self.pane_still_terminal(&pane)

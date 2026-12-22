@@ -90,12 +90,38 @@ fn a_first_pane_reported_around_a_session_without_it_is_attached_once_listed() {
     assert_eq!(terminals.attaches(), [("w-order:t1:p".to_owned(), false)]);
 }
 
+/// The panes a restart brings back are attached by their holders' starts
+/// before the core reads its first session. Those that session lists off
+/// screen are released, as any pane that leaves the screen's tabs is.
+#[test]
+fn a_restored_pane_attached_before_the_first_session_is_released_off_screen() {
+    let checkout_path = "/private/tmp/hide-restored-panes";
+    let (mut runtime, _) = live_tab_order_runtime(checkout_path);
+    let tabs = ["w-order:t1", "w-order:t2"];
+    for tab in tabs {
+        report_terminal(
+            &mut runtime,
+            &format!("{tab}:p"),
+            terminal_state("controlling", 1),
+        );
+    }
+    runtime.ingest_session(Ok(tab_order_payload(checkout_path, &tabs, &tabs, tabs[0])));
+    let states = tabs.map(|tab| {
+        runtime
+            .terminal_states
+            .get(&format!("{tab}:p"))
+            .map(|state| state.state.as_str())
+    });
+    assert_eq!(states, [Some("controlling"), Some("released")]);
+}
+
 /// A machine's last pane leaves no layout once its close is drawn, and its
 /// node's word that it is closing still reaches the core, which asked for its
 /// attach.
 #[test]
 fn the_last_panes_closing_state_is_kept_once_no_layout_is_left() {
     let mut runtime = runtime();
+    runtime.snapshot.status.engine.state = "connected".into();
     assert!(runtime.request_terminal_control("w1:p1"));
     report_terminal(&mut runtime, "w1:p1", terminal_state("controlling", 1));
     assert!(runtime.snapshot.pane_layouts.is_empty());
