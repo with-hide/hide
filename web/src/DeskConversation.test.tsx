@@ -20,6 +20,7 @@ import { clientI18n } from "./i18n/translator";
 import { useTalkStore } from "./voice/talk";
 import type { DeskAgent, DeskBot, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
+import { layOutConversation } from "./components/desk/thread-test-layout";
 import { keySystem } from "./host";
 import { useUiStore } from "./ui";
 
@@ -127,6 +128,7 @@ describe("a bot's lasting conversation", () => {
   };
 
   beforeEach(async () => {
+    layOutConversation();
     shell = useShellStore.getState();
     ui = useUiStore.getState();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -820,6 +822,20 @@ describe("a bot's lasting conversation", () => {
     await press(`${SIDE} [data-desk-thread-start='show']`);
     expect(find(`${CENTRE} [data-scroll-anchor='2']`)?.dataset.deskQuoted).toBe("true");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, box: "side" });
+  });
+
+  it("draws a long conversation's messages near the view alone, and one gone to outside it, lit where it stands", async () => {
+    layOutConversation({ viewport: 400 });
+    talk = Array.from({ length: 80 }, (_, at) => (at % 2 ? bot(at + 1, `답 ${at + 1}`) : me(at + 1, `물음 ${at + 1}`)));
+    await open();
+    const drawn = () => [...document.body.querySelectorAll<HTMLElement>(`${CENTRE} li[data-index]`)].map((one) => Number(one.dataset.scrollAnchor));
+    expect(drawn()).toContain(80);
+    expect(drawn()).not.toContain(10);
+    expect(drawn().length).toBeLessThan(30);
+
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, seek: { thread: TALK, item: 10, exact: true, at: 1 } }) as typeof now));
+    await settle();
+    expect(find(`${CENTRE} li[data-scroll-anchor="10"]`)?.dataset.deskQuoted).toBe("true");
   });
 
   it("opens the thread a message quotes on a press on its quote", async () => {

@@ -69,6 +69,14 @@ it("keeps following after an automatic shrink and restoration without operator i
   expect(held.current).toBe(true); expect(top).toBe(800);
 });
 
+it("stays where the operator left the end by a little when a message above grows and the list holds what they read", async () => {
+  await draw();
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true })); box.scrollTop = 770; scroll();
+  height += 40; box.scrollTop = 810; scroll(); resize(box.firstElementChild!);
+  expect(held.current).toBe(false); expect(top).toBe(810);
+  box.scrollTop = 840; scroll(); expect(held.current).toBe(true);
+});
+
 it.each(["wheel", "key", "drag", "touch"])("lets the operator leave with %s and follows again at the end", async (way) => {
   await draw();
   if (way === "wheel") box.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));

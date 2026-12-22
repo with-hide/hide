@@ -560,7 +560,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       {head}
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {row?.talk && target.kind === "thread" ? <div className="mx-auto w-full max-w-(--size-editor-measure) shrink-0 pb-xs"><TalkBar talk={row.talk} /></div> : null}
-      <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
+      <div ref={scroller} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
         {top}
         {page === null ? (
           <>

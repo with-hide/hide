@@ -1236,13 +1236,11 @@ function firstPost(first: { item: number; text: string; mentions: readonly DeskM
   return { kind: "user", id: first.item, at_ms: first.at_ms, text: first.text, mentions: first.mentions, attachments: first.attachments, author: first.author } as DeskItem;
 }
 
-/** One `li` of the conversation: a message's row, a day's line, the first post; `estimate` is how tall it is taken to be before it is drawn and measured. */
+/** One `li` of the conversation: a message's row, a day's line; `estimate` is how tall it is taken to be before it is drawn and measured. */
 type ChatRow = { key: string; aliases?: readonly string[]; estimate: number; draw: (place: RowPlace | undefined) => ReactNode };
 /** Where a row stands in a list that draws only the rows near its viewport; none in one that draws them all. */
 type RowPlace = LiHTMLAttributes<HTMLLIElement> & { ref: Ref<HTMLLIElement>; "data-index": number; style: CSSProperties };
 const NO_CHAT_ROWS: readonly ChatRow[] = [];
-/** The room above the first row and below the last, `--spacing-sm` (the list's own `py-sm` where it draws every row). */
-const LIST_PAD = 8;
 
 /** How tall a message's row is taken to be before it is measured (`rowEstimate`), its head and the lines under it included. */
 function deskRowEstimate(row: DeskRow, headed: boolean, lined: boolean): number {
@@ -1278,7 +1276,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   /** What stands under messages: the lines of the threads started from them (contract B5). */
   lines?: MessageLines;
   /**
-   * The list stands right in the box that scrolls (its parent), so only the rows near that box's viewport are drawn; `at` is the
+   * The list stands right in the box that scrolls (its parent, positioned), so only the rows near that box's viewport are drawn; `at` is the
    * row it opens at, by its `data-scroll-anchor`, null for its foot. The box's owner follows the foot and holds the place
    * (`useConversationFoot`). Without it every row is drawn.
    */
@@ -1685,19 +1683,20 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         return null;
     }
   };
-  const rows: ChatRow[] = [];
-  const push = (key: string, estimate: number, draw: ChatRow["draw"], aliases?: readonly string[]) => rows.push({ key, estimate, draw, aliases });
+  // What stands over the messages: the first post, how many replies it has, the way to the ones before the page. It is drawn
+  // wherever the conversation is read, so a page read in under it leaves the messages being read where they were.
+  const top: ReactNode[] = [];
   if (first && !runs.hidden.has(first.item) && runs.heads.has(first.item)) {
-    push(String(first.item), 40, (place) => (
-      <li {...place} key={first.item} className={cn("relative isolate flex min-w-0 flex-col", place?.className)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
+    top.push(
+      <li key={first.item} className="relative isolate flex min-w-0 flex-col" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
         <RunHeadLine head={runs.heads.get(first.item)!} size={size === "phone" ? "phone" : "desktop"} />
         {lines?.under(first.item) ?? null}
-      </li>
-    ));
+      </li>,
+    );
   } else if (first && head && !runs.hidden.has(first.item)) {
-    if (days) push("~first-day", 32, (place) => <li {...place} key="~first-day"><DayCaption at={first.at_ms} className="px-lg" /></li>);
-    push(String(first.item), 72 + 24 * Math.ceil(first.text.length / 60), (place) => (
-      <li {...place} key={first.item} className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED, place?.className)} style={{ ...raisedAt(hold, first.item), ...place?.style }} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
+    if (days) top.push(<li key="~first-day"><DayCaption at={first.at_ms} className="px-lg" /></li>);
+    top.push(
+      <li key={first.item} className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
         {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
         <HeldMessage hold={hold} post={head}>
         <ThreadMessage face={inWindow ? null : firstCall !== null && talk ? <BotFace bot={talk.faceOf(firstCall)} size="message" /> : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={firstCall !== null && talk ? tagged(talk.names(firstCall), { kind: "woke", n: 1 }, talk.deviceOf(firstCall)) : postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
@@ -1705,13 +1704,15 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           {lines?.under(first.item) ?? null}
         </ThreadMessage>
         </HeldMessage>
-      </li>
-    ));
+      </li>,
+    );
     if (first.replies > 0 && !inWindow) {
-      push("~replies", 40, (place) => <li {...place} key="~replies" className={cn("px-lg pt-md pb-xs", place?.className)}><RuleLine align="start" tone="count" data-desk-thread-count={String(first.replies)}>{t("desk.list.replies", { count: first.replies })}</RuleLine></li>);
+      top.push(<li key="~replies" className="px-lg pt-md pb-xs"><RuleLine align="start" tone="count" data-desk-thread-count={String(first.replies)}>{t("desk.list.replies", { count: first.replies })}</RuleLine></li>);
     }
   }
-  if (earlier) push("~earlier", 40, (place) => <li {...place} key="~earlier" className={cn("flex justify-center py-sm", place?.className)}>{earlier}</li>);
+  if (earlier) top.push(<li key="~earlier" className="flex justify-center py-sm">{earlier}</li>);
+  const rows: ChatRow[] = [];
+  const push = (key: string, estimate: number, draw: ChatRow["draw"], aliases?: readonly string[]) => rows.push({ key, estimate, draw, aliases });
   built.rows.forEach((row, index) => {
     const by = writers[index]!;
     const day = days ? dayOver(index) : null;
@@ -1752,17 +1753,24 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
           {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by, index)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
         </li>
       );
-    }, key === row.key ? undefined : [row.key]);
+    // A selection that starts in the first post reaches down from the first row.
+    }, [...(key === row.key ? [] : [row.key]), ...(index === 0 && first ? [String(first.item)] : [])]);
   });
   const dropped = threadRow?.reconnecting;
   if (dropped) push("~dropped", 32, (place) => <li {...place} key="~dropped"><DropLine device={dropped.device} size={size === "phone" ? "phone" : "desktop"} /></li>);
-  const near = useRowsNearView(list, opens, rows, found?.key ?? null, lit?.list ?? (hit && first?.item === hit.item ? String(first.item) : null));
+  const near = useRowsNearView(list, opens, rows, top.length, found?.key ?? null, lit?.list ?? null);
   return (
     <ChatSize.Provider value={size}>
     <BotWordNames.Provider value={botWords}>
     <PicturePreview>
-    <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "text-subhead", !inWindow && !near && "py-sm", near && "relative shrink-0")} style={near ? { height: near.height } : undefined} onPointerDownCapture={near?.onTouch} onFocusCapture={near?.onTouch} aria-label={t("desk.name")} data-desk-chat={items.length}>
-      {near ? near.drawn.map(({ index, place }) => rows[index]!.draw(place)) : rows.map((row) => row.draw(undefined))}
+    <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead", near && "relative shrink-0")} onPointerDownCapture={near?.onTouch} onFocusCapture={near?.onTouch} aria-label={t("desk.name")} data-desk-chat={items.length}>
+      {top}
+      {near ? (
+        <>
+          <li ref={near.field} role="none" className="shrink-0" style={{ height: near.height }} data-desk-chat-field="true" />
+          {near.drawn.map(({ index, place }) => rows[index]!.draw(place))}
+        </>
+      ) : rows.map((row) => row.draw(undefined))}
     </ol>
     </PicturePreview>
     </BotWordNames.Provider>
@@ -1775,7 +1783,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
  * them all (no `opens`). Besides the rows near the viewport it keeps the one it opened at, a selection's, the lit ones, and any
  * the reader pressed or put the keyboard in, so what they unfolded or typed there stands when they come back to it.
  */
-function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: string | null } | undefined, given: readonly ChatRow[], quoted: string | null, hit: string | null) {
+function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: string | null } | undefined, given: readonly ChatRow[], above: number, quoted: string | null, hit: string | null) {
   const on = opens !== undefined;
   const [at] = useState(opens?.at ?? null);
   const selected = useSelectedRows(list);
@@ -1784,23 +1792,34 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
   // The rows' heights and places are laid out again only when the rows themselves changed, not each time they are drawn.
   const shape = given.map((row) => `${row.key} ${row.estimate} ${row.aliases ?? ""}`).join("\n");
   const rows = useMemo(() => (on ? given : NO_CHAT_ROWS), [on, shape]);
+  // The room the rows stand in, under what heads them, and where it starts in the list and in the scroll box.
+  const field = useRef<HTMLLIElement>(null);
+  const [under, setUnder] = useState(0);
   const [margin, setMargin] = useState(0);
   const box = () => list.current?.parentElement ?? null;
   const holder = useRef<ReturnType<typeof useDrawnRows> | null>(null);
-  // Before the list takes hold of its box (its effect is the next one): where the list starts in the box, and, the first time,
+  // Before the list takes hold of its box (its effect is the next one): where the rows start in the box, and, the first time,
   // where the box is about to stand, so the first paint draws the rows seen there.
   useLayoutEffect(() => {
     const scroller = box();
-    if (!on || !scroller || !list.current) return;
-    const top = Math.round(list.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    if (!on || !scroller || !list.current || !field.current) return;
+    // The box is positioned, so these stand from its content's top wherever it is scrolled.
+    const top = list.current.offsetTop + field.current.offsetTop;
+    setUnder(field.current.offsetTop);
     setMargin(top);
     const { virtualizer, rowIndex } = holder.current!;
-    if (virtualizer.scrollElement) return;
+    if (virtualizer.scrollElement) {
+      // What heads the rows changed height above the messages being read, which stay where they are.
+      if (top === margin || scroller.scrollTop < margin) return;
+      scroller.scrollTop += top - margin;
+      virtualizer.scrollOffset = (virtualizer.scrollOffset ?? 0) + top - margin;
+      return;
+    }
     const opened = at === null ? undefined : rowIndex(at);
     virtualizer.scrollOffset = opened === undefined ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-      : top + LIST_PAD + rows.slice(0, opened).reduce((sum, row) => sum + row.estimate, 0);
+      : top + rows.slice(0, opened).reduce((sum, row) => sum + row.estimate, 0);
   });
-  const near = useDrawnRows({ enabled: on, scroller: box, rows, estimate: useCallback((index: number) => rows[index]!.estimate, [rows]), keep, held: at, pad: LIST_PAD, margin, followsEnd: false });
+  const near = useDrawnRows({ enabled: on, scroller: box, rows, estimate: useCallback((index: number) => rows[index]!.estimate, [rows]), keep, held: at, pad: 0, margin, followsEnd: false });
   holder.current = near;
   if (!on) return null;
   const { virtualizer, rowIndex } = near;
@@ -1810,9 +1829,9 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
   };
   const drawn = virtualizer.getVirtualItems().map(({ index, start }) => ({
     index,
-    place: { ref: virtualizer.measureElement, "data-index": index, "aria-posinset": index + 1, "aria-setsize": rows.length, className: "absolute inset-x-0", style: { top: start - margin } } satisfies RowPlace,
+    place: { ref: virtualizer.measureElement, "data-index": index, "aria-posinset": above + index + 1, "aria-setsize": above + rows.length, className: "absolute inset-x-0", style: { top: start - margin + under } } satisfies RowPlace,
   }));
-  return { height: virtualizer.getTotalSize(), drawn, onTouch };
+  return { field, height: virtualizer.getTotalSize(), drawn, onTouch };
 }
 
 const NO_BOT_WORDS: readonly string[] = [];
