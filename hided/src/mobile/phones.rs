@@ -294,9 +294,15 @@ impl Phones {
 
     /// The first start after an older build, which let phones go without
     /// keeping who: with no phone left the relay link waits once for any of
-    /// them. `dialed` is whether a phone could have paired here at all.
+    /// them. `dialed` is whether a phone could have paired here at all. A
+    /// list that cannot be read says nothing of who was let go, and is left
+    /// as it is.
     pub fn owe_older_goodbyes(&mut self, dialed: bool, now_ms: u64) {
-        if self.file.ended.is_some() || !dialed || !self.path.exists() {
+        let readable = || {
+            std::fs::read(&self.path)
+                .is_ok_and(|bytes| serde_json::from_slice::<PhonesFile>(&bytes).is_ok())
+        };
+        if self.file.ended.is_some() || !dialed || !readable() {
             return;
         }
         let unknown = self.none_current().then(|| EndedPhone {
@@ -877,6 +883,11 @@ mod tests {
         let mut never = Phones::load(path.clone());
         never.owe_older_goodbyes(true, 0);
         assert!(!never.owes_goodbye(0), "no phone ever paired here");
+        std::fs::write(&path, "damaged").unwrap();
+        let mut unread = Phones::load(path.clone());
+        unread.owe_older_goodbyes(true, 0);
+        assert!(!unread.owes_goodbye(0));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "damaged");
         std::fs::write(&path, r#"{"phones":[]}"#).unwrap();
         let mut phones = Phones::load(path.clone());
         phones.owe_older_goodbyes(false, 0);

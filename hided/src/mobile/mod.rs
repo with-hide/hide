@@ -2298,6 +2298,17 @@ impl Mobile {
         self.announce_viewing();
     }
 
+    /// The phone on this connection is being refused: it looks at nothing any
+    /// more, though its socket stays until it read why.
+    pub(super) fn stop_viewing(&self, connection: u64) {
+        if let Some(phone) = self.live().get_mut(&connection) {
+            phone.viewing = None;
+            phone.thread = None;
+            phone.usage = false;
+        }
+        self.announce_viewing();
+    }
+
     /// The Hide Bot thread this connection has open, or none, read on every
     /// surface for as long as it stays open, as an agent is.
     pub fn set_viewing_thread(&self, connection: u64, thread: Option<u64>) {

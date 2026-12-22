@@ -1656,6 +1656,7 @@ async fn run(
             _ = close.notified() => {
                 // What the phone had open stops with its admission.
                 drop(open);
+                mobile.stop_viewing(connection);
                 let revoked = mobile.phone(phone_id).is_none();
                 let reason = if revoked { "revoked" } else { "mobile_off" };
                 if refuse(socket, reason, pace.messages()).await && revoked {
