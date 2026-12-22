@@ -810,6 +810,9 @@ pub(super) struct LanePayload {
     /// One bot room's 개요 folded (`▯|`) or unfolded.
     #[serde(default)]
     glance_fold: Option<GlanceFoldPayload>,
+    /// One bot room's `확인할 것` folded to its head line or unfolded.
+    #[serde(default)]
+    checks_fold: Option<GlanceFoldPayload>,
     /// The tab 한눈에 shows.
     #[serde(default)]
     glance_tab: Option<crate::model::GlanceTab>,
@@ -1640,6 +1643,7 @@ impl Runtime {
             && payload.list_width.is_none()
             && payload.list_folded.is_none()
             && payload.glance_fold.is_none()
+            && payload.checks_fold.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
             && payload.bot_filter.is_none()
@@ -1676,10 +1680,12 @@ impl Runtime {
                 return refused("desk_bot_opened_invalid");
             }
         }
-        if let Some(GlanceFoldPayload { bot, .. }) = &payload.glance_fold
-            && let Err(code) = self.desk.bots.live(Some(bot))
+        for GlanceFoldPayload { bot, .. } in
+            payload.glance_fold.iter().chain(&payload.checks_fold)
         {
-            return refused(code);
+            if let Err(code) = self.desk.bots.live(Some(bot)) {
+                return refused(code);
+            }
         }
         let lane = &mut self.desk.stored.lane;
         let before = lane.clone();
@@ -1689,6 +1695,9 @@ impl Runtime {
         lane.list_folded = payload.list_folded.unwrap_or(lane.list_folded);
         if let Some(GlanceFoldPayload { bot, folded }) = payload.glance_fold {
             lane.change_side(bot, |side| side.glance_folded = folded);
+        }
+        if let Some(GlanceFoldPayload { bot, folded }) = payload.checks_fold {
+            lane.change_side(bot, |side| side.checks_folded = folded);
         }
         lane.glance_tab = payload.glance_tab.unwrap_or(lane.glance_tab);
         if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {

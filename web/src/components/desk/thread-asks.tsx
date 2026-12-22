@@ -89,7 +89,9 @@ const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
  * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
  * or alone, the tray standing while either has something to say.
  */
-export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSet, onAnswer, answering = null, lit = null, gone = NO_GONE, views, running, tucked = true }: {
+export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, asks, onGo, onSet, onAnswer, answering = null, lit = null, gone = NO_GONE, views, running, tucked = true }: {
+  /** What stands first in the tray in place of its own questions: a bot's main box's `확인할 것` (`ChecksTray`). */
+  over?: ReactNode;
   asks: readonly AskLine[];
   /**
    * Tucked behind the box's top edge, as over Desk's square box (the default); not over the phone's round reply field, whose
@@ -124,7 +126,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSe
   const [listOpen, toggleList] = useTrayFold(lines.length > 1);
   const first = lines[0];
   const toLook = views && views.toLook.length > 0 ? views : null;
-  if (!first && !toLook && !running) return null;
+  if (over === null && !first && !toLook && !running) return null;
   const open = lines.filter((ask) => !isAway(ask.id));
   const several = lines.length > 1;
   const row = (ask: AskLine, inList: boolean) => (
@@ -144,10 +146,12 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSe
   return (
     <div className={tucked ? "shrink-0 -mb-md" : "shrink-0 mb-xs"}>
       <div
-        className={cn("flex min-w-0 flex-col overflow-hidden border border-hairline bg-code-block text-body", tucked ? "rounded-t-lg border-b-0 pb-md" : "rounded-lg")}
+        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : "rounded-lg")}
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? String(listOpen) : undefined}
       >
+        {over}
+        {over !== null && (toLook || running) ? <TrayRule /> : null}
         {!first ? null : !several ? (
           row(first, false)
         ) : (
@@ -255,7 +259,7 @@ function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, o
 }
 
 /** When a question was asked: `20초 전`. */
-function AskedAgo({ at }: { at: number }) {
+export function AskedAgo({ at }: { at: number }) {
   const { t } = useInterfaceTranslation();
   const elapsed = useElapsed(at);
   return elapsed === null ? null : <span className="px-xxs text-caption text-muted-foreground" data-desk-thread-ask-ago="true">{t("desk.asks.ago", { time: elapsed })}</span>;
@@ -285,7 +289,7 @@ function TrayLead({ mark, lead, then }: { mark: ReactNode; lead: ReactNode; then
  * chevron but `end` (a View's `↗`) or the column held empty, and a press (`onPress`) acts on that item at once, or,
  * with none, nothing; `under` is a second line under its words, still the row's.
  */
-export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = null, meta = null, end = null, under = null, lit = false, label, ...rest }: {
+export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = null, meta = null, end = null, under = null, lit = false, label, className, ...rest }: {
   open: boolean | null;
   onPress: (() => void) | null;
   mark: ReactNode;
@@ -300,6 +304,7 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
   lit?: boolean;
   /** The press's name, where the row's own words do not say what it does. */
   label?: string;
+  className?: string;
 } & Record<`data-${string}`, string | number | undefined>) {
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   const line = (
@@ -319,7 +324,7 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
       <span className="flex min-w-0 gap-xs"><span aria-hidden="true" className="w-(--size-agent-mark) shrink-0" />{under}</span>
     </span>
   );
-  const look = cn("gap-xs px-md py-sm", TRAY_END_ROW, lit && "bg-accent");
+  const look = cn("gap-xs px-md py-sm", TRAY_END_ROW, lit && "bg-accent", className);
   if (!onPress) return <div className={cn("flex min-w-0 items-center", look)} {...marks}>{body}</div>;
   return (
     <RowButton className={cn("rounded-none", look)} aria-expanded={open ?? undefined} aria-label={label} onClick={onPress} {...marks}>

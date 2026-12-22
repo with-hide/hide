@@ -378,6 +378,9 @@ pub struct DeskBotSide {
     /// until something opens in the panel.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub glance_folded: bool,
+    /// `확인할 것` over the room's main box is folded to its head line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub checks_folded: bool,
 }
 
 /// The tab a bot room's right panel stands on (mission-168, Doop
