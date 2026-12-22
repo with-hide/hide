@@ -45,7 +45,7 @@ import { VersionScreen } from "./HostList";
 import { ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
-import { GatheredList, HostLines, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
+import { GatheredList, LetGoLines, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
 import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
 import { LinkOpenContext, type LinkOpener } from "../linkOpen";
@@ -283,6 +283,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           </>
         }
       />
+      {hosted && !demo ? <LetGoLines hosts={revoked} /> : null}
       {/* Out of reach, or with nothing of the computer to draw yet (its first opening): one line says which. */}
       <ConnectionLine waiting={groups === null && !(computers && activeRoom && scope === "all")} className="mt-md" />
       <KeptLooks />
@@ -291,7 +292,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {/* The bots lead the 에이전트 tab, as the desktop sidebar's bots stand above its task list (mission-131, 2026-12-06). */}
       <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} />
-      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} revoked={revoked} activeRoom={activeRoom} dim={dim} presence={presence} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
+      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
         {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
         {groups && groups.every((group) => group.count === 0) && own.every((line) => line.count === 0) && beyond === 0 ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="agents">
@@ -314,8 +315,6 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-agents-omitted={omitted}>{t("mobile.omitted", { count: omitted })}</p>
         ) : null}
       </div>}
-      {/* The last computer left to gather from shows its own list; the one that let this phone go still says so under it. */}
-      {hosted && !demo && !computers ? <HostLines lines={revoked.map((host) => ({ host, line: "revoked" }))} /> : null}
       <TabBar active="agents" />
       <StartSheet />
     </main>

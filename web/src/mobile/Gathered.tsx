@@ -7,7 +7,7 @@
 // never holds the others back. `gather.ts` holds the rules.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckIcon, ChevronDownIcon, Loader2Icon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, LaptopIcon, Loader2Icon, PlusIcon, XIcon } from "lucide-react";
 import { tileMonogram } from "../tileMonogram";
 import { DeviceTile } from "../components/device-tile";
 import { Button } from "../components/ui/button";
@@ -22,7 +22,8 @@ import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
 import { computerChip, drawnGroups, gatherGroups, groupLines, hereLine, hostLine, ownLinesOf, ownRowsOf, ownRunKey, rowsShown, turnBeyond, type GatheredGroup, type GatheredHost, type GatheredRow, type HostLine, type KindRows } from "./gather";
 import { openAddress } from "./connection";
-import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
+import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, removeHost, type PairedHost } from "./hosts";
+import { TwoLines } from "./HostList";
 import { useRestFold } from "./keptFold";
 import { FoldButton, GatheredRowItem, GroupHead } from "./ListRows";
 import { OtherRowMissions } from "./rowMissions";
@@ -152,8 +153,6 @@ export type GatheredStage = { room: string; watch: Watch };
 export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
   const saved = useSavedHosts();
   const hosts = useMemo(() => connectable(saved), [saved]);
-  // A computer that let this phone go keeps its line under the list it left, as its row in the device list stays.
-  const revoked = useMemo(() => saved?.filter((host) => host.credential === null) ?? [], [saved]);
   const room = usePhone((s) => s.room);
   const scope = usePhone((s) => s.listScope);
   const deviceConnect = usePhone((s) => s.deviceConnect);
@@ -168,6 +167,8 @@ export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
   const needs: Record<string, number> = {};
   for (const [one, seen] of Object.entries(presence)) if (seen.notices) needs[one] = seen.notices.needs_you;
   if (activeRoom && local !== undefined) needs[activeRoom] = local;
+  // The computers that let this phone go: one that just said so is still among `hosts` until its credential is gone from the phone.
+  const revoked = saved?.filter((host) => host.credential === null || presence[host.room]?.revoked) ?? [];
   // The head's dot (`LinkDot`) speaks for every computer whose rows the list draws.
   const retrying = usePhone(quietRetry) || (scope === "all" && Object.values(presence).some((seen) => !seen.online && seen.away === "retrying" && seen.gathered));
   return { hosts, computers, revoked, activeRoom, presence, needs, retrying, line: computers && activeRoom ? <DeviceFold hosts={computers} activeRoom={activeRoom} needs={needs} /> : null };
@@ -240,7 +241,7 @@ type HostRows = { host: GatheredHost; here: boolean; own: KindRows; notices: Pho
  * so a page opened on a computer that is off still gathers the others; and one line for each computer whose list left agents out.
  * `presence` is what the other computers last said (`usePresences`), watched by the list screen while this is on screen.
  */
-export function GatheredList({ hosts, revoked, activeRoom, dim, presence }: { hosts: readonly ConnectableHost[]; revoked: readonly PairedHost[]; activeRoom: string; dim: boolean; presence: Readonly<Record<string, Presence>> }) {
+export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; presence: Readonly<Record<string, Presence>> }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
   const rowsHere = useOwnRows();
@@ -248,9 +249,7 @@ export function GatheredList({ hosts, revoked, activeRoom, dim, presence }: { ho
   const omittedHere = usePhone((s) => s.agentsOmitted);
   const unreachable = usePhone((s) => !s.connected && s.away === "unreachable");
   const here = hosts.find((host) => host.room === activeRoom);
-  // One that just said it let this phone go is still among `hosts` until its credential is gone from the phone.
   const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
-  const letGo = [...hosts.filter((host) => presence[host.room]?.revoked), ...revoked];
   const listed = others.filter((host) => presence[host.room]?.gathered);
   const gathered = gatherGroups([
     ...(here && groups ? [{ host: here, here: true, groups }] : []),
@@ -295,7 +294,6 @@ export function GatheredList({ hosts, revoked, activeRoom, dim, presence }: { ho
       const line = hostLine(presence[host.room]);
       return line ? [{ host, line }] : [];
     }),
-    ...letGo.map((host) => ({ host, line: "revoked" as const })),
   ];
   // 내 차례 counts what every computer's core counts there; what a computer's frames did not carry stands as one dim line of its own.
   const beyond = [
@@ -325,7 +323,11 @@ export function GatheredList({ hosts, revoked, activeRoom, dim, presence }: { ho
         {omitted.map(({ host, count }) => (
           <p key={host.room} className="px-xl pt-md text-body text-muted-foreground" data-phone-gathered-omitted={host.room}>{t("mobile.gather.omitted", { name: host.name, count })}</p>
         ))}
-        <HostLines lines={lines} />
+        {lines.length > 0 ? (
+          <ul className="flex flex-col px-xl pt-lg" data-phone-host-lines="">
+            {lines.map(({ host, line }) => <HostLineRow key={host.room} name={host.name} line={line} room={host.room} />)}
+          </ul>
+        ) : null}
       </div>
     </OtherRowMissions.Provider>
   );
@@ -437,20 +439,33 @@ export function TurnBeyondLine({ name, count }: { name: string; count: number })
   return <SubagentLine row={{ id: "more:turn", task: t("mobile.gather.turnBeyond", { name, count }) }} size="body" mark={<StatusMark mark="turn" />} className="pt-sm" data-phone-turn-beyond={count} />;
 }
 
-/** Under a list, each computer whose rows are not in it, with why. */
-export function HostLines({ lines }: { lines: readonly { host: GatheredHost; line: HostLine }[] }) {
-  if (lines.length === 0) return null;
+/**
+ * Under the head, each computer that let this phone go (operator 2026-12-22): drawn as the device list draws it, with the two presses
+ * that end the line, pairing it again and taking it off this phone. It leads the list, however long that is, since it stays until one
+ * of them; a computer that is only out of reach comes back by itself and keeps its line at the list's end.
+ */
+export function LetGoLines({ hosts }: { hosts: readonly PairedHost[] }) {
+  const { t } = useInterfaceTranslation();
+  if (hosts.length === 0) return null;
+  // Its credential is gone already, so taking it off loses nothing the QR would not give again.
+  const remove = (room: string) => void removeHost(room).catch(() => patch({ relayError: "storage" }));
   return (
-    <ul className="flex flex-col px-xl pt-lg" data-phone-host-lines="">
-      {lines.map(({ host, line }) => <HostLineRow key={host.room} name={host.name} line={line} room={host.room} />)}
+    <ul className="mt-xs flex flex-col px-xl" data-phone-let-go={hosts.length}>
+      {hosts.map((host) => (
+        <li key={host.room} className="flex min-h-(--size-touch-target) min-w-0 items-center gap-sm" data-phone-let-go-host={host.room}>
+          <DeviceTile icon={LaptopIcon} />
+          <TwoLines compact name={host.name} dot="off" word={t("mobile.relay.revoked")} />
+          <Button variant="secondary" size="sm" className="relative shrink-0 font-normal after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']" data-phone-host-reconnect={host.room} onClick={() => window.location.assign(ADD_DEVICE_LINK)}>{t("mobile.relay.reconnect")}</Button>
+          <Button variant="ghost" size="icon" aria-label={t("mobile.relay.remove")} className="-mr-md size-(--size-touch-target) shrink-0 text-muted-foreground" data-phone-let-go-remove={host.room} onClick={() => remove(host.room)}>
+            <XIcon aria-hidden="true" className="size-(--size-icon)" />
+          </Button>
+        </li>
+      ))}
     </ul>
   );
 }
 
-/**
- * One other computer whose rows are not here: connecting with the spinner, out of reach, "<computer> 업데이트 필요" (D-69), or one that
- * let this phone go, with the press that pairs it again.
- */
+/** One other computer whose rows are not here: connecting with the spinner, out of reach, or "<computer> 업데이트 필요" (D-69). */
 function HostLineRow({ name, line, room }: { name: string; line: HostLine; room: string }) {
   const { t } = useInterfaceTranslation();
   return (
@@ -462,8 +477,7 @@ function HostLineRow({ name, line, room }: { name: string; line: HostLine; room:
       ) : (
         <>
           <span className="min-w-0 flex-1 truncate">{name}</span>
-          <span className="shrink-0 text-muted-foreground">{t(line === "connecting" ? "mobile.relay.connecting" : line === "revoked" ? "mobile.relay.revoked" : "mobile.disconnected")}</span>
-          {line === "revoked" ? <Button variant="text" size="inline" className="min-h-(--size-touch-target)" data-phone-host-reconnect={room} onClick={() => window.location.assign(ADD_DEVICE_LINK)}>{t("mobile.relay.reconnect")}</Button> : null}
+          <span className="shrink-0 text-muted-foreground">{t(line === "connecting" ? "mobile.relay.connecting" : "mobile.disconnected")}</span>
         </>
       )}
     </li>

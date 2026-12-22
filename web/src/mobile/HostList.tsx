@@ -114,7 +114,7 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
  * A device row's two lines: its name on one line (with `mark` after it), then its state's dot and word and, at the right, its counts.
  * `hint` is what the dot's colour says, read to assistive technology before the word.
  */
-function TwoLines({ name, mark, dot, word, hint, counts, compact = false }: { name: string; mark?: ReactNode; dot: "on" | "off" | "warning"; word: ReactNode; hint?: string; counts?: ReactNode; compact?: boolean }) {
+export function TwoLines({ name, mark, dot, word, hint, counts, compact = false }: { name: string; mark?: ReactNode; dot: "on" | "off" | "warning"; word: ReactNode; hint?: string; counts?: ReactNode; compact?: boolean }) {
   return <span className="flex min-w-0 flex-1 flex-col gap-xxs">
     <span className="flex min-w-0 items-center gap-xs">
       <span className={cn("min-w-0 truncate font-medium", compact ? "text-body" : "text-subhead")}>{name}</span>{mark}

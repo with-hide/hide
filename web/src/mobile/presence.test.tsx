@@ -42,7 +42,7 @@ let container: HTMLDivElement;
 /** The list as the list screen gives it: the other computers watched while it is on screen. */
 function Gathered({ hosts, activeRoom, watch }: { hosts: ConnectableHost[]; activeRoom: string; watch: Watch }) {
   const presence = usePresences(hosts, activeRoom, watch);
-  return <GatheredList revoked={[]} hosts={hosts} activeRoom={activeRoom} dim={false} presence={presence} />;
+  return <GatheredList hosts={hosts} activeRoom={activeRoom} dim={false} presence={presence} />;
 }
 
 /** A computer's notice list frame standing these items in 내 차례, counted as its core counts them. */

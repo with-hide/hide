@@ -32,8 +32,8 @@ export type GatheredRow = { host: GatheredHost; here: boolean; row: GroupRow };
  */
 export type GatheredGroup = { group: GroupId; count: number; rows: GatheredRow[]; more: GatheredRow[]; moreAsleep: number };
 
-/** Why another computer's rows are not in the view: still connecting, not connected, a phone protocol this bundle does not speak, or it let this phone go. */
-export type HostLine = "connecting" | "offline" | "update" | "revoked";
+/** Why another computer's rows are not in the view: still connecting, not connected, or a phone protocol this bundle does not speak. */
+export type HostLine = "connecting" | "offline" | "update";
 
 /**
  * Whether `left` stands before `right` in their group: by the keys each row's core wrote (`standing`), which compare as text the

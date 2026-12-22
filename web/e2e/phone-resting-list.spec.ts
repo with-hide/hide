@@ -97,14 +97,21 @@ test("쉬는 중 stands open, and once folded stays folded on another screen, on
   await expect(resting(page)).toHaveCount(40);
 });
 
-test("a computer that let the phone go says so under the list, and its press opens the QR scanner", async ({ page, mini }) => {
+test("a computer that let the phone go leads the list, taken off by one press and paired again by the other", async ({ page, mini }) => {
   mini.state.refusal = "revoked";
   mini.disconnect();
-  const line = page.locator(`[data-phone-host-room="${mini.pairing.room}"]`);
+  const line = page.locator(`[data-phone-let-go-host="${mini.pairing.room}"]`);
   await expect(line).toContainText("Mac mini");
   await expect(line).toContainText("연결 해제됨");
-  // The computer that is left shows its own list whole.
+  // The computer that is left shows its own list whole, and the line is on the first screen over it.
   await expect(resting(page)).toHaveCount(67);
+  await expect(line).toBeInViewport();
   await line.getByRole("button", { name: "다시 연결" }).tap();
   await expect(page).toHaveURL(/\?add=1/);
+  await page.goBack();
+  await line.getByRole("button", { name: "기기 지우기" }).tap();
+  await expect(line).toHaveCount(0);
+  await page.reload();
+  await expect(resting(page)).toHaveCount(67);
+  await expect(line).toHaveCount(0);
 });

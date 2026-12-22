@@ -262,26 +262,34 @@ it("offers no gathered view on a computer whose build offers no connections betw
   expect(opened).toEqual([]);
 });
 
-// Operator 2026-12-22: a computer that let the phone go is not one that is switched off.
-it("keeps a line for a computer that let this phone go, with the press that pairs it again, on 모든 기기 and under the one list left", async () => {
+// Operator 2026-12-22: a computer that let the phone go is not one that is switched off, and leads the list, however long that is.
+it("leads the list with a computer that let this phone go, on 모든 기기 and over the one list left, until it is paired again or taken off", async () => {
   pair(MAC, MINI, PC);
   const { watch, tell } = watcher();
   await render(watch);
+  const letGo = () => [...container.querySelectorAll("[data-phone-let-go-host]")].map((one) => one.getAttribute("data-phone-let-go-host"));
   await tell(MINI.room, { online: false, lastSeen: 1, revoked: true });
   await tell(PC.room, { online: false, lastSeen: 1 });
   expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("offline");
-  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("revoked");
-  expect(line(MINI.room)!.textContent).toBe("맥미니DisconnectedReconnect");
+  expect(line(MINI.room)).toBeNull();
+  expect(letGo()).toEqual([MINI.room]);
+  const top = container.querySelector("[data-phone-let-go]")!;
+  expect(top.textContent).toBe("맥미니DisconnectedReconnect");
+  expect(top.compareDocumentPosition(container.querySelector("[data-phone-group]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Its credential is gone from the phone, so nothing dials it again.
-  expect(JSON.parse(localStorage.getItem(HOSTS_KEY)!).find((host: { room: string }) => host.room === MINI.room).credential).toBeNull();
+  const saved = () => JSON.parse(localStorage.getItem(HOSTS_KEY)!) as { room: string; credential: string | null }[];
+  expect(saved().find((host) => host.room === MINI.room)!.credential).toBeNull();
   await tell(PC.room, { online: false, lastSeen: 1, revoked: true });
   expect(container.querySelector("[data-phone-device-fold]")).toBeNull();
-  expect([...container.querySelectorAll("[data-phone-host-line]")].map((one) => one.getAttribute("data-phone-host-room"))).toEqual([MINI.room, PC.room]);
+  expect(letGo()).toEqual([MINI.room, PC.room]);
   await act(async () => container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!.click());
   expect(assign).toHaveBeenCalledWith("/?add=1");
+  await act(async () => container.querySelector<HTMLElement>(`[data-phone-let-go-remove="${PC.room}"]`)!.click());
+  await vi.waitFor(() => expect(letGo()).toEqual([MINI.room]));
+  expect(saved().map((host) => host.room)).toEqual([MAC.room, MINI.room]);
   // The sample's screens are of no computer of this phone.
   await act(async () => patch({ demo: true }));
-  expect(container.querySelector("[data-phone-host-line]")).toBeNull();
+  expect(letGo()).toEqual([]);
 });
 
 // B56, D-57: a phone paired with one computer opens as it did, with no computer row and no other connection.
