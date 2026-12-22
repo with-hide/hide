@@ -1,6 +1,6 @@
 # The bot room and finding
 
-- Code: `web/src/DeskScreen.tsx`, `web/src/DeskConversation.tsx`, `web/src/DeskTalk.tsx`, `web/src/talkLines.ts`, `web/src/talkSend.ts`, `web/src/sentParts.ts`, `web/src/deskFront.ts`, `web/src/deskBoxes.ts`, `web/src/useStartedThreads.ts`, `web/src/keptThreads.ts`, `web/src/components/desk/thread-lines.tsx`, `web/src/components/desk/origin-quote.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/thread-child-work.tsx`, `web/src/threadChildWork.ts`, `web/src/components/desk/glance-panel.tsx`, `web/src/deskNow.ts`, `web/src/components/desk/glance-now.tsx`, `web/src/components/desk/thread-row.tsx`, `web/src/components/desk/thread-face.tsx`, `web/src/useThreadPresses.ts`, `web/src/components/desk/threads-list.tsx`, `web/src/useThreadPages.ts`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/bots.rs`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`, `web/src/components/conversation/rule-line.tsx`, `web/src/sentPictures.ts`, `web/src/escapeStops.ts`
+- Code: `web/src/DeskScreen.tsx`, `web/src/DeskConversation.tsx`, `web/src/DeskTalk.tsx`, `web/src/talkLines.ts`, `web/src/talkSend.ts`, `web/src/sentParts.ts`, `web/src/deskFront.ts`, `web/src/deskBoxes.ts`, `web/src/useStartedThreads.ts`, `web/src/keptThreads.ts`, `web/src/checks.ts`, `web/src/components/desk/checks-tray.tsx`, `web/src/components/desk/result-head.tsx`, `hide-core/src/runtime/desk/checks.rs`, `web/src/components/desk/thread-lines.tsx`, `web/src/components/desk/origin-quote.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/thread-child-work.tsx`, `web/src/threadChildWork.ts`, `web/src/components/desk/glance-panel.tsx`, `web/src/deskNow.ts`, `web/src/components/desk/glance-now.tsx`, `web/src/components/desk/thread-row.tsx`, `web/src/components/desk/thread-face.tsx`, `web/src/useThreadPresses.ts`, `web/src/components/desk/threads-list.tsx`, `web/src/useThreadPages.ts`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/bots.rs`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`, `web/src/components/conversation/rule-line.tsx`, `web/src/sentPictures.ts`, `web/src/escapeStops.ts`
 - Index: [hide-bot.md](../hide-bot.md)
 
 ## The room
@@ -53,8 +53,38 @@ A message a person wrote or an outside writer posted (the operator's own, a conn
 If the bot's conversation cannot be read, a send leaves the words in the box and asks the operator to restore the conversation and restart Hide; existing threads still take replies.
 The conversation never calls the operator: only a question card or a permission in it does (contract, Q-13), and its context ring stands in its box only past 80 % (`contextShown`, Q-8).
 
+### What waits over the main box
+
+Everything of the bot that waits on the operator stands in one place, `확인할 것 N` over its main box, on the desktop and the phone alike, so nobody has to find a thread to learn that it waits (operator, 2026-12-22, mission-181; `useChecksTray` in `web/src/components/desk/checks-tray.tsx`).
+The core alone decides what is on it and in what order (`desk_threads.bots[].checks`, `Runtime::desk_checks`), and answers each kind so:
+
+| What waits | What answers it |
+| --- | --- |
+| A question of the bot's own, a thread's or an automation's thread's, a reply Hide AI read as one among them | Its choices, the first on the ask's amber, and `직접 쓰기`, which puts it over the box's words ([Answering a question from the box](../session-thread/waiting-line.md#answering-a-question-from-the-box)) |
+| Hide's own question for using the screen, an automation's call, work lost with a device | Its two answers alone; the first of them has no `×` |
+| A mission's question | The mission's own card with its choices, as over its thread's box; the phone opens the mission's page |
+| A session a thread started, once the thread left it to the operator | `세션으로 가기`; the phone, which opens no session of a thread's, opens the thread |
+| An approval, an agent signed out, off or not installed | One line and `스레드로`, since what it approves is read there |
+| A thread whose turn failed or whose process ended | `다시 시도`: its last message goes again once with its files, an automation's run runs again, a process that ended goes on |
+| An automation stopped for a person | `다시 켜기` |
+
+They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, one line of words on the desktop and two on the phone, which a press opens in its place.
+Its name, `#n <title> ›` with an automation's bolt, opens the thread, or goes to the bot's own question in the conversation.
+An answer given here goes to the thread that asked, and the same question leaves that thread's `확인할 것`, 내 차례 and here together, wherever it was answered.
+`×` says `답하지 않고 치우기` and puts one away as it does in its thread; its line stays struck through with its own `되돌리기` while the room stays drawn.
+The part is at most about twelve lines tall, and never more than two fifths of the window, and scrolls inside, so the box and the talk stay in view; its head folds it to that one line with the oldest question's words, kept per bot: the core's side for the desktop (`checks_fold`, `DeskBotSide.checks_folded`), the phone's own memory on the phone.
+A question of a bot of another device stands the same and, while its device is away, says that its answer waits for it, with nothing to press.
+No `볼 것` of a thread's Views stands here (operator, 2026-12-23): the bot's message about the result opens the thread, and what the conversation itself opened stays in the same tray under this part as before.
+The bot's own question is one line in the conversation where it was asked while it stands here, so its buttons stand once.
+
+Words just typed in the main box count too.
+With nothing but one question of the bot's own standing they answer it, as they always did.
+Otherwise the message carries the open questions to the bot, whatever its agent (`Runtime::desk_with_checks`), and the bot passes the words on with `hide thread answer '#<thread>:<item>'`: the core takes the words from the message that turn answers, never from the bot, sends them to that thread as the operator's own answer, once however often the command runs, and refuses it in a turn that answers no message of the operator's (`desk_answer_no_words`) and for what only a card or a mission answers (`desk_answer_on_card`).
+When the bot cannot tell which question they are for, it asks, and nothing is answered.
+
 ### A thread's line
 
+A message of the bot's that tells threads' results is headed by each thread's name and `#n ›`, a button that opens it, on one line that wraps, and has no line of theirs under it, so a result never reads as the thread line it happens to stand by (operator, 2026-12-22; `ResultHead`, from `automation_threads` on the reply, `desk_told_threads` in the core).
 Each thread started from a message stands as one line under that message, in the order its threads were opened, the newest last (contract B5, drawing 00; `ThreadLines` in `web/src/components/desk/thread-lines.tsx`): a grey branch grows out of the message's words, faint where it leaves them, with a small gap before the first line, and turns at its title with the agent tree's corner, running on to its status mark; then its status mark (`ThreadMark`, the core's `rows[].mark`), its agent's logo (`AgentMark`, as the view mode shows logos, and always on the phone, as its rows draw them), its title, `#n`, its pull requests' mark, `· 답글 n` once it has a reply and `· ` how long ago it last moved (`12분 전`; a running turn's time while it runs), and at its end `›`, shown while the line is hovered or open and always on the phone (operator 2026-12-18; `ThreadFace` place `line`).
 Under the title one line says what it is doing or saying now, the first that holds (`lineWords` in `web/src/talkLines.ts`): what only the operator can undo while it is held up by it (its agent signed out, off or not installed, on a turn that stopped or a message that waits), its 내 차례 line in the warning colour, the words of its agent's turn (`WorkingLine`), its wait for a seat with `취소`, a read question in grey, `답을 끝내지 못했어요` in red with `다시 시도`, which sends the operator's last message to it again in place (contract B14), else Hide AI's line about its last reply, the words of one to read in the subtle colour; a thread's title reads in the subtle colour, and white and bold only while the thread has something for the operator (its 내 차례 or a reply to read), so its lines stand apart from the message's own words (operator 2026-12-18).
 While its missions or sessions work, their lines hang from its title on a branch (`ThreadChildWork`, rules below) in the place of what its bot does and of its last reply's line, so a line is its title and its work, never its bot's step and its session's name in one grey with nothing saying whose each is (operator 2026-12-22, option A; `yields` in `web/src/talkLines.ts`).

@@ -239,8 +239,9 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             {
                 return Err("invalid_request");
             }
-            // A card's answer names its thread, and says how it was given.
-            if send.ask.is_some() && send.thread.is_none() {
+            // A card's answer names its thread, or the bot's conversation,
+            // which holds cards of its own, and says how it was given.
+            if send.ask.is_some() && send.thread.is_none() && send.source.is_none() {
                 return Err("invalid_request");
             }
             if !matches!(send.way.as_deref(), None | Some("choice" | "direct")) {
@@ -249,10 +250,6 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             // A new post names its bot; a reply goes to its thread's.
             if send.thread.is_none() && !send.bot.as_deref().is_some_and(listed) {
                 return Err("gone");
-            }
-            // A card's answer is words alone.
-            if send.ask.is_some() && !send.stages.is_empty() {
-                return Err("invalid_request");
             }
             json!({"send": {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
@@ -649,6 +646,19 @@ mod tests {
             Some("invalid_request"),
             "a card's answer names its thread"
         );
+        let own = json!({"send": {
+            "bot": "hide", "source": "conversation", "text": "x", "ask": 4, "way": "direct",
+        }});
+        assert!(
+            core_call(&call(own).unwrap(), &bots(&["hide"])).is_ok(),
+            "or the conversation, whose own card it is"
+        );
+        let retry = call(json!({"retry": {"id": "desk:3:9"}})).unwrap();
+        assert!(matches!(
+            core_call(&retry, &bots(&["hide"])),
+            Ok(CoreCall::Call(call))
+                if matches!(*call, hide_core::DeskThreadCall::Retry(ref retry) if retry.id == "desk:3:9")
+        ));
         let way =
             call(json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "other"}})).unwrap();
         assert_eq!(

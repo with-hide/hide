@@ -95,6 +95,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     }
     // An agent writes on after it asked, once its question is out.
     if (next?.ask) return void setTimeout(() => end("Done"), 1500);
+    if (next?.hide) {
+      const refused = next.hide.map((args) => spawnSync(cli, args, { encoding: "utf8", timeout: 60_000 })).find((run) => run.status !== 0);
+      return end(refused ? "refused: " + refused.stderr : next.says);
+    }
+    if (next?.fails) {
+      turn = null;
+      return send({ id, error: { code: -32603, message: next.fails } });
+    }
     // Work that goes on until the seat is stopped.
     if (next?.goesOn) return undefined;
     return end("Done");

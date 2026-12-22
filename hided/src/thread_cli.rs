@@ -925,6 +925,18 @@ mod tests {
         let stop = parse(args(&["stop", "#7", "--json"]).iter()).unwrap();
         assert!(stop.json);
         assert_eq!(stop.command, DeskThreadCommand::Stop { thread: 7 });
+        for question in ["#7:12", "7:12"] {
+            assert_eq!(
+                parse(args(&["answer", question]).iter()).unwrap().command,
+                DeskThreadCommand::Answer {
+                    thread: 7,
+                    item: 12
+                }
+            );
+        }
+        for refused in [&["answer"][..], &["answer", "#7"], &["answer", "#7:12", "yes"]] {
+            assert!(parse(args(refused).iter()).is_err(), "{refused:?}");
+        }
         for (command, expected) in [
             (open.command, "opened thread #7"),
             (stop.command, "stopped thread #7"),
