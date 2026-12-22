@@ -127,7 +127,7 @@ export const coreErrorsEnglish = {
   "coreError.notice.closeNeedsConfirm": "An agent here is working or needs you, so nothing was closed. Confirm the close to go ahead.",
   "coreError.notice.remoteFailed": "The device could not do this. Try again.",
   "coreError.notice.reopenNotRestarted": "Reopening ended the agent but could not start it again. Its conversation is kept.",
-  "coreError.notice.stateSetAside": "Hide could not read its saved state, so it started without your projects, devices and settings. The original is kept in ~/.hide/state as core-state.json.unreadable-…. To try it again, quit Hide and put it in place of core-state.json.",
+  "coreError.notice.stateSetAside": "Hide could not read its saved state, so it started without your projects, devices and settings. The original is kept: core-state.json.unreadable-… in ~/.hide/state. To try it again, quit Hide and put it in place of core-state.json.",
   "coreError.close.capacity": "Hide is already running as many closes as it can at once, so nothing was closed. Close again once some of them finish.",
   "coreError.close.busy": "Other agents are still closing with their children, so nothing was closed. Close again once one of them finishes.",
   "coreError.close.tooMany": "This lists more agents than one close can take, so nothing was closed. Close some of the children first.",
