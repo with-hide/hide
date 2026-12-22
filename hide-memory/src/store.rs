@@ -11771,6 +11771,32 @@ PRAGMA user_version=14;"#,
         );
     }
 
+    /// with-hide/hide#4072: the last connection to close takes the journal
+    /// files away, which can fall inside another's open; the store opens all
+    /// the same, and the files it finds itself with are the account's alone.
+    #[test]
+    fn a_store_opens_while_other_connections_to_it_close() {
+        let (temp, store, _project) = store();
+        drop(store);
+        let path = temp.path().join("memory.sqlite3");
+        let openers: Vec<_> = (0..4)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    (0..50).try_for_each(|_| MemoryStore::open(&path).map(drop))
+                })
+            })
+            .collect();
+        for opener in openers {
+            opener.join().unwrap().unwrap();
+        }
+        let _open = MemoryStore::open(&path).unwrap();
+        for journal in ["-wal", "-shm"] {
+            let file = temp.path().join(format!("memory.sqlite3{journal}"));
+            assert!(hide_platform::fs::private::is_private(&file).unwrap());
+        }
+    }
+
     #[test]
     fn a_version_twenty_two_store_opened_by_two_at_once_is_upgraded_once() {
         let (temp, store, _project) = store();
