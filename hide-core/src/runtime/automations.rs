@@ -1366,6 +1366,26 @@ impl Runtime {
         }));
     }
 
+    /// The words of thread `thread` cannot be read: each run going there ends
+    /// failed and says so, and the automation's next time tries again.
+    /// Whether one did.
+    pub(super) fn automations_thread_unread(&mut self, thread: u64) -> bool {
+        let now = super::unix_milliseconds();
+        let automations = self.automations.book.automations.iter();
+        let keys: Vec<RunKey> = automations
+            .filter(|automation| automation.running_thread() == Some(thread))
+            .filter_map(|automation| Some((automation.id.clone(), automation.active_run()?.number)))
+            .collect();
+        for key in &keys {
+            let reason = Some("desk_thread_unreadable");
+            self.finish_run(key, RunState::Failed, reason, Close::Now, now);
+        }
+        if !keys.is_empty() {
+            self.automations_changed(true);
+        }
+        !keys.is_empty()
+    }
+
     /// The operator deleted thread `thread` (round-3 decision 7): each
     /// automation that wakes it stops, quietly, with the line that says why;
     /// turned on again, its next run makes a new thread.
