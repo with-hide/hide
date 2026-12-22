@@ -450,3 +450,104 @@ fn the_remains_view_states_a_failed_read_instead_of_nothing_left() {
         "a refusal already shown is not published again"
     );
 }
+
+/// B17, D-21: the turn end of one agent in a repository of thirty worktrees
+/// measures its own worktree again and no other, and walks no ignored
+/// folder, not even that worktree's; what the agent left unstaged is in the
+/// answer. A refresh the operator asks for measures every worktree again,
+/// ignored folders included.
+#[test]
+fn an_agent_that_stops_has_its_own_worktree_of_thirty_measured_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = super::mission_repos::repository(&dir.path().join("repository"));
+    let git = |arguments: &[&str]| {
+        hide_host::worktrees::git(std::path::Path::new(&root), arguments).unwrap();
+    };
+    std::fs::write(
+        std::path::Path::new(&root).join(".git/info/exclude"),
+        "dependencies/\n",
+    )
+    .unwrap();
+    let paths: Vec<String> = (1..30).map(|n| format!("{root}-worktree-{n}")).collect();
+    for (n, path) in paths.iter().enumerate() {
+        git(&["worktree", "add", "-q", "-b", &format!("task-{n}"), path]);
+        std::fs::create_dir_all(std::path::Path::new(path).join("dependencies/package")).unwrap();
+    }
+    let (stopped, siblings) = paths.split_first().unwrap();
+
+    let mut runtime = runtime();
+    let mut checkouts = vec![checkout("project", "main", &root, None)];
+    checkouts.push(checkout(
+        "project",
+        "stopped",
+        stopped,
+        Some(pane("p1", stopped)),
+    ));
+    let mut project = workspace("project", "Project", &root, checkouts);
+    project.is_git = true;
+    runtime.snapshot.navigator.workspaces = vec![project];
+    runtime.snapshot.navigator.agents = vec![agent("p1", "working")];
+    runtime.refresh_agent_scopes();
+
+    hide_host::worktrees::record_git_calls();
+    let calls = |path: &str, command: &str| {
+        hide_host::worktrees::git_calls(std::path::Path::new(path), command)
+    };
+    // What every worktree was asked so far: `status`, and the listing the
+    // walk of its ignored folders starts from.
+    let asked = |paths: &[String]| -> Vec<[usize; 2]> {
+        paths
+            .iter()
+            .map(|path| ["status", "ls-files"].map(|command| calls(path, command)))
+            .collect()
+    };
+    let mut reader = crate::worktrees::WorktreeReader::spaced(
+        Arc::new(hide_node::Local::of_process()),
+        Duration::ZERO,
+    );
+    let first = worktrees_answer(&mut reader, &runtime);
+    assert_eq!(first.projects[0].worktrees.len(), 30);
+    let before = asked(&paths);
+    assert!(before.iter().all(|asked| *asked == [1, 1]), "{before:?}");
+
+    std::fs::write(std::path::Path::new(stopped).join("left.txt"), "unstaged").unwrap();
+    runtime.snapshot.navigator.agents = vec![agent("p1", "idle")];
+    runtime.refresh_agent_scopes();
+    let ended = worktrees_answer(&mut reader, &runtime);
+    let row = ended.projects[0]
+        .worktrees
+        .iter()
+        .find(|row| row.path == *stopped)
+        .unwrap();
+    assert_eq!((row.dirty, row.changed_file_count), (true, 1));
+    assert_eq!(
+        [calls(stopped, "status"), calls(stopped, "ls-files")],
+        [2, 1],
+        "the stopped agent's worktree: one more status, no walk"
+    );
+    assert_eq!(asked(siblings), before[1..], "no sibling is asked again");
+    assert_eq!(calls(&root, "status"), 1, "nor the main worktree");
+
+    runtime.refresh_worktrees();
+    worktrees_answer(&mut reader, &runtime);
+    assert!(
+        asked(siblings).iter().all(|asked| *asked == [2, 2]),
+        "a refresh measures every worktree and walks its ignored folders"
+    );
+}
+
+/// The reader's next answer to what `runtime` asks of its worktrees now.
+#[allow(clippy::disallowed_methods)] // a polling helper: the reader is polled, so it sleeps between looks, bounded by a deadline
+fn worktrees_answer(
+    reader: &mut crate::worktrees::WorktreeReader,
+    runtime: &Runtime,
+) -> crate::model::WorktreeCatalogSnapshot {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(answer) = reader.read_unwatched_if_due(runtime.worktrees_request()) {
+            return answer.catalog;
+        }
+        assert!(Instant::now() < deadline, "no worktrees were answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

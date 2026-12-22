@@ -653,7 +653,9 @@ fn a_nodes_worker_asked_again_answers_its_worker_after_its_profile_or_plan_moved
 
 /// This machine's node for a mission spawn into real repositories: the
 /// host's own answers for what Git says of a folder, the engine's own shell
-/// and an installed program for the rest of the start.
+/// and an installed program for the rest of the start. It measures no
+/// worktree (`Call::Worktrees`): a spawn needs only the folder's origin, and
+/// measuring a repository of many worktrees takes the better part of a minute.
 struct RealGit(hide_host::serve::Env);
 
 impl crate::node_access::NodeLink for RealGit {
@@ -667,8 +669,7 @@ impl crate::node_access::NodeLink for RealGit {
         match call {
             Call::Repository { .. }
             | Call::Git { .. }
-            | Call::PathFacts { .. }
-            | Call::Worktrees { .. } => hide_host::serve::handle_in(call, &self.0)
+            | Call::PathFacts { .. } => hide_host::serve::handle_in(call, &self.0)
                 .map(LinkAnswer::Parsed)
                 .map_err(LinkError::Refused),
             Call::ShellIntegration => Ok(LinkAnswer::Parsed(
