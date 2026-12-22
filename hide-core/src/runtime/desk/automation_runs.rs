@@ -407,7 +407,7 @@ enum Ended {
 
 /// The seeds the order test takes and the steps of each: fixed, so a run of
 /// it is the same everywhere and costs the same.
-const SEEDS: std::ops::Range<u64> = 0..60;
+const SEEDS: std::ops::Range<u64> = 0..400;
 const STEPS: usize = 60;
 
 /// Two automations of one work thread, driven in any order beside the
@@ -712,10 +712,13 @@ impl Machine<'_> {
                 );
                 self.ended.insert(run.clone(), None);
                 self.at_work = Some(run);
-            } else if let Some(run) = &self.at_work
-                && self.ended[run] == Some(Ended::Done)
+            } else if let Some(run) = self.at_work.clone()
+                && self.ended[&run] == Some(Ended::Done)
+                && self.going().contains(&run)
             {
-                self.ended.insert(run.clone(), None);
+                // The operator's words, or what the agent goes on with, are
+                // the run's while it goes.
+                self.ended.insert(run, None);
             }
         }
         assert!(self.work.sent().is_none(), "one turn at a time");
