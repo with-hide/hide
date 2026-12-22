@@ -84,13 +84,15 @@ export function App() {
  * a conversation has open large (`PicturePreview`), which a session's and a bot thread's messages open theirs in.
  */
 function Shared({ children }: { children: ReactNode }) {
-  const sends = usePhone((s) => s.sentFiles && !outOfReach(s));
+  // A picture is read only over a live link, so a short loss spends none of its tries; what is drawn stays, and a file stays a press.
+  const reads = usePhone((s) => s.sentFiles && s.connected);
+  const opens = usePhone((s) => s.sentFiles && !outOfReach(s));
   return (
     <TooltipProvider>
       <StillReaderContext.Provider value={phoneStillSource}>
-        <SentPictureReaderContext.Provider value={sends ? phoneSentPictures : null}>
+        <SentPictureReaderContext.Provider value={reads ? phoneSentPictures : null}>
           {/* A sent file the conversation draws no picture of opens full screen over the screen it was pressed on (mission-135 tray-phone). */}
-          <SentFileOpenerContext.Provider value={sends ? openSentFile : null}>
+          <SentFileOpenerContext.Provider value={opens ? openSentFile : null}>
             <LinkOpenContext.Provider value={PHONE_LINKS}>
               <ThreadAutos.Provider value={PHONE_THREAD_AUTOS}>
                 <TalkBots.Provider value={PHONE_TALK_BOTS}>

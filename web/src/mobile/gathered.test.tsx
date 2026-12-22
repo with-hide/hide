@@ -152,8 +152,20 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="mini|mini-ask"]')!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&open=${encodeURIComponent("mini|mini-ask")}`);
 
+  // A short loss moves nothing (mission-177); one that lasts dims its rows and names it.
+  const mine = () => rows().filter((row) => row.getAttribute("data-phone-gathered")!.startsWith(MINI.room));
+  const dimmed = () => mine().map((row) => row.className.includes("opacity"));
+  await tell(MINI.room, { online: false, away: "retrying", lastSeen: 2 });
+  expect(dimmed()).toEqual([false, false, false]);
+  expect(line(MINI.room)).toBeNull();
+  expect(container.querySelector("header [data-phone-link-dot]")).not.toBeNull();
+  await tell(MINI.room, { online: true, lastSeen: 2 });
+  expect(mine(), "greeted again, its new list still on the way").toHaveLength(3);
+  await tell(MINI.room, { online: false, away: "reconnecting", lastSeen: 2 });
+  expect(dimmed()).toEqual([true, true, true]);
+  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
   // A computer that goes away takes its rows with it (D-50) and says so, and the one computer left is named no more.
-  await tell(MINI.room, { online: false, lastSeen: 2 });
+  await tell(MINI.room, { online: false, away: "unreachable", lastSeen: 2 });
   expect(rows().map(chip)).toEqual([undefined, undefined]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("offline");
 });
