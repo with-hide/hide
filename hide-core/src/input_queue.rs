@@ -830,7 +830,7 @@ impl InputQueueStore {
     }
 
     /// The last run's lines, read before the runtime lock is taken. A file
-    /// that cannot be read is set aside, starts with none and says why in
+    /// that cannot be read is kept, starts with none and says why in
     /// the log.
     pub(crate) fn restore(&self) -> Queues {
         match read_or_set_aside(&self.path, READ_CAP, decode) {

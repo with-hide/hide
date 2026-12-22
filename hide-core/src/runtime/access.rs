@@ -41,7 +41,7 @@ impl Default for AccessRuntime {
 }
 
 /// The connection list's file, read before the runtime lock is taken. A
-/// file that cannot be read is set aside, starts with no tool connected and
+/// file that cannot be read is kept, starts with no tool connected and
 /// says why.
 pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
     let (stored, upgraded) =

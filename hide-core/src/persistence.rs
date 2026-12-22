@@ -601,8 +601,8 @@ fn defaults(disposition: LoadDisposition) -> LoadedState {
 }
 
 /// The core state the core starts with and saves over from then on: a file
-/// it cannot read is set aside first (`latest_file::read_or_set_aside`), and
-/// the core starts with the defaults.
+/// it cannot read is kept first (`latest_file::read_or_set_aside`), and the
+/// core starts with the defaults.
 pub fn load(path: &Path) -> LoadedState {
     let read = crate::latest_file::read_or_set_aside(path, u64::MAX, decode);
     match read {
@@ -1184,7 +1184,15 @@ pub fn save(
     };
     let bytes = serde_json::to_vec_pretty(&stored)
         .map_err(|_| "UI state could not be encoded".to_owned())?;
-    crate::latest_file::free_unread(path).map_err(|why| format!("The UI state file {why}"))?;
+    if crate::latest_file::keep_unsaved(path, &bytes)
+        .map_err(|why| format!("The UI state {why}"))?
+    {
+        return Err(format!(
+            "{} {}",
+            path.display(),
+            crate::latest_file::NOT_IN_PLACE
+        ));
+    }
     hide_platform::fs::atomic::write_file_durable(
         path,
         &bytes,

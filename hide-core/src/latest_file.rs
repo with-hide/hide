@@ -724,9 +724,21 @@ fn write<T>(
     write_bytes(path, &encode(value)?)
 }
 
-/// A companion file uses the same private replacement as its root.
+/// A companion file uses the same private replacement as its root. A file
+/// this start could not use is not replaced ([`keep_unsaved`]), which its
+/// owner hears as a failed save.
 pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    free_unread(path)?;
+    if keep_unsaved(path, bytes)? {
+        return Err(NOT_IN_PLACE.to_owned());
+    }
+    replace(path, bytes)
+}
+
+/// Why a save that [`keep_unsaved`] took counts as failed: the next start
+/// reads the original.
+pub(crate) const NOT_IN_PLACE: &str = "holds what Hide could not read as it started, so the change is kept beside it as .unsaved; start Hide again to read the original";
+
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -753,8 +765,11 @@ pub(crate) fn keep_first_copy(path: &Path, bytes: &[u8]) -> Result<bool, String>
 
 /// Moves a store's file its loader could not read beside it, named with
 /// `now_unix_ms`, so the next save starts a new file and the unreadable one
-/// is kept for a person rather than written over. Where it went.
+/// is kept for a person rather than written over. Where it went. One that
+/// cannot be opened, as one another program locks, may be whole and is not
+/// moved.
 pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String> {
+    std::fs::File::open(path).map_err(|error| format!("could not be opened: {error}"))?;
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -767,17 +782,17 @@ pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String
     Ok(aside)
 }
 
-/// The files a start could neither read nor set aside, by path: each still
-/// holds the only copy of what was saved there, so no store writes one until
-/// it could be moved ([`free_unread`]). A process has one file per store.
-static UNREAD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// The files that still hold what this start could not use, by path: one it
+/// could not open, which may be whole and is read by the next start, or one
+/// it could not move. No save of this run replaces them ([`keep_unsaved`]).
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-fn unread() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
-    UNREAD.lock().unwrap_or_else(PoisonError::into_inner)
+fn held() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A store's file its loader could not use: why, and where the original is
-/// kept, or why it could not be moved there.
+/// A store's file its loader could not use: why, and where the original was
+/// set aside, or why it stays in its place.
 #[derive(Debug)]
 pub(crate) struct Unread {
     pub(crate) reason: String,
@@ -789,44 +804,44 @@ impl std::fmt::Display for Unread {
         write!(f, "the file {}; ", self.reason)?;
         match &self.kept {
             Ok(kept) => write!(f, "the original was kept at {}", kept.display()),
-            Err(why) => write!(f, "it {why}, so nothing is saved over it until it can be"),
+            Err(why) => write!(
+                f,
+                "it {why}, so it stays in its place and nothing is saved over it until Hide starts again"
+            ),
         }
     }
 }
 
 /// The value `decode` reads from the store's file at `path`, `None` when
-/// there is no file. One that cannot be read, or is not of this build, is
-/// set aside before the caller starts with its defaults, so no later save
-/// replaces what it held.
+/// there is no file. One whose content is not of this build is set aside
+/// before the caller starts with its defaults, so no later save replaces it;
+/// one that could not be opened may be whole and is left for the next start.
 pub(crate) fn read_or_set_aside<T>(
     path: &Path,
     cap: u64,
     decode: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Result<Option<T>, Unread> {
+    held().remove(path);
     let read = read_capped(path, cap).and_then(|bytes| bytes.map(|b| decode(&b)).transpose());
     read.map_err(|reason| {
         let kept = set_aside(path, crate::links::now_ms());
         if kept.is_err() {
-            unread().insert(path.to_owned());
+            held().insert(path.to_owned());
         }
         Unread { reason, kept }
     })
 }
 
-/// Called before a store's file at `path` is written: one the start could
-/// neither read nor set aside is set aside now, and the write is refused
-/// while it still cannot be.
-pub(crate) fn free_unread(path: &Path) -> Result<(), String> {
-    let mut unread = unread();
-    if !unread.contains(path) {
-        return Ok(());
+/// Whether `path` holds what this start could not use, in which case
+/// `bytes`, the store as this run changed it, are kept beside it as
+/// `<name>.unsaved` instead of in its place.
+pub(crate) fn keep_unsaved(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    if !held().contains(path) {
+        return Ok(false);
     }
-    if !matches!(path.try_exists(), Ok(false)) {
-        set_aside(path, crate::links::now_ms())
-            .map_err(|why| format!("holds what the start could not read, and {why}"))?;
-    }
-    unread.remove(path);
-    Ok(())
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".unsaved");
+    replace(&path.with_file_name(name), bytes).map(|()| true)
 }
 
 /// What a read held to a cap came to.
@@ -1239,6 +1254,22 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "value");
         assert!(!files.pending(&root.path().join("2.json")));
+    }
+
+    /// A save the disk refused is not lost with the run: with no later save,
+    /// the store writes it as it is dropped.
+    #[test]
+    fn a_value_the_disk_refused_is_written_as_the_store_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        std::fs::write(&folder, b"a file where the folder would be").unwrap();
+        let path = folder.join("value.txt");
+        let file = LatestFile::new(path.clone(), "test-save", "test", "test", encode);
+        let written = file.save_written("kept".to_owned());
+        assert_eq!(written.wait(Duration::from_secs(10)), Err("save_failed"));
+        std::fs::remove_file(&folder).unwrap();
+        drop(file);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
     }
 
     #[test]

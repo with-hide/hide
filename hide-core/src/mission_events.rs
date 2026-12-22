@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::latest_file::{read_capped, read_or_set_aside, write_bytes};
+use crate::latest_file::{keep_unsaved, read_capped, read_or_set_aside, write_bytes};
 use crate::missions::{
     AttentionReason, FixReason, HideAction, NodeStatus, OperatorAction, Strength,
 };
@@ -443,8 +443,8 @@ impl MissionEventStore {
 
     /// Reads the events of `missions` from their files, before the lock is
     /// taken, and gives the save thread the same logs to extend. A file
-    /// that cannot be read is set aside and logged, and its mission starts
-    /// with none.
+    /// that cannot be read is kept and logged, and its mission starts with
+    /// none.
     pub(crate) fn restore<'a>(
         &self,
         missions: impl Iterator<Item = &'a str>,
@@ -789,7 +789,14 @@ fn run(
                     added = true;
                 }
                 if added || work.rewrite || failing.contains(&mission) {
-                    result = encode(log).and_then(|bytes| write_bytes(&path, &bytes));
+                    // A history this start could not open is no failed write,
+                    // which would hold the book back for the whole run.
+                    result = encode(log).and_then(|bytes| {
+                        if keep_unsaved(&path, &bytes)? {
+                            return Ok(());
+                        }
+                        write_bytes(&path, &bytes)
+                    });
                 }
             }
             match result {

@@ -2067,7 +2067,7 @@ impl DeskStore {
     }
 
     /// The last run's Desk, read before the runtime lock is taken. A file
-    /// that cannot be read is set aside, says why in the log and is none.
+    /// that cannot be read is kept, says why in the log and is none.
     fn read(&self) -> Option<Stored> {
         match read_or_set_aside(&self.path, READ_CAP, decode) {
             Ok(stored) => Some(stored.unwrap_or_default()),

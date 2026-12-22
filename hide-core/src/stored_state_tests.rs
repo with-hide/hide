@@ -1,11 +1,13 @@
 //! What each saved store does when its file is damaged, locked, from a newer
-//! build, refused by the disk or cut short by a stop: the file a start could
-//! not read is never replaced.
+//! build, refused by the disk or cut short by a stop: what a start could not
+//! use is never replaced, and what changes meanwhile is kept too.
 //!
-//! A store of one file starts again with nothing beside the original it set
-//! aside ([`STORES`]). A folder with an index (the missions, Hide Bot's
-//! threads and the bots they name) stays as it is and is not written in that
-//! run, since a new index would drop what the folder still holds
+//! A store of one file ([`STORES`]) sets a damaged or newer one aside and
+//! starts again beside it. One it could not open may be whole: it stays for
+//! the next start, and this run's changes go to `<name>.unsaved`. A folder
+//! with an index (the missions, Hide Bot's threads and the bots they name)
+//! stays as it is and is not written in that run, since a new index would
+//! drop what the folder still holds
 //! ([`a_folder_whose_index_a_start_cannot_read_is_left_whole`]).
 
 use std::collections::BTreeMap;
@@ -215,34 +217,68 @@ fn asides(path: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn a_file_a_start_cannot_read_is_kept_and_the_store_saves_beside_it() {
+fn a_damaged_or_newer_file_is_set_aside_and_the_store_saves_in_its_place() {
     for store in &STORES {
-        for fault in FAULTS {
+        for fault in [Fault::Torn, Fault::Newer] {
             let case = format!("{} {fault:?}", store.name);
             let state = tempfile::tempdir().unwrap();
             let path = (store.path)(state.path());
-            let Some(mut faulty) = Faulty::plant(&path, fault) else {
-                continue;
-            };
-            let mut save = (store.start)(state.path());
-            save(1);
-            assert_eq!(faulty.release().len(), 1, "{case}: the original is kept");
-            // On Windows the lock held the file in place: it moves now.
-            save(2);
-            assert_eq!(faulty.release().len(), 1, "{case}: and kept after it");
-            if cfg!(unix) {
-                assert_ne!(std::fs::read(&path).unwrap(), faulty.bytes, "{case}: saves");
-            }
+            let mut faulty = Faulty::plant(&path, fault).unwrap();
+            (store.start)(state.path())(1);
+            assert_eq!(faulty.release(), asides(&path), "{case}");
+            assert_eq!(asides(&path).len(), 1, "{case}: the original is kept");
+            let saved = std::fs::read(&path).unwrap();
+            drop((store.start)(state.path()));
+            assert_eq!(asides(&path).len(), 1, "{case}: and what followed reads");
+            assert_eq!(std::fs::read(&path).unwrap(), saved, "{case}");
         }
     }
 }
 
-/// A file that can be neither read nor moved is not saved over; once its
-/// folder takes the move, the next save sets it aside first. Automations
-/// stay closed until the next start instead, and say so on their screen.
+/// What this run changes while the file in its place is not its own.
+/// Automations take no change instead, and say so on their screen.
+fn assert_unsaved(store: &Store, path: &Path) {
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let unsaved = path.with_file_name(format!("{name}.unsaved"));
+    let closed = store.name == "automations";
+    assert_eq!(unsaved.exists(), !closed, "{}", store.name);
+}
+
+/// A file that only could not be opened is whole: moved, the operator would
+/// find their devices and agents gone. It stays, also once it opens again
+/// within the run, and the next start reads it.
+#[test]
+fn a_file_that_was_locked_at_the_start_is_read_whole_by_the_next_one() {
+    for store in &STORES {
+        let state = tempfile::tempdir().unwrap();
+        let path = (store.path)(state.path());
+        (store.start)(state.path())(1);
+        let Some(mut locked) = Faulty::plant(&path, Fault::Locked) else {
+            return;
+        };
+        let mut save = (store.start)(state.path());
+        save(2);
+        assert_eq!(locked.release(), [path.clone()], "{}", store.name);
+        save(3);
+        drop(save);
+        assert_eq!(locked.release(), [path.clone()], "{}", store.name);
+        assert_unsaved(store, &path);
+        (store.start)(state.path())(4);
+        assert!(asides(&path).is_empty(), "{}: it reads", store.name);
+        assert_ne!(
+            std::fs::read(&path).unwrap(),
+            locked.bytes,
+            "{}: and saves in its place again",
+            store.name
+        );
+    }
+}
+
+/// A damaged file in a folder that takes no move stays too, and this run
+/// saves nothing over it, also once the folder would take it.
 #[cfg(unix)]
 #[test]
-fn a_file_that_cannot_be_set_aside_is_saved_over_only_once_it_was() {
+fn a_file_that_cannot_be_set_aside_is_not_saved_over_in_that_run() {
     for store in &STORES {
         let state = tempfile::tempdir().unwrap();
         let path = (store.path)(state.path());
@@ -253,16 +289,10 @@ fn a_file_that_cannot_be_set_aside_is_saved_over_only_once_it_was() {
         let mut save = (store.start)(state.path());
         save(1);
         drop(full);
-        assert_eq!(faulty.release(), [path.clone()], "{}", store.name);
         save(2);
-        let kept = faulty.release();
-        assert_eq!(kept.len(), 1, "{}: the original is kept", store.name);
-        assert_eq!(
-            kept[0] == path,
-            store.name == "automations",
-            "{}: {kept:?}",
-            store.name
-        );
+        drop(save);
+        assert_eq!(faulty.release(), [path.clone()], "{}", store.name);
+        assert_unsaved(store, &path);
     }
 }
 

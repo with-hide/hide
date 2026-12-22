@@ -39,10 +39,12 @@ A phone app built before general nodes draws a research or verify step as before
 A mission made in a project that is a plain folder, not a Git repository, writes `plain_folder`, which a build before it drops; once its plan holds general nodes, that build cannot read its file at all, as above.
 A spawn that started an agent in such a folder keeps `folder` on its record in the delivery ledger and repeats the folder as its branch, so a build before folder spawns still reads the whole ledger; it never starts that record again.
 
-A saved file a start cannot use (damaged, locked by another program, or written by a newer build) is never saved over:
+A saved file a start cannot use (damaged, written by a newer build, or locked by another program) is never saved over:
 
-- A file that stands alone (`core-state.json`, `automations.json`, `desk/desk.json`, a mission's history, the bot connections and `input-queue.json`) is moved beside itself as `<name>.unreadable-<time>`, and that part of Hide starts empty (`latest_file::read_or_set_aside`).
-  While it cannot be moved either, nothing is saved in its place; automations then stay closed until the next start, and the others set it aside at the next save that can.
+- A damaged or newer file that stands alone (`core-state.json`, `automations.json`, `desk/desk.json`, a mission's history, the bot connections and `input-queue.json`) is moved beside itself as `<name>.unreadable-<time>`, and that part of Hide starts empty (`latest_file::read_or_set_aside`).
+- One that only could not be opened (locked, or no permission) may be whole, so it stays in its place and the next start reads it, as does one that could not be moved.
+  Until then nothing is saved over it: this run's changes are kept as `<name>.unsaved` beside it, and automations take none.
+  A locked `core-state.json` stops the daemon's start instead, and the app names the file.
 - A folder with an index (`missions/`, and `desk/threads/` with `desk/bots.json`) stays as it is and is not written in that run, since a new index would drop what the folder still holds.
   A bot list that cannot be read closes the threads with it, whose lines name its bots.
 - The pairing records (`peers/grants.json`, `peers/known.json`) refuse to open, so nothing connects on them and nothing is saved over them.
