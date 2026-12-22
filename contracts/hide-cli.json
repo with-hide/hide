@@ -14585,7 +14585,12 @@
                 "desk_ask_not_waiting",
                 "desk_queued_full",
                 "desk_thread_unsaved",
-                "message_size"
+                "message_size",
+                "thread_not_found",
+                "no_agent",
+                "agent_not_ready",
+                "attachments",
+                "mentions"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -15371,7 +15376,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:3e3f456562cd6ba23e6eac9e7f2b48483d24a34ae61de62309077662824c9fb8",
+    "digest": "sha256:800855aedad916ed852b77c138506a12998cb8ec81ad310209910fef41a9d1d0",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -15680,7 +15685,7 @@
         "paste_text": "non-empty, at most 16384 bytes, no control characters but line breaks (LF, CR) and tabs",
         "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
         "point": "a point of a browser page as <x>,<y>, two decimal numbers",
-        "question": "a question that waits on the operator, as Hide names it: its thread, a colon and its item there, such as #12:4",
+        "question": "a question that waits on the operator, as Hide names it: its thread and its item there, such as #12:4, and the operator's message that brought the name, such as #12:4:57",
         "ratio": "two decimal integers as <passed>/<total>, such as 6/6",
         "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
