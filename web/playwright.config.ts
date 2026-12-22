@@ -32,6 +32,10 @@ export default defineConfig({
     ? [["list"], ["json", { outputFile: "e2e-report.json" }], ...(process.platform === "win32" ? [["./e2e/windows-sockets-reporter.ts"] as [string]] : [])]
     : "list",
   use: {
+    // CI keeps what a failed attempt did, step by step with the page at each
+    // one, and the report step reads its last steps (docs/testing/flaky.md).
+    // No film of the page: in software compositing it is what a trace costs.
+    trace: process.env.CI ? { mode: "retain-on-failure", screenshots: false, snapshots: true, sources: false } : "off",
     baseURL: process.env.HIDE_E2E_ORIGIN ?? "http://127.0.0.1:4173",
     headless: true,
     // Headless Chromium composites in software, so every frame of xterm's WebGL

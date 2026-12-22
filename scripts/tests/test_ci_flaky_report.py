@@ -523,7 +523,9 @@ class Annotating(unittest.TestCase):
         self.assertEqual(lines[-1], "::error title=Failed tests not annotated::3")
 
     def test_an_excerpt_names_no_home_folder_and_no_token(self):
-        text = r.clean("at /Users/alice/x, /home/alice/z and C:\\Users\\alice\\y with ghp_" + "a" * 30)
+        text = r.clean("at /Users/alice/x, /home/alice/z and C:\\Users\\alice\\y with ghp_" + "a" * 30
+                       + " on http://127.0.0.1:1/?probe=1#token=5ecre7 in a call")
+        self.assertIn("#token=*** in a call", text)
         self.assertNotIn("alice", text)
         self.assertNotIn("ghp_", text)
 

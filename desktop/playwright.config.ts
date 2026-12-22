@@ -12,6 +12,10 @@ export default defineConfig({
   // flaky; see web/playwright.config.ts.
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["json", { outputFile: "e2e-report.json" }]] : "list",
+  // CI keeps a failed attempt's trace, as web/playwright.config.ts says. The
+  // app's window is not a browser context Playwright opened, so the trace holds
+  // the test's steps, and the page's side only for a page in Chromium.
+  use: { trace: process.env.CI ? { mode: "retain-on-failure", screenshots: false, snapshots: true, sources: false } : "off" },
   // A `@needs-focus` test brings its app to the front and then quits it. On a
   // machine with no other app in front, a CI runner, macOS then activates the
   // next app that opens, and every background test after it would fail the

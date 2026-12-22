@@ -122,7 +122,8 @@ CUT = "\n[...]\n"
 LAST_STEPS = 6
 # A trace's list of steps past this is not read.
 TRACE_BYTES = 16 * 1024 * 1024
-TOKEN = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
+# A GitHub token, and the one a fixture's address hands its daemon (`#token=`).
+TOKEN = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})|(?<=[#?&]token=)[^\s\"'&)]+")
 
 # The annotation a lane writes for a test that failed its retry too, and the
 # one that counts those it had no room for. GitHub keeps 10 error annotations
