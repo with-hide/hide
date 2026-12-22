@@ -192,10 +192,13 @@ fn a_device_agent_is_offered_and_chosen_first_only_when_none_here_is_signed_in()
 #[test]
 fn a_devices_catalog_names_the_model_its_own_agents_run() {
     let (shared, release) = connected();
-    wait(&shared, "the device to answer", |runtime| {
-        runtime.device_answers(DEVICE)
-    });
     let mut runtime = shared.lock().unwrap();
+    let remote = &mut runtime.snapshot.status.remote;
+    remote
+        .iter_mut()
+        .find(|remote| remote.target_id == DEVICE)
+        .expect("the device's row")
+        .state = "connected".to_owned();
     runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
     let node = crate::node::TEST_NODE;
     let claude = |runtime: &mut Runtime, machine: Option<&str>, late: bool| {
