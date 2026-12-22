@@ -732,11 +732,9 @@ describe("the panel's tabs", () => {
 // mission-168, design.md Where a press opens (frame 13): one rule, `tabFor`, says where a press lands by what it opens and
 // where it was pressed; ✕ on what 파일 took gives the panel back; the 파일 tab's explorer unfolds one project at a time.
 describe("where a press opens", () => {
-  const file = { device: "local", root: "/repo", path: "/repo/shot.png", name: "shot.png" };
-  const picture = { from: "thread" as const, file };
+  const picture = { from: "thread" as const, images: [{ src: "data:image/png;base64,AA", name: "shot.png" }], at: 0 };
 
-  it("opens a picture beside where it was pressed, anything else in 파일 from the room and at the thread's left from a thread", () => {
-    expect([tabFor("picture", "room"), tabFor("picture", "thread")]).toEqual(["picture", "picture"]);
+  it("opens a message's picture beside where it was pressed, anything else in 파일 from the room and at the thread's left from a thread", () => {
     expect([tabFor("desk", "room"), tabFor("desk", "thread")]).toEqual(["files", "left"]);
     expect([tabFor("thread", "thread"), tabFor("overview", "thread")]).toEqual(["threads", "overview"]);
     const thread = openThread(DESK_ROOM_CLOSED, 4);
@@ -744,7 +742,7 @@ describe("where a press opens", () => {
     // Rule 1: a thread's picture alone changes; one from the conversation shows the panel it stands in, folded or not.
     expect(showPicture(thread, picture)).toEqual({ ...thread, picture });
     expect(showPicture(showPicture(thread, picture), null)).toEqual(thread);
-    const shot = { from: "room" as const, images: [{ src: "data:image/png;base64,AA", name: "shot.png" }], at: 0 };
+    const shot = { ...picture, from: "room" as const };
     expect(showPicture({ ...DESK_ROOM_CLOSED, shown: false }, shot)).toEqual({ ...DESK_ROOM_CLOSED, shown: true, picture: shot });
     // Rule 2: from a thread the left takes it and the thread stays; pressed in the conversation over a thread, 파일 does.
     expect(takeRight(thread)).toBe(thread);
@@ -752,6 +750,10 @@ describe("where a press opens", () => {
     // Rule 3: a row of the 파일 tab's own list opens inside it, keeping the tab it came over.
     const files = takeRight(DESK_ROOM_CLOSED);
     expect(takeRight(files)).toBe(files);
+    // What the operator opens next takes the picture's place; what the bot opens by itself leaves it.
+    expect(showDesk(showPicture(thread, picture))).toEqual(showDesk(thread));
+    expect(showDesk(showPicture(files, shot))).toEqual(showDesk(files));
+    expect(agentShowDesk(showPicture(thread, picture)).picture).toEqual(picture);
     // Leaving the room or another bot's room closes the picture.
     expect(leaveRoom(showPicture(thread, picture)).picture).toBeNull();
     expect(openBot(showPicture(thread, picture), "b2").picture).toBeNull();

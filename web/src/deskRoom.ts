@@ -8,7 +8,6 @@
 
 import { livePane } from "./desk";
 import type { ThreadStart } from "./deskBoxes";
-import type { DeskPicture } from "./deskDesk";
 import type { PreviewImage } from "./components/conversation/image-preview";
 import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder, windowsPath, wireKey } from "./terminalLinks";
@@ -150,15 +149,15 @@ export type DeskRoomWindow = {
   /** The automation whose form stands in a dialog over the bot's screen (`편집` inside the room), with 지침 focused for a card's `고치기` (`task`); leaving the room closes it. */
   editing: { id: string; task: boolean } | null;
   /**
-   * The picture open beside where it was pressed (design.md, Where a press opens, rule 1; operator 2026-12-22): one pressed
+   * A message's picture open beside where it was pressed (design.md, Where a press opens, rule 1; operator 2026-12-22): one pressed
    * in the conversation in the panel's place, one pressed in a thread at the thread's left; its ✕, Escape and leaving the
    * room close it.
    */
   picture: RoomPicture | null;
 };
 
-/** A picture open in the room: a checkout's image file (`file`) or the pictures one message showed (`images`, at `at`), and where it was pressed. */
-export type RoomPicture = { from: PressPlace } & ({ file: DeskPicture } | { images: readonly PreviewImage[]; at: number });
+/** The pictures one message showed, open in the room at `at`, and where they were pressed. */
+export type RoomPicture = { from: PressPlace; images: readonly PreviewImage[]; at: number };
 
 /** A page of 개요: `최근 7일` (mission-134 decision 11). */
 export type GlancePage = "week";
@@ -175,10 +174,10 @@ export const LIST_TOP: ThreadsListPlace = { find: "", scroll: 0 };
 
 /**
  * What a press opens, by kind (design.md, Where a press opens; frame 13): a thread or a new thread, the talk from outside,
- * a file, page, session, mission map or pull request (`desk`), a picture, an automation, or 개요 itself (the head's
+ * a file, page, session, mission map or pull request (`desk`, an image file too), an automation, or 개요 itself (the head's
  * counts, `최근 7일`).
  */
-export type PanelOpen = "thread" | "start" | "outside" | "desk" | "picture" | "automation" | "overview";
+export type PanelOpen = "thread" | "start" | "outside" | "desk" | "automation" | "overview";
 
 /**
  * Where the press was made: in the bot's conversation or a tab of the panel (`room`: 개요, the 파일 tab's own list, ⌘K
@@ -186,13 +185,11 @@ export type PanelOpen = "thread" | "start" | "outside" | "desk" | "picture" | "a
  */
 export type PressPlace = "room" | "thread";
 
-/** Where an open lands: a tab of the panel, the left over the conversation beside the thread, or the picture viewer where it was pressed. */
-export type OpensIn = PanelTab | "left" | "picture";
+/** Where an open lands: a tab of the panel, or the left over the conversation beside the thread. */
+export type OpensIn = PanelTab | "left";
 
 /**
- * The one rule of where a press opens what it names (design.md, Where a press opens; frame 13): a picture in its own
- * view beside where it was pressed, the panel's place from the room and the thread's left from a thread, no tab moving
- * (rule 1, `showPicture`); a file, page, session, mission
+ * The one rule of where a press opens what it names (design.md, Where a press opens; frame 13): a file (an image too), page, session, mission
  * map or pull request on the side opposite the one talked in (rule 2), in 파일 from the room, so a row of the 파일
  * tab's list opens inside it too (rule 3), and at the thread's left from a thread, the thread staying; a thread, the
  * talk from outside, an automation or 개요 in its own tab from anywhere.
@@ -202,7 +199,6 @@ const OPENS_IN = {
   start: { room: "threads", thread: "threads" },
   outside: { room: "threads", thread: "threads" },
   desk: { room: "files", thread: "left" },
-  picture: { room: "picture", thread: "picture" },
   automation: { room: "automations", thread: "automations" },
   overview: { room: "overview", thread: "overview" },
 } as const satisfies Readonly<Record<PanelOpen, Readonly<Record<PressPlace, OpensIn>>>>;
@@ -643,9 +639,10 @@ function unfoldConversation(room: DeskRoomWindow): DeskRoomWindow {
  * Something the operator opens (a file, a page, a session, a mission map or a pull request) where `tabFor("desk")` puts
  * it from where it was pressed (`from`, by default where the room stands): from the room 파일 comes in front with it,
  * the panel showing, and the tab it came over is kept for its ✕ (`back`); from a thread its left takes it, the panel as
- * it is. A press in the bot's conversation while a thread stands in 스레드 says `room` itself, so 파일 takes it.
+ * it is; a message's picture standing there gives way to it. A press in the bot's conversation while a thread stands in 스레드 says `room` itself, so 파일 takes it.
  */
-export function takeRight(room: DeskRoomWindow, from: PressPlace = pressPlace(room)): DeskRoomWindow {
+export function takeRight(was: DeskRoomWindow, from: PressPlace = pressPlace(was)): DeskRoomWindow {
+  const room = was.picture === null ? was : { ...was, picture: null };
   const tab = tabFor("desk", from);
   if (tab === "left") return room;
   // One already in 파일 keeps the tab it came over; the tab an open came over is what its ✕ gives back (`filesBack`).
@@ -706,17 +703,17 @@ export function forgetFromList(room: DeskRoomWindow, keys: readonly string[]): D
  * A file the desk's own agent opened while this window shows the room (B35): it shows the desk, 파일 coming in front of
  * 개요, unless the operator reads a session at the left, which it does not take away, or the bot settings, the 스레드 or
  * 자동화 tab stand in the panel, which the bot's work does not move (operator decision 2026-12-17); the tab waits on its
- * desk until something next opens there. A folded panel stays folded.
+ * desk until something next opens there. A folded panel stays folded, and a picture the operator is looking at stays.
  */
 export function agentShowDesk(room: DeskRoomWindow): DeskRoomWindow {
   if (room.left?.session) return room;
   if (room.thread === null && (room.settings !== null || (room.tab !== "overview" && room.tab !== "files"))) return room;
   const shown = showDesk(room);
-  return shown.shown === room.shown ? shown : { ...shown, shown: room.shown };
+  return shown.shown === room.shown && shown.picture === room.picture ? shown : { ...shown, shown: room.shown, picture: room.picture };
 }
 
 /**
- * A picture pressed opens beside where it was pressed (rule 1), or its view closes (`null`); one pressed in the conversation
+ * A message's picture pressed opens beside where it was pressed (rule 1), or its view closes (`null`); one pressed in the conversation
  * shows the panel it stands in, folded or not, and nothing else in the room moves.
  */
 export function showPicture(room: DeskRoomWindow, picture: RoomPicture | null): DeskRoomWindow {

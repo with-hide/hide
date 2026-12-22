@@ -243,8 +243,8 @@ export type DeskFilePlace = {
   project: string;
   /** Whether the file is on this computer, so the head offers to open it in another app. */
   here: boolean;
-  /** The line under the head: which thread opened the file and when (`FileOpenedBy`). */
-  line: ReactNode;
+  /** Which other thread opened the file, at the head's end (`FileOpenedBy`). */
+  opener: ReactNode;
 };
 
 /**
@@ -264,7 +264,6 @@ export function DisplayEditor({ display, workspace, placeKey, actions, place }: 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-editor={tab.id} data-editor-kind={display.kind} data-editor-display={display.id}>
       <EditorHeader display={display} workspace={workspace} tab={tab} document={document} actions={actions} place={place} />
-      {place?.line}
       {display.kind === "diff" ? (
         <DiffBody display={display} workspace={workspace} wrap={tab.wrap} scale={scale} actions={actions} />
       ) : (
@@ -362,6 +361,7 @@ function EditorHeader({
         <bdi dir="ltr">{file ? filePathLine(display, root, t, place?.project) : display.committed ? t("documents.branchDiffPath", { path: crumbs(path) }) : t("documents.workingDiffPath", { path: crumbs(path) })}</bdi>
       </span>
       </Hint>
+      {place?.opener}
       {document?.dirty ? (
         <span className="text-warning" data-editor-dirty="true">
           {t("documents.unsaved")}
