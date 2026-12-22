@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
+import { agentAdapter } from "../agentAdapters";
 import type { LimitCell, UsagePreferences, WindowKind, WindowOutcome } from "../generated/hided-ws";
 import type { PhoneAgentUsage, PhoneUsage } from "./protocol";
 import { usageRings, usageSheet } from "./usageModel";
@@ -32,9 +33,20 @@ it("draws nothing for a window with no percent, an account with no reading, a hi
 it("gives an unpinned agent at 90 or more a free place, and past three the place of the least used ring", () => {
   const limits = { claude: read({ five_hour: 20, weekly: 60 }), codex: read({ weekly: 40 }), agy: read({ five_hour: 90 }) };
   expect(drawn(usage([pin("codex")], limits))).toEqual([["codex", "weekly", 40], ["agy", "five_hour", 90]]);
+  // Three agents have limits today, so a fourth is one a later adapter contract gives them to.
+  const weekly = agentAdapter("grok")!.usage.limits as { weekly: { support: string } };
+  const declared = weekly.weekly;
+  onTestFinished(() => { weekly.weekly = declared; });
+  weekly.weekly = { support: "supported" };
   const three = [pin("claude"), pin("codex"), pin("agy", "five_hour")];
   expect(drawn(usage(three, { ...limits, grok: read({ weekly: 97 }) })).map(([agent]) => agent)).toEqual(["claude", "grok", "agy"]);
   expect(drawn(usage(three, { ...limits, grok: read({ weekly: 89 }) })).map(([agent]) => agent)).toEqual(["claude", "codex", "agy"]);
+});
+
+it("draws no ring, as the sheet lists no agent, for one without limits or one this phone does not know", () => {
+  const sent = usage([], { grok: read({ weekly: 97 }), "a-later-agent": read({ weekly: 99 }) });
+  expect(drawn(sent)).toEqual([]);
+  expect(usageSheet(sent, NOW).agents).toEqual([]);
 });
 
 it("shows an agent two computers read once, at the fuller of the two", () => {
@@ -52,4 +64,7 @@ it("lists each account once with when it was read, a stale one apart, and leaves
   const sheet = usageSheet({ preferences: { pinned: [], hidden: ["agy"] }, agents: [{ agent: "agy", limits: read({ five_hour: 1 }) }, { agent: "codex", limits: { state: "loading" } }, claude] }, NOW);
   expect(sheet.agents.map((agent) => [agent.agent, agent.accounts.map((account) => [account.name, account.staleSince])])).toEqual([["claude", [[null, null], ["work", NOW - 900_000]]]]);
   expect(sheet.readAt).toBe(NOW - 120_000);
+  // One found in an older record after the read failed is no fresh reading either.
+  const fallback = usageSheet(usage([], { claude: read({ weekly: 52 }), codex: read({ weekly: 5 }, { freshness: "fallback", at: NOW - 7_200_000 }) }), NOW);
+  expect([fallback.agents.map((agent) => agent.accounts[0]!.staleSince), fallback.readAt]).toEqual([[null, NOW - 7_200_000], NOW]);
 });

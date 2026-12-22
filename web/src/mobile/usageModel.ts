@@ -4,11 +4,19 @@
 import { AGENT_ADAPTERS } from "../agentAdapters";
 import type { LimitCell, WindowKind } from "../generated/hided-ws";
 import { drawnWindows, hasLimits, usageChips, usageTone, WINDOW_ORDER, limitWindow, windowPercent } from "../usage";
-import type { PhoneUsage } from "./protocol";
+import type { PhoneAgentUsage, PhoneUsage } from "./protocol";
 
 const MAX_RINGS = 3;
 
 export type UsageRing = { agent: string; window: WindowKind; percent: number };
+
+/** The agents of one computer the rings and the sheet both draw from, in the desktop's order: those with limits (`hasLimits`) it does not hide. */
+function shownAgents({ preferences, agents }: PhoneUsage): (PhoneAgentUsage & { label: string })[] {
+  return AGENT_ADAPTERS.flatMap((adapter) => {
+    const row = agents.find((one) => one.agent === adapter.agent_cli);
+    return row && hasLimits(adapter) && !preferences.hidden.includes(row.agent) ? [{ ...row, label: adapter.label }] : [];
+  });
+}
 
 /** The fuller of two rings; the first when they are as full. */
 const fuller = (a: UsageRing | undefined, b: UsageRing): UsageRing => (a && a.percent >= b.percent ? a : b);
@@ -22,12 +30,13 @@ const fuller = (a: UsageRing | undefined, b: UsageRing): UsageRing => (a && a.pe
 export function usageRings(usages: readonly PhoneUsage[], now: number): UsageRing[] {
   const pinned = new Map<string, UsageRing>();
   const spent = new Map<string, UsageRing>();
-  for (const { preferences, agents } of usages) {
-    for (const { agent, window, percent } of usageChips(agents, preferences, now)) {
+  for (const usage of usages) {
+    const { preferences } = usage;
+    for (const { agent, window, percent } of usageChips(usage.agents, preferences, now)) {
       if (window && percent !== null) pinned.set(agent, fuller(pinned.get(agent), { agent, window, percent }));
     }
-    for (const { agent, limits } of agents) {
-      if (preferences.hidden.includes(agent) || preferences.pinned.some((pin) => pin.agent === agent)) continue;
+    for (const { agent, limits } of shownAgents(usage)) {
+      if (preferences.pinned.some((pin) => pin.agent === agent)) continue;
       for (const window of WINDOW_ORDER) {
         const percent = windowPercent(limitWindow(limits, window), now);
         if (percent !== null && usageTone(percent) === "danger") spent.set(agent, fuller(spent.get(agent), { agent, window, percent }));
@@ -48,21 +57,20 @@ export type UsageAgent = { agent: string; label: string; accounts: UsageAccount[
 /**
  * Every agent of one computer with a limit to show, each account once: a profile in the account of a row before it (`shared`)
  * is that row. An account with no reading, an agent with none and one hidden on the desktop are left out. `readAt` is when
- * the oldest reading that is not stale was made; null when every one is stale or there is none.
+ * the oldest fresh reading was made; null when there is none. A reading kept or found elsewhere after a newer read failed (`stale`,
+ * `fallback`) says its own time instead.
  */
-export function usageSheet({ preferences, agents }: PhoneUsage, now: number): { agents: UsageAgent[]; readAt: number | null } {
+export function usageSheet(usage: PhoneUsage, now: number): { agents: UsageAgent[]; readAt: number | null } {
   let readAt: number | null = null;
-  const listed = AGENT_ADAPTERS.flatMap((adapter): UsageAgent[] => {
-    const row = agents.find((one) => one.agent === adapter.agent_cli);
-    if (!row || !hasLimits(adapter) || preferences.hidden.includes(row.agent)) return [];
-    const own = (row.profiles ?? []).flatMap((profile) => (profile.shared || !profile.limits ? [] : [{ name: profile.label, limits: profile.limits }]));
-    const accounts = [{ name: null, limits: row.limits }, ...own].flatMap(({ name, limits }): UsageAccount[] => {
+  const listed = shownAgents(usage).flatMap(({ agent, label, limits, profiles }): UsageAgent[] => {
+    const own = (profiles ?? []).flatMap((profile) => (profile.shared || !profile.limits ? [] : [{ name: profile.label, limits: profile.limits }]));
+    const accounts = [{ name: null, limits }, ...own].flatMap(({ name, limits }): UsageAccount[] => {
       if (limits.state !== "reading" || drawnWindows(limits, now).length === 0) return [];
-      const stale = limits.freshness === "stale";
-      if (!stale) readAt = Math.min(readAt ?? limits.observed_at_ms, limits.observed_at_ms);
-      return [{ name, limits, staleSince: stale ? limits.observed_at_ms : null }];
+      const fresh = limits.freshness === "fresh";
+      if (fresh) readAt = Math.min(readAt ?? limits.observed_at_ms, limits.observed_at_ms);
+      return [{ name, limits, staleSince: fresh ? null : limits.observed_at_ms }];
     });
-    return accounts.length > 0 ? [{ agent: row.agent, label: adapter.label, accounts }] : [];
+    return accounts.length > 0 ? [{ agent, label, accounts }] : [];
   });
   return { agents: listed, readAt };
 }

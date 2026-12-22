@@ -34,7 +34,7 @@ export function UsageRings({ computers, grouped }: { computers: readonly UsageCo
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button ref={trigger} variant="ghost" aria-label={[t("usage.title"), ...spoken].join(", ")} className="-ml-md h-(--size-touch-target) min-w-(--size-touch-target) shrink-0 gap-none px-none" data-phone-usage="true">
+        <Button ref={trigger} variant="ghost" aria-label={[t("usage.title"), ...spoken].join(", ")} className="-ml-sm h-(--size-touch-target) min-w-(--size-touch-target) shrink-0 gap-none px-none" data-phone-usage="true">
           {rings.map((ring) => {
             const tone = usageTone(ring.percent);
             return (

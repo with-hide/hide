@@ -65,7 +65,7 @@ pub struct Target {
     /// names in its language from the catalog's `core_platform`.
     pub device_label: Option<String>,
     pub connected: bool,
-    /// While its machine lists a profile of any agent, the profile a start of
+    /// While its connected machine lists a profile of any agent, the profile a start of
     /// each kind here runs with, by the name the operator gave it; a kind
     /// left out runs in the agent's default account. `None` while the machine
     /// lists none, when the sheet shows no account's usage, as the desktop's
@@ -172,7 +172,9 @@ impl Catalog {
             catalog.add_device(id, Some(label), false, connected, &workspaces, &mut used);
         }
         catalog.keep_recent(&used);
-        for target in &mut catalog.targets {
+        // A machine that is not connected starts nothing, so it lists no
+        // profile, as the desktop's start menu has it.
+        for target in catalog.targets.iter_mut().filter(|t| t.connected) {
             let device = devices
                 .iter()
                 .find(|device| str_of(device, "id") == target.device_id);
@@ -309,7 +311,8 @@ impl Catalog {
 
 /// The profile a start of each kind in the project `workspace` runs with, by
 /// name: the core's own choice (`status.start_profiles`), which such a start
-/// takes since it names none. `None` while `device` lists no profile.
+/// takes since it names none, for that project on `device`. `None` while
+/// `device` lists no profile.
 fn profile_names(
     rest: &Value,
     device: Option<&Value>,
@@ -322,6 +325,9 @@ fn profile_names(
     let chosen = rest
         .pointer("/status/start_profiles")
         .and_then(|projects| projects.get(workspace))
+        .filter(|project| {
+            device.is_some_and(|device| str_of(project, "device_id") == str_of(device, "id"))
+        })
         .and_then(|project| project.get("profiles"));
     let name = |kind: &'static str| {
         let agent = hide_agent_adapter::adapter(kind)?.id;
@@ -977,6 +983,22 @@ mod tests {
         let text = frame.to_string();
         assert!(!text.contains("p-secret"), "{text}");
         assert!(!text.contains(".claude-work"), "{text}");
+
+        // A device names its own list's profiles while it is connected, and
+        // none from the list kept of it once it is not.
+        value["navigator"]["devices"][1]["kit"] = json!({"profiles": {
+            "state": "listed", "defaults": {},
+            "profiles": [{"id": "p-secret-3", "kind": "claude-code", "name": "server"}],
+        }});
+        value["status"]["start_profiles"]["rw1"]["profiles"]["claude-code"] = json!("p-secret-3");
+        let device = |value: &Value| {
+            Catalog::of(value, "local").frame()["targets"][3]
+                .get("profiles")
+                .cloned()
+        };
+        assert_eq!(device(&value), Some(json!({"claude": "server"})));
+        value["status"]["remote"][0]["state"] = json!("unreachable");
+        assert_eq!(device(&value), None);
     }
 
     #[test]
