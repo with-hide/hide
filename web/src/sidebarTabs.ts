@@ -44,7 +44,7 @@ export function sidebarTabGroups(checkout: Checkout, device: string, rows: reado
 
 /**
  * The checkout's one tab when nothing tells it apart: no other tab or draft, no group of the operator's own, and no name
- * the operator gave it. Holding no agent, it draws no line, since the checkout's own row opens it and `Tab 1` would only repeat that row.
+ * the operator gave it. Holding no agent, it draws no line, since the checkout's own row opens it and a `Terminal` line would only repeat that row.
  */
 function loneBareTab(checkout: Checkout): string | null {
   const collections = checkout.agent_groups;
