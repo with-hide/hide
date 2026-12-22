@@ -167,6 +167,22 @@ export function aiSettingsFile(home: string): string {
   return path.join(home, stateUnderHome, "hide", "ai.json");
 }
 
+/** How long the core's minute lasts in a daemon started with `shortMinute`. */
+export const FIXTURE_MINUTE_MS = 1_000;
+
+/**
+ * The environment of a daemon whose core keeps a short minute (`hide_core::minute`): agent sleep decides once in it, the
+ * machine's memory is read four times in it, waits are passed six times in it, and one wait on free memory is let go in it.
+ * A bell still waits for 30 s without a key, which no test shortens.
+ * For a spec that crosses several of those passes: it waits for each pass and asserts the same order, without a real
+ * minute per pass. The daemon reads it only under a HOME that carries the fixture marker (`hide_kit::layout::fixture_home`).
+ */
+export function shortMinute(engine: DaemonEngine): NodeJS.ProcessEnv {
+  if (!engine.home) throw new Error("a short minute needs a fixture that names its HOME");
+  fs.writeFileSync(path.join(engine.home, ".hide-e2e-device-home"), "");
+  return { HIDE_TEST_MINUTE_MS: String(FIXTURE_MINUTE_MS) };
+}
+
 /** 100 ms ticks a started daemon is given to write its state file and answer /health: 30 s, three times the product's own bound. */
 const START_WAIT_TICKS = 300;
 
