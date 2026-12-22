@@ -129,7 +129,10 @@ fn a_bot_file_from_before_answer_styles_is_read_as_it_is() {
         ),
         ("Reviews pull requests.", "", "반말로 편하게 해줘")
     );
-    assert_eq!(read("b3").answer_style.len(), DESK_BOT_WORDS_BYTES);
+    assert_eq!(
+        read("b3").answer_style,
+        format!("{}…", "x".repeat(DESK_BOT_WORDS_BYTES))
+    );
     let written: serde_json::Value = serde_json::from_slice(&encode(&list).unwrap()).unwrap();
     assert!(written["bots"][1].get("answer_style").is_none());
     assert_eq!(written["bots"][2]["answer_style"], "반말로 편하게 해줘");
