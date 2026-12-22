@@ -128,6 +128,10 @@ What it answers: someone who has the phone's files and not its credential, such 
 What it does not: an unlocked phone in another's hand opens what its owner could, as it opens the conversation; a revoke reaches a phone when it next connects, so one kept offline keeps its copies until they are seven days old; in a browser the credential stands beside the copies, so the seal there holds against no one who can read the site's whole storage; and a page the agent wrote runs in a frame of another origin, which reaches none of it.
 A phone that cannot store or has no `crypto.subtle` keeps nothing, and reads each View from its computer.
 
+The last list a computer sent is kept the same way, so the app opens on it (`web/src/mobile/keptList.ts`): the newest `agents`, `missions`, `prs`, `automations`, `bots`, `notices` and `usage` frame as it came, one sealed record each, its type under the HMAC, so what reads without the credential is a room and a time.
+The frames are drawn again by the reader that draws live ones, so a later bundle reads a kept frame as it reads an older computer's, and no second shape of the list exists.
+Each is at most one relay message, replaced as the next comes and written at most once a second and as the page is left; it is not drawn once seven days old, takes no room of the Views', and goes wherever a computer's Views go.
+
 ## Questions, terminal rows and input
 
 While a detail is open hided also sends `{type: "ask", device_id, pane_id, ask}` when what the agent asks changes, `null` once it asks nothing (`mobile/ask.rs`); the list frame never carries it.
