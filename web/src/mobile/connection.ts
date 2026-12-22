@@ -232,13 +232,9 @@ function sendEvery(silentLimit: number): number {
   return Math.min(IDLE_MS, silentLimit / 2);
 }
 
-/**
- * Replaces a socket hided has dropped at once: asking it would only wait out the ping's answer and the retry's delay. hided let it go
- * by its own rule, which says nothing of whether it is there now: only an attempt that fails calls the computer out of reach.
- */
+/** Replaces a socket hided has dropped at once: asking it would only wait out the ping's answer and the retry's delay. */
 function replace(w: Watch): void {
   lose(w.ws);
-  patch({ unreachable: false });
   retryNow();
 }
 
@@ -483,11 +479,7 @@ function connect(): void {
     if (frame.type === "refused_request" && (frame.request === "apns_registration" || frame.request === "fcm_registration")) appPushRefused();
   };
   ws.onmessage = (event) => acks.take(() => read(event), (text) => acknowledge(ws, text));
-  ws.onclose = () => {
-    // The close of a socket hided let go while the page was suspended can come before the page hears that it is back.
-    if (!refused && watch?.ws === ws && dropped(watch, Date.now())) replace(watch);
-    else settleLoss(ws, refused);
-  };
+  ws.onclose = () => settleLoss(ws, refused);
 }
 
 /** Sends the computer the count of messages this phone has read (`acks.ts`), which makes room for its next ones. */

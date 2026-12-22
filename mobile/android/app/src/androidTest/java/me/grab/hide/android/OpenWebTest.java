@@ -68,12 +68,13 @@ public class OpenWebTest {
         instrumentation.addMonitor(browser);
         AtomicReference<WebView> view = new AtomicReference<>();
         scenario.onActivity((activity) -> {
-            activity.setAppearance("dark");
             view.set(activity.getBridge().getWebView());
             view.get().loadDataWithBaseURL("https://localhost/open-web-test", PAGE, "text/html", "utf-8", null);
         });
         webView = view.get();
         until("typeof window.ask === 'function'");
+        // Once the app's own page is gone, which sets its own choice as it starts.
+        scenario.onActivity((activity) -> activity.setAppearance("dark"));
     }
 
     @After
@@ -104,16 +105,19 @@ public class OpenWebTest {
 
     @Test
     public void theBrowserCanKeepTheAppRunningUnderItsTabAndIsHeldUntilTheAppIsInFrontAgain() throws Exception {
-        assertEquals("opened", ask("'https://example.com/'"));
+        // The real browser: the monitor's answer in its place would bring the app's activity to the front again.
+        browserStarts = true;
+        assertEquals("opened", ask("'https://localhost:9/'"));
         // What Chrome asks for before it binds the app's service under its tab: a session of the app's own, which only a
         // held connection keeps, and a service another app may bind.
         assertNotNull(CustomTabsSessionToken.getSessionTokenFromIntent(asked.get(0)));
         Intent keeper = asked.get(0).getParcelableExtra("android.support.customtabs.extra.KEEP_ALIVE");
         assertTrue(instrumentation.getTargetContext().getPackageManager().getServiceInfo(keeper.getComponent(), 0).exported);
+        untilFront(false);
         untilHeld(true);
 
-        scenario.moveToState(Lifecycle.State.STARTED);
-        scenario.moveToState(Lifecycle.State.RESUMED);
+        shell("input keyevent KEYCODE_BACK");
+        untilFront(true);
         untilHeld(false);
     }
 

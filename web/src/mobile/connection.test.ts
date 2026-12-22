@@ -172,9 +172,8 @@ it("replaces at once a socket left silent as long as hided keeps one, without as
   setVisibility("visible");
   expect(socket.pings()).toEqual([]);
   expect(socket.closed).toBe(true);
-  // The new socket is opened now, not after the retry's wait, and until an attempt fails nobody says the computer is off.
+  // The new socket is opened now, not after the retry's wait.
   expect(FakeSocket.all).toHaveLength(2);
-  expect(usePhone.getState()).toMatchObject({ connected: false, unreachable: false });
   const next = FakeSocket.all[1]!;
   next.open();
   next.receive(RELAY_HELLO);
@@ -185,30 +184,6 @@ it("replaces at once a socket left silent as long as hided keeps one, without as
   expect(FakeSocket.all).toHaveLength(2);
   expect(next.closed).toBe(false);
   expect(usePhone.getState().connected).toBe(true);
-});
-
-it("replaces a socket hided let go while the page was suspended when its close comes before the foreground event", async () => {
-  const { socket, usePhone } = await connectedPhone();
-  socket.receive(RELAY_HELLO);
-  suspend(60_000);
-  socket.onclose?.();
-  expect(FakeSocket.all).toHaveLength(2);
-  expect(usePhone.getState()).toMatchObject({ connected: false, unreachable: false });
-  setVisibility("visible");
-  const next = FakeSocket.all[1]!;
-  next.open();
-  next.receive(RELAY_HELLO);
-  expect(FakeSocket.all).toHaveLength(2);
-  expect(usePhone.getState().connected).toBe(true);
-});
-
-it("calls the computer out of reach once the socket opened for a dropped one fails too", async () => {
-  const { socket, usePhone } = await connectedPhone();
-  socket.receive(RELAY_HELLO);
-  suspend(45_000);
-  setVisibility("visible");
-  FakeSocket.all[1]!.onclose?.();
-  expect(usePhone.getState()).toMatchObject({ connected: false, unreachable: true });
 });
 
 it("keeps a phone that only listens to a busy list heard: it sends within hided's silence limit and is never replaced", async () => {
