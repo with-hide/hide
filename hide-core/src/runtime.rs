@@ -1981,6 +1981,9 @@ pub struct Runtime {
     /// Whether a window draws the snapshot (`ui_attached`); a core no daemon
     /// told otherwise is drawn.
     ui_attached: bool,
+    /// Where the saved state this start could not read was set aside, until
+    /// the first window that opens is told.
+    state_set_aside: Option<String>,
     /// The View store's generation the rows' unseen Views were last laid
     /// against (`settle_unseen_views`).
     unseen_laid_generation: u64,
@@ -2525,6 +2528,13 @@ impl Runtime {
                 vec![("ui_state.unread", message)]
             }
         };
+        let state_set_aside = match &disposition {
+            persistence::LoadDisposition::Unread {
+                message,
+                set_aside: true,
+            } => Some(message.clone()),
+            _ => None,
+        };
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({
                 "component": "ui_state",
@@ -2913,6 +2923,7 @@ impl Runtime {
             restore_hint_pending: true,
             last_session_spaces: Vec::new(),
             ui_attached: true,
+            state_set_aside,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
             agents_in_background: Default::default(),
@@ -3053,15 +3064,6 @@ impl Runtime {
         runtime.sync_input_gate();
         if shortcuts_imported {
             runtime.persist_ui_state();
-        }
-        // The one start whose window opens on an empty Hide while the saved
-        // state is still there to put back: the operator is told once.
-        if let persistence::LoadDisposition::Unread {
-            message,
-            set_aside: true,
-        } = disposition
-        {
-            runtime.set_error("ui_state.set_aside", message, false);
         }
         runtime
     }

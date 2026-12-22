@@ -436,7 +436,8 @@ fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
         let mut faulty = Faulty::plant(&path, fault).unwrap();
         let core = core(state.path());
         let snapshot = String::from_utf8(core.snapshot_delta(0)).unwrap();
-        assert_eq!(told(&snapshot), "ui_state.set_aside", "{fault:?}");
+        assert_eq!(told(&core), "ui_state.set_aside", "{fault:?}");
+        assert_eq!(told(&core), serde_json::Value::Null, "{fault:?}: once");
         let event = json!({
             "schema_version": crate::SCHEMA_VERSION, "kind": "practice_invite_close",
             "payload": null,
@@ -463,9 +464,14 @@ fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
     }
 }
 
-/// The failure the window opening on this snapshot is told.
-fn told(snapshot: &str) -> serde_json::Value {
-    let snapshot: serde_json::Value = serde_json::from_str(snapshot).unwrap();
+/// The failure a window that opens now is told.
+fn told(core: &crate::Core) -> serde_json::Value {
+    let attached = json!({
+        "schema_version": crate::SCHEMA_VERSION, "kind": "ui_attached",
+        "payload": {"attached": true},
+    });
+    assert!(core.dispatch_bytes(attached.to_string().as_bytes()));
+    let snapshot: serde_json::Value = serde_json::from_slice(&core.snapshot_delta(0)).unwrap();
     snapshot["rest"]["status"]["last_error"]["kind"].clone()
 }
 
@@ -474,7 +480,7 @@ fn told(snapshot: &str) -> serde_json::Value {
 #[test]
 fn a_core_whose_state_stayed_in_its_place_or_was_never_there_tells_nothing() {
     let state = tempfile::tempdir().unwrap();
-    let start = || told(&String::from_utf8(core(state.path()).snapshot_delta(0)).unwrap());
+    let start = || told(&core(state.path()));
     assert_eq!(start(), serde_json::Value::Null);
     let path = core_state(state.path());
     let Some(mut locked) = Faulty::plant(&path, Fault::Locked) else {

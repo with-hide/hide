@@ -2933,7 +2933,14 @@ impl Runtime {
                 if attached {
                     self.session_thread_screen_attached();
                 }
-                false
+                // The window opens on an empty Hide while the state it lost
+                // is still there to put back.
+                let set_aside = self.state_set_aside.take_if(|_| payload.attached);
+                let told = set_aside.is_some();
+                if let Some(message) = set_aside {
+                    self.set_error("ui_state.set_aside", message, false);
+                }
+                told
             }
             Event::GuestPanes(payload) => {
                 // A tap can read the flag before resume ends and collect a
