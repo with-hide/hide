@@ -386,6 +386,8 @@ export type AcpMeta = {
     kind?: string;
     summary?: string;
     truncated?: boolean;
+    /** On a phone alone: what the picture of this piece is read back from the record by (`SentAttachment.record`). */
+    picture?: string;
     at_ms?: number;
     question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];

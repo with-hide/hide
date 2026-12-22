@@ -679,6 +679,8 @@ export type PhoneMessage =
   | { type: "still_open"; request_id: string; still: string }
   /** A picture the operator sent, by the name the computer's Hide kept it under, to a computer whose hello says `sent_files`. */
   | { type: "still_open"; request_id: string; sent: string }
+  /** A picture of the operator's own that the open conversation's record alone holds, by the name its message was sent with (`_meta.hide.picture`), which only a computer that reads it back sends. */
+  | { type: "still_open"; request_id: string; picture: string }
   | { type: "wake_sleeping_session" | "check_sleeping_session"; request_id: string; sleep_id: string }
   | { type: "wake_agent"; request_id: string; device_id: string; pane_id: string; fresh?: boolean }
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }

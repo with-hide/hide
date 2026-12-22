@@ -137,9 +137,10 @@ pub fn chord_bytes(key: &str) -> Option<Vec<u8>> {
                 .ok()
                 .filter(|byte| matches!(byte, b' '..=b'~'))?;
             return Some(escaped(&[match (ctrl, byte.to_ascii_lowercase()) {
-                (true, letter @ (b'a'..=b'z' | b'@' | b'[' | b'\\' | b']' | b'^' | b'_' | b' ')) => {
-                    letter & 0x1f
-                }
+                (
+                    true,
+                    letter @ (b'a'..=b'z' | b'@' | b'[' | b'\\' | b']' | b'^' | b'_' | b' '),
+                ) => letter & 0x1f,
                 (true, _) => return None,
                 (false, _) if shift => byte.to_ascii_uppercase(),
                 (false, _) => byte,
@@ -178,7 +179,15 @@ mod tests {
         ] {
             assert_eq!(chord_bytes(key).as_deref(), Some(bytes.as_bytes()), "{key}");
         }
-        for refused in ["", "ctrl+", "ctrl+1", "ctrl+ctrl+r", "alt+é", "f13", "ctrl+f13"] {
+        for refused in [
+            "",
+            "ctrl+",
+            "ctrl+1",
+            "ctrl+ctrl+r",
+            "alt+é",
+            "f13",
+            "ctrl+f13",
+        ] {
             assert_eq!(chord_bytes(refused), None, "{refused}");
         }
     }

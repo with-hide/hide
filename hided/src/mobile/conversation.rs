@@ -26,6 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hide_agent_adapter::AccountKey;
 use hide_core::engine::{EngineHandle, PaneSessionKind};
 use hide_session::thread::{
@@ -131,6 +132,8 @@ const READS_PER_PAGE: usize = 8;
 const PROOF_READS: usize = 2
     * (hide_session::thread::THREAD_PAGE_BYTES / hide_session::thread::THREAD_TAIL_BYTES) as usize
     + 1;
+/// The thread pages the read of one picture goes back through at most.
+const PICTURE_READS: usize = 64;
 /// The characters one message carries; the rest is cut and marked.
 pub const MESSAGE_CHARS: usize = hide_session::thread::TEXT_LIMIT_CHARS;
 /// The tokens one tool call is sent at most (its input's words, its places
@@ -748,6 +751,39 @@ impl Transcript {
         open.live.sent = page.entries[page.entries.len() - sent..].to_vec();
         open.remember_replies(&page);
         Ok((open, page))
+    }
+
+    /// The picture of the operator's own that the phone was sent as `name`
+    /// ([`picture_name`]) in the session `source` names, read again from the
+    /// record, newest page first: a phone holds so few messages that it is
+    /// near the end. `None` past [`PICTURE_READS`] pages, or once the record
+    /// no longer holds it.
+    pub fn picture(
+        accounts: &Accounts,
+        account: &AccountKey,
+        source: &Source,
+        name: &str,
+    ) -> Result<Option<Vec<u8>>, ReadError> {
+        let reader = Reader {
+            accounts: accounts.reading(source.agent, account).map_err(refused)?,
+            request: source.thread_request(account.clone()),
+        };
+        let mut next = Some(ThreadRead::Newest);
+        for _ in 0..PICTURE_READS {
+            let Some(read) = next else { break };
+            let page = reader.read(read)?;
+            let updates = updates_of(&page);
+            let found = updates
+                .iter()
+                .find(|update| picture_name(update).as_deref() == Some(name))
+                .and_then(picture_data)
+                .and_then(|data| STANDARD.decode(data).ok());
+            if found.is_some() {
+                return Ok(found);
+            }
+            next = page.before.map(ThreadRead::Before);
+        }
+        Ok(None)
     }
 
     pub fn source(&self) -> &Source {
@@ -1436,6 +1472,22 @@ fn redact_block(block: &Value) -> Option<Value> {
     }
 }
 
+/// The base64 bytes of a picture the operator's own message holds.
+fn picture_data(update: &Value) -> Option<&str> {
+    (update["sessionUpdate"] == "user_message_chunk"
+        && update["_meta"]["hide"]["origin"].is_null()
+        && update["content"]["type"] == "image")
+        .then(|| update["content"]["data"].as_str())
+        .flatten()
+        .filter(|data| !data.is_empty())
+}
+
+/// What a phone asks for such a picture by ([`Transcript::picture`]): a
+/// token of its bytes, which says nothing of where they are.
+fn picture_name(update: &Value) -> Option<String> {
+    picture_data(update).map(token)
+}
+
 /// The operator's stop as a thread bundle from before the end mark draws
 /// it: the words Claude Code writes, marked `interrupted`, which it shows as
 /// its own `중단됨`; a refusal, which it never drew, is sent nothing.
@@ -1499,6 +1551,9 @@ fn redact(update: &Value, parts: &BTreeMap<String, HideCall>, form: Form) -> Opt
         kind @ ("user_message_chunk" | "agent_message_chunk") => {
             let mut out =
                 json!({"sessionUpdate": kind, "content": redact_block(&update["content"])?});
+            if let Some(name) = picture_name(update) {
+                out["content"]["_meta"] = json!({"hide": {"picture": name}});
+            }
             if let Some(message) = update["messageId"].as_str() {
                 out["messageId"] = json!(wire_id(message));
             }
@@ -2085,6 +2140,59 @@ mod tests {
         let oldest = pager.before(older.before.unwrap()).unwrap();
         assert_eq!(words(&oldest), texts("m", 0..10));
         assert_eq!(oldest.before, None);
+    }
+
+    /// A picture pasted into the agent's own input is in its record alone:
+    /// the phone is sent a name for it, none of its bytes, and reads it back
+    /// by that name wherever in the record it is. One in a letter's words,
+    /// which are no message of the operator's, has none.
+    #[test]
+    fn a_pasted_picture_is_named_to_the_phone_and_read_back_by_that_name() {
+        let session = Session::new(&[]);
+        let png = [0x89, b'P', b'N', b'G', 1, 2, 3];
+        let pasted = json!([
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": STANDARD.encode(png)}},
+            {"type": "text", "text": "이 화면 봐 줘"},
+        ]);
+        session.append(&[session.record("user", pasted, 1)]);
+        // Enough after it that it is no longer on the newest page.
+        let filler = "x".repeat(16 * 1024);
+        session.append(
+            &(2..300)
+                .map(|at| session.assistant(&filler, at))
+                .collect::<Vec<_>>(),
+        );
+        let (open, newest) = session.open(Form::ThreadTurnEnds);
+        let pager = open.pager();
+        let mut page = newest;
+        while let Some(before) = page.before {
+            page = pager.before(before).unwrap();
+        }
+        let sent = page
+            .entries
+            .iter()
+            .filter_map(|entry| redact(&entry.update, &page.parts, Form::ThreadTurnEnds))
+            .find(|update| update["content"]["type"] == "image")
+            .unwrap();
+        assert_eq!(sent["content"]["data"], "");
+        let name = sent["content"]["_meta"]["hide"]["picture"]
+            .as_str()
+            .unwrap();
+        let read = |name: &str| {
+            Transcript::picture(
+                &Accounts::new(&session.home),
+                &AccountKey::Default,
+                &session.source(),
+                name,
+            )
+            .unwrap()
+        };
+        assert_eq!(read(name).as_deref(), Some(&png[..]));
+        assert_eq!(read("0123456789abcdef01234567"), None);
+        let mut letter = sent.clone();
+        letter["content"]["data"] = json!("aGk=");
+        letter["_meta"]["hide"]["origin"] = json!("letter");
+        assert_eq!(picture_name(&letter), None);
     }
 
     #[test]
@@ -2819,6 +2927,7 @@ mod tests {
             "view",
             "mission",
             "image",
+            "picture",
             "resource_link",
             "data",
             "mimeType",

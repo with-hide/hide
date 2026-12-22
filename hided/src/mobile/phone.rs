@@ -1101,11 +1101,8 @@ async fn conversation_step(
     let reader = Arc::clone(mobile);
     let pane_id = key.engine_pane_id().to_owned();
     let (transcript, calls, page) = tokio::task::spawn_blocking(move || {
-        let source = reader
-            .engine(reader.node().as_str())
-            .and_then(|engine| conversation::source(&engine, &pane_id));
-        let source = match source {
-            Ok(Some(source)) => source,
+        let (source, account) = match conversation_source(&reader, &pane_id) {
+            Ok(Some(found)) => found,
             Ok(None) | Err(PaneError::Gone) => return (None, None, None),
             Err(error) => {
                 if let PaneError::Unavailable(message) = &error {
@@ -1114,17 +1111,6 @@ async fn conversation_step(
                 return (transcript, calls, None);
             }
         };
-        // The core says which account the pane's agent runs in and where its
-        // conversation went on; until a row shows the agent, there is
-        // nothing to open yet.
-        let Some(hide_core::PaneConversation {
-            account,
-            continued_in,
-        }) = reader.core().pane_conversation(&pane_id)
-        else {
-            return (None, None, None);
-        };
-        let source = source.read_in(continued_in);
         let calls = follow_calls(&reader, &source, &account, calls, follow);
         let session = source.session();
         let held = transcript.filter(|open| open.source() == &source && open.form() == form);
@@ -1167,6 +1153,41 @@ async fn conversation_step(
         frame
     });
     (transcript, calls, frame)
+}
+
+/// The session pane `pane_id`'s conversation is read from and the account its
+/// agent runs in, as the core says them: `None` while the pane has no
+/// conversation to read.
+fn conversation_source(
+    mobile: &Mobile,
+    pane_id: &str,
+) -> Result<Option<(conversation::Source, hide_agent_adapter::AccountKey)>, PaneError> {
+    let source = mobile
+        .engine(mobile.node().as_str())
+        .and_then(|engine| conversation::source(&engine, pane_id))?;
+    // The core says which account the pane's agent runs in and where its
+    // conversation went on; until a row shows the agent, there is nothing
+    // to open yet.
+    Ok(source
+        .zip(mobile.core().pane_conversation(pane_id))
+        .map(|(source, of)| (source.read_in(of.continued_in), of.account)))
+}
+
+/// The picture a message of pane `pane_id`'s conversation was sent as `name`.
+pub(super) fn picture(mobile: &Mobile, pane_id: &str, name: &str) -> Option<Vec<u8>> {
+    let read = conversation_source(mobile, pane_id)
+        .map_err(|error| error.reason().to_owned())
+        .and_then(|found| {
+            let Some((source, account)) = found else {
+                return Ok(None);
+            };
+            Transcript::picture(&mobile.session_accounts(), &account, &source, name)
+                .map_err(|error| error.to_string())
+        });
+    read.unwrap_or_else(|reason| {
+        conversation_failed(&format!("picture: {reason}"));
+        None
+    })
 }
 
 /// Where the sessions a page names run, for a phone that reads the thread:
@@ -2471,12 +2492,33 @@ fn still_open(
     open: &mut Open,
 ) -> Option<Value> {
     let sent = message.get("sent").is_some();
+    let named = ["sent", "picture"]
+        .into_iter()
+        .find(|field| message.get(field).is_some())
+        .unwrap_or("still");
     let refused = || {
         Some(json!({
             "type": "look_result", "request_id": message.get("request_id"),
-            "view_id": message.get(if sent { "sent" } else { "still" }), "state": "refused",
+            "view_id": message.get(named), "state": "refused",
         }))
     };
+    if named == "picture" {
+        // Only the open conversation's pane: a name says which message's
+        // picture it is and never whose.
+        let (Ok(request), Some(detail)) = (looks::picture_request(message), open.detail.as_ref())
+        else {
+            refusal_logged("scope.refused", Some(phone_id), "picture_request");
+            return refused();
+        };
+        if mobile.still_admitted(phone_id).is_err()
+            || detail.key.device_id != mobile.node().as_str()
+        {
+            return refused();
+        }
+        let look = looks::open_picture(mobile, &open.outlet, request, detail.key.engine_pane_id());
+        open.look = Some(look);
+        return None;
+    }
     if sent {
         // A picture the operator sent, read by the name Hide kept it under
         // from its folders of sent files alone (mission-135 phone-files).
