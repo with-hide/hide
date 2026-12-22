@@ -168,6 +168,21 @@ pub(super) fn kit_store_now_ms() -> u64 {
     now_unix_ms()
 }
 
+/// The table to draw for what a machine's store answered. A read or a pass
+/// that could not read or lock the store lists nothing, so the table the last
+/// report drew stays, with why the store was not read beside it
+/// (with-hide/hide#3302).
+fn beside_last_table(last: Option<&StoreReport>, report: StoreReport) -> StoreReport {
+    match last {
+        Some(last) if report.refused.is_some() => StoreReport {
+            refused: report.refused,
+            refusal: report.refusal,
+            ..last.clone()
+        },
+        _ => report,
+    }
+}
+
 fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -641,16 +656,7 @@ impl Runtime {
         };
         let mut state = self.kit_state(device_id);
         let last = state.store.take();
-        // A pass that could not read or lock the store keeps the table the
-        // last report drew, with why it did not run beside it.
-        let next = match (report.refused.is_some(), last.clone()) {
-            (true, Some(mut kept)) => {
-                kept.refused = report.refused;
-                kept.refusal = report.refusal;
-                kept
-            }
-            (_, _) => report,
-        };
+        let next = beside_last_table(last.as_ref(), report);
         self.mark_store_sessions(device_id, last.as_ref(), &next);
         state.store = Some(next);
         state.store_new_session = self.store_new_session(device_id);
@@ -667,6 +673,10 @@ impl Runtime {
         before: Option<&StoreReport>,
         now: &mut crate::model::KitSnapshot,
     ) {
+        now.store = now
+            .store
+            .take()
+            .map(|store| beside_last_table(before, store));
         if let Some(store) = now.store.as_ref() {
             self.mark_store_sessions(device_id, before, store);
         }

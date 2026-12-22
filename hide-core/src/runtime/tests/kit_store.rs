@@ -8,7 +8,8 @@ use super::*;
 use crate::agent_profiles::AnswerState;
 use hide_kit::store::{
     Carried, CarriedFile, CarriedItem, Cell, CellState, ChangeOutcome, Column, ItemKind,
-    ItemReport, Source, StoreChange, StoreRefusal, StoreRefusalCause, StoreReport, Version,
+    ItemReport, Source, StoreChange, StorePassRefusal, StoreRefusal, StoreRefusalCause,
+    StoreReport, Version,
 };
 use hide_node_link::protocol::KitAction;
 
@@ -234,6 +235,23 @@ fn a_store_request_that_cannot_run_is_answered_refused_and_the_last_table_stays(
         ("r2", AnswerState::Refused)
     );
     assert_eq!(kit(&shared).store.unwrap().items.len(), 1);
+
+    // A full read of the kit, as opening Settings makes, that could not read
+    // the store says so beside that table and does not empty it.
+    shared.lock().unwrap().ingest_kit_report(
+        DEVICE,
+        &hide_kit::KitReport {
+            store: Some(StoreReport {
+                refused: Some("keys.secret is gone".to_owned()),
+                refusal: Some(StorePassRefusal::KeysSecretGone),
+                ..StoreReport::default()
+            }),
+            ..report(&[])
+        },
+    );
+    let kept = kit(&shared).store.unwrap();
+    assert_eq!(kept.refusal, Some(StorePassRefusal::KeysSecretGone));
+    assert_eq!(kept.items.len(), 1);
 
     // A machine Hide does not know is refused before anything is sent.
     let sent = store_calls(&helper).len();
