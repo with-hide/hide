@@ -76,6 +76,8 @@ The part is at most about twelve lines tall, and never more than two fifths of t
 A question of a bot of another device stands the same and, while its device is away, says that its answer waits for it, with nothing to press.
 No `볼 것` of a thread's Views stands here (operator, 2026-12-23): the bot's message about the result opens the thread, and what the conversation itself opened stays in the same tray under this part as before.
 The bot's own question is one line in the conversation where it was asked while it stands here, so its buttons stand once.
+The main conversation holds up to 16 questions of the bot's at once, and a new one replaces none (operator, 2026-12-22): past that one the operator put away gives its place, the oldest first, and while none is the bot's next question is refused (`desk_ask_full`).
+N can be more than the amber count of the pill in the room's head: the pill counts threads in 내 차례, while a thread stopped by an error rests in 읽을 것 and an automation stopped before it had a thread has none to count, though each still waits here for one press.
 
 Words just typed in the main box count too.
 With nothing but one question of the bot's own standing they answer it, as they always did.
