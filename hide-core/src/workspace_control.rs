@@ -158,6 +158,9 @@ fn background_session(session: &str) -> bool {
 /// other caller, which acts for no agent's session, and for a session no
 /// caller id can carry.
 pub fn background_caller_id(session: &str, proved: &str) -> String {
+    if !background_session(session) {
+        return proved.to_owned();
+    }
     let id = format!("{BACKGROUND_CALLER_PREFIX}{session}:{proved}");
     match Caller::parse(&id) {
         Caller::Background { .. } => id,
@@ -329,6 +332,11 @@ pub struct ViewOpener {
     pub pane_id: Option<String>,
     /// Whether it is the caller's own session (`--session here`).
     pub here: bool,
+    /// Whether the caller drives an outside page this session opened
+    /// (`hided/src/browser_control.rs`), which a background session's own
+    /// word is not enough for (`Opener::driven_by`); never in an answer.
+    #[serde(skip)]
+    pub drives: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

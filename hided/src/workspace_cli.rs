@@ -699,8 +699,12 @@ pub(crate) const BACKGROUND_SESSION: &str = "background_session";
 /// command when one does (`hide_agent_hooks::pane::background_session`): the
 /// pane its process is proved to descend from is the one that started the
 /// session's supervisor, so whose the command's Views are is read from it.
-fn view_request(mut request: Value) -> Value {
-    if let Some(session) = hide_agent_hooks::pane::background_session() {
+fn view_request(request: Value) -> Value {
+    naming_session(request, hide_agent_hooks::pane::background_session())
+}
+
+pub(crate) fn naming_session(mut request: Value, session: Option<String>) -> Value {
+    if let Some(session) = session {
         request[BACKGROUND_SESSION] = session.into();
     }
     request

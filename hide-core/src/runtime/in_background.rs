@@ -166,50 +166,48 @@ impl Runtime {
         };
         match self.conversation_pane(device, pane, session) {
             Some(pane) => Cow::Owned(pane),
-            None => {
-                crate::diagnostic!(serde_json::json!({"component": "workspace_control",
-                    "kind": "background_caller.no_pane", "device": device, "proved": pane}));
-                Cow::Owned(checkout_caller_id("background", checkout))
-            }
+            None => Cow::Owned(checkout_caller_id("background", checkout)),
         }
     }
 
     /// The pane of `device` whose agent's conversation is `session`, a
     /// background session: the pane whose session went on in it, or that
-    /// reports it as its own. `proved` is the pane the caller's process
-    /// descends from; it is the answer too while Hide cannot say which
-    /// conversation that pane's agent holds, as for one that runs in a
-    /// process Claude Code kept warm and reports no session.
+    /// reports it as its own; `proved`, the pane the caller's process
+    /// descends from, before another that holds it too.
     fn conversation_pane(
         &self,
         device: &str,
         proved: Option<&str>,
         session: &str,
     ) -> Option<String> {
-        let moved = self.agents_in_background.0.get(device);
-        let rows = self.machine_agents(device);
-        let holds = |pane: &str| {
-            moved
-                .and_then(|moved| moved.get(pane))
-                .is_some_and(|moved| moved.into.as_deref() == Some(session))
-                || rows
-                    .iter()
-                    .any(|row| row.pane_id == pane && row.session_id.as_deref() == Some(session))
-        };
-        if let Some(pane) = proved.filter(|pane| holds(pane)) {
-            return Some(pane.to_owned());
+        let mut holders = self.machine_agents(device).iter().filter(|row| {
+            row.session_id.as_deref() == Some(session)
+                || self
+                    .agents_in_background
+                    .moved(device, &row.pane_id)
+                    .is_some_and(|moved| moved.into.as_deref() == Some(session))
+        });
+        let first = holders.next()?;
+        Some(
+            holders
+                .chain([first])
+                .find(|row| Some(row.pane_id.as_str()) == proved)
+                .unwrap_or(first)
+                .pane_id
+                .clone(),
+        )
+    }
+
+    /// The session of the pane the daemon proved `caller_id`'s command by;
+    /// none for a caller in no pane.
+    pub(super) fn proved_scope(
+        &self,
+        caller_id: &str,
+    ) -> Option<crate::view_feedback::SessionScope> {
+        match Caller::parse(caller_id).proved() {
+            Caller::Pane(pane) => self.session_scope_of_pane(pane),
+            _ => None,
         }
-        if let Some(row) = rows.iter().find(|row| holds(&row.pane_id)) {
-            return Some(row.pane_id.clone());
-        }
-        let proved = proved?;
-        let known = match moved.and_then(|moved| moved.get(proved)) {
-            Some(moved) => moved.into.is_some(),
-            None => rows
-                .iter()
-                .any(|row| row.pane_id == proved && row.session_id.is_some()),
-        };
-        (!known).then(|| proved.to_owned())
     }
 
     /// Whether `actor`'s agent moved its conversation to its own background

@@ -596,7 +596,7 @@ impl Runtime {
             // event, and one put back behind is not (PRD unseen-agent-views
             // B5, B14).
             if let Ok(done) = &applied {
-                self.stamp_control_opener(&key, &viewer, &action, &done.view_id);
+                self.stamp_control_opener(&key, pane_id, &action, &done.view_id);
             }
             applied
         })();
@@ -1309,10 +1309,12 @@ impl Runtime {
             | Caller::Desk { .. }
             | Caller::Background { .. } => None,
         };
+        let proved_session = self.proved_scope(pane_id);
         // Every View of the checkout, on a tray or not (D-19); the area in
         // use is the tray in front's.
         let views = (query == Query::ViewList).then(|| {
             let (context, caller_session) = (&context, &caller_session);
+            let proved_session = &proved_session;
             trees
                 .iter()
                 .flat_map(|(place, layout)| {
@@ -1380,6 +1382,9 @@ impl Runtime {
                                         here: caller_session
                                             .as_ref()
                                             .is_some_and(|scope| opener.of_session(scope)),
+                                        drives: proved_session.as_ref().is_some_and(|proved| {
+                                            opener.driven_by(proved, caller_session.as_ref())
+                                        }),
                                     }
                                 })
                                 .collect(),

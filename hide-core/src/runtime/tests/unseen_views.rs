@@ -752,52 +752,37 @@ fn open_page(runtime: &mut Runtime, caller: &str, url: &str) -> String {
 /// that started it first, so the daemon proves a command of any of them as
 /// that pane's (`sender`, whose session finished). What such a command opens
 /// is to look at on the row of the agent whose conversation the session is,
-/// on nobody's when Hide knows of none, and on the proved pane's only while
-/// Hide does not know which conversation that pane holds. The agent still
-/// reads the View as the one it opened.
+/// and on nobody's when Hide knows of none, never on the proved pane's. The
+/// agent still reads the View as the one it opened.
 #[test]
 fn what_a_background_session_opens_is_its_own_agents_to_look_at() {
     use super::agent_background::{WENT_ON_IN, moved, read_overlay};
     use crate::workspace_control::{Query, background_caller_id};
-    for (case, moved_pane, session, sender_session, opener) in [
-        (
-            "another pane's",
-            Some("recipient"),
-            WENT_ON_IN,
-            true,
-            Some("recipient"),
-        ),
+    let recipient = Some("recipient");
+    for (case, moved_pane, session, opener) in [
+        ("another pane's", recipient, WENT_ON_IN, recipient),
         (
             "the proved pane's",
             Some("sender"),
             WENT_ON_IN,
-            true,
             Some("sender"),
         ),
-        (
-            "no pane's",
-            Some("recipient"),
-            "started-elsewhere",
-            true,
-            None,
-        ),
-        ("unread as yet", None, WENT_ON_IN, true, None),
-        (
-            "of a pane with no known session",
-            None,
-            WENT_ON_IN,
-            false,
-            Some("sender"),
-        ),
+        ("no pane's", recipient, "started-elsewhere", None),
+        ("a move not read yet", None, WENT_ON_IN, None),
     ] {
         let (_root, runtime) = fixture(false);
         let mut guard = runtime.lock().unwrap();
         if let Some(pane) = moved_pane {
             let labels = read_overlay(pane, &format!("native-{pane}"), &moved(false));
             guard.lay_agents_in_background(crate::node::TEST_NODE, Some(&labels));
-        }
-        if !sender_session {
-            guard.snapshot.navigator.agents[0].session_id = None;
+            assert_eq!(
+                guard
+                    .phone_pane_conversation(pane)
+                    .and_then(|read| read.continued_in)
+                    .as_deref(),
+                Some(WENT_ON_IN),
+                "{case}: the phone reads it where it went on"
+            );
         }
         let caller = background_caller_id(session, "sender");
         let view = open_page(&mut guard, &caller, "http://127.0.0.1:4173/");
@@ -831,6 +816,51 @@ fn what_a_background_session_opens_is_its_own_agents_to_look_at() {
                 .collect::<Vec<_>>(),
             "{case}"
         );
+    }
+}
+
+/// Which session a command says it ran in is its own word, so naming
+/// another agent's session lists that agent's outside page as its own and
+/// drives nothing: a page is driven from the pane it is proved to be of, or
+/// by the background session that opened it under the same proof.
+#[test]
+fn naming_a_session_never_drives_the_outside_page_its_agent_opened() {
+    use super::agent_background::{WENT_ON_IN, moved, read_overlay};
+    use crate::workspace_control::{Query, background_caller_id};
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    let labels = read_overlay("recipient", "native-recipient", &moved(false));
+    guard.lay_agents_in_background(crate::node::TEST_NODE, Some(&labels));
+    let background = background_caller_id(WENT_ON_IN, "sender");
+    for (opened_by, driven_by) in [
+        ("recipient", vec!["recipient"]),
+        (background.as_str(), vec!["recipient", background.as_str()]),
+    ] {
+        let grant = if opened_by == "recipient" { "a" } else { "b" }.repeat(32);
+        let view = open_outside(&mut guard, opened_by, &grant, "out.html", &grant[..1]);
+        for caller in ["sender", "recipient", background.as_str()] {
+            let openers = guard
+                .workspace_control_query(crate::node::TEST_NODE, caller, Query::ViewList)
+                .unwrap()
+                .views
+                .unwrap()
+                .into_iter()
+                .find(|listed| listed.view_id == view)
+                .unwrap()
+                .openers;
+            assert_eq!(openers.len(), 1);
+            assert_eq!(openers[0].pane_id.as_deref(), Some("recipient"));
+            assert_eq!(
+                openers[0].here,
+                caller != "sender",
+                "{opened_by} to {caller}"
+            );
+            assert_eq!(
+                openers[0].drives,
+                driven_by.contains(&caller),
+                "opened by {opened_by}, driven by {caller}"
+            );
+        }
     }
 }
 

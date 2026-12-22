@@ -862,7 +862,15 @@ impl Runtime {
             }
         });
         if went_on {
+            // A find's hits name pages of the file it left.
+            let find = self
+                .session_thread
+                .open
+                .as_mut()
+                .and_then(|open| open.find.as_mut())
+                .map(find::ThreadFind::record_changed);
             changed |= self.reopen_session_thread();
+            changed |= find.is_some_and(|()| self.publish_thread_find());
         } else if adopted || moved {
             changed |= self.read_session_thread();
         }

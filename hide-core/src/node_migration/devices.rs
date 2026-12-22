@@ -1674,6 +1674,8 @@ mod tests {
             name: "worker".to_owned(),
             profile: None,
             thread: None,
+            proved_terminal: None,
+            proved_terminal: None,
         }
     }
 

@@ -3628,6 +3628,31 @@ mod tests {
 
     /// Where background work started stays on the Mac: no phone, whatever it
     /// draws, is sent the mark a screen joins to the end.
+    /// The phone opens the conversation where the core says it went on, anew
+    /// from the open one, and its letters stay the pane's own session's.
+    #[test]
+    fn a_conversation_that_went_on_in_a_background_session_is_read_there() {
+        let own = Source {
+            agent: Agent::Claude,
+            identity: SessionIdentity::id("own".to_owned()),
+            cwd: None,
+            continued_in: None,
+        };
+        let moved = own.clone().read_in(Some("background".to_owned()));
+        assert_ne!(own, moved);
+        for (source, read) in [(&own, "own"), (&moved, "background")] {
+            let request = source.thread_request(AccountKey::Default);
+            assert_eq!(
+                (
+                    request.reference_kind.as_str(),
+                    request.reference_value.as_str()
+                ),
+                ("id", read)
+            );
+            assert_eq!(source.session(), "own");
+        }
+    }
+
     #[test]
     fn where_background_work_started_reaches_no_phone() {
         let start = json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:task-3",
