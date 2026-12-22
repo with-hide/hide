@@ -1262,13 +1262,21 @@ fn a_shutdown_before_the_read_gives_the_answer_a_blocked_read_gets() {
         let (_folder, path) = endpoint();
         let listener = LocalListener::bind(&path).unwrap();
         let (release, released) = mpsc::channel::<()>();
+        let (accepted, taken) = mpsc::channel();
         let held = thread::spawn(move || {
             let stream = listener.accept().unwrap();
+            accepted.send(()).unwrap();
             let _ = released.recv_timeout(Duration::from_secs(10));
             drop(stream);
         });
         let mut client = LocalStream::connect(&path).unwrap();
         client.set_read_timeout(timeout).unwrap();
+        // A shutdown with no read in the way closes this end, and a client
+        // that left before it was accepted is never handed over
+        // (with-hide/hide#3724).
+        taken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the server never accepted");
         client.shutdown_handle().shutdown();
         let read = client.read(&mut [0_u8; 1]).map_err(|error| error.kind());
         assert_eq!(read, Ok(0), "timeout {timeout:?}");
