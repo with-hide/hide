@@ -1,32 +1,107 @@
-// A pairing page for the phone's own tests (mission-127: every phone pairs with the relay QR on the app's origin): the page opens
-// a QR for one computer, and the session socket it dials is the test's own `WebSocket` stand-in, spoken to in plain JSON. What
-// is under test is the app above the session; the session's roads and cipher are relaySocket.test.ts's and
-// hide-relay-protocol's.
+// The phone app for its own tests: one import of it for a test file, and a page of it for each test.
+//
+// Importing the app reads its 600 modules and runs them cold, most of a second on a laptop and several on a Windows runner beside
+// other files, so a test never imports it again: `freshPage` starts the page over as opening another computer does (`leaveHost`),
+// puts every store back to what its import made, and ends the page before it, a timed-out test's too. Each page pairs with a
+// computer of its own (mission-127: every phone pairs with the relay QR on the app's origin), so what the app holds or keeps
+// by computer is never the last test's. The session socket is the test's own `WebSocket` stand-in, spoken to in plain JSON: what
+// is under test is the app above the session; the session's roads and cipher are relaySocket.test.ts's and hide-relay-protocol's.
 
-import { vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { beforeAll, vi } from "vitest";
+import type { StateCreator } from "zustand";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
 
-/** The computer the page pairs with. */
-export const TEST_QR: PairingQr = { v: 2, name: "Mac", device_key: "d".repeat(43), noise_key: "n".repeat(43), room: "r".repeat(43), code: "c".repeat(22) };
+/**
+ * How long a test file's import of the phone app may take: it transforms the app's whole module graph, which on a Windows runner
+ * beside the other test files ran past vitest's 10 s default for a hook, in a file that took 18 to 38 s there as a whole. A hang
+ * guard for that import, above the slowest whole file seen, not a bound on how fast it should be.
+ */
+const IMPORT_BUDGET_MS = 60_000;
+
+/** What the page listens to for as long as it is open (`listenToPage`): a page that is over hears none of it. */
+const PAGE_EVENTS = new Set(["online", "offline", "visibilitychange", "pagehide", "pageshow", "popstate"]);
+
+/** Starts each store of the app over with what its module makes at import, a kept choice read again. */
+const starts: (() => void)[] = [];
+let heard: (() => void)[] = [];
+let shown: { root: Root; container: HTMLElement }[] = [];
+let pages = 0;
+
+/** The computer this test's page pairs with. */
+export function pageQr(): PairingQr {
+  return { v: 2, name: "Mac", device_key: "d".repeat(43), noise_key: "n".repeat(43), room: String(pages).padStart(43, "r"), code: "c".repeat(22) };
+}
 
 /**
- * From the next import of the phone app on, the page is the app origin's (`/p/<n>/`), it opens `TEST_QR`, and each session socket
- * is `new WebSocket(...)`, the test's stand-in. Call before the test's `vi.resetModules()` and imports.
+ * Imports the app, or the part of it `load` names, once before the file's tests, so its cost is this hook's and never the first
+ * test's; `freshPage` then gives each test a page of it. The file mocks what it talks to by itself.
  */
-export function pairingPage(): void {
+export function importAppFirst(load: () => Promise<unknown> = () => import("./App")): void {
+  beforeAll(async () => {
+    vi.doMock("zustand", async (original) => {
+      const zustand = await original<typeof import("zustand")>();
+      const made = <T>(init: StateCreator<T>) => {
+        const store = zustand.create<T>(init);
+        starts.push(() => store.setState(init(store.setState, store.getState, store), true));
+        return store;
+      };
+      return { ...zustand, create: <T>(init?: StateCreator<T>) => (init ? made(init) : made) };
+    });
+    await load();
+    for (const target of [window, document]) {
+      const add = target.addEventListener.bind(target);
+      target.addEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+        add(type, listener, options);
+        if (PAGE_EVENTS.has(type)) heard.push(() => target.removeEventListener(type, listener, options));
+      };
+    }
+  }, IMPORT_BUDGET_MS);
+}
+
+/** `importAppFirst` for a page opened from the pairing QR of `pageQr`, whose session socket is the test's `WebSocket`. */
+export function importPhoneApp(load?: () => Promise<unknown>): void {
   vi.doMock("./relayRuntime", async (original) => ({
     ...(await original<typeof import("./relayRuntime")>()),
     hostedPhone: () => true,
-    takePairing: async () => TEST_QR,
+    takePairing: async () => pageQr(),
   }));
   vi.doMock("./relaySocket", async (original) => ({
     ...(await original<typeof import("./relaySocket")>()),
     // A constructor that returns an object makes `new` give that object: the stand-in is the session socket.
     RelaySocket: class { constructor() { return new WebSocket("wss://relay.test/ws"); } },
   }));
+  importAppFirst(load);
 }
 
-/** Opens the pairing page on a freshly imported `connection`: `TEST_QR`'s computer, before Connect. */
+/** Ends the page before this one and starts the next, on a computer of its own, as a load of the app would. */
+export async function freshPage(): Promise<void> {
+  const connection = await import("./connection");
+  for (const { root, container } of shown) {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+  shown = [];
+  for (const forget of heard) forget();
+  heard = [];
+  const address = location.href;
+  connection.leaveHost("all");
+  (await import("./botThreads")).forgetUnanswered();
+  for (const start of starts) start();
+  // The page that ended followed its bot into the address (`followBotAddress`); the next one opens what its test's address names.
+  if (location.href !== address) history.replaceState(null, "", address);
+  pages += 1;
+}
+
+/** A React root in `container` that ends with this test's page. */
+export function pageRoot(container: HTMLElement): Root {
+  const root = createRoot(container);
+  shown.push({ root, container });
+  return root;
+}
+
+/** Opens the pairing page on `connection`: `pageQr`'s computer, before Connect. */
 export async function openPairing(connection: typeof import("./connection")): Promise<void> {
   connection.start();
   await vi.waitFor(() => {
@@ -34,7 +109,7 @@ export async function openPairing(connection: typeof import("./connection")): Pr
   });
 }
 
-/** Opens the pairing page of a freshly imported `connection` and presses Connect. */
+/** Opens the pairing page of `connection` and presses Connect. */
 export async function pairOn(connection: typeof import("./connection")): Promise<void> {
   await openPairing(connection);
   connection.pairNow();

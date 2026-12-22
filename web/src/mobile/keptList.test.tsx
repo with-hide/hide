@@ -6,7 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
+import { freshPage, importAppFirst } from "./testPage";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import type { PhoneAgent } from "./protocol";
 
@@ -45,7 +45,7 @@ const address = { protocol: "https:", host: "app.withhide.dev", pathname: `/p/${
 
 const save = (...rooms: string[]) => localStorage.setItem("hide.phone.hosts.v1", JSON.stringify(rooms.map((room) => ({ room, name: room === A ? "맥북" : "맥미니", noiseKey: "n".repeat(43), credential: `credential-${room[0]}`, protocol: PHONE_PROTOCOL, lastSeen: 1 }))));
 
-importAppFirst(FakeSocket);
+importAppFirst();
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -81,15 +81,17 @@ async function leave(): Promise<void> {
 
 afterEach(async () => {
   await leave();
+  // A computer refused in this test is one the next test's page keeps again.
+  const { startKeeping } = await import("./keptStore");
+  await Promise.all([A, B].map(startKeeping));
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
-  vi.resetModules();
 });
 
 /** A load of the page: its own modules, the app drawn from its first moment. */
 async function load() {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   const store = await import("./store");
   const { App } = await import("./App");

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { openPairing, pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, openPairing, pairOn } from "./testPage";
 
 // The phone's session with hided, its socket and the clock substituted (the
-// pairing page's stand-in, pairingPage.ts): what a half-open session to a
+// pairing page's stand-in, testPage.ts): what a half-open session to a
 // sleeping Mac looks like from the page is a socket that stays open and says
 // nothing.
 class FakeSocket {
@@ -51,6 +51,8 @@ function setVisibility(next: "visible" | "hidden"): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
+importPhoneApp(() => import("./connection"));
+
 beforeEach(() => {
   FakeSocket.all = [];
   visibility = "visible";
@@ -59,7 +61,6 @@ beforeEach(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
   // A retry's jitter at its middle: each retry waits exactly its step.
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  pairingPage();
 });
 
 afterEach(() => {
@@ -69,12 +70,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.localStorage.clear();
-  vi.resetModules();
 });
 
-/** A fresh copy of the module (it keeps its socket in module state) with its store, started and greeted. */
+/** A fresh page of the connection with its store, started and greeted. */
 async function connectedPhone() {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
@@ -166,7 +166,7 @@ it("counts a loss only while the page is looked at, so coming back never opens o
 });
 
 it("counts nothing on a pairing page that waits for its press, however often the app is left and opened", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
@@ -306,7 +306,7 @@ it("asks a socket whose last answered send is just inside the limit", async () =
 });
 
 it("counts silence from the first frame sent, not from when a slow socket was made", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
@@ -408,7 +408,7 @@ it("keeps a socket that answers the foreground check", async () => {
 });
 
 it("gives up a new socket that never says hello after 15 s and tries again", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
@@ -446,7 +446,7 @@ it("leaves the app's notifications alone when a computer refuses some other requ
 // A computer that paces its sends by what the phone read (docs/relay-protocol/routing.md, Who paces what) is told every
 // message, counted from the session's first; one whose hello does not ask is told nothing (an older computer).
 it("confirms every message, one it cannot read too, to a computer whose hello paces by them", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   await pairOn(connection);

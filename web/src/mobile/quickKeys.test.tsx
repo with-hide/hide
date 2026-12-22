@@ -2,18 +2,16 @@
 // The keys over the terminal's reply (with-hide/hide issue 3978): the two rows of a computer whose hello says `terminal_keys`, the five
 // keys of one before it, and keys tapped faster than the computer answers.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
+importPhoneApp();
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -42,13 +40,13 @@ let end: (() => Promise<void>) | null = null;
 
 /** A phone connected to a computer that says `terminal_keys` or does not, on the terminal of the first of its two agents. */
 async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queue?: boolean } = {}) {
-  vi.resetModules();
+  await freshPage();
   FakeSocket.instances = [];
   const { App } = await import("./App");
   const connection = await import("./connection");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   const socket = () => FakeSocket.instances.at(-1)!;
   const serve = (frame: ServerFrame) => act(async () => socket().onmessage?.({ data: JSON.stringify(frame) }));
@@ -90,7 +88,6 @@ async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queu
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
-  pairingPage();
   // The conversation draws the rows its viewport reaches, and a test window lays out none.
   watchResizes();
   layOutConversation();

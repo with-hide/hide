@@ -2,19 +2,17 @@
 // The phone's 볼 것 (docs/UI_BEHAVIOR.md, The phone app): the tab and its count, the list, a View opened by its id alone, its
 // content put back from chunks, the states that are not content, and the reply that names what is on screen.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "fake-indexeddb/auto";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { LookRow, PhoneAgent, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
+importPhoneApp();
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -49,12 +47,11 @@ async function openLooks(rows: LookRow[] = ROWS) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const container = document.createElement("div");
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -688,6 +685,8 @@ describe("the tray over the conversation's reply bar", () => {
 
   // Review round 1, F2: past the phone's 300 messages no page before is read, and the line says the cap.
   it("says the 300-message cap at the conversation's top and reads no page before it", async () => {
+    // A phone's screen, which draws the rows it reaches: jsdom takes seconds over all 300.
+    layOutConversation({ viewport: 800 });
     const { container, serve, unmount } = await openLooks([]);
     try {
       const messages = Array.from({ length: 300 }, (_, at) => ({ id: at + 10, who: "agent" as const, text: `turn ${at}`, truncated: false, at_ms: Date.now() - (300 - at) * 1_000 }));
@@ -913,8 +912,8 @@ describe("a View this phone kept", () => {
     const phone = await openLooks();
     await phone.serve({ type: "paired", credential: "phone-credential", phone_id: "phone-a", name: "Phone" });
     const { listKept } = await import("./keptStore");
-    const { TEST_QR } = await import("./pairingPage");
-    const by = { room: TEST_QR.room, credential: "phone-credential" };
+    const { pageQr } = await import("./testPage");
+    const by = { room: pageQr().room, credential: "phone-credential" };
     const read = async (text = DOC) => {
       const request_id = phone.last("look_open").request_id as string;
       await phone.serve({ type: "look_head", request_id, view_id: "v1", mode: "markdown", size: text.length, total: text.length, truncated: false, chunks: 1 });

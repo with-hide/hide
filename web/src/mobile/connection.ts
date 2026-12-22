@@ -1880,19 +1880,29 @@ function enter(host: PairedHost, kept: readonly KeptFrame[]): void {
  * anything is sent, and loads the start page then (`connect`).
  */
 function switchTo(host: PairedHost, query: URLSearchParams, kept: readonly KeptFrame[]): void {
+  leaveHost(listScopeOf(query));
+  openAsked(query);
+  enter(host, kept);
+}
+
+/** Leaves the open computer with nothing of it in this page: what `switchTo` ends and forgets before the next one is entered. */
+export function leaveHost(listScope: "all" | "one"): void {
   stop();
   // A pairing this page was making is the computer before's: its one-time code never reaches the next one.
   relayPair = null;
   pairCode = null;
+  relayHost = null;
+  credential = null;
   forgetRequests();
   dropTransfer();
+  // Its next picture is asked of the computer entered now, which the one still being read held back (`pumpStills`).
+  stillsLost();
+  refuseWaitingBotCalls();
   forgetUploads();
   leaveWords();
   forgetPushResult();
   forgetAppPushResult();
-  resetForHost(listScopeOf(query));
-  openAsked(query);
-  enter(host, kept);
+  resetForHost(listScope);
 }
 
 /** The wait for an agent this phone just started to appear in the list. */
