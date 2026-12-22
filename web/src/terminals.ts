@@ -1604,7 +1604,9 @@ export function attachTerminal(
       dispatchKey(shown, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
     });
     // On the way down, before xterm or a selection writes over the textarea.
-    for (const type of ["blur", "paste", "mousedown", "contextmenu"]) shown.element.addEventListener(type, () => shown.composed?.leave(), { capture: true });
+    // A press in the pane leaves an open composition to the input method, which ends it for that press.
+    for (const type of ["blur", "paste", "contextmenu"]) shown.element.addEventListener(type, () => shown.composed?.leave(), { capture: true });
+    shown.element.addEventListener("mousedown", () => shown.composed?.sendEnded(), { capture: true });
     shown.renderer = loadTerminalRenderer(shown.term, (reason) => {
       if (probeEnabled()) useShellStore.getState().noteDiagnostic(`terminal.renderer pane=${paneId} mode=dom reason=${reason}`);
     });

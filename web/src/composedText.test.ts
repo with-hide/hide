@@ -270,6 +270,15 @@ it.each(["mousedown", "contextmenu"])("a %s in the terminal, which may write ove
   expect(sent).toEqual([["w1:p1", "글"]]);
 });
 
+it("a composition the input method ends only after a press in its own terminal is sent once", async () => {
+  const area = terminal("w1:p1");
+  await compose(area, "글");
+  document.querySelector(".xterm-screen")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  end(area);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent).toEqual([["w1:p1", "글"]]);
+});
+
 it("a key that ends a composition ahead of the input method sends it once, and what is composed on after it", async () => {
   const area = terminal("w1:p1");
   await compose(area, "글");
