@@ -251,6 +251,15 @@ pub(crate) struct ThreadLine {
     pub head_is_start: bool,
     #[serde(skip)]
     pub moving: bool,
+    /// The agent's session that holds a message ■ took back to its box: the
+    /// next one that goes there says so (`desk_with_taken_back`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_back: Option<String>,
+    /// The person's newest messages that picked bots with `@`, waiting ones
+    /// and the one at work: ■ leaves such a message in the thread, since a
+    /// box given its words alone would send them to no bot it named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<u64>,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -259,6 +268,13 @@ pub(crate) struct ThreadLine {
     pub head_item: Option<u64>,
     pub at_ms: u64,
     pub last_at_ms: u64,
+    /// When the operator last wrote in it themselves, which a message
+    /// written by a program, a bot or an automation never moves; a post
+    /// placed in the room (⌘↵) is its thread's, not the conversation's.
+    /// Read through [`ThreadLine::operator_at`], since a line kept before
+    /// it holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_at_ms: Option<u64>,
     /// The agent the thread runs to its end (D-10); none only for thread 1
     /// moved from a `desk.json` that named none, until its first reply, and
     /// for a line that named a text that is no kind at all ([`kind_or_none`]).
@@ -714,6 +730,16 @@ impl ThreadLine {
         )
     }
 
+    /// When the operator last wrote in it themselves. A thread they opened
+    /// before that was kept answers with when it last moved, the nearest
+    /// time its line holds; a conversation's is read from its body as the
+    /// threads are restored (`rooms::restore`).
+    pub(crate) fn operator_at(&self) -> Option<u64> {
+        self.operator_at_ms.or_else(|| {
+            (!self.is_conversation() && self.opener.is_plain_operator()).then_some(self.last_at_ms)
+        })
+    }
+
     /// A thread's line as it is posted: its first post cut at
     /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
     /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
@@ -738,9 +764,12 @@ impl ThreadLine {
             reporting: false,
             head_is_start: false,
             moving: false,
+            taken_back: None,
+            named: Vec::new(),
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
+            operator_at_ms: None,
             agent,
             model: None,
             effort: None,
@@ -2252,6 +2281,25 @@ impl ThreadBody {
             settled_ask: 0,
             heard: Vec::new(),
         }
+    }
+
+    /// When the operator last wrote in it themselves, of the messages the
+    /// body holds.
+    pub(crate) fn operator_at(&self) -> Option<u64> {
+        let waiting = self.queued.iter().map(|one| (&one.author, one.at_ms));
+        let said = self
+            .conversation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::User { author, at_ms, .. } => Some((author, *at_ms)),
+                _ => None,
+            });
+        waiting
+            .chain(said)
+            .filter(|(author, _)| author.is_plain_operator())
+            .map(|(_, at_ms)| at_ms)
+            .max()
     }
 
     pub(crate) fn place(&mut self, head: &ThreadHead, line: &ThreadLine) -> u64 {

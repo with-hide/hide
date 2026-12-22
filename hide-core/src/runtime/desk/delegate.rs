@@ -326,7 +326,7 @@ impl Runtime {
             }
             DeskThreadCommand::Stop { thread } => {
                 self.own_work(room, *thread)?;
-                if self.desk_stop(*thread).is_none() {
+                if self.desk_stop(*thread, false).is_none() {
                     self.desk_thread_cancel(*thread)?;
                 }
                 *thread

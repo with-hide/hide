@@ -6,7 +6,7 @@ import type { Automation } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { ThreadAutos } from "./thread-face";
 
-// Two threads an automation keeps, on one screen: each row reads its own ↻/◷ mark from the store, and neither row's read
+// Two threads an automation keeps, on one screen: each row reads its own automation from the store, and neither row's read
 // redraws the other (round 3, S15; the candidate's room never drew once a 반복 and a 한 번 thread stood side by side).
 
 const roots: Root[] = [];

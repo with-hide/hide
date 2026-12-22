@@ -2176,6 +2176,7 @@ impl Runtime {
                         .closed_at_unix_ms
                 })
                 .max(),
+            operator_at_unix_ms: line.operator_at(),
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line
                 .agent
@@ -2202,6 +2203,12 @@ impl Runtime {
             ending: self.desk_thread_ending_of(line.number, facts),
             work: self.desk_thread_running_work(line.number),
             state,
+            answering: self
+                .desk
+                .seats
+                .of(line.number)
+                .and_then(|seat| self.desk.seats.get(seat))
+                .is_some_and(|seat| seat.turn.is_some()),
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),
@@ -3121,10 +3128,11 @@ impl Runtime {
     /// first, and the boxes written in open theirs last, in the room the
     /// messages left (mission-132, `preload.rs`).
     pub(super) fn desk_dispatch(&mut self) -> bool {
+        let settled = self.desk_given_back_settle();
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
-            return false;
+            return settled;
         }
-        let mut changed = self.desk_preloads_settle();
+        let mut changed = settled | self.desk_preloads_settle();
         // What a talk between bots owes a guest or a room's bot is handed
         // before anything goes (PRD bot-to-bot-talk 3).
         changed |= self.desk_talk_hand_owed();
@@ -3846,9 +3854,12 @@ mod tests {
             reporting: false,
             head_is_start: false,
             moving: false,
+            taken_back: None,
+            named: Vec::new(),
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,
+            operator_at_ms: None,
             agent: Some(AdapterId::CLAUDE),
             model: None,
             effort: None,

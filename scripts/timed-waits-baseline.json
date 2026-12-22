@@ -99,7 +99,7 @@
     "web/e2e/last-tab-leaves-checkout.spec.ts": 1,
     "web/e2e/layout.spec.ts": 7,
     "web/e2e/lineage-session.spec.ts": 4,
-    "web/e2e/link-graph.spec.ts": 16,
+    "web/e2e/link-graph.spec.ts": 15,
     "web/e2e/markdown-html.spec.ts": 6,
     "web/e2e/mission-letters.spec.ts": 2,
     "web/e2e/mission-map.spec.ts": 2,

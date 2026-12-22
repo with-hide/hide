@@ -1,6 +1,6 @@
 import { paneHeadPicksPane, paneMoveStartTarget } from "./paneMove";
 import { botStarter } from "./bots";
-import { automationBadge } from "./hideAiOrigin";
+import { automationRun } from "./hideAiOrigin";
 import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
@@ -31,7 +31,8 @@ import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { ConversationToggle, PaneHeadBar } from "./PaneHead";
-import { FocusVeil, PaneArriveRing } from "./components/focus-veil";
+import { FocusVeil } from "./components/focus-veil";
+import { useArrivalRing } from "./useArrivalRing";
 import { MadeParts } from "./components/made-parts";
 import { PaneViews, usePaneViewRows } from "./ViewComments";
 import { PaneConnectionChip } from "./PaneConnection";
@@ -213,13 +214,7 @@ export const PaneView = memo(function PaneView({
   const marked = canvas && veil && canvasFocused && input && paneCount > 1 && !zoomed;
   // Arrived at from the sidebar, Ctrl+Tab, a list or a link, the marked pane draws its ring once (`PaneArriveRing`);
   // a press inside the canvas is no arrival, and a pane alone on screen needs none.
-  const arrived = useUiStore((s) => (s.arrival?.paneId === paneId ? s.arrival.revision : null));
-  const [ring, setRing] = useState<number | null>(null);
-  useEffect(() => {
-    if (!marked || arrived === null) return;
-    setRing(arrived);
-    useUiStore.getState().setArrival(null);
-  }, [marked, arrived]);
+  const ring = useArrivalRing(paneId, marked);
   // ⌘F's bar stands in one pane: the session's tab it was opened in, else the pane that holds the keyboard.
   const finds = useUiStore((s) => (beside ? s.findBeside === paneId : focused && s.findBeside === null));
   // The grip, ◧ and the zoom show on the pane that holds the keyboard, and on any other while it is pointed at.
@@ -491,7 +486,7 @@ export const PaneView = memo(function PaneView({
             plain={
               <>
                 {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} label={markStatus ? markWords(t, { mark: markSymbol, status_code: markStatus, human_turn: recordAgent?.human_turn, wait: recordAgent?.wait }) : undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
-                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
+                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} automation={recordAgent ? automationRun(recordAgent) : false} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
                 <Hint label={`${title}\n${agentName}`} reveals>
                   <span data-pane-move-title="true" className="flex min-w-0 flex-1 items-center">{titleContent}<span className="sr-only">, {agentName}</span></span>
                 </Hint>
@@ -502,7 +497,7 @@ export const PaneView = memo(function PaneView({
             <span className="flex items-center gap-sm">
               {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
               {/* The logo names its product as the plain head's does (agent-mark-quiet B4, B6); the button's own name already says it. */}
-              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
+              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} automation={recordAgent ? automationRun(recordAgent) : false} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
             </span>
             {titleContent}
             <span className="sr-only">, {agentName}</span>
@@ -656,7 +651,7 @@ export const PaneView = memo(function PaneView({
         </div> : null}
       </div>
       {canvas && veil ? <FocusVeil veiled={veiled} data-pane-veil={veiled ? "true" : "false"} /> : null}
-      {ring !== null ? <PaneArriveRing press={ring} onEnd={() => setRing(null)} /> : null}
+      {ring}
     </section>
   );
 });

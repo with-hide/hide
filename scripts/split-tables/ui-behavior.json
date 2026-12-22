@@ -302,6 +302,16 @@
       ]
     },
     {
+      "name": "mission-node-panel",
+      "title": "A mission node's panel",
+      "code": [
+        "web/src/MissionNodePanel.tsx",
+        "web/src/components/mission-session-line.tsx",
+        "web/src/MissionMap.tsx"
+      ],
+      "sections": []
+    },
+    {
       "name": "automations",
       "title": "Automation screen",
       "code": [

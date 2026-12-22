@@ -40,8 +40,7 @@ import { BotFace, BotFaceWithDot } from "./components/bot-mark";
 import { deskOn } from "./desk";
 import { frontDeviceId } from "./devices";
 import { relativeActivity } from "./projects";
-import { recentPaletteVisits } from "./recent";
-import { emptySearchSections, paletteNeedsYou } from "./searchStart";
+import { conversationsInFront, emptySearchSections, paletteNeedsYou } from "./searchStart";
 import { useSidebarAsks } from "./useSidebarAsks";
 import { noticesOf } from "./notices";
 import { leftSession } from "./deskRoom";
@@ -109,9 +108,9 @@ export function SearchPalette({ actions }: { actions: Actions }) {
       checkout,
       project: projectId ? { id: projectId, device: session?.device ?? frontDeviceId(rest) } : null,
       desk: ui.screen?.kind === "desk",
+      conversations: conversationsInFront(rest, ui, useShellStore.getState().deskThreads),
     };
   });
-  const [visits] = useState(recentPaletteVisits);
 
   // The one read of the project in front, when nothing has read it (B8, B10).
   useEffect(() => {
@@ -146,7 +145,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const showGithub = trimmed.length > 0 && hasGithubProject(rest);
 
   const sections: SearchSection[] = useMemo(() => {
-    if (!trimmed) return emptySearchSections({ rest, entries, visits, needsYou, project: front.project, expanded: expanded.has(FRONT_PROJECT_GROUP.id), jobs, t });
+    if (!trimmed) return emptySearchSections({ rest, entries, front: front.conversations, needsYou, project: front.project, expanded: expanded.has(FRONT_PROJECT_GROUP.id), jobs, t });
     const searchable = front.desk ? entries : [...entries, ...[...peerNeedsYou, ...peerDone].map((peer) => peerAgentEntry(peer, t))];
     // A page opens in the desktop app's View area, so a browser tab or a screen without a Workspace in front lists the row with the reason.
     const unavailable = !browserBridge() ? t("search.openUrlDesktopOnly") : !front.checkout ? t("search.openUrlNoWorkspace") : null;
@@ -158,7 +157,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     const searched = answer?.phase === "ready" ? githubEntries(answer.results, entries, t) : [];
     const exact = new Set(exactMatches([...searchable, ...searched], trimmed).map((entry) => entry.id));
     return foldTypedSections([...found, ...sessionGroups, ...(searched.length > 0 ? [{ group: GITHUB_GROUP, entries: searched }] : [])], exact, expanded, t);
-  }, [entries, trimmed, answer, workSearch, front, t, rest, visits, needsYou, expanded, jobs, peerNeedsYou, peerDone]);
+  }, [entries, trimmed, answer, workSearch, front, t, rest, needsYou, expanded, jobs, peerNeedsYou, peerDone]);
 
   const listed = sections.flatMap((section) => section.entries);
   const ids = [...listed.map((entry) => entry.id), ...(showGithub ? [GITHUB_ROW_ID] : [])];
@@ -275,11 +274,12 @@ export function SearchPalette({ actions }: { actions: Actions }) {
           />
           <div className={cn(
             "flex min-h-0",
-            trimmed ? detailVisible && "h-(--size-search-sheet-h)" : "max-h-[min(var(--size-search-sheet-h),70dvh)] [&>aside]:[contain:size]",
+            trimmed ? detailVisible && "h-(--size-search-sheet-h)" : "max-h-[min(calc(var(--size-search-sheet-h)+2*(var(--size-control)+var(--spacing-xxs))),70dvh)] [&>aside]:[contain:size]",
           )}>
             <CommandList className={cn(
               "pb-[calc(var(--spacing-xs)+var(--spacing-xxs))]",
-              detailVisible ? "max-h-[none] w-[calc(var(--size-search-sheet-w)-var(--spacing-xxs))] shrink-0 border-r border-border" : "min-w-0 flex-1",
+              (detailVisible || !trimmed) && "max-h-[none]",
+              detailVisible ? "w-[calc(var(--size-search-sheet-w)-var(--spacing-xxs))] shrink-0 border-r border-border" : "min-w-0 flex-1",
             )} data-palette-list="true">
               {sections.length === 0 ? <div className="px-md py-sm text-caption text-muted-foreground" data-palette-state="no-match">{t("search.noMatch")}</div> : null}
               {sections.map((section) => {
@@ -321,9 +321,11 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
   if (entry.bot) {
     const dot = entry.botDot;
-    return <BotFaceWithDot size="reply"
+    const face = <BotFaceWithDot size="reply"
       face={<BotFace bot={entry.bot} size="row" className={chip ? undefined : "size-(--size-search-bot-face)"} />}
       badge={dot ? { dot } : null} />;
+    // A row's face stands centred over the slot its neighbours' marks take, so a thread's title starts where a session's does.
+    return chip ? face : <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center [&>*]:shrink-0">{face}</span>;
   }
   // An agent draws its status mark in the slot, a conversation an empty slot of the same width, so every title starts on one column (PRD agent-mark-quiet D-09).
   if (entry.kind === "agent" || entry.kind === "session") {
@@ -340,10 +342,10 @@ function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
       </span>
     );
   }
-  if (entry.automationMark) {
+  if (entry.kind === "automation") {
     return (
       <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" aria-hidden="true">
-        <AutomationMark kind={entry.automationMark} />
+        <AutomationMark />
       </span>
     );
   }
@@ -372,7 +374,7 @@ function StatusText({ status }: { status: { tone: Tone; label: string } }) {
 function SearchRow({ entry, read, now, compact, chip, onSelect }: { entry: SearchEntry; read: ProjectRead; now: number; compact?: boolean; chip?: boolean; onSelect: () => void }) {
   const { t } = useInterfaceTranslation();
   const depth = entry.depth ?? 0;
-  const time = relativeActivity(entry.visitedAt ?? entry.thread?.row?.last_at_unix_ms, now, t);
+  const time = relativeActivity(entry.at ?? entry.thread?.row?.last_at_unix_ms, now, t);
   const botStatus = entry.bot && entry.botDot ? t(`deskBots.${entry.botDot}`, { name: entry.bot.name }) : undefined;
   return (
     <CommandItem asChild value={entry.id} onSelect={onSelect} className={compact ? "min-h-[calc(var(--size-control)+var(--spacing-xxs))] py-xs" : undefined}>

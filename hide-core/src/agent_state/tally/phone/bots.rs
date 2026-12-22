@@ -216,6 +216,10 @@ pub struct PhoneThreadRow {
     pub replies: u32,
     pub sessions: u32,
     pub state: DeskThreadState,
+    /// Its seat runs a turn ■ ends (`DeskThreadRow::answering`); absent
+    /// otherwise, so an older phone reads past it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub answering: bool,
     pub wait: Option<u32>,
     pub unread: bool,
     pub mark: RowMark,
@@ -644,6 +648,7 @@ impl PhoneThreadRow {
             replies: row.replies,
             sessions: row.sessions,
             state: row.state,
+            answering: row.answering,
             wait: row.wait,
             unread: row.unread,
             mark: row.mark,
@@ -856,6 +861,7 @@ mod tests {
             last_at_unix_ms: number,
             moved_at_unix_ms: number,
             ended_at_unix_ms: None,
+            operator_at_unix_ms: None,
             last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
@@ -880,6 +886,7 @@ mod tests {
             ending: None,
             work: Default::default(),
             state: DeskThreadState::Done,
+            answering: false,
             wait: None,
             waiting_since_unix_ms: None,
             unread: false,

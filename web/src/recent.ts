@@ -9,7 +9,8 @@
 // operator has been on them.
 // Recent Panels walks it; Recent Projects walks the projects in the order
 // they were used and restores each one's last Workspace surface, which is
-// this same order narrowed to the project. Beside it, one recent-use order
+// this same order narrowed to the project, with each bot's room among them,
+// brought back as it was left. Beside it, one recent-use order
 // of the places the operator has been (the terminal panes the keyboard has
 // been in on every device, project and checkout, the missions and
 // automations whose detail was in front, each bot's room in Desk and the
@@ -26,7 +27,8 @@ import { deskOn } from "./desk";
 import { botOf, rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
 import { threadTabName } from "./threadTabs";
-import { DEFAULT_BOT, type DeskRoomWindow } from "./deskRoom";
+import { DEFAULT_BOT } from "./deskRoom";
+import { comeToBot } from "./deskSides";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { allProjectsCount } from "./navigation";
 import { cardTitle } from "./cardTitle";
@@ -34,9 +36,9 @@ import { translate } from "./i18n/client";
 import { remoteContext, remoteView } from "./remote";
 import { missionProjectLabel } from "./missionList";
 import { machineName, windowDeviceId } from "./screenMachine";
-import { frontCheckout, listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
+import { listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
-import type { Screen } from "./ui";
+import { useUiStore, type Screen } from "./ui";
 import { activeDisplay, areasOf } from "./viewLayout";
 import { workspaceViewOf } from "./workspace";
 
@@ -223,6 +225,7 @@ export function placeKey(place: RecentPlace): string {
 }
 
 let entries: RecentEntry[] = [];
+/** The projects by id and the bots' rooms by `botKey`, the one used last first. */
 let projects: string[] = [];
 /** Where a place visit is reported: the core, which keeps the order (see `configurePlaceVisits`). */
 let reportVisit: (place: RecentPlace) => void = () => {};
@@ -354,33 +357,6 @@ export function expectPlace(key: string | null) {
   expectedPlace = key;
 }
 
-export type PaletteVisit = { id: string; at: number };
-
-/** One record per visited session, branch or bot thread, newest first. Past 50, keep the newest visits, including the current one. */
-const PALETTE_VISIT_LIMIT = 50;
-let paletteVisits: PaletteVisit[] = [];
-let paletteFront: { branch: string | null; place: string | null } = { branch: null, place: null };
-
-export function recentPaletteVisits(): readonly PaletteVisit[] {
-  return paletteVisits;
-}
-
-/** A change to the visible place, from the existing focus observations. It sends no event. */
-export function observePaletteVisit(rest: SnapshotRest | null, screen: Screen | null, room: Pick<DeskRoomWindow, "thread" | "left">, now = Date.now()) {
-  const checkout = screen?.kind === "workspace" ? frontCheckout(rest) : null;
-  const remote = remoteContext(rest);
-  const pane = !checkout ? null : remote ? remoteView(remote.session, rest?.workspace_view)?.focusedPaneId : rest?.focused?.pane_id;
-  const branch = checkout ? `checkout:${checkout.id}` : null;
-  const place = screen?.kind === "desk"
-    ? room.left?.session ? `agent:${room.left.session.pane}` : room.thread !== null ? `thread:${room.thread}` : null
-    : pane ? `agent:${pane}` : null;
-  const moved = [branch !== paletteFront.branch ? branch : null, place !== paletteFront.place ? place : null];
-  paletteFront = { branch, place };
-  for (const id of moved) {
-    if (id) paletteVisits = [{ id, at: now }, ...paletteVisits.filter((visit) => visit.id !== id)].slice(0, PALETTE_VISIT_LIMIT);
-  }
-}
-
 /** The places, the one the operator was on last first; a remote pane id is scoped to its device, so one id names one pane. */
 export function recentPlaces(rest: SnapshotRest | null): readonly RecentPlace[] {
   const held = rest?.ui_state?.recent_places ?? [];
@@ -427,10 +403,15 @@ export function threadViewKey(deskPath: string, displayId: string): string {
   return `display\u0000${deskPath}\u0000${displayId}`;
 }
 
-/** The project in front, first in the Recent Projects order. */
-export function observeProject(workspaceId: string | null | undefined) {
-  if (!workspaceId || projects[0] === workspaceId) return;
-  projects = [workspaceId, ...projects.filter((id) => id !== workspaceId)];
+/** The project or the bot's room (`botKey`) in front, first in the Recent Projects order. */
+export function observeProject(id: string | null | undefined) {
+  if (!id || projects[0] === id) return;
+  projects = [id, ...projects.filter((one) => one !== id)];
+}
+
+/** A bot's room in the Recent Projects order, whatever stands at its right. */
+export function botKey(bot: string): string {
+  return placeKey({ kind: "desk", bot });
 }
 
 /** Marks the entry a commit is bringing forward: visits are not recorded until the page shows it or the operator acts. */
@@ -448,7 +429,7 @@ export function lastSurfaceOf(workspaceId: string): Surface | null {
   return null;
 }
 
-/** `existing` projects in recent order, unused ones after in their own order. */
+/** `existing` projects and bots' rooms in recent order, unused ones after in their own order. */
 export function recentProjectOrder(existing: readonly string[]): string[] {
   const seen = projects.filter((id) => existing.includes(id));
   return [...seen, ...existing.filter((id) => !seen.includes(id))];
@@ -458,8 +439,6 @@ export function recentProjectOrder(existing: readonly string[]): string[] {
 export function resetRecent() {
   entries = [];
   projects = [];
-  paletteVisits = [];
-  paletteFront = { branch: null, place: null };
   threadOrders = [];
   reportVisit = () => {};
   reported = null;
@@ -483,6 +462,8 @@ export type CycleTarget =
   | { kind: "automation"; automationId: string }
   /** A bot's room in Desk, its conversation's box taking the keyboard, or one of its threads at the room's right, its reply box taking it. */
   | { kind: "desk"; bot: string; thread: number | null }
+  /** A bot's room as it was left, a thread at its right staying, as its tile in the sidebar opens it. */
+  | { kind: "bot"; bot: string }
   /** A device's Home Overview or a Project's Overview, which the page shows itself once the device is in front. */
   | { kind: "screen"; screen: PageScreen; deviceId: string }
   /** A project with no surface to restore, on its checkout and device. */
@@ -504,9 +485,10 @@ export type CycleDetail =
   | { kind: "automation"; unseen: number }
   /**
    * Whether the room's bot (a thread row: the thread) holds an unread reply, and the bot, whose face the row wears (PRD
-   * Hide Bot 2 D-19); `thread` says the row is one of its threads, whose second line names the bot.
+   * Hide Bot 2 D-19); `thread` says the row is one of its threads, whose second line names the bot, and `opens` the
+   * thread the room comes back with, by its name.
    */
-  | { kind: "desk"; unread: boolean; bot: DeskBot | null; thread: boolean }
+  | { kind: "desk"; unread: boolean; bot: DeskBot | null; thread: boolean; opens?: string }
   /** A tab of a thread's desk: what it shows. */
   | { kind: "view"; surface: SurfaceKind }
   | { kind: "text"; text: string };
@@ -709,6 +691,16 @@ export function projectItem(workspace: Workspace, rest: SnapshotRest | null): Cy
   const detail: CycleDetail = { kind: "text", text: lastItem ? `${lastItem.title} · ${checkout.label}` : checkout.label };
   const target: CycleTarget = restored ? { kind: "surface", surface: restored } : { kind: "checkout", deviceId: workspace.device_id, workspaceId: workspace.id, checkoutId: checkout.id };
   return { key: workspace.id, title: workspace.label, detail, kind: "project", chip: deviceChip(rest, workspace.device_id), agent: null, target };
+}
+
+/** A bot's row in Recent Projects: its room, naming the thread it comes back with, if any. */
+export function botItem(bot: DeskBot): CycleItem {
+  const { deskThreads } = useShellStore.getState();
+  const { thread } = comeToBot(useUiStore.getState().deskRoom, bot.id);
+  const row = thread === null ? null : threadRow(thread, deskThreads);
+  const unread = deskThreads?.bots?.find((one) => one.bot === bot.id)?.unread ?? false;
+  const detail: CycleDetail = { kind: "desk", unread, bot, thread: false, ...(row ? { opens: threadTabName(row.number, row.title) } : {}) };
+  return { key: botKey(bot.id), title: bot.name, detail, kind: "desk", chip: null, agent: null, target: { kind: "bot", bot: bot.id } };
 }
 
 // --- the held cycle ---------------------------------------------------------

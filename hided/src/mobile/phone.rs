@@ -1534,6 +1534,10 @@ async fn run(
     // (`bot_thread` `approval`) and sends a waiting card's options with it;
     // from an older one the phone shows the card alone.
     hello["bot_approval"] = json!(true);
+    // It takes ■ on a Hide Bot turn from the phone (`bot_thread` `stop`,
+    // `stop_taken`) and says which rows it stands on (`answering`); to an
+    // older one a bot's box shows no ■.
+    hello["bot_stop"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build

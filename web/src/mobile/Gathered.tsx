@@ -6,7 +6,7 @@
 // own connection, so one that is slow or out of reach shows its own line and
 // never holds the others back. `gather.ts` holds the rules.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckIcon, ChevronDownIcon, Loader2Icon, PlusIcon } from "lucide-react";
 import { tileMonogram } from "../tileMonogram";
 import { DeviceTile } from "../components/device-tile";
@@ -16,7 +16,9 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { StatusMark } from "../components/status-mark";
 import { SubagentLine } from "../components/subagent-row";
+import { ThreadAutos } from "../components/desk/thread-face";
 import { AutomationAskBody, AutomationLookBody } from "./AutomationRows";
+import { otherThreadAutos } from "./botAutomations";
 import { BotAskRow, BotReadRow } from "./BotsScreen";
 import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
@@ -28,7 +30,7 @@ import { FoldButton, GatheredRowItem, GroupHead } from "./ListRows";
 import { OtherRowMissions } from "./rowMissions";
 import { keptFrames } from "./keptList";
 import { atRest, keptPresence, overLast, watchHost, type Presence } from "./presence";
-import { botAskTag, keyTag, ownCount, type PhoneNotices } from "./protocol";
+import { botAskTag, keyTag, ownCount, type PhoneAutomation, type PhoneNotices } from "./protocol";
 import { foldKey, openFold, patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
@@ -221,8 +223,8 @@ export function usePresences(hosts: readonly ConnectableHost[], activeRoom: stri
   return presence;
 }
 
-/** One computer's own lines of one kind in one group, as its notice list stands them (`ownRowsOf`), with the computer they belong to. */
-type HostRows = { host: GatheredHost; here: boolean; own: KindRows; notices: PhoneNotices | null };
+/** One computer's own lines of one kind in one group, as its notice list stands them (`ownRowsOf`), with the computer they belong to and that computer's automations, which mark its threads' faces. */
+type HostRows = { host: GatheredHost; here: boolean; own: KindRows; notices: PhoneNotices | null; automations: readonly PhoneAutomation[] | null };
 
 /**
  * 모든 기기: the groups of this computer and of every other one whose list arrived, each row with its computer's
@@ -235,6 +237,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
   const groups = usePhone((s) => s.groups);
   const rowsHere = useOwnRows();
   const noticesHere = usePhone((s) => s.notices);
+  const automationsHere = usePhone((s) => s.automations);
   const omittedHere = usePhone((s) => s.agentsOmitted);
   const unreachable = usePhone((s) => !s.connected && s.away === "unreachable");
   const here = hosts.find((host) => host.room === activeRoom);
@@ -248,11 +251,11 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
   // Every computer's own lines, each in the group its own core's notice list stands it in (operator decision 2026-12-03,
   // mission-135), read by the one rule the open computer's list reads (`ownRowsOf`).
   const allRows: HostRows[] = [
-    ...(here ? rowsHere.map((own) => ({ host: here, here: true, own, notices: noticesHere })) : []),
+    ...(here ? rowsHere.map((own) => ({ host: here, here: true, own, notices: noticesHere, automations: automationsHere })) : []),
     ...listed.flatMap((host) => {
       const one = presence[host.room]!;
       const frames = one.frames ?? { missions: null, automations: null, bots: null };
-      return ownRowsOf(one.notices ?? null, frames).map((own) => ({ host, here: false, own, notices: one.notices ?? null }));
+      return ownRowsOf(one.notices ?? null, frames).map((own) => ({ host, here: false, own, notices: one.notices ?? null, automations: frames.automations }));
     }),
   ];
   const ownLines = ownLinesOf(allRows.map(({ own }) => own));
@@ -324,8 +327,9 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
 
 /** One computer's own lines of one kind that stand together: this computer's open here, another's on that computer. */
 function OwnLineRun({ run, chip }: { run: HostRows; chip: Chip }) {
-  const { host, here, own, notices } = run;
-  return here ? <OwnRows own={own} computer={chip(host)} /> : <OtherOwnRows host={host} own={own} notices={notices} computer={chip(host)} />;
+  const { host, here, own, notices, automations } = run;
+  const autos = useMemo(() => otherThreadAutos(automations), [automations]);
+  return here ? <OwnRows own={own} computer={chip(host)} /> : <ThreadAutos.Provider value={autos}><OtherOwnRows host={host} own={own} notices={notices} computer={chip(host)} /></ThreadAutos.Provider>;
 }
 
 /** Another computer's own lines of one kind, each opening that computer where its own line would. */
@@ -355,7 +359,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
             <li key={key(ask.id)} className="relative" data-phone-gathered-ask={key(ask.id)}>
               <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, ask.id))} />
               <div className="pointer-events-none relative flex">
-                <AutomationAskBody name={ask.name} once={ask.once} reason={ask.reason} computer={computer} />
+                <AutomationAskBody name={ask.name} reason={ask.reason} computer={computer} />
               </div>
             </li>
           ))}

@@ -86,18 +86,22 @@ test("⌘F in a bot thread finds a reply the window has not read and brings it i
     // Move all the way back to today and up to the very first reply
     // again, past both the old cap and the boundary of the live tail.
     const scroll = side.locator("[data-desk-thread-scroll]");
-    const replies = side.locator('[data-desk-reply="done"]');
-    for (let index = 199; index < REPLIES; index += 100) {
+    // Of the messages held only the ones near the view are drawn; a page that joined leaves the one read in view, past the edge.
+    const held = async () => expect(Number(await side.locator("[data-desk-chat]").getAttribute("data-desk-chat"))).toBeLessThanOrEqual(200);
+    const reply = (index: number) => side.getByText(index ? `다른 답 ${index}` : "PORT 8080", { exact: index > 0 });
+    for (let index = 99; index < REPLIES; index += 100) {
       await scroll.evaluate((box) => { box.scrollTop = box.scrollHeight; });
-      await expect(replies.last()).toContainText(`다른 답 ${index}`);
-      expect(await replies.count()).toBeLessThanOrEqual(200);
+      await expect(reply(index)).toBeInViewport();
+      if (index < REPLIES - 1) await expect.poll(() => scroll.evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight)).toBeGreaterThan(1_000);
+      await held();
     }
     await expect(side.getByText("예전 답")).toHaveCount(0);
-    for (let index = REPLIES - 300; index >= 0; index -= 100) {
+    for (let index = REPLIES - 200; index >= 0; index -= 100) {
       await scroll.hover();
       await page.mouse.wheel(0, -1_000_000);
-      await expect(replies.first()).toContainText(index ? `다른 답 ${index}` : "PORT 8080");
-      expect(await replies.count()).toBeLessThanOrEqual(200);
+      await expect(reply(index)).toBeInViewport();
+      if (index > 0) await expect.poll(() => scroll.evaluate((box) => box.scrollTop)).toBeGreaterThan(1_000);
+      await held();
     }
     await expect(side.locator("[data-desk-thread-earlier]")).toHaveCount(0);
     await page.mouse.wheel(0, -1_000_000);

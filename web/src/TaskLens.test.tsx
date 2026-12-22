@@ -794,7 +794,7 @@ it("starts an automation run's lines under its title, past the mark that stands 
   const task = container.querySelector('[data-task-row="run"] [data-session-row-body]')!;
   // The marks stand in their own column; every line under the title stands in the title's column beside them.
   const [marks, text] = [...task.children];
-  expect(marks!.querySelector('[data-automation-mark="repeat"]')).not.toBeNull();
+  expect(marks!.querySelector('[data-automation-mark]')).not.toBeNull();
   expect(text!.querySelector("[data-session-row-foot] [data-task-origin=\"automation\"]")).not.toBeNull();
   expect(text!.querySelector("[data-task-project]")).toBeNull();
 });
@@ -805,7 +805,7 @@ it("keeps the agent's mark beside a read ask's dimmed turn mark and a starred ta
   const agents = [row("asked", { ...run, demand: "question", revisit: { starred: false, read_ask: true, since_unix_ms: 1 } } as Partial<AgentRow>), row("kept", { ...run, revisit: { starred: true, read_ask: false, since_unix_ms: 1 } } as Partial<AgentRow>)];
   const { container } = await render(snapshot(agents, [{ ...card("asked", "resting", "hide-main"), read: true }, card("kept", "revisit", "hide-main")]), agents);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
-  for (const pane of ["asked", "kept"]) expect(container.querySelector(`[data-task-row="${pane}"] [data-automation-mark="repeat"]`)).not.toBeNull();
+  for (const pane of ["asked", "kept"]) expect(container.querySelector(`[data-task-row="${pane}"] [data-automation-mark]`)).not.toBeNull();
 });
 
 /** A finished run as the automations section lists it; `has_results` when its agent opened something for the operator. */
@@ -850,7 +850,7 @@ it("rests each automation's run the core lists in 쉬는 중, and opens that run
   await act(async () => fold().querySelector<HTMLButtonElement>("button")!.click());
   const drawn = [...fold().querySelectorAll("[data-task-row], [data-automation-rest]")].map((element) => element.getAttribute("data-task-row") ?? `run:${element.getAttribute("data-automation-rest")}#${element.getAttribute("data-automation-look-run")}`);
   expect(drawn).toEqual(["run:brief#2", "rest", "run:migrate#1"]);
-  expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-mark]')?.getAttribute("data-automation-mark")).toBe("repeat");
+  expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-mark]')).not.toBeNull();
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).toContain("자동화");
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).not.toContain("한 번");
   await act(async () => fold().querySelector<HTMLButtonElement>('[data-automation-rest="brief"] [data-automation-look-open]')!.click());

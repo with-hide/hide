@@ -2464,11 +2464,17 @@ pub(super) fn push_wake(mission: &mut Mission, mut wake: PendingWake) -> Option<
     // The cell's episode goes on while any fact of it stands; once every
     // one went, this fact begins the next (a recurrence rings again). The
     // operator's hand-back begins its own, so it rings a Conductor that was
-    // rung for the raises it hands back (mission-144 D4).
+    // rung for the raises it hands back (mission-144 D4), and so does news
+    // that makes the next move the Conductor's, whatever it was shown about
+    // the node before.
+    let begins = wake.handed_back.is_some()
+        || wake
+            .round
+            .is_some_and(RoundWake::hands_the_conductor_a_move);
     wake.opened_seq = mission
         .wakes
         .iter()
-        .filter(|kept| kept.same_cell(&wake) && wake.handed_back.is_none())
+        .filter(|kept| kept.same_cell(&wake) && !begins)
         .map(|kept| kept.opened_seq.unwrap_or(kept.seq))
         .min()
         .or(Some(wake.seq));

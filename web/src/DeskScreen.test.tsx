@@ -23,7 +23,7 @@ import { keepSent, letGoTrays } from "./deskComposer";
 import { emptyScope } from "../test/legacyAgentScope";
 import type { DispatchFn } from "./ws";
 import { botBox, EMPTY_BOX, threadBox, type DeskDraft } from "./deskBoxes";
-import { layOutConversation } from "./components/desk/thread-test-layout";
+import { layOutConversation, watchResizes } from "./components/desk/thread-test-layout";
 import { configureVoice, receiveVoiceFrame, useVoiceStore } from "./voice/dictation";
 
 // The window's thread calls, answered here as the core answers them (`threadCalls.answer`), each call kept.
@@ -317,10 +317,38 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
     await press(`${OPEN} [data-desk-thread-back]`);
     expect(field().value, "‹ comes back to the words it was left with").toBe("first");
+    // The tab pressed again over its open thread is that `‹` (operator 2026-12-22).
+    await press("[data-desk-thread-row='1'] [data-desk-thread-row-open]");
+    expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
+    await pressTab("threads");
+    expect(document.body.querySelector(OPEN)).toBeNull();
+    expect(field().value, "the tab pressed again gives the same list").toBe("first");
     await pressTab("overview");
     await act(async () => actions.openDeskThread(1));
     await settle();
     expect(document.body.querySelector(`${panel("threads")} ${OPEN}`)).not.toBeNull();
+  });
+
+  // Operator decision 2026-12-22: a thread just opened was taken for the bot's conversation.
+  it("rings a thread once when a press opens it, again when it is pressed while open, and not when it comes back with its tab or under a session", async () => {
+    // The tab's presence names each animation that ends inside it through this, which jsdom lacks.
+    vi.stubGlobal("CSS", { escape: (name: string) => name });
+    const ringed = () => [...document.body.querySelectorAll("[data-pane-arrive]")].map((ring) => ring.parentElement!.getAttribute("data-hide-bot-thread"));
+    const end = () => act(async () => { document.body.querySelector("[data-pane-arrive]")!.dispatchEvent(Object.assign(new Event("animationend", { bubbles: true }), { animationName: "pane-arrive" })); });
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread());
+    expect(ringed(), "a room that comes back on its thread").toEqual([]);
+    await act(async () => actions.openDeskThread(1));
+    expect(ringed(), "the thread alone, never the conversation").toEqual(["1"]);
+    await end();
+    expect(ringed()).toEqual([]);
+    await act(async () => actions.openDeskThread(1));
+    expect(ringed()).toEqual(["1"]);
+    await end();
+    await act(async () => actions.deskSelectTab("overview"));
+    await act(async () => actions.deskSelectTab("threads"));
+    await act(async () => actions.openDeskThread(1, "hide", { reply: false }));
+    expect(ringed()).toEqual([]);
   });
 
   // Mission-132 bot-typing (operator 2026-12-06: typing in a bot's box stuttered where a terminal did not): a key in the
@@ -418,6 +446,30 @@ describe("Hide Bot's room", () => {
   // Contract B19 (drawing 01; operator decision 2026-12-10, thread #85; mission-168 frame 17): the head's counts are one
   // pill of the core's groups in the sidebar's order, the same threads stand as one `지금 n` list at 개요's top in that
   // order, and the pill brings the 개요 tab back at that top.
+  // Operator 2026-12-22: 개요 with nothing going on leads back into what was talked about last.
+  it("lists the three threads that moved last at 개요's top while nothing goes on, and gives the place to 지금 n once something does", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    const moved = Date.now();
+    const row = (number: number, minutes: number) => ({ ...threadRowOf(thread(), 1), number, title: `post ${number}`, text: `post ${number}`, state: "done" as const, mark: "quiet" as const, unread: false, last_at_unix_ms: moved - minutes * 60_000 });
+    const counts = { asking: 0, reads: 0, active: 0 };
+    const section = { ...threadsOf(null, 1), rows: [row(3, 1), row(4, 90), row(5, 40), row(6, 5)], bots: [{ bot: "hide", unread: false, turn: false, more: false, listed: 4, outside: [], counts }], counts, asking: [], reads: [], active: [], asks: [] };
+    await act(async () => useShellStore.setState({ deskThreads: section }));
+    const listed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-recent] [data-desk-thread-row]")].map((line) => line.dataset.deskThreadRow);
+    expect(listed()).toEqual(["3", "6", "5"]);
+    await press("[data-desk-thread-row='6'] [data-desk-thread-row-open]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "threads", thread: 6 });
+    await act(async () => useUiStore.getState().setDeskRoom(() => openBot(DESK_ROOM_CLOSED, "hide")));
+    expect(document.body.querySelector("[data-desk-glance-recent-all]")?.textContent).toBe("All 4");
+    await press("[data-desk-glance-recent-all]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "threads", thread: null });
+    await act(async () => useUiStore.getState().setDeskRoom(() => openBot(DESK_ROOM_CLOSED, "hide")));
+    const going = { ...counts, active: 1 };
+    await act(async () => useShellStore.setState({ deskThreads: { ...section, rows: section.rows.map((one) => (one.number === 4 ? { ...one, state: "working" as const, mark: "going" as const } : one)), bots: [{ ...section.bots[0]!, counts: going }], counts: going, active: [4] } }));
+    expect(document.body.querySelector("[data-desk-glance-recent]")).toBeNull();
+    expect(document.body.querySelector("[data-desk-now-count] [data-desk-thread-row]")?.getAttribute("data-desk-thread-row")).toBe("4");
+  });
+
   it("lists what goes on now under one `지금 n` at 개요's top, in the sidebar's order, and the head's pill brings it back", async ({ onTestFinished }) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 15, 12) });
     onTestFinished(() => { vi.useRealTimers(); });
@@ -1575,8 +1627,7 @@ describe("Hide Bot's room", () => {
   });
 
   it("lands at the list's foot when Hide Bot opens again, though the browser nudges the view as the rows fill in", async () => {
-    const resized: (() => void)[] = [];
-    vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized.push(callback); } observe() {} unobserve() {} disconnect() {} });
+    const { laidOut } = watchResizes();
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread());
     const box = document.body.querySelector<HTMLElement>("[data-desk-chat-scroll]")!;
@@ -1584,7 +1635,7 @@ describe("Hide Bot's room", () => {
     Object.defineProperty(box, "scrollHeight", { configurable: true, value: 3072 });
     Object.defineProperty(box, "clientHeight", { configurable: true, value: 600 });
     await act(async () => { box.scrollTop = 1; box.dispatchEvent(new Event("scroll")); });
-    await act(async () => { for (const callback of resized) callback(); });
+    await laidOut();
     expect(box.scrollTop).toBe(3072);
   });
 
@@ -2435,18 +2486,15 @@ describe("Hide Bot's room", () => {
     expect(lastOpen()).toMatchObject({ kind: "file", device_id: "deepbox", path: "/home/me/repo/new.md" });
   });
 
-  it("draws an image the card lists from the card's own checkout, not the session's, and opens it beside the conversation", async () => {
+  it("draws an image the card lists from the card's own checkout, not the session's, and opens it as a tab of 파일", async () => {
     const listed: DeskOutput = { id: "view-9", kind: "image", label: "shot.png", thumb: null, seen: true, pr_state: null, device_id: "deepbox", checkout: "/home/me/wt", path: "/home/me/wt/shot.png", url: null };
     const reads = await remoteSessionShowed(["/home/me/wt/shot.png"], [listed]);
     // The shelf and the conversation draw the same file, read once.
     expect(reads).toMatchObject([{ path: "/home/me/wt/shot.png", length: 1, device_id: "deepbox", root: "/home/me/wt" }]);
-    const before = useUiStore.getState().deskRoom;
     await press("[data-desk-hide-part='view'] [data-desk-output='view-9'] [data-desk-tile-open]");
-    // A picture opens in its own view in the panel's place (design.md, Where a press opens, rule 1; operator 2026-12-22):
-    // read from the card's own checkout on its device, nothing opened on a desk and no tab moving.
-    expect(useUiStore.getState().deskRoom).toEqual({ ...before, shown: true, picture: { from: "room", file: { device: "deepbox", root: "/home/me/wt", path: "/home/me/wt/shot.png", name: "shot.png" } } });
-    expect(lastOpen()).toBeUndefined();
-    expect(document.body.querySelector("[data-desk-room-picture='panel'] [data-image-preview-docked]")).not.toBeNull();
+    // An image file opens as any file does (operator 2026-12-22): the View the card lists, from its own checkout on its device.
+    expect(lastOpen()).toMatchObject({ kind: "output", device_id: "deepbox", checkout: "/home/me/wt", id: "view-9" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "files", picture: null });
   });
 
   // mission-135 tray-views: beside Desk the tray's 볼 것 reads the session's card, the list its head's `뷰 N` chip reads.
@@ -3795,9 +3843,9 @@ describe("Hide Bot's room", () => {
     expect(page.querySelector<HTMLElement>("[data-desk-files-made-name]")?.dataset.deskFilesMadeName).toBe("ot-rooms");
   });
 
-  // design.md, Where a press opens (frame 13): a picture pressed in the conversation opens large where it is, nothing
-  // moving; what a thread opened stands at its left under a line naming the thread (frame 15, Settled 1).
-  it("opens a picture the conversation names in the panel's place, and names the thread at the head of what a thread opened", async () => {
+  // design.md, Where a press opens (frame 13): a message's picture pressed in the conversation opens beside it, nothing
+  // moving; an image file opens as any file; what a thread opened stands at its left with no head of its own (operator 2026-12-22).
+  it("opens a message's picture in the panel's place and an image file as a tab, and heads nothing over what a thread opened", async () => {
     const row = { pane_id: "w1:p2", device_id: "local", identity_label: "fixer", agent_kind: "claude", mark: "going", state: { working: false, asking: false } } as never;
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread());
@@ -3808,21 +3856,29 @@ describe("Hide Bot's room", () => {
     // kept in 스레드 under it, and its ✕ gives the thread back.
     const before = room();
     expect(before).toMatchObject({ tab: "threads", thread: 1 });
-    await act(async () => actions.deskConversationFile({ kind: "project", path: "/work/repo-home/shot.png", device: "local", root: "/work/repo-home" }, false));
-    expect(room()).toEqual({ ...before, shown: true, picture: { from: "room", file: { device: "local", root: "/work/repo-home", path: "/work/repo-home/shot.png", name: "shot.png" } } });
+    const shot = [{ src: "data:image/png;base64,AA", name: "shot.png" }];
+    await act(async () => actions.deskShowPictures(shot, 0, "room"));
+    expect(room()).toEqual({ ...before, shown: true, picture: { from: "room", images: shot, at: 0 } });
     expect(document.body.querySelector("[data-desk-room-picture='panel'] [data-image-preview-docked]")).not.toBeNull();
     expect(document.body.querySelector("[data-hide-bot-thread]")).toBeNull();
     await press("[data-image-preview-close]");
     expect(room()).toEqual({ ...before, shown: true });
     // A tab pressed puts it away too, its tab coming in front.
-    await act(async () => actions.deskConversationFile({ kind: "project", path: "/work/repo-home/shot.png", device: "local", root: "/work/repo-home" }, false));
+    await act(async () => actions.deskShowPictures(shot, 0, "room"));
     await act(async () => actions.deskSelectTab("threads"));
     expect(room().picture).toBeNull();
 
-    // A session a thread opens stands at its left under `Opened in #1 …`, the thread staying in 스레드.
+    // An image file pressed in the thread opens on its desk as any file does, taking the place of a picture open there.
+    await act(async () => actions.deskShowPictures(shot, 0, "thread"));
+    expect(document.body.querySelector("[data-desk-thread-left='1'] [data-image-preview-docked]")).not.toBeNull();
+    await act(async () => actions.deskOpen({ kind: "file", device_id: "local", root: "/work/repo-home", path: "/work/repo-home/shot.png" }));
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "file", path: "/work/repo-home/shot.png", thread: 1 });
+    expect(room()).toMatchObject({ tab: "threads", thread: 1, picture: null, left: { session: null } });
+
+    // A session a thread opens stands at its left, the thread staying in 스레드 and carrying its own name.
     await act(async () => actions.openDeskSession("w1:p2"));
     expect(room()).toMatchObject({ tab: "threads", thread: 1, left: { session: { pane: "w1:p2" } } });
-    expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-thread-left-head='1']")?.textContent).toBe("Opened in #1 first post");
+    expect(document.body.querySelector("[data-desk-thread-left='1']")?.textContent).not.toContain("first post");
     expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-left-session='w1:p2']")).not.toBeNull();
 
     // A web address and a View pressed in the conversation land in 파일 on the conversation's desk, thread 1 set aside
@@ -3832,7 +3888,7 @@ describe("Hide Bot's room", () => {
     expect(room()).toMatchObject({ tab: "files", thread: null, shelf: { thread: 1 }, back: "threads" });
     expect(sent("browser_open").at(-1)).toMatchObject({ url: "https://example.com/plan", workspace: { path: `hide:desk/thread/${TALK}` } });
     await pressTab("threads");
-    expect(room()).toMatchObject({ tab: "threads", thread: 1 });
+    expect(room(), "the press that brings 스레드 in front keeps its thread").toMatchObject({ tab: "threads", thread: 1 });
     const view = { id: "v9", kind: "doc" as const, label: "plan.md", thumb: null, seen: true, pr_state: null, device_id: "local", checkout: "/work/repo-home", path: "/work/repo-home/plan.md", url: null };
     await act(async () => actions.deskOpen({ kind: "output", output: view, listed: true }, { from: "room" }));
     expect(room()).toMatchObject({ tab: "files", thread: null, shelf: { thread: 1 } });
