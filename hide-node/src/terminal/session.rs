@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::mpsc::{SendError, Sender, TryRecvError, channel};
+use std::sync::mpsc::{SendError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -880,44 +880,37 @@ fn spawn_session_writer(
                         mut lines,
                         mut column,
                         mut row,
-                        mut modifiers,
+                        modifiers,
                     } => {
                         // The screen has already turned precise trackpad
                         // movement into whole rows. Only wheels waiting in
                         // the channel right now are combined; nothing here
-                        // waits for a frame or a timer.
-                        let mut disconnected = false;
-                        loop {
-                            match receiver.try_recv() {
-                                Ok(WriterCommand::Scroll {
+                        // waits for a frame or a timer. A turn back and
+                        // another set of modifiers are wheels of their own:
+                        // a program that tracks the mouse hears each, and a
+                        // history already at its end moves only by the turn
+                        // away from it. Any other command ends the run, so
+                        // a key keeps its place among the wheels.
+                        while let Ok(command) = receiver.try_recv() {
+                            match command {
+                                WriterCommand::Scroll {
                                     lines: next,
                                     column: next_column,
                                     row: next_row,
                                     modifiers: next_modifiers,
-                                }) => {
+                                } if next.signum() == lines.signum()
+                                    && next_modifiers == modifiers =>
+                                {
                                     cost += CONTROL_LINE_COST;
                                     lines = lines.saturating_add(next);
                                     column = next_column;
                                     row = next_row;
-                                    modifiers = next_modifiers;
                                 }
-                                Ok(command) => {
+                                command => {
                                     carried = Some(command);
                                     break;
                                 }
-                                Err(TryRecvError::Empty) => break,
-                                Err(TryRecvError::Disconnected) => {
-                                    disconnected = true;
-                                    break;
-                                }
                             }
-                        }
-                        if lines == 0 {
-                            unwritten.bytes.fetch_sub(cost, Ordering::AcqRel);
-                            if disconnected {
-                                return;
-                            }
-                            continue;
                         }
                         (writer.scroll(lines, column, row, modifiers), None, None)
                     }
@@ -1298,6 +1291,53 @@ mod tests {
         let input = received.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(scroll[0]["type"], "terminal.scroll");
         assert_eq!(input[0]["type"], "terminal.input");
+    }
+
+    /// Wheels that waited behind a slow pipe go as one while they turn the
+    /// same way with the same modifiers held, at the last one's cell. A turn
+    /// back, a wheel with ctrl held and a key each keep their own place: a
+    /// history at its bottom that is turned down and then up has to end above
+    /// it, which the sum of the two would not say.
+    #[test]
+    fn a_backlog_of_wheels_is_joined_only_while_it_turns_one_way() {
+        let (writer, received) = writer();
+        let (go, held) = channel::<()>();
+        writer
+            .send(WriterCommand::Barrier(Written::new(move |_| {
+                let _ = held.recv();
+            })))
+            .unwrap();
+        let turned = |lines, column, modifiers| WriterCommand::Scroll {
+            lines,
+            column: Some(column),
+            row: Some(12),
+            modifiers,
+        };
+        for command in [
+            turned(-3, 1, 0),
+            turned(-2, 2, 0),
+            turned(4, 3, 0),
+            turned(1, 4, 2),
+            WriterCommand::input(b"x"),
+            turned(1, 5, 2),
+            turned(1, 6, 2),
+        ] {
+            writer.send(command).unwrap();
+        }
+        drop(go);
+        let mut written = Vec::new();
+        while written.len() < 5 {
+            for line in received.recv_timeout(Duration::from_secs(5)).unwrap() {
+                written.push(match line["type"].as_str() {
+                    Some("terminal.scroll") => (
+                        line["lines"].as_i64().unwrap(),
+                        line["column"].as_i64().unwrap(),
+                    ),
+                    _ => (0, 0),
+                });
+            }
+        }
+        assert_eq!(written, [(-5, 2), (4, 3), (1, 4), (0, 0), (2, 6)]);
     }
 
     /// A pipe end whose reader stopped: every write waits until the test

@@ -29,7 +29,10 @@ use crate::terminal_hub::Resume;
 use crate::watch::WatchService;
 use base64::Engine as _;
 use hide_node::opener::OpenHandler;
-use hide_node_link::terminal::{GridSize, KeyTarget, MAX_PANE_ID_BYTES, ScreenInput, TerminalNode};
+use hide_node_link::terminal::{
+    GridSize, KeyTarget, MAX_PANE_ID_BYTES, MouseAction, MouseButton, ScreenInput, TerminalControl,
+    TerminalNode,
+};
 
 const FALLBACK_INDEX: &str = include_str!("../fallback-ui/index.html");
 
@@ -283,6 +286,8 @@ fn role_ended_frame() -> CloseFrame {
 
 pub(crate) mod event_class;
 mod relay_routes;
+#[cfg(test)]
+mod terminal_lane_tests;
 
 use event_class::Client;
 
@@ -1143,10 +1148,26 @@ async fn screen_loop(
             return;
         }
     }
-    let Ok(first) = send_snapshot(&mut socket, &state, &mut have_revision, granular).await else {
-        client_gone(&state, connection, renderer, desktop);
-        return;
+    let first = match pull_snapshot(Arc::clone(&state.core), have_revision, granular).await {
+        Ok(pulled)
+            if socket
+                .send(Message::Text(pulled.envelope.into()))
+                .await
+                .is_ok() =>
+        {
+            have_revision = pulled.revision;
+            pulled.kind
+        }
+        _ => {
+            client_gone(&state, connection, renderer, desktop);
+            return;
+        }
     };
+    // The one snapshot read under way, and whether the core changed again
+    // since it began. The read waits for the core, so the loop goes on
+    // carrying the screen's keys and wheel and its panes' output meanwhile.
+    let mut pulling: Option<futures_util::future::BoxFuture<'static, Result<Pulled, ()>>> = None;
+    let mut changed_again = false;
     // Terminal output reaches the client beside its snapshots, from the hub
     // (PRD core-host-node-terminal D-11). A client that kept its terminals
     // across a reconnect resumes every pane from its cursor, or is drawn
@@ -1219,15 +1240,32 @@ async fn screen_loop(
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-                match send_snapshot(&mut socket, &state, &mut have_revision, granular).await {
-                    // A whole snapshot resets the client's terminals too.
-                    Ok(FrameKind::Snapshot) => {
-                        if let Some(terminals) = &terminals {
-                            terminals.restart();
-                        }
-                    }
-                    Ok(FrameKind::Delta) => {}
-                    Err(()) => break,
+                if pulling.is_some() {
+                    changed_again = true;
+                } else {
+                    pulling = Some(Box::pin(pull_snapshot(Arc::clone(&state.core), have_revision, granular)));
+                }
+            }
+            pulled = async {
+                match pulling.as_mut() {
+                    Some(pulling) => pulling.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                pulling = None;
+                let Ok(pulled) = pulled else { break };
+                if socket.send(Message::Text(pulled.envelope.into())).await.is_err() {
+                    break;
+                }
+                have_revision = pulled.revision;
+                // A whole snapshot resets the client's terminals too.
+                if pulled.kind == FrameKind::Snapshot
+                    && let Some(terminals) = &terminals
+                {
+                    terminals.restart();
+                }
+                if std::mem::take(&mut changed_again) {
+                    pulling = Some(Box::pin(pull_snapshot(Arc::clone(&state.core), have_revision, granular)));
                 }
             }
             () = async {
@@ -3701,9 +3739,11 @@ fn handle_client_text(
         Some("ai_settings") => {
             return handle_ai_settings(state, event, connection);
         }
-        // Keys and views go to the pane's node beside the core, which hears
-        // only what the node reports of them (PRD core-host-node-terminal
-        // D-05).
+        // Keys, the wheel, pointer events and views go to the pane's node
+        // beside the core, which hears only what the node reports of them
+        // (PRD core-host-node-terminal D-05), so none of them waits for what
+        // the core is doing, and one pane's reach its node in the order this
+        // screen sent them.
         Some("key") => {
             let (target, input) = terminal_key(&event)?;
             if let KeyTarget::Pane(pane) = &target {
@@ -3712,8 +3752,16 @@ fn handle_client_text(
             state.core.terminals.type_into(target, input, unix_ms_now());
             return Ok(ClientAction::Replies(Vec::new()));
         }
+        Some("terminal_scroll") => {
+            let scroll = terminal_scroll(&event)?;
+            state.core.terminals.control(scroll);
+            return Ok(ClientAction::Replies(Vec::new()));
+        }
         Some("terminal_mouse") => {
+            let mouse = terminal_mouse(&event)?;
             screen_input(state, connection, &payload_str(&event, "pane_id"));
+            state.core.terminals.control(mouse);
+            return Ok(ClientAction::Replies(Vec::new()));
         }
         // A screen's grid goes on to the core only while the pane follows
         // that screen (`pane_sizes`).
@@ -6323,6 +6371,87 @@ pub(crate) fn terminal_key(event: &Value) -> Result<(KeyTarget, ScreenInput), St
     ))
 }
 
+/// Refuses a pane id a screen's `kind` event leaves out, or makes longer than
+/// any pane's.
+fn pane_named(kind: &str, pane: &str) -> Result<(), String> {
+    if pane.is_empty() || pane.len() > MAX_PANE_ID_BYTES {
+        return Err(format!(
+            "{kind}.pane_id must be a string of at most {MAX_PANE_ID_BYTES} bytes"
+        ));
+    }
+    Ok(())
+}
+
+/// A `terminal_scroll` event as the wheel its pane's node takes: signed
+/// lines, up (older lines) positive, over the pointer's zero-based cell.
+fn terminal_scroll(event: &Value) -> Result<TerminalControl, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Direction {
+        Up,
+        Down,
+    }
+    #[derive(Deserialize)]
+    struct Scroll {
+        pane_id: String,
+        direction: Direction,
+        lines: std::num::NonZeroU16,
+        column: Option<u16>,
+        row: Option<u16>,
+        #[serde(default)]
+        modifiers: u8,
+    }
+    let scroll = Scroll::deserialize(&event["payload"])
+        .map_err(|error| format!("terminal_scroll: {error}"))?;
+    pane_named("terminal_scroll", &scroll.pane_id)?;
+    let lines = i32::from(scroll.lines.get());
+    Ok(TerminalControl::Scroll {
+        pane: scroll.pane_id,
+        lines: match scroll.direction {
+            Direction::Up => lines,
+            Direction::Down => -lines,
+        },
+        column: scroll.column,
+        row: scroll.row,
+        modifiers: scroll.modifiers,
+    })
+}
+
+/// A `terminal_mouse` event: what the pointer did over a zero-based cell,
+/// for the pane's holder, which knows the program's mouse mode, to encode or
+/// drop. `outside` is the cell under the pointer when a held button dragged
+/// it past the grid.
+fn terminal_mouse(event: &Value) -> Result<TerminalControl, String> {
+    #[derive(Deserialize)]
+    struct OutsideCell {
+        column: i32,
+        row: i32,
+    }
+    #[derive(Deserialize)]
+    struct Mouse {
+        pane_id: String,
+        action: MouseAction,
+        button: Option<MouseButton>,
+        column: u16,
+        row: u16,
+        #[serde(default)]
+        modifiers: u8,
+        outside: Option<OutsideCell>,
+    }
+    let mouse = Mouse::deserialize(&event["payload"])
+        .map_err(|error| format!("terminal_mouse: {error}"))?;
+    pane_named("terminal_mouse", &mouse.pane_id)?;
+    Ok(TerminalControl::Mouse {
+        pane: mouse.pane_id,
+        action: mouse.action,
+        button: mouse.button,
+        column: mouse.column,
+        row: mouse.row,
+        modifiers: mouse.modifiers,
+        outside: mouse.outside.map(|cell| (cell.column, cell.row)),
+    })
+}
+
 /// A `terminal_viewport` event: the pane, the grid its view draws at, and
 /// whether the view has nothing drawn yet.
 pub(crate) fn terminal_view(event: &Value) -> Result<(String, GridSize, bool), String> {
@@ -6337,11 +6466,7 @@ pub(crate) fn terminal_view(event: &Value) -> Result<(String, GridSize, bool), S
     let (Some(rows), Some(cols)) = (dimension("rows"), dimension("cols")) else {
         return Err("terminal_viewport needs positive rows and cols".to_owned());
     };
-    if pane.is_empty() || pane.len() > MAX_PANE_ID_BYTES {
-        return Err(format!(
-            "terminal_viewport.pane_id must be a string of at most {MAX_PANE_ID_BYTES} bytes"
-        ));
-    }
+    pane_named("terminal_viewport", &pane)?;
     let new_view = event
         .pointer("/payload/new_view")
         .and_then(Value::as_bool)
@@ -6802,10 +6927,9 @@ pub fn classify_frame(have_revision: u64, payload_revision: Option<u64>) -> Opti
 }
 
 async fn read_delta(
-    state: &AppState,
+    core: Arc<CoreHandle>,
     have_revision: u64,
 ) -> Result<hide_core::SnapshotDeltaPayload, ()> {
-    let core = Arc::clone(&state.core);
     tokio::task::spawn_blocking(move || core.snapshot(have_revision))
         .await
         .map_err(|error| log_snapshot_failure("reader", &error.to_string()))?
@@ -6823,17 +6947,26 @@ fn log_snapshot_failure(stage: &str, message: &str) {
     }));
 }
 
-async fn send_snapshot(
-    socket: &mut WebSocket,
-    state: &AppState,
-    have_revision: &mut u64,
+/// A snapshot frame ready for the socket, and the revision it brings the
+/// client to.
+struct Pulled {
+    kind: FrameKind,
+    revision: u64,
+    envelope: String,
+}
+
+/// Reads and encodes what changed since `have_revision`. It borrows nothing
+/// of the socket's loop, which polls it beside everything else it carries.
+async fn pull_snapshot(
+    core: Arc<CoreHandle>,
+    have_revision: u64,
     granular: bool,
-) -> Result<FrameKind, ()> {
-    let mut payload = read_delta(state, *have_revision).await?;
-    let kind = match classify_frame(*have_revision, Some(payload.revision)) {
+) -> Result<Pulled, ()> {
+    let mut payload = read_delta(Arc::clone(&core), have_revision).await?;
+    let kind = match classify_frame(have_revision, Some(payload.revision)) {
         Some(kind) => kind,
         None => {
-            payload = read_delta(state, 0).await?;
+            payload = read_delta(core, 0).await?;
             FrameKind::Snapshot
         }
     };
@@ -6862,12 +6995,11 @@ async fn send_snapshot(
     .await
     .map_err(|error| log_snapshot_failure("encoder", &error.to_string()))?
     .map_err(|error| log_snapshot_failure("encode", &error.to_string()))?;
-    socket
-        .send(Message::Text(envelope.into()))
-        .await
-        .map_err(|_| ())?;
-    *have_revision = revision;
-    Ok(kind)
+    Ok(Pulled {
+        kind,
+        revision,
+        envelope,
+    })
 }
 
 /// Counts a window in or out, and tells the core when the first arrives or
@@ -7923,7 +8055,7 @@ mod tests {
     /// longest a device pane's id can be, so a client cannot fill a node's
     /// capped pane entries with ids of any length.
     #[test]
-    fn a_key_or_view_naming_a_pane_id_past_its_length_is_refused() {
+    fn a_screens_terminal_event_naming_a_pane_id_past_its_length_is_refused() {
         let longest = format!("remote:{}:pane:w1:p1", "d".repeat(256));
         let too_long = format!("w1:{}", "p".repeat(600));
         let key = |pane: &str, field: &str| {
@@ -7934,11 +8066,78 @@ mod tests {
                 "pane_id": pane, "rows": 24, "cols": 80,
             }}))
         };
+        let wheel = |pane: &str| {
+            terminal_scroll(&json!({"payload": {
+                "pane_id": pane, "direction": "up", "lines": 1,
+            }}))
+        };
+        let mouse = |pane: &str| {
+            terminal_mouse(&json!({"payload": {
+                "pane_id": pane, "action": "motion", "column": 0, "row": 0,
+            }}))
+        };
         assert!(key(&longest, "pane_id").is_ok());
         assert!(view(&longest).is_ok());
+        assert!(wheel(&longest).is_ok());
+        assert!(mouse(&longest).is_ok());
         assert!(key(&too_long, "pane_id").is_err());
         assert!(key(&too_long, "pending_request").is_err());
-        assert!(view(&too_long).is_err());
+        for pane in [too_long.as_str(), ""] {
+            assert!(view(pane).is_err());
+            assert!(wheel(pane).is_err());
+            assert!(mouse(pane).is_err());
+        }
+    }
+
+    /// A wheel's direction and lines become signed lines, up positive, and a
+    /// pointer event keeps what it did, its cell, its modifiers and the cell
+    /// past the grid a drag reached; a wheel of no lines or of no known
+    /// direction, and a pointer event of no known action, are refused.
+    #[test]
+    fn a_wheel_and_a_pointer_event_say_the_same_to_the_panes_node() {
+        let wheel = |direction: &str, lines: i64| {
+            terminal_scroll(&json!({"payload": {
+                "pane_id": "w1:p1", "direction": direction, "lines": lines,
+                "column": 7, "row": 3, "modifiers": 2,
+            }}))
+        };
+        let turned = |lines| {
+            Ok(TerminalControl::Scroll {
+                pane: "w1:p1".into(),
+                lines,
+                column: Some(7),
+                row: Some(3),
+                modifiers: 2,
+            })
+        };
+        assert_eq!(wheel("up", 3), turned(3));
+        assert_eq!(wheel("down", 3), turned(-3));
+        assert!(wheel("up", 0).is_err());
+        assert!(wheel("up", 70_000).is_err());
+        assert!(wheel("left", 3).is_err());
+        let mouse = |action: &str, outside: Value| {
+            terminal_mouse(&json!({"payload": {
+                "pane_id": "w1:p1", "action": action, "button": "left",
+                "column": 7, "row": 0, "modifiers": 1, "outside": outside,
+            }}))
+        };
+        assert_eq!(
+            mouse("motion", json!({"column": 7, "row": -2})),
+            Ok(TerminalControl::Mouse {
+                pane: "w1:p1".into(),
+                action: MouseAction::Motion,
+                button: Some(MouseButton::Left),
+                column: 7,
+                row: 0,
+                modifiers: 1,
+                outside: Some((7, -2)),
+            })
+        );
+        assert!(matches!(
+            mouse("press", Value::Null),
+            Ok(TerminalControl::Mouse { outside: None, .. })
+        ));
+        assert!(mouse("tap", Value::Null).is_err());
     }
 
     /// with-hide/hide issue 2952: a screen marks the text it pasted, which goes on

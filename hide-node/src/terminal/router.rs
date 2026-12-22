@@ -964,16 +964,16 @@ mod tests {
         DeviceSink::report(
             &router,
             "mini",
-            TerminalReport::FirstFrame {
+            TerminalReport::FrameShown {
                 pane: "w2:p3".into(),
-                generation: 2,
+                at_unix_ms: 2,
             },
         );
         assert_eq!(
             reports.0.lock().unwrap().as_slice(),
-            [TerminalReport::FirstFrame {
+            [TerminalReport::FrameShown {
                 pane: "remote:mini:pane:w2:p3".into(),
-                generation: 2
+                at_unix_ms: 2
             }]
         );
     }

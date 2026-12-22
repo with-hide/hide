@@ -35,9 +35,9 @@ fn reports_go_up_first_and_panes_take_turns() {
         uplink.push_output("w1:p1", format!("flood {index}").as_bytes(), false);
     }
     uplink.push_output("w1:p2", b"quiet", false);
-    uplink.push_report(TerminalReport::FirstFrame {
+    uplink.push_report(TerminalReport::FrameShown {
         pane: "w1:p2".into(),
-        generation: 1,
+        at_unix_ms: 1,
     });
     let (first, _) = uplink.next().unwrap();
     assert!(matches!(up(&first.unwrap()), TerminalUp::Report { .. }));
