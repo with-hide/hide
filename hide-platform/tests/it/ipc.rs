@@ -1584,11 +1584,14 @@ fn an_elevated_account_whose_default_owner_is_the_user_reaches_what_it_made() {
     let acting = ActingOwner::act(Owner::User);
     step(begun, "the folder's owner is read and the client connects");
     let owned = private::owned_by_current_user(&made);
-    let connected = LocalStream::connect(&path).map(|_| ());
+    let connected = LocalStream::connect(&path);
     drop(acting);
 
     assert!(owned.unwrap(), "the folder an elevated process made");
-    connected.unwrap();
+    // Held until the server accepted: a client that left before it was
+    // accepted is never handed over, and the accept waits for another
+    // (with-hide/hide#3338).
+    let _client = connected.unwrap();
     step(begun, "the server is to accept");
     accepted.join().unwrap().unwrap();
     step(begun, "the server accepted");
