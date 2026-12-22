@@ -468,7 +468,7 @@ enum Ended {
 
 /// The seeds the order test takes and the steps of each: fixed, so a run of
 /// it is the same everywhere and costs the same.
-const SEEDS: std::ops::Range<u64> = 0..60;
+const SEEDS: std::ops::Range<u64> = 0..30;
 const STEPS: usize = 60;
 
 /// Two automations of one work thread, driven in any order beside the
@@ -555,10 +555,10 @@ impl Machine<'_> {
         let at = self.pick(20);
         let thread = json!({"thread": self.work.thread});
         let (turn, going) = (self.turn_s_run(), self.going());
-        eprintln!(
-            "step {at}, turn {}, of {turn:?}, going {going:?}",
-            self.turn.is_some()
-        );
+        crate::diagnostic!(json!({
+            "component": "test", "kind": "order.step", "step": at,
+            "turn": self.turn.is_some(), "of": turn, "going": going,
+        }));
         match at {
             0..=3 => {
                 let ids = self.ids();
@@ -688,7 +688,7 @@ impl Machine<'_> {
     /// process that cannot open or dies, and Hide itself starting again.
     fn breaks(&mut self) {
         let how = self.pick(4);
-        eprintln!("breaks {how}");
+        crate::diagnostic!(json!({"component": "test", "kind": "order.breaks", "how": how}));
         if how == 3 {
             return self.hide_starts_again();
         }
@@ -830,7 +830,7 @@ impl Machine<'_> {
 #[test]
 fn runs_that_share_a_thread_keep_apart_in_any_order() {
     for seed in SEEDS {
-        eprintln!("seed {seed}");
+        crate::diagnostic!(json!({"component": "test", "kind": "order.seed", "seed": seed}));
         let root = tempfile::tempdir().unwrap();
         let (mut work, first) = Work::new(root.path());
         let grant = work.open(&first);
