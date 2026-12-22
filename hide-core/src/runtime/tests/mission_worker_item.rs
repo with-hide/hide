@@ -656,7 +656,22 @@ fn a_nodes_worker_asked_again_answers_its_worker_after_its_profile_or_plan_moved
 /// and an installed program for the rest of the start. It measures no
 /// worktree (`Call::Worktrees`): a spawn needs only the folder's origin, and
 /// measuring a repository of many worktrees takes the better part of a minute.
-struct RealGit(hide_host::serve::Env);
+///
+/// `before_origins` is a node of a build whose path facts did not name the
+/// origin yet: a spawn reads it with the repository's worktrees there.
+struct RealGit {
+    env: hide_host::serve::Env,
+    before_origins: bool,
+}
+
+impl RealGit {
+    fn new() -> Self {
+        Self {
+            env: hide_host::serve::Env::standalone(None),
+            before_origins: false,
+        }
+    }
+}
 
 impl crate::node_access::NodeLink for RealGit {
     fn call(
@@ -666,12 +681,17 @@ impl crate::node_access::NodeLink for RealGit {
     ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
         use crate::node_access::{LinkAnswer, LinkError};
         use hide_node_link::protocol::Call;
+        let handled =
+            |call| hide_host::serve::handle_in(call, &self.env).map_err(LinkError::Refused);
         match call {
-            Call::Repository { .. }
-            | Call::Git { .. }
-            | Call::PathFacts { .. } => hide_host::serve::handle_in(call, &self.0)
-                .map(LinkAnswer::Parsed)
-                .map_err(LinkError::Refused),
+            Call::PathFacts { .. } => handled(call).map(|mut facts| {
+                if self.before_origins {
+                    facts.as_object_mut().unwrap().remove("origins").unwrap();
+                }
+                LinkAnswer::Parsed(facts)
+            }),
+            Call::Worktrees { .. } if self.before_origins => handled(call).map(LinkAnswer::Parsed),
+            Call::Repository { .. } | Call::Git { .. } => handled(call).map(LinkAnswer::Parsed),
             Call::ShellIntegration => Ok(LinkAnswer::Parsed(
                 json!({"command": ["/bin/sh"], "readiness": "plain", "env": {}}),
             )),
@@ -714,7 +734,7 @@ fn a_node_worker_of_a_home_without_a_destination_refuses_an_uncatalogued_reposit
     let spawner = conducting();
     {
         let mut runtime = spawner.runtime.lock().unwrap();
-        let node = Arc::new(RealGit(hide_host::serve::Env::standalone(None)));
+        let node = Arc::new(RealGit::new());
         runtime.live.as_mut().unwrap().node = node.clone();
         runtime.own_node = node;
         let mission = &mut runtime.missions.book.missions[0];
@@ -752,6 +772,12 @@ fn a_node_worker_of_a_home_without_a_destination_refuses_an_uncatalogued_reposit
 
 #[test]
 fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
+    for before_origins in [false, true] {
+        spawns_by_the_origin_read_now(before_origins);
+    }
+}
+
+fn spawns_by_the_origin_read_now(before_origins: bool) {
     use super::missions::{DEVICE, repository_read};
     let dir = tempfile::tempdir().unwrap();
     let root = super::mission_repos::repository(dir.path());
@@ -771,7 +797,10 @@ fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
             DEVICE.into(),
             hosts::DeviceHost::new(
                 hosts::HostPhase::Ready {
-                    host: Arc::new(RealGit(hide_host::serve::Env::standalone(None))),
+                    host: Arc::new(RealGit {
+                        before_origins,
+                        ..RealGit::new()
+                    }),
                     platform: "macos aarch64".into(),
                     helper_path: Some("/fake/hided".into()),
                     windows_drives: None,
@@ -983,8 +1012,7 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
     let spawner = conducting();
     {
         let mut runtime = spawner.runtime.lock().unwrap();
-        let node: Arc<dyn crate::node_access::NodeLink> =
-            Arc::new(RealGit(hide_host::serve::Env::standalone(None)));
+        let node: Arc<dyn crate::node_access::NodeLink> = Arc::new(RealGit::new());
         runtime.live = Some(live::LiveContext {
             socket_path: engine.scope(),
             runtime: std::sync::Weak::new(),
