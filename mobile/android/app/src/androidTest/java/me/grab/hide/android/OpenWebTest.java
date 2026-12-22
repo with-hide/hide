@@ -8,7 +8,11 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.View;
@@ -19,6 +23,8 @@ import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -105,8 +111,7 @@ public class OpenWebTest {
     }
 
     @Test
-    public void thePageGoesOnUnderTheTabAndTheBrowserThatKeepsTheAppRunningIsLetGoWithIt() throws Exception {
-        PageScript.run(webView, "window.seen = []; document.addEventListener('visibilitychange', () => seen.push(document.visibilityState))");
+    public void thePageGoesOnUnderTheTabWhileTheBrowserKeepsTheAppAndHearsThatThePersonLeftBoth() throws Exception {
         // The real browser: the monitor's answer in its place would bring the app's activity to the front again.
         browserStarts = true;
         assertEquals("opened", ask("'https://localhost:9/'"));
@@ -115,16 +120,57 @@ public class OpenWebTest {
         assertNotNull(CustomTabsSessionToken.getSessionTokenFromIntent(asked.get(0)));
         Intent keeper = asked.get(0).getParcelableExtra("android.support.customtabs.extra.KEEP_ALIVE");
         assertTrue(instrumentation.getTargetContext().getPackageManager().getServiceInfo(keeper.getComponent(), 0).exported);
-        untilFront(false);
         untilHeld(true);
-        // Android has told the web view that its window is gone; a page that hears it is one Chromium will freeze.
         untilWindowGone();
-        assertEquals("\"visible\"", PageScript.read(webView, "document.visibilityState"));
 
-        shell("input keyevent KEYCODE_BACK");
+        // Bound here as Chrome binds it once its own first-run screens are past, which this test does not wait for.
+        ServiceConnection binding = new ServiceConnection() {
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder binder) {}
+
+            @Override
+            public void onServiceDisconnected(ComponentName name) {}
+        };
+        assertTrue(instrumentation.getTargetContext().bindService(keeper, binding, Context.BIND_AUTO_CREATE));
+        until("document.visibilityState === 'visible'");
+
+        shell("input keyevent KEYCODE_HOME");
+        instrumentation.getTargetContext().unbindService(binding);
+        until("document.visibilityState === 'hidden'");
+
+        shell("am start -n " + instrumentation.getTargetContext().getPackageName() + "/" + ShellActivity.class.getName());
         untilFront(true);
+        until("document.visibilityState === 'visible'");
         untilHeld(false);
-        until("seen.join() === 'hidden,visible'");
+    }
+
+    @Test
+    public void aPersonWhoLeavesBeforeTheTabComesFindsNoTabAndTheBrowserIsLetGo() throws Exception {
+        AtomicReference<String> answer = new AtomicReference<>();
+        PluginCall call = new PluginCall(null, "HideApp", "1", "openWeb", new JSObject().put("url", "https://example.com/")) {
+            @Override
+            public void resolve() {
+                answer.set("opened");
+            }
+
+            @Override
+            public void reject(String message, String code) {
+                answer.set(code);
+            }
+        };
+        // In one turn of the main thread, which the browser's own answer waits behind.
+        scenario.onActivity((activity) -> {
+            ((HideAppPlugin) activity.getBridge().getPlugin("HideApp").getInstance()).openWeb(call);
+            instrumentation.callActivityOnPause(activity);
+        });
+        long deadline = SystemClock.uptimeMillis() + 30_000;
+        while (answer.get() == null) {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the call was never answered");
+            SystemClock.sleep(100); // wait-ok: the next look at the answer
+        }
+        assertEquals("busy", answer.get());
+        assertTrue(asked.toString(), asked.isEmpty());
+        untilHeld(false);
     }
 
     @Test

@@ -48,7 +48,7 @@ import { confirmOf, holds, prHostOf, prOf } from "./prModel";
 import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
-import { openWebPage } from "./webPage";
+import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
@@ -159,45 +159,29 @@ function stopWatch(): void {
   watch = null;
 }
 
-/** Sends hided one `ping`; false when the socket could not take it, which is given up. */
-function ping(w: Watch): boolean {
+function askHided(w: Watch): void {
   pingCounter += 1;
+  w.askedAt = Date.now();
   try {
     w.ws.send(JSON.stringify({ type: "ping", id: pingCounter } satisfies PhoneMessage));
-    w.sentAt = Date.now();
-    return true;
+    w.sentAt = w.askedAt;
   } catch {
     lose(w.ws);
-    return false;
+    return;
   }
-}
-
-/** Asks hided whether it is there, and waits for its answer. */
-function askHided(w: Watch): void {
-  w.askedAt = Date.now();
-  if (ping(w)) armWatch(w, REPLY_MS);
-}
-
-/**
- * The watch of a page nobody sees. One that still runs (the app's own browser stands over it, or its app has only just left the
- * screen) is there, so it goes on sending inside hided's limit and keeps its link; one the phone suspended runs no timer, sends
- * nothing, and hided lets it go. Such a page may sleep between a ping and its answer, so only hided's own rule tells it that the
- * socket is gone, never a late answer. Chromium runs a timer that timers set one after another once a minute there, too late for
- * hided's limit, so each `pong` sets the next one anew.
- */
-function keepUnseen(w: Watch, now: number): void {
-  if (!w.ready || w.silentLimit === null) return armWatch(w, IDLE_MS);
-  if (dropped(w, now)) return replace(w);
-  const every = sendEvery(w.silentLimit);
-  if (now - w.sentAt >= every && !ping(w)) return;
-  armWatch(w, every - (now - w.sentAt));
+  armWatch(w, REPLY_MS);
 }
 
 function checkWatch(w: Watch): void {
   if (watch !== w) return;
   w.timer = null;
+  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again. One under the app's own browser
+  // still runs and is watched as a seen one, so hided keeps hearing it.
+  if (hidden() && !underWebPage()) {
+    armWatch(w, IDLE_MS);
+    return;
+  }
   const now = Date.now();
-  if (hidden()) return keepUnseen(w, now);
   if (w.askedAt !== null && w.heardAt >= w.askedAt) w.askedAt = null;
   if (w.askedAt !== null) {
     const left = REPLY_MS - (now - w.askedAt);
@@ -364,10 +348,7 @@ function connect(): void {
       credential = frame.credential;
       storeCredential(frame.credential);
     }
-    if (frame.type === "pong") {
-      if (watch && hidden()) keepUnseen(watch, Date.now());
-      return;
-    }
+    if (frame.type === "pong") return;
     if (frame.type === "hello") {
       acks.hello(frame);
       attempt = 0;

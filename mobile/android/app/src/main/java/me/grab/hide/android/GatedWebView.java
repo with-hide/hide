@@ -15,8 +15,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * page. The web view keeps the names it refused, so {@link ShellActivity} can tell that Capacitor fell back to its Java
  * object bridge and make no bridge at all.
  *
- * <p>And it does not tell the page that the app is covered while the browser's tab stands over it ({@link WebTab}): Chromium
- * freezes a page that is hidden for some minutes, one in newer versions, and with it the page's connection to the computer.
+ * <p>And it does not tell the page that the app is covered while the browser keeps the app running under its tab
+ * ({@link WebTabService}): Chromium freezes a page that is hidden for some minutes, one in newer versions, and with it the
+ * page's connection to the computer. Once the person leaves the tab too the page hears it, and so it does as the tab closes,
+ * just before it is seen again.
  *
  * <p>{@code res/layout/capacitor_bridge_layout_main.xml} puts it in place of Capacitor's: the app's layout of that name
  * replaces the library's.
@@ -26,10 +28,8 @@ public class GatedWebView extends CapacitorWebView {
     private static final String TAG = "HideBridge";
 
     private final Set<String> refused = ConcurrentHashMap.newKeySet();
-    /** The browser's tab stands over the app, whose page goes on as if it were seen. */
+    /** The browser keeps the app running under its tab, and the page goes on as if it were seen. */
     private boolean underTab;
-    /** The app was covered meanwhile, which the page is told only as the tab is gone. */
-    private boolean covered;
 
     public GatedWebView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -42,18 +42,14 @@ public class GatedWebView extends CapacitorWebView {
         Log.w(TAG, "java object refused: " + name);
     }
 
-    /** Off, the page hears that it was away, so what it does on its return it does here too. */
     void setUnderTab(boolean under) {
         underTab = under;
-        if (under || !covered) return;
-        covered = false;
-        super.onWindowVisibilityChanged(GONE);
+        onWindowVisibilityChanged(getWindowVisibility());
     }
 
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
-        covered = underTab && visibility != VISIBLE;
-        if (!covered) super.onWindowVisibilityChanged(visibility);
+        super.onWindowVisibilityChanged(underTab ? VISIBLE : visibility);
     }
 
     /** True once something tried to put a Java object of this name into the page. */

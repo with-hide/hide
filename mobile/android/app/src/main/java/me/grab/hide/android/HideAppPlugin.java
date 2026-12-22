@@ -102,8 +102,9 @@ public class HideAppPlugin extends Plugin {
             }
             WebTab tab = new WebTab(activity, browser, (session) -> show(call, activity, tabOf(activity, browser, session, url)));
             GatedWebView page = (GatedWebView) getBridge().getWebView();
-            page.setUnderTab(true);
+            WebTabService.tell(page::setUnderTab);
             activity.webOpened(() -> {
+                WebTabService.tell(null);
                 page.setUnderTab(false);
                 tab.close();
             });
@@ -113,6 +114,7 @@ public class HideAppPlugin extends Plugin {
     /** Starts what shows the page, unless the person left the app since the press ({@link ShellActivity#opensWeb}). */
     private static void show(PluginCall call, ShellActivity activity, Intent page) {
         if (!activity.opensWeb()) {
+            activity.webClosed();
             call.reject("busy", "busy");
             return;
         }
