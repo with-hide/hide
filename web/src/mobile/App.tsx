@@ -268,7 +268,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       <ScreenHead
         data-phone-connected={connected ? "true" : "false"}
         data-phone-header={!hosted && macName ? headerLine(t, macName, otherPhones, devices) : undefined}
-        title={computers && activeRoom ? t("mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : <span className="block truncate">{macName ? machinesName(macName, devices) : "hide"}</span>}
+        title={computers && activeRoom ? t("mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : <span className="block truncate pr-xs">{macName ? machinesName(macName, devices) : "hide"}</span>}
         line={deviceLine ?? (otherPhones > 0 ? t("mobile.otherPhonesLine", { count: otherPhones }) : null)}
         action={
           <>
@@ -276,7 +276,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
               grouped={gatheredView}
               computers={gatheredView && computers ? computers.map((host) => ({ key: host.room, name: host.name, usage: host.room === activeRoom ? usage : presence[host.room]?.usage })) : [{ key: "open", name: macName ?? "hide", usage }]}
             />
-            <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
+            <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="-mr-xs size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
               <PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" />
             </Button>
             <SettingsButton />

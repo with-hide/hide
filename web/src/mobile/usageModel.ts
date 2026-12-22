@@ -44,7 +44,9 @@ export function usageRings(usages: readonly PhoneUsage[], now: number): UsageRin
     }
   }
   const order = AGENT_ADAPTERS.map((adapter) => adapter.agent_cli as string);
-  return [...pinned.values(), ...[...spent.values()].filter((ring) => !pinned.has(ring.agent))]
+  // An agent pinned on one computer and nearly spent, unpinned, on another is its one ring at the fuller of the two.
+  const rings = [...pinned.values()].map((ring) => fuller(ring, spent.get(ring.agent) ?? ring));
+  return [...rings, ...[...spent.values()].filter((ring) => !pinned.has(ring.agent))]
     .sort((a, b) => b.percent - a.percent)
     .slice(0, MAX_RINGS)
     .sort((a, b) => order.indexOf(a.agent) - order.indexOf(b.agent));

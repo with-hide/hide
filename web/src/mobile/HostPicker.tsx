@@ -29,13 +29,13 @@ export function HostPicker({ name, activeRoom, defaultOpen = false }: { name: st
   return <Sheet open={open} onOpenChange={setOpen}>
     <span id={stateId} className="sr-only">{t(active.connected ? "mobile.connected" : "mobile.disconnected")}</span>
     <SheetTrigger asChild><Button ref={trigger} variant="ghost" aria-label={machinesName(name, active.devices)} aria-describedby={stateId}
-      className="-ml-xs h-auto min-h-(--size-touch-target) max-w-full justify-start gap-sm px-xs py-none text-title font-semibold text-foreground" data-phone-host-picker="true">
-      <DeviceTile icon={LaptopIcon} compact />
+      className="-ml-xs h-auto min-h-(--size-touch-target) max-w-full justify-start gap-xs py-none pr-none pl-xs text-title font-semibold text-foreground" data-phone-host-picker="true">
+      <span className="mr-xs flex shrink-0"><DeviceTile icon={LaptopIcon} compact /></span>
       <span className="min-w-0 truncate">{headName(name)}</span>
       {active.demo ? <SamplePill /> : null}
       <span aria-hidden="true" className={cn("size-(--size-status-mark) shrink-0 rounded-full", active.connected ? "bg-success" : "bg-muted-foreground")} data-phone-head-dot={active.connected ? "on" : "off"} />
       {through > 0 ? <Badge aria-hidden="true" className="font-mono text-caption" data-phone-head-through={through}>+{through}</Badge> : null}
-      <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 text-muted-foreground" />
+      <ChevronDownIcon aria-hidden="true" className="-ml-xs size-(--size-icon) shrink-0 text-muted-foreground" />
     </Button></SheetTrigger>
     <SheetContent side="bottom" returnFocusTo={() => trigger.current} aria-describedby={undefined} className="phone-safe-bottom max-h-dvh overflow-y-auto rounded-t-xl px-lg">
       <SheetHeader className="flex-row items-center justify-between px-sm py-sm">

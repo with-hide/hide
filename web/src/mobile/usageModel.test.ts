@@ -51,6 +51,8 @@ it("draws no ring, as the sheet lists no agent, for one without limits or one th
 
 it("shows an agent two computers read once, at the fuller of the two", () => {
   expect(drawn(usage([pin("codex")], { codex: read({ weekly: 30 }) }), usage([pin("codex")], { codex: read({ weekly: 94 }) }))).toEqual([["codex", "weekly", 94]]);
+  // The other computer does not pin it.
+  expect(drawn(usage([pin("claude")], { claude: read({ weekly: 20 }) }), usage([], { claude: read({ five_hour: 95 }) }))).toEqual([["claude", "five_hour", 95]]);
 });
 
 it("lists each account once with when it was read, a stale one apart, and leaves out what has nothing to show", () => {

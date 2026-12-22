@@ -21,7 +21,7 @@ let root: Root;
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // The ages and resets below are read against this moment.
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date(2026, 11, 22, 9, 0, 0));
   await clientI18n.changeLanguage("en");
   container = document.createElement("div");
@@ -81,4 +81,22 @@ it("groups the sheet by computer on 모든 기기, and draws nothing for one tha
   await act(async () => tell({ online: true, lastSeen: 1, gathered: [], usage: usage([{ agent: "claude", limits: read(75) }, { agent: "codex", limits: read(5) }]) }));
   expect(rings().map(([agent, tone]) => [agent, tone])).toEqual([["claude", "warning"], ["codex", "success"]]);
   expect(listed()).toEqual([["MacBook", ["claude"]], ["Mini", ["claude", "codex"]]]);
+});
+
+it("closes the open sheet when its last window resets, and forgets the usage of a computer put back to an older build", async () => {
+  await act(async () => root.render(<ListScreen hosted={false} />));
+  const hello = (over: { look_code?: true }) => applyFrame({ type: "hello", mac_name: "MacBook", phone_id: "p", name: null, vapid_public_key: "", notifications: "off", ...over });
+  await act(async () => { hello({ look_code: true }); applyFrame({ type: "usage", ...usage([{ agent: "claude", limits: read(40) }]) }); });
+  await act(async () => group()!.click());
+  expect(sheet()).not.toBeNull();
+  vi.setSystemTime(new Date(2026, 11, 26, 9, 0, 0));
+  await act(async () => { vi.advanceTimersByTime(1000); });
+  expect([sheet(), group()]).toEqual([null, null]);
+  // A new reading brings the rings back, not the sheet; a reconnect keeps them, an older build's hello does not.
+  await act(async () => applyFrame({ type: "usage", ...usage([{ agent: "claude", limits: read(5) }]) }));
+  expect([sheet(), rings().length]).toEqual([null, 1]);
+  await act(async () => hello({ look_code: true }));
+  expect(rings()).toHaveLength(1);
+  await act(async () => hello({}));
+  expect(group()).toBeNull();
 });

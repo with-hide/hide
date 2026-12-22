@@ -28,13 +28,15 @@ export function UsageRings({ computers, grouped }: { computers: readonly UsageCo
   const trigger = useRef<HTMLButtonElement>(null);
   const told = computers.flatMap(({ usage, ...computer }) => (usage ? [{ ...computer, usage }] : []));
   const rings = usageRings(told.map(({ usage }) => usage), now);
-  // The sheet outlives its rings: a window that resets while it is read does not take it away.
-  if (rings.length === 0 && !open) return null;
+  // The sheet outlives its rings while it has a line left; the last window to reset while it is read closes it.
+  const read = told.map((computer) => ({ ...computer, ...usageSheet(computer.usage, now) })).filter(({ agents }) => agents.length > 0);
+  if (open && read.length === 0) setOpen(false);
+  if (read.length === 0 || (rings.length === 0 && !open)) return null;
   const spoken = rings.map((ring) => t("mobile.usage.ring", { agent: agentProductName(ring.agent), window: windowLabel(ring.window, t), percent: percentLabel(ring.percent) }));
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button ref={trigger} variant="ghost" aria-label={[t("usage.title"), ...spoken].join(", ")} className="-ml-sm h-(--size-touch-target) min-w-(--size-touch-target) shrink-0 gap-none px-none" data-phone-usage="true">
+        <Button ref={trigger} variant="ghost" aria-label={[t("usage.title"), ...spoken].join(", ")} className="-ml-md h-(--size-touch-target) min-w-(--size-touch-target) shrink-0 gap-none px-none" data-phone-usage="true">
           {rings.map((ring) => {
             const tone = usageTone(ring.percent);
             return (
@@ -49,7 +51,7 @@ export function UsageRings({ computers, grouped }: { computers: readonly UsageCo
       <SheetContent side="bottom" returnFocusTo={() => trigger.current} aria-describedby={undefined} className="phone-safe-bottom phone-sheet-list rounded-t-xl" data-phone-usage-sheet="true">
         <SheetTitle className="px-xl pt-xl text-headline">{t("usage.title")}</SheetTitle>
         <div className="flex min-h-0 flex-col overflow-y-auto px-xl pb-xl">
-          {told.map((computer) => <ComputerUsage key={computer.key} name={computer.name} usage={computer.usage} now={now} grouped={grouped} />)}
+          {read.map((computer) => <ComputerUsage key={computer.key} name={computer.name} agents={computer.agents} readAt={computer.readAt} now={now} grouped={grouped} />)}
         </div>
       </SheetContent>
     </Sheet>
@@ -64,10 +66,8 @@ function useReadAgo(at: number | null): string | null {
 }
 
 /** One computer's agents under its name and how long ago they were read. */
-function ComputerUsage({ name, usage, now, grouped }: { name: string; usage: PhoneUsage; now: number; grouped: boolean }) {
-  const { agents, readAt } = usageSheet(usage, now);
+function ComputerUsage({ name, agents, readAt, now, grouped }: { name: string; agents: UsageAgent[]; readAt: number | null; now: number; grouped: boolean }) {
   const ago = useReadAgo(readAt);
-  if (agents.length === 0) return null;
   return (
     <section className={cn("flex flex-col", grouped && "pt-lg")} data-phone-usage-computer={name}>
       <p className={cn("flex min-w-0 items-baseline gap-xs pt-xs pb-md", grouped ? "text-subhead" : "text-body")}>
