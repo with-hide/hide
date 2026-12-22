@@ -793,9 +793,8 @@ impl EngineHandle {
         // with the engine resumes its agents with them (PRD
         // engine-bundle-4-herdr-removal D-24). This machine's panes are keyed
         // by their own ids there, as the engine's are.
-        let launches = crate::persistence::load(&state_dir.join(crate::node_migration::CORE_STATE))
-            .0
-            .pane_launches
+        let launches = 
+            crate::persistence::pane_launches(&state_dir.join(crate::node_migration::CORE_STATE))
             .into_iter()
             .filter(|(pane, _)| !crate::address::is_device_scoped(pane))
             .collect();

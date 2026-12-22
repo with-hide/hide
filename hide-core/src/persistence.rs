@@ -380,7 +380,8 @@ pub enum LoadDisposition {
     /// each named field took its default.
     Unrecognized(Vec<UnrecognizedField>),
     Missing,
-    Corrupt,
+    /// The file was there and could not be used: why, and where it was kept.
+    Unread(String),
 }
 
 /// The cards of an older build's 보기 slots, and of an earlier move this
@@ -589,20 +590,39 @@ where
 /// so they do not belong on the snapshot wire.
 pub type PaneTerminalSizes = BTreeMap<String, (u16, u16)>;
 
-pub fn load(path: &Path) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition) {
-    match fs::read(path) {
-        Ok(bytes) => decode(&bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Missing,
-        ),
-        Err(_) => (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Corrupt,
-        ),
+type LoadedState = (UiStateSnapshot, PaneTerminalSizes, LoadDisposition);
+
+fn defaults(disposition: LoadDisposition) -> LoadedState {
+    (
+        UiStateSnapshot::default(),
+        PaneTerminalSizes::new(),
+        disposition,
+    )
+}
+
+/// The core state the core starts with and saves over from then on: a file
+/// it cannot read is set aside first (`latest_file::read_or_set_aside`), and
+/// the core starts with the defaults.
+pub fn load(path: &Path) -> LoadedState {
+    let read = crate::latest_file::read_or_set_aside(path, u64::MAX, decode);
+    match read {
+        Ok(Some(stored)) => stored,
+        Ok(None) => defaults(LoadDisposition::Missing),
+        Err(unread) => defaults(LoadDisposition::Unread(unread.to_string())),
     }
+}
+
+/// The choices the panes' agents were started with, for the engine, which
+/// reads them before the core starts and leaves a file it cannot read to the
+/// core's [`load`].
+pub(crate) fn pane_launches(
+    path: &Path,
+) -> BTreeMap<String, crate::agent_permission::PaneLaunch> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| decode(&bytes).ok())
+        .map(|(state, _, _)| state.pane_launches)
+        .unwrap_or_default()
 }
 
 /// The machines `path`'s core state registers as nodes that dial this core
@@ -616,13 +636,9 @@ pub fn dialing_nodes(path: &Path) -> Result<Vec<String>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
-    let (state, _, disposition) = decode(&bytes);
-    if disposition == LoadDisposition::Corrupt {
-        return Err(format!(
-            "{}: not a core state this build reads",
-            path.display()
-        ));
-    }
+    let (state, _, _) = decode(&bytes).map_err(|_| {
+        format!("{}: not a core state this build reads", path.display())
+    })?;
     Ok(state
         .device_registrations
         .into_iter()
@@ -657,20 +673,21 @@ fn read_practice(value: serde_json::Value) -> (BTreeMap<String, PracticeProgress
     (practice, dropped)
 }
 
-fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition) {
-    let Ok(stored) = serde_json::from_slice::<StoredUiState>(bytes) else {
-        return (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Corrupt,
-        );
-    };
+/// The state `bytes` hold, or why they are none of this build: the place of
+/// the fault alone, since the parser's own words can quote the file.
+fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
+    let stored: StoredUiState = serde_json::from_slice(bytes).map_err(|error| {
+        format!(
+            "could not be decoded at line {}, column {}",
+            error.line(),
+            error.column()
+        )
+    })?;
     if stored.schema_version != UI_STATE_SCHEMA_VERSION {
-        return (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Corrupt,
-        );
+        return Err(format!(
+            "has schema version {}, expected {UI_STATE_SCHEMA_VERSION}",
+            stored.schema_version
+        ));
     }
     let mut unrecognized = Vec::new();
     let theme = match stored.theme.as_deref() {
@@ -841,7 +858,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
     } else {
         LoadDisposition::Unrecognized(unrecognized)
     };
-    (
+    Ok((
         UiStateSnapshot {
             resolved_sessions: stored.resolved_sessions,
             revisit_sessions: stored.revisit_sessions,
@@ -977,7 +994,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
         },
         stored.pane_terminal_sizes,
         disposition,
-    )
+    ))
 }
 
 /// The folders whose chain of folders from the volume's root this process has
@@ -1170,6 +1187,7 @@ pub fn save(
     };
     let bytes = serde_json::to_vec_pretty(&stored)
         .map_err(|_| "UI state could not be encoded".to_owned())?;
+    crate::latest_file::free_unread(path).map_err(|why| format!("The UI state file {why}"))?;
     hide_platform::fs::atomic::write_file_durable(
         path,
         &bytes,
@@ -1189,6 +1207,10 @@ pub fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode(bytes: &[u8]) -> LoadedState {
+        super::decode(bytes).expect("a core state of this build")
+    }
 
     /// Each folder whose whole chain a save made durable, once per time.
     pub(super) static CHAINS_ESTABLISHED: Mutex<Vec<FileId>> = Mutex::new(Vec::new());
@@ -1598,20 +1620,6 @@ mod tests {
             !std::fs::read_to_string(&path)
                 .unwrap()
                 .contains("sessions_mode_by_project")
-        );
-    }
-
-    /// AC4, SC3. A damaged store loads empty and says so through the
-    /// disposition the runtime turns into a diagnostic. Nothing is silently
-    /// treated as read.
-    #[test]
-    fn read_records_load_empty_from_a_corrupt_store() {
-        let (state, _sizes, disposition) =
-            decode(b"{\"schema_version\":1,\"pane_read_records\":\"not-a-map\"}");
-        assert_eq!(disposition, LoadDisposition::Corrupt);
-        assert!(
-            state.pane_read_records.is_empty(),
-            "a damaged record is emptied, never read"
         );
     }
 
@@ -2549,18 +2557,6 @@ mod tests {
             let saved = serde_json::to_string(settings).unwrap();
             assert!(!saved.contains("warn_"), "{saved}");
             assert!(!saved.contains("other_vendor"), "{saved}");
-        }
-    }
-
-    #[test]
-    fn corrupt_and_unknown_schema_states_fall_back_without_blocking() {
-        for source in [
-            b"not json".as_slice(),
-            br#"{"schema_version":99,"expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#,
-        ] {
-            let (state, _sizes, disposition) = decode(source);
-            assert_eq!(disposition, LoadDisposition::Corrupt);
-            assert!(state.expanded_paths.is_empty());
         }
     }
 

@@ -69,6 +69,21 @@ fn load<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     }
 }
 
+/// Refuses a record a newer build wrote: what this one does not know in it
+/// would go with the next save.
+fn of_this_build(path: &Path, version: u32, newest: u32) -> io::Result<()> {
+    if version <= newest {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{} is version {version}, this build reads up to {newest}",
+            path.display()
+        ),
+    ))
+}
+
 fn save<T: Serialize>(path: &Path, record: &T) -> Result<(), StoreError> {
     let bytes = serde_json::to_vec_pretty(record).map_err(io::Error::other)?;
     if bytes.len() > MAX_STORE_BYTES {
@@ -223,7 +238,8 @@ fn remembered(stone: &Tombstone, now_unix_ms: u64) -> bool {
 
 impl Grants {
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        let record = load(&path)?;
+        let record: GrantsRecord = load(&path)?;
+        of_this_build(&path, record.version, VERSION)?;
         Ok(Self { path, record })
     }
 
@@ -695,6 +711,7 @@ pub struct Known {
 impl Known {
     pub fn open(path: PathBuf) -> io::Result<Self> {
         let mut record: KnownRecord = load(&path)?;
+        of_this_build(&path, record.version, KNOWN_VERSION)?;
         if record.version < KNOWN_VERSION {
             switched_names_chosen(&mut record);
         }

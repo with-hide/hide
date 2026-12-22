@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::latest_file::{LatestFile, read_capped};
+use crate::latest_file::{LatestFile, read_or_set_aside};
 use crate::model::{
     DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection, DeskSettings,
     DeskTurnLine,
@@ -1993,19 +1993,33 @@ pub(crate) struct Restored {
 pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     use hide_kit::layout;
     let store = DeskStore::new(layout::desk_store(state_dir));
-    let mut stored = store.restore();
+    let read = store.read();
+    let lost = read.is_none();
+    let mut stored = read.unwrap_or_default();
     let bots_path = layout::desk_bots_store(state_dir);
-    let bots_restored = bots::restore(&bots_path, &stored);
+    let mut bots_restored = bots::restore(&bots_path, &stored);
+    if lost && bots_restored.unreadable.is_none() {
+        // The copy of the default bot's agent went with `desk.json`, which
+        // is no older Hide's change to it (`Runtime::desk_bot_copy_matched`):
+        // the bot keeps its agent, and the copy is written again.
+        bots_restored.list.copy = Some(bots::DefaultCopy::default());
+        bots_restored.changed = true;
+    }
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
     let threads_dir = layout::desk_threads_dir(state_dir);
-    let mut threads_restored = thread_store::restore(
-        &threads_dir,
-        &layout::desk_store(state_dir),
-        &layout::desk_store_backup(state_dir),
-        &mut stored,
-        bots_restored.list.first_thread,
-    );
+    let mut threads_restored = match &bots_restored.unreadable {
+        // Read against a list that lacks them, the made bots' conversations
+        // and threads would lose their lines at the next save.
+        Some(reason) => thread_store::ThreadsRestored::unread(reason.clone()),
+        None => thread_store::restore(
+            &threads_dir,
+            &layout::desk_store(state_dir),
+            &layout::desk_store_backup(state_dir),
+            &mut stored,
+            bots_restored.list.first_thread,
+        ),
+    };
     if threads_restored.unreadable.is_none()
         && let Err(reason) = thread_store::rooms::restore(
             &threads_dir,
@@ -2053,21 +2067,24 @@ impl DeskStore {
     }
 
     /// The last run's Desk, read before the runtime lock is taken. A file
-    /// that cannot be read starts Desk empty and says why in the log.
-    pub(crate) fn restore(&self) -> Stored {
-        match read_capped(&self.path, READ_CAP)
-            .and_then(|bytes| bytes.map(|b| decode(&b)).transpose())
-        {
-            Ok(stored) => stored.unwrap_or_default(),
-            Err(message) => {
+    /// that cannot be read is set aside, says why in the log and is none.
+    fn read(&self) -> Option<Stored> {
+        match read_or_set_aside(&self.path, READ_CAP, decode) {
+            Ok(stored) => Some(stored.unwrap_or_default()),
+            Err(unread) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk",
                     "kind": "desk_store.restore_failed",
-                    "message": message,
+                    "message": unread.to_string(),
                 }));
-                Stored::default()
+                None
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore(&self) -> Stored {
+        self.read().unwrap_or_default()
     }
 
     pub(crate) fn save(&self, stored: Stored) {
