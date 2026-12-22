@@ -45,6 +45,11 @@ it("counts the iPhone's page as covered from the browser's opening until the pag
   expect(underWebPage()).toBe(true);
   turn("hidden");
   expect(underWebPage()).toBe(true);
+  // The person leaves the app from the browser and comes back to it: the page is hidden throughout.
+  document.dispatchEvent(new Event("pause"));
+  expect(underWebPage()).toBe(false);
+  document.dispatchEvent(new Event("resume"));
+  expect(underWebPage()).toBe(true);
   turn("visible");
   expect(underWebPage()).toBe(false);
   app.platform = "android";

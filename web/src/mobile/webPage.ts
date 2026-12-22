@@ -25,27 +25,33 @@ function openOutside(address: string): void {
 
 /** The iPhone app's own browser stands over the page. */
 let over = false;
+/** The person left the app from that browser, which Capacitor tells the page (`pause`, `resume`): the page itself stays hidden. */
+let left = false;
 
 /**
  * Whether a hidden page is only covered by the app's own browser: the app is still in front and the person comes back to this page.
  * Only the iPhone app's page hears that it is hidden there; the Android app's web view keeps it seen (docs/adr/0061-android-app-host.md).
  */
-export const underWebPage = () => over;
+export const underWebPage = () => over && !left;
 
 /** Counted from the press, since the page can hear that it is hidden before the call answers. */
 function cover(): void {
   if (appPlatform() !== "ios") return;
   over = true;
-  document.addEventListener("visibilitychange", uncoverSeen);
+  left = false;
+  for (const event of WHERE) document.addEventListener(event, follow);
 }
 
 function uncover(): void {
   over = false;
-  document.removeEventListener("visibilitychange", uncoverSeen);
+  for (const event of WHERE) document.removeEventListener(event, follow);
 }
 
-function uncoverSeen(): void {
-  if (document.visibilityState !== "hidden") uncover();
+const WHERE = ["visibilitychange", "pause", "resume"];
+
+function follow(event: Event): void {
+  if (event.type !== "visibilitychange") left = event.type === "pause";
+  else if (document.visibilityState !== "hidden") uncover();
 }
 
 export function openWebPage(address: string): void {
