@@ -59,7 +59,7 @@ test("the app opens on its last list with a dot alone, and the computer's answer
   await expect.poll(async () => (await keptOnDisk(page)).lists).toBe(0);
 });
 
-test("a computer that answers late moves no row of the last list, from the first frame to its answer", async ({ page, relay }) => {
+test("a computer that answers late moves no row of the last list", async ({ page, relay }) => {
   // What stands under the head and what this phone kept of a View are drawn with the list, and the line of a loss that lasts comes and goes.
   relay.state.otherPhones = 1;
   relay.state.macName = "맥북 프로";
@@ -70,7 +70,8 @@ test("a computer that answers late moves no row of the last list, from the first
   await page.locator('[data-phone-look="v-report"]').tap();
   await expect.poll(async () => { const { looks, lists } = await keptOnDisk(page); return looks === 2 && lists >= 3; }).toBe(true);
   relay.state.offline = true;
-  // Every place the row is painted at, from its first frame on, with larger text than the page has by itself (1.25).
+  // Every place the row is painted at once the page has its font, whose first line at a size may be a pixel lower than the stand-in's;
+  // with larger text than the page has by itself (1.25).
   await page.addInitScript(() => {
     new MutationObserver((_, seen) => {
       if (!document.head) return;
@@ -82,7 +83,7 @@ test("a computer that answers late moves no row of the last list, from the first
     const look = () => {
       const row = document.querySelector('[data-phone-agent$="|pane-one"]');
       const at = row && Math.round(row.getBoundingClientRect().y * 10) / 10;
-      if (at !== null && places.at(-1) !== at) places.push(at);
+      if (at !== null && document.fonts.status === "loaded" && places.at(-1) !== at) places.push(at);
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
