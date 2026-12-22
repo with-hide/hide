@@ -262,34 +262,25 @@ it("offers no gathered view on a computer whose build offers no connections betw
   expect(opened).toEqual([]);
 });
 
-// Operator 2026-12-22: a computer that let the phone go is not one that is switched off, and leads the list, however long that is.
-it("leads the list with a computer that let this phone go, on 모든 기기 and over the one list left, until it is paired again or taken off", async () => {
+// Operator 2026-12-22: a computer that let the phone go is not one that is switched off: it stands among the devices, not in the list.
+it("keeps a computer that let this phone go in the device fold alone, with the press that pairs it again", async () => {
   pair(MAC, MINI, PC);
   const { watch, tell } = watcher();
   await render(watch);
-  const letGo = () => [...container.querySelectorAll("[data-phone-let-go-host]")].map((one) => one.getAttribute("data-phone-let-go-host"));
   await tell(MINI.room, { online: false, lastSeen: 1, revoked: true });
   await tell(PC.room, { online: false, lastSeen: 1 });
   expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("offline");
   expect(line(MINI.room)).toBeNull();
-  expect(letGo()).toEqual([MINI.room]);
-  const top = container.querySelector("[data-phone-let-go]")!;
-  expect(top.textContent).toBe("맥미니DisconnectedReconnect");
-  expect(top.compareDocumentPosition(container.querySelector("[data-phone-group]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Its credential is gone from the phone, so nothing dials it again.
-  const saved = () => JSON.parse(localStorage.getItem(HOSTS_KEY)!) as { room: string; credential: string | null }[];
-  expect(saved().find((host) => host.room === MINI.room)!.credential).toBeNull();
-  await tell(PC.room, { online: false, lastSeen: 1, revoked: true });
-  expect(container.querySelector("[data-phone-device-fold]")).toBeNull();
-  expect(letGo()).toEqual([MINI.room, PC.room]);
-  await act(async () => container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!.click());
+  expect(JSON.parse(localStorage.getItem(HOSTS_KEY)!).find((host: { room: string }) => host.room === MINI.room).credential).toBeNull();
+  const toggle = container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!;
+  expect(toggle.textContent).toContain("· 2");
+  await act(async () => toggle.click());
+  expect([...container.querySelectorAll("[data-phone-computer-choice]")].map((one) => one.getAttribute("data-phone-computer-choice"))).toEqual(["all", MAC.room, PC.room]);
+  const again = container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!;
+  expect(again.textContent).toContain("맥미니DisconnectedReconnect");
+  await act(async () => again.click());
   expect(assign).toHaveBeenCalledWith("/?add=1");
-  await act(async () => container.querySelector<HTMLElement>(`[data-phone-let-go-remove="${PC.room}"]`)!.click());
-  await vi.waitFor(() => expect(letGo()).toEqual([MINI.room]));
-  expect(saved().map((host) => host.room)).toEqual([MAC.room, MINI.room]);
-  // The sample's screens are of no computer of this phone.
-  await act(async () => patch({ demo: true }));
-  expect(letGo()).toEqual([]);
 });
 
 // B56, D-57: a phone paired with one computer opens as it did, with no computer row and no other connection.

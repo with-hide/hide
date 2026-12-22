@@ -45,7 +45,7 @@ import { VersionScreen } from "./HostList";
 import { ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
-import { GatheredList, LetGoLines, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
+import { GatheredList, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
 import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
 import { LinkOpenContext, type LinkOpener } from "../linkOpen";
@@ -239,9 +239,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const scope = usePhone((s) => s.listScope);
   const bots = usePhone((s) => s.bots);
   const usage = usePhone((s) => s.usage);
-  const demo = usePhone((s) => s.demo);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
-  const { hosts, computers, revoked, activeRoom, presence, retrying, line: deviceLine } = useDeviceLine(hosted, gathered);
+  const { hosts, computers, activeRoom, presence, retrying, line: deviceLine } = useDeviceLine(hosted, gathered);
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
   // agent's while the list left agents out.
   const listed = usePhone((s) => JSON.stringify(ownListed(s)));
@@ -283,7 +282,6 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           </>
         }
       />
-      {hosted && !demo ? <LetGoLines hosts={revoked} /> : null}
       {/* Out of reach, or with nothing of the computer to draw yet (its first opening): one line says which. */}
       <ConnectionLine waiting={groups === null && !(computers && activeRoom && scope === "all")} className="mt-md" />
       <KeptLooks />
