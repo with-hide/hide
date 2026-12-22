@@ -83,12 +83,12 @@ export function LookScreen({ look, rows, back, children }: { look: Viewing; rows
 
 /**
  * The head's title: the View's name, and for a change what it is before the file it was opened on (frame ②), since its second line says
- * how much changed and not that it is a change. A narrow phone gives it a second line, so the kind never cuts the file's name away.
+ * how much changed and not that it is a change. A narrow phone wraps it, so the kind never cuts the file's name away.
  */
 function ViewingTitle({ row }: { row: LookRow }) {
   const word = useKindWord()(row);
   if (row.kind !== "changes") return row.name;
-  return <span className="line-clamp-2 break-keep whitespace-normal wrap-anywhere">{word} · {row.name}</span>;
+  return <span className="line-clamp-3 break-keep whitespace-normal">{word} · {row.name}</span>;
 }
 
 /** The head's second line: how much a change list changed, which page of a PDF is on screen, else what the View is. */
