@@ -7,7 +7,7 @@ import type { DeskThreadCall } from "./deskThreadCall";
 import type { SentParts } from "./sentParts";
 import type { DeskQuote } from "./deskQuote";
 import type { DeskMention as ChipMention } from "./desk";
-import type { DeskAgentId, DeskAttachment, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 /**
  * A bot picked from a box's `@` menu (PRD bot-to-bot-talk 3): its words hold it as `@<name>`, which is only drawn, and a
@@ -99,9 +99,23 @@ export function changeBox(boxes: Readonly<Record<string, DeskBox>>, key: string,
   return { ...boxes, [key]: next };
 }
 
+/**
+ * Where a message ■ gave back stands, on the desktop and the phone alike: in its thread's box `own`, or, when the thread `leaves` with
+ * it, in the box it was written in: the new thread's under the message it started from (`start`), else `bot`'s.
+ */
+export function stoppedBox(own: string, leaves: boolean, origin: DeskThreadRow["origin"], bot: string): { key: string; start: ThreadStart | null } {
+  if (!leaves) return { key: own, start: null };
+  const start = origin?.asked_in === "thread" ? { conversation: origin.conversation, item: origin.item } : null;
+  return { key: start ? startBox(start) : botBox(bot), start };
+}
+
+/** What that box holds then: the message, what the leaving thread's own box held (`own`, empty for one that stays), and what stood `there`. */
+export const withStopped = (there: DeskDraft, own: DeskDraft, back: DeskDraft): DeskDraft => givenBack(givenBack(there, own, "before"), back, "before");
+
 /** Words given back to a box (a message taken back, ■ before the answer began): before what it holds now, with their chips. */
 export function givenBack(now: DeskDraft, back: DeskDraft, where: "before" | "after"): DeskDraft {
   if (now.text.trim() === "") return { text: back.text, mentions: [...back.mentions] };
+  if (back.text.trim() === "") return now;
   return where === "before"
     ? { text: `${back.text}\n${now.text}`, mentions: [...back.mentions, ...now.mentions] }
     : { text: `${now.text}\n${back.text}`, mentions: [...now.mentions, ...back.mentions] };

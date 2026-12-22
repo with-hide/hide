@@ -17,7 +17,7 @@ import { useComposerMenus } from "./components/desk/composer-menus";
 import type { AskLine } from "./components/open-asks";
 import { answeredThread, questionQuote } from "./deskQuote";
 import { boxWords, seatBot, type MentionPlace } from "./botTalk";
-import { deviceAtWork, deviceLine, seatAway, workUnheard } from "./deviceBots";
+import { deviceLine, deviceStops, seatAway, workUnheard } from "./deviceBots";
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
@@ -39,6 +39,7 @@ import { outputTrayViews, type TrayViews } from "./components/desk/output-shelf"
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { Button } from "./components/ui/button";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
+import { keptScroll } from "./conversationScroll";
 import { deskBoxSends } from "./deskBox";
 import { EMPTY_BOX, type DeskDraft } from "./deskBoxes";
 import type { HIDE_FACE } from "./deskBots";
@@ -369,7 +370,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, bot));
   const scroller = useRef<HTMLDivElement>(null);
-  const stick = useConversationFoot(scroller, centre ? `desk:talk:${bot}` : `desk:thread:${thread ?? "start"}`, true);
+  const scrollKey = centre ? `desk:talk:${bot}` : `desk:thread:${thread ?? "start"}`;
+  const stick = useConversationFoot(scroller, scrollKey, true);
   useThreadEdges(scroller, stick, items, page?.more, page?.newer, read.earlier, read.later);
   const jobs = useMemo(() => sessions.flatMap((one) => (one.card ? [one.card] : [])), [sessions]);
   useReadShownCards(scroller, confirmed ? jobs : NO_JOBS, actions.deskJobRead);
@@ -473,8 +475,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const cleared = page?.queued_cleared ?? null;
   // Waiting messages stand where they will go, dimmed (frame ④); a line ■ stopped or a refusal holds keeps the line's own controls.
   const quietLine = !paused && !held;
-  // A bot of another device writes nothing here while it works; ■ stops it there, and while that device is away the thread's menu does.
-  const answering = live !== null || (row !== null && !row.reconnecting && deviceAtWork(row, asks));
+  // A bot of another device writes nothing here while it works; ■ stops it there.
+  const answering = live !== null || (row !== null && deviceStops(row, asks));
   // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
@@ -558,7 +560,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       {head}
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {row?.talk && target.kind === "thread" ? <div className="mx-auto w-full max-w-(--size-editor-measure) shrink-0 pb-xs"><TalkBar talk={row.talk} /></div> : null}
-      <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
+      <div ref={scroller} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
         {top}
         {page === null ? (
           <>
@@ -567,7 +569,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
           </>
         ) : (
           <>
+            {/* Only the messages near the box's viewport are drawn, from where the operator left it; each conversation its own list. */}
             <DeskChat
+              key={scrollKey}
+              opens={{ at: keptScroll(scrollKey)?.anchor ?? null }}
               items={shown}
               first={first}
               bot={writer}
