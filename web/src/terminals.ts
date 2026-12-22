@@ -33,7 +33,6 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
-import { afterComposition } from "./afterComposition";
 import { followComposition, type ComposedText } from "./composedText";
 import { followInputMethodEdits, type InputMethodEdits } from "./inputMethodEdits";
 import { submitExplorerImage, submitFiles } from "./attachments";
@@ -114,14 +113,6 @@ type Instance = {
   drawing: boolean;
   /** The copy text of a selection none of which is on screen, held in the textarea for ⌘C. */
   kept: string | null;
-  /**
-   * An input method just finished a composition whose text goes out one task
-   * after `compositionend`, once the textarea holds the final syllable
-   * (`composedText.ts`, which sets it).
-   */
-  commitPending: boolean;
-  /** Inputs waiting behind that commit or an earlier held input, in order. */
-  keysWaiting: number;
   /** Sends what an input method changes outside a composition; from the terminal's first open. */
   inputMethod: InputMethodEdits | null;
   /** Sends what an input method composes; from the terminal's first open. */
@@ -1291,9 +1282,11 @@ function dispatchKey(instance: Instance, payload: ReturnType<typeof keyPayload>,
   });
 }
 
-/** Input waits behind composed text about to go out, or earlier held input. */
+/** Sends an input the shell took, behind composed text that has ended: by the time another input comes, the textarea holds it whole. */
 function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>, paste = false) {
-  if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
+  if (!payload) return;
+  instance.composed?.sendEnded();
+  dispatchKey(instance, payload, paste);
 }
 
 function pasteInput(instance: Instance, text: string, target = takeKeyPayload(instance.paneId)) {
@@ -1489,8 +1482,6 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     lastView: null,
     drawing: false,
     kept: null,
-    commitPending: false,
-    keysWaiting: 0,
     inputMethod: null,
     composed: null,
     disposeHandlers: () => {},
@@ -1514,30 +1505,26 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
     // An input method's key outside a composition sends its change from
     // `inputMethodEdits`; xterm's own read of it would send the whole line.
-    if (!action) return !instance.inputMethod?.takes(event, instance.commitPending);
+    if (!action) return !instance.inputMethod?.takes(event, !!instance.composed?.pending);
     event.preventDefault();
     if (action.kind === "bytes") {
       send(action.bytes);
       return false;
     }
     if (action.kind === "paste") {
-      // Read now so the accepted target survives focus changes; the text
-      // itself waits behind the composition commit in `pasteInput`.
+      // Read now so the accepted target survives focus changes.
       void pasteClipboard(instance.paneId, "terminal");
       return false;
     }
-    const run = () => {
-      // Clearing the selection once it is copied lets the next Ctrl+C
-      // interrupt; a refused copy keeps it. Nothing selected copies nothing.
-      if (hasCopyText(instance)) {
-        void copySelection(instance.paneId, "terminal").then((copied) => {
-          if (!copied) return;
-          clearSelection(instance);
-          term.clearSelection();
-        });
-      }
-    };
-    afterComposition(instance, run);
+    // Clearing the selection once it is copied lets the next Ctrl+C
+    // interrupt; a refused copy keeps it. Nothing selected copies nothing.
+    if (hasCopyText(instance)) {
+      void copySelection(instance.paneId, "terminal").then((copied) => {
+        if (!copied) return;
+        clearSelection(instance);
+        term.clearSelection();
+      });
+    }
     return false;
   });
   // A selection xterm draws itself (a double or triple click, select-all)
@@ -1552,10 +1539,6 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   });
   term.onData((data) => {
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
-    // A reply to the program goes at once while composed text is still to
-    // come; a key joins the input already waiting behind that text, with no
-    // new allocation or task on the ordinary path when nothing is waiting.
-    if (!instance.commitPending && instance.keysWaiting > 0) return sendKey(instance, payload);
     if (payload) dispatchKey(instance, payload);
   });
   const linkProvider = registerTerminalLinks(term, () => instance.paneId, link, () => instance.actions);
@@ -1614,14 +1597,14 @@ export function attachTerminal(
     const area = shown.term.textarea;
     if (!area) throw new Error(`pane ${paneId}'s terminal opened without its input textarea`);
     shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
-    shown.composed = followComposition(shown.term, area, shown, () => takeKeyPayload(shown.paneId), (target, text) => {
+    shown.composed = followComposition(shown.term, area, () => takeKeyPayload(shown.paneId), (target, text) => {
       // A pane that closed takes its unfinished syllable with it: closing it
       // was the operator's own act, and a key to it would read as lost.
       if (!target || ("pane_id" in target && !shown.host && !attachedPaneIds().includes(target.pane_id))) return;
       dispatchKey(shown, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
     });
-    // On the way down, before xterm's own listener for either empties the textarea.
-    for (const type of ["blur", "paste"]) shown.element.addEventListener(type, () => shown.composed?.leave(), { capture: true });
+    // On the way down, before xterm or a selection writes over the textarea.
+    for (const type of ["blur", "paste", "mousedown", "contextmenu"]) shown.element.addEventListener(type, () => shown.composed?.leave(), { capture: true });
     shown.renderer = loadTerminalRenderer(shown.term, (reason) => {
       if (probeEnabled()) useShellStore.getState().noteDiagnostic(`terminal.renderer pane=${paneId} mode=dom reason=${reason}`);
     });

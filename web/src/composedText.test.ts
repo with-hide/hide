@@ -250,6 +250,26 @@ it("a paste goes behind the text composed before it, and one much later is kept 
   }
 });
 
+it("a chord the shell takes keeps its place between two syllables", async () => {
+  const area = terminal("w1:p1");
+  quickly(area, "가");
+  press(area, "Enter", 13, { shiftKey: true });
+  quickly(area, "나");
+  press(area, "Enter", 13);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent.map(([, text]) => text)).toEqual(["가", "\x1b\r", "나", "\r"]);
+});
+
+it.each(["mousedown", "contextmenu"])("a %s in the terminal, which may write over the textarea, sends what is composed first", async (type) => {
+  const area = terminal("w1:p1");
+  await compose(area, "글");
+  end(area);
+  document.querySelector(".xterm-screen")!.dispatchEvent(new MouseEvent(type, { button: 2, bubbles: true, cancelable: true }));
+  expect(sent).toEqual([["w1:p1", "글"]]);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent).toEqual([["w1:p1", "글"]]);
+});
+
 it("a key that ends a composition ahead of the input method sends it once, and what is composed on after it", async () => {
   const area = terminal("w1:p1");
   await compose(area, "글");

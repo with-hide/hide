@@ -13,7 +13,6 @@
 // before a key, a paste or the loss of the keyboard that comes sooner.
 
 import type { Terminal } from "@xterm/xterm";
-import type { Composing } from "./afterComposition";
 
 /** The parts of xterm's `CompositionHelper` this stands in for. It has no public name for any of them. */
 type Helper = {
@@ -38,6 +37,10 @@ function compositionHelper(term: Terminal): Helper {
 type Unsent<Target> = { at: number; target: Target };
 
 export type ComposedText = {
+  /** Whether a composition has ended and is not sent. */
+  readonly pending: boolean;
+  /** Sends what has ended, ahead of an input that does not reach xterm's own keydown. */
+  sendEnded(): void;
   /** Sends everything not sent yet and ends an open composition: the textarea is about to be emptied. */
   leave(): void;
 };
@@ -45,13 +48,11 @@ export type ComposedText = {
 /**
  * Sends what is composed in an opened terminal, for its life. `take` names
  * where input goes now: asked as a composition starts, so a syllable begun
- * before ⌘T still goes to the pane it was typed in. `state.commitPending` is
- * kept true while a composition has ended and is not sent.
+ * before ⌘T still goes to the pane it was typed in.
  */
 export function followComposition<Target>(
   term: Terminal,
   area: HTMLTextAreaElement,
-  state: Composing,
   take: () => Target,
   send: (target: Target, text: string) => void,
 ): ComposedText {
@@ -60,10 +61,9 @@ export function followComposition<Target>(
   const unsent: Unsent<Target>[] = [];
   /** How much of the textarea a key or a leave has sent, for an input method that ends its composition only later. */
   let sentTo = 0;
-  const settle = () => {
-    state.commitPending = unsent.length > (helper._isComposing ? 1 : 0);
-    helper._isSendingComposition = state.commitPending;
-  };
+  /** The last composition that ended, among those not sent. */
+  const lastEnded = () => unsent.at(helper._isComposing ? -2 : -1);
+  const settle = () => { helper._isSendingComposition = !!lastEnded(); };
   /** Sends every composition, or those up to `last`. */
   const flush = (last?: Unsent<Target>) => {
     for (let next = unsent.shift(); next; next = unsent.shift()) {
@@ -91,6 +91,11 @@ export function followComposition<Target>(
     }, 0);
   };
   return {
+    get pending() { return !!lastEnded(); },
+    sendEnded() {
+      const ended = lastEnded();
+      if (ended) flush(ended);
+    },
     leave() {
       if (unsent.length === 0) return;
       // The browser ends no composition whose text is gone, and whoever else follows it would wait for its end.
