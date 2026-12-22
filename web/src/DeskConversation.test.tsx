@@ -15,8 +15,10 @@ import { letGoTrays } from "./deskComposer";
 import { DESK_ROOM_CLOSED, openBot, openThread } from "./deskRoom";
 import { DeskScreen } from "./DeskScreen";
 import type { DeskThreadCall } from "./deskThreadCall";
+import { forgetThreads } from "./keptThreads";
 import { clientI18n } from "./i18n/translator";
-import type { DeskAgent, DeskBot, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { useTalkStore } from "./voice/talk";
+import type { DeskAgent, DeskBot, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
 import { keySystem } from "./host";
 import { useUiStore } from "./ui";
@@ -152,6 +154,7 @@ describe("a bot's lasting conversation", () => {
     useShellStore.setState(shell, true);
     useUiStore.setState(ui, true);
     letGoTrays(() => true);
+    forgetThreads();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -1109,6 +1112,187 @@ describe("a bot's lasting conversation", () => {
     expect(missing).toBe(0);
     // Not drawn again: the line the operator was reading stays the very element.
     expect(drawn()[0]!.closest("li")).toBe(line);
+  });
+
+  // mission-180: a room or thread already read is on screen from the first paint of a return, read again behind it.
+  describe("come back to", () => {
+    const NEW = "그 사이에 온 답이에요";
+    const reading = () => find("[data-desk-talk-unread]")?.dataset.deskTalkUnread ?? null;
+    const words = (at: string) => find(`${at} [data-scroll-anchor='2']`)?.textContent ?? null;
+    const leave = () => act(async () => root.render(null));
+    const back = async () => {
+      await act(async () => root.render(<TooltipProvider><DeskScreen actions={actions} /></TooltipProvider>));
+      await settle();
+    };
+    /** Every read asked from now on waits until `answer` is called with what it answers, the core's own when none is given. */
+    const holdReads = () => {
+      const core = calls.answer;
+      const waiting: ((answer?: unknown) => void)[] = [];
+      calls.answer = (call) => ("read" in (call as DeskThreadCall) ? new Promise((resolve) => { waiting.push((answer) => resolve(answer ?? core(call))); }) : core(call));
+      return async (answer?: unknown) => {
+        calls.answer = core;
+        await act(async () => { for (const give of waiting.splice(0)) give(answer); });
+        await settle();
+      };
+    };
+    const openOn = async (core: string) => {
+      useShellStore.setState({ daemon: { core_instance: core } as never });
+      await open();
+    };
+
+    it("stands on the messages it was left with before its read answers, then on what came meanwhile", async () => {
+      await openOn("a");
+      await leave();
+      talk = [...talk, bot(3, NEW)];
+      const answer = holdReads();
+      await back();
+      expect([reading(), words(CENTRE)], "drawn while its read is out").toEqual([null, expect.stringContaining("같이 정하면 좋겠어요")]);
+      expect(find(CENTRE)?.textContent).not.toContain(NEW);
+      await answer();
+      expect(find(`${CENTRE} [data-scroll-anchor='3']`)?.textContent).toContain(NEW);
+    });
+
+    it("keeps the lines pages brought, one its last page did not carry too, and reads them again when a row changed while it was away", async () => {
+      const old = row(5, "오래된 스레드");
+      const core = calls.answer;
+      calls.answer = (call) => {
+        const one = call as DeskThreadCall;
+        if ("list" in one) return { ok: true, value: { rows: [{ ...old, title: "바뀐 제목", rev: 2 }], more: false } };
+        const answer = core(call) as { ok: boolean; value: DeskThreadPage };
+        if (!("read" in one)) return answer;
+        return { ...answer, value: "before" in one.read && one.read.before !== undefined ? { ...answer.value, items: [me(1, "더 예전 말")], threads: [], more: false } : { ...answer.value, items: [bot(2, "답")], threads: [old], more: true } };
+      };
+      await openOn("a");
+      await press("[data-desk-thread-earlier]");
+      expect(lines()).toEqual(["5"]);
+      await leave();
+      const answer = holdReads();
+      await act(async () => useShellStore.setState((now) => ({ deskThreads: { ...now.deskThreads!, bots: now.deskThreads!.bots!.map((one) => ({ ...one, rows_rev: 2 })) } })));
+      await back();
+      expect([reading(), lines()]).toEqual([null, ["5"]]);
+      expect(find("[data-desk-line='5'] [data-desk-line-open]")?.getAttribute("aria-label")).toContain("바뀐 제목");
+      await answer();
+    });
+
+    it("closes a thread deleted meanwhile, and takes a kept page off when its read is refused, until the link comes back", async () => {
+      rows = [row(7, "첫 장면")];
+      await openOn("a");
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      expect(words(SIDE)).toContain("처음 10초");
+      await leave();
+      const refuse = holdReads();
+      await back();
+      expect(words(SIDE), "kept").toContain("처음 10초");
+      await refuse({ ok: false, code: "desk_threads_unreadable" });
+      expect([words(SIDE), words(CENTRE)], "nothing old stays under a refusal").toEqual([null, null]);
+      expect(reading()).toBe("desk_threads_unreadable");
+      await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+      await act(async () => useShellStore.setState({ connection: "live" }));
+      await settle();
+      expect([reading(), words(SIDE) !== null], "read again once the link is back").toEqual([null, true]);
+
+      await leave();
+      const gone = holdReads();
+      await back();
+      await gone({ ok: false, code: "thread_not_found" });
+      expect(find(SIDE)).toBeNull();
+    });
+
+    it.each([
+      ["another core run", () => ({ daemon: { core_instance: "b" } as never })],
+      ["a sweep", () => ({ deskThreads: { ...section(), sweep_rev: 1 } })],
+      ["a dropped link", () => ({ connection: "reconnecting" as const })],
+    ])("draws no kept page after %s", async (_, change) => {
+      await openOn("a");
+      await leave();
+      await act(async () => useShellStore.setState(change()));
+      const answer = holdReads();
+      await back();
+      expect([reading(), words(CENTRE)]).toEqual(["reading", null]);
+      await answer();
+      expect(words(CENTRE)).toContain("같이 정하면 좋겠어요");
+    });
+
+    it("replaces a page another core run answered whole, joining none of its earlier messages to its own", async () => {
+      const core = calls.answer;
+      calls.answer = (call) => {
+        const one = call as DeskThreadCall;
+        const answer = core(call) as { ok: boolean; value: DeskThreadPage };
+        if (!("read" in one)) return answer;
+        return { ...answer, value: "before" in one.read && one.read.before !== undefined ? { ...answer.value, items: [me(2, "다른 코어의 옛 말")], more: false } : { ...answer.value, items: [bot(9, "답")], more: true } };
+      };
+      await openOn("a");
+      await press("[data-desk-thread-earlier]");
+      expect(words(CENTRE)).toContain("다른 코어의 옛 말");
+      await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+      await act(async () => useShellStore.setState({ connection: "live", daemon: { core_instance: "b" } as never }));
+      await settle();
+      expect([words(CENTRE), find(`${CENTRE} [data-scroll-anchor='9']`) !== null]).toEqual([null, true]);
+    });
+
+    it("comes back with the earlier messages the operator had read back to", async () => {
+      const core = calls.answer;
+      calls.answer = (call) => {
+        const one = call as DeskThreadCall;
+        const answer = core(call) as { ok: boolean; value: DeskThreadPage };
+        if (!("read" in one)) return answer;
+        return { ...answer, value: "before" in one.read && one.read.before !== undefined ? { ...answer.value, items: [me(2, "예전에 한 말")], more: false } : { ...answer.value, items: [bot(9, "답")], more: true } };
+      };
+      await openOn("a");
+      await press("[data-desk-thread-earlier]");
+      await leave();
+      const answer = holdReads();
+      await back();
+      expect(words(CENTRE)).toContain("예전에 한 말");
+      await answer();
+      expect([words(CENTRE), find(`${CENTRE} [data-scroll-anchor='9']`) !== null]).toEqual([expect.stringContaining("예전에 한 말"), true]);
+    });
+
+    it("reads aloud no answer that landed while it was away, and marks no card of the kept page read", async () => {
+      const card = { id: "job", agent_id: null, pane_id: null, title: "빌드", agent_kind: "claude", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "main" }, state: "queued", activity: "working", queue_position: 1, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [] } as unknown as DeskJob;
+      rows = [row(7, "첫 장면")];
+      side = { items: [bot(2, "세션을 열게요"), { kind: "job", id: 3, job_id: "job" } as unknown as DeskItem], spawned: [{ job_id: "job", pane_id: null, card }], cards: [card] };
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      // Only the card and the box it stands in have a size: a message's own text measured would ask jsdom for text rects.
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const size = this.dataset.deskJobId !== undefined || this.dataset.deskThreadScroll !== undefined ? 10 : 0;
+        return { top: 0, bottom: size, left: 0, right: size, width: size, height: size, x: 0, y: 0 } as DOMRect;
+      });
+      const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      const marked = () => events.filter((event) => event.kind === "desk_job_read").length;
+      await openOn("a");
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      await frame();
+      expect(marked(), "read where it is shown").toBe(1);
+      await leave();
+      events.length = 0;
+      talk = [...talk, bot(3, NEW, Date.now() + 1000)];
+      const answer = holdReads();
+      await act(async () => useTalkStore.setState({ talk: { id: 1, box: botBox(BOT), converting: false, held: 0, awaiting: true, reading: null, voice: false } }));
+      await back();
+      await frame();
+      expect(marked()).toBe(0);
+      await answer();
+      await frame();
+      expect(find(CENTRE)?.textContent).toContain(NEW);
+      expect([marked(), useTalkStore.getState().talk?.awaiting]).toEqual([1, true]);
+      await act(async () => useTalkStore.setState({ talk: null }));
+    });
+
+    it("goes to a message asked for once its read answered, not on the kept page that lacks it", async () => {
+      rows = [row(7, "첫 장면")];
+      await openOn("a");
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      await leave();
+      side = { items: [bot(2, "처음 10초를 생각해 봤어요"), me(3, "좋아"), bot(4, NEW)] };
+      const answer = holdReads();
+      await act(async () => actions.openDeskThread(7, BOT, { item: 4 }));
+      await back();
+      const lit = () => find(`${SIDE} [data-desk-quoted='true']`)?.dataset.scrollAnchor ?? null;
+      expect(lit()).toBeNull();
+      await answer();
+      expect(lit()).toBe("4");
+    });
   });
 
   // Drawing 13: a room too narrow for both shows the thread over the conversation, and ✕ brings the conversation back.

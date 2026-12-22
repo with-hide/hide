@@ -13,6 +13,7 @@ import { ThreadPostHint } from "./thread-post-hint";
 import { ArrowUpRightIcon, ChevronLeftIcon, EllipsisIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ENDED_JOB_STATES, textMentions } from "../../desk";
+import { forgetThread, keepThread, keptThread, keptUnder, linkedCore } from "../../keptThreads";
 import { keepThreadWindow } from "../../threadHistory";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -35,7 +36,7 @@ import { ThreadMark } from "./thread-mark";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { ThreadAutoMark } from "./thread-face";
 
-/** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
+/** What the window holds of a thread's body: being read, with the page it was left on when that was kept, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed"; /** Why it could not be read. */ code?: string };
 
 /** The pages this window draws now, the conversation's in the centre and the thread's at the right: ⌘P reads the project one named last. */
@@ -51,6 +52,18 @@ export function noteShownThread(thread: number, items: readonly DeskItem[] | nul
 export function shownThreadItems(thread: number | null): readonly DeskItem[] {
   return thread === null ? [] : (shown.get(thread) ?? []);
 }
+
+/** The hook's own copy of `thread`'s page: the core run it is from, what it was read under (`keptUnder`), and whether earlier replies were loaded into it: a re-read then keeps every item older than the new page, the ones that slid off the newest page between two reads too. */
+type Held = ThreadPageState & { of: number | null; core: string | null; under: string | null; earlier: boolean };
+
+/** `thread` before its first read: its kept page when `keep` and one may be drawn, else nothing. */
+function opened(thread: number | null, keep: boolean): Held {
+  const kept = keep && thread !== null ? keptThread(thread) : null;
+  return { of: thread, page: kept?.page ?? null, state: "reading", core: linkedCore(useShellStore.getState()), under: null, earlier: kept?.earlier ?? false };
+}
+
+/** Whether a page read from core run `held` is one `asked` answers on; one read while no run was known is. */
+const sameRun = (held: string | null, asked: string | null): boolean => held === null || asked === null || held === asked;
 
 /**
  * Reads thread `thread` and again each time `rev` moves (its row changed) or
@@ -73,40 +86,49 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * another thread drops it. An earlier read asked before a sweep
  * is dropped when it answers after it, and the next scroll up asks again. With no thread (a bot never talked to, a new
  * thread not sent yet) it holds and reads nothing.
+ *
+ * With `keep`, a thread left and come back to stands on the page it was left on from the first paint (`keptThreads.ts`),
+ * `state` saying `reading` until the read behind it answers; one refused or not read takes the kept page off the screen.
+ * The link to the core coming back reads again, and a page another core run answered is replaced whole.
  */
-export function useDeskThreadPage(thread: number | null, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void; later: () => void; reach: (through: number) => void } {
-  const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
-  // Once earlier replies were loaded, a re-read keeps every item older than the new page, the ones that slid off the
-  // newest page between two reads too.
-  const earlierLoaded = useRef(false);
+export function useDeskThreadPage(thread: number | null, rev: number | null, sweep: number | null, keep = false): ThreadPageState & { earlier: () => void; later: () => void; reach: (through: number) => void } {
+  const [last, setHeld] = useState<Held>(() => opened(thread, keep));
+  let held = last;
+  // Another thread starts from its own page before anything of the one before it is drawn.
+  if (held.of !== thread) setHeld((held = opened(thread, keep)));
   const asked = useRef(0);
   const paging = useRef<string | null>(null);
   const current = useRef(thread);
   // Which sweep the reads answer for: a read asked under an older one is dropped.
   const swept = useRef(sweep);
   const sweeps = useRef(0);
-  // The page held, whose chips a sweep's check reads.
-  const page = useRef<DeskThreadPage | null>(null);
+  // What is held, whose chips a sweep's check reads and which is kept when the thread is left.
+  const latest = useRef(held);
   // The sweep whose check of the held chips is still to do, and the one whose check is on its way.
   const pending = useRef<number | null>(null);
   const checking = useRef<number | null>(null);
   useEffect(() => {
     current.current = thread;
-    earlierLoaded.current = false;
     paging.current = null;
     pending.current = null;
     checking.current = null;
-    setHeld({ page: null, state: "reading" });
+    return () => {
+      const left = latest.current;
+      // One whose chips a sweep's check has not gone through would come back with a gone thread's chip undimmed.
+      if (keep && thread !== null && left.of === thread && left.state === "ready" && left.page && pending.current === null) keepThread(thread, left.under, left.page, left.earlier);
+    };
   }, [thread]);
   useEffect(() => {
-    page.current = held.page;
-  }, [held.page]);
+    latest.current = held;
+  }, [held]);
   // A pending check resumes once nothing else runs it: on the hook's next read, an earlier page read in, or the
   // connection coming back, which a check's call failed on when the socket closed (review round 4, C3).
   const resume = () => {
-    if (pending.current === sweeps.current && checking.current !== sweeps.current && page.current) check(sweeps.current, namedThreads(page.current));
+    if (pending.current === sweeps.current && checking.current !== sweeps.current && latest.current.page) check(sweeps.current, namedThreads(latest.current.page));
   };
   const live = useShellStore((state) => state.connection === "live");
+  const core = useShellStore(linkedCore);
+  const linked = useRef(core);
   useEffect(() => {
     if (live) resume();
   }, [live]);
@@ -127,33 +149,45 @@ export function useDeskThreadPage(thread: number | null, rev: number | null, swe
   };
   useEffect(() => {
     const call = ++asked.current;
+    const dropped = linked.current !== null && core === null;
+    linked.current = core;
     if (thread === null) return;
     if (swept.current !== sweep) {
       swept.current = sweep;
       sweeps.current += 1;
       checking.current = null;
-      if (earlierLoaded.current) pending.current = sweeps.current;
+      if (latest.current.earlier) pending.current = sweeps.current;
     }
+    // Nothing can be asked now; the link coming back reads it again.
+    if (dropped) return;
+    const under = keptUnder();
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
-      if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed", code: answer.code }));
+      if (!answer.ok) {
+        forgetThread(thread);
+        // A kept page no read has confirmed goes with the refusal, and so does another core run's; one read from this core stays under it.
+        return setHeld((now) => ({ ...now, page: now.state === "reading" || !sameRun(now.core, core) ? null : now.page, state: answer.code === "thread_not_found" ? "gone" : "failed", code: answer.code }));
+      }
       const first = answer.value.items[0]?.id;
       const carried = new Set(answer.value.items.map((item) => item.id));
       setHeld((now) => {
+        // Another core run's page, or none, has nothing to join: this one stands alone.
+        const before = sameRun(now.core, core) ? now.page : null;
+        const ready = { of: thread, state: "ready", core: core ?? now.core, under, earlier: before !== null && now.earlier } as const;
         // The earlier items kept are those held before the newest page's first, by where they stand: a message keeps the number it was taken with, so the order of the numbers is not the thread's.
         // A refresh while reading away from the end must not join two disjoint pages.
-        if (now.page?.newer) return { state: "ready", page: { ...answer.value, items: now.page.items, more: now.page.more, newer: true, gone_threads: goneOf(now.page, answer.value) } };
-        const shown = now.page?.items ?? [];
+        if (before?.newer) return { ...ready, page: { ...answer.value, items: before.items, more: before.more, newer: true, gone_threads: goneOf(before, answer.value) } };
+        const shown = before?.items ?? [];
         const at = shown.findIndex((item) => item.id === first);
-        const kept = earlierLoaded.current ? (at >= 0 ? shown.slice(0, at) : shown.filter((item) => !carried.has(item.id))) : [];
-        if (!kept.length || !now.page || (at < 0 && answer.value.more)) return { page: answer.value, state: "ready" };
+        const kept = now.earlier ? (at >= 0 ? shown.slice(0, at) : shown.filter((item) => !carried.has(item.id))) : [];
+        if (!kept.length || !before || (at < 0 && answer.value.more)) return { ...ready, page: answer.value };
         const items = keepThreadWindow([...kept, ...answer.value.items], true);
-        return { page: { ...answer.value, items, more: now.page.more || items.length < kept.length + answer.value.items.length, gone_threads: goneOf(now.page, answer.value) }, state: "ready" };
+        return { ...ready, page: { ...answer.value, items, more: before.more || items.length < kept.length + answer.value.items.length, gone_threads: goneOf(before, answer.value) } };
       });
     });
     // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
     resume();
-  }, [thread, rev, sweep]);
+  }, [thread, rev, sweep, core]);
   // Read one adjacent page, or jump directly to the page of a find hit.
   const move = useCallback((way: "before" | "after" | "through", through?: number) => {
     const shown = held.page;
@@ -171,8 +205,7 @@ export function useDeskThreadPage(thread: number | null, rev: number | null, swe
       setHeld((now) => {
         const page = now.page;
         if (!page) return now;
-        earlierLoaded.current = true;
-        if (way === "through") return { state: now.state, page: incoming };
+        if (way === "through") return { ...now, earlier: true, page: incoming };
         const forward = way === "after";
         if ((forward ? page.items.at(-1)?.id : page.items[0]?.id) !== cursor) return now;
         const joined = forward ? [...page.items, ...incoming.items] : [...incoming.items, ...page.items];
@@ -182,7 +215,7 @@ export function useDeskThreadPage(thread: number | null, rev: number | null, swe
         const newer = forward ? incoming.newer : page.newer || cut;
         const gone = goneOf(page, incoming);
         const visible = cut ? new Set(namedThreads({ ...page, items, gone_threads: [] })) : null;
-        return { state: now.state, page: { ...page, items, more, newer, threads: incoming.threads, gone_threads: visible ? gone.filter((id) => visible.has(id)) : gone } };
+        return { ...now, earlier: true, page: { ...page, items, more, newer, threads: incoming.threads, gone_threads: visible ? gone.filter((id) => visible.has(id)) : gone } };
       });
       resume();
     });
@@ -197,7 +230,7 @@ export function useDeskThreadPage(thread: number | null, rev: number | null, swe
     noteShownThread(thread, held.page && head ? [head, ...held.page.items] : null);
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
-  return { ...held, earlier, later, reach };
+  return { page: held.page, state: held.state, code: held.code, earlier, later, reach };
 }
 
 /** The threads the chips of a held page name, each once, less the ones it already knows are gone. */
