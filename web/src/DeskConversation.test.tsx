@@ -1107,22 +1107,24 @@ describe("a bot's lasting conversation", () => {
       expect(find(`${CENTRE} [data-scroll-anchor='3']`)?.textContent).toContain(NEW);
     });
 
-    it("keeps the lines only a page brought, and reads them again when a row changed while it was away", async () => {
+    it("keeps the lines pages brought, one its last page did not carry too, and reads them again when a row changed while it was away", async () => {
       const old = row(5, "오래된 스레드");
       const core = calls.answer;
       calls.answer = (call) => {
         const one = call as DeskThreadCall;
         if ("list" in one) return { ok: true, value: { rows: [{ ...old, title: "바뀐 제목", rev: 2 }], more: false } };
         const answer = core(call) as { ok: boolean; value: DeskThreadPage };
-        return "read" in one ? { ...answer, value: { ...answer.value, threads: [old] } } : answer;
+        if (!("read" in one)) return answer;
+        return { ...answer, value: "before" in one.read && one.read.before !== undefined ? { ...answer.value, items: [me(1, "더 예전 말")], threads: [], more: false } : { ...answer.value, items: [bot(2, "답")], threads: [old], more: true } };
       };
       await openOn("a");
+      await press("[data-desk-thread-earlier]");
       expect(lines()).toEqual(["5"]);
       await leave();
       const answer = holdReads();
       await act(async () => useShellStore.setState((now) => ({ deskThreads: { ...now.deskThreads!, bots: now.deskThreads!.bots!.map((one) => ({ ...one, rows_rev: 2 })) } })));
       await back();
-      expect(reading()).toBeNull();
+      expect([reading(), lines()]).toEqual([null, ["5"]]);
       expect(find("[data-desk-line='5'] [data-desk-line-open]")?.getAttribute("aria-label")).toContain("바뀐 제목");
       await answer();
     });
