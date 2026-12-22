@@ -115,18 +115,17 @@ type Instance = {
   /** The copy text of a selection none of which is on screen, held in the textarea for ⌘C. */
   kept: string | null;
   /**
-   * An input method just finished a composition and xterm has not sent it
-   * yet: it sends the composed text one task after `compositionend`, once the
-   * textarea holds the final syllable (its `CompositionHelper`). Set by
-   * `composedText.ts`.
+   * An input method just finished a composition whose text goes out one task
+   * after `compositionend`, once the textarea holds the final syllable
+   * (`composedText.ts`, which sets it).
    */
   commitPending: boolean;
   /** Inputs waiting behind that commit or an earlier held input, in order. */
   keysWaiting: number;
   /** Sends what an input method changes outside a composition; from the terminal's first open. */
   inputMethod: InputMethodEdits | null;
-  /** The composed text the program has not had yet; from the terminal's first open. */
-  composed: ComposedText<ReturnType<typeof takeKeyPayload>> | null;
+  /** Sends what an input method composes; from the terminal's first open. */
+  composed: ComposedText | null;
   disposeHandlers: () => void;
 };
 
@@ -1295,11 +1294,6 @@ function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>,
   if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
 }
 
-/** Sends composed text to the pane it was composed in, ahead of any input waiting behind it. */
-function sendComposed(instance: Instance, target: ReturnType<typeof takeKeyPayload>, text: string) {
-  if (target) dispatchKey(instance, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
-}
-
 function pasteInput(instance: Instance, text: string, target = takeKeyPayload(instance.paneId)) {
   if (!target || !text) return;
   const bytes = new TextEncoder().encode(text.replace(/\r?\n/g, "\r"));
@@ -1518,7 +1512,11 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
     // An input method's key outside a composition sends its change from
     // `inputMethodEdits`; xterm's own read of it would send the whole line.
-    if (!action) return !instance.inputMethod?.takes(event, instance.commitPending);
+    if (!action) {
+      if (instance.inputMethod?.takes(event, instance.commitPending)) return false;
+      instance.composed?.beforeKey(event);
+      return true;
+    }
     event.preventDefault();
     if (action.kind === "bytes") {
       send(action.bytes);
@@ -1554,21 +1552,12 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       setKept(instance, null);
     } else if (instance.selection) instance.selection.drawn = null;
   });
-  // xterm 6 flushes a pending composition before firing onKey, including
-  // when it has no text to send (CompositionHelper.keydown). The ordinary
-  // key's onData can then join input already waiting behind that commit.
-  term.onKey(() => { instance.commitPending = false; });
   term.onData((data) => {
-    const composed = instance.composed?.sending(data);
-    if (composed) return sendComposed(instance, composed.target, data);
+    if (instance.composed?.xtermsRead(data)) return;
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
-    // While commitPending, keep xterm's commit and protocol replies direct.
-    // term.open installs xterm's compositionend listener before ours
-    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149; the
-    // compositionend listener `attachTerminal` adds after `term.open`),
-    // so its flush task precedes our clearing task even without an onKey.
-    // Otherwise every follower uses the same hold, with no new allocation
-    // or task on the ordinary path when nothing is waiting.
+    // A reply to the program goes at once while composed text is still to
+    // come; a key joins the input already waiting behind that text, with no
+    // new allocation or task on the ordinary path when nothing is waiting.
     if (!instance.commitPending && instance.keysWaiting > 0) return sendKey(instance, payload);
     if (payload) dispatchKey(instance, payload);
   });
@@ -1631,8 +1620,8 @@ export function attachTerminal(
     shown.composed = followComposition(area, shown, () => takeKeyPayload(shown.paneId), (target, text) => {
       // A pane that closed takes its unfinished syllable with it: closing it
       // was the operator's own act, and a key to it would read as lost.
-      if (target && "pane_id" in target && !attachedPaneIds().includes(target.pane_id)) return;
-      sendComposed(shown, target, text);
+      if (!target || ("pane_id" in target && !shown.host && !attachedPaneIds().includes(target.pane_id))) return;
+      dispatchKey(shown, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
     });
     // On the way down, before xterm's own blur listener empties the textarea.
     shown.element.addEventListener("blur", () => shown.composed?.leave(), { capture: true });

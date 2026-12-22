@@ -80,7 +80,7 @@ it("the syllable a press elsewhere ends reaches its pane once, before the next p
   expect(sent).toEqual([["w1:p1", "한"], ["w1:p1", "글"], ["w1:p2", "a"]]);
 });
 
-it("two syllables finished in one task both reach the pane left in it", async () => {
+it("two syllables finished in one task both reach the pane left in it, in order", async () => {
   const area = terminal("w1:p1");
   await compose(area, "한");
   end(area);
@@ -89,7 +89,7 @@ it("two syllables finished in one task both reach the pane left in it", async ()
   end(area);
   area.blur();
   await vi.advanceTimersByTimeAsync(5);
-  expect(sent).toEqual([["w1:p1", "한글"]]);
+  expect(sent).toEqual([["w1:p1", "한"], ["w1:p1", "글"]]);
 });
 
 it("a terminal losing the keyboard before its composition ends sends it once and stops drawing it", async () => {
@@ -171,4 +171,55 @@ it("⌘ and a chord pressed while a syllable composes leave it to the input meth
   end(area);
   await vi.advanceTimersByTimeAsync(5);
   expect(sent).toEqual([["w1:p1", "글"]]);
+});
+
+/** One syllable begun and ended before any task runs, as on a page too busy to run one between two keys. */
+const quickly = (area: HTMLTextAreaElement, syllable: string) => {
+  area.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  area.value += syllable;
+  area.dispatchEvent(new CompositionEvent("compositionupdate", { data: syllable, bubbles: true }));
+  end(area);
+};
+
+it("syllables ended before xterm's task runs all go ahead of the Enter behind them", async () => {
+  const area = terminal("w1:p1");
+  for (const syllable of "가나다") quickly(area, syllable);
+  area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent.map(([, text]) => text).join("")).toBe("가나다\r");
+});
+
+it("a syllable ended between two of xterm's late reads is sent once", async () => {
+  const area = terminal("w1:p1");
+  quickly(area, "가");
+  await Promise.resolve();
+  quickly(area, "나");
+  vi.advanceTimersToNextTimer();
+  vi.advanceTimersToNextTimer();
+  vi.advanceTimersToNextTimer();
+  quickly(area, "다");
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent.map(([, text]) => text).join("")).toBe("가나다");
+});
+
+it("a key that ends a composition ahead of the input method sends it once, and what is composed on after it", async () => {
+  const area = terminal("w1:p1");
+  await compose(area, "글");
+  area.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37, isComposing: true, bubbles: true }));
+  end(area);
+  await vi.advanceTimersByTimeAsync(5);
+  await compose(area, "말");
+  end(area);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent.map(([, text]) => text)).toEqual(["글", "\x1b[D", "말"]);
+});
+
+it("an ordinary key whose letter is already in the line reaches the program behind a composition", async () => {
+  const area = terminal("w1:p1");
+  area.value = "ab";
+  await compose(area, "글");
+  end(area);
+  for (const key of ["a", "b"]) area.dispatchEvent(new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), bubbles: true }));
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent.map(([, text]) => text)).toEqual(["글", "a", "b"]);
 });
