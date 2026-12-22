@@ -100,6 +100,11 @@ export const UNANSWERED_MAX = 16;
  */
 const unanswered = new Map<string, Unanswered>();
 
+/** Forgets every send no answer settled, as a load of the page does; for tests. */
+export function forgetUnanswered(): void {
+  unanswered.clear();
+}
+
 function unansweredKey(box: string): string {
   return `${usePhone.getState().room ?? ""}|${box}`;
 }
