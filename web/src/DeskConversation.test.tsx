@@ -921,13 +921,14 @@ describe("a bot's lasting conversation", () => {
     expect(useUiStore.getState().deskRoom.thread).toBe(7);
   });
 
-  // Contract B14: a failure a retry can fix is retried on its line, with the operator's own last words.
+  // Contract B14: a failure a retry can fix is retried on its line, its last message picked by the core.
   it("sends a stopped thread's last message again from its line", async () => {
     rows = [row(7, "배경 음악 후보", { state: "stopped" })];
     side = { items: [bot(2, "찾는 중"), me(3, "잔잔한 걸로"), bot(4, "")] };
     await open();
     await press("[data-desk-line='7'] [data-desk-line-action='retry']");
-    expect(sends()).toEqual([{ thread: 7, text: "잔잔한 걸로", mentions: [], again: 3 }]);
+    expect(calls.made.at(-1), "the core picks the message and keeps who wrote it").toEqual({ retry: { thread: 7 } });
+    expect(sends()).toEqual([]);
     expect(useUiStore.getState().deskRoom.thread, "the line's button opens nothing").toBeNull();
   });
 
@@ -1028,6 +1029,28 @@ describe("a bot's lasting conversation", () => {
   const opened = () => find("[data-desk-check]")?.dataset.deskCheck;
   const waiting = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-check-row]")].map((line) => line.dataset.deskCheckRow);
 
+  // Review round 1, O5: a mission this window holds no record of, or has nothing to answer in, still stands with its press.
+  it("keeps a mission's question and its way there when its own card has nothing to draw", async () => {
+    rows = [row(7, "모바일")];
+    await open();
+    await waits({ id: "desk:7:24:mission-9", thread: 7, title: "모바일", since_unix_ms: 24, folds: true, what: { kind: "mission", mission: "mission-9", title: "예고편", line: "몇 초로 할까요?" } });
+    expect(find("[data-desk-check-card]")).toBeNull();
+    expect(find("[data-desk-check]")?.textContent).toContain("몇 초로 할까요?");
+    expect(find("[data-desk-check-act='mission']")).not.toBeNull();
+  });
+
+  it("keeps the keyboard in the part when the button it was on is gone", async () => {
+    rows = [row(7, "모바일"), row(8, "릴리스")];
+    await open();
+    await waits(question(7, 24, "이슈로 남길까요?"), question(8, 25, "언제 낼까요?"));
+    const line = find("[data-desk-check-row='desk:8:25']")!;
+    await act(async () => line.focus());
+    await press("[data-desk-check-row='desk:8:25']");
+    expect((document.activeElement as HTMLElement).dataset.deskCheckOpen, "the opened question, on what answers nothing").toBe("8");
+    await waits(question(7, 24, "이슈로 남길까요?"));
+    expect((document.activeElement as HTMLElement).dataset.deskCheckOpen, "answered, the next one").toBe("7");
+  });
+
   // Decisions 6 to 8, 18 and 22 (mission-181): everything that waits on the operator stands over the main box.
   it("opens the oldest of what waits over the main box, the rest a line each, and answers each where it was asked", async () => {
     rows = [row(7, "모바일"), row(8, "릴리스")];
@@ -1042,7 +1065,7 @@ describe("a bot's lasting conversation", () => {
     await press("[data-desk-check-row='desk:9:26']");
     expect([opened(), ...waiting()]).toEqual(["desk:9:26", "desk:7:24", "desk:8:25"]);
     await press("[data-desk-check-act='retry']");
-    expect(calls.made.at(-1)).toEqual({ retry: { id: "desk:9:26" } });
+    expect(calls.made.at(-1)).toEqual({ retry: { thread: 9, since: 26 } });
 
     await press("[data-desk-check-row='desk:8:25']");
     await press("[data-desk-check-open='8']");

@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { ThreadAutoMark } from "./thread-face";
 
-/** `titles` names the threads the screen holds a row of; one it holds none of is headed by its number alone. */
+/** `titles` names the threads the screen holds a row of; one it holds none of was deleted, so its number alone stands, with nothing to open. */
 export function ResultHead({ threads, titles, onOpen, size = "desk" }: { threads: readonly number[]; titles: ReadonlyMap<number, string>; onOpen: (thread: number) => void; size?: "desk" | "phone" }) {
   const { t } = useInterfaceTranslation();
   if (threads.length === 0) return null;
@@ -17,11 +17,11 @@ export function ResultHead({ threads, titles, onOpen, size = "desk" }: { threads
       {threads.map((thread) => {
         const title = titles.get(thread) ?? null;
         return (
-          <Button key={thread} variant="secondary" size="sm" className={cn("max-w-full min-w-0 gap-xs text-caption", size === "phone" && "min-h-(--size-touch-target)")} aria-label={`${title ?? ""} #${thread} · ${t("autoCard.threadOpen")}`.trim()} onClick={() => onOpen(thread)} data-desk-result-thread={thread}>
+          <Button key={thread} variant="secondary" size="sm" className={cn("max-w-full min-w-0 gap-xs text-caption", size === "phone" && "min-h-(--size-touch-target)")} aria-label={`${title ?? ""} #${thread} · ${t("autoCard.threadOpen")}`.trim()} disabled={title === null} onClick={() => onOpen(thread)} data-desk-result-thread={thread}>
             <ThreadAutoMark thread={thread} />
             {title === null ? null : <span className="min-w-0 truncate font-medium">{title}</span>}
             <span className="shrink-0 text-muted-foreground">#{thread}</span>
-            <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
+            {title === null ? null : <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
           </Button>
         );
       })}

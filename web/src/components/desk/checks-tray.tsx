@@ -5,7 +5,7 @@
 // phone draw this one part and hand it what their presses do.
 
 import { ChevronRightIcon, XIcon } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { checkThread, checkWords, LOST_ANSWERS } from "../../checks";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -58,8 +58,8 @@ export function useChecksTray({ checks, conversation, folded, onToggle, answerin
   onToggle: () => void;
   /** The check the box answers now, by id. */
   answering: string | null;
-  /** Mission `mission`'s own card, whose choices answer it here; null where the screen answers it on the mission's page. */
-  missionCard?: (mission: string, thread: number) => ReactNode;
+  /** Mission `mission`'s own card, whose choices answer it here, or `line`, its plain line, while it has none to draw; absent where the screen answers it on the mission's page. */
+  missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode;
   presses: CheckPresses;
   size?: "desk" | "phone";
 }): ReactNode {
@@ -67,12 +67,13 @@ export function useChecksTray({ checks, conversation, folded, onToggle, answerin
   const named = useMemo(() => checks.map((check) => ({ id: check.id, text: checkWords(check, t, i18n.language).line, at_unix_ms: check.since_unix_ms })), [checks, t, i18n.language]);
   const { lines, isAway, putAway, bringBack } = useAwayAsks(named, presses.onFold ?? (() => undefined));
   const [picked, setPicked] = useState<string | null>(null);
+  const keyboard = useKeptKeyboard();
   if (lines.length === 0) return null;
   const open = lines.filter((line) => !isAway(line.id));
   const shown = open.find((line) => line.id === (answering ?? picked)) ?? open[0];
   const phone = size === "phone";
   return (
-    <section className={cn("flex min-w-0 flex-col", open.length > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={open.length} data-desk-checks-folded={folded || undefined}>
+    <section {...keyboard} className={cn("flex min-w-0 flex-col", open.length > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={open.length} data-desk-checks-folded={folded || undefined}>
       {open.length > 0 ? (
         <TrayHead
           open={!folded}
@@ -102,6 +103,26 @@ export function useChecksTray({ checks, conversation, folded, onToggle, answerin
   );
 }
 
+/**
+ * The keyboard stays in the part when the button it was on goes with its press: a line that opened, a question answered or
+ * put away. It goes to the open question's name, whose press only opens its thread, so a second Enter answers nothing.
+ */
+function useKeptKeyboard() {
+  const ref = useRef<HTMLElement>(null);
+  const held = useRef(false);
+  useLayoutEffect(() => {
+    if (!held.current || document.activeElement !== document.body) return;
+    const at = (place: string) => ref.current?.querySelector<HTMLElement>(place);
+    (at("[data-desk-check-open]:not(:disabled)") ?? at("[data-desk-checks-head]") ?? at("[data-desk-check-undo]"))?.focus();
+  });
+  return {
+    ref,
+    onFocus: () => { held.current = true; },
+    // A button that is gone was not left; one still there was.
+    onBlur: (event: FocusEvent<HTMLElement>) => { if (event.target.isConnected) held.current = false; },
+  };
+}
+
 /** One put away, struck through where it stood, with its own `되돌리기`. */
 function AwayCheck({ text, phone, onBack }: { text: string; phone: boolean; onBack: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -125,14 +146,12 @@ function CheckRow({ check, own, text, phone, onPress }: { check: DeskCheck; own:
   );
 }
 
-function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway }: { check: DeskCheck; own: boolean; answering: boolean; missionCard?: (mission: string, thread: number) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
+function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway }: { check: DeskCheck; own: boolean; answering: boolean; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
   const { t, i18n } = useInterfaceTranslation();
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const { what } = check;
   const thread = checkThread(check);
-  const card = what.kind === "mission" && thread !== null ? (missionCard?.(what.mission, thread) ?? null) : null;
-  if (card !== null) return <div className="px-md py-sm" data-desk-check={check.id} data-desk-check-kind="mission">{card}</div>;
   // A bot of another device that is away takes no answer until the two are connected again.
   const waits = check.device_bot?.unreachable === "not_connected" ? check.device_bot.device : null;
   const still = sending || waits !== null;
@@ -171,11 +190,11 @@ function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway 
         return [act("resume", t("autoCard.stop.resume"), () => presses.onResume(what.id), true)];
     }
   })();
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-xs px-md py-sm", answering && "bg-warning/10")} data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined}>
+  const line = (
+    <div className={cn("flex min-w-0 flex-col gap-xs px-md py-sm", answering && "bg-warning/10")}>
       <div className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
         {check.automation ? <AutoLineMark className="text-warning" /> : null}
-        <Button variant="text-link" size="inline" className="min-w-0 gap-xxs text-caption" onClick={goes} disabled={thread === null && what.kind !== "automation_stopped"} data-desk-check-open={thread ?? "none"}>
+        <Button variant="text-link" size="inline" className="min-w-0 gap-xxs text-caption" onClick={goes} disabled={thread === null && (phone || what.kind !== "automation_stopped")} data-desk-check-open={thread ?? "none"}>
           <span className="min-w-0 truncate">{thread === null || own ? check.title : `#${thread} ${check.title}`}</span>
           <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
         </Button>
@@ -192,6 +211,11 @@ function OpenCheck({ check, own, answering, missionCard, presses, phone, onAway 
       <div className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">{buttons}</div>
       {waits !== null ? <CardWaits device={waits} /> : null}
       {refused ? <p role="alert" className="text-caption text-destructive" data-desk-check-refused="true">{refused}</p> : null}
+    </div>
+  );
+  return (
+    <div data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined}>
+      {what.kind === "mission" && thread !== null && missionCard ? missionCard(what.mission, thread, line) : line}
     </div>
   );
 }

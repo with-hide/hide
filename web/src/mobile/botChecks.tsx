@@ -83,7 +83,8 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
     },
     onMission: openMission,
     onRetry: async (check) => {
-      const answer = await retryFromPhone(check.id);
+      if (check.thread === undefined) throw new Error(`check ${check.id} has no thread to go on`);
+      const answer = await retryFromPhone(check.thread, check.since_unix_ms);
       return answer.ok ? answer : refused(answer.code);
     },
     onResume: (id) => pressAutomation(id, "resume"),

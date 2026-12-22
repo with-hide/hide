@@ -932,8 +932,10 @@ fn each_of_several_questions_settles_by_its_own_card() {
 fn a_line_with_one_question_reads_and_writes_as_before() {
     let mut line = ThreadLine::new(1, None, "talk", &[]);
     line.ask = Some(
-        serde_json::from_value(serde_json::json!({"item": 3, "at_ms": 7, "question": "Which day?"}))
-            .unwrap(),
+        serde_json::from_value(
+            serde_json::json!({"item": 3, "at_ms": 7, "question": "Which day?"}),
+        )
+        .unwrap(),
     );
     let written = serde_json::to_value(&line).unwrap();
     assert!(written.get("earlier_asks").is_none());

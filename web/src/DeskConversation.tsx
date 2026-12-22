@@ -226,7 +226,10 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
     },
     onSession: (pane) => room.pane(pane, { answer: true }),
     onMission: room.mission,
-    onRetry: async (check) => taken(await callDeskThreads({ retry: { id: check.id } })),
+    onRetry: async (check) => {
+      if (check.thread === undefined) throw new Error(`check ${check.id} has no thread to go on`);
+      return taken(await callDeskThreads({ retry: { thread: check.thread, since: check.since_unix_ms } }));
+    },
     onResume: (id) => actions.automation("resume", id),
     onMore: async (thread) => taken(await talkMore(thread)),
     onFold: (id, status) => {
@@ -236,7 +239,7 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
   };
   const tray = useChecksTray({
     checks, conversation, folded, onToggle: () => actions.deskChecksFold(botId, !folded), answering, presses,
-    missionCard: (mission, thread) => <MissionCheckCard id={mission} thread={thread} actions={room.parts} />,
+    missionCard: (mission, thread, line) => <MissionCheckCard id={mission} thread={thread} actions={room.parts} line={line} />,
   });
   return {
     own,

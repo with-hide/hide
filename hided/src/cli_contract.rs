@@ -153,7 +153,8 @@ pub enum Input {
     /// A Hide Bot thread: its number above 0, bare or as `#12`.
     Thread,
     /// A question that waits on the operator, as Hide names it to the bot:
-    /// its thread and its item there, `#12:4`.
+    /// its thread and its item there, `#12:4`, and the message that brought
+    /// the name, `#12:4:57`.
     Question,
     /// A span of whole minutes, hours or days, `30m`, `2h` or `3d`.
     Period,
@@ -546,8 +547,8 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Question, Ratio, Ref, RunSpan, Session,
-    Size, Span, Text, Thread, Unsigned, Unsigned32, Word, Words,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Question, Ratio, Ref, RunSpan,
+    Session, Size, Span, Text, Thread, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -4261,6 +4262,11 @@ pub const COMMANDS: &[Spec] = &[
             "desk_queued_full",
             "desk_thread_unsaved",
             "message_size",
+            "thread_not_found",
+            "no_agent",
+            "agent_not_ready",
+            "attachments",
+            "mentions",
         ],
     },
     // A bot wakes another bot by its id with a message (PRD
@@ -5023,7 +5029,7 @@ fn body() -> Value {
             "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
             "card": "a Memory card: its number above 0, bare or as m12; show also takes a Hide Bot bot's own card as <bot>:m12, in that bot's threads",
             "thread": "a Hide Bot thread: its number above 0, bare or as #12",
-            "question": "a question that waits on the operator, as Hide names it: its thread, a colon and its item there, such as #12:4",
+            "question": "a question that waits on the operator, as Hide names it: its thread and its item there, such as #12:4, and the operator's message that brought the name, such as #12:4:57",
             "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
             "word": "one word, taken as written even when it starts with -",
             "words": "free text: one or more words to the end of the line, joined by spaces, any of them starting with -- included",
@@ -5395,7 +5401,7 @@ mod tests {
             Filled => ("line one\nline two", ""),
             Card => ("m12", "x12"),
             Thread => ("#12", "x12"),
-            Question => ("#12:4", "#12"),
+            Question => ("#12:4:57", "#12"),
             Period => ("3d", "3w"),
             Word => return ("--a-word".to_owned(), None),
             Words => return ("--json and some words".to_owned(), None),

@@ -357,7 +357,7 @@ hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--th
   Request work only when answering an operator message. A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
   Stopping a thread stops a waiting start or the current turn. Its sessions run on.
   Start sessions and missions in the work thread, and do its work there. Use `hide thread ask` there to ask the operator.
-- `hide thread answer '#<thread>:<item>'` passes the operator's own words, those of the message a bot's main conversation answers now, to a question that waits over their message box. Hide names each with the message and reads the words itself; quote the name, since a shell reads a bare `#` as a comment.
+- `hide thread answer '#<thread>:<item>:<message>'` passes the operator's own words, those of the message a bot's main conversation answers now, to a question that waits over their message box. Hide names each with the message that may answer it and reads the words itself; quote the name as it stands, since a shell reads a bare `#` as a comment.
 - `hide thread call <bot> --body <text> --intent <key>` wakes another bot by its id from `hide bot list`; the `@name` in words wakes no one.
   A bot of a connected device that runs its own Hide is listed with its `--device <device id>`: give both. It works on its device with that device's files, and its answer comes back to the thread. A call that cannot reach it says why and costs nothing.
   From your conversation it opens a thread that bot leads, with `--expect <line>` saying what ends the talk; answer in that thread later with `--thread <n>`. From a thread it speaks in that thread, the second bot joining as its guest.

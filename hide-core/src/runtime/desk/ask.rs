@@ -251,7 +251,10 @@ impl Runtime {
                     && ask.screen.is_none()
                     && (&ask.question, &ask.call, &ask.by) == (&question.to_owned(), &call, &by)
                     && ask.pane() == pane
-                    && ask.choices.iter().eq(choices.iter().map(|choice| choice.trim()))
+                    && ask
+                        .choices
+                        .iter()
+                        .eq(choices.iter().map(|choice| choice.trim()))
             });
             if let Some(item) = again.map(|ask| ask.item) {
                 return Ok((item, self.desk.threads.changed_written(thread)));

@@ -62,10 +62,10 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 | --- | --- |
 | A question of the bot's own, a thread's or an automation's thread's, a reply Hide AI read as one among them | Its choices, the first on the ask's amber, and `직접 쓰기`, which puts it over the box's words ([Answering a question from the box](../session-thread/waiting-line.md#answering-a-question-from-the-box)) |
 | Hide's own question for using the screen, an automation's call, work lost with a device | Its two answers alone; the first of them has no `×` |
-| A mission's question | The mission's own card with its choices, as over its thread's box; the phone opens the mission's page |
+| A mission's question | The mission's own card with its choices, as over its thread's box, or one line and `미션으로` while the window has nothing of it to answer; the phone opens the mission's page |
 | A session a thread started, once the thread left it to the operator | `세션으로 가기`; the phone, which opens no session of a thread's, opens the thread |
 | An approval, an agent signed out, off or not installed | One line and `스레드로`, since what it approves is read there |
-| A thread whose turn failed or whose process ended | `다시 시도`: its last message goes again once with its files, an automation's run runs again, a process that ended goes on |
+| A thread whose turn failed or whose process ended | `다시 시도`: its last message goes again once with its files, as whoever wrote it and with the question it answered, an automation's run runs again, a process that ended goes on (`Runtime::desk_thread_retry`, which the thread's line and its notice press too) |
 | An automation stopped for a person | `다시 켜기` |
 
 They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, one line of words on the desktop and two on the phone, which a press opens in its place.
@@ -81,7 +81,7 @@ N can be more than the amber count of the pill in the room's head: the pill coun
 
 Words just typed in the main box count too.
 With nothing but one question of the bot's own standing they answer it, as they always did.
-Otherwise the message carries the open questions to the bot, whatever its agent (`Runtime::desk_with_checks`), and the bot passes the words on with `hide thread answer '#<thread>:<item>'`: the core takes the words from the message that turn answers, never from the bot, sends them to that thread as the operator's own answer, once however often the command runs, and refuses it in a turn that answers no message of the operator's (`desk_answer_no_words`) and for what only a card or a mission answers (`desk_answer_on_card`).
+Otherwise the message carries the open questions to the bot, whatever its agent (`Runtime::desk_with_checks`), and the bot passes the words on with `hide thread answer '#<thread>:<item>:<message>'`, the name the message brought: the core takes the words of that one message, never the bot's and never what the operator asked beside it, sends them to that thread as the operator's own answer, once however often the command runs, and refuses it in a turn that answers no message of the operator's or only one that was a card's answer already (`desk_answer_no_words`) and for what only a card or a mission answers (`desk_answer_on_card`).
 When the bot cannot tell which question they are for, it asks, and nothing is answered.
 
 ### A thread's line

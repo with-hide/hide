@@ -2565,7 +2565,7 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     const calls = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
     await click("[data-desk-check-row='desk:14:9']");
     await click("[data-desk-check-act='retry']");
-    expect(calls().at(-1)).toEqual({ retry: { id: "desk:14:9" } });
+    expect(calls().at(-1)).toEqual({ retry: { thread: 14, since: NOW - 20_000 } });
     await click("[data-desk-check-row='desk:12:40']");
     await click("[data-desk-check-act='write']");
     await type("[data-phone-bot-input]", "Keep it, for now");
@@ -2579,6 +2579,20 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     expect(q("[data-desk-checks]")).toBeNull();
   } finally {
     await unmount();
+  }
+});
+
+// Review round 1, O6: a computer before `checks` still has its bot's own question over the main box, as it did.
+it("keeps the bot's own question over the main box of a computer that sends no list", async () => {
+  const phone = await connect();
+  try {
+    const question = { id: `desk:${TALK}:7`, since_unix_ms: NOW, ask: { kind: "bot" as const, line: "Tuesday or Friday?" } };
+    await openTalk(phone, talking(), talkPage({ question }));
+    expect(phone.q("[data-desk-thread-ask-words]")?.textContent).toBe("Tuesday or Friday?");
+    await phone.serve(talking({ bot: { checks: [] } }));
+    expect(phone.q("[data-desk-thread-ask-words]"), "one that sends the list says it there alone").toBeNull();
+  } finally {
+    await phone.unmount();
   }
 });
 

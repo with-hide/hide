@@ -533,7 +533,10 @@ fn ask_in_the_conversation(threads: &Path, rooms: &str) {
         .map(|item| json!({"item": item, "at_ms": item, "question": format!("Question {item}?")}))
         .collect();
     let lines = index["lines"].as_array_mut().unwrap();
-    let line = lines.iter_mut().find(|line| line["number"] == number).unwrap();
+    let line = lines
+        .iter_mut()
+        .find(|line| line["number"] == number)
+        .unwrap();
     line["earlier_asks"] = json!(asks[..2]);
     line["ask"] = asks[2].clone();
     let items = body["conversation"]["items"].as_array_mut().unwrap();
@@ -568,7 +571,8 @@ fn questions(state: &Path) -> [Vec<u64>; 2] {
         .unwrap()
         .iter()
         .filter(|item| {
-            item["kind"] == "ask" && item.get("answer").is_none_or(|a| a.is_null())
+            item["kind"] == "ask"
+                && item.get("answer").is_none_or(|a| a.is_null())
                 && item["replaced"] != true
         })
         .map(|item| item["id"].as_u64().unwrap())

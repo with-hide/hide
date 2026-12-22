@@ -1556,8 +1556,7 @@ impl Core {
         &self,
         device: &str,
         caller: &str,
-        thread: u64,
-        item: u64,
+        (thread, item, said): (u64, u64, Option<u64>),
     ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "desk.thread_answer") {
             return Err("desk_thread_unavailable".into());
@@ -1566,7 +1565,7 @@ impl Core {
         let answered = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
-            let answered = runtime.desk_thread_answer(device, caller, (thread, item));
+            let answered = runtime.desk_thread_answer(device, caller, (thread, item, said));
             runtime.desk_thread_end_call(loaded);
             answered
         };

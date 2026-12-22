@@ -876,7 +876,7 @@ export type BotThreadCall =
   /** `지금 전달` on waiting message `id`, one its page says is `deliverable` (with-hide/hide issue 4185). */
   | { deliver: { thread: number; id: number } }
   /** `다시 시도` on a thread that stopped, by its line of `확인할 것`, to a computer whose bots carry `checks`. */
-  | { retry: { id: string } }
+  | { retry: { thread: number; since: number } }
   /** ■ on a thread's turn, to a computer whose hello says `bot_stop`; answered with what it gives back (`PhoneThreadStopped`). */
   | { stop: { thread: number } }
   /** The words ■ gave this phone stand in its box, so message `item` may leave the thread; said twice it changes nothing. */

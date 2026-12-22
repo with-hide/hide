@@ -115,10 +115,16 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             }
         }
         ("answer", [question]) if allowed(&[]) => {
-            let (thread, item) = question.split_once(':').ok_or(USAGE)?;
+            let (thread, rest) = question.split_once(':').ok_or(USAGE)?;
+            let (item, said) = match rest.split_once(':') {
+                Some((item, said)) => (item, Some(said)),
+                None => (rest, None),
+            };
+            let number = |word: &str| word.parse::<u64>().map_err(|_| USAGE.to_owned());
             DeskThreadCommand::Answer {
                 thread: thread_number(thread).ok_or(USAGE)?,
-                item: item.parse().map_err(|_| USAGE.to_owned())?,
+                item: number(item)?,
+                said: said.map(number).transpose()?,
             }
         }
         ("list", []) if allowed(&["--limit"]) => DeskThreadCommand::List {
@@ -402,13 +408,13 @@ pub fn next_action(code: &str) -> &'static str {
             "Only a Hide Bot's main conversation passes the operator's words on with hide thread answer"
         }
         "desk_answer_no_words" => {
-            "This turn answers no message of the operator's, so there are no words to pass on: wait until they answer"
+            "There are no words to pass on: this turn answers no message of the operator's that could answer a question. Wait until they answer"
         }
         "desk_answer_on_card" => {
             "That one takes no words: tell the operator to press it over their message box"
         }
         "desk_ask_not_waiting" => {
-            "That question no longer waits: it was answered or put away, so tell the operator nothing more about it"
+            "That question no longer waits, so the operator's words did not go there: read its thread, and unless it was answered already, tell them so and which question stands there now"
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Check the thread number or report that the source is unavailable",
@@ -925,18 +931,20 @@ mod tests {
         let stop = parse(args(&["stop", "#7", "--json"]).iter()).unwrap();
         assert!(stop.json);
         assert_eq!(stop.command, DeskThreadCommand::Stop { thread: 7 });
-        for question in ["#7:12", "7:12"] {
+        for (question, said) in [("#7:12", None), ("7:12", None), ("#7:12:40", Some(40))] {
             assert_eq!(
                 parse(args(&["answer", question]).iter()).unwrap().command,
                 DeskThreadCommand::Answer {
                     thread: 7,
-                    item: 12
+                    item: 12,
+                    said,
                 }
             );
         }
         for refused in [
             &["answer"][..],
             &["answer", "#7"],
+            &["answer", "#7:12:"],
             &["answer", "#7:12", "yes"],
         ] {
             assert!(parse(args(refused).iter()).is_err(), "{refused:?}");

@@ -1267,6 +1267,31 @@ impl Runtime {
         changed
     }
 
+    /// What thread `thread`'s agent reads when message `item` goes to it
+    /// again: an answer with the question it answers and a call with who
+    /// calls, as they went before, and else the words alone.
+    pub(super) fn desk_worded_again(&self, thread: u64, item: u64) -> Option<String> {
+        let line = self.desk.threads.line(thread)?;
+        let items = &self.desk.threads.body(thread)?.conversation.items;
+        let (text, call) = items.iter().find_map(|one| match one {
+            DeskItem::User { id, text, call, .. } if *id == item => Some((text, call)),
+            _ => None,
+        })?;
+        let of_talk = line.talk.as_ref().is_some_and(|talk| {
+            talk.more_at == Some(item) || talk.held.as_ref().is_some_and(|held| held.item == item)
+        });
+        if call.is_none() && !of_talk && answered_question(items, item).is_none() {
+            return Some(text.clone());
+        }
+        let hand = Hand {
+            route: Route::Lead,
+            away: None,
+            again: false,
+        };
+        self.talk_handed(thread, item, hand)
+            .map(|handed| handed.prompt)
+    }
+
     /// What a bot is handed for item `item` of thread `thread` (PRD 3): a
     /// guest first gets what the thread said since it last read, cited as
     /// a first prompt's handover (64 KiB); then the item as a call, the

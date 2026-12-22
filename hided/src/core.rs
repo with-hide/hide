@@ -2708,8 +2708,8 @@ fn owner_loop(
                     hide_core::DeskThreadCommand::Ask { .. } => core
                         .desk_thread_ask(&device, &caller, &command)
                         .map(hide_core::DeskThreadAnswer::ready),
-                    hide_core::DeskThreadCommand::Answer { thread, item } => core
-                        .desk_thread_answer(&device, &caller, thread, item)
+                    hide_core::DeskThreadCommand::Answer { thread, item, said } => core
+                        .desk_thread_answer(&device, &caller, (*thread, *item, *said))
                         .map(hide_core::DeskThreadAnswer::ready),
                     _ => core.desk_thread_command(&device, &caller, &command),
                 });

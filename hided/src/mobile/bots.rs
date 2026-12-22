@@ -73,7 +73,8 @@ enum Call {
     /// `다시 시도` on a thread that stopped, by its line of `확인할 것` (the
     /// desktop's own `retry`): pressed again after it went, it sends nothing.
     Retry {
-        id: String,
+        thread: u64,
+        since: u64,
     },
     /// `지금 전달` on a waiting message its page says is `deliverable`
     /// (with-hide/hide#4185), the desktop's own `deliver`: the core gives a
@@ -215,7 +216,9 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         }}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
         Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
-        Call::Retry { id } => json!({"retry": {"id": id}}),
+        Call::Retry { thread, since } => {
+            json!({"retry": {"thread": thread, "since": since}})
+        }
         Call::Deliver { thread, id } => json!({"deliver": {"thread": thread, "id": id}}),
         Call::Stop { thread } => json!({"stop": {"thread": thread}}),
         Call::StopTaken { thread, item } => {
@@ -654,11 +657,11 @@ mod tests {
             core_call(&call(own).unwrap(), &bots(&["hide"])).is_ok(),
             "or the conversation, whose own card it is"
         );
-        let retry = call(json!({"retry": {"id": "desk:3:9"}})).unwrap();
+        let retry = call(json!({"retry": {"thread": 3, "since": 9}})).unwrap();
         assert!(matches!(
             core_call(&retry, &bots(&["hide"])),
             Ok(CoreCall::Call(call))
-                if matches!(*call, hide_core::DeskThreadCall::Retry(ref retry) if retry.id == "desk:3:9")
+                if matches!(*call, hide_core::DeskThreadCall::Retry(ref retry) if (retry.thread, retry.since) == (3, Some(9)))
         ));
         let way =
             call(json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "other"}})).unwrap();
@@ -990,7 +993,10 @@ mod tests {
         let CoreCall::Files(send) = core_call(&answer, &bots(&["hide"])).unwrap() else {
             panic!("an answer with files goes as a window's send");
         };
-        assert_eq!((&send["ask"], &send["stages"]), (&json!(4), &json!([stage(1)])));
+        assert_eq!(
+            (&send["ask"], &send["stages"]),
+            (&json!(4), &json!([stage(1)]))
+        );
         let nine: Vec<String> = (0..9).map(stage).collect();
         for refused in [
             json!({"send": {"bot": "hide", "text": "x", "stages": ["../a.png"]}}),

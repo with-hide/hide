@@ -1877,11 +1877,11 @@
               "properties": { "thread": { "type": "integer", "minimum": 1 }, "id": { "type": "integer", "minimum": 1 } }
             },
             "retry": {
-              "description": "`다시 시도` on a thread that stopped by an error, by its line's `id` in `desk_threads.bots[].checks`: its last message goes again with its files, an automation's run runs again, and a thread whose process ended goes on. Pressed again after it went it sends nothing.",
+              "description": "`다시 시도` on a thread, on its line, its notice or its check (`desk_threads.bots[].checks`): its last message goes again with its files as whoever wrote it, an automation's run runs again, and a thread whose process ended goes on. `since`, the check's `since_unix_ms`, names the stop, and pressed again after it went it sends nothing.",
               "type": "object",
               "additionalProperties": false,
-              "required": ["id"],
-              "properties": { "id": { "type": "string" } }
+              "required": ["thread"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 }, "since": { "type": "integer", "minimum": 0 } }
             },
             "topic": {
               "description": "`새 주제로 시작` in a bot's room (mission-163): its next message starts a new topic; no bot is the default one.",

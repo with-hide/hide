@@ -225,9 +225,7 @@ impl Runtime {
             | DeskThreadCall::BotDelete(_) => None,
             DeskThreadCall::StopTaken(taken) => Some(taken.thread),
             DeskThreadCall::TalkMore(more) => Some(more.thread),
-            DeskThreadCall::Retry(retry) => {
-                super::threads::ask_of(&retry.id).map(|(thread, _)| thread)
-            }
+            DeskThreadCall::Retry(retry) => Some(retry.thread),
             DeskThreadCall::Deliver(deliver) => Some(deliver.thread),
             DeskThreadCall::Approval(answer) => Some(answer.thread),
         }
@@ -318,7 +316,7 @@ impl Runtime {
             // `다시 시도` on a thread that stopped (`확인할 것`).
             DeskThreadCall::Retry(retry) => {
                 self.note_operator_active(surface);
-                let thread = self.desk_thread_retry(&retry.id, surface)?;
+                let thread = self.desk_thread_retry(retry.thread, retry.since, surface)?;
                 Ok((json!({ "thread": thread }), true, Vec::new()))
             }
             // A phone's answer to an approval card (PRD bot-other-device 6).

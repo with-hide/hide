@@ -400,10 +400,10 @@ export function deliverFromPhone(thread: number, id: number): boolean {
   return call(requestId(), { deliver: { thread, id } }, { kind: "deliver" });
 }
 
-/** `다시 시도` on check `id`, a thread that stopped (`확인할 것`): the core sends its last message again, once however often it is pressed. */
-export function retryFromPhone(id: string): Promise<TalkMoreAnswer> {
+/** `다시 시도` on thread `thread`, stopped since `since` (`확인할 것`): the core sends its last message again, once however often it is pressed. */
+export function retryFromPhone(thread: number, since: number): Promise<TalkMoreAnswer> {
   return new Promise((settle) => {
-    if (!call(requestId(), { retry: { id } }, { kind: "more", settle })) settle({ ok: false, code: "offline" });
+    if (!call(requestId(), { retry: { thread, since } }, { kind: "more", settle })) settle({ ok: false, code: "offline" });
   });
 }
 

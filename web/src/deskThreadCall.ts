@@ -51,7 +51,7 @@ export type DeskThreadCall =
   /** `지금 전달` on waiting message `id`, one its page says is `deliverable`: the turn that runs reads it (with-hide/hide issue 4185). */
   | { deliver: { thread: number; id: number } }
   /** `다시 시도` on a thread that stopped, by its check's id (`확인할 것`): its last message goes again, once however often it is sent. */
-  | { retry: { id: string } };
+  | { retry: { thread: number; since?: number } };
 
 /**
  * A bot's settings as a window sends them (PRD Hide Bot 2 B4, B6, B8, B9): each field named is set and each left out

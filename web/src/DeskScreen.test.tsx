@@ -1844,8 +1844,9 @@ describe("Hide Bot's room", () => {
       { kind: "notice", id: 2, notice: "turn_failed", agent: "claude", detail: null },
     ], { head: { text: "@project(/work/repo-home repo) fix the build", mentions: [repo], attachments: [] } }));
     await press("[data-desk-notice-action='retry']");
-    // The core sends the files of message 1 with it again, when it had any.
-    expect(posts()).toEqual([{ thread: 1, text: "@project(/work/repo-home repo) fix the build", mentions: [repo], again: 1 }]);
+    // The core picks the message, its files and who wrote it (`Runtime::desk_thread_retry`).
+    expect(threadCalls.made).toContainEqual({ retry: { thread: 1 } });
+    expect(posts()).toEqual([]);
   });
 
   it("sends the operator's newest reply again on 다시 시도, and says a refusal under the box (B34)", async () => {
@@ -1857,7 +1858,7 @@ describe("Hide Bot's room", () => {
     sendAnswer = () => ({ ok: false, code: "agent_off" });
     await press("[data-desk-notice-action='retry']");
     await settle();
-    expect(posts()).toEqual([{ thread: 1, text: "now the tests", mentions: [], again: 3 }]);
+    expect(threadCalls.made).toContainEqual({ retry: { thread: 1 } });
     expect(document.body.querySelector(`${OPEN} [data-desk-composer-notice]`)?.textContent).toBeTruthy();
   });
 

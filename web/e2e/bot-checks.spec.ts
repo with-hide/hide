@@ -177,7 +177,10 @@ test("the bot's own questions all stand, the newer answered first leaves the old
     await type(page, "출시 준비하자");
     await expect(page.locator(CHECKS), "one asked twice word for word stands once").toHaveAttribute("data-desk-checks", "2");
     await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
-    await page.locator(`${CHECKS} [data-desk-check-row]`).click();
+    await page.locator(`${CHECKS} [data-desk-check-row]`).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("장소는 어디로 할까요?");
+    await expect(page.locator(`${CHECKS} [data-desk-check-open]`), "the keyboard stays where the line opened, on what answers nothing").toBeFocused();
     await page.locator(`${CHECKS} [data-desk-check-act="choice-1"]`).click();
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
     await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");

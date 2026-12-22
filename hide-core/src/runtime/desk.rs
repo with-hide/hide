@@ -2986,11 +2986,11 @@ impl Runtime {
         let sent = if place == hide_desk::Place::Conversation
             && kind == hide_desk::commands::Kind::Message
         {
-            // An answer pressed on a card is that card's, never another's.
-            let answers = message.as_ref().is_some_and(|message| {
-                message.author.is_plain_operator() && message.to_agent.is_none()
-            });
-            let sent = self.desk_with_checks(thread, sent, answers);
+            let said = message
+                .as_ref()
+                .filter(|one| checks::takes_checks(&one.author, one.to_agent.as_deref()))
+                .map(|message| message.id);
+            let sent = self.desk_with_checks(thread, sent, said);
             self.desk_with_changes(thread, sent, open || opening.resume.is_some())
         } else {
             sent

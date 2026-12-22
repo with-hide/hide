@@ -13,6 +13,7 @@
 use hide_desk::commands::Kind;
 use hide_desk::session::Steered;
 
+use super::checks::takes_checks;
 use super::seat::{Hand, SeatOrder};
 use super::{Delivered, Order, sent_with_files};
 use crate::desk::thread_store::ThreadLine;
@@ -144,7 +145,8 @@ impl Runtime {
         let words = message.to_agent.as_ref().unwrap_or(&message.text).clone();
         let mut text = sent_with_files(Kind::Message, words, &files);
         if line.is_conversation() {
-            text = self.desk_with_checks(thread, text, message.to_agent.is_none());
+            let said = takes_checks(&message.author, message.to_agent.as_deref()).then_some(id);
+            text = self.desk_with_checks(thread, text, said);
         }
         let node = self.own_node();
         let held = self

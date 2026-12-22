@@ -191,7 +191,7 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
       <StaleRows room={room} />
       <BotTalk
         bot={bot} thread={number} row={live ?? page?.page?.row ?? null} page={page} box={box} lasting scrollKey={`phone:${host ?? ""}:talk:${bot.id}`}
-        lines={lines} foot={checks.answered} main checks={checks.tray} asked={checks.own} onStart={onStart} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
+        lines={lines} foot={checks.answered} main={bot.checks !== undefined} checks={checks.tray} asked={checks.own} onStart={onStart} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
         placeholder={t("desk.talk.to", { name: bot.name })} label={t("desk.composer.labelOf", { name: bot.name })}
       />
     </main>

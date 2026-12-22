@@ -3699,12 +3699,16 @@ pub struct DeskThreadDeliver {
     pub id: u64,
 }
 
-/// The stopped thread `다시 시도` was pressed on, by its check's id, so a
-/// press sent again after a lost answer sends nothing twice.
+/// The thread `다시 시도` was pressed on. `since` names the stop as its
+/// check does (`DeskCheck::since_unix_ms`), so a press sent again after a
+/// lost answer sends nothing twice; a line and a notice of the thread name
+/// none.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadRetry {
-    pub id: String,
+    pub thread: u64,
+    #[serde(default)]
+    pub since: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -4529,9 +4533,13 @@ pub enum DeskThreadCommand {
     /// The caller's main conversation passes the operator's words of the
     /// message it answers now to question `item` of thread `thread`, which
     /// stands over its box: the core reads the words, never the caller.
+    /// `said` is the message the question's name came with, whose words
+    /// they are; none is the newest the turn was given.
     Answer {
         thread: u64,
         item: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<u64>,
     },
 }
 

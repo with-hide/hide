@@ -445,9 +445,11 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         return;
       }
       case "retry": {
-        // 다시 시도 sends the operator's last message before it again, with its files (B34): the newest they wrote here, or
-        // the first one, which the page keeps as its head rather than among the items. One that went straight into a
-        // thread of its own is not this conversation's to send.
+        // 다시 시도 sends the last message before it again, with its files (B34). In a thread the core picks it
+        // (`Runtime::desk_thread_retry`); in the main conversation it is the newest the operator wrote here, or the first
+        // one, which the page keeps as its head rather than among the items. One that went straight into a thread of its
+        // own is not this conversation's to send.
+        if (!centre) return send.again(null);
         const at = items.findIndex((item) => item.id === notice.id);
         const last = items.slice(0, at < 0 ? undefined : at).reverse().find((item) => item.kind === "user" && item.author?.kind !== "automation" && !ownThread(page.threads, item));
         if (last?.kind === "user") return send.again(last);
