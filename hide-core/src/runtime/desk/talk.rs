@@ -3233,6 +3233,7 @@ mod tests {
         let tag = runtime.desk_turn_tag(seat).unwrap();
         said(&mut runtime, seat, tag, "");
         runtime.desk_queued_resume(thread);
+        runtime.desk_dispatch();
         assert_eq!(stopped(&mut runtime, thread)["text"], "그다음 말");
     }
 
