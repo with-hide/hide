@@ -1777,6 +1777,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   );
 }
 
+/** A list that draws every row holds none for a selection. */
+const NO_LIST: RefObject<HTMLOListElement | null> = { current: null };
+
 /**
  * The rows of a conversation in its scroll box that are drawn, each with its place (`useDrawnRows`), or null for one that draws
  * them all (no `opens`). Besides the rows near the viewport it keeps the one it opened at, a selection's, the lit ones, and any
@@ -1785,7 +1788,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
 function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: string | null } | undefined, given: readonly ChatRow[], above: number, quoted: string | null, hit: string | null) {
   const on = opens !== undefined;
   const [at] = useState(opens?.at ?? null);
-  const selected = useSelectedRows(list);
+  const selected = useSelectedRows(on ? list : NO_LIST);
   const [touched, setTouched] = useState<ReadonlySet<string>>(NO_OPEN);
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...[quoted, hit, ...touched].flatMap((key) => (key === null ? [] : [[key, key] as const]))], [selected, quoted, hit, touched]);
   // The rows' heights and places are laid out again only when the rows themselves changed, not each time they are drawn.
