@@ -3,6 +3,7 @@
 
 use std::{borrow::Cow, time::Duration};
 
+use hide_session::Agent;
 use hide_session::links::{Candidate, ReadAnswer, ReadRequest};
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -19,6 +20,8 @@ pub struct ReaderPage<T> {
     pub scanned: usize,
     pub oldest_unix_ms: Option<u64>,
     pub refused: usize,
+    /// When the oldest refused row's file was modified, for a page of files.
+    pub oldest_refused_unix_ms: Option<u64>,
     /// Agent stores the node could not list at all, each with why.
     pub store_refusals: Vec<hide_session::SessionStoreRefusal>,
 }
@@ -33,6 +36,18 @@ fn facts(link: &(impl NodeLink + ?Sized)) -> Result<&ReaderFeatures, LinkError> 
             "session_reader_support_unavailable",
         ))
     })
+}
+
+/// The agent a row names, when this build reads its format and the link
+/// supports `feature` for it. A row spells its agent as [`Agent`]
+/// serializes and an advertisement as [`Agent::as_str`] does, and the two
+/// differ for Antigravity (`antigravity`, `agy`), so a row's spelling is
+/// never looked up in the features as it stands.
+fn supported(features: &ReaderFeatures, name: &str, feature: ReaderFeature) -> Option<Agent> {
+    let name = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name);
+    Agent::deserialize(name)
+        .ok()
+        .filter(|agent| features.supports(agent.as_str(), feature))
 }
 
 fn shape() -> LinkError {
@@ -118,6 +133,7 @@ pub fn link_files(
         scanned: raw.len(),
         oldest_unix_ms: None,
         refused: 0,
+        oldest_refused_unix_ms: None,
         store_refusals: Vec::new(),
     };
     for row in raw {
@@ -130,13 +146,16 @@ pub fn link_files(
             page.oldest_unix_ms
                 .map_or(modified, |oldest| oldest.min(modified)),
         );
-        if !features.supports(header.agent.as_ref(), ReaderFeature::Links) {
+        let candidate = supported(features, &header.agent, ReaderFeature::Links)
+            .and_then(|_| serde_json::from_str(row.get()).ok());
+        if let Some(candidate) = candidate {
+            page.rows.push(candidate);
+        } else {
             page.refused += 1;
-            continue;
-        }
-        match serde_json::from_str(row.get()) {
-            Ok(candidate) => page.rows.push(candidate),
-            Err(_) => page.refused += 1,
+            page.oldest_refused_unix_ms = Some(
+                page.oldest_refused_unix_ms
+                    .map_or(modified, |oldest| oldest.min(modified)),
+            );
         }
     }
     Ok(page)
@@ -156,6 +175,7 @@ pub fn project_sessions(
         scanned: raw.len(),
         oldest_unix_ms: None,
         refused: 0,
+        oldest_refused_unix_ms: None,
         store_refusals: Vec::new(),
     };
     for row in raw {
@@ -170,11 +190,11 @@ pub fn project_sessions(
                 continue;
             }
         };
-        if !features.supports(header.agent.as_ref(), ReaderFeature::Identity) {
+        if supported(features, &header.agent, ReaderFeature::Identity).is_none() {
             page.refused += 1;
             continue;
         }
-        let row = if features.supports(header.agent.as_ref(), ReaderFeature::Titles) {
+        let row = if supported(features, &header.agent, ReaderFeature::Titles).is_some() {
             row
         } else {
             let mut fields: crate::link::RawReaderFields = match serde_json::from_str(row.get()) {
@@ -243,17 +263,17 @@ pub fn links(
         )));
     }
     let features = facts(link)?;
-    let supported: Vec<_> = requests
+    let asked: Vec<_> = requests
         .iter()
         .filter(|request| features.supports(request.agent.as_str(), ReaderFeature::Links))
         .cloned()
         .collect();
     let mut ignored_answers = 0;
-    let mut answers = if supported.is_empty() {
+    let mut answers = if asked.is_empty() {
         Vec::new()
     } else {
         let call = Call::LinkRead {
-            requests: supported.clone(),
+            requests: asked.clone(),
         };
         check_reader_call(link, &call)?;
         let answer = link.call(call, timeout)?;
@@ -274,10 +294,10 @@ pub fn links(
                     continue;
                 }
             };
-            if !features.supports(header.agent.as_ref(), ReaderFeature::Links)
-                || !supported.iter().any(|request| {
-                    request.agent.as_str() == header.agent && request.path == header.path.as_ref()
-                })
+            let agent = supported(features, &header.agent, ReaderFeature::Links);
+            if !asked
+                .iter()
+                .any(|request| Some(request.agent) == agent && request.path == header.path.as_ref())
             {
                 ignored_answers += 1;
                 continue;
@@ -355,9 +375,11 @@ mod tests {
     impl NodeLink for Peer {
         fn call(&self, call: Call, _timeout: Duration) -> Result<LinkAnswer, LinkError> {
             if let Call::LinkRead { requests } = call
-                && requests
-                    .iter()
-                    .any(|request| request.agent != hide_session::Agent::Claude)
+                && requests.iter().any(|request| {
+                    !self
+                        .features
+                        .supports(request.agent.as_str(), ReaderFeature::Links)
+                })
             {
                 return Err(LinkError::Refused(HostError::new(
                     ErrorCode::InvalidRequest,
@@ -474,6 +496,45 @@ mod tests {
         assert_eq!(page.refused, 0);
     }
 
+    /// The names a node lists and answers with are the ones the readers it
+    /// advertises are looked up by: Antigravity's differ, and every one of
+    /// its transcripts was refused.
+    #[test]
+    fn every_agent_whose_links_a_node_reads_is_listed_and_read() {
+        for agent in Agent::supported() {
+            let row = Candidate {
+                agent,
+                path: "session.jsonl".to_owned(),
+                stamp: "s".to_owned(),
+                modified_unix_ms: 8,
+            };
+            let mut peer = Peer::new(serde_json::to_string(&[row]).unwrap());
+            peer.features = ReaderFeatures::implemented();
+            let page = link_files(&peer, 0, None, Duration::from_secs(1)).unwrap();
+            let read = agent != Agent::Cursor;
+            assert_eq!(page.rows.len(), usize::from(read), "{agent:?}");
+            assert_eq!(page.refused, usize::from(!read), "{agent:?}");
+            assert_eq!(page.oldest_refused_unix_ms, (!read).then_some(8));
+
+            let answer = serde_json::json!([{
+                "agent": agent, "path": "session.jsonl", "has_more": false, "rescanned": false
+            }]);
+            peer.response = answer.to_string();
+            let batch = links(
+                &peer,
+                vec![ReadRequest {
+                    agent,
+                    path: "session.jsonl".to_owned(),
+                    checkpoint: None,
+                }],
+                Duration::from_secs(1),
+            )
+            .unwrap();
+            assert_eq!(batch.answers.len(), usize::from(read), "{agent:?}");
+            assert_eq!(batch.ignored_answers, 0, "{agent:?}");
+        }
+    }
+
     #[test]
     fn mixed_reader_batch_keeps_the_working_session_and_refuses_only_its_peer() {
         let peer = Peer::new(r#"[
@@ -526,6 +587,7 @@ mod tests {
         assert_eq!(page.rows.len(), 1);
         assert_eq!(page.rows[0].path, "working");
         assert_eq!(page.refused, hide_session::links::CANDIDATE_LIMIT - 1);
+        assert_eq!(page.oldest_refused_unix_ms, Some(7));
         response.push(known);
         assert!(
             link_files(
