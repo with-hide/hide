@@ -357,15 +357,40 @@ pub fn code_request(message: &Value) -> Result<(CodeRequest<'_>, Value), Malform
 #[derive(Debug, Default)]
 pub struct SentList {
     request_id: String,
-    view_id: String,
+    /// The change the list was read of; none before a list was sent.
+    of: Option<Change>,
     paths: Vec<String>,
 }
 
+/// Which change a diff View shows. A View's id alone does not say: each
+/// checkout numbers its own, so two checkouts' Views share one.
+#[derive(Debug, Eq, PartialEq)]
+struct Change {
+    device_id: String,
+    checkout_path: String,
+    display_id: String,
+    committed: bool,
+}
+
+impl Change {
+    /// The change `view` shows; none for a View of anything else.
+    fn of(view: &LookView) -> Option<Self> {
+        (view.kind == DisplayKind::Diff).then(|| Self {
+            device_id: view.device_id.clone(),
+            checkout_path: view.checkout_path.clone(),
+            display_id: view.display_id.clone(),
+            committed: view.committed.unwrap_or(false),
+        })
+    }
+}
+
 impl SentList {
-    /// The path of file `file` of the list `list` of View `view_id`.
-    fn path(&self, list: &str, view_id: &str, file: usize) -> Option<&String> {
-        (self.request_id == list && self.view_id == view_id)
-            .then(|| self.paths.get(file))
+    /// The path of the file `request` names, when its list is this one and
+    /// `view`, as it stands now, shows the change the list was read of.
+    fn path(&self, request: &CodeRequest<'_>, view: &LookView) -> Option<&String> {
+        let of = self.of.as_ref()?;
+        (self.request_id == request.list && Change::of(view).as_ref() == Some(of))
+            .then(|| self.paths.get(request.file))
             .flatten()
     }
 }
@@ -585,7 +610,7 @@ pub fn open_code(
     let path = lists
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .path(request.list, &view.display_id, request.file)
+        .path(request, &view)
         .cloned();
     let task = tokio::spawn(async move {
         let code = match path {
@@ -701,7 +726,12 @@ async fn send(
 ) {
     let shown = Shown::of(view, reads);
     let answer = match shown {
-        Shown::Changes => changes(mobile, request_id, view, lists).await,
+        Shown::Changes => {
+            match read_changes(mobile, view, hide_core::PreparedChanges::read).await {
+                Ok(files) => return send_list(request_id, view, &files, lists, outlet).await,
+                Err(state) => result(request_id, &view.display_id, state),
+            }
+        }
         Shown::Page => match page_shot::take(mobile, view, IMAGE_CAP).await {
             Ok(shot) => {
                 let read = Read {
@@ -747,36 +777,35 @@ async fn send(
             }
         }
     };
-    // A change list is content too, and the one that is not sent in chunks.
-    let bytes = answer.to_string().len() + pace::envelopes(answer.to_string().len()) * FRAME_EXTRA;
-    if is_content(&answer)
-        && !outlet
-            .admits(request_id, &view.display_id, bytes as u64)
-            .await
-    {
-        return;
-    }
     outlet.answer(answer).await;
 }
 
-/// The change list of the View's checkout: names, statuses and line counts.
-/// What it names is kept, so the phone may ask for a file's lines.
-async fn changes(mobile: &Arc<Mobile>, request_id: &str, view: &LookView, lists: &Lists) -> Value {
-    match read_changes(mobile, view, hide_core::PreparedChanges::read).await {
-        Ok(files) => {
-            *lists.lock().unwrap_or_else(PoisonError::into_inner) = SentList {
-                request_id: request_id.to_owned(),
-                view_id: view.display_id.clone(),
-                paths: files
-                    .iter()
-                    .take(CHANGE_FILES)
-                    .map(|file| file.path.clone())
-                    .collect(),
-            };
-            changes_frame(request_id, &view.display_id, &files)
-        }
-        Err(state) => result(request_id, &view.display_id, state),
+/// Sends the change list of the View's checkout: names, statuses and line
+/// counts, content as a View's bytes are. What it names is kept once it goes,
+/// so the phone may ask for a file's lines.
+async fn send_list(
+    request_id: &str,
+    view: &LookView,
+    files: &[LookChange],
+    lists: &Lists,
+    outlet: &Outlet,
+) {
+    let frame = changes_frame(request_id, &view.display_id, files);
+    let size = frame.to_string().len();
+    let bytes = (size + pace::envelopes(size) * FRAME_EXTRA) as u64;
+    if !outlet.admits(request_id, &view.display_id, bytes).await {
+        return;
     }
+    *lists.lock().unwrap_or_else(PoisonError::into_inner) = SentList {
+        request_id: request_id.to_owned(),
+        of: Change::of(view),
+        paths: files
+            .iter()
+            .take(CHANGE_FILES)
+            .map(|file| file.path.clone())
+            .collect(),
+    };
+    outlet.answer(frame).await;
 }
 
 /// The changed lines of `path`, a file the View's change list named, as
@@ -1623,9 +1652,9 @@ mod tests {
     }
 
     /// The phone names a file of the list it was sent by its place, never a
-    /// path, and a place in any other list names nothing.
+    /// path.
     #[test]
-    fn a_file_is_named_by_its_place_in_the_list_sent_last() {
+    fn a_file_is_named_by_its_place_in_a_list() {
         let ask = json!({
             "type": "look_code", "request_id": "r-2", "thread": 12, "view_id": "d-1",
             "list": "r-1", "file": 1,
@@ -1658,16 +1687,78 @@ mod tests {
             assert_eq!(with("file", file), Some(Malformed::Invalid));
         }
         assert_eq!(with("list", json!("../r")), Some(Malformed::Invalid));
+    }
 
-        let sent = SentList {
-            request_id: "r-1".into(),
-            view_id: "d-1".into(),
-            paths: vec!["a.rs".into(), "b.rs".into()],
-        };
-        assert_eq!(sent.path("r-1", "d-1", 1), Some(&"b.rs".to_owned()));
-        assert_eq!(sent.path("r-1", "d-1", 2), None);
-        assert_eq!(sent.path("r-0", "d-1", 1), None);
-        assert_eq!(sent.path("r-1", "d-2", 1), None);
+    fn diff_of(checkout: &str) -> LookView {
+        let mut view = view("a.rs", DisplayKind::Diff);
+        view.checkout_path = checkout.into();
+        view.committed = Some(false);
+        view
+    }
+
+    fn changed(paths: &[&str]) -> Vec<LookChange> {
+        paths
+            .iter()
+            .map(|path| LookChange {
+                path: (*path).into(),
+                status: ChangedFileStatus::Modified,
+                added: Some(1),
+                removed: Some(0),
+            })
+            .collect()
+    }
+
+    /// A list opens the files of the change it was read of and of nothing
+    /// else: not of a View of the same id in another checkout or on another
+    /// device, of the other side of the change, or of another kind.
+    #[tokio::test]
+    async fn a_list_opens_only_the_files_of_its_own_change() {
+        let (frames, mut sent) = mpsc::channel(8);
+        let (outlet, lists) = (unmetered(&frames, &paced("r-1")), Lists::default());
+        let own = diff_of("/repo");
+        send_list("r-1", &own, &changed(&["a.rs", ".env"]), &lists, &outlet).await;
+        assert_eq!(sent_next(&mut sent).await["type"], "look_changes");
+        let sent = lists.lock().unwrap();
+        let ask = |list, file| CodeRequest { list, file };
+        assert_eq!(sent.path(&ask("r-1", 1), &own), Some(&".env".to_owned()));
+        assert_eq!(sent.path(&ask("r-1", 2), &own), None);
+        assert_eq!(sent.path(&ask("r-0", 1), &own), None);
+
+        let mut elsewhere = diff_of("/repo");
+        elsewhere.device_id = "mini".into();
+        let mut committed = diff_of("/repo");
+        committed.committed = Some(true);
+        let mut file = diff_of("/repo");
+        file.kind = DisplayKind::File;
+        let mut other = diff_of("/repo");
+        other.display_id = "d-2".into();
+        for view in [diff_of("/other"), elsewhere, committed, file, other] {
+            assert_eq!(sent.path(&ask("r-1", 1), &view), None, "{view:?}");
+        }
+    }
+
+    /// A list the day has no room for is not sent, so none of its files can
+    /// be named; the one the phone holds still stands.
+    #[tokio::test]
+    async fn a_list_the_day_has_no_room_for_names_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let budget = Arc::new(LookBudget::load(dir.path().join("views.json")));
+        let (frames, mut sent) = mpsc::channel(8);
+        let mut outlet = unmetered(&frames, &paced("r-1"));
+        outlet.budget = Some(Arc::clone(&budget));
+        let (lists, view) = (Lists::default(), diff_of("/repo"));
+        send_list("r-1", &view, &changed(&["a.rs"]), &lists, &outlet).await;
+        assert_eq!(sent_next(&mut sent).await["type"], "look_changes");
+        let _ = budget.charge(
+            crate::mobile::now_ms(),
+            crate::mobile::look_budget::DAY_BYTES,
+        );
+        send_list("r-2", &view, &changed(&["b.rs"]), &lists, &outlet).await;
+        assert_eq!(sent_next(&mut sent).await["state"], "budget_spent");
+        let sent = lists.lock().unwrap();
+        let ask = |list| CodeRequest { list, file: 0 };
+        assert_eq!(sent.path(&ask("r-2"), &view), None);
+        assert_eq!(sent.path(&ask("r-1"), &view), Some(&"a.rs".to_owned()));
     }
 
     #[test]

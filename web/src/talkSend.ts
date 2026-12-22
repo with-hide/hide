@@ -2,15 +2,15 @@
 // one of the conversation's messages. The words, the files and the quote leave the box only once the core took them; a
 // refusal keeps them and is said under the box.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { refusalText, stageDeskFiles } from "./attachments";
-import { postHead } from "./components/desk/post-menu";
+import { answeredElsewhere, withQuote } from "./components/desk/post-menu";
 import type { DeskAgentId, DeskMention } from "./desk";
 import { botBox, EMPTY_BOX, givenBack, isStartBox, startBox, threadBox, type DeskBox, type DeskDraft, type DeskSend, type ThreadStart } from "./deskBoxes";
 import { dropTrayFiles, keepSent, moveTray, outgoing, trayFiles, type ComposerTray } from "./deskComposer";
 import { deskSendRefusal } from "./deskBox";
 import { botTalkOn } from "./botTalk";
-import { quotedText } from "./deskQuote";
+import { answeredThread } from "./deskQuote";
 import { sentStart } from "./deskRoom";
 import { callDeskThreads, keptOnRefusal, type AskWay, type CallAnswer } from "./deskThreadCall";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -79,11 +79,13 @@ function joinReply(there: DeskBox, left: DeskBox): DeskBox {
   };
 }
 
-export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarget; tray: ComposerTray; /** The agent's name, for a refusal's words. */ agent: string | null; onSent: (way: SendWay) => void }) {
+export function useTalkSend({ target, tray, agent, last = null, onSent }: { target: TalkTarget; /** The newest item its conversation holds, which an answer sent elsewhere from it stands after. */ last?: number | null; tray: ComposerTray; /** The agent's name, for a refusal's words. */ agent: string | null; onSent: (way: SendWay) => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const [notice, setNotice] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const key = targetBox(target);
+  const lastItem = useRef(last);
+  lastItem.current = last;
   const thread = target.kind === "start" ? null : target.thread;
   const set = useUiStore.getState().setDeskBox;
   const sending = useUiStore((s) => s.deskBoxes[key]?.pending?.waiting ?? false) || resending;
@@ -132,6 +134,7 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       moveTray(key, to);
       useUiStore.getState().setDeskRoom((room) => sentStart(room, target.start, answer.value.thread));
     } else set(key, left);
+    if (sent.quote && call.thread !== undefined && call.thread === answeredThread(sent.quote)) useUiStore.getState().noteAnswered({ box: key, thread: call.thread, text: answeredElsewhere(sent.quote, t, outgoing(sent.draft).text), mentions: call.mentions, after: lastItem.current });
     onSent({ apart: call.start === "new", agent: call.continue_with });
   };
 
@@ -157,8 +160,11 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
   };
 
   /** Sends `words` the way `way` says; whether the core took them (false for a send that did not go). */
-  const send = async (words: DeskDraft = boxNow(key).draft, way: SendWay = {}): Promise<boolean> => {
+  const send = async (words: DeskDraft = boxNow(key).draft, asked: SendWay = {}): Promise<boolean> => {
     const now = boxNow(key);
+    // An answer to another thread's question goes there whichever key sent it, on that thread's own agent.
+    const answers = asked.spoken ? null : answeredThread(now.quote);
+    const way = answers === null ? asked : {};
     if (now.pending?.waiting || resending) return false;
     // A spoken turn is its words alone: the box's files, quote and kept files stay for the person's own send.
     const files = way.spoken ? [] : tray.outgoing();
@@ -192,11 +198,12 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       setNotice(refusalText(staged.refused, t));
       return false;
     }
-    const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
+    const text = quote ? withQuote(quote, t, i18n.language, out.text) : out.text;
     // The bots picked with `@`, by id, only to a core that takes them (PRD bot-to-bot-talk 3); an older one would refuse the field.
     const to = out.to.length > 0 && botTalkOn(useShellStore.getState().desk) ? out.to : [];
     // In a room, a message calling another bot opens a new thread under it that bot leads, as ⌘↵ opens one.
-    const place = target.kind === "thread" ? { thread: target.thread }
+    const place = answers !== null ? { thread: answers }
+      : target.kind === "thread" ? { thread: target.thread }
       : target.kind === "start" ? { bot: target.bot, start: target.start }
       : way.apart || to.length > 0 ? { bot: target.bot, start: "new" as const }
       : { bot: target.bot, source: "conversation" as const };

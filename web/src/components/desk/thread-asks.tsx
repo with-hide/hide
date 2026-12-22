@@ -54,6 +54,9 @@ function useTrayFold(several: boolean): [boolean, () => void] {
   return [open, () => setUnfolded(!open)];
 }
 
+/** A finger's height on the phone, reaching past the row's own room so the row stays as tall as its words. */
+const TOUCH_PRESS = "-my-sm min-h-(--size-touch-target) min-w-(--size-touch-target)";
+
 /** A row under a head: from the head's words, closer together than the heads (`py-xs`, a head's `py-sm`). */
 const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
 
@@ -86,7 +89,7 @@ const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
  * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
  * or alone, the tray standing while either has something to say.
  */
-export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSet, lit = null, gone = NO_GONE, views, running, tucked = true }: {
+export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSet, onAnswer, answering = null, lit = null, gone = NO_GONE, views, running, tucked = true }: {
   asks: readonly AskLine[];
   /**
    * Tucked behind the box's top edge, as over Desk's square box (the default); not over the phone's round reply field, whose
@@ -94,8 +97,12 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSe
    */
   tucked?: boolean;
   onGo: (ask: AskLine) => void;
-  /** 무시하기 and 되돌리기, as 내 차례 does it; without it (the phone, which puts no question away) a question has no `×`. */
+  /** 무시하기 and 되돌리기, as 내 차례 does it; without it (a computer that keeps no fold from a phone) a question has no `×`. */
   onSet?: (id: string, status: "open" | "dismissed") => void;
+  /** `답하기`: the box under the tray answers the question with its next message; without it a question offers none. */
+  onAnswer?: (ask: AskLine) => void;
+  /** The question the box answers now, whose row stays lit. */
+  answering?: string | null;
   lit?: string | null;
   /** The questions whose message the conversation no longer holds (`askPlace`). */
   gone?: ReadonlySet<string>;
@@ -125,7 +132,9 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSe
       ask={ask}
       inList={inList}
       away={isAway(ask.id)}
-      lit={lit === ask.id}
+      lit={lit === ask.id || answering === ask.id}
+      touch={!tucked}
+      onAnswer={onAnswer && !ask.answeredThere && !ask.untilAnswered ? () => onAnswer(ask) : null}
       gone={gone.has(ask.id)}
       onGo={() => onGo(ask)}
       onAway={onSet && !ask.untilAnswered ? () => putAway(ask) : null}
@@ -188,13 +197,16 @@ function asked(ask: AskLine): string | undefined {
  * it is led by `확인할 것`, as a head row is (`TrayLead`); in a list by its dot,
  * from the head's words' start (`GROUP_ROW`), the head above saying the rest.
  */
-function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
+function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, onBack }: {
   ask: AskLine;
   inList: boolean;
   away: boolean;
   lit: boolean;
   gone: boolean;
+  /** The phone's row, whose presses take a finger's height. */
+  touch: boolean;
   onGo: () => void;
+  onAnswer: (() => void) | null;
   /** 무시하기; null where a question cannot be put away here, its end column held empty. */
   onAway: (() => void) | null;
   onBack: () => void;
@@ -227,9 +239,10 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
           <>
             {gone ? <span className="px-xxs text-caption text-muted-foreground" data-desk-thread-ask-gone={ask.id}>{t("desk.asks.gone")}</span> : null}
             <AskedAgo at={ask.at_unix_ms} />
+            {onAnswer ? <Button variant="text" size="inline" className={cn("px-xxs text-caption", touch && TOUCH_PRESS)} onClick={onAnswer} data-desk-thread-ask-answer={ask.id}>{t("desk.asks.answer")}</Button> : null}
             {onAway ? (
               <Hint label={t("sessionWork.dismiss")}>
-                <Button variant="row-action" size="icon-xs" className={TRAY_END} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id} data-tray-end="dismiss">
+                <Button variant="row-action" size="icon-xs" className={cn(TRAY_END, touch && TOUCH_PRESS)} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id} data-tray-end="dismiss">
                   <XIcon aria-hidden="true" />
                 </Button>
               </Hint>

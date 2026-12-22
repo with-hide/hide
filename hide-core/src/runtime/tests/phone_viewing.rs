@@ -215,7 +215,7 @@ fn a_phone_reads_a_device_s_agent_while_it_has_it_open() {
 #[test]
 fn a_phone_that_shows_the_usage_has_it_read_with_no_window() {
     let mut runtime = runtime();
-    assert!(!runtime.usage_activity().shown);
+    assert!(!runtime.usage_activity().shown && !runtime.reads_usage_headless());
     let shows = |usage: bool| {
         serde_json::to_vec(&json!({
             "schema_version": SCHEMA_VERSION,
@@ -227,7 +227,9 @@ fn a_phone_that_shows_the_usage_has_it_read_with_no_window() {
     runtime.dispatch_json(&shows(true));
     let activity = runtime.usage_activity();
     assert!(activity.shown && activity.window_visible);
+    // What the reader's loop asks before it reads with no window attached.
+    assert!(runtime.reads_usage_headless());
     // A list from a daemon before it names no usage: none is shown.
     runtime.dispatch_json(&viewing(&[]));
-    assert!(!runtime.usage_activity().shown);
+    assert!(!runtime.usage_activity().shown && !runtime.reads_usage_headless());
 }

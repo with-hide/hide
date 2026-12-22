@@ -13,7 +13,7 @@ export function hasLimits(adapter: UsageAdapter): boolean {
 }
 
 export function accountWindows(adapter: UsageAdapter, cell: LimitCell | undefined): WindowKind[] {
-  return WINDOW_ORDER.filter((kind) => adapter.usage.limits[kind].support === "supported" && !["not_offered", "unreadable"].includes(limitWindow(cell, kind)?.outcome.state ?? ""));
+  return WINDOW_ORDER.filter((kind) => adapter.usage.limits[kind].support === "supported" && limitWindow(cell, kind)?.outcome.state !== "not_offered");
 }
 
 export function limitWindow(cell: LimitCell | undefined, kind: WindowKind): WindowReading | undefined {
@@ -79,7 +79,8 @@ export function windowPercent(window: WindowReading | undefined, now: number): n
 }
 export const SHORT_WINDOW: Record<WindowKind, string> = { five_hour: "5h", weekly: "7d", monthly: "mo" };
 export type UsageChip = { agent: string; window?: WindowKind; named: boolean; percent: number | null; state: string };
-/** Pins are shared core state. A missing agent reading collapses its pins into one dim mark. */
+/** Pins are shared core state. A missing agent reading collapses its pins into one dim mark;
+ * a window that could not be read in an agent's reading keeps its own numberless chip. */
 export function usageChips(rows: readonly Pick<AgentUsage, "agent" | "limits">[], prefs: UsagePreferences, now: number): UsageChip[] {
   return AGENT_ADAPTERS.flatMap<UsageChip>((adapter) => {
     if (!hasLimits(adapter) || prefs.hidden.includes(adapter.agent_cli)) return [];
@@ -90,7 +91,7 @@ export function usageChips(rows: readonly Pick<AgentUsage, "agent" | "limits">[]
     if (!cell || cell.state !== "reading") return [{ agent: adapter.agent_cli, named: false, percent: null, state: cell?.state ?? "loading" }];
     const windows = pins.flatMap((pin) => {
       const row = limitWindow(cell, pin.window);
-      return row && !["not_offered", "unreadable"].includes(row.outcome.state) ? [row] : [];
+      return row && row.outcome.state !== "not_offered" ? [row] : [];
     });
     return windows.map((window) => ({ agent: adapter.agent_cli, window: window.kind,
       named: windows.length > 1 || windowPercent(window, now) === null,

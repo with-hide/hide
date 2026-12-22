@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "../actions";
 import { ledgerScene } from "../gallery/usageHistorySceneData";
 import { clientI18n } from "../i18n/translator";
+import type { WindowOutcome } from "../generated/hided-ws";
 import type { SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
@@ -55,5 +56,27 @@ it("opens the Overview page on its Usage tab when no checkout is in front", asyn
   try {
     await vi.waitFor(() => expect(useUiStore.getState().screen?.kind).toBe("main"));
     expect(useUiStore.getState().mainView).toBe("usage");
+  } finally { await act(async () => root.unmount()); }
+});
+
+// UI_BEHAVIOR.md, Usage: a pinned window that could not be read stays as its named dim chip until a reading brings the number back.
+it("keeps a pinned week that could not be read as a chip that says Unavailable, and draws its number once read", async () => {
+  const show = (weekly: WindowOutcome) => useShellStore.setState({ connection: "live", rest: { ui_state: { usage: { pinned: [{ agent: "claude", window: "weekly" }], hidden: [] } } } as unknown as SnapshotRest,
+    usage: { nodes: [{ node: "local", history: null, agents: [{ agent: "claude", consumption: { state: "unsupported" }, limits: { state: "reading", freshness: "fresh", observed_at_ms: 1000, value: { windows: [
+      { kind: "five_hour", scope: { kind: "all" }, outcome: { state: "open", used_percent: 4, resets_at_s: 4_000_000_000 } }, { kind: "weekly", scope: { kind: "all" }, outcome: weekly },
+    ] } } }] }] } });
+  show({ state: "unreadable", cause: "format_changed" });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => { await clientI18n.changeLanguage("en"); root.render(<TooltipProvider><Usage actions={createActions(() => {})} /></TooltipProvider>); });
+    const chip = () => container.querySelector<HTMLElement>('[data-usage-chip="claude"]')!;
+    expect([chip().getAttribute("aria-label"), chip().textContent]).toEqual(["Claude Code, 7 days, Unavailable", "7d"]);
+    await act(async () => chip().click());
+    expect(document.querySelector('[data-usage-window-row="five_hour"]')).not.toBeNull();
+    expect(document.querySelector('[data-usage-window-row="weekly"]')).toBeNull();
+    await act(async () => show({ state: "open", used_percent: 62, resets_at_s: 4_000_000_000 }));
+    expect([chip().getAttribute("aria-label"), chip().textContent]).toEqual(["Claude Code, 7 days, 62%", "62%"]);
   } finally { await act(async () => root.unmount()); }
 });

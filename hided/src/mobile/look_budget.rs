@@ -58,9 +58,9 @@ impl Spent {
     /// count as this hour's.
     fn at(&mut self, now_ms: u64) -> u64 {
         let hour = now_ms / HOUR_MS;
-        let ahead: u64 = self.hours.split_off(&(hour + 1)).into_values().sum();
+        let ahead = sum(self.hours.split_off(&(hour + 1)).values());
         if ahead > 0 {
-            *self.hours.entry(hour).or_default() += ahead;
+            self.add(hour, ahead);
         }
         self.hours = self
             .hours
@@ -68,9 +68,19 @@ impl Spent {
         hour
     }
 
-    fn total(&self) -> u64 {
-        self.hours.values().sum()
+    fn add(&mut self, hour: u64, bytes: u64) {
+        let spent = self.hours.entry(hour).or_default();
+        *spent = spent.saturating_add(bytes);
     }
+
+    fn total(&self) -> u64 {
+        sum(self.hours.values())
+    }
+}
+
+/// A damaged file can hold any numbers, so no sum of them may overflow.
+fn sum<'a>(bytes: impl Iterator<Item = &'a u64>) -> u64 {
+    bytes.fold(0, |sum, bytes| sum.saturating_add(*bytes))
 }
 
 #[derive(Default)]
@@ -105,13 +115,13 @@ impl LookBudget {
     pub fn room_for(&self, now_ms: u64, bytes: u64) -> Result<(), u64> {
         let mut state = lock(&self.state);
         let hour = state.spent.at(now_ms);
-        let mut taken = state.spent.total() + bytes;
+        let mut taken = state.spent.total().saturating_add(bytes);
         if taken <= DAY_BYTES {
             return Ok(());
         }
         // The oldest hours leave first; a day from now all of them have.
         let opens = state.spent.hours.iter().find_map(|(hour, spent)| {
-            taken -= spent;
+            taken = taken.saturating_sub(*spent);
             (taken <= DAY_BYTES).then_some(hour + COUNTED_HOURS)
         });
         Err(opens.unwrap_or(hour + COUNTED_HOURS) * HOUR_MS)
@@ -123,8 +133,8 @@ impl LookBudget {
     pub fn charge(&self, now_ms: u64, bytes: u64) -> bool {
         let mut state = lock(&self.state);
         let hour = state.spent.at(now_ms);
-        *state.spent.hours.entry(hour).or_default() += bytes;
-        state.unsaved += bytes;
+        state.spent.add(hour, bytes);
+        state.unsaved = state.unsaved.saturating_add(bytes);
         let due = state.unsaved >= SAVE_EVERY;
         if due {
             state.unsaved = 0;
@@ -229,6 +239,29 @@ mod tests {
         assert!(after.room_for(opens - 1, 1).is_err());
         assert_eq!(after.room_for(opens, 1), Ok(()));
         assert!(!after.charge(opens, 1), "a small spend waits");
+    }
+
+    /// A damaged file's numbers close the Views for a day at most.
+    #[test]
+    fn a_damaged_count_overflows_nothing_and_ends_with_the_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let hour = 1_000 * 24;
+        std::fs::write(
+            store::views_path(dir.path()),
+            format!(
+                r#"{{"hours":{{"{}":{},"{hour}":{}}}}}"#,
+                hour - 1,
+                u64::MAX,
+                u64::MAX
+            ),
+        )
+        .unwrap();
+        let budget = budget(dir.path());
+        let now = hour * HOUR_MS;
+        let opens = budget.room_for(now, MIB).expect_err("spent");
+        let _ = budget.charge(now, u64::MAX);
+        assert!(opens <= now + DAY_MS + HOUR_MS);
+        assert_eq!(budget.room_for(now + DAY_MS + HOUR_MS, MIB), Ok(()));
     }
 
     /// A clock set back neither forgets what was spent nor keeps the Views

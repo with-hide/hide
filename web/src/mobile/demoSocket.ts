@@ -139,9 +139,12 @@ export class DemoSocket implements PhoneSocket {
       case "look_open":
         this.openLook(message.request_id, message.view_id);
         return;
-      case "look_code":
-        this.sendLook(message.request_id, message.view_id, "diff", CHANGES[message.file]!.hunks);
+      case "look_code": {
+        const change = CHANGES[message.file];
+        if (change) this.sendLook(message.request_id, message.view_id, "diff", change.hunks);
+        else this.later(ANSWER_MS, () => this.emit({ type: "look_result", request_id: message.request_id, view_id: message.view_id, state: "list_changed" }));
         return;
+      }
       case "look_seen":
         // The demo's bot threads made no Views.
         if ("thread" in message) return;

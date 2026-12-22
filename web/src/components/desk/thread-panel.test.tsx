@@ -2783,3 +2783,26 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     expect(scrolled.at(-1)).toContain("테스트 감시를 뒤에서 돌려 줘");
   });
 });
+
+it("answers a question of the tray from the box: its band, the question typed before the words, and the message drawn as the two", async () => {
+  const onAsk = vi.fn();
+  const { container, type, enter } = await mount(job, null, { asks: [{ id: "q1", text: "다시 돌릴까요?", at_unix_ms: 5 }], onAsk });
+  await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const click = (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
+  await click("[data-desk-thread-ask-answer]");
+  expect(container.querySelector("[data-desk-composer-frame] [data-answer-band]")?.textContent).toContain("다시 돌릴까요?");
+  await type("응, 돌려 줘");
+  await click("[data-answer-cancel]");
+  expect(container.querySelector("[data-answer-band]")).toBeNull();
+  expect(container.querySelector("textarea")!.value).toBe("응, 돌려 줘");
+  await click("[data-desk-thread-ask-answer]");
+  await enter();
+  const text = events.find((event) => event.kind === "thread_input")!.payload.text as string;
+  expect(text).toBe("> [Replied to a question] 다시 돌릴까요?\n\n응, 돌려 줘");
+  expect(container.querySelector("[data-answer-band]")).toBeNull();
+  const typed = { sessionUpdate: "user_message_chunk", content: { type: "text", text } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [typed], parts: {}, sessions: {} } }) }));
+  const line = container.querySelector<HTMLElement>('[data-desk-thread-line="user"]')!;
+  expect(line.querySelector("[data-desk-quote]")?.textContent).toBe("Replied to a question다시 돌릴까요?");
+  expect(line.querySelector("[data-desk-thread-words]")?.textContent).toBe("응, 돌려 줘");
+});

@@ -1,6 +1,6 @@
 # Words left in the terminal's input and the waiting line
 
-- Code: `web/src/sessionInput.ts`, `web/src/threadChoice.ts`, `web/src/components/desk/leftover-strip.tsx`, `hide-core/src/input_queue.rs`, `hide-core/src/runtime/input_queue.rs`
+- Code: `web/src/sessionInput.ts`, `web/src/sessionDrafts.ts`, `web/src/deskQuote.ts`, `web/src/answeredHere.ts`, `web/src/threadChoice.ts`, `web/src/components/desk/leftover-strip.tsx`, `hide-core/src/input_queue.rs`, `hide-core/src/runtime/input_queue.rs`
 - Index: [session-thread.md](../session-thread.md)
 
 ## Words left in the terminal's input
@@ -62,3 +62,21 @@ Each slot shows the value the session runs with by where it came from, one rule 
 A model the session records under another name than its list's (Claude Code's `claude-opus-5-5`, which the list's `opus` runs as) reads as that entry (`기본 · Opus 5.5`), and one no entry is reads as written.
 A Hide Bot thread's box bar, on the desktop and the phone, shows its model and effort by this rule (`web/src/threadChoice.ts`, `DeskThreadPage.choice`): what the thread picked reads alone, and a field it left to the agent reads `기본 · <model>` once a reply of its session ran with it, from the session's record that Hide Bot reads at each turn's first call and end ([ADR 0026, What a reply ran with](../../adr/0026-session-threads.md#what-a-reply-ran-with)); a new session, a profile switch, a failed read and a restart leave `기본` alone until a read proves it again.
 A slot Hide has no line for (omp's model, whose own command opens a menu or is sent as a prompt) shows its value read-only, and its hint says to change it in the terminal; an effort whose line names the model (Grok's) waits, with a hint, until the session's model is known.
+
+## Answering a question from the box
+
+`답하기` stands on each question of the `확인할 것` tray, over a session's box and a Hide Bot thread's, and on a question card at the foot of a bot's conversation, the desktop's and the phone's alike (operator 2026-12-22).
+A press puts the question over the words, `질문에 답하기` with its line in the question colour (`AnswerBand`), gives the box the keyboard and keeps what was written; the question's row or card stays lit, and the band's `✕` or Esc takes it out, the words staying.
+The desktop's band stands inside the box, at its top; the phone's stands over its field, where a quote does.
+The next message answers that question, so an agent that asked several reads which one is meant:
+
+- In a session the question is typed first, `> [질문에 답함] <question>` and a blank line, then the words; the message is drawn as the question over the words, and copying it or calling it back with ↑ takes the words alone (`sessionAnswer`, `splitSessionAnswer`).
+  The question is kept with the pane's words, goes with the send, and comes back with them when the pane refuses it.
+- In a Hide Bot thread it goes as `인용해 답글` does, headed `질문에 답함`; the bot's own question card is answered by it and keeps the words alone.
+- From a bot's conversation it goes to the thread that asked, not to the conversation: the band says `#n 질문에 답하기`, the line under the box says where it goes, and ⌘↵ sends it there too.
+  The answer is that thread's message; the conversation shows it at its foot, a press opening the thread, only until the conversation goes on (`answeredHere`).
+
+A question answered where it stands offers no `답하기`: an approval card, a mission's question, a session's question a thread lists (its row opens the session, whose own tray offers it), Hide's own question for using the screen, and an automation's call, whose two answers are Hide's.
+
+`×` puts a question away without answering it, on the tray and on the card at the conversation's foot; its line stays struck through with `되돌리기` while the conversation is drawn, and one being answered leaves the box.
+From the phone a thread's question goes as `bot_ask_fold`, and a session's as `session_ask_fold`, which names the row and the question while the computer names the session; each is offered only where the computer's hello says it takes it (`ask_fold`, `session_ask_fold`).
