@@ -16,7 +16,7 @@ import { startFixture, type AgentFixture } from "../../web/e2e/engine-fixture";
 import { aiSettingsFile, type Daemon } from "../../web/e2e/hided-fixture";
 import { endPaneHolders } from "../../web/e2e/pane-holders.mjs";
 import { afterCleanup, ownUntilWorkerExit } from "../../web/e2e/worker-owned";
-import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, fixtureToolPath, inheritedFixtureEnv, windowsProcessTree } from "../../web/e2e/platform-fixture";
+import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, fixtureToolPath, holderEnding, inheritedFixtureEnv } from "../../web/e2e/platform-fixture";
 import { SHOW_INACTIVE_SWITCH } from "../src/main/launchSwitches";
 import { FUSED_ELECTRON_ENV } from "./fused-env";
 
@@ -151,7 +151,7 @@ export function isolate(engine: IsolatedEngine, label: string): Isolated {
     for (const state of stoppedStates) {
       if (!fs.existsSync(path.join(state, "holders"))) continue;
       try {
-        endPaneHolders(state, process.platform === "win32" ? { endTree: (pid: number) => endWindowsProcesses(windowsProcessTree(pid)) } : {});
+        endPaneHolders(state, holderEnding);
       } catch (error) { errors.push(error); }
     }
     if (errors.length) throw new AggregateError(errors, `fixture cleanup incomplete; preserve ${root} and resolve the reported stop/unload failure`);

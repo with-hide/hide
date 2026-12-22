@@ -28,7 +28,8 @@
 #
 # A flaky test does not fail the lane: nextest's `ci` profile retries a failed
 # test once, and `tests` files the ones that passed their retry with
-# scripts/ci-flaky-report.py from its JUnit report.
+# scripts/ci-flaky-report.py from its JUnit report. Vitest retries nothing, so
+# a failed unit test fails `web`, whose own report steps name it.
 name: windows check lane
 
 on:
@@ -379,7 +380,7 @@ jobs:
           # The holder and its pinned ConPTY runtime, in the one script the
           # repeat lane calls too (docs/TESTING.md, "The repeat lane").
           . scripts/prepare-ignored-tests.sh
-          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & test(/^engine::contract::/)' --run-ignored only --no-capture
+          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & test(/^engine::contract::/)' --run-ignored only --success-output immediate --test-threads 1
       - name: A paired computer's node on this Windows host and the panes it starts
         # hided/tests/it/guest_node.rs (PRD device-connect-iroh D-77): the
         # node's launch contract, and its ignored Windows test, which starts
@@ -389,14 +390,14 @@ jobs:
         timeout-minutes: 15
         run: |
           . scripts/prepare-ignored-tests.sh
-          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'binary_id(hided::it) & test(/^guest_node::/)' --run-ignored all --no-capture
+          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'binary_id(hided::it) & test(/^guest_node::/)' --run-ignored all --success-output immediate --test-threads 1
       - name: Windows' own OpenSSH asks through Hide's askpass
         # hided/tests/it/system_ssh.rs (PRD system-ssh-device-link, B34): the
         # inbox ssh-keygen.exe reads a key's passphrase through `hide` as its
         # askpass, the same question ssh.exe asks at sign-in.
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         timeout-minutes: 5
-        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'binary_id(hided::it) & test(=system_ssh::windows_inbox_openssh_asks_through_hides_askpass)' --run-ignored only --no-capture
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'binary_id(hided::it) & test(=system_ssh::windows_inbox_openssh_asks_through_hides_askpass)' --run-ignored only --success-output immediate --test-threads 1
       - name: A core's stop and a device's removal end a dial through Windows' own ssh
         # hide-core/src/handle.rs (with-hide/hide-private#75): ssh.exe dials a
         # loopback listener that never sends the SSH greeting, and the core
@@ -404,7 +405,7 @@ jobs:
         # the device is removed.
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         timeout-minutes: 5
-        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & (test(=handle::tests::a_stopping_core_ends_a_dial_to_a_device_that_never_greets) | test(=handle::tests::removing_a_device_ends_its_dial_that_waits_for_a_greeting))' --no-capture
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & (test(=handle::tests::a_stopping_core_ends_a_dial_to_a_device_that_never_greets) | test(=handle::tests::removing_a_device_ends_its_dial_that_waits_for_a_greeting))' --success-output immediate --test-threads 1
       - name: Attribute a native listening port to its working directory
         # Cleanup must refuse an unreadable in-use check. This unchanged core
         # contract exposes the native read reason that a browser error lacks.
@@ -412,8 +413,8 @@ jobs:
         timeout-minutes: 5
         run: |
           status=0
-          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & test(=ports::tests::a_real_listener_is_found_and_attributed_to_the_directory_it_runs_in)' --no-capture || status=$?
-          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & test(=ports::tests::cleanup_keeps_a_checkout_in_use_when_a_listener_starts_through_another_spelling)' --no-capture || status=$?
+          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & test(=ports::tests::a_real_listener_is_found_and_attributed_to_the_directory_it_runs_in)' --success-output immediate --test-threads 1 || status=$?
+          bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-core) & kind(lib) & test(=ports::tests::cleanup_keeps_a_checkout_in_use_when_a_listener_starts_through_another_spelling)' --success-output immediate --test-threads 1 || status=$?
           exit "$status"
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
@@ -487,12 +488,47 @@ jobs:
         # Vitest stays here: its platform and process tests must run on Windows.
         env:
           WEB_UNIT_SHARD: ${{ matrix.shard }}/2
-        run: bash scripts/verify-web.sh web test --shard="$WEB_UNIT_SHARD"
+        # The JUnit report beside the config's own two reporters is what the
+        # report step below reads.
+        run: >-
+          bash scripts/verify-web.sh web test --shard="$WEB_UNIT_SHARD"
+          --reporter=default --reporter=./e2e/unit-failure-reporter.ts --reporter=junit --outputFile.junit=unit-report.xml
       - name: Desktop app unit suite
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' && matrix.shard == 1 }}
         timeout-minutes: 10
-        run: bash scripts/verify-web.sh desktop test
+        run: bash scripts/verify-web.sh desktop test --reporter=default --reporter=junit --outputFile.junit=unit-report.xml
       - name: Windows CLI install script tests
         if: ${{ !cancelled() && matrix.shard == 1 }}
         timeout-minutes: 5
         run: node --test site/tests/cli-install.test.mjs
+      - name: Mint the development issues token
+        # Development issues live in this repository (docs/TESTING.md,
+        # Flaky tests); the App's token reads this run and files them. A run
+        # without the App's key, such as a fork's, files nothing and stays green.
+        id: issues-token
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.HIDE_ISSUES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HIDE_ISSUES_APP_KEY }}
+          owner: with-hide
+          repositories: hide
+      - name: Report failed web unit tests
+        # Vitest retries nothing, so a failure is no proof of a flake: the
+        # step names each failed test on the job, and on main's push run files
+        # it too (docs/TESTING.md, Flaky tests).
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ steps.issues-token.outputs.token }}
+        run: python3 scripts/ci-flaky-report.py --suite web --junit web/unit-report.xml
+      - name: Report failed desktop unit tests
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ steps.issues-token.outputs.token }}
+        run: python3 scripts/ci-flaky-report.py --suite desktop --junit desktop/unit-report.xml

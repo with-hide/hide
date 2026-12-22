@@ -571,7 +571,6 @@
   "sidebar-shell.spec.ts › the window's top row names the device over the rail and the sidebar, and carries the Workspace's path and icons": 3.1,
   "sidebar-status.spec.ts › roots stay in one sidebar, open their children in place, and the header's tree button opens the tree": 7.8,
   "sidebar-tab-groups.spec.ts › 2-1-2 tab segments align every tab's guide with its rows, and no tab with agents draws a line": 15.4,
-  "sidebar-tab-groups.spec.ts › a named tab with no agent keeps its line and hint inside the sidebar at 240 and 292 in both themes": 5.6,
   "sidebar-tab-groups.spec.ts › the only tab of a checkout draws its segment with no guide and no line, named or not, and a second agent joins the segment": 9.2,
   "sidebar-width.spec.ts › the sidebar's edge drags between its bounds, lands once, survives a reload and resets on a double-click": 7.7,
   "skills-mcp-cli.spec.ts › an agent's add waits on the operator's confirm, and list, off, on and remove answer at once": 14.4,

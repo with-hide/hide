@@ -4563,6 +4563,7 @@ mod restart_tests {
             spoken: false,
             call: None,
             placed: false,
+            handing: false,
         };
         let mut stored = Stored::default();
         stored
@@ -4603,6 +4604,7 @@ mod restart_tests {
             spoken: false,
             call: None,
             placed: false,
+            handing: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4619,6 +4621,7 @@ mod restart_tests {
             spoken: false,
             call: None,
             placed: false,
+            handing: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

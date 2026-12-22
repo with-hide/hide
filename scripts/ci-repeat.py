@@ -70,8 +70,7 @@ so its file says nothing about which test changed: a known flaky test of it is
 left out when the pull request does not change its own lines, the `test` call
 Playwright lists it by (`web/scripts/e2e-test-lines.mjs`), and the `web-e2e`
 lane still runs it with its one retry (`leave_out_known_flaky_web`). A unit
-test file's tests are always repeated: the flaky report, which reads
-Playwright's and nextest's reports, files no issue for one.
+test file's tests are always repeated, whether or not an issue tracks one.
 
 The count job's listing builds the changed crates' tests once; it packs each
 target it listed into a nextest archive with the same cargo arguments

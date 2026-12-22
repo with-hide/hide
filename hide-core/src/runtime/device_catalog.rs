@@ -1118,6 +1118,7 @@ fn ask_repositories(
                 base_override: bases.get(root).and_then(|base| base.0.clone()),
                 remote_default: bases.get(root).and_then(|base| base.1.clone()),
                 reuse_unchanged: reuse.contains(root),
+                remeasure: Vec::new(),
             },
             WORKTREES_TIMEOUT,
         ) {

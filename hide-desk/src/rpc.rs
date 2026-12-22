@@ -5,7 +5,8 @@
 //! side sent, either to a caller waiting on [`Connection::call`] or as an
 //! [`Incoming::Reply`] carrying the tag [`Connection::send`] was given, and
 //! hands every request and notification the agent sends to the sink. Writes
-//! come from the one owner of the connection.
+//! come from the connection's owner and from a thread it starts to wait for
+//! one answer; the writer's lock keeps each message whole.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};

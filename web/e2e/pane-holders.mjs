@@ -6,8 +6,10 @@
 // whoever started the daemon its owner once the daemon is stopped: each holder
 // is the pid its record under `<state>/holders/records` names. On Unix a pid
 // counts as that holder only while its command line still names the record,
-// since a freed pid may belong to another process; Windows ends the holder's
-// tree as the caller lists it now. A holder ends its program when it goes (the
+// since a freed pid may belong to another process; Windows is given the pid
+// with the start time the record holds, for the same reason (a Windows
+// Defender process that took a closed pane's pid cannot be ended,
+// with-hide/hide#3656). A holder ends its program when it goes (the
 // pane's terminal hangs up). Leaked holders once used up every PTY of the
 // machine, so a clean end leaves nothing that names the state folder.
 // Plain JavaScript so the measurement runs it with Node; it has no
@@ -24,8 +26,9 @@ function records(stateDir) {
   if (!fs.existsSync(folder)) return [];
   return fs.readdirSync(folder).filter((name) => name.endsWith(".json")).map((name) => {
     const file = path.join(folder, name);
-    const record = JSON.parse(fs.readFileSync(file, "utf8"));
-    return { file, holder: record.holder?.pid, program: record.program?.pid };
+    // A Windows start time is past what a number holds exactly, so it is kept as written (`context`, Node 21 or newer).
+    const record = JSON.parse(fs.readFileSync(file, "utf8"), (key, value, context) => (key === "started" ? context.source : value));
+    return { file, holder: record.holder?.pid, started: record.holder?.started, program: record.program?.pid };
   }).filter((row) => row.holder !== undefined);
 }
 
@@ -52,15 +55,16 @@ export function holderStrays(stateDir) {
 }
 
 /**
- * Ends the holders of `stateDir` and their programs. `endTree(pid)` ends a
- * holder's process tree on Windows, where no command line is read. Throws,
+ * Ends the holders of `stateDir` and their programs. `endTree(pid, started)`
+ * ends a holder's process tree on Windows, where no command line is read; the
+ * process now under `pid` is the holder only if it started then. Throws,
  * naming `stateDir`, when one still runs after HOLDER_END_MS or, on Unix,
  * when anything still names the state folder's holders.
  */
 export function endPaneHolders(stateDir, { endTree } = {}) {
   const owned = [];
   if (endTree) {
-    for (const row of records(stateDir)) endTree(row.holder);
+    for (const row of records(stateDir)) endTree(row.holder, row.started);
   } else {
     for (const row of ownedHolders(stateDir)) {
       process.kill(row.holder, "SIGTERM");

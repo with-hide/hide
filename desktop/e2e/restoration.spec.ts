@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { closePane, focusPane, newTab, preparePaneInput, splitPane, withControl } from "../../web/e2e/daemon-actions";
 import { endPaneHolders } from "../../web/e2e/pane-holders.mjs";
-import { endWindowsProcesses, windowsProcessTree } from "../../web/e2e/platform-fixture";
+import { holderEnding } from "../../web/e2e/platform-fixture";
 import { enterWorkspace } from "../../web/e2e/wire";
 import { toPage } from "../src/main/wirePath";
 import { fitWindow, launchShell, startStack, test } from "./fixture";
@@ -44,7 +44,7 @@ test("failed terminals remain legible and keyboard reachable in a narrow native 
     });
     // The engine's panes end and are made again from what was saved, as a reboot does.
     expect(run.hide(["stop"]).status).toBe(0);
-    endPaneHolders(daemon.stateDir, process.platform === "win32" ? { endTree: (pid: number) => endWindowsProcesses(windowsProcessTree(pid)) } : {});
+    endPaneHolders(daemon.stateDir, holderEnding);
     run.env.SHELL = path.join(run.root, "no-such-shell");
     const launched = await launchShell(run.env);
     app = launched.app;

@@ -811,11 +811,10 @@ async fn a_restart_on_a_new_port_moves_hides_entry() {
 #[tokio::test]
 async fn an_unrecorded_entry_is_taken_back_when_it_is_this_daemons_or_its_target_is_gone() {
     let dir = tempfile::tempdir().unwrap();
-    let gone = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // Outside the ports a system hands out: one this test had let go was
+    // taken by a program that started beside it and answered there
+    // (with-hide/hide#4174).
+    let gone = 9;
     let fake = FakeTailscale::new(dir.path());
     fake.ready();
     fake.add_entry(DIRECT_PORT, &format!("http://127.0.0.1:{gone}"));

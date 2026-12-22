@@ -147,6 +147,17 @@ async function openCard(page: Page, number: number, fresh = true): Promise<Locat
   return card;
 }
 
+/**
+ * Shows an ended session row's buttons through the keyboard: they stand only
+ * while the pointer or the keyboard is on the row, and a part of the card that
+ * is read late moves the row out from under a still pointer, never from under
+ * the keyboard (with-hide/hide#4192).
+ */
+async function showButtons(row: Locator): Promise<void> {
+  await row.focus();
+  await expect(row.locator('[data-link-button="view"]')).toBeVisible();
+}
+
 async function chooseTheme(page: Page, theme: "light" | "dark"): Promise<void> {
   await page.keyboard.press(chord("settings"));
   await page.locator('[data-settings-tab="general"]').click();
@@ -204,11 +215,10 @@ test("a pull request's panel shows the sessions that made it and worked on it af
     await page.mouse.move(2, 998);
     await screenshot(page, "link-graph-panel-light");
 
-    // An ended row's buttons take the time's place on the pointer; View
+    // An ended row's buttons take the time's place; View
     // conversation opens that session's record as a desk tab (B9, B10,
     // B11; PRD sidebar-task-lens B47), and closing it comes back to the card.
-    await maker.hover();
-    await expect(maker.locator('[data-link-button="view"]')).toBeVisible();
+    await showButtons(maker);
     await expect(maker.locator('[data-link-button="resume"]')).toBeVisible();
     await maker.locator('[data-link-button="view"]').click();
     await expect(page.locator('[data-card] [data-session-record="lane"]')).toBeVisible({ timeout: 30_000 });
@@ -226,7 +236,7 @@ test("a pull request's panel shows the sessions that made it and worked on it af
     const gone = panel.locator('[data-link-session="s-gone"]');
     await expect(gone).toHaveAttribute("data-link-file", "missing", { timeout: 30_000 });
     await expect(gone.locator('[data-link-missing="s-gone"]')).toBeVisible();
-    await gone.hover();
+    await showButtons(gone);
     await expect(gone.locator('[data-link-button="resume"]')).toHaveAttribute("data-link-blocked", "links.why.file");
     await expect(gone.locator('[data-link-button="view"]')).toHaveAttribute("aria-disabled", "true");
 
@@ -235,7 +245,7 @@ test("a pull request's panel shows the sessions that made it and worked on it af
     await screenshot(page, "link-graph-panel-dark");
 
     // Resume starts that session in the branch's worktree, once (B12).
-    await maker.hover();
+    await showButtons(maker);
     await maker.locator('[data-link-button="resume"]').click();
     await expect(page.locator("[data-workspace-screen]")).toBeVisible({ timeout: 60_000 });
     expect(sent.get("agent_start_in_checkout")).toBe(1);
@@ -278,17 +288,12 @@ test(`a ${kind} archive resume keeps its selected source and uses the current co
     const panel = await openCard(page, 31);
     const archived = panel.locator(`[data-link-session="${id}"]`);
     await expect(archived).toBeVisible({ timeout: 60_000 });
-    // The line can show before the panel has its worktree, and a line's
-    // buttons show only under the pointer, so it is hovered once the panel
-    // has settled and Resume has a worktree to start in.
+    // The line can show before the panel has its worktree, which Resume starts in.
     await expect(panel.locator(`[data-pr-panel-worktree="${tree}"]`)).not.toHaveAttribute("data-removed", "true");
     await expect(panel.locator("[data-link-loading]")).toHaveCount(0, { timeout: 60_000 });
-    // The card's own parts settle first: a part that lands after the hover draws a line that moves the row under the pointer.
-    await expect(panel.locator('[data-pr-card-part-state="pending"]')).toHaveCount(0, { timeout: 60_000 });
     const resume = archived.locator('[data-link-button="resume"]');
     await expect(resume).toBeEnabled();
-    await archived.hover();
-    await expect(archived.locator('[data-link-button="view"]')).toBeVisible();
+    await showButtons(archived);
     await archived.locator('[data-link-button="view"]').click();
     await expect(page.locator('[data-card] [data-session-record="lane"]')).toBeVisible({ timeout: 30_000 });
     await screenshot(page, `${kind}-archive-record`);
@@ -296,10 +301,8 @@ test(`a ${kind} archive resume keeps its selected source and uses the current co
     await closeFrontCard(page);
     await expect(panel.locator(`[data-pr-panel-worktree="${tree}"]`)).not.toHaveAttribute("data-removed", "true");
     await expect(panel.locator("[data-link-loading]")).toHaveCount(0, { timeout: 60_000 });
-    // The card's own parts settle first: a failed part draws a line that moves the row under the pointer.
-    await expect(panel.locator('[data-pr-card-part-state="pending"]')).toHaveCount(0, { timeout: 60_000 });
     await expect(resume).toBeEnabled();
-    await archived.hover();
+    await showButtons(archived);
     await resume.click();
     await withControl(daemon, (control) => control.until((rest) => (rest.navigator as { agents?: { agent_kind?: string | null }[] }).agents?.some((row) => row.agent_kind === kind), `a ${kind} agent started`, 60_000));
     await expect.poll(() => fs.existsSync(path.join(engine.root, `${kind}-launches.jsonl`))).toBe(true);
