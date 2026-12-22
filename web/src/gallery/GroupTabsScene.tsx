@@ -13,7 +13,7 @@ import { WorkspaceScreen } from "../WorkspaceScreen";
 import { REFERENCE_FOLDS, sidebarStatusAxisScene } from "./sceneData";
 import { sceneParams } from "./SidebarScene";
 
-const STATES = ["work", "group", "tab", "narrow", "plain", "plain-start", "single"] as const;
+const STATES = ["work", "group", "tab", "narrow", "plain", "plain-start", "single", "terminal"] as const;
 function tabId(tab: Tab): string {
   if (tab.id === null) throw new Error("Group scene requires a real tab identity");
   return tab.id;
@@ -32,7 +32,12 @@ export function GroupTabsScene({ params }: { params: URLSearchParams }) {
     const ungrouped = { ...review, id: "hide:main:t4", sidebar: { number: 4, manual_name: null, named_by_operator: false }, panes: review.panes.slice(1) };
     review.panes = review.panes.slice(0, 1);
     checkout.tabs.push(ungrouped);
-    const plain = state === "plain" || state === "plain-start";
+    // Two tabs holding only terminals: one whose shell waits, one running a server (docs/ui-behavior/sidebar.md, the terminal tab line).
+    if (state === "terminal") {
+      const terminal = (id: string, number: number, program: string | null): Tab => ({ ...review, id, label: program ?? `Tab ${number}`, agent: null, panes: [{ ...review.panes[0]!, id: `${id}:pane` }], sidebar: { number, manual_name: null, named_by_operator: false, focused_pane_id: `${id}:pane`, program } });
+      checkout.tabs.push(terminal("hide:main:t5", 5, null), terminal("hide:main:t6", 6, "node"));
+    }
+    const plain = state === "plain" || state === "plain-start" || state === "terminal";
     const draft = state === "tab" || state === "narrow" || state === "plain-start";
     const empty = state === "group";
     const groups: AgentGroup[] = [{ id: null, name: null, tabs: plain ? checkout.tabs.map(tabId) : [ungrouped.id] }];
