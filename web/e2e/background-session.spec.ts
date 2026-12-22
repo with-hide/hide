@@ -56,8 +56,8 @@ test("a file a background session opens is to look at on the agent whose convers
     expect(opened.status, opened.out).toBe(0);
     const tasks = await showTasks(page);
     await expect(tasks.locator(`[data-task-row="${moved}"] [data-look-chip]`)).toContainText("day3.md");
-    const listed = await fixture.runAs(other)(["view", "list", "--json"]);
-    const view = (JSON.parse(listed.out).result.views as { view_id: string; openers: { pane_id?: string; here: boolean }[] }[])
+    const listed = await fixture.runAs(other)(["view", "list"]);
+    const view = (JSON.parse(listed.out).value.views as { view_id: string; openers: { pane_id?: string; here: boolean }[] }[])
       .find((one) => one.openers.length > 0);
     expect(view?.openers).toEqual([expect.objectContaining({ pane_id: moved, here: false })]);
     await screenshot(page, "background-session-view");
