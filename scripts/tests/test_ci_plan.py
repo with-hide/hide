@@ -1369,6 +1369,14 @@ class Workflows(unittest.TestCase):
                 with self.subTest(lane=lane, check=check):
                     self.assertTrue(any(check in line for line in ran), f"no job of {lane} runs {check}")
 
+    def test_policy_installs_the_toolchain_before_the_script_tests_run_beside_each_other(self):
+        steps = workflow_jobs("pr.yml")["policy"]["steps"]
+        runs = [step.get("run") for step in steps]
+        installed, suite = runs.index("rustc --version"), runs.index("python3 scripts/run-script-tests.py")
+        self.assertLess(installed, suite)
+        # Wherever the suite runs, the install ran.
+        self.assertEqual(steps[installed]["if"], steps[suite]["if"])
+
     def test_the_parts_of_the_split_lanes_leave_no_step_out(self):
         checks = workflow_jobs("pr.yml")["checks"]
         parts = checks["strategy"]["matrix"]["part"]

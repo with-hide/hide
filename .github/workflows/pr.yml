@@ -262,6 +262,14 @@ jobs:
         with:
           packages: zsh
           minutes: 3
+      - name: Install the pinned toolchain once
+        # Several script tests ask cargo for the workspace's crates, and run
+        # beside each other: the first `cargo` call makes rustup install the
+        # version `rust-toolchain.toml` pins, and several at once race its
+        # download (`rust.yml` and `repeat-run.yml` do the same).
+        if: github.event_name != 'merge_group' && needs.plan.outputs.body-only != 'true'
+        timeout-minutes: 5
+        run: rustc --version
       # A merge group runs the structural checks below and not the script
       # suite, which checks the scripts each pull request already ran it on;
       # main's push run runs it on the merge.
