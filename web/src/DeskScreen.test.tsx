@@ -355,15 +355,15 @@ describe("Hide Bot's room", () => {
   // room's box or a thread's reply box draws that box alone, never the conversation, its lines or the open thread's replies, and
   // the words are the store's draft all the same, so they stay through closing the thread and go with ↵.
   it("draws neither the conversation's messages and lines nor the open thread's replies on a key in either box, and keeps the words as the draft", async () => {
-    const replies: DeskItem[] = Array.from({ length: 2 }, (_, n) => ({ kind: "reply", id: n + 2, agent: "claude", text: `**Answer ${n}** with \`code\`\n\n\`\`\`ts\nconst at = ${n};\n\`\`\``, at_ms: n, state: "done", thought_ms: null, mentions: [], missions: [] }));
+    const replies: DeskItem[] = Array.from({ length: 6 }, (_, n) => ({ kind: "reply", id: n + 2, agent: "claude", text: `**Answer ${n}** with \`code\`\n\n\`\`\`ts\nconst at = ${n};\n\`\`\``, at_ms: n, state: "done", thought_ms: null, mentions: [], missions: [] }));
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread(replies));
-    const others = Array.from({ length: 3 }, (_, n) => ({ ...threadRowOf(thread(), rev), number: n + 2, unread: true, mark: "done" as const, title: `post ${n + 2}`, text: `post ${n + 2}` }));
+    const others = Array.from({ length: 11 }, (_, n) => ({ ...threadRowOf(thread(), rev), number: n + 2, unread: true, mark: "done" as const, title: `post ${n + 2}`, text: `post ${n + 2}` }));
     const listed = [threadRowOf(body!, rev), ...others];
     await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed } }));
     await settle();
-    expect(document.body.querySelectorAll("[data-desk-line]")).toHaveLength(4);
-    expect(document.body.querySelectorAll(`${OPEN} [data-markdown-text]`).length).toBeGreaterThanOrEqual(2);
+    expect(document.body.querySelectorAll("[data-desk-line]")).toHaveLength(12);
+    expect(document.body.querySelectorAll(`${OPEN} [data-markdown-text]`).length).toBeGreaterThanOrEqual(6);
     const roomBox = () => document.body.querySelector<HTMLElement>("[data-desk-chat-drop] [data-desk-composer-input]")!;
     const typeIn = async (box: () => HTMLElement, text: string) => {
       for (let at = 1; at <= text.length; at += 1) {
@@ -377,11 +377,11 @@ describe("Hide Bot's room", () => {
     const enter = (at: string) => press(`${at} [data-desk-composer-dimmed]`);
     await enter("[data-desk-chat-drop]");
     const before = { ...drawn };
-    await typeIn(roomBox, "go");
-    expect(held(ROOM)?.draft.text).toBe("go");
+    await typeIn(roomBox, "deploy it");
+    expect(held(ROOM)?.draft.text).toBe("deploy it");
     await enter(OPEN);
-    await typeIn(replyBox, "답장");
-    expect(replyDraft().text).toBe("답장");
+    await typeIn(replyBox, "한글 답장");
+    expect(replyDraft().text).toBe("한글 답장");
     expect(drawn, "no message, line or reply was drawn again by a key").toEqual(before);
     // The seat preload heard each box start once, not each key, and the conversation's let go as it dimmed (R-103).
     expect(sent("desk_typing")).toEqual([{ thread: TALK, typing: true }, { thread: TALK, typing: false }, { thread: 1, typing: true }]);
@@ -392,18 +392,18 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(OPEN)).toBeNull();
     // With the thread closed, one thread's own change draws its line again, and no other.
     const once = drawn.lines;
-    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed.map((row) => (row.number === 3 ? { ...row, title: "post 3 renamed", text: "post 3 renamed" } : row)) } }));
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed.map((row) => (row.number === 5 ? { ...row, title: "post 5 renamed", text: "post 5 renamed" } : row)) } }));
     await settle();
-    expect(document.body.querySelector("[data-desk-line='3']")?.textContent).toContain("post 3 renamed");
+    expect(document.body.querySelector("[data-desk-line='5']")?.textContent).toContain("post 5 renamed");
     expect(drawn.lines - once, "only the changed line was drawn again").toBe(1);
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
     await settle();
-    expect(replyBox().textContent).toBe("답장");
-    expect(roomBox().textContent).toBe("go");
+    expect(replyBox().textContent).toBe("한글 답장");
+    expect(roomBox().textContent).toBe("deploy it");
     // ↵ sends the words the box holds.
     await act(async () => { replyBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
     await settle();
-    expect(posts()).toEqual([expect.objectContaining({ thread: 1, text: "답장" })]);
+    expect(posts()).toEqual([expect.objectContaining({ thread: 1, text: "한글 답장" })]);
   });
 
   it("leaves the room when Hide Bot is switched off in front (B41, B44)", async () => {
