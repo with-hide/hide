@@ -1618,10 +1618,12 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
         .expect("the start is prepared");
     // As every start into a shell is sent: a program the shell's own startup
     // or prompt runs for a moment holds the terminal, and the start is asked
-    // again once it has ended (with-hide/hide#3758).
+    // again once it has ended (with-hide/hide#3758). The node says whether the
+    // shell reads keys yet, since the line can be longer than a terminal keeps.
+    let node = hide_node::Local::new(Some(built.home.clone()));
     crate::agent_start::start_at_shell_checked(
         engine,
-        None,
+        Some(&node),
         "c-locale",
         crate::agent_start::ShellStart::Plain,
         &start,
