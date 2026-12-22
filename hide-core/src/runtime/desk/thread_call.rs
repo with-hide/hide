@@ -1459,10 +1459,11 @@ impl Runtime {
         }
         // A guest's seat and a leaving bot's thread stand on no screen, so no
         // box of a window or a phone stops them.
-        let shown =
-            self.desk.threads.line(thread).is_some_and(|line| {
-                line.listed() && !self.desk.bots.leaving(line.bot.as_deref())
-            });
+        let shown = self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.listed() && !self.desk.bots.leaving(line.bot.as_deref()));
         if !shown || self.desk.threads.body(thread).is_none() {
             return Err("thread_not_found".into());
         }
