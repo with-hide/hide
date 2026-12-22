@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { anchoredScroll, clampZoom, registerViewerZoom, stepZoom, wheelZoomFactor, type Layout, type Point, type Size } from "./viewerZoom";
+import { anchoredScroll, clampZoom, MIN_VIEWER_ZOOM, registerViewerZoom, stepZoom, wheelZoomFactor, type Layout, type Point, type Size } from "./viewerZoom";
 
 /** The content laid out at a zoom for a viewport, or null while the viewer cannot lay it out yet. */
 export type LayoutAt = ((zoom: number, viewport: Size) => Layout) | null;
@@ -26,9 +26,9 @@ export type ViewerZoom = {
 /**
  * `displayId` names the View display whose text-size commands zoom this
  * viewer; a viewer outside every display, such as a conversation's picture
- * opened large, passes null and zooms by pinch and Ctrl wheel alone.
+ * opened large, passes null and zooms by pinch and Ctrl wheel alone. `least` is the smallest factor of the fit it zooms to.
  */
-export function useViewerZoom(displayId: string | null, layoutAt: LayoutAt): ViewerZoom {
+export function useViewerZoom(displayId: string | null, layoutAt: LayoutAt, least = MIN_VIEWER_ZOOM): ViewerZoom {
   const [scroller, scrollerRef] = useState<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<Size | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -51,7 +51,7 @@ export function useViewerZoom(displayId: string | null, layoutAt: LayoutAt): Vie
   /** Zooms to `next` keeping the content under `pointer` (the viewport's middle when null) where it is. */
   const zoomTo = useCallback((next: number, pointer: Point | null) => {
     const { zoom: now, viewport: size, layoutAt: lay } = latest.current;
-    const target = clampZoom(next);
+    const target = Math.max(least, clampZoom(next));
     if (!scroller || !size || !lay || target === now) return;
     const at = pointer ?? { x: size.width / 2, y: size.height / 2 };
     const scroll = anchoredScroll(lay(now, size), lay(target, size), { x: scroller.scrollLeft, y: scroller.scrollTop }, at, size);
@@ -60,7 +60,7 @@ export function useViewerZoom(displayId: string | null, layoutAt: LayoutAt): Vie
     flushSync(() => setZoom(target));
     scroller.scrollLeft = scroll.x;
     scroller.scrollTop = scroll.y;
-  }, [scroller]);
+  }, [scroller, least]);
 
   const ready = layout !== null;
   useEffect(() => {

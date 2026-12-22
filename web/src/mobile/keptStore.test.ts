@@ -87,6 +87,24 @@ describe("how much is kept", () => {
     await keep("v5", text("small"), NOW + 9, B);
     expect((await onDisk()).heads).toHaveLength(5);
   });
+
+  it("refuses one larger than all it keeps, with no other going for it and the copy before it staying", async () => {
+    await keep("other", text("other"));
+    await keep("grown", text("small"), NOW - 1);
+    await keep("grown", text("x".repeat(store.KEPT_BYTES)));
+    expect((await store.listKept(A)).map((one) => one.row.id)).toEqual(["other", "grown"]);
+    expect((await store.readKept(A, PANE, "grown"))!.content).toEqual(text("small"));
+  });
+});
+
+it("tries the pairing's keys again after a derivation that failed", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const derive = vi.spyOn(crypto.subtle, "deriveKey").mockRejectedValueOnce(new Error("busy"));
+  await keep("a", text("a"));
+  expect(await store.listKept(A)).toEqual([]);
+  expect(derive).toHaveBeenCalled();
+  await keep("a", text("a"));
+  expect(await store.listKept(A)).toHaveLength(1);
 });
 
 describe("when a kept View goes", () => {

@@ -272,7 +272,7 @@ function Tile({ row }: { row: LookRow }) {
  * what 다시 asks again, the View's own read when not given (a sent file's is its own, `openSentFile`); `onPage` is told which page of a
  * PDF is on screen.
  */
-export function LookViewer({ row, content, refreshing, onRetry = retryLook, onPage }: { row: Pick<LookRow, "name" | "kind" | "url" | "public" | "outside">; content: LookContent; refreshing: boolean; onRetry?: () => void; onPage?: (page: PdfPage) => void }) {
+export function LookViewer({ row, content, refreshing, onRetry = retryLook, onPage }: { row: Pick<LookRow, "name" | "kind" | "url" | "public" | "outside">; content: LookContent; refreshing: boolean; onRetry?: () => void; onPage?: (page: PdfPage | null) => void }) {
   const { t } = useInterfaceTranslation();
   const word = useKindWord()(row);
   const connected = usePhone((s) => s.connected);

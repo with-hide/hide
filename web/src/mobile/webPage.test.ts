@@ -53,6 +53,13 @@ it.each([["unavailable", [URL_]], ["refused_address", [URL_]], ["busy", []]] as 
   await vi.waitFor(() => expect(outside).toEqual(left));
 });
 
+it("falls back, and throws at no one, for an address that is none", async () => {
+  bridge(["openWeb"]);
+  expect(() => openWebPage("https://")).not.toThrow();
+  await vi.waitFor(() => expect(outside).toHaveLength(1));
+  expect(calls).toEqual([]);
+});
+
 it("changes nothing a parser reads: an address already spelled is the same address", () => {
   expect(nativeAddress("https://example.com/a%7Cb?x=%5E")).toBe("https://example.com/a%7Cb?x=%5E");
 });

@@ -28,7 +28,9 @@ export function openWebPage(address: string): void {
     openOutside(address);
     return;
   }
-  openWeb(nativeAddress(address)).catch((error: unknown) => {
+  // An address that is none fails as a refused one does.
+  const opened = async () => openWeb(nativeAddress(address));
+  opened().catch((error: unknown) => {
     const code = nativeCode(error);
     // Something already covers the page: the press was a second one on the same thing.
     if (code === "busy") return;

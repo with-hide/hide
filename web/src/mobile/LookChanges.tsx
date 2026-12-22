@@ -19,6 +19,8 @@ type Changes = Extract<LookContent, { state: "changes" }>;
 export function ChangesBody({ content }: { content: Changes }) {
   const { t } = useInterfaceTranslation();
   const sendsCode = usePhone((s) => s.looksCode);
+  // Only a computer that said hello can be one from before the lines; one out of reach has said nothing yet.
+  const connected = usePhone((s) => s.connected);
   // By its path, so a list read again keeps the files the reader opened wherever they stand in the new one.
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(content.files.slice(0, 1).map((file) => file.path)));
   if (content.count === 0) {
@@ -65,7 +67,7 @@ export function ChangesBody({ content }: { content: Changes }) {
       {content.count > content.files.length ? (
         <p className="px-lg pt-sm pb-md text-body text-muted-foreground">{t("mobile.look.moreFiles", { count: content.count - content.files.length })}</p>
       ) : null}
-      {sendsCode || Object.keys(content.code).length > 0 ? null : (
+      {!connected || sendsCode || Object.keys(content.code).length > 0 ? null : (
         <p className="m-lg flex items-start gap-sm rounded-md bg-card px-md py-md text-body leading-relaxed text-subtle-foreground" data-phone-look-code-on-mac="true">
           <LaptopIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0" />
           <span className="min-w-0 break-keep">{t("mobile.look.codeOnMac")}</span>

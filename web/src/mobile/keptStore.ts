@@ -47,7 +47,10 @@ function keysOf(by: KeptBy): Promise<Keys> {
     ]);
     return { seal, name };
   })();
-  derived = { by, keys };
+  const held = { by, keys };
+  derived = held;
+  // A derivation that failed is tried again on the next ask.
+  keys.catch(() => { if (derived === held) derived = null; });
   return keys;
 }
 
@@ -173,7 +176,10 @@ export function overLimit(heads: readonly Pick<Head, "id" | "at" | "bytes">[], n
   return gone;
 }
 
-/** Keeps a View as it is drawn now, in place of the copy before it. Nothing for content that is not kept (`keepable`). */
+/**
+ * Keeps a View as it is drawn now, in place of the copy before it. Nothing for content that is not kept (`keepable`), nor for one
+ * larger than all this phone keeps, which takes no other's room and leaves the copy before it.
+ */
 export function keepLook(by: KeptBy, look: KeptLook): Promise<void> {
   const content = keepable(look.content);
   if (!content) return Promise.resolve();
@@ -186,6 +192,7 @@ export function keepLook(by: KeptBy, look: KeptLook): Promise<void> {
     const head = await seal(keys, boundTo("head", record), encoder.encode(JSON.stringify(row)));
     const body = await seal(keys, boundTo("body", record), packed(content));
     const bytes = head.data.byteLength + body.data.byteLength;
+    if (bytes > KEPT_BYTES) return;
     await within<void>("readwrite", (heads, bodies) => {
       heads.getAll().onsuccess = (event) => {
         const others = (event.target as IDBRequest<Head[]>).result.filter((one) => one.id !== record.id);

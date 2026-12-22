@@ -10,6 +10,7 @@ import { Landing, DeviceIdentity } from "./Landing";
 import { scanInApp } from "./ScanQr";
 import { AddScreen, FirstScreen, StartSettings, type StartError } from "./StartScreens";
 import { ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, JOINED_PROTOCOL_KEY, knownProtocol, MAX_HOSTS, type PairedHost } from "./hosts";
+import { sweepKept } from "./keptStore";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { RELAY_URL, relayReady, takePairing } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
@@ -68,7 +69,12 @@ function Loader() {
     // A pairing link that arrives while the list is read wins over opening a computer by itself.
     let paired = false;
     const hosts = pairing.then((qr) => { if (qr) { paired = true; setPair(qr); } }, () => { paired = true; setError("qrError"); })
-      .then(() => hostStore().list());
+      .then(() => hostStore().list())
+      .then((saved) => {
+        // Here too: a phone left with no computer opens no bundle, which sweeps as it opens one.
+        void sweepKept(saved.filter((host) => host.credential).map((host) => host.room));
+        return saved;
+      });
     // Read the native launch intent alongside the saved computers. A notification chooses its computer in this
     // loader, rather than loading the start page a second time after it has already painted another destination.
     let ready!: () => void;

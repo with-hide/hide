@@ -1218,6 +1218,53 @@ it("draws the desktop's tray over a thread's box and opens its View full screen 
   }
 });
 
+// mission-177: a thread's results stand under the replies whose turns opened them, from the thread's own 볼 것 list, a press opening the
+// one viewer whose back is the thread, and a page of the internet outside; one its sessions closed leaves the thread and this phone.
+it("stands a thread's results under the reply that opened them, opens each and comes back to the thread, and lets go of a closed one", async () => {
+  const { IDBFactory } = await import("fake-indexeddb");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const { q, all, serve, click, answer, unmount } = await connect();
+  const { keepLook, listKept } = await import("./keptStore");
+  const { TEST_QR } = await import("./pairingPage");
+  const clicked: string[] = [];
+  const sent = () => (FakeSocket.instances.at(-1)!.sent as Record<string, unknown>[]);
+  try {
+    localStorage.setItem("hide.phone.installed-hint", "seen");
+    await serve({ type: "paired", credential: "phone-credential", phone_id: "phone-a", name: "Phone" });
+    const made = { outputs: [{ id: "v1", kind: "doc" as const, label: "plan.md", seen: false }, { id: "v2", kind: "page" as const, label: "Guide", seen: false }] };
+    await serve({ ...BOTS, rows: [row(12, { made })] } as ServerFrame);
+    await click("[data-phone-bot-ask] button");
+    const reply = (id: number, at_ms: number) => ({ kind: "reply" as const, id, agent: "claude" as const, text: `reply ${id}`, at_ms, state: "done" as const, sessions: [], missions: [] });
+    await answer({ ok: true, value: { ...page(), row: row(12, { made }), items: [reply(50, NOW - 60_000), reply(51, NOW - 20_000)], more: false } satisfies PhoneThreadPage });
+    const plan = { id: "v1", kind: "doc" as const, name: "plan.md", unseen: true, at: NOW, opened: NOW - 70_000 };
+    await serve({ type: "looks", thread: 12, views: [plan, { id: "v2", kind: "page", name: "Guide", unseen: true, at: NOW, opened: NOW - 30_000, url: "https://docs.example.com/", public: true }], omitted: 0 });
+    // Each under its own reply: the first turn's before the second reply's words, the second's after them.
+    const order = [...q("[data-desk-chat]")!.querySelectorAll<HTMLElement>("[data-phone-turn-look], [data-desk-thread-line='agent'], [data-conversation-text]")].map((one) => one.dataset.phoneTurnLook ?? one.textContent);
+    expect(order.filter((one, at) => order.indexOf(one) === at)).toEqual(["reply 50", "v1", "reply 51", "v2"]);
+    await click('[data-phone-turn-look="v1"]');
+    expect(sent().filter((message) => message.type === "look_open").at(-1)).toMatchObject({ thread: 12, view_id: "v1" });
+    expect(q("[data-phone-look-pager]")!.getAttribute("data-phone-look-pager")).toBe("1/2");
+    // Back is the thread it was pressed in, not the list.
+    await click('[data-phone-back="thread"]');
+    expect(q("[data-phone-thread-looks]")).toBeNull();
+    expect(all("[data-phone-turn-look]")).toHaveLength(2);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicked.push(this.href); });
+    await click('[data-phone-turn-look="v2"]');
+    expect(clicked).toEqual(["https://docs.example.com/"]);
+    expect(sent().at(-1)).toMatchObject({ type: "look_seen", thread: 12, view_id: "v2" });
+    expect(q("[data-phone-viewing]")).toBeNull();
+    // Its sessions closed them all: the row says so, and the copy this phone kept goes with the rows.
+    const by = { room: TEST_QR.room, credential: "phone-credential" };
+    await keepLook(by, { scope: { thread: 12 }, row: plan, content: { state: "text", markdown: false, text: "plan", truncated: false }, at: Date.now() });
+    expect(await listKept(by)).toHaveLength(1);
+    await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);
+    expect(all("[data-phone-turn-look]")).toHaveLength(0);
+    await vi.waitFor(async () => expect(await listKept(by)).toEqual([]));
+  } finally {
+    await unmount();
+  }
+});
+
 // with-hide/hide issue 3838: whatever the thread asks stands in its tray, the value its dot reads: a session's call, which opens nothing
 // on the phone (B40), and a mission's question, which opens its mission page, there being no mission card over the phone's box.
 it.each([

@@ -4,6 +4,7 @@
 import { expect, type Page } from "@playwright/test";
 import { pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
+import { unchangedForFrames } from "./wait";
 import { screenshot } from "./wire";
 
 test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: true, isMobile: true });
@@ -31,8 +32,8 @@ test("a turn's results open from its words in one viewer, page through a PDF and
   await page.mouse.wheel(0, -60);
   const fromEnd = () => box.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
   await expect.poll(fromEnd).toBeGreaterThan(30);
-  // The wheel's glide has come to rest: two readings a few frames apart agree.
-  await expect.poll(async () => (await fromEnd()) - await box.evaluate((element) => new Promise<number>((done) => setTimeout(() => done(element.scrollHeight - element.clientHeight - element.scrollTop), 120)))).toBe(0);
+  // The wheel's glide has come to rest.
+  await unchangedForFrames(page, fromEnd);
   // From the conversation's own top: what is seen by then may change the lines around it.
   const place = async () => (await rows.first().boundingBox())!.y - (await box.boundingBox())!.y;
   const before = await place();

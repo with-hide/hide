@@ -36,7 +36,7 @@ import { asksIn, seatBot } from "../botTalk";
 import { deskAskItem } from "../ownAsks";
 import { askedOnDevice, workUnheard } from "../deviceBots";
 import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
-import { answerMission, answerMissionNow, askTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
+import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
 import { LookCards, lookOutputs } from "./Looks";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
@@ -193,9 +193,12 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   // again when its row says they moved or the connection came back.
   const connected = usePhone((s) => s.connected);
   const madeKey = outputs?.length ? outputs.map((output) => `${output.id}:${Number(output.seen)}`).join(" ") : null;
+  const known = row !== null;
   useEffect(() => {
-    if (connected && thread !== null && madeKey !== null) askTalkLooks(thread);
-  }, [connected, thread, madeKey]);
+    if (!connected || thread === null || !known) return;
+    if (madeKey !== null) askTalkLooks(thread);
+    else noTalkLooks(thread);
+  }, [connected, thread, known, madeKey]);
   const listed = usePhone((s) => (s.talkLooks?.thread === thread ? (s.talkLooks.looks?.rows ?? null) : null));
   const underReply = useMemo(() => (listed && madeKey !== null ? looksByReply(items, listed, olderMore) : null), [items, listed, olderMore, madeKey]);
   const withLooks = useMemo<MessageLines | undefined>(() => {

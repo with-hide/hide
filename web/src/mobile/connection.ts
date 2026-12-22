@@ -834,6 +834,14 @@ export function openThreadLooks(thread: number): void {
   send({ type: "thread_looks", thread });
 }
 
+/** A thread's row says its sessions have no View open: nothing of it is listed, and nothing kept of it stays. */
+export function noTalkLooks(thread: number): void {
+  const { talkLooks } = usePhone.getState();
+  if (talkLooks?.thread === thread && talkLooks.looks?.rows.length) patch({ talkLooks: { thread, looks: { rows: [], omitted: 0 } } });
+  const by = keptBy();
+  if (by) void dropUnlisted(by, { thread }, []);
+}
+
 /** The conversation on screen reads its Views, which its replies draw theirs from, and again when its row says they moved. */
 export function askTalkLooks(thread: number): void {
   if (usePhone.getState().talkLooks?.thread !== thread) patch({ talkLooks: { thread, looks: null } });

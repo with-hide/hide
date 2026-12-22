@@ -16,10 +16,10 @@ const DOUBLE_TAP = 2.5;
 
 const note = (message: string) => console.warn("phone.pdf", { message });
 
-export function PdfBody({ name, bytes, loading, failed, onPage }: { name: string; bytes: Uint8Array; loading: ReactNode; failed: ReactNode; onPage?: (page: PdfPage) => void }) {
+export function PdfBody({ name, bytes, loading, failed, onPage }: { name: string; bytes: Uint8Array; loading: ReactNode; failed: ReactNode; /** Told which page is in the middle of the screen, and null once none is drawn: another View opened, or a page that could not be. */ onPage?: (page: PdfPage | null) => void }) {
   const { t } = useInterfaceTranslation();
   const { pdf, failed: unreadable } = usePdfDocument(bytes);
-  // Each page at the screen's width, whatever its own size: the desktop's fit stops at half a page's size, which a slide is wider than.
+  // Never smaller than the width it opens at. Each page at the screen's width, whatever its own size: the desktop's fit stops at half a page's size, which a slide is wider than.
   const layoutAt = useMemo<LayoutAt>(
     () => (pdf ? (zoom, viewport) => columnLayout(pdf.sizes.map((size) => {
       const scale = (Math.max(1, viewport.width - 2 * GUTTER) / size.width) * zoom;
@@ -27,7 +27,7 @@ export function PdfBody({ name, bytes, loading, failed, onPage }: { name: string
     }), viewport, "top") : null),
     [pdf],
   );
-  const { zoom, layout, viewport, scroller, scrollerRef, zoomTo } = useViewerZoom(null, layoutAt);
+  const { zoom, layout, viewport, scroller, scrollerRef, zoomTo } = useViewerZoom(null, layoutAt, 1);
   const undrawn = usePdfPages(pdf, scroller, layout, note, PHONE_LIMITS);
   usePinch(scroller, zoom, zoomTo);
   const total = pdf?.pages.length ?? 0;
@@ -41,14 +41,17 @@ export function PdfBody({ name, bytes, loading, failed, onPage }: { name: string
     };
     tell();
     scroller.addEventListener("scroll", tell, { passive: true });
-    return () => scroller.removeEventListener("scroll", tell);
+    return () => {
+      scroller.removeEventListener("scroll", tell);
+      onPage(null);
+    };
   }, [scroller, layout, viewport, onPage, total]);
   if (unreadable || undrawn) return failed;
   const onKeyDown = (event: KeyboardEvent) => {
     const step = event.key === "+" || event.key === "=" ? "in" : event.key === "-" ? "out" : event.key === "0" ? "reset" : null;
     if (!step) return;
     event.preventDefault();
-    zoomTo(Math.max(1, stepZoom(zoom, step)), null);
+    zoomTo(stepZoom(zoom, step), null);
   };
   return (
     <>
@@ -98,8 +101,7 @@ function usePinch(scroller: HTMLElement | null, zoom: number, zoomTo: (next: num
       event.preventDefault();
       const box = scroller.getBoundingClientRect();
       const [a, b] = [event.touches[0]!, event.touches[1]!];
-      // Never smaller than the width it opens at.
-      zoomTo(Math.max(1, from.zoom * (spread(event.touches) / from.spread)), { x: (a.clientX + b.clientX) / 2 - box.left, y: (a.clientY + b.clientY) / 2 - box.top });
+      zoomTo(from.zoom * (spread(event.touches) / from.spread), { x: (a.clientX + b.clientX) / 2 - box.left, y: (a.clientY + b.clientY) / 2 - box.top });
     };
     const end = () => { from = null; };
     scroller.addEventListener("touchstart", start, { passive: true });
