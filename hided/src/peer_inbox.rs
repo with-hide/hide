@@ -124,7 +124,8 @@ mod tests {
                 "project": null, "terminal_id": "terminal-1", "ended": false,
                 "actor": {
                     "pane_id": "remote:host:pane:w1:p1", "name": "worker",
-                    "kind": "claude", "device_id": "host", "session": "digest-1",
+                    "kind": "claude", "device_id": "host", // The SHA-256 of `native-1`, as the core keeps a session.
+                    "session": "863db981267f9f83e6904972043eac07d0d5f0bac845d45c8995cb3505e14b30",
                 },
             }],
         }))
