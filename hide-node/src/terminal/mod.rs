@@ -270,8 +270,38 @@ struct Pane {
     /// Held keys being written into the pane's program, from a submit on
     /// (`Inner::replay`).
     replay: Option<input::Replay>,
-    first_frame_pending: bool,
+    /// The wheel turned while no session was open to take it.
+    wheel: Option<HeldWheel>,
     reported: Option<PaneTerminalState>,
+}
+
+impl Pane {
+    /// The session a screen's wheel or pointer event goes to: none while the
+    /// pane is attached only for the engine's input, which its screens read as
+    /// released.
+    fn screen_session(&self) -> Option<&Session> {
+        self.session
+            .as_ref()
+            .filter(|_| self.release_after_input.is_none())
+    }
+}
+
+/// A wheel held for a pane until a session takes it: its signed lines
+/// joined, and when the last of them was turned, which is its place among the
+/// keys held for the pane. It keeps no cell, since the program under the
+/// pointer then may not be the one that takes it.
+struct HeldWheel {
+    lines: i32,
+    at: Instant,
+}
+
+impl HeldWheel {
+    fn write(&self, session: &Session) -> Result<(), session::WriteRefused> {
+        if self.lines == 0 {
+            return Ok(());
+        }
+        session.scroll(self.lines, None, None, 0)
+    }
 }
 
 /// The keys held while letters are typed into a pane, and how many letters
@@ -1703,6 +1733,7 @@ impl Inner {
                 self.request_control(shared, &pane, now);
                 if was_released {
                     self.redraw(&pane, "visible_again");
+                    self.give_held_wheel(&pane, now);
                 }
             }
             TerminalControl::Release { pane, message } => self.release(&pane, message),
@@ -1754,20 +1785,19 @@ impl Inner {
                 row,
                 modifiers,
             } => {
-                let result = match self
-                    .panes
-                    .get(&pane)
-                    .and_then(|entry| entry.session.as_ref())
-                {
-                    Some(session) => session
-                        .scroll(lines, column, row, modifiers)
-                        .map_err(|refused| refused.message(&pane)),
-                    _ => Err(format!(
-                        "Pane {pane} has no terminal control session to scroll"
-                    )),
+                // A pane this node was never told of holds nothing: a screen
+                // could name any number of them, and the view that draws a
+                // pane names it before a wheel can turn over it.
+                let Some(entry) = self.panes.get(&pane) else {
+                    return;
                 };
-                if let Err(message) = result {
-                    self.error(&pane, "terminal.scroll_failed", message);
+                match entry.screen_session() {
+                    Some(session) => {
+                        if let Err(refused) = session.scroll(lines, column, row, modifiers) {
+                            self.refuse_scroll(&pane, refused, now);
+                        }
+                    }
+                    None => self.hold_wheel(&pane, lines, now),
                 }
             }
             TerminalControl::Mouse {
@@ -1789,20 +1819,16 @@ impl Inner {
                     // the protocol's.
                     modifiers: hide_holder_protocol::Modifiers(modifiers),
                 };
-                let result = match self
+                let Some(session) = self
                     .panes
                     .get(&pane)
-                    .and_then(|entry| entry.session.as_ref())
-                {
-                    Some(session) => session
-                        .mouse(mouse)
-                        .map_err(|refused| refused.message(&pane)),
-                    _ => Err(format!(
-                        "Pane {pane} has no terminal control session for a pointer event"
-                    )),
+                    .filter(|entry| !entry.closing)
+                    .and_then(Pane::screen_session)
+                else {
+                    return;
                 };
-                if let Err(message) = result {
-                    self.error(&pane, "terminal.mouse_failed", message);
+                if let Err(refused) = session.mouse(mouse) {
+                    self.refuse(&pane, "terminal.mouse_failed", refused.message(&pane), now);
                 }
             }
             TerminalControl::Asleep { pane, asleep } => match self.panes.get_mut(&pane) {
@@ -1909,6 +1935,47 @@ impl Inner {
             // The node's link decides where output goes, not its service.
             TerminalControl::Mirror { .. } => {}
         }
+    }
+
+    /// Keeps a wheel for `pane` until its session opens, joined with what it
+    /// already holds; the first of them is noted, not each.
+    fn hold_wheel(&mut self, pane: &str, lines: i32, now: Instant) {
+        let Some(entry) = self.panes.get_mut(pane) else {
+            return;
+        };
+        let first = entry.wheel.is_none();
+        let wheel = entry.wheel.get_or_insert(HeldWheel { lines: 0, at: now });
+        wheel.lines = wheel.lines.saturating_add(lines);
+        wheel.at = now;
+        if first {
+            self.note(
+                pane,
+                "terminal.scroll_deferred",
+                format!(
+                    "Pane {pane} was scrolled before its terminal attached; the wheel is sent when it attaches"
+                ),
+            );
+        }
+    }
+
+    /// Writes the wheel `pane` holds to the session its screens now have.
+    fn give_held_wheel(&mut self, pane: &str, now: Instant) {
+        let Some(entry) = self.panes.get_mut(pane) else {
+            return;
+        };
+        if entry.screen_session().is_some()
+            && let Some(wheel) = entry.wheel.take()
+            && let Some(session) = entry.screen_session()
+            && let Err(refused) = wheel.write(session)
+        {
+            self.refuse_scroll(pane, refused, now);
+        }
+    }
+
+    /// A wheel the pane's writer did not take, told at most once a window, as
+    /// a key's refusal is: a screen sends one a frame.
+    fn refuse_scroll(&mut self, pane: &str, refused: session::WriteRefused, now: Instant) {
+        self.refuse(pane, "terminal.scroll_failed", refused.message(pane), now);
     }
 
     fn watch_frame(&mut self, pane: String, now: Instant) {
@@ -2656,7 +2723,6 @@ impl Inner {
         entry.need_full = true;
         entry.current_generation = Some(generation);
         self.retired.extend(entry.session.take());
-        entry.first_frame_pending = true;
         entry.attempted_as_holder = shared.attacher.keeps_own_size(pane);
         entry.lifecycle = Lifecycle {
             state: "starting",
@@ -2895,11 +2961,25 @@ impl Inner {
             );
         }
         let entry = self.panes.get_mut(pane).expect("checked above");
-        let (held, stale) = entry.hold.take_chunks(now);
+        let wheel = match entry.release_after_input {
+            None => entry.wheel.take(),
+            Some(_) => None,
+        };
+        // The wheel goes where it was turned among the held keys.
+        let ([before, after], stale) = entry
+            .hold
+            .take_chunks(now, wheel.as_ref().map(|wheel| wheel.at));
         self.refuse_discarded(pane, stale, now);
-        for chunk in held {
-            if let Err(refused) = Self::write_session_chunk(&session, chunk) {
-                self.refuse_write(pane, refused, now);
+        for (keys, wheel) in [(before, wheel), (after, None)] {
+            for chunk in keys {
+                if let Err(refused) = Self::write_session_chunk(&session, chunk) {
+                    self.refuse_write(pane, refused, now);
+                }
+            }
+            if let Some(wheel) = wheel
+                && let Err(refused) = wheel.write(&session)
+            {
+                self.refuse_scroll(pane, refused, now);
             }
         }
         let reader_shared = Arc::downgrade(shared);
@@ -3099,7 +3179,6 @@ impl Inner {
         // The replacement full frame resets the screen's parser itself, so no
         // empty canvas is ever shown between the two.
         let reset = std::mem::take(&mut entry.need_full);
-        let first = std::mem::take(&mut entry.first_frame_pending);
         let regrid = reset || entry.told_grid.replace(arrived) != Some(arrived);
         entry.told_grid = Some(arrived);
         let watched = self.watches.remove(pane).is_some();
@@ -3131,12 +3210,6 @@ impl Inner {
             self.output(pane, drawn, true);
         } else {
             self.output(pane, bytes, false);
-        }
-        if first {
-            self.report(TerminalReport::FirstFrame {
-                pane: pane.to_owned(),
-                generation,
-            });
         }
         if watched {
             self.report(TerminalReport::FrameShown {

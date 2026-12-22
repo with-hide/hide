@@ -680,6 +680,37 @@ pub(super) enum PaneHold {
     Overflowed,
 }
 
+/// Held keys with each run of plain bytes, one after another with no caller
+/// waiting on any, joined into one write.
+fn join_runs(chunks: Vec<HeldChunk>) -> Vec<HeldChunk> {
+    let mut writes: Vec<HeldChunk> = Vec::new();
+    for chunk in chunks {
+        match (writes.last_mut(), chunk) {
+            (
+                Some(HeldChunk {
+                    input: Typed::Bytes(last),
+                    senders: last_senders,
+                    permit: None,
+                    command: None,
+                    ..
+                }),
+                HeldChunk {
+                    input: Typed::Bytes(bytes),
+                    senders,
+                    permit: None,
+                    command: None,
+                    ..
+                },
+            ) => {
+                last.extend(bytes);
+                *last_senders |= senders;
+            }
+            (_, chunk) => writes.push(chunk),
+        }
+    }
+    writes
+}
+
 impl PaneHold {
     /// Keeps `chunk`, first discarding held keys already too old to be
     /// written, so they never push fresh ones over the cap; answers what it
@@ -740,40 +771,24 @@ impl PaneHold {
         }
     }
 
-    /// What the pane's control session, open at `now`, writes first, and
-    /// what was held too long to be written.
-    pub(super) fn take_chunks(&mut self, now: Instant) -> (Vec<HeldChunk>, Option<Discarded>) {
+    /// What the pane's control session, open at `now`, writes first, in the
+    /// keys typed up to `turned` and those after it, and what was held too
+    /// long to be written. `turned` is when the wheel held beside the keys was
+    /// turned, so no run of keys is joined across it.
+    pub(super) fn take_chunks(
+        &mut self,
+        now: Instant,
+        turned: Option<Instant>,
+    ) -> ([Vec<HeldChunk>; 2], Option<Discarded>) {
         match std::mem::take(self) {
             Self::Holding { chunks, .. } => {
-                let mut writes: Vec<HeldChunk> = Vec::new();
                 let (fresh, stale) = fresh_chunks(chunks, now);
-                for chunk in fresh {
-                    match (writes.last_mut(), chunk) {
-                        (
-                            Some(HeldChunk {
-                                input: Typed::Bytes(last),
-                                senders: last_senders,
-                                permit: None,
-                                command: None,
-                                ..
-                            }),
-                            HeldChunk {
-                                input: Typed::Bytes(bytes),
-                                senders,
-                                permit: None,
-                                command: None,
-                                ..
-                            },
-                        ) => {
-                            last.extend(bytes);
-                            *last_senders |= senders;
-                        }
-                        (_, chunk) => writes.push(chunk),
-                    }
-                }
-                (writes, stale)
+                let (before, after): (Vec<_>, Vec<_>) = fresh
+                    .into_iter()
+                    .partition(|chunk| turned.is_none_or(|turned| chunk.typed_at <= turned));
+                ([before, after].map(join_runs), stale)
             }
-            Self::Empty | Self::Overflowed => (Vec::new(), None),
+            Self::Empty | Self::Overflowed => ([Vec::new(), Vec::new()], None),
         }
     }
 
@@ -789,9 +804,10 @@ impl PaneHold {
 
     #[cfg(test)]
     fn take(&mut self, now: Instant) -> Vec<u8> {
-        self.take_chunks(now)
+        self.take_chunks(now, None)
             .0
             .into_iter()
+            .flatten()
             .flat_map(|chunk| chunk.input.into_bytes())
             .collect()
     }
@@ -1493,10 +1509,11 @@ mod tests {
         let mut hold = PaneHold::default();
         assert_eq!(hold.hold(chunk(b"old", now)), None);
         assert_eq!(hold.hold(chunk(b"new", now + Duration::from_secs(2))), None);
-        let (fresh, stale) = hold.take_chunks(now + Duration::from_millis(3_500));
+        let (fresh, stale) = hold.take_chunks(now + Duration::from_millis(3_500), None);
         assert_eq!(
             fresh
                 .into_iter()
+                .flatten()
                 .flat_map(|chunk| chunk.input.into_bytes())
                 .collect::<Vec<_>>(),
             b"new".to_vec()
