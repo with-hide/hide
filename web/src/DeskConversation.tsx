@@ -9,29 +9,35 @@ import { AnswerFolders } from "./components/desk/file-path-chip";
 import { DeskAgentBar } from "./components/desk/desk-composer";
 import { DeskEmpty, GoneThreads, type MessageLines } from "./components/desk/desk-chat";
 import type { MentionInputHandle } from "./components/desk/mention-input";
+import { ResultHead } from "./components/desk/result-head";
 import { ThreadLines, type ThreadLineActions } from "./components/desk/thread-lines";
 import { DeskFindBar } from "./Overlays";
 import { botBox, EMPTY_BOX, startBox, type ThreadStart } from "./deskBoxes";
-import { HIDE_FACE } from "./deskBots";
-import { deskChosenAgent } from "./deskBox";
+import { deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { letGoTrays, useTrayStarts } from "./deskComposer";
 import { examplePost, exampleProject } from "./deskExamples";
 import { conversationRow, type StartedThreads } from "./talkLines";
 import { DeskTalk, useTalkPage, type BoxLook, type TalkOpens } from "./DeskTalk";
 import type { DeskItem, DeskJob, DeskMention } from "./desk";
 import { useInterfaceTranslation } from "./i18n/client";
-import { catalogWorkspaces, type DeskAgent, type DeskBot } from "./snapshot";
+import { catalogWorkspaces, type DeskAgent, type DeskBot, type DeskCheck } from "./snapshot";
+import { botThreads, HIDE_FACE } from "./deskBots";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
 import { answeredIn } from "./answeredHere";
-import { questionQuote } from "./deskQuote";
-import { bottomAsks, newestCards, replyCards } from "./autoCard";
+import { checkQuote, checkThread, checkWords } from "./checks";
+import { newestCards, replyCards } from "./autoCard";
 import { AutomationForm } from "./AutomationForm";
 import type { DraftValues } from "./automationDraft";
 import { callAutomations } from "./automationCall";
-import { useBottomAsks, ReplyAutomationCards, type DraftRegistration } from "./components/desk/auto-card";
+import { ReplyAutomationCards, type DraftRegistration } from "./components/desk/auto-card";
+import { AnsweredHereMessages } from "./components/desk/answered-here";
+import { useChecksTray, type CheckAnswer, type CheckPresses } from "./components/desk/checks-tray";
+import { MissionCheckCard } from "./components/desk/thread-mission";
+import { talkMore } from "./components/desk/bot-talk";
+import { deskAskItem } from "./ownAsks";
 import { AutomationDialog, botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
 import { draftAddCall } from "./automationDraft";
 import { callDeskThreads } from "./deskThreadCall";
@@ -64,14 +70,15 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
   const roomLinks = useContext(LinkOpenContext);
   const links = useMemo<LinkOpener | null>(() => (roomLinks ? { ...roomLinks, open: (url, modifier) => actions.openClickedLink(url, modifier, undefined, "room") } : null), [roomLinks, actions]);
   const page = talk.read.page;
-  const started = useStartedThreads(botId, conversation, page);
+  const { started, titles } = useStartedThreads(botId, conversation, page);
   const box = useRef<MentionInputHandle>(null);
   const onStart = useCallback((item: number) => {
     if (conversation !== null) actions.openDeskStart({ conversation, item });
   }, [actions, conversation]);
   const posts = usePostMenu(botBox(botId), face.name, actions, onStart);
   const automationCards = useAutomationCards(botId, conversation, page?.items ?? NO_ITEMS, actions);
-  const { lines, dialog } = useMessageLines({ botId, conversation, started, items: page?.items ?? NO_ITEMS, head: page?.head.item ?? null, newer: page?.newer ?? false, actions, line: room.line, held: automationCards.under });
+  const checks = useChecks(botId, conversation, page?.items.at(-1)?.id ?? null, actions, room);
+  const { lines, dialog } = useMessageLines({ botId, conversation, started, titles, items: page?.items ?? NO_ITEMS, head: page?.head.item ?? null, newer: page?.newer ?? false, actions, line: room.line, held: automationCards.under });
 
   // Before the first message the box picks what the conversation starts on: the bot's own choice.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
@@ -97,7 +104,10 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
           head={<DeskFindBar actions={actions} place={findPlace} />}
           empty={(send) => <DeskEmpty bot={face} project={hasProject} onExample={(words) => send(examplePost(words, exampleProject(useShellStore.getState().rest, bot)))} />}
           lines={lines}
-          foot={automationCards.foot}
+          foot={checks.answered}
+          main
+          checks={checks.tray}
+          asked={checks.own}
           posts={posts}
           box={box}
           actions={actions}
@@ -113,10 +123,11 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
 }
 
 /**
- * The lines under the conversation's messages: the threads started from each and its new thread not sent yet. A line of a
+ * What stands around the conversation's messages: over a message that tells threads' results their names, and under each the
+ * lines of the threads started from it and its new thread not sent yet. A line of a
  * message the window does not hold yet, the answer still being written, stands under that answer.
  */
-function useMessageLines({ botId, conversation, started, items, head, newer, actions, line, held: heldCards }: { botId: string; conversation: number | null; started: StartedThreads; items: readonly DeskItem[]; head: number | null; newer: boolean; actions: Actions; line: ConversationOpens["line"]; held: (item: DeskItem) => ReactNode }): { lines: MessageLines; dialog: ReactNode } {
+function useMessageLines({ botId, conversation, started, titles, items, head, newer, actions, line, held: heldCards }: { botId: string; conversation: number | null; started: StartedThreads; titles: ReadonlyMap<number, string>; items: readonly DeskItem[]; head: number | null; newer: boolean; actions: Actions; line: ConversationOpens["line"]; held: (item: DeskItem) => ReactNode }): { lines: MessageLines; dialog: ReactNode } {
   const open = useUiStore((s) => s.deskRoom.thread);
   const start = useUiStore((s) => s.deskRoom.start);
   const cards = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
@@ -150,19 +161,22 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
     };
     const last = items.at(-1)?.id ?? head;
     const coming = newer || last === null ? [] : [...started.keys()].filter((item) => item > last && !items.some((one) => one.id === item)).sort((a, b) => a - b);
-    return { under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
-  }, [started, drafts, conversation, open, start, arrived, jobs, failure, lineActions, actions, items, head, newer, heldCards]);
+    const over = (item: number) => {
+      const message = items.find((one) => one.id === item);
+      const told = message?.kind === "reply" ? (message.automation_threads ?? []) : [];
+      return told.length > 0 ? <ResultHead threads={told} titles={titles} onOpen={lineActions.onOpen} /> : null;
+    };
+    return { over, under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
+  }, [started, titles, drafts, conversation, open, start, arrived, jobs, failure, lineActions, actions, items, head, newer, heldCards]);
   return { lines, dialog: presses.dialog };
 }
 
 /**
- * A bot's automations in its conversation (round-3, decision 13, 26; 정한 것 1, 3, 9, 19): the cards under the reply that made or
- * named them, a draft until it is registered, an older card folded under a newer one, and the questions its automations'
- * threads put to the operator, at the conversation's foot. A draft's `고치기` opens the new automation's window over the bot,
+ * A bot's automations in its conversation (round-3, decision 13, 26; 정한 것 1, 3, 19): the cards under the reply that made or
+ * named them, a draft until it is registered, an older card folded under a newer one. A draft's `고치기` opens the new automation's window over the bot,
  * filled with its lines, whose make registers it.
  */
-function useAutomationCards(botId: string, conversation: number | null, items: readonly DeskItem[], actions: Actions): { under: (item: DeskItem) => ReactNode; foot: ReactNode; dialog: ReactNode } {
-  const { t } = useInterfaceTranslation();
+function useAutomationCards(botId: string, conversation: number | null, items: readonly DeskItem[], actions: Actions): { under: (item: DeskItem) => ReactNode; dialog: ReactNode } {
   const section = useShellStore((s) => s.automations);
   const zone = section?.zone;
   const automations = useMemo(() => botAutomations(section?.items, botId), [section?.items, botId]);
@@ -181,38 +195,67 @@ function useAutomationCards(botId: string, conversation: number | null, items: r
       {drafting && section ? <AutomationForm key={`${drafting.origin.item}:${drafting.origin.draft}`} section={section} automation={null} dialog={{ bot: botId, close: () => setDrafting(null), draft: drafting, task: true }} actions={actions} /> : null}
     </AutomationDialog>
   );
-  const asks = useMemo(() => bottomAsks(automations, botId, t), [automations, botId, t]);
+  return { under, dialog: <>{confirm.dialog}{draftDialog}</> };
+}
+
+const NO_CHECKS: readonly DeskCheck[] = [];
+
+/**
+ * `확인할 것` over the main box: what the core lists as waiting on the operator, answered from here wherever it was asked
+ * (`useChecksTray`), and the answers written here that went to another thread, which stand at the conversation's foot until it
+ * goes on. `own` is the conversation's own question cards standing over the box, null while nothing waits.
+ */
+function useChecks(botId: string, conversation: number | null, last: number | null, actions: Actions, room: ConversationOpens): { tray: ReactNode; answered: ReactNode; own: ReadonlySet<number> } {
+  const { t, i18n } = useInterfaceTranslation();
+  const checks = useShellStore((s) => botThreads(s.deskThreads, botId)?.checks ?? NO_CHECKS);
+  const folded = useShellStore((s) => s.desk?.lane.bot_sides?.[botId]?.checks_folded ?? false);
   const key = botBox(botId);
   const answering = useUiStore((state) => state.deskBoxes[key]?.quote?.asks ?? null);
   const sent = useUiStore((state) => state.answeredHere);
-  const answered = useMemo(() => answeredIn(sent, key, items.at(-1)?.id ?? null), [sent, key, items]);
-  const foot = useBottomAsks({
-    asks, answered, answering, zone,
-    presses: {
-      onAnswer: (one, choice) => answerAsk(one.thread, one.item, choice),
-      onResume: (id) => actions.automation("resume", id),
-      onThread: (thread) => actions.openDeskThread(thread, botId),
-      onWrite: (one) => { if (one.id !== null) useUiStore.getState().setDeskBox(key, { quote: questionQuote({ id: one.id, text: one.question, at_unix_ms: one.at }, one.thread) }); },
-      onFold: (id, status) => {
-        if (status === "dismissed" && answering === id) useUiStore.getState().setDeskBox(key, { quote: null });
-        actions.deskAskFold(id, status);
-      },
+  const answered = useMemo(() => answeredIn(sent, key, last), [sent, key, last]);
+  const own = useMemo(() => new Set(checks.flatMap((check) => (check.thread === conversation && check.what.kind === "question" && check.what.item !== undefined ? [check.what.item] : []))), [checks, conversation]);
+  const taken = (answer: { ok: true } | { ok: false; code: string }): CheckAnswer => (answer.ok ? { ok: true } : { ok: false, why: deskSendRefusal(answer.code, null, t) });
+  const presses: CheckPresses = {
+    onAnswer: async (check, choice) => taken(await answerCheck(check, choice)),
+    onWrite: (check) => useUiStore.getState().setDeskBox(key, { quote: checkQuote(check, conversation, checkWords(check, t, i18n.language).line) }),
+    onOpen: (check) => {
+      if (check.what.kind === "automation_stopped" && checkThread(check) === null) return actions.openAutomation(check.what.id, null, "bot");
+      const thread = checkThread(check);
+      const item = thread === conversation ? deskAskItem(check.id) : null;
+      if (thread !== null) actions.openDeskThread(thread, botId, item === null ? {} : { item, exact: true });
     },
+    onSession: (pane) => room.pane(pane, { answer: true }),
+    onMission: room.mission,
+    onRetry: async (check) => taken(await callDeskThreads({ retry: { id: check.id } })),
+    onResume: (id) => actions.automation("resume", id),
+    onMore: async (thread) => taken(await talkMore(thread)),
+    onFold: (id, status) => {
+      if (status === "dismissed" && answering === id) useUiStore.getState().setDeskBox(key, { quote: null });
+      actions.deskAskFold(id, status);
+    },
+  };
+  const tray = useChecksTray({
+    checks, folded, onToggle: () => actions.deskChecksFold(botId, !folded), answering, presses,
+    missionCard: (mission, thread) => <MissionCheckCard id={mission} thread={thread} actions={room.parts} />,
   });
-  return { under, foot, dialog: <>{confirm.dialog}{draftDialog}</> };
+  return {
+    own,
+    tray,
+    answered: answered.length > 0 ? <AnsweredHereMessages answered={answered} onThread={(thread) => actions.openDeskThread(thread, botId)} /> : null,
+  };
+}
+
+/** `choice` of check `check` sent to the thread that asks, as its own card's choice is. */
+function answerCheck(check: DeskCheck, choice: string) {
+  if (check.thread === undefined || check.what.kind !== "question") throw new Error(`check ${check.id} takes no choice`);
+  const { item } = check.what;
+  return callDeskThreads({ send: { thread: check.thread, text: choice, mentions: [], ...(item !== undefined ? { ask: item, way: "choice" as const } : {}) } });
 }
 
 /** A draft card registered (round-3 카드): one `add` naming the card, which a second press answers with the same automation. */
 async function registerDraft(registration: DraftRegistration, origin: AutomationOrigin): Promise<boolean> {
   const answer = await callAutomations(draftAddCall(registration, origin));
   if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation draft register: ${answer.code}`);
-  return answer.ok;
-}
-
-/** A choice of a bottom question sent as its thread's answer, as the question card's own choice is. */
-async function answerAsk(thread: number, item: number | null, choice: string): Promise<boolean> {
-  const answer = await callDeskThreads({ send: { thread, text: choice, mentions: [], ...(item !== null ? { ask: item, way: "choice" as const } : {}) } });
-  if (!answer.ok) useShellStore.getState().noteDiagnostic(`automation bottom answer: ${answer.code}`);
   return answer.ok;
 }
 

@@ -213,6 +213,8 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
       ...(way.agent ? { continue_with: way.agent } : {}),
       ...(marksSpoken(way) ? { spoken: true } : {}),
       ...(to.length > 0 ? { to } : {}),
+      // The card its words answer, so of several standing over the box they answer this one alone.
+      ...(quote?.card !== undefined ? { ask: quote.card, way: "direct" as const } : {}),
     };
     return deliver({ draft: words, quote, files: ids, call }, files, false);
   };

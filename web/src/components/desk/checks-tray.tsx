@@ -7,7 +7,6 @@
 import { ChevronRightIcon, XIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { checkThread, checkWords, LOST_ANSWERS } from "../../checks";
-import { deskSendRefusal } from "../../deskBox";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskCheck } from "../../snapshot";
@@ -18,11 +17,10 @@ import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { AutoLineMark } from "./auto-card";
 import { AskedWords, CardWaits } from "./bot-ask-card";
-import type { TalkMoreAnswer } from "./bot-talk";
 import { AskedAgo, TrayHead } from "./thread-asks";
 
-/** Whether a press was taken, else the core's code for why not. */
-export type CheckAnswer = TalkMoreAnswer;
+/** Whether a press was taken, else why not in the screen's own words. */
+export type CheckAnswer = { ok: true } | { ok: false; why: string };
 
 /** What the part's presses reach on a screen. */
 export type CheckPresses = {
@@ -51,7 +49,8 @@ const MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),40dvh)]";
 /** The phone's presses, a finger's height whatever the words. */
 const TOUCH = "min-h-(--size-touch-target)";
 
-export function ChecksTray({ checks, folded, onToggle, answering, missionCard, presses, size = "desk" }: {
+/** The part as the tray over the box holds it (`ThreadAsks`' `over`); null with nothing waiting and nothing just put away. */
+export function useChecksTray({ checks, folded, onToggle, answering, missionCard, presses, size = "desk" }: {
   checks: readonly DeskCheck[];
   folded: boolean;
   onToggle: () => void;
@@ -61,7 +60,7 @@ export function ChecksTray({ checks, folded, onToggle, answering, missionCard, p
   missionCard?: (mission: string, thread: number) => ReactNode;
   presses: CheckPresses;
   size?: "desk" | "phone";
-}) {
+}): ReactNode {
   const { t, i18n } = useInterfaceTranslation();
   const named = useMemo(() => checks.map((check) => ({ id: check.id, text: checkWords(check, t, i18n.language).line, at_unix_ms: check.since_unix_ms })), [checks, t, i18n.language]);
   const { lines, isAway, putAway, bringBack } = useAwayAsks(named, presses.onFold ?? (() => undefined));
@@ -133,14 +132,14 @@ function OpenCheck({ check, answering, missionCard, presses, phone, onAway }: { 
   const card = what.kind === "mission" && thread !== null ? (missionCard?.(what.mission, thread) ?? null) : null;
   if (card !== null) return <div className="px-md py-sm" data-desk-check={check.id} data-desk-check-kind="mission">{card}</div>;
   // A bot of another device that is away takes no answer until the two are connected again.
-  const waits = check.device_bot?.unreachable ? check.device_bot.device : null;
+  const waits = check.device_bot?.unreachable === "not_connected" ? check.device_bot.device : null;
   const still = sending || waits !== null;
   const press = (sent: Promise<CheckAnswer>) => {
     setSending(true);
     setRefused(null);
     void sent.then((answer) => {
       setSending(false);
-      if (!answer.ok) setRefused(deskSendRefusal(answer.code, null, t));
+      if (!answer.ok) setRefused(answer.why);
     });
   };
   const words = checkWords(check, t, i18n.language);

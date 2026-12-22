@@ -90,7 +90,7 @@ const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
  * or alone, the tray standing while either has something to say.
  */
 export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, asks, onGo, onSet, onAnswer, answering = null, lit = null, gone = NO_GONE, views, running, tucked = true }: {
-  /** What stands first in the tray in place of its own questions: a bot's main box's `확인할 것` (`ChecksTray`). */
+  /** What stands first in the tray in place of its own questions: a bot's main box's `확인할 것` (`useChecksTray`). */
   over?: ReactNode;
   asks: readonly AskLine[];
   /**
@@ -146,7 +146,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
   return (
     <div className={tucked ? "shrink-0 -mb-md" : "shrink-0 mb-xs"}>
       <div
-        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : "rounded-lg")}
+        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : "rounded-lg")}
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? String(listOpen) : undefined}
       >

@@ -1,1 +1,360 @@
 //! What stands over a main box, how it is answered there and what is refused.
+
+use std::sync::mpsc::Receiver;
+
+use serde_json::{Value, json};
+
+use super::super::seat::{SeatReport, Send, TurnOutcome};
+use super::super::tests::{event, opened_in, sent};
+use super::super::thread_call::tests::{call, started};
+use super::super::worker::Order;
+use super::super::Report;
+use crate::model::{DeskCheck, DeskCheckKind, DeskItem};
+use crate::runtime::Runtime;
+use crate::workspace_control::desk_caller_id;
+
+const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
+
+/// The default bot with its main conversation and its threads, their agents
+/// played by the test.
+struct Desk {
+    runtime: Runtime,
+    received: Receiver<Order>,
+    root: tempfile::TempDir,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received) = started(root.path());
+        Self {
+            runtime,
+            received,
+            root,
+        }
+    }
+
+    /// Sends `send`, whose turn starts; what its agent was sent and the
+    /// grant of the process that runs it.
+    fn turn(&mut self, send: Value) -> (Send, u64) {
+        call(&mut self.runtime, json!({ "send": send })).expect("taken");
+        self.next()
+    }
+
+    fn next(&mut self) -> (Send, u64) {
+        let job = sent(&self.received);
+        let seat = self.runtime.desk.seats.of(job.thread).expect("a seat");
+        let held = self.runtime.desk.seats.get(seat).unwrap();
+        let grant = held.grant.filter(|_| held.host.open);
+        let grant = grant.unwrap_or_else(|| opened_in(&mut self.runtime, seat, job.adapter));
+        (job, grant)
+    }
+
+    fn say(&mut self, text: &str) -> (Send, u64) {
+        self.turn(json!({"text": text, "source": "conversation"}))
+    }
+
+    /// A new thread whose first turn runs.
+    fn thread(&mut self, text: &str) -> (Send, u64) {
+        self.turn(json!({"text": text, "start": "new", "intent": text}))
+    }
+
+    fn report(&mut self, job: &Send, report: SeatReport) {
+        let seat = self.runtime.desk.seats.of(job.thread).expect("its seat");
+        self.runtime.desk_report(Report::Seat(seat, report));
+    }
+
+    fn end(&mut self, job: &Send, outcome: TurnOutcome) {
+        self.report(
+            job,
+            SeatReport::Text {
+                tag: job.tag,
+                text: "Done with that.".into(),
+            },
+        );
+        self.report(
+            job,
+            SeatReport::TurnEnded {
+                tag: job.tag,
+                outcome,
+            },
+        );
+    }
+
+    /// `hide thread ask` from the process `grant`; its card.
+    fn ask(&mut self, grant: u64, question: &str, options: &[&str]) -> u64 {
+        let node = self.runtime.node.as_str().to_owned();
+        let options: Vec<String> = options.iter().map(|one| (*one).to_owned()).collect();
+        let (asked, _) = self
+            .runtime
+            .desk_thread_ask_command(&node, &desk_caller_id(grant), question, &options, None)
+            .expect("asked");
+        asked["item"].as_u64().unwrap()
+    }
+
+    /// A thread whose agent asked `question` and ended its turn; the thread
+    /// and the card.
+    fn asking(&mut self, question: &str, options: &[&str]) -> (u64, u64) {
+        let (job, grant) = self.thread(question);
+        let card = self.ask(grant, question, options);
+        self.end(&job, TurnOutcome::Done);
+        (job.thread, card)
+    }
+
+    /// `hide thread answer` from the process `grant`.
+    fn answer(&mut self, grant: u64, thread: u64, item: u64) -> Result<Value, String> {
+        let node = self.runtime.node.as_str().to_owned();
+        self.runtime
+            .desk_thread_answer(&node, &desk_caller_id(grant), (thread, item))
+            .map(|(answer, _)| answer)
+    }
+
+    fn checks(&self) -> &[DeskCheck] {
+        let section = self.runtime.snapshot.desk_threads.as_deref().unwrap();
+        &section.bots[0].checks
+    }
+
+    fn ids(&self) -> Vec<&str> {
+        self.checks().iter().map(|check| check.id.as_str()).collect()
+    }
+
+    fn card(&self, thread: u64, card: u64) -> DeskItem {
+        let body = self.runtime.desk.threads.body(thread).unwrap();
+        let mut items = body.conversation.items.iter();
+        items.find(|item| item.id() == card).cloned().unwrap()
+    }
+
+    /// The operator's messages thread `thread` holds or has waiting.
+    fn said(&self, thread: u64) -> Vec<String> {
+        let body = self.runtime.desk.threads.body(thread).unwrap();
+        let held = body.conversation.items.iter().filter_map(|item| match item {
+            DeskItem::User { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        held.chain(body.queued.iter().map(|message| message.text.clone()))
+            .collect()
+    }
+}
+
+fn answered(card: &DeskItem) -> Option<&str> {
+    match card {
+        DeskItem::Ask { answer, .. } => answer.as_ref().map(|answer| answer.text.as_str()),
+        other => panic!("not a card: {other:?}"),
+    }
+}
+
+/// Decisions 6 and 7: what a thread asks and a thread that stopped stand
+/// over the main box with what answers them, the oldest first, read or not,
+/// and leave it once answered or tried again.
+#[test]
+fn a_threads_question_and_a_stopped_thread_stand_until_answered() {
+    let mut desk = Desk::new();
+    let (asks, card) = desk.asking("Merge the fix?", &["Merge", "Not yet"]);
+    let (broken, _) = desk.thread("run the checks");
+    desk.end(&broken, TurnOutcome::Failed(Some("network".into())));
+
+    let [question, stopped] = desk.checks() else {
+        panic!("{:?}", desk.checks());
+    };
+    assert_eq!(question.id, format!("desk:{asks}:{card}"));
+    assert_eq!(question.thread, Some(asks));
+    assert_eq!(
+        question.what,
+        DeskCheckKind::Question {
+            question: "Merge the fix?".into(),
+            choices: vec!["Merge".into(), "Not yet".into()],
+            item: Some(card),
+            writes: true,
+            more: false,
+        }
+    );
+    assert_eq!(stopped.what, DeskCheckKind::Stopped);
+    assert_eq!(stopped.thread, Some(broken.thread));
+    assert!(question.folds && stopped.folds);
+
+    let before = desk.checks().to_vec();
+    event(&mut desk.runtime, "desk_thread_seen", json!({"thread": asks}));
+    event(
+        &mut desk.runtime,
+        "desk_thread_seen",
+        json!({"thread": broken.thread}),
+    );
+    let read: Vec<_> = desk.checks().iter().map(|check| &check.id).collect();
+    let was: Vec<_> = before.iter().map(|check| &check.id).collect();
+    assert_eq!(read, was, "read, they still wait");
+
+    let stop = json!({"retry": {"id": before[1].id}});
+    call(&mut desk.runtime, stop.clone()).unwrap();
+    assert_eq!(desk.ids(), [before[0].id.as_str()]);
+    call(&mut desk.runtime, stop).expect("pressed again it is taken");
+    assert_eq!(
+        desk.said(broken.thread),
+        ["run the checks"],
+        "sent again once"
+    );
+
+    call(
+        &mut desk.runtime,
+        json!({"send": {"thread": asks, "text": "Merge", "ask": card, "way": "choice"}}),
+    )
+    .unwrap();
+    assert!(desk.checks().is_empty(), "{:?}", desk.checks());
+}
+
+/// Decision 22: each one is put away and brought back on its own.
+#[test]
+fn each_is_put_away_and_brought_back_by_itself() {
+    let mut desk = Desk::new();
+    let (first, one) = desk.asking("Which day?", &[]);
+    let (second, two) = desk.asking("Which room?", &[]);
+    let (one, two) = (
+        format!("desk:{first}:{one}"),
+        format!("desk:{second}:{two}"),
+    );
+    let fold = |desk: &mut Desk, id: &str, status: &str| {
+        event(
+            &mut desk.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": status}),
+        )
+    };
+    assert!(fold(&mut desk, &one, "dismissed"));
+    assert_eq!(desk.ids(), [two.as_str()]);
+    assert!(fold(&mut desk, &two, "dismissed"));
+    assert!(desk.checks().is_empty());
+    assert!(fold(&mut desk, &one, "open"));
+    assert_eq!(desk.ids(), [one.as_str()]);
+    let (broken, _) = desk.thread("a stop goes too");
+    desk.end(&broken, TurnOutcome::Failed(None));
+    let stop = desk.checks()[1].id.clone();
+    assert!(fold(&mut desk, &stop, "dismissed"));
+    assert_eq!(desk.ids(), [one.as_str()]);
+    assert!(fold(&mut desk, &stop, "open"));
+    assert_eq!(desk.ids(), [one.as_str(), stop.as_str()]);
+}
+
+/// Decision 21: the bot is handed what stands with the operator's message,
+/// and passes their own words to the thread that asked, once, as their own
+/// answer.
+#[test]
+fn words_typed_in_the_main_box_reach_the_thread_that_asked_once() {
+    let mut desk = Desk::new();
+    let (asks, card) = desk.asking("Merge the fix?", &["Merge", "Not yet"]);
+    let (turn, grant) = desk.say("go ahead, but after lunch");
+    assert!(
+        turn.text.contains(&format!("- #{asks}:{card} thread #{asks}")),
+        "{}",
+        turn.text
+    );
+    assert!(turn.text.contains("Merge the fix?") && turn.text.ends_with("after lunch"));
+    assert_eq!(desk.ids().len(), 1, "nothing is answered by itself");
+
+    let first = desk.answer(grant, asks, card).unwrap();
+    assert!(desk.checks().is_empty());
+    assert_eq!(answered(&desk.card(asks, card)), Some("go ahead, but after lunch"));
+    assert_eq!(desk.answer(grant, asks, card).unwrap(), first);
+    let said = desk.said(asks);
+    assert_eq!(said, ["Merge the fix?", "go ahead, but after lunch"]);
+    let (reached, _) = desk.next();
+    assert_eq!(reached.thread, asks);
+    assert!(
+        reached.text.starts_with("The operator answered your question"),
+        "{}",
+        reached.text
+    );
+}
+
+/// The words are read from the message the turn answers, so a bot has none
+/// to pass outside one, and what only a card or a mission answers takes none.
+#[test]
+fn a_bot_passes_no_words_the_operator_did_not_say() {
+    let mut desk = Desk::new();
+    let (asks, card) = desk.asking("Merge the fix?", &[]);
+    let (broken, _) = desk.thread("run the checks");
+    desk.end(&broken, TurnOutcome::Failed(None));
+    let stop = desk.checks()[1].since_unix_ms;
+    let (turn, grant) = desk.say("yes");
+    assert_eq!(
+        desk.answer(grant, broken.thread, stop),
+        Err("desk_answer_on_card".into())
+    );
+    assert_eq!(
+        desk.answer(grant, asks, card + 100),
+        Err("desk_ask_not_waiting".into())
+    );
+    desk.end(&turn, TurnOutcome::Done);
+    assert_eq!(
+        desk.answer(grant, asks, card),
+        Err("desk_answer_no_words".into()),
+        "its turn is over"
+    );
+    let (work, thread_grant) = desk.thread("another");
+    assert_eq!(
+        desk.answer(thread_grant, asks, card),
+        Err("desk_conversation_only".into())
+    );
+    desk.end(&work, TurnOutcome::Done);
+    assert!(desk.ids().contains(&format!("desk:{asks}:{card}").as_str()));
+    let node = desk.runtime.node.as_str().to_owned();
+    let pane = desk.runtime.desk_thread_answer(&node, "w1:p1", (asks, card));
+    assert_eq!(pane.map(|_| ()), Err("desk_answer_not_bot".into()));
+}
+
+/// A question of the main conversation's own is answered by the words typed
+/// in its box while nothing else stands there; beside another one they
+/// answer neither until the bot says which.
+#[test]
+fn typed_words_answer_the_conversations_own_question_only_when_it_stands_alone() {
+    let mut desk = Desk::new();
+    let (turn, grant) = desk.say("plan the release");
+    let card = desk.ask(grant, "Tuesday or Friday?", &["Tuesday", "Friday"]);
+    desk.end(&turn, TurnOutcome::Done);
+    let (asks, other) = desk.asking("Merge the fix?", &[]);
+    let (turn, grant) = desk.say("the second one");
+    assert_eq!(answered(&desk.card(ROOM, card)), None);
+    assert_eq!(answered(&desk.card(asks, other)), None);
+    assert_eq!(desk.ids().len(), 2);
+    assert!(turn.text.contains(&format!("- #{ROOM}:{card} your question")));
+
+    desk.answer(grant, ROOM, card).unwrap();
+    assert_eq!(answered(&desk.card(ROOM, card)), Some("the second one"));
+    desk.answer(grant, ROOM, card).expect("run again it is the same");
+    assert_eq!(desk.said(ROOM), ["plan the release", "the second one"]);
+    desk.end(&turn, TurnOutcome::Done);
+
+    call(
+        &mut desk.runtime,
+        json!({"send": {"thread": asks, "text": "go"}}),
+    )
+    .unwrap();
+    let (work, _) = desk.next();
+    desk.end(&work, TurnOutcome::Done);
+    let (turn, grant) = desk.say("and the notes?");
+    let alone = desk.ask(grant, "Who writes them?", &[]);
+    desk.end(&turn, TurnOutcome::Done);
+    let (turn, _) = desk.say("I do");
+    assert_eq!(answered(&desk.card(ROOM, alone)), Some("I do"));
+    assert!(
+        turn.text.contains("The operator answered your question"),
+        "{}",
+        turn.text
+    );
+    assert!(!turn.text.contains("hide-open-questions"), "{}", turn.text);
+}
+
+#[test]
+fn the_fold_of_the_part_is_kept_per_bot_across_a_restart() {
+    let mut desk = Desk::new();
+    let folded = |runtime: &Runtime| {
+        let lane = serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap();
+        lane["bot_sides"]["hide"]["checks_folded"].clone()
+    };
+    assert_eq!(folded(&desk.runtime), Value::Null);
+    let fold = json!({"checks_fold": {"bot": "hide", "folded": true}});
+    assert!(event(&mut desk.runtime, "desk_lane", fold));
+    assert_eq!(folded(&desk.runtime), true);
+    let Desk { runtime, root, .. } = desk;
+    drop(runtime);
+    let (runtime, _received) = started(root.path());
+    assert_eq!(folded(&runtime), true);
+}

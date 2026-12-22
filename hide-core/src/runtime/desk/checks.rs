@@ -88,7 +88,7 @@ impl Runtime {
             }
         }
         for list in checks.values_mut() {
-            list.sort_by(|a, b| (a.since_unix_ms, &a.id).cmp(&(b.since_unix_ms, &b.id)));
+            list.sort_by_key(|check| (check.since_unix_ms, ask_of(&check.id)));
         }
         checks
     }

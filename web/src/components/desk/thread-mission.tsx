@@ -125,6 +125,22 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
   return { ask, foot, missionAnswer };
 }
 
+/**
+ * Mission `id` of thread `thread` as `확인할 것` over a bot's main box holds it: the thread's own card, answered here as
+ * there. Nothing while this window holds no record of the mission, or the mission asks nothing any more.
+ */
+export function MissionCheckCard({ id, thread, actions }: { id: string; thread: number; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const mission = useShellStore((s) => (s.rest?.missions?.failed ? null : (s.rest?.missions?.items.find((one) => one.id === id) ?? null)));
+  const device = useShellStore((s) => (mission?.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
+  const escalationOf = useWorkerEscalation();
+  const { view, send } = useMissionAnswer(mission, device, actions);
+  if (!mission) return null;
+  const shown = threadMissionView(mission, view, turnItems(mission, escalationOf));
+  if (!shown.decision && shown.others.length === 0) return null;
+  return <ThreadMissionAsk key={`${id}:${view.key}`} mission={mission} thread={thread} decision={shown.decision} others={shown.others} device={device} actions={actions} onSend={send} onOpen={() => actions.openMission(id)} />;
+}
+
 /** An answer line of the thread's conversation (`DeskItem` `mission_answer`). */
 type MissionAnswerItem = Extract<DeskItem, { kind: "mission_answer" }>;
 
