@@ -14563,7 +14563,7 @@
                 {
                     "name": "question",
                     "value": {
-                        "type": "text"
+                        "type": "question"
                     }
                 }
             ],
@@ -15371,7 +15371,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:62c89e24d6b2ee5ab42311b03248a2cdd02fc310468e44904e0e3184a637929d",
+    "digest": "sha256:3e3f456562cd6ba23e6eac9e7f2b48483d24a34ae61de62309077662824c9fb8",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -15680,6 +15680,7 @@
         "paste_text": "non-empty, at most 16384 bytes, no control characters but line breaks (LF, CR) and tabs",
         "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
         "point": "a point of a browser page as <x>,<y>, two decimal numbers",
+        "question": "a question that waits on the operator, as Hide names it: its thread, a colon and its item there, such as #12:4",
         "ratio": "two decimal integers as <passed>/<total>, such as 6/6",
         "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
