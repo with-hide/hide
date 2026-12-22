@@ -1086,6 +1086,30 @@ mod tests {
         );
     }
 
+    /// What a newer build wrote reads here with parts missing, and the next
+    /// save would drop them: it is refused as a damaged one is.
+    #[test]
+    fn a_record_a_newer_build_wrote_is_refused_and_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("record.json");
+        for (version, readable) in [(1, true), (2, false), (3, false)] {
+            let bytes = format!(r#"{{"version":{version},"grants":[],"later":["kept"]}}"#);
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(Grants::open(path.clone()).is_ok(), readable, "{version}");
+            assert_eq!(Known::open(path.clone()).is_ok(), version <= 2, "{version}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+        }
+    }
+
+    /// A record there that cannot be opened is no empty record either: here a
+    /// folder in its place, which no system reads as a file.
+    #[test]
+    fn a_record_that_cannot_be_opened_is_an_error_not_an_empty_store() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Grants::open(dir.path().to_owned()).is_err());
+        assert!(Known::open(dir.path().to_owned()).is_err());
+    }
+
     #[test]
     fn a_guest_remembers_its_hosts() {
         let dir = tempfile::tempdir().unwrap();

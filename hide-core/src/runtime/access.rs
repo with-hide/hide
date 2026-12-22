@@ -44,21 +44,18 @@ impl Default for AccessRuntime {
 /// file that cannot be read is set aside, starts with no tool connected and
 /// says why.
 pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
-    let (stored, upgraded) = match read_or_set_aside(
-        &path,
-        crate::access::READ_CAP,
-        crate::access::decode_store,
-    ) {
-        Ok(stored) => stored.unwrap_or_default(),
-        Err(unread) => {
-            crate::diagnostic!(json!({
-                "component": "access",
-                "kind": "access_store.restore_failed",
-                "message": unread.to_string(),
-            }));
-            (Stored::default(), false)
-        }
-    };
+    let (stored, upgraded) =
+        match read_or_set_aside(&path, crate::access::READ_CAP, crate::access::decode_store) {
+            Ok(stored) => stored.unwrap_or_default(),
+            Err(unread) => {
+                crate::diagnostic!(json!({
+                    "component": "access",
+                    "kind": "access_store.restore_failed",
+                    "message": unread.to_string(),
+                }));
+                (Stored::default(), false)
+            }
+        };
     let file = LatestFile::new(
         path,
         "hide-access-save",

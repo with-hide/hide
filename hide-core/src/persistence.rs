@@ -615,9 +615,7 @@ pub fn load(path: &Path) -> LoadedState {
 /// The choices the panes' agents were started with, for the engine, which
 /// reads them before the core starts and leaves a file it cannot read to the
 /// core's [`load`].
-pub(crate) fn pane_launches(
-    path: &Path,
-) -> BTreeMap<String, crate::agent_permission::PaneLaunch> {
+pub(crate) fn pane_launches(path: &Path) -> BTreeMap<String, crate::agent_permission::PaneLaunch> {
     fs::read(path)
         .ok()
         .and_then(|bytes| decode(&bytes).ok())
@@ -636,9 +634,8 @@ pub fn dialing_nodes(path: &Path) -> Result<Vec<String>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
-    let (state, _, _) = decode(&bytes).map_err(|_| {
-        format!("{}: not a core state this build reads", path.display())
-    })?;
+    let (state, _, _) = decode(&bytes)
+        .map_err(|_| format!("{}: not a core state this build reads", path.display()))?;
     Ok(state
         .device_registrations
         .into_iter()
