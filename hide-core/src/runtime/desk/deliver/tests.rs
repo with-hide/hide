@@ -397,7 +397,7 @@ fn only_words_of_the_operators_own_are_offered() {
     bot.runtime.agent_commands.lists.insert(
         AdapterId::CLAUDE,
         vec![hide_desk::commands::Command {
-            name: "compact".into(),
+            name: "/compact".into(),
             description: String::new(),
             hint: None,
         }],

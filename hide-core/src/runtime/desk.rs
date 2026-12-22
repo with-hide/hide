@@ -2805,7 +2805,7 @@ impl Runtime {
             return false;
         }
         let until = crate::links::now_ms() + crate::input_queue::UNDO_MS;
-        let (kept, messages) = std::mem::take(&mut body.queued)
+        let (kept, messages): (Vec<_>, Vec<_>) = std::mem::take(&mut body.queued)
             .into_iter()
             .partition(|message| Some(message.id) == going);
         // One on its way when ■ was pressed still waits as stopped.
