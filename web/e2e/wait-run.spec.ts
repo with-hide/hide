@@ -126,11 +126,8 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     await withControl(live, (control) => chooseCoreLanguage(control, "en"));
     await page.mouse.move(800, 500);
 
-    // The file is made: the next run exits 0, the wait is met, and its notice wakes the worker into its own conversation.
+    // The file is made. The worker's next run comes ten seconds after its last, and the Conductor starts its mission meanwhile.
     fs.writeFileSync(workerFile, "");
-    await expect.poll(met, { message: records(), timeout: 40_000 }).toBe(1); // wait-ok: the next run ten seconds after the last
-    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [500] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
-    await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
 
     // A mission's waiting node on the same kind of command waits, shows its last run on the card and its command whole in its detail, and turns done once the file is there.
     await expect.poll(async () => (await conductor(["mission", "create", "--title", "파서 테스트 끝나면 이어서"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core's first read of this machine's projects
@@ -140,6 +137,12 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
       { key: "go", title: "이어서 작업", kind: "general", criteria: ["이어서 한다"], depends_on: ["ready"] },
     ] })]);
     await ok(conductor, ["mission", "start"]);
+
+    // The worker's next run exits 0, the wait is met, and its notice wakes the worker into its own conversation.
+    await expect.poll(met, { message: records(), timeout: 40_000 }).toBe(1); // wait-ok: the next run ten seconds after the last
+    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [500] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
+    await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
+
     const shown = async () => (await conductor(["mission", "show"])).out;
     await expect.poll(shown, { timeout: 40_000 }).toMatch(/waits on command `test -f .*` · every 10s, timeout 5m · last run .* · exit 1/); // wait-ok: the node's first run after the plan's save
     const shownNode = (await conductor(["mission", "show", "ready"])).out;
