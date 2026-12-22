@@ -15,8 +15,8 @@ import { chooseTheme, screenshot } from "./wire";
 // sessions opened on one line under the replies tab (B47), and opens a session
 // its chip names at the room's left, the thread staying at the right, each
 // thread keeping what its left showed (operator decision 2026-12-09, thread
-// #66); a mission node on the map opens only its summary, whose 대화 and 터미널
-// open the worker at the left. The stack runs no Hide Bot agent: the
+// #66); a mission node on the map opens only its summary, whose session line
+// and its terminal icon open the worker at the left. The stack runs no Hide Bot agent: the
 // thread and the spawns it made are written into the stack's state before it
 // starts, as the core keeps them; both panes run the stand-in agent, and the
 // thread's live session opens a file from its own pane as a real agent's
@@ -363,7 +363,7 @@ test("the recent chord in a thread's left walks the session opened there and the
   }
 });
 
-test("a thread that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, the mission's line under the thread in the conversation opens the thread with the map beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+test("a thread that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, the mission's line under the thread in the conversation opens the thread with the map beside, and a node pressed on the map opens only its summary, whose session line and its terminal icon open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const stack = await startRooms(page, "hide-bot-rooms-mission", true);
@@ -408,20 +408,20 @@ test("a thread that leads a mission puts its chip in the thread head's row, whic
     await expect(page.locator("[data-desk-left-session]")).toHaveCount(0);
     await expect(thread).toBeVisible();
 
-    // Its 대화 opens the worker at the left on its conversation, the thread staying at the right, and the list holds it
+    // Its session line opens the worker at the left on its conversation, the thread staying at the right, and the list holds it
     // under the mission's line, never again in 작업 (mission-141 decisions D-A, D-B).
-    await summary.locator("[data-node-conversation]").click();
+    await summary.locator('[data-session-open="work"]').click();
     await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${live}"] [data-desk-thread-panel="${live}"]`)).toBeVisible();
     await expect(thread).toBeVisible();
     await expect(page.locator(`[data-thread-list-group='missions'] [data-thread-list-session="${live}"]`)).toBeVisible();
     await expect(page.locator(`[data-thread-list-group='work'] [data-thread-list-session="${live}"]`)).toHaveCount(0);
 
-    // Back to the map by the thread's line, its 터미널 opens the worker at the left on its terminal, never the Workspace.
+    // Back to the map by the thread's line, that line's terminal icon opens the worker at the left on its terminal, never the Workspace.
     await page.locator("[data-desk-thread-back]").click();
     await row.click();
     await expect(thread).toBeVisible();
     await node.click();
-    await summary.locator("[data-node-terminal]").click();
+    await summary.locator('[data-session-terminal="work"]').click();
     await expect(page.locator(`[data-desk-tab-panel] [data-desk-session-terminal-view="${live}"] .xterm-screen`)).toBeVisible();
     await expect(thread).toBeVisible();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();

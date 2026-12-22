@@ -3,8 +3,9 @@
 // pull request's card ask this one question before they read, and one out of
 // front keeps what it last drew, so two areas never take the read in turns.
 
-import { createContext } from "react";
+import { createContext, useContext } from "react";
 import { useShallow } from "zustand/react/shallow";
+import type { Actions } from "./actions";
 import { deskViewOf } from "./deskDesk";
 import type { DeskRoomWindow } from "./deskRoom";
 import { deskOnScreen } from "./pairView";
@@ -56,6 +57,16 @@ export function useDeskFront(item: DetailItem, onDesk: boolean): boolean {
  * and a mission node's ways to its worker open that session at the room's left (operator decision 2026-12-09, thread #66).
  */
 export const CardOnDesk = createContext(false);
+
+/**
+ * How a press on a mission's map opens a worker's or checker's session: on
+ * Hide Bot's desk at the room's left, on its conversation or its terminal,
+ * the thread staying at the right; anywhere else the session's own pane.
+ */
+export function useOpenSession(actions: Actions): (pane: string, how: { terminal: boolean }) => void {
+  const onDesk = useContext(CardOnDesk);
+  return (pane, how) => (onDesk ? actions.openDeskSession(pane, how) : actions.openAgent(pane));
+}
 
 /**
  * What cards out of front last drew, by card, so one keeps its content rather

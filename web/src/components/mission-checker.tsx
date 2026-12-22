@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { agentMarkOf } from "../agentLogos";
+import { useOpenSession } from "../deskFront";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { MissionDevice, RunText, useMissionDeviceName, useRunWords } from "../missionParts";
@@ -70,6 +71,7 @@ function useCheckerWays(checker: MissionChecker) {
 export function CheckerPopover({ mission, kind, checker, actions, hint, onNode, children }: { mission: Mission; kind: "review" | "verify"; checker: MissionChecker; actions: Actions; hint: string; onNode?: () => void; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
+  const openSession = useOpenSession(actions);
   const state = checkerState(checker.state, !!checker.agent_id);
   const status = useCheckerStatus(kind, checker);
   const run = useRunWords(mission, checker.pane_id, checker.machine, checker.worker, checker.worker.agent);
@@ -97,7 +99,7 @@ export function CheckerPopover({ mission, kind, checker, actions, hint, onNode, 
         </span>
         <VerdictReason summary={checker.summary} evidence={checker.evidence} />
         <div className="flex flex-wrap gap-xs">
-          <Button size="sm" variant="secondary" disabled={!checker.pane_id} onClick={go(() => checker.pane_id && actions.openAgent(checker.pane_id))} data-checker-terminal="true">{t("mission.toTerminal")}</Button>
+          <Button size="sm" variant="secondary" disabled={!checker.pane_id} onClick={go(() => checker.pane_id && openSession(checker.pane_id, { terminal: true }))} data-checker-terminal="true">{t("mission.toTerminal")}</Button>
           <Button size="sm" variant="secondary" disabled={!session} onClick={go(() => session && actions.openChildRecord(session))} data-checker-record="true">{t("mission.record")}</Button>
           {onNode ? <Button size="sm" variant="text" onClick={go(onNode)} data-checker-node="true">{t("mission.checker.node")}</Button> : null}
         </div>
