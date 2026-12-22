@@ -766,6 +766,13 @@ impl Drop for Detail {
     }
 }
 
+/// What the phone asks of its open detail, at the ends [`Detail`] sends to.
+struct DetailAsks {
+    ask: tokio::sync::watch::Receiver<Ask>,
+    older: mpsc::Receiver<u64>,
+    find: tokio::sync::watch::Receiver<FindAsk>,
+}
+
 /// Serves the open detail once a second: the conversation while the phone
 /// shows it and the pane has one, the pane's rows otherwise, so a pane
 /// without a transcript still shows its terminal.
@@ -774,11 +781,14 @@ fn spawn_detail(
     key: AgentKey,
     (form, reads): (Form, looks::Reads),
     frames: mpsc::Sender<Value>,
-    mut asks: tokio::sync::watch::Receiver<Ask>,
-    mut older: mpsc::Receiver<u64>,
-    mut finds: tokio::sync::watch::Receiver<FindAsk>,
+    asked: DetailAsks,
     shown: tokio::sync::watch::Sender<Option<ask::Shown>>,
 ) -> tokio::task::JoinHandle<()> {
+    let DetailAsks {
+        ask: mut asks,
+        mut older,
+        find: mut finds,
+    } = asked;
     tokio::spawn(async move {
         let mut rows = RowsReader::default();
         let mut transcript: Option<Transcript> = None;
@@ -2064,9 +2074,11 @@ async fn handle(
                 key.clone(),
                 (form, open.reads),
                 frames.clone(),
-                asks,
-                older_asks,
-                finds,
+                DetailAsks {
+                    ask: asks,
+                    older: older_asks,
+                    find: finds,
+                },
                 told,
             );
             open.detail = Some(Detail {
