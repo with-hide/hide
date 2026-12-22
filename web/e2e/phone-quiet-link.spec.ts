@@ -59,11 +59,64 @@ test("the app opens on its last list with a dot alone, and the computer's answer
   await expect.poll(async () => (await keptOnDisk(page)).lists).toBe(0);
 });
 
+test("a computer that answers late moves no row of the last list", async ({ page, relay }) => {
+  // What stands under the head and what this phone kept of a View are drawn with the list, and the line of a loss that lasts comes and goes.
+  relay.state.otherPhones = 1;
+  relay.state.macName = "맥북 프로";
+  relay.state.look = { id: "v-report", kind: "doc", name: "report.md", mode: "markdown", bytes: Buffer.from("# Kept report\n") };
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-agent$="|pane-one"]').tap();
+  await page.locator('[data-phone-view="looks"]').tap();
+  await page.locator('[data-phone-look="v-report"]').tap();
+  await expect.poll(async () => { const { looks, lists } = await keptOnDisk(page); return looks === 2 && lists >= 3; }).toBe(true);
+  relay.state.offline = true;
+  // Every place the row is painted at once the page has its font, whose first line at a size may be a pixel lower than the stand-in's;
+  // with larger text than the page has by itself (1.25).
+  await page.addInitScript(() => {
+    new MutationObserver((_, seen) => {
+      if (!document.head) return;
+      seen.disconnect();
+      document.head.append(Object.assign(document.createElement("style"), { textContent: ":root { --interface-scale: 1.5 !important; }" }));
+    }).observe(document, { childList: true, subtree: true });
+    const places: number[] = [];
+    Object.assign(window, { rowPlaces: places });
+    const look = () => {
+      const row = document.querySelector('[data-phone-agent$="|pane-one"]');
+      const at = row && Math.round(row.getBoundingClientRect().y * 10) / 10;
+      if (at !== null && document.fonts.status === "loaded" && places.at(-1) !== at) places.push(at);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.clock.install();
+  await page.goto("about:blank");
+  await page.goto(relay.origin + "/");
+  await expect(page.locator('[data-phone-agent$="|pane-one"]')).toBeVisible();
+  await expect(page.locator("header")).toContainText("다른 폰 1대 연결됨");
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("[data-phone-unreachable]")).toBeVisible();
+  await expect(page.locator("[data-phone-kept-looks]")).toBeVisible();
+  // The line stands clear of the first thing under it, a group's title, whose own box starts where its words do.
+  const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
+  const line = await box("[data-phone-unreachable]");
+  expect(line.y + line.height).toBeLessThanOrEqual((await box("[data-phone-group] h2")).y);
+  await screenshot(page, "phone-quiet-late");
+  relay.state.offline = false;
+  await page.clock.fastForward(15_000);
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  await expect(page.locator("[data-phone-kept-looks]")).toHaveCount(0);
+  await expect(page.locator("[data-phone-unreachable]")).toHaveCount(0);
+  // Two frames on, a place the answer moved the row to has been painted and read.
+  expect(await page.evaluate(() => new Promise<number[]>((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve((window as unknown as { rowPlaces: number[] }).rowPlaces))); }))).toHaveLength(1);
+});
+
 test("a kept row pressed before the computer answers opens on its conversation, which fills in under the reply being written", async ({ page, relay }) => {
   const seen = await watchStates(page);
+  relay.state.answer = true;
   await pairRelay(page, relay);
   await expect.poll(async () => (await keptOnDisk(page)).lists).toBeGreaterThanOrEqual(3);
   relay.state.offline = true;
+  await page.clock.install();
   await page.goto("about:blank");
   seen.length = 0;
   await page.goto(relay.origin + "/");
@@ -72,11 +125,18 @@ test("a kept row pressed before the computer answers opens on its conversation, 
   await expect(page.locator("[data-desk-thread-reading]")).toBeVisible();
   const reply = page.locator("[data-phone-reply]");
   await reply.fill("half a reply");
+  await reply.evaluate((field: HTMLTextAreaElement) => { field.setSelectionRange(4, 4); (field as unknown as { begun: boolean }).begun = true; });
   await screenshot(page, "phone-quiet-kept-row");
+  // It answers later than the dot stands alone: the line of a lasting loss comes, and what is written stays under its keyboard.
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("[data-phone-unreachable]")).toBeVisible();
   relay.state.offline = false;
+  await page.clock.fastForward(15_000);
   await expect(page.getByText("The encrypted connection is ready.", { exact: true })).toBeVisible();
   await expect(reply).toBeFocused();
   await expect(reply).toHaveValue("half a reply");
+  // The field it was begun in, with its caret: another one in its place closes the phone's keyboard.
+  expect(await reply.evaluate((field: HTMLTextAreaElement) => [(field as unknown as { begun?: boolean }).begun, field.selectionStart])).toEqual([true, 4]);
   expect(seen, "never the terminal on the way").not.toContain("terminal");
 });
 

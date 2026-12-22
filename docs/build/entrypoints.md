@@ -26,6 +26,14 @@ The no-argument `test` mode remains the full locked workspace gate.
 Focused delivery and session-activity filters and their nonzero-test prerequisite are listed in [delivery.md: Verification](../delivery.md#verification).
 Each compiler or test process's failure reaches the caller.
 
+## Yielding to the person at the computer
+
+Outside CI (`CI` unset or empty) both entrypoints run themselves, and everything they start, under `nice -n 10`, so a build or a test run gives the processor to what a person is doing first.
+Git Bash ships `nice` and Windows then runs the build one priority class down (Below Normal); a system without `nice` runs it at normal priority.
+The `web` and `desktop` vitest configurations also use a quarter of the processors as unit test workers, so a direct `vitest` call is bounded too, and a caller's `--maxWorkers` wins.
+CI runs both as before.
+This is the repository's tooling only: Hide lowers no pane's priority.
+
 CI uses scoped Cargo modes `test-scoped`, `check`, `build` and `clippy` with trailing Cargo arguments, for example `bash scripts/verify-cargo.sh test-scoped -p hide-platform -p hide-holder`.
 Each adds `--locked`, reuses the installed toolchain, clears inherited Herdr and legacy coordination overrides, and fixes output to this worktree's `target/`.
 Scoped modes accept at most 128 arguments and refuse `--target-dir`, `--manifest-path` and `--config`; an unknown mode exits 2.

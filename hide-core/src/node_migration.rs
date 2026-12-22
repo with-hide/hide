@@ -1048,7 +1048,7 @@ pub const KEYS: &[(&str, &str, Mechanism, Moves)] = &[
     ),
     (
         LINKS,
-        "meta listed_at and listed_at:<device>, pr_issues.issue `local:<root>#n`, paths and cwds",
+        "meta listed_at, refused_since and each :<device>, pr_issues.issue `local:<root>#n`, paths and cwds",
         Mechanism::Owned,
         Moves::Whole,
     ),
