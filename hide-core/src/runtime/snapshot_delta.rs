@@ -205,9 +205,10 @@ impl Runtime {
         // A mission no row carries is its device's own Needs You item, in
         // the same count as its agents (B14).
         self.publish_mission_asks();
+        // A thread's reply is to read once the run that goes on in it ends.
+        self.refresh_desk_runs();
         // An automation's runs follow their agents' panes; one that stopped
         // for a person is its own Needs You line (PRD automations D-12).
-        self.refresh_desk_runs();
         self.refresh_automations();
         self.publish_automation_asks();
         // A Hide Bot thread that asks is its own Needs You line (D-29).
