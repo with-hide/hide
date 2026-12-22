@@ -572,13 +572,19 @@ const REPLACED_TURNS: u32 = 8;
 /// `path` now is opened instead (with-hide/hide#3542), up to
 /// [`REPLACED_TURNS`] times.
 pub fn open_own_file(path: &Path, create: bool) -> io::Result<fs::File> {
-    let mut file = sys::open_own(path, create)?;
+    own_file(|| sys::open_own(path, create))
+}
+
+/// [`open_own_file`]'s rule over `open`, which opens what is at the name
+/// each time it is asked: only the last file opened is judged, by all of it.
+fn own_file(mut open: impl FnMut() -> io::Result<fs::File>) -> io::Result<fs::File> {
+    let mut file = open()?;
     let mut names = super::identity::link_count(&file)?;
     for _ in 0..REPLACED_TURNS {
         if names > 0 {
             break;
         }
-        file = sys::open_own(path, create)?;
+        file = open()?;
         names = super::identity::link_count(&file)?;
     }
     // A second name would be another account's hard link to one of this
@@ -1716,5 +1722,86 @@ mod sys {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// Opens `path` and then runs `after` with how many opens came before:
+    /// what another program does between an open and the look at its file.
+    fn opened(path: &Path, mut after: impl FnMut(usize)) -> (io::Result<fs::File>, usize) {
+        let mut opens = 0;
+        let file = own_file(|| {
+            let file = sys::open_own(path, false)?;
+            after(opens);
+            opens += 1;
+            Ok(file)
+        });
+        (file, opens)
+    }
+
+    fn record() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let (path, next) = (folder.path().join("record"), folder.path().join("next"));
+        fs::write(&path, "first").unwrap();
+        (folder, path, next)
+    }
+
+    /// with-hide/hide#3542: a whole-file write gives the name another file,
+    /// and one opened just before has no name left; that is not a file of
+    /// another account's to refuse. A name replaced at every open is.
+    #[test]
+    fn a_file_replaced_as_it_is_opened_is_opened_as_the_one_now_there() {
+        use std::io::Read;
+        let (_folder, path, next) = record();
+        let replace = || {
+            fs::write(&next, "second").unwrap();
+            fs::rename(&next, &path).unwrap();
+        };
+        let (file, opens) = opened(&path, |before| {
+            if before == 0 {
+                replace();
+            }
+        });
+        let mut held = String::new();
+        file.unwrap().read_to_string(&mut held).unwrap();
+        assert_eq!((held.as_str(), opens), ("second", 2));
+
+        let (file, opens) = opened(&path, |_| replace());
+        assert_eq!(file.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(opens, REPLACED_TURNS as usize + 1);
+    }
+
+    /// The file opened again is held to the whole rule: a second name, a
+    /// link, or nothing at the name is answered as it is on a first open.
+    #[test]
+    fn a_file_opened_again_is_refused_for_what_a_first_one_is() {
+        let (folder, path, next) = record();
+        let target = folder.path().join("operator.json");
+        fs::write(&target, "kept").unwrap();
+        let becomes = |put: &dyn Fn()| {
+            fs::write(&next, "own").unwrap();
+            fs::rename(&next, &path).unwrap();
+            let (file, opens) = opened(&path, |before| {
+                if before == 0 {
+                    fs::remove_file(&path).unwrap();
+                    put();
+                }
+            });
+            (file.map(drop).map_err(|error| error.kind()), opens)
+        };
+        let denied = Err(io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            becomes(&|| fs::hard_link(&target, &path).unwrap()),
+            (denied, 2)
+        );
+        let (linked, _) = becomes(&|| std::os::unix::fs::symlink(&target, &path).unwrap());
+        assert!(linked.is_err());
+        let (gone, _) = becomes(&|| {});
+        assert_eq!(gone, Err(io::ErrorKind::NotFound));
     }
 }
