@@ -6,7 +6,7 @@ import { hostLook, hostRepository, projectHost, pullHost, pullLabel } from "./co
 import { deviceScope } from "./agentScope";
 import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "./i18n/client";
-import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PinIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon, SquareTerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PinIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { automationNames, drawnInTree, hideAiCheckoutOf, originLine } from "./hideAiOrigin";
 import type { Actions } from "./actions";
@@ -84,6 +84,7 @@ import { useShellStore } from "./store";
 import { deskReturn, deskReturnWords, pressBotTile } from "./keyboard";
 import { GroupMark } from "./components/group-mark";
 import { StatusMark } from "./components/status-mark";
+import { TabMark } from "./TabMark";
 import { botGroupTurn, isBotGroup, threadPost, threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
 import { ThreadPostHint } from "./components/desk/thread-post-hint";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
@@ -1828,8 +1829,11 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
           <Hint label={label} reveals>
             <RowOverlayButton hover={false} data-sidebar-tab={tab!.id!} disabled={removing} aria-label={label} className="rounded-sm" onClick={open} />
           </Hint>
-          <span aria-hidden="true" className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) / 2)` }}><SquareTerminalIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
-          <span aria-hidden="true" data-sidebar-tab-name="true" data-sidebar-tab-program={running ?? undefined} className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center text-caption text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) + var(--spacing-xs))` }}><span className="truncate">{name}</span></span>
+          {/* The agent rows' columns: a still grey dot while a program runs in front of the shell, the resting ring while the shell waits, then the terminal's `>_` where an agent's logo stands (`TabMark`, as the tab strip draws a tab with no agent), then the name where a title starts. */}
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs text-caption text-subtle-foreground" style={{ left: inset }}>
+            <span className="flex shrink-0 items-center gap-xs" data-sidebar-tab-mark={naming?.program ? "waiting" : "quiet"}><TabMark status={<StatusMark mark={naming?.program ? "waiting" : "quiet"} />} kind={null} /></span>
+            <span data-sidebar-tab-name="true" data-sidebar-tab-program={running ?? undefined} className="flex min-w-0"><span className="truncate">{name}</span></span>
+          </span>
         </div> : null}
     </>
   );
