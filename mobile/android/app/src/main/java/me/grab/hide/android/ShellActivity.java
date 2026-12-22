@@ -39,8 +39,8 @@ public class ShellActivity extends BridgeActivity {
     /** The page's choice ({@code HideApp.appearance}): light, dark or the system's. */
     private String appearance = "system";
 
-    /** A web page was started over the app ({@code HideApp.openWeb}), and the app has not come to the front since. */
-    private boolean webOpened;
+    /** Lets go of the web page opened over the app ({@code HideApp.openWeb}); null once the app has come to the front since. */
+    private Runnable web;
 
     /** The plugins a script of the app may call. A test names its own. */
     protected Set<String> exposedPlugins() {
@@ -153,24 +153,42 @@ public class ShellActivity extends BridgeActivity {
      * opened counts from its start.
      */
     boolean inFront() {
-        return !webOpened && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+        return web == null && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
     }
 
-    void webOpened() {
-        webOpened = true;
+    /** A web page is opening over the app; {@code closed} runs once, when the app is in front again or ends. */
+    void webOpened(Runnable closed) {
+        web = closed;
+    }
+
+    /** Whether the page that was asked for may still open: the app is in front, and was not left since. */
+    boolean opensWeb() {
+        return web != null && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+    }
+
+    void webClosed() {
+        Runnable closed = web;
+        web = null;
+        if (closed != null) closed.run();
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        webOpened = false;
+        webClosed();
     }
 
     /** Beside a browser on a split screen the app is never paused, and only this says the person came back to it. */
     @Override
     public void onTopResumedActivityChanged(boolean top) {
         super.onTopResumedActivityChanged(top);
-        if (top) webOpened = false;
+        if (top) webClosed();
+    }
+
+    @Override
+    public void onDestroy() {
+        webClosed();
+        super.onDestroy();
     }
 
     void setAppearance(String scheme) {

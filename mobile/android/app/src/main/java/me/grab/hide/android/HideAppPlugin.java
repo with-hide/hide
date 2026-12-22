@@ -9,6 +9,7 @@ import android.net.Uri;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.browser.customtabs.CustomTabsService;
+import androidx.browser.customtabs.CustomTabsSession;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -75,9 +76,9 @@ public class HideAppPlugin extends Plugin {
 
     /**
      * Opens an https page in a browser's Custom Tab over the app and answers once Android took it; closing the tab shows
-     * the page underneath, which was never left. Rejects {@code refused_address} for an address {@link NavigationPolicy}
-     * does not send outside, {@code busy} while something already covers the page, and {@code unavailable} on a phone
-     * with no browser.
+     * the page underneath, which was never left and goes on running ({@link WebTab}). Rejects {@code refused_address} for
+     * an address {@link NavigationPolicy} does not send outside, {@code busy} while something already covers the page or the
+     * person left it before the tab came, and {@code unavailable} on a phone with no browser.
      */
     @PluginMethod
     public void openWeb(PluginCall call) {
@@ -92,35 +93,50 @@ public class HideAppPlugin extends Plugin {
                 call.reject("busy", "busy");
                 return;
             }
-            try {
-                showWeb(activity, Uri.parse(address));
-            } catch (ActivityNotFoundException e) {
-                call.reject("unavailable", "unavailable");
+            Uri url = Uri.parse(address);
+            String browser = browserWithTabs(activity);
+            if (browser == null) {
+                activity.webOpened(() -> {});
+                show(call, activity, new Intent(Intent.ACTION_VIEW, url));
                 return;
             }
-            activity.webOpened();
-            call.resolve();
+            WebTab tab = new WebTab(activity, browser, (session) -> show(call, activity, tabOf(activity, browser, session, url)));
+            activity.webOpened(tab::close);
         });
     }
 
-    /**
-     * A tab of the person's default browser, or of another browser that has tabs when theirs does not; the default browser
-     * itself when none does. The tab names its browser, so an app that claims the address does not open in its place.
-     */
-    private static void showWeb(ShellActivity activity, Uri url) {
+    /** Starts what shows the page, unless the person left the app since the press ({@link ShellActivity#opensWeb}). */
+    private static void show(PluginCall call, ShellActivity activity, Intent page) {
+        if (!activity.opensWeb()) {
+            call.reject("busy", "busy");
+            return;
+        }
+        try {
+            activity.startActivity(page);
+        } catch (ActivityNotFoundException e) {
+            activity.webClosed();
+            call.reject("unavailable", "unavailable");
+            return;
+        }
+        call.resolve();
+    }
+
+    /** The person's default browser, or another browser that has tabs when theirs does not; null when none does. */
+    private static String browserWithTabs(ShellActivity activity) {
         List<String> withTabs = new ArrayList<>();
         Intent service = new Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION);
         for (ResolveInfo found : activity.getPackageManager().queryIntentServices(service, 0)) withTabs.add(found.serviceInfo.packageName);
-        String browser = CustomTabsClient.getPackageName(activity, withTabs);
-        if (browser == null) {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, url));
-            return;
-        }
-        CustomTabsIntent tab = new CustomTabsIntent.Builder()
+        return CustomTabsClient.getPackageName(activity, withTabs);
+    }
+
+    /** A tab of {@code browser}, which it names, so an app that claims the address does not open in its place. */
+    private static Intent tabOf(ShellActivity activity, String browser, CustomTabsSession session, Uri url) {
+        Intent tab = new CustomTabsIntent.Builder(session)
             .setColorScheme(activity.dark() ? CustomTabsIntent.COLOR_SCHEME_DARK : CustomTabsIntent.COLOR_SCHEME_LIGHT)
             .setShowTitle(true)
-            .build();
-        tab.intent.setPackage(browser);
-        tab.launchUrl(activity, url);
+            .build()
+            .intent;
+        WebTab.keepAlive(activity, tab);
+        return tab.setPackage(browser).setData(url);
     }
 }

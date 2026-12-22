@@ -159,28 +159,44 @@ function stopWatch(): void {
   watch = null;
 }
 
-function askHided(w: Watch): void {
+/** Sends hided one `ping`; false when the socket could not take it, which is given up. */
+function ping(w: Watch): boolean {
   pingCounter += 1;
-  w.askedAt = Date.now();
   try {
     w.ws.send(JSON.stringify({ type: "ping", id: pingCounter } satisfies PhoneMessage));
-    w.sentAt = w.askedAt;
+    w.sentAt = Date.now();
+    return true;
   } catch {
     lose(w.ws);
-    return;
+    return false;
   }
-  armWatch(w, REPLY_MS);
+}
+
+/** Asks hided whether it is there, and waits for its answer. */
+function askHided(w: Watch): void {
+  w.askedAt = Date.now();
+  if (ping(w)) armWatch(w, REPLY_MS);
+}
+
+/**
+ * The watch of a page nobody sees. One that still runs (the app's own browser stands over it, or its app has only just left the
+ * screen) is there, so it goes on sending inside hided's limit and keeps its link; one the phone suspended runs no timer, sends
+ * nothing, and hided lets it go. Such a page may sleep between a ping and its answer, so only hided's own rule tells it that the
+ * socket is gone, never a late answer.
+ */
+function keepUnseen(w: Watch, now: number): void {
+  if (!w.ready || w.silentLimit === null) return armWatch(w, IDLE_MS);
+  if (dropped(w, now)) return replace(w);
+  const every = sendEvery(w.silentLimit);
+  if (now - w.sentAt >= every && !ping(w)) return;
+  armWatch(w, every - (now - w.sentAt));
 }
 
 function checkWatch(w: Watch): void {
   if (watch !== w) return;
   w.timer = null;
-  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again.
-  if (hidden()) {
-    armWatch(w, IDLE_MS);
-    return;
-  }
   const now = Date.now();
+  if (hidden()) return keepUnseen(w, now);
   if (w.askedAt !== null && w.heardAt >= w.askedAt) w.askedAt = null;
   if (w.askedAt !== null) {
     const left = REPLY_MS - (now - w.askedAt);
@@ -215,9 +231,13 @@ function sendEvery(silentLimit: number): number {
   return Math.min(IDLE_MS, silentLimit / 2);
 }
 
-/** Replaces a socket hided has dropped at once: asking it would only wait out the ping's answer and the retry's delay. */
+/**
+ * Replaces a socket hided has dropped at once: asking it would only wait out the ping's answer and the retry's delay. hided let it go
+ * by its own rule, which says nothing of whether it is there now: only an attempt that fails calls the computer out of reach.
+ */
 function replace(w: Watch): void {
   lose(w.ws);
+  patch({ unreachable: false });
   retryNow();
 }
 
@@ -459,7 +479,11 @@ function connect(): void {
     if (frame.type === "refused_request" && (frame.request === "apns_registration" || frame.request === "fcm_registration")) appPushRefused();
   };
   ws.onmessage = (event) => acks.take(() => read(event), (text) => acknowledge(ws, text));
-  ws.onclose = () => settleLoss(ws, refused);
+  ws.onclose = () => {
+    // The close of a socket hided let go while the page was suspended can come before the page hears that it is back.
+    if (!refused && watch?.ws === ws && dropped(watch, Date.now())) replace(watch);
+    else settleLoss(ws, refused);
+  };
 }
 
 /** Sends the computer the count of messages this phone has read (`acks.ts`), which makes room for its next ones. */

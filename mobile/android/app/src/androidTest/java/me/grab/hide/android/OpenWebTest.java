@@ -13,11 +13,13 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.webkit.WebView;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.browser.customtabs.CustomTabsSessionToken;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -101,6 +103,21 @@ public class OpenWebTest {
     }
 
     @Test
+    public void theBrowserCanKeepTheAppRunningUnderItsTabAndIsHeldUntilTheAppIsInFrontAgain() throws Exception {
+        assertEquals("opened", ask("'https://example.com/'"));
+        // What Chrome asks for before it binds the app's service under its tab: a session of the app's own, which only a
+        // held connection keeps, and a service another app may bind.
+        assertNotNull(CustomTabsSessionToken.getSessionTokenFromIntent(asked.get(0)));
+        Intent keeper = asked.get(0).getParcelableExtra("android.support.customtabs.extra.KEEP_ALIVE");
+        assertTrue(instrumentation.getTargetContext().getPackageManager().getServiceInfo(keeper.getComponent(), 0).exported);
+        untilHeld(true);
+
+        scenario.moveToState(Lifecycle.State.STARTED);
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        untilHeld(false);
+    }
+
+    @Test
     public void anAddressThatIsNotAnHttpsPageOpensNothing() throws Exception {
         for (String url : List.of("'http://example.com/'", "'tel:+15550100'", "'intent://x#Intent;scheme=https;end'", "'https://localhost/'", "'https:'", "''", "undefined")) {
             assertEquals(url, "refused_address", ask(url));
@@ -114,7 +131,7 @@ public class OpenWebTest {
         browserStarts = true;
         PageScript.run(webView, "ask('https://localhost:9/first'); ask('https://localhost:9/second')");
         until("answers.length === 2");
-        assertEquals("\"opened,busy\"", PageScript.read(webView, "answers.join()"));
+        assertEquals("\"busy,opened\"", PageScript.read(webView, "answers.sort().join()"));
         untilFront(false);
         assertEquals("busy", ask("'https://localhost:9/second'"));
         assertEquals(1, asked.size());
@@ -156,6 +173,16 @@ public class OpenWebTest {
         }
     }
 
+    /** Until Android lists the app among those bound to the browser's tab service, or no longer does. */
+    private void untilHeld(boolean held) throws Exception {
+        String app = instrumentation.getTargetContext().getPackageName();
+        long deadline = SystemClock.uptimeMillis() + 30_000;
+        while (shell("dumpsys activity services " + BROWSER).contains(app + "/") != held) {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the browser was " + (held ? "never held" : "never let go"));
+            SystemClock.sleep(100); // wait-ok: the next look at Android's own list
+        }
+    }
+
     private void until(String condition) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 30_000;
         while (!"true".equals(PageScript.read(webView, "Boolean(" + condition + ")"))) {
@@ -164,10 +191,10 @@ public class OpenWebTest {
         }
     }
 
-    /** Runs a shell command to its end. */
-    private void shell(String command) throws Exception {
+    /** Runs a shell command to its end and answers what it printed. */
+    private String shell(String command) throws Exception {
         try (InputStream output = new ParcelFileDescriptor.AutoCloseInputStream(instrumentation.getUiAutomation().executeShellCommand(command))) {
-            output.readAllBytes();
+            return new String(output.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 }
