@@ -59,8 +59,7 @@ async function startAgent(engine: AgentFixture, daemon: Awaited<ReturnType<typeo
 
 const position = async (row: ReturnType<Page["locator"]>) => (await row.boundingBox())!;
 
-test("the only tab of a checkout draws its segment with no guide and no line, named or not, and a second agent joins the segment", { tag: "@platform" }, async ({ page }) => {
-  // The platform's engine owns pane/process existence.
+test("the only tab of a checkout draws its segment with no guide and no line, named or not, and a second agent joins the segment", async ({ page }) => {
   const engine = await startFixture();
   const daemon = await startHided(engine, "sidebar-tab-segments");
   try {
