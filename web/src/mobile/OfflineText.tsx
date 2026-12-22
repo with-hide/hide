@@ -22,7 +22,7 @@ export function ConnectionLine({ waiting = false, box = false, list = false, cla
   const dim = usePhone(outOfReach);
   if (!dim && !waiting) return null;
   return (
-    <div role="status" className={cn("flex shrink-0 items-center gap-sm px-xl py-sm text-body text-subtle-foreground", box && "rounded-lg bg-secondary px-md", list && "-mt-sm mb-[calc(var(--spacing-sm)_-_max(1lh,var(--size-icon-lg)))] py-none", className)} data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
+    <div role="status" className={cn("flex shrink-0 items-center gap-sm px-xl py-sm text-body text-subtle-foreground", box && "rounded-lg bg-secondary px-md", list && "-mt-sm mb-[calc(var(--spacing-sm)_-_max(1lh,var(--size-icon-lg)))] min-h-[max(1lh,var(--size-icon-lg))] py-none", className)} data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
       <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
       <span className="min-w-0 break-keep">{dim ? <OfflineText /> : t("mobile.relay.connecting")}</span>
     </div>
