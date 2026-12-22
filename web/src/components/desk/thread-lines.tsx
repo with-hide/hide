@@ -170,7 +170,7 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const work = useStandingWork(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session") ? undefined : row.child_work);
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
-  const wordless = work !== null && (words.yields === true || askSaidBelow(facts.resting, row, work));
+  const wordless = work !== null && (words.yields === "work" || (words.yields === "ask" && askSaidBelow(facts.resting, row, work)));
   const doing = unsaidTurn(t, words, wordless);
   const logo = face !== null ? <TalkFace bot={face} row={row} size="line" /> : logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null;
   const strong = words.tone === "ask" || words.tone === "read";
