@@ -183,6 +183,7 @@ test("the bot's own questions all stand, the newer answered first leaves the old
     await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
 
     held.daemon = await held.daemon.restart();
+    await page.goto("about:blank");
     await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
     await enterWorkspace(page, "fixture");
     await page.locator('[data-sidebar-bot="hide"]').click();
