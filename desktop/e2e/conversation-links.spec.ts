@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { agentIn, withControl } from "../../web/e2e/daemon-actions";
 import { claudeProjects, type FixtureRoot } from "../../web/e2e/pane-fixture";
-import { compositorPresents } from "../../web/e2e/wait";
+import { compositorPresents, unchangedForFrames } from "../../web/e2e/wait";
 import { enterWorkspace, sendEvent } from "../../web/e2e/wire";
 import { captureElectronWindow } from "./electron-window";
 import { fitWindow, launchShell, startStack, test } from "./fixture";
@@ -73,7 +73,12 @@ test("a conversation's links open in Hide on a plain click and in the browser on
     // link at the list's top edge, where Chromium scrolls the list under a drag that selects (20 px from an edge), so
     // it is brought to the middle first; on a narrow window it wraps, so the drag runs along its first line, not the
     // middle of the box around all of them, which is the gap between two lines.
+    // The list moves for a moment as its messages measure themselves, and a press on where the link stood before misses
+    // its words (with-hide/hide#4067), so the link stands still before it is brought there and before it is measured.
+    const standsStill = () => unchangedForFrames(page, () => link("bare").boundingBox());
+    await standsStill();
     await link("bare").evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await standsStill();
     const bare = (await link("bare").boundingBox())!;
     const line = await link("bare").evaluate((element) => [...element.getClientRects()].map(({ x, width, y, height }) => ({ x, width, y: y + height / 2 })).find(({ width }) => width > 0)!);
     await page.mouse.move(line.x + 2, line.y);
