@@ -182,7 +182,8 @@ function askHided(w: Watch): void {
  * The watch of a page nobody sees. One that still runs (the app's own browser stands over it, or its app has only just left the
  * screen) is there, so it goes on sending inside hided's limit and keeps its link; one the phone suspended runs no timer, sends
  * nothing, and hided lets it go. Such a page may sleep between a ping and its answer, so only hided's own rule tells it that the
- * socket is gone, never a late answer.
+ * socket is gone, never a late answer. Chromium runs a timer that timers set one after another once a minute there, too late for
+ * hided's limit, so each `pong` sets the next one anew.
  */
 function keepUnseen(w: Watch, now: number): void {
   if (!w.ready || w.silentLimit === null) return armWatch(w, IDLE_MS);
@@ -367,7 +368,10 @@ function connect(): void {
       credential = frame.credential;
       storeCredential(frame.credential);
     }
-    if (frame.type === "pong") return;
+    if (frame.type === "pong") {
+      if (watch && hidden()) keepUnseen(watch, Date.now());
+      return;
+    }
     if (frame.type === "hello") {
       acks.hello(frame);
       attempt = 0;

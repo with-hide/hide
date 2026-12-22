@@ -57,6 +57,16 @@ function suspend(ms: number): void {
   vi.setSystemTime(Date.now() + ms);
 }
 
+/** Chromium's rule for a page hidden for a minute: a timer the fifth or later in a chain of timers runs once a minute. */
+function slowChainedTimers(): void {
+  const set = window.setTimeout;
+  let depth = 0;
+  window.setTimeout = ((run: () => void, ms: number) => {
+    const at = depth + 1;
+    return set(() => { depth = at; try { run(); } finally { depth = 0; } }, at >= 5 ? Math.max(ms, 60_000) : ms);
+  }) as typeof window.setTimeout;
+}
+
 beforeEach(() => {
   FakeSocket.all = [];
   visibility = "visible";
@@ -315,6 +325,7 @@ it("keeps its link while something stands over it: a hidden page that still runs
   const { socket, usePhone } = await connectedPhone();
   socket.receive(RELAY_HELLO);
   setVisibility("hidden");
+  slowChainedTimers();
   let sentAt = Date.now();
   let longest = 0;
   for (let second = 0; second < 300; second += 1) {
