@@ -701,6 +701,15 @@ impl Runtime {
                 (thread, item)
             }
         };
+        if !send.to.is_empty()
+            && let (Some(item), Some(line)) = (item, self.desk.threads.line_mut(thread))
+        {
+            // At most the line's cap of messages waits behind the one at work.
+            let over = line.named.len().saturating_sub(DESK_QUEUED_MAX);
+            line.named.drain(..over);
+            line.named.push(item);
+            self.desk.threads.line_changed(thread);
+        }
         // A message spoken in talk mode, from a window or a phone, is voice
         // used; a dictation that only filled a box is counted by the daemon.
         if send.spoken {
@@ -1457,7 +1466,14 @@ impl Runtime {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off".into());
         }
-        if self.desk.threads.body(thread).is_none() {
+        // A guest's seat and a leaving bot's thread stand on no screen, so no
+        // box of a window or a phone stops them.
+        let shown = self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.listed() && !self.desk.bots.leaving(line.bot.as_deref()));
+        if !shown || self.desk.threads.body(thread).is_none() {
             return Err("thread_not_found".into());
         }
         let stopped = self.desk_stop(thread, true);
@@ -2301,6 +2317,29 @@ pub(super) mod tests {
             call(&mut runtime, again.clone()).unwrap();
             assert_eq!(call(&mut runtime, again), Err("attachments".into()));
         }
+    }
+
+    /// A box that is sent no running turn draws ■ by the row alone: from the
+    /// send, its seat still opening, to the turn's end. A guest's seat, which
+    /// stands on no screen, is stopped by none.
+    #[test]
+    fn a_row_says_its_turn_runs_from_the_send_to_the_end_and_a_hidden_seat_takes_no_stop() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        let first = sent(&received);
+        assert_eq!(page(&mut runtime, 1)["row"]["answering"], true);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        assert_eq!(page(&mut runtime, 1)["row"]["answering"], true);
+        let host = &mut runtime.desk.threads.line_mut(1).unwrap().host;
+        *host = Some(2);
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Err("thread_not_found".into())
+        );
+        runtime.desk.threads.line_mut(1).unwrap().host = None;
+        end(&mut runtime, first.tag, TurnOutcome::Done);
+        assert!(page(&mut runtime, 1)["row"].get("answering").is_none());
     }
 
     /// The answer to ■ can be lost on its way (the window reloaded, Hide

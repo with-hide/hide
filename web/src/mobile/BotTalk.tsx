@@ -33,8 +33,8 @@ import { useTalkAnswers } from "../voice/talk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { deskAskItem } from "../ownAsks";
-import { askedOnDevice, workUnheard } from "../deviceBots";
-import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
+import { askedOnDevice, deviceStops, workUnheard } from "../deviceBots";
+import { answerApproval, answerBot, boxKey, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, stopBot, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
 import { LookCards, lookOutputs } from "./Looks";
 import { looksByReply } from "./talkLooks";
@@ -235,6 +235,10 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const answering = row?.state === "working" || row?.state === "thinking" || (held?.queued.length ?? 0) > 0;
   // The newer of the frame's and the page's copy of its row (`newerRow`).
   const fresh = newerRow(row, held?.row);
+  // ■ stands when the desktop's box has it (`DeskTalk`): its own turn runs, or a bot of another device has work to stop there.
+  const stops = usePhone((s) => s.botStops);
+  const stopping = usePhone((s) => s.botStopping === thread);
+  const turns = fresh !== null && (fresh.answering === true || deviceStops(fresh, desk.items.some((item) => item.kind === "approval" && item.state === "waiting")));
   // A thread a bot of another device leads runs on that bot's own agent there (PRD bot-other-device).
   const talkBots = useTalkBots(fresh);
   const away = fresh?.lead ? talkBots.find((one) => one.id === fresh.lead && one.device) : undefined;
@@ -264,6 +268,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
         tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={lasting ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
         box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
+        onStop={stops && turns && thread !== null ? () => stopBot(thread) : undefined} stopping={thread !== null && stopping}
       />
       <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />
     </>
