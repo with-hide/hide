@@ -41,8 +41,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 mod find;
-pub use find::{FoundWords, RecordHit, RecordUnread, find_in_record};
 pub(super) use find::ThreadFindPayload;
+pub use find::{FoundWords, RecordHit, RecordUnread, find_in_record};
 
 /// Whole pages a thread keeps besides its live one. A forward read that
 /// fills past it lets the oldest go, which an older read brings back; an
