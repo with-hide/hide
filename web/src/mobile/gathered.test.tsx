@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListScreen } from "./App";
 import { TabBar } from "./TabBar";
-import type { ConnectableHost, Watch } from "./Gathered";
+import { forgetReadHosts, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import { overLast, type Presence } from "./presence";
 import type { AgentGroup, PhoneAgent, PhoneAutomation, PhoneBot, PhoneMission } from "./protocol";
@@ -98,6 +98,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   usePhone.setState(initial, true);
+  forgetReadHosts();
   localStorage.clear();
   assign.mockReset();
   openAddress.mockReset();

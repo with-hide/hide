@@ -113,7 +113,7 @@ export function agentGroups(t: T, state: DemoState): AgentGroup[] {
   const by = agents(t, state);
   const working: GroupRow[] = [...state.started.map((started) => row(by[started.pane]!)), row(by.a3!), row(by.a4!)];
   return [
-    // In the core's order and folds (`tasks::TaskGroup`): every open group whole, 쉬는 중 folded behind its count.
+    // In the core's order and folds (`tasks::TaskGroup`): every open group whole, 쉬는 중 sent folded (`more`), which the phone draws open.
     { group: "needs_you", count: 2, rows: [row(by.a1!), row(by.a2!)] },
     { group: "done", count: 1, rows: [row(by.a6!)] },
     { group: "revisit", count: 1, rows: [row(by.a7!)] },
