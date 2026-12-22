@@ -204,31 +204,27 @@ describe("a group's fold", () => {
     }
   });
 
-  // The desktop 태스크 list's fold: 쉬는 중 (wire id `seen`) comes with every row folded behind its count.
-  it("rests 쉬는 중 behind its count, named as the desktop names it, and opens it in place", async () => {
-    const resting: AgentGroup = { group: "seen", count: 3, rows: [], more: kids(3).map(top) };
-    const { container, unmount } = await mount([working([agent("w")]), resting]);
-    try {
+  // Operator 2026-12-22: the core sends 쉬는 중 (wire id `seen`) folded for the desktop, one from before the task rule its first few shown.
+  it("stands 쉬는 중 open under the desktop's name, and folds and unfolds it whole from its head, kept on this phone", async () => {
+    const sent: AgentGroup[] = [{ group: "seen", count: 4, rows: [], more: kids(4).map(top) }, { group: "seen", count: 4, rows: kids(3).map(top), more: kids(1, 3).map(top) }];
+    for (const resting of sent) {
+      const { container, unmount } = await mount([working([agent("w")]), resting]);
       const head = container.querySelector('[data-phone-group="seen"] h2')!;
-      expect(head.textContent).toBe("Resting3");
-      expect(panes(container, '[data-phone-group="seen"]')).toEqual([]);
-      await click(container, '[data-phone-fold="group:seen"]');
-      expect(panes(container, '[data-phone-group="seen"]')).toEqual(["local|c0", "local|c1", "local|c2"]);
-    } finally {
-      await unmount();
-    }
-  });
-
-  // mission-131 list-rules: a computer from before the task rule sends its quiet rows as `seen`, the first few shown.
-  it("draws an older computer's quiet rows under 쉬는 중 as it sent them", async () => {
-    const quiet: AgentGroup = { group: "seen", count: 4, rows: kids(3).map(top), more: kids(1, 3).map(top) };
-    const { container, unmount } = await mount([quiet]);
-    try {
-      expect(container.querySelector('[data-phone-group="seen"] h2')!.textContent).toBe("Resting4");
-      expect(panes(container, '[data-phone-group="seen"]')).toEqual(["local|c0", "local|c1", "local|c2"]);
-      expect(container.querySelector('[data-phone-fold="group:seen"]')!.textContent).toContain("Show 1 more");
-    } finally {
-      await unmount();
+      const fold = container.querySelector('[data-phone-fold="resting"]')!;
+      try {
+        expect(head.textContent).toBe("Resting4Fewer");
+        expect(panes(container, '[data-phone-group="seen"]')).toEqual(["local|c0", "local|c1", "local|c2", "local|c3"]);
+        await click(container, '[data-phone-fold="resting"]');
+        expect(head.textContent).toBe("Resting4Show");
+        expect(fold.getAttribute("aria-expanded")).toBe("false");
+        expect(panes(container, '[data-phone-group="seen"]')).toEqual([]);
+        expect(panes(container, '[data-phone-group="working"]')).toEqual(["local|w"]);
+        expect(localStorage.getItem("hide.phone.resting")).toBe("closed");
+      } finally {
+        await click(container, '[data-phone-fold="resting"]');
+        await unmount();
+      }
+      expect(localStorage.getItem("hide.phone.resting")).toBeNull();
     }
   });
 });

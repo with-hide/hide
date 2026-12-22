@@ -1,8 +1,8 @@
 // The phone list's rows (PRD mobile-companion-ui B1-B7): a group's top rows,
 // each a two-line row (Doop 01), a parent's children under it with a rail,
 // opened by the children chip, and the folds. hided decides the
-// tree, the order and what is folded (`hide-core` `phone/tree.rs`); this
-// draws it and keeps only which parents and folds this phone opened.
+// tree and the order (`hide-core` `phone/tree.rs`); this draws it and
+// keeps only which parents and folds this phone opened, 쉬는 중 among them.
 
 import { pullLabel } from "../codeHost";
 import { useContext, useMemo, useState, type ReactNode } from "react";
@@ -25,32 +25,41 @@ import type { SessionFace } from "../components/desk/thread-asks";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { sleepingCaption } from "../sleeping-session";
 import { actOnSleepingSession, openAddress, openDetail } from "./connection";
-import { groupFolds, groupLines, ownRunKey, type GatheredRow, type KindRows } from "./gather";
+import { groupLines, ownRunKey, rowsShown, type GatheredRow, type KindRows } from "./gather";
+import { toggleRestFold, useRestFold } from "./keptFold";
+import { SectionHead } from "./layout";
 import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
 import { AgentLead, AgentTitle, DeviceTag, MissionRowChip, PhoneChip, PhoneHumanTurn, PlaceParts, useOpensBot } from "./parts";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
-import { agentSince, agentWorking, keyTag, rowOpens, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
+import { agentSince, agentWorking, GROUP_TITLE, keyTag, rowOpens, type AgentGroup, type GroupId, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, openThread, outOfReach, setChildrenOpen, usePhone } from "./store";
 
+/** A group's title and count, on one computer's list and 모든 기기 alike; 쉬는 중's folds and unfolds the group (`useRestFold`). */
+export function GroupHead({ group, count }: { group: GroupId; count: number }) {
+  const { t } = useInterfaceTranslation();
+  const open = useRestFold((s) => s.open);
+  return <SectionHead title={t(GROUP_TITLE[group])} count={count} warning={group === "needs_you"} fold={group === "seen" ? { open, onToggle: toggleRestFold, tag: "resting" } : undefined} />;
+}
+
 /**
- * A group's rows: the first few, then the folded ones once "더 보기" opened them (B7), with this computer's own lines (`own`) stood
- * among them as the desktop's 태스크 list stands them, an own line among the folded rows folded with them (`groupLines`).
+ * A group's rows, with this computer's own lines (`own`) stood among them as the desktop's 태스크 list stands them, an own line among
+ * folded rows folded with them (`groupLines`); which rows stand open is `rowsShown`'s.
  */
 export function GroupRows({ group, own = [] }: { group: AgentGroup; own?: readonly KindRows[] }) {
   const { t } = useInterfaceTranslation();
   const key = foldKey.group(group.group);
   const opened = usePhone((s) => s.foldsOpen[key] === true);
-  const more = group.more ?? [];
-  const { runs, folded } = groupLines(group.group, [...group.rows, ...more], own.map((rows) => ({ own: rows })), (row) => row, !opened && groupFolds(group.group, more) ? group.rows.length : undefined);
+  const rest = useRestFold((s) => s.open);
+  const { runs, folded } = groupLines(group.group, [...group.rows, ...(group.more ?? [])], own.map((rows) => ({ own: rows })), (row) => row, rowsShown(group, rest, opened));
   return (
     <>
       {runs.map((run) => ("rows" in run ? (
         <ul key={rowKey(run.rows[0]!)}>{run.rows.map((row) => <TopRow key={rowKey(row)} row={row} />)}</ul>
       ) : <OwnRows key={ownRunKey(run.own.own)} own={run.own.own} />))}
-      {folded > 0 ? (
+      {folded > 0 && group.group !== "seen" ? (
         <FoldButton
           label={t("mobile.more", { count: folded })}
           note={group.more_asleep ? t("mobile.moreAsleep", { count: group.more_asleep }) : null}
