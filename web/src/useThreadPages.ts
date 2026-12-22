@@ -8,6 +8,7 @@ import { botThreads, openedIn, passesFilter, rowBot } from "./deskBots";
 import { fromOutside } from "./deskNow";
 import { callDeskThreads, type CallAnswer } from "./deskThreadCall";
 import type { Automation, DeskBotFilter, DeskThreadRow, DeskThreadsOpened, DeskThreadSpot, DeskThreadsSection } from "./snapshot";
+import { linkedCore } from "./keptThreads";
 import { useShellStore } from "./store";
 
 export type { ThreadPages } from "./activityPages";
@@ -107,7 +108,7 @@ export function useThreadPages({ bot, place = "room", filter = null, opened = nu
     rev: own?.rows_rev ?? 0,
     sweep: section?.sweep_rev ?? 0,
     // None while the socket or a screen's link to its core is down; another core can stand behind the same socket too.
-    core: useShellStore((s) => (s.connection === "live" && s.coreLink === null ? (s.daemon?.core_instance ?? "") : null)),
+    core: useShellStore(linkedCore),
     read: async (from, since, search) => {
       const answer = legacy
         ? await olderRows(bot, from, (row) => keep(row) && (words === "" || says(row, words)) && (!unread || toRead().has(row.number)))
