@@ -268,6 +268,35 @@ it("opens a step's worker only when the phone's list holds that row", async () =
   }
 });
 
+it("unfolds a step others checked into its sessions, one at work unfolded from the start, each opening while the phone's list holds it (operator decision 2026-12-22)", async () => {
+  const pane = (id: string) => ({ device_id: "local", pane_id: id });
+  const checkers = [{ kind: "review" as const, agent: "agy", state: "pass" as const, bound: true, row: pane("w1:p3") }, { kind: "verify" as const, agent: "claude", state: "open" as const, bound: true }];
+  const nodes = [node("now", "working", { agent: pane("w1:p2"), checkers }), node("old", "done", { agent: pane("w1:p2"), checkers })];
+  const { container, click, serve, socket, unmount } = await connect([mission("m-run", { nodes })]);
+  try {
+    const row = {
+      kind: "agent" as const, group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude",
+      title: "worker", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working" as const, demand: "none", emphasized: false, holds_notification: false,
+    };
+    await serve({ type: "agents", groups: [{ group: "working", count: 2, rows: ["w1:p2", "w1:p3"].map((id) => ({ ...row, ...pane(id), root_pane_id: id })) }], omitted: 0, devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-run"]');
+    const sessions = (key: string) => [...container.querySelectorAll<HTMLElement>(`[data-phone-step-sessions="${key}"] [data-phone-step-session]`)].map((one) => [one.dataset.phoneStepSession, one.getAttribute("aria-disabled")]);
+    expect(sessions("now")).toEqual([["work", "false"], ["review", "false"], ["verify", "true"]]);
+    expect(sessions("old")).toEqual([]);
+    // The step's own press folds and unfolds it, and opens nothing.
+    await click('[data-phone-step="now"]');
+    await click('[data-phone-step="old"]');
+    expect([sessions("now").length, sessions("old").length, container.querySelector('[data-phone-step="old"]')?.getAttribute("aria-expanded")]).toEqual([0, 3, "true"]);
+    const opened = () => socket.sent.filter((message) => message.type === "open").map((message) => message.pane_id);
+    expect(opened()).toEqual([]);
+    await click('[data-phone-step-sessions="old"] [data-phone-step-session="review"]');
+    expect(opened()).toEqual(["w1:p3"]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("lists the steps by default, says how long a worked step has worked from the Mac's start time, and keeps the graph behind the map button", async () => {
   const worker = { device_id: "local", pane_id: "w1:p2" };
   const now = Date.now();
