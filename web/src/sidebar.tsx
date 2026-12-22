@@ -1829,7 +1829,7 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
             <RowOverlayButton hover={false} data-sidebar-tab={tab!.id!} disabled={removing} aria-label={label} className="rounded-sm" onClick={open} />
           </Hint>
           <span aria-hidden="true" className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) / 2)` }}><SquareTerminalIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
-          <span aria-hidden="true" data-sidebar-tab-name="true" data-sidebar-tab-program={running ?? undefined} className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs text-caption text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) + var(--spacing-xs))` }}>{running ? <span className="size-(--size-rail-dot) shrink-0 rounded-full bg-success" /> : null}<span className="truncate">{name}</span></span>
+          <span aria-hidden="true" data-sidebar-tab-name="true" data-sidebar-tab-program={running ?? undefined} className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center text-caption text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) + var(--spacing-xs))` }}><span className="truncate">{name}</span></span>
         </div> : null}
     </>
   );
