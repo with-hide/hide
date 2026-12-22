@@ -15,7 +15,9 @@
 //! thread the first one made. A post or a reply names the files the phone
 //! uploaded for its box (`stages`, `uploads.rs`), which the desktop's own
 //! send commits (`desk_thread_call::phone_send`) to a computer whose hello
-//! says `sent_files`.
+//! says `sent_files`. `stop` is ■, answered with the message it gives back to
+//! this phone alone, which leaves the conversation once the phone says its box
+//! holds it (`stop_taken`), as with a window.
 
 use std::sync::Arc;
 
@@ -25,7 +27,9 @@ use tokio::sync::mpsc;
 
 use super::projection::PhoneBots;
 use super::{InputState, Mobile, Reservation};
-use hide_core::agent_state::phone::{PhoneThreadPage, PhoneThreadsPage, rows_of_wire};
+use hide_core::agent_state::phone::{
+    PhoneThreadPage, PhoneThreadStopped, PhoneThreadsPage, rows_of_wire,
+};
 use hide_core::product_analytics::ActiveSurface;
 
 pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
@@ -35,7 +39,8 @@ pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
 }
 
 /// The calls a phone makes, and nothing else of a window's: no chips, no bot
-/// settings, no taking a post back; files only as the stages it uploaded.
+/// settings, no taking a waiting post back; files only as the stages it
+/// uploaded.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
@@ -64,6 +69,16 @@ enum Call {
     /// desktop's own `talk_more`, settled by the core.
     TalkMore {
         thread: u64,
+    },
+    /// ■ on a thread's turn, the desktop's own `stop`: the core refuses a
+    /// thread no screen shows, and pressed again it gives nothing more.
+    Stop {
+        thread: u64,
+    },
+    /// The words ■ gave this phone stand in its box (`stop_taken`).
+    StopTaken {
+        thread: u64,
+        item: u64,
     },
     /// The answer to an approval card in a thread, one of the agent's own
     /// options or a refusal with its line: the desktop's `desk_approval`,
@@ -95,6 +110,8 @@ impl Call {
             | Call::List { .. }
             | Call::Threads(_)
             | Call::Topic { .. }
+            | Call::Stop { .. }
+            | Call::StopTaken { .. }
             | Call::TalkMore { .. } => None,
         }
     }
@@ -184,6 +201,10 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         }}),
         Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
         Call::TalkMore { thread } => json!({"talk_more": {"thread": thread}}),
+        Call::Stop { thread } => json!({"stop": {"thread": thread}}),
+        Call::StopTaken { thread, item } => {
+            json!({"stop_taken": {"thread": thread, "item": item}})
+        }
         Call::Approval {
             thread,
             id,
@@ -251,9 +272,14 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
-        Call::Send(_) | Call::Topic { .. } | Call::TalkMore { .. } | Call::Approval { .. } => {
-            Ok(json!({"thread": value.get("thread")}))
+        Call::Stop { .. } => {
+            serde_json::to_value(PhoneThreadStopped::of_wire(value).map_err(|_| "unavailable")?)
         }
+        Call::Send(_)
+        | Call::Topic { .. }
+        | Call::StopTaken { .. }
+        | Call::TalkMore { .. }
+        | Call::Approval { .. } => Ok(json!({"thread": value.get("thread")})),
     };
     shown.map_err(|_| "unavailable")
 }
@@ -747,6 +773,58 @@ mod tests {
                 _ => panic!("a send"),
             },
             CoreCall::Files(_) => panic!("no files"),
+        }
+    }
+
+    /// ■ and the word that the phone's box holds what it gave back reach the
+    /// core as the desktop's own calls. The answer carries the words and each
+    /// file's stored name, never its folder, and none of a message whose
+    /// chip or project path the phone's box cannot hold.
+    #[test]
+    fn a_phone_s_stop_is_the_desktop_s_and_gives_back_only_what_its_box_holds() {
+        let asked = |value: Value| match core_call(&call(value).unwrap(), &bots(&["hide"])).unwrap()
+        {
+            CoreCall::Call(call) => *call,
+            CoreCall::Files(_) => panic!("no files"),
+        };
+        let stop = json!({"stop": {"thread": 4}});
+        let hide_core::DeskThreadCall::Stop(stopped) = asked(stop.clone()) else {
+            panic!("a stop");
+        };
+        assert_eq!(stopped.thread, 4);
+        let hide_core::DeskThreadCall::StopTaken(taken) =
+            asked(json!({"stop_taken": {"thread": 4, "item": 9}}))
+        else {
+            panic!("the box holds it");
+        };
+        assert_eq!((taken.thread, taken.item), (4, 9));
+        let stop = call(stop).unwrap();
+        assert_eq!(core_call(&stop, &bots(&[])).err(), Some("desk_off"));
+
+        let stored = "00000001-0123-4123-8123-0123456789ab-a.png";
+        let given = |text: &str, mentions: Value| {
+            let kept = json!([{"name": "a.png", "bytes": 1, "path": format!("/secret/{stored}")}]);
+            let back = json!({"text": text, "mentions": mentions, "kept": kept});
+            phone_value(
+                &stop,
+                json!({"back": back, "item": 9, "thread_leaves": true}),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            given("고쳐 줘", json!([])),
+            json!({
+                "back": {"text": "고쳐 줘", "files": [{"name": "a.png", "stored": stored}]},
+                "item": 9, "thread_leaves": true,
+            })
+        );
+        let chip = json!([{"kind": "thread", "id": "7", "name": "지난 일"}]);
+        for kept in [
+            given("@thread(7 지난 일) 고쳐 줘", chip),
+            given("@project(/secret/web web) 고쳐 줘", json!([])),
+            phone_value(&stop, json!({"back": null})).unwrap(),
+        ] {
+            assert_eq!(kept, json!({"back": null}));
         }
     }
 

@@ -4421,6 +4421,8 @@ export type DeskThreadRow = {
   background?: number;
   background_rows?: SubagentRow[];
   state: DeskThreadState;
+  /** Its seat runs a turn, a card it waits on and its opening included: it is in `desk_live`, which a phone is not sent and reads here. Absent otherwise and from an older core. */
+  answering?: boolean;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
   /** Since when it waits for a seat, before a turn starts: what the room's working line counts from; absent from an older core. */
