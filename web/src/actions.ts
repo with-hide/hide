@@ -3254,12 +3254,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
       // A View a session's card lists, or one 한눈에 lists (a file Desk's own agent opened is on Desk's desk already).
       const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
-      // A picture opens large where it was pressed, nothing in the room moving (design.md, Where a press opens, rule 1).
+      // A picture opens beside where it was pressed, no tab moving (design.md, Where a press opens, rule 1).
       const from = options.from ?? pressPlace(ui().deskRoom);
       const picture = deskPicture(open);
       if (picture !== null && tabFor("picture", from) === "picture") {
         if (ui().screen?.kind !== "desk") this.openDesk();
-        ui().setDeskRoom((room) => showPicture(room, picture));
+        ui().setDeskRoom((room) => showPicture(room, { from, file: picture }));
         return undefined;
       }
       const sent = deskOpenSend(rest(), open, listed, options);
@@ -3397,7 +3397,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /** A tab pressed in the panel's head (mission-168): it comes in front, the 스레드 tab's thread kept while another is. */
     deskSelectTab(tab: PanelTab) {
-      ui().setDeskRoom((room) => selectTab(room, tab));
+      // A tab pressed puts away a picture standing in the panel's place, so the tab it names is what shows.
+      ui().setDeskRoom((room) => selectTab(room.picture?.from === "room" ? showPicture(room, null) : room, tab));
     },
 
     /**
@@ -3438,7 +3439,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((room) => takeRight(room, "room"));
     },
 
-    /** The picture open large in the room closes (its ✕, Escape, a press beside it). */
+    /** A message's pictures pressed in the room's conversation (`room`) or a thread (`thread`) open beside it, at `at`. */
+    deskShowPictures(images: readonly import("./components/conversation/image-preview").PreviewImage[], at: number, from: import("./deskRoom").PressPlace) {
+      ui().setDeskRoom((room) => showPicture(room, { from, images, at }));
+    },
+
+    /** The picture open in the room closes (its ✕, Escape). */
     deskClosePicture() {
       ui().setDeskRoom((room) => showPicture(room, null));
     },

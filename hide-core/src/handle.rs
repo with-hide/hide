@@ -287,8 +287,8 @@ impl DeskThreadAnswer {
 /// A checkout's change-list read, ready to run on any thread: it holds the
 /// checkout's root and the channel to its host, found under the lock.
 pub struct PreparedChanges {
-    request: crate::changes::ChangesRequest,
-    committed: bool,
+    pub(crate) request: crate::changes::ChangesRequest,
+    pub(crate) committed: bool,
 }
 
 impl PreparedChanges {
@@ -296,7 +296,11 @@ impl PreparedChanges {
     /// committed group, those the branch has beyond its base. Blocks on the
     /// checkout's host. The error is the read's code (`link.not_connected`,
     /// `changes.not_a_repository`, ...); a clean tree is an empty list.
-    pub fn read(self) -> Result<Vec<crate::model::LookChange>, String> {
+    ///
+    /// `opened` is the absolute path a diff View was opened on, found among
+    /// the files here because the list's paths are relative to the folder
+    /// the request reads, which for a registered folder is not the checkout.
+    pub fn read(self, opened: &str) -> Result<crate::model::LookChanges, String> {
         let (changes, _) = crate::changes::read(&self.request);
         if let Some(reason) = changes.unavailable_reason {
             return Err(reason);
@@ -306,15 +310,18 @@ impl PreparedChanges {
         } else {
             changes.entries
         };
-        Ok(files
-            .into_iter()
-            .map(|file| crate::model::LookChange {
-                path: file.relative_path,
-                status: file.status,
-                added: file.added_lines,
-                removed: file.removed_lines,
-            })
-            .collect())
+        Ok(crate::model::LookChanges {
+            opened: files.iter().position(|file| file.path == opened),
+            files: files
+                .into_iter()
+                .map(|file| crate::model::LookChange {
+                    path: file.relative_path,
+                    status: file.status,
+                    added: file.added_lines,
+                    removed: file.removed_lines,
+                })
+                .collect(),
+        })
     }
 
     /// Reads the changed lines of one file of that list, `path` as the list

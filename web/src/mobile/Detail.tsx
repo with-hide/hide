@@ -32,6 +32,7 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { QuickKeys } from "./QuickKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookCards, LookScreen, LooksList, lookOutputs } from "./Looks";
+import { viewsInOrder } from "../components/conversation/rows";
 import { ThreadView, type TurnViews } from "../components/desk/thread-view";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
@@ -493,9 +494,9 @@ function SessionConversation({ conversation, agent, answering, onAnswer, ask, di
     const byId = new Map((looks ?? []).map((look) => [look.id, look]));
     return {
       listed: (id) => byId.has(id),
-      draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={pressLook} />,
+      draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={(look) => pressLook(look, viewsInOrder(lines))} />,
     };
-  }, [looks]);
+  }, [looks, lines]);
   // A name the conversation presses opens that agent's detail: one of this phone's rows by its pane, else by the name it is known by here.
   const onSession = useCallback((session: DeskSessionRef) => {
     const listed = session.pane_id && key ? agents.find((one) => one.pane_id === session.pane_id && one.device_id === key.device_id) : undefined;

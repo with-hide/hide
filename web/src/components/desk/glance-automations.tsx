@@ -64,7 +64,7 @@ export function useRemoveConfirm(automations: readonly Automation[], presses: Au
  * The 자동화 tab (S16 나, S17): its rows in their four groups, 끝남 folded behind `› 끝남 n`; a row opens into its card in
  * place, one at a time. With none, the empty tab's line and its examples (S4).
  */
-export function AutomationsTab({ automations, bot, zone, presses, size = "desk" }: { automations: readonly Automation[]; bot: string; zone: string | undefined; presses: AutomationPresses; size?: AutoCardSize }) {
+export function AutomationsTab({ automations, bot, zone, presses, size = "desk", onThread }: { automations: readonly Automation[]; bot: string; zone: string | undefined; presses: AutomationPresses; size?: AutoCardSize; onThread?: (thread: number) => void }) {
   const { t } = useInterfaceTranslation();
   const confirm = useRemoveConfirm(automations, presses);
   const label = t("desk.roomPanel.tab.automations");
@@ -77,7 +77,7 @@ export function AutomationsTab({ automations, bot, zone, presses, size = "desk" 
   }
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto p-lg" aria-label={label} data-desk-automations-tab={automations.length}>
-      <AutoGroupsList automations={automations} zone={zone} size={size} presses={confirm.presses} />
+      <AutoGroupsList automations={automations} zone={zone} size={size} presses={confirm.presses} onThread={onThread} />
       {confirm.dialog}
     </section>
   );
@@ -86,11 +86,11 @@ export function AutomationsTab({ automations, bot, zone, presses, size = "desk" 
 const GROUP_WORDS = { say: "autoCard.group.say", on: "autoCard.group.on", off: "autoCard.group.off", ended: "autoCard.group.ended" } as const satisfies Record<AutoGroup, string>;
 
 /** Rows that open into their card in place, one at a time: the row a press opened and the row it draws. */
-function useOpenRows<A extends AutoFacts>(zone: string | undefined, size: AutoCardSize, presses: AutomationPresses) {
+function useOpenRows<A extends AutoFacts>(zone: string | undefined, size: AutoCardSize, presses: AutomationPresses, onThread?: (thread: number) => void) {
   const [open, setOpen] = useState<string | null>(null);
   return (automation: A) => (
     <div key={automation.id} className="flex min-w-0 flex-col gap-xs">
-      <AutoRow automation={automation} zone={zone} size={size} open={open === automation.id} onToggle={() => setOpen((now) => (now === automation.id ? null : automation.id))} onTurnOn={() => presses.onAction(automation.id, "resume")} />
+      <AutoRow automation={automation} zone={zone} size={size} open={open === automation.id} onToggle={() => setOpen((now) => (now === automation.id ? null : automation.id))} onThread={onThread} onTurnOn={() => presses.onAction(automation.id, "resume")} />
       {open === automation.id ? <AutoCard automation={automation} zone={zone} size={size} presses={presses} /> : null}
     </div>
   );
@@ -98,13 +98,14 @@ function useOpenRows<A extends AutoFacts>(zone: string | undefined, size: AutoCa
 
 /**
  * The automations in their four groups (S16 나, S17; the phone's list too, frame `_SE5CABJbz`; operator 2026-12-20, option A):
- * 할 말 있음, 켜짐 the soonest first and 꺼짐, then 끝남 folded behind its count; a row opens into its card in place, one at a time.
+ * 할 말 있음, 켜짐 the soonest first and 꺼짐, then 끝남 folded behind its count; a row opens into its card in place, one at a time,
+ * but a row whose thread asks the operator opens that thread (`onThread`), where the question waits.
  */
-export function AutoGroupsList<A extends AutoFacts>({ automations, zone, size = "desk", presses }: { automations: readonly A[]; zone: string | undefined; size?: AutoCardSize; presses: AutomationPresses }) {
+export function AutoGroupsList<A extends AutoFacts>({ automations, zone, size = "desk", presses, onThread }: { automations: readonly A[]; zone: string | undefined; size?: AutoCardSize; presses: AutomationPresses; onThread?: (thread: number) => void }) {
   const { t } = useInterfaceTranslation();
   const [ended, setEnded] = useState(false);
   const groups = autoGroups(automations);
-  const row = useOpenRows<A>(zone, size, presses);
+  const row = useOpenRows<A>(zone, size, presses, onThread);
   return (
     <div className="flex min-w-0 flex-col gap-lg" data-auto-groups={automations.length}>
       {AUTO_GROUPS.map((group) => {

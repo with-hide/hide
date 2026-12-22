@@ -10,6 +10,7 @@ import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { DeskItem } from "./desk";
 import { botBox, EMPTY_BOX, startBox, threadBox } from "./deskBoxes";
+import { questionQuote } from "./deskQuote";
 import { letGoTrays } from "./deskComposer";
 import { DESK_ROOM_CLOSED, openBot, openThread } from "./deskRoom";
 import { DeskScreen } from "./DeskScreen";
@@ -379,6 +380,12 @@ describe("a bot's lasting conversation", () => {
       expect([find(`${CENTRE} [data-desk-composer-dimmed]`) !== null, find(`${SIDE} [data-desk-composer-dimmed]`) !== null]).toEqual([true, false]);
       expect(input(CENTRE).textContent).toBe("영상 길이는 8분");
       expect(find(`${CENTRE} [data-desk-composer-to]`)?.textContent).toBe("마케팅에게 말하기");
+      expect(find(`${SIDE} [data-desk-composer-to]`)?.textContent).toBe("#7 첫 장면 정하기에 답하기");
+      // Answering one of its questions, the band says where the words go, so the line under it does not say it again.
+      await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { quote: questionQuote({ id: "desk:7:24", text: "이슈로 남길까요?", at_unix_ms: 5 }) }));
+      expect(find(`${SIDE} [data-answer-band]`)).not.toBeNull();
+      expect(find(`${SIDE} [data-desk-composer-to]`)).toBeNull();
+      await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { quote: null }));
       expect(find(`${SIDE} [data-desk-composer-to]`)?.textContent).toBe("#7 첫 장면 정하기에 답하기");
       await type(SIDE, "실제 사례로");
       await press(`${CENTRE} [data-desk-composer-dimmed]`);
@@ -922,6 +929,16 @@ describe("a bot's lasting conversation", () => {
     talkRow = { rev: 2 };
     await draw();
     expect(find("[data-answered-here]")).toBeNull();
+  });
+
+  it("opens the asking thread from the head of the question card at the conversation's foot", async () => {
+    rows = [row(7, "지표 모니터링")];
+    const question = { id: "desk:7:24", question: "이슈로 남길까요?", at_ms: 5 };
+    await open();
+    await act(async () => useShellStore.setState({ automations: { zone: "UTC", items: [{ id: "a", name: "지표 모니터링", task: "", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, done: false, records: [], bot: { id: BOT }, thread: { number: 7, bot: BOT, state: "asking", ask: question } }] } as never }));
+    expect(useUiStore.getState().deskRoom.thread).toBeNull();
+    await press("[data-auto-bottom-ask-head='7']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "threads", thread: 7 });
   });
 
   it("shows a late refusal in the box that sent it after a trip to another thread", async () => {
