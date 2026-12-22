@@ -2364,21 +2364,26 @@ impl Runtime {
                     payload,
                 )));
             }
-            match device.as_deref() {
-                Some(device) => {
-                    self.request_device_worktrees(device, true);
-                }
-                None => self.refresh_worktrees(),
-            }
+            self.reread_worktrees_on(device.as_deref());
             return Err(RemovalRefused::new(
                 "worktree.remove_unknown",
                 format!("Worktree is no longer listed: {}", payload.checkout_path),
             ));
         };
-        if let Some(consent) = consent {
-            consent(&worktree, &mut payload)?;
+        let judged = consent
+            .map_or(Ok(()), |consent| consent(&worktree, &mut payload))
+            .and_then(|()| Self::worktree_removal_allowed(&worktree, &payload));
+        if let Err(refused) = judged {
+            // What the folder would lose is what the row last read there, and
+            // a file deleted since moves no Git file: the retry is judged on
+            // a new read.
+            if worktree.deletion_gate.discard.is_some()
+                || worktree.ignored_scan_unavailable.is_some()
+            {
+                self.reread_worktrees_on(device.as_deref());
+            }
+            return Err(refused);
         }
-        Self::worktree_removal_allowed(&worktree, &payload)?;
         if let Some(device) = device.as_deref() {
             self.device_worktree_target(device)
                 .map_err(Self::device_unavailable)?;
@@ -2392,6 +2397,17 @@ impl Runtime {
         );
         self.start_worktree_preflight(id, device, payload.close_descendant_pane_ids);
         Ok(RemovalStart::Started(id))
+    }
+
+    /// Has every worktree of `device`, or of this machine for none, measured
+    /// again after a removal there was refused.
+    fn reread_worktrees_on(&mut self, device: Option<&str>) {
+        match device {
+            Some(device) => {
+                self.request_device_worktrees(device, true);
+            }
+            None => self.refresh_worktrees(),
+        }
     }
 
     fn device_unavailable(message: String) -> RemovalRefused {
@@ -2562,12 +2578,7 @@ impl Runtime {
             removal.phase = "failed".to_owned();
             removal.notice = Some(failure.notice);
             let device = removal.device_id.clone();
-            match device.as_deref() {
-                Some(device) => {
-                    self.request_device_worktrees(device, true);
-                }
-                None => self.refresh_worktrees(),
-            };
+            self.reread_worktrees_on(device.as_deref());
             return true;
         }
         removal.phase = "closing".to_owned();
