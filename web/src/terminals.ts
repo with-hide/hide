@@ -1552,6 +1552,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       setKept(instance, null);
     } else if (instance.selection) instance.selection.drawn = null;
   });
+  term.onKey(() => instance.composed?.xtermsKey());
   term.onData((data) => {
     if (instance.composed?.xtermsRead(data)) return;
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));

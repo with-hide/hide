@@ -23,6 +23,8 @@ const LEAVES_OPEN = new Set([16, 17, 18, 20, 229]);
 export type ComposedText = {
   /** Before xterm handles a keydown: one that ends the composition for it sends the text first. */
   beforeKey(event: KeyboardEvent): void;
+  /** As xterm sends a key itself: its read of a composition came before this, or not at all. */
+  xtermsKey(): void;
   /** Whether `data` from xterm is its own read of composed text, to be dropped. */
   xtermsRead(data: string): boolean;
   /** Sends everything not sent yet and ends an open composition: the terminal is losing the keyboard. */
@@ -76,8 +78,12 @@ export function followComposition<Target>(
       flush();
       open = false;
       state.commitPending = false;
-      // xterm now reads the composition too, once, in this same keydown.
+      // xterm now reads the composition too, once, in this same keydown,
+      // unless its own late read has just run and only the send here had not.
       readDue = true;
+    },
+    xtermsKey() {
+      readDue = false;
     },
     xtermsRead(data) {
       if (readDue) {

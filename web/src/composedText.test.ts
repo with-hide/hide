@@ -235,3 +235,18 @@ it("an ordinary key whose letter is already in the line reaches the program behi
   await vi.advanceTimersByTimeAsync(5);
   expect(sent.map(([, text]) => text)).toEqual(["글", "a", "b"]);
 });
+
+it("a key that falls between xterm's late read and the send behind it reaches the program after the text", async () => {
+  const area = terminal("w1:p1");
+  await compose(area, "글");
+  // Fake timers run every task due at one time together; a browser may handle a key between two.
+  const tasks: (() => void)[] = [];
+  const queue = vi.spyOn(globalThis, "setTimeout").mockImplementation(((task: () => void) => tasks.push(task)) as never);
+  end(area);
+  queue.mockRestore();
+  tasks.shift()!();
+  area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+  for (const task of tasks) task();
+  expect(tasks).toHaveLength(1);
+  expect(sent.map(([, text]) => text)).toEqual(["글", "\r"]);
+});
