@@ -39,7 +39,7 @@ export function ChangesBody({ content }: { content: Changes }) {
   }
   const toggle = (path: string) => setPressed((now) => new Map(now).set(path, !open(path)));
   return (
-    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background" data-phone-look-state="changes">
+    <div ref={box} className="min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none] bg-background" data-phone-look-state="changes">
       <ul className="divide-y divide-border border-b border-border">
         {content.files.map((file, index) => {
           const code = content.code[index];
@@ -81,7 +81,8 @@ export function ChangesBody({ content }: { content: Changes }) {
 /**
  * The opened file's row at the top of the screen as its list comes, and again once its lines are in under it (`waits` ends): a row near
  * the end has no room under it to stand at the top before then. A list read again (`list`) places it anew, and a reader who scrolled
- * away from where it was placed is left there.
+ * away from where it was placed is left there. The box holds no line of its own accord (`overflow-anchor`): as lines come in over the
+ * one it held, the browser would scroll by itself, which reads here as the reader's scroll.
  */
 function useBroughtIntoView(list: string, waits: boolean) {
   const box = useRef<HTMLDivElement>(null);
