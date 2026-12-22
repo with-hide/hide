@@ -1,4 +1,4 @@
-import { ConnectionLine, OfflineText } from "./OfflineText";
+import { ListConnectionLine, OfflineText } from "./OfflineText";
 // The phone app's screens (PRD mobile-companion D-08, B11-B16, B19-B23,
 // B30, B38): pairing, the refused and unpaired guidance, and the list; the
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
@@ -279,8 +279,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         }
       />
       {/* Out of reach, or with nothing of the computer to draw yet (its first opening): one line says which. */}
-      <ConnectionLine waiting={groups === null && !(computers && activeRoom && scope === "all")} list />
-      {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
+      <ListConnectionLine waiting={groups === null && !(computers && activeRoom && scope === "all")} />
+      {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg pt-md text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {/* The bots lead the 에이전트 tab, as the desktop sidebar's bots stand above its task list (mission-131, 2026-12-06). */}

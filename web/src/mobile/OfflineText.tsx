@@ -14,17 +14,29 @@ export function OfflineText() {
 
 /**
  * A screen's one status line: the computer is out of reach, or (`waiting`) nothing of it is here yet and its first list is on the way.
- * `box` is a sheet's, on a fill of its own between the sheet's fields. `list` is a list screen's: it stands in the room a list leaves
- * under its head, so the rows stay where they are as it comes and goes; only what a long name wraps to takes room.
+ * `box` is a sheet's, on a fill of its own between the sheet's fields.
  */
-export function ConnectionLine({ waiting = false, box = false, list = false, className }: { waiting?: boolean; box?: boolean; list?: boolean; className?: string }) {
+export function ConnectionLine({ waiting = false, box = false, className }: { waiting?: boolean; box?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
   const dim = usePhone(outOfReach);
   if (!dim && !waiting) return null;
   return (
-    <div role="status" className={cn("flex shrink-0 items-center gap-sm px-xl py-sm text-body text-subtle-foreground", box && "rounded-lg bg-secondary px-md", list && "-mt-sm mb-[calc(var(--spacing-sm)_-_max(1lh,var(--size-icon-lg)))] min-h-[max(1lh,var(--size-icon-lg))] py-none", className)} data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
+    <div role="status" className={cn("flex shrink-0 items-center gap-sm px-xl py-sm text-body text-subtle-foreground", box && "rounded-lg bg-secondary px-md", className)} data-phone-unreachable={dim ? "true" : undefined} data-phone-list-state={dim ? undefined : "connecting"}>
       <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
       <span className="min-w-0 break-keep">{dim ? <OfflineText /> : t("mobile.relay.connecting")}</span>
+    </div>
+  );
+}
+
+/**
+ * The line of a list screen, in a place of one line's height that is there with or without it, so no row moves as it comes and goes;
+ * only what a long name wraps to takes more. The place lies in the head's own room below it and in the `md` of room that whatever
+ * stands first under a list's head leaves over itself, so at the plain text size it adds nothing and larger text makes it larger.
+ */
+export function ListConnectionLine({ waiting }: { waiting?: boolean }) {
+  return (
+    <div className="-mt-sm -mb-md min-h-[max(1lh,var(--size-icon-lg))] shrink-0 text-body" data-phone-line-place="true">
+      <ConnectionLine waiting={waiting} className="py-none" />
     </div>
   );
 }

@@ -187,6 +187,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
   const { t } = useInterfaceTranslation();
   const tall = useGrowingField(lines ? value : null, placeholder);
   const [writing, setWriting] = useState(false);
+  // A browser takes the focus from a field that is switched off and says nothing of it.
+  if (disabled && writing) setWriting(false);
   const off = disabled || (away && !writing);
   const focus: Pick<ComponentProps<typeof Input>, "onFocus" | "onBlur"> = {
     onFocus: (event) => { setWriting(true); input?.onFocus?.(event); },

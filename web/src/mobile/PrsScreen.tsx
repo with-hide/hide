@@ -15,7 +15,7 @@ import { PR_LOOK } from "../prMark";
 import { ReasonLine } from "../prReason";
 import { ApprovalCount } from "../PrReviewers";
 import { approvalCount, prReview } from "../prReview";
-import { ConnectionLine } from "./OfflineText";
+import { ConnectionLine, ListConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { openCount, groupPrs, projectTag, prsReading, prsStatusLines, type PrEntry, type PrGroup } from "./prModel";
 import { blockedLines } from "../prWork";
@@ -50,9 +50,9 @@ export function PrsScreen() {
         ) : null}
         action={<SettingsButton />}
       />
-      {offline ? <ConnectionLine list={statusLines.length === 0} /> : statusLines.length > 0 ? (
+      {statusLines.length === 0 ? <ListConnectionLine /> : offline ? <ConnectionLine /> : (
         <p role="status" className="px-xl py-sm text-body text-subtle-foreground" data-phone-prs-state={stale ? "stale" : "hosts"}>{statusLines.join(" · ")}</p>
-      ) : null}
+      )}
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {blocked ? (
           <p className="px-xl py-lg text-body text-muted-foreground" data-phone-prs-state="blocked" data-phone-prs-gh={blocked}>{reading?.state === "blocked" ? blockedLines(reading, t).join(" · ") : null}</p>

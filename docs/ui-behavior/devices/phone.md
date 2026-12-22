@@ -44,7 +44,7 @@ Most losses end by themselves in a second or two, so one is said by how long it 
 | 5 s | the last content dimmed under `<device>에 다시 연결하는 중`, with what needs the device off |
 | 30 s | the same under `<device>의 Hide가 꺼져 있거나 잠자고 있어요 · 다시 시도 중`, with no Tailscale wording |
 
-On a list screen the line stands in the room between the head and the first row, so no row moves as it comes and goes; a line too long for the screen's width takes room only for what wraps.
+On a list screen the line has a place of one line's height between the head and the first row, there with or without it and as large as the text, so no row moves as it comes and goes; a line too long for the screen's width takes room only for what wraps.
 A field being written in stays open under its keyboard with its send off, and goes off with the rest only once it is left.
 The count starts at the loss, or as a computer is opened, and a retry that fails in between starts nothing over; it runs only while the page is looked at, so coming back to the app starts at the dot.
 A press that needs the device while only the dot shows says it was not sent and keeps what was written.
