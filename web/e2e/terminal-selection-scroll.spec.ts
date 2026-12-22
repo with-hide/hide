@@ -55,6 +55,8 @@ test("a selection stays on the text it covers when the wheel scrolls the pane", 
     const rowPx = screen.height / grid.rows;
     const highlightedRows = () => highlight.evaluateAll((nodes, height) => nodes.map((node) => Math.round(Number.parseFloat((node as HTMLElement).style.top) / height)), rowPx);
     await expect.poll(highlightedRows).toEqual([4, 5, 6]);
+    const drawn = () => highlight.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("style")));
+    const originalHighlight = await drawn();
 
     // Scrolled up, the selection moves down with its text.
     await page.mouse.move(cell(20, 10).x, cell(20, 10).y);
@@ -90,7 +92,7 @@ test("a selection stays on the text it covers when the wheel scrolls the pane", 
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(before);
     await page.mouse.wheel(0, (grid.rows - 6) * (screen.height / grid.rows));
     await expect.poll(() => paneText(page, pane)).toBe(textBefore);
-    await expect.poll(highlightedRows).toEqual([4, 5, 6]);
+    await expect.poll(drawn).toEqual(originalHighlight);
 
     // Several wheels in a row, answered by several frames, move it each time.
     for (let turn = 0; turn < 4; turn += 1) await page.mouse.wheel(0, -(screen.height / grid.rows));
