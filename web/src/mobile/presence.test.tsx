@@ -2,10 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ThreadAutos } from "../components/desk/thread-face";
+import { PHONE_THREAD_AUTOS } from "./botAutomations";
 import { GatheredList, usePresences, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import { watchHost } from "./presence";
-import { type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type ServerFrame } from "./protocol";
+import { type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type PhoneThreadRow, type ServerFrame } from "./protocol";
 import { patch, usePhone } from "./store";
 import { notice } from "../../test/notices";
 
@@ -135,6 +137,31 @@ it("gives another computer's thread row the chips of its missions from that comp
   expect(chip).not.toBeNull();
   await act(async () => row().querySelector<HTMLElement>('[data-phone-row-mission-open="mission-1"]')!.click());
   expect(assign).toHaveBeenCalledWith(`/?${new URLSearchParams({ host: MINI.room, mission: "mission-1" })}`);
+});
+
+// Operator 2026-12-23: a thread an automation keeps wears its mark on the bot's face. A thread's number is its own computer's, so
+// in 모두 another computer's row is marked by that computer's automations, never by the open computer's of the same number.
+it("marks each computer's thread rows by that computer's own automations", async () => {
+  const deploy: PhoneBot = { id: "deploy", name: "배포 점검", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false };
+  const thread: PhoneThreadRow = { number: 12, bot: "deploy", at_unix_ms: 1_000, last_at_unix_ms: 1_000, last_reply_at_unix_ms: 1_000, agent: "claude", title: "수강생 증가 알림", files: 0, replies: 1, sessions: 0, state: "thinking", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1, line: null };
+  const daily = { id: "a1", name: "수강생 증가 알림", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: 1, running: true, unseen: 0, records: [], bot: "deploy", thread: { number: 12, bot: "deploy", state: "working" } } as PhoneAutomation;
+  const working = notice("bot_thread_working", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "working");
+  await act(async () => patch({ bots: { bots: [deploy], rows: [thread], asks: [] }, notices: { items: [working], omitted: 0, needs_you: 0 }, automations: [daily] }));
+  // As the app provides it: the open computer's automations for its own rows.
+  await act(async () => root.render(<ThreadAutos.Provider value={PHONE_THREAD_AUTOS}><Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} /></ThreadAutos.Provider>));
+  const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
+  await send({ type: "hello" });
+  await send({ type: "bots", bots: [deploy], rows: [thread], asks: [] });
+  await send({ type: "notices", items: [working], omitted: 0, needs_you: 0 });
+  await send({ type: "agents", groups: [], devices: [] });
+  const marked = () => ({
+    there: container.querySelector('[data-phone-gathered-bot-works] [data-phone-bot-work="12"] [data-automation-face]') !== null,
+    all: container.querySelectorAll("[data-phone-bot-work] [data-automation-face]").length,
+  });
+  expect(container.querySelectorAll('[data-phone-bot-work="12"]')).toHaveLength(2);
+  expect(marked()).toEqual({ there: false, all: 1 });
+  await send({ type: "automations", items: [daily], zone: "UTC" });
+  expect(marked()).toEqual({ there: true, all: 2 });
 });
 
 // mission-147, review round 3 S1: another computer's thread line that its mission's session asks opens that session on that computer,

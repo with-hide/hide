@@ -5,11 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Actions } from "../../actions";
 import type { DeskGlanceFile, DeskThreadRow, DeskThreadsSection } from "../../snapshot";
 import { useShellStore } from "../../store";
+import { useUiStore } from "../../ui";
+import { TooltipProvider } from "../ui/tooltip";
 import { FileOpenedBy } from "./file-opened-by";
 import { clientI18n } from "../../i18n/translator";
 
-// mission-168, frame 3 and design.md Settled 5: under a bot room's file head, the thread of the room's bot that opened
-// the file and when, from the core's record of Views, with `스레드로 ›` opening that thread in the 스레드 tab.
+// mission-168, frame 3 and design.md Settled 5: on a bot room's file path row, the thread of the room's bot that
+// opened the file as `#31 ›`, its hint saying when from the core's record of Views, a press opening it in the 스레드 tab.
 
 let mounted: ReturnType<typeof createRoot>[] = [];
 beforeEach(() => {
@@ -26,20 +28,35 @@ async function render(node: React.ReactNode) {
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(node));
+  await act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>));
 }
 
 const row = { number: 31, title: "Trailer cut", mark: "done", mark_read: false } as DeskThreadRow;
 const file = (over: Partial<DeskGlanceFile>): DeskGlanceFile => ({ id: "v1", kind: "doc", label: "plan.md", thumb: null, seen: true, pr_state: null, device_id: "win", checkout: "C:/work/hide-app", path: "C:/work/hide-app/docs/plan.md", url: null, pane_id: null, thread: 31, bot: "hide", opened_at_unix_ms: Date.now() - 12 * 60_000, ...over });
 
-it("names the thread that opened the file and when, its path read in any spelling, and opens that thread from 스레드로", async () => {
+it("names the thread that opened the file and when, its path read in any spelling, and opens that thread from its number", async () => {
   const openDeskThread = vi.fn();
   useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({})] } } });
   await render(<FileOpenedBy device="win" path={"c:\\work\\hide-app\\docs\\plan.md"} actions={{ openDeskThread } as unknown as Actions} />);
-  const line = document.querySelector("[data-desk-file-opened-by='31']")!;
-  expect(line.textContent).toBe("#31 Trailer cut opened it 12 min. agoTo the thread");
-  await act(async () => line.querySelector<HTMLElement>("[data-desk-file-to-thread='31']")!.click());
+  const chip = document.querySelector<HTMLElement>("[data-desk-file-opened-by='31']")!;
+  expect(chip.textContent).toBe("#31");
+  expect(chip.getAttribute("aria-label")).toBe("#31 Trailer cut opened it 12 min. ago · To the thread");
+  await act(async () => chip.click());
   expect(openDeskThread).toHaveBeenCalledWith(31, "hide");
+});
+
+it("stands nothing beside the thread that opened the file, and its number beside another thread", async () => {
+  const room = useUiStore.getState().deskRoom;
+  useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({})] } } });
+  await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
+  try {
+    await act(async () => useUiStore.setState({ deskRoom: { ...room, thread: 31 } }));
+    expect(document.querySelector("[data-desk-file-opened-by]")).toBeNull();
+    await act(async () => useUiStore.setState({ deskRoom: { ...room, thread: 7 } }));
+    expect(document.querySelector("[data-desk-file-opened-by='31']")).not.toBeNull();
+  } finally {
+    await act(async () => useUiStore.setState({ deskRoom: room }));
+  }
 });
 
 it("stands nothing for a file no thread of the room's bot opened", async () => {
@@ -61,8 +78,8 @@ it("says a file was opened just now apart from minutes ago, in every interface l
       for (const [ago, said] of [[59_999, now], [12 * 60_000, before]] as const) {
         useShellStore.setState({ deskThreads: { rows: [{ ...row, title: "예고편 만들기" }], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ opened_at_unix_ms: NOW - ago })] } } });
         await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
-        const line = document.querySelector("[data-desk-file-opened-by='31'] span.truncate")!;
-        expect(line.textContent, `${language} ${ago}`).toBe(said);
+        const chip = document.querySelector("[data-desk-file-opened-by='31']")!;
+        expect(chip.getAttribute("aria-label")?.split(" · ")[0], `${language} ${ago}`).toBe(said);
         for (const root of mounted) await act(async () => root.unmount());
         mounted = [];
         document.body.innerHTML = "";

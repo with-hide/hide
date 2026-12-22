@@ -3617,7 +3617,10 @@ pub fn display_tab_label(
         .unwrap_or_else(|| format!("Tab {}", automatic_number.unwrap_or(number)))
 }
 
-/// Sidebar names use only the operator's name, never a pane's automatic title.
+/// Sidebar names use only the operator's name, never a pane's automatic title;
+/// `program` is what the focused pane runs in front of its shell, absent while
+/// the shell itself holds the terminal, so a tab with no agent can say what it
+/// runs (docs/ui-behavior/sidebar.md, the terminal tab line).
 fn sidebar_tab_naming<S: serde::Serializer>(
     naming: &TabNaming,
     serializer: S,
@@ -3628,14 +3631,47 @@ fn sidebar_tab_naming<S: serde::Serializer>(
         manual_name: Option<&'a str>,
         number: u32,
         named_by_operator: bool,
+        program: Option<&'a str>,
     }
     SidebarName {
         focused_pane_id: &naming.focused_pane_id,
         manual_name: naming.manual_name(),
         number: naming.number,
         named_by_operator: naming.operator_name().is_some(),
+        program: naming
+            .processes
+            .get(&naming.focused_pane_id)
+            .map(String::as_str),
     }
     .serialize(serializer)
+}
+
+#[cfg(test)]
+mod sidebar_tab_naming_tests {
+    use super::TabNaming;
+    use serde::Serialize;
+
+    #[derive(Serialize)]
+    struct Sidebar(#[serde(serialize_with = "super::sidebar_tab_naming")] TabNaming);
+
+    fn sidebar(processes: &[(&str, &str)]) -> serde_json::Value {
+        serde_json::to_value(Sidebar(TabNaming {
+            focused_pane_id: "p1".into(),
+            number: 1,
+            processes: processes
+                .iter()
+                .map(|(pane, name)| ((*pane).into(), (*name).into()))
+                .collect(),
+            ..TabNaming::default()
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tab_line_names_what_its_focused_pane_runs_and_nothing_while_the_shell_waits() {
+        assert_eq!(sidebar(&[("p1", "node"), ("p2", "vim")])["program"], "node");
+        assert!(sidebar(&[("p2", "vim")])["program"].is_null());
+    }
 }
 
 /// One agent's turn as the core makes it, in one place

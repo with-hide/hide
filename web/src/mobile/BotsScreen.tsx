@@ -23,7 +23,7 @@ import { cn } from "../lib/utils";
 import { AskPlace } from "../components/desk/bot-talk";
 import { askBotLine, deskAskLine, deskReadSince } from "../ownAsks";
 import { threadRowName, threadWorkWords } from "../deskThreads";
-import { BotFace } from "./BotFace";
+import { BotFace, ThreadBotFace } from "./BotFace";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag, MissionRowChip } from "./parts";
 import { OtherRowMissions } from "./rowMissions";
@@ -123,7 +123,7 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
-          mark={<><StatusMark mark="turn" read={rest} /><BotFace bot={bot} size="mark" /></>}
+          mark={<><StatusMark mark="turn" read={rest} /><ThreadBotFace thread={ask.thread} bot={bot} /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>
             <RowMissionChips ids={missions} room={room} onMission={onMission} />
@@ -182,7 +182,7 @@ export function BotReadRow({ row, bot, work = false, computer, room, onMission, 
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
-          mark={<><ThreadMark row={row} /><BotFace bot={bot} size="mark" /></>}
+          mark={<><ThreadMark row={row} /><ThreadBotFace thread={row.number} bot={bot} /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
             <RowMissionChips ids={row.missions} room={room} onMission={onMission} />

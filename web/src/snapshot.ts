@@ -974,8 +974,8 @@ export type PaneRow = {
 export type TabAgent = Pick<AgentRow, "agent_kind" | "mark" | "demand" | "activity" | "emphasized" | "wait" | "status_code" | "profile"> & { state: Pick<AgentState, "mark_tone"> };
 
 export type Tab = {
-  /** `named_by_operator`: the manual name is one the operator gave through Rename, which keeps the tab when its agents leave. */
-  sidebar?: { manual_name: string | null; number: number; named_by_operator: boolean; focused_pane_id?: string };
+  /** `named_by_operator`: the manual name is one the operator gave through Rename, which keeps the tab when its agents leave; `program` is what the focused pane runs in front of its shell, absent while the shell waits. */
+  sidebar?: { manual_name: string | null; number: number; named_by_operator: boolean; focused_pane_id?: string; program?: string | null };
   agent?: TabAgent | null;
   id: string | null;
   workspace_id: string | null;
@@ -4425,6 +4425,8 @@ export type DeskThreadRow = {
   background?: number;
   background_rows?: SubagentRow[];
   state: DeskThreadState;
+  /** Its seat runs a turn, a card it waits on and its opening included: it is in `desk_live`, which a phone is not sent and reads here. Absent otherwise and from an older core. */
+  answering?: boolean;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
   /** Since when it waits for a seat, before a turn starts: what the room's working line counts from; absent from an older core. */
@@ -4626,8 +4628,13 @@ export type DeskThreadListPage = { rows: DeskThreadRow[]; more: boolean };
 /** A waiting post taken back (`desk_thread_call` `cancel`); its files are held 10 minutes for the box. */
 export type DeskThreadCancelled = { text: string; mentions: DeskMention[]; kept: DeskAttachment[] };
 
-/** ■ on a thread's turn (`desk_thread_call` `stop`): the operator's message that began it, given back when the agent had done nothing yet, its files held 10 minutes for the box; null otherwise (mission-135). */
-export type DeskThreadStopped = { back: DeskThreadCancelled | null };
+/**
+ * ■ on a thread's turn (`desk_thread_call` `stop`): the operator's message that began it, given back when the agent had done
+ * nothing but think, its files held 10 minutes for the box; null otherwise. It leaves the thread once the window says its
+ * box holds it (`stop_taken` with `item`); absent `item` is an older core, which keeps the message. `thread_leaves`: the
+ * thread holds nothing else and leaves with it; absent otherwise.
+ */
+export type DeskThreadStopped = { back: DeskThreadCancelled | null; item?: number; thread_leaves?: boolean };
 
 /** The `suggestions` section: absent until the Hide AI tool opens a Project. */
 export type SuggestionsSection = { project: ProjectSuggestions | null };

@@ -3,12 +3,13 @@
 // for both, where it stands over the conversation); under them the tab in front. Which tab is in front and what each
 // holds is the room's (`deskRoom.ts`, `tabFor`); this draws them.
 
-import { FolderIcon, ListIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, RepeatIcon, XIcon } from "lucide-react";
+import { FolderIcon, ListIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { PANEL_TABS, type PanelTab } from "../../deskRoom";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { Button } from "../ui/button";
+import { AutomationIcon } from "../automation-mark";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { MarkWithCornerDot } from "../bot-mark";
 import { UnseenMark } from "./desk-job-card";
@@ -27,7 +28,7 @@ const TAB_MARKS: Readonly<Record<PanelTab, ReactNode>> = {
   overview: null,
   threads: <ListIcon aria-hidden="true" />,
   files: <FolderIcon aria-hidden="true" />,
-  automations: <RepeatIcon aria-hidden="true" />,
+  automations: <AutomationIcon aria-hidden="true" />,
 };
 
 /**

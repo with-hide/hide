@@ -55,8 +55,8 @@ function deviceApproval(number: number): boolean {
 function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
   return [
     { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
-    // `↻ 반복하기` (round-3, S4, 정한 것 4): the bot is asked for a draft of what this thread did, which it answers with its card.
-    { id: "repeat", label: t("autoCard.repeat"), menuLabel: t("autoCard.repeatMenu"), icon: "repeat", unavailable: null },
+    // `반복하기` (round-3, S4, 정한 것 4): the bot is asked for a draft of what this thread did, which it answers with its card.
+    { id: "repeat", label: t("autoCard.repeat"), menuLabel: t("autoCard.repeatMenu"), icon: "automation", unavailable: null },
     { id: "read", label: t("deskBots.row.read"), unavailable: row.unread ? null : t("deskBots.row.readAlready") },
     { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread && !row.mark_read ? t("deskBots.row.unreadAlready") : null },
     { id: "quote", label: t("deskBots.row.quote"), unavailable: null, separated: true },
@@ -136,7 +136,7 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
 }
 
 /**
- * `↻ 반복하기` (round-3, S4): the thread's bot is asked, in its conversation, to make what thread `row` did an automation; its
+ * `반복하기` (round-3, S4): the thread's bot is asked, in its conversation, to make what thread `row` did an automation; its
  * answer is a draft card whose 할 일 and 확인 it fills from that thread, 언제 left for the operator. That room comes forward.
  */
 async function repeatInRoom(actions: Actions, row: ThreadMenuRow, text: string): Promise<void> {

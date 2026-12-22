@@ -1,7 +1,8 @@
 import type { Catalog, Catalogs } from "../schema";
 
 export const shellEnglish = {
-  "sidebar.tabNumber": "Tab {{number}}",
+  "sidebar.terminalTab": "Terminal",
+  "sidebar.terminalTabNumbered": "Terminal {{number}}",
   "sidebar.tabAgents_one": "{{name}}, {{count}} agent",
   "sidebar.tabAgents_other": "{{name}}, {{count}} agents",
   "sidebar.resolvedHint": "Resolved · {{label}}",
@@ -169,8 +170,8 @@ export const shellEnglish = {
   "hideAi.name": "Hide AI",
   "hideAi.task.memory_promote": "Promote Memory",
   "hideAi.task.suggestion_apply": "Apply suggestion",
-  "hideAi.task.automation": "↻ Automation: {{name}}",
-  "hideAi.task.automationUnnamed": "↻ Automation",
+  "hideAi.task.automation": "Automation: {{name}}",
+  "hideAi.task.automationUnnamed": "Automation",
   "hideAi.turn.pr_review": "{{pull}} review",
   "hideAi.turn.ci_failed": "CI failed",
   "hideAi.turn.branch_ready": "Branch ready",
@@ -224,7 +225,8 @@ export const shellEnglish = {
 } as const;
 
 const ko = {
-  "sidebar.tabNumber": "탭 {{number}}",
+  "sidebar.terminalTab": "터미널",
+  "sidebar.terminalTabNumbered": "터미널 {{number}}",
   "sidebar.tabAgents_one": "{{name}}, 에이전트 {{count}}개",
   "sidebar.tabAgents_other": "{{name}}, 에이전트 {{count}}개",
   "sidebar.resolvedHint": "해결됨 · {{label}}",
@@ -392,8 +394,8 @@ const ko = {
   "hideAi.name": "Hide AI",
   "hideAi.task.memory_promote": "Memory 반영하기",
   "hideAi.task.suggestion_apply": "제안 반영하기",
-  "hideAi.task.automation": "↻ 자동화: {{name}}",
-  "hideAi.task.automationUnnamed": "↻ 자동화",
+  "hideAi.task.automation": "자동화: {{name}}",
+  "hideAi.task.automationUnnamed": "자동화",
   "hideAi.turn.pr_review": "{{pull}} 리뷰",
   "hideAi.turn.ci_failed": "CI 실패",
   "hideAi.turn.branch_ready": "바뀐 것 보기",
@@ -447,7 +449,8 @@ const ko = {
 } satisfies Catalog<typeof shellEnglish>;
 
 const zhCN = {
-  "sidebar.tabNumber": "标签页 {{number}}",
+  "sidebar.terminalTab": "终端",
+  "sidebar.terminalTabNumbered": "终端 {{number}}",
   "sidebar.tabAgents_one": "{{name}}，{{count}} 个智能体",
   "sidebar.tabAgents_other": "{{name}}，{{count}} 个智能体",
   "sidebar.resolvedHint": "已解决 · {{label}}",
@@ -615,8 +618,8 @@ const zhCN = {
   "hideAi.name": "Hide AI",
   "hideAi.task.memory_promote": "写入 Memory",
   "hideAi.task.suggestion_apply": "应用建议",
-  "hideAi.task.automation": "↻ 自动化：{{name}}",
-  "hideAi.task.automationUnnamed": "↻ 自动化",
+  "hideAi.task.automation": "自动化：{{name}}",
+  "hideAi.task.automationUnnamed": "自动化",
   "hideAi.turn.pr_review": "{{pull}} 待审阅",
   "hideAi.turn.ci_failed": "CI 失败",
   "hideAi.turn.branch_ready": "分支已就绪",
@@ -670,7 +673,8 @@ const zhCN = {
 } satisfies Catalog<typeof shellEnglish>;
 
 const ja = {
-  "sidebar.tabNumber": "タブ {{number}}",
+  "sidebar.terminalTab": "ターミナル",
+  "sidebar.terminalTabNumbered": "ターミナル {{number}}",
   "sidebar.tabAgents_one": "{{name}}、エージェント {{count}}件",
   "sidebar.tabAgents_other": "{{name}}、エージェント {{count}}件",
   "sidebar.resolvedHint": "解決済み · {{label}}",
@@ -838,8 +842,8 @@ const ja = {
   "hideAi.name": "Hide AI",
   "hideAi.task.memory_promote": "Memory を載せる",
   "hideAi.task.suggestion_apply": "提案を反映",
-  "hideAi.task.automation": "↻ 自動化: {{name}}",
-  "hideAi.task.automationUnnamed": "↻ 自動化",
+  "hideAi.task.automation": "自動化: {{name}}",
+  "hideAi.task.automationUnnamed": "自動化",
   "hideAi.turn.pr_review": "{{pull}} レビュー",
   "hideAi.turn.ci_failed": "CI 失敗",
   "hideAi.turn.branch_ready": "ブランチの準備完了",

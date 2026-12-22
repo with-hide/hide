@@ -42,7 +42,7 @@ import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./components/sidebar-de
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
-import { drawnCollection, moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type DrawnSegment, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
+import { waitingTerminalNumber, drawnCollection, moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type DrawnSegment, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
 import { groupFoldKey, useGroupFolds, useGroupName } from "./groupTabs";
 import { tabSurface } from "./recent";
 import { SleepingSessionRow } from "./components/sleeping-session-row";
@@ -84,6 +84,7 @@ import { useShellStore } from "./store";
 import { deskReturn, deskReturnWords, pressBotTile } from "./keyboard";
 import { GroupMark } from "./components/group-mark";
 import { StatusMark } from "./components/status-mark";
+import { TabMark } from "./TabMark";
 import { botGroupTurn, isBotGroup, threadPost, threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
 import { ThreadPostHint } from "./components/desk/thread-post-hint";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
@@ -1792,7 +1793,12 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
   const tab = group.tab;
   const thread = useThreadTab(checkout, tab?.id);
   const naming = tab?.sidebar;
-  const name = naming ? naming.manual_name ?? t("sidebar.tabNumber", { number: naming.number }) : checkout.strip.find((entry) => entry.source_id === tab?.id)?.label ?? t("groups.newTab");
+  // A tab line holds no agent, only terminals: unnamed, it says what its focused pane runs, else `Terminal` while the shell waits.
+  // Two waiting shells are told apart by number, the second reading `Terminal 2` (operator 2026-12-22).
+  const running = naming && !naming.manual_name ? naming.program ?? null : null;
+  const waiting = tab?.id ? waitingTerminalNumber(checkout, deviceId, context.agents, tab.id) : null;
+  const terminal = waiting === null ? t("sidebar.terminalTab") : t("sidebar.terminalTabNumbered", { number: waiting });
+  const name = naming ? naming.manual_name ?? running ?? terminal : checkout.strip.find((entry) => entry.source_id === tab?.id)?.label ?? t("groups.newTab");
   // A tab the operator kept with no agent left says its name alone, never a count of none.
   const label = group.count === 0 ? name : t("sidebar.tabAgents", { name, count: group.count });
   const center = guideCenter(glyphColumn, glyphSize);
@@ -1823,8 +1829,11 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
           <Hint label={label} reveals>
             <RowOverlayButton hover={false} data-sidebar-tab={tab!.id!} disabled={removing} aria-label={label} className="rounded-sm" onClick={open} />
           </Hint>
-          <span aria-hidden="true" className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) / 2)` }}><PanelsTopLeftIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
-          <span aria-hidden="true" data-sidebar-tab-name="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center text-caption text-subtle-foreground" style={{ left: `calc(${inset} + var(--size-agent-mark) + var(--spacing-xs))` }}><span className="truncate">{name}</span></span>
+          {/* The agent rows' columns: a still grey dot while a program runs in front of the shell, the resting ring while the shell waits, then the terminal's `>_` where an agent's logo stands (`TabMark`, as the tab strip draws a tab with no agent), then the name where a title starts. */}
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs text-caption text-subtle-foreground" style={{ left: inset }}>
+            <span className="flex shrink-0 items-center gap-xs" data-sidebar-tab-mark={naming?.program ? "waiting" : "quiet"}><TabMark status={<StatusMark mark={naming?.program ? "waiting" : "quiet"} />} kind={null} /></span>
+            <span data-sidebar-tab-name="true" data-sidebar-tab-program={running ?? undefined} className="flex min-w-0"><span className="truncate">{name}</span></span>
+          </span>
         </div> : null}
     </>
   );

@@ -28,7 +28,7 @@ async function open(answer: string | null) {
   function Settings() {
     const [now, set] = useState(draft);
     draft = now;
-    return <BotSettings bot={null} draft={now} agents={[]} projects={[]} busy={false} error={null} onDraft={set} onPhoto={() => {}} onSave={() => {}} onDelete={() => {}} />;
+    return <BotSettings bot={null} draft={now} agents={[]} projects={[]} busy={false} error={null} onDraft={(part) => set((before) => ({ ...before, ...part }))} onPhoto={() => {}} onSave={() => {}} onDelete={() => {}} />;
   }
   const host = document.createElement("div");
   document.body.append(host);

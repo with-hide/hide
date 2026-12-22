@@ -123,6 +123,11 @@ export function deviceAtWork(row: WorkRow, approval = false): boolean {
   return row.participants?.some((one) => (one.state === "thinking" || one.state === "waiting" || (approval && one.state === "asking")) && row.device_bots?.some((bot) => bot.id === one.bot)) === true;
 }
 
+/** Whether ■ stands over a thread for a bot of another device: its work there, while that device is connected; the thread's menu stops it otherwise. */
+export function deviceStops(row: WorkRow & Pick<DeskThreadRow, "reconnecting">, approval: boolean): boolean {
+  return !row.reconnecting && deviceAtWork(row, approval);
+}
+
 /**
  * Whose question card `item` of a thread is and whether Hide asks it about lost work, read from the card itself: a phone's
  * page is told what waits without either (`question`), and words its line as the desktop's (`deskAskLine`).

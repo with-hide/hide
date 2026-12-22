@@ -13,7 +13,7 @@ import { WorkspaceScreen } from "../WorkspaceScreen";
 import { REFERENCE_FOLDS, sidebarStatusAxisScene } from "./sceneData";
 import { sceneParams } from "./SidebarScene";
 
-const STATES = ["work", "group", "tab", "narrow", "plain", "plain-start", "single"] as const;
+const STATES = ["work", "group", "tab", "narrow", "plain", "plain-start", "single", "terminal"] as const;
 function tabId(tab: Tab): string {
   if (tab.id === null) throw new Error("Group scene requires a real tab identity");
   return tab.id;
@@ -32,7 +32,12 @@ export function GroupTabsScene({ params }: { params: URLSearchParams }) {
     const ungrouped = { ...review, id: "hide:main:t4", sidebar: { number: 4, manual_name: null, named_by_operator: false }, panes: review.panes.slice(1) };
     review.panes = review.panes.slice(0, 1);
     checkout.tabs.push(ungrouped);
-    const plain = state === "plain" || state === "plain-start";
+    // Three tabs holding only terminals: two whose shells wait, numbered from the second, and one running a server (docs/ui-behavior/sidebar.md, the terminal tab line).
+    if (state === "terminal") {
+      const terminal = (id: string, number: number, program: string | null): Tab => ({ ...review, id, label: program ?? `Tab ${number}`, agent: null, panes: [{ ...review.panes[0]!, id: `${id}:pane` }], sidebar: { number, manual_name: null, named_by_operator: false, focused_pane_id: `${id}:pane`, program } });
+      checkout.tabs.push(terminal("hide:main:t5", 5, null), terminal("hide:main:t6", 6, "node"), terminal("hide:main:t7", 7, null));
+    }
+    const plain = state === "plain" || state === "plain-start" || state === "terminal";
     const draft = state === "tab" || state === "narrow" || state === "plain-start";
     const empty = state === "group";
     const groups: AgentGroup[] = [{ id: null, name: null, tabs: plain ? checkout.tabs.map(tabId) : [ungrouped.id] }];
@@ -57,7 +62,7 @@ export function GroupTabsScene({ params }: { params: URLSearchParams }) {
     navigator.focused_workspace_id = project.id;
     navigator.focused_checkout_id = checkout.id;
     navigator.focused_device_id = "local";
-    fixture.rest.ui_state = { ...fixture.rest.ui_state, sidebar_width: width ?? 264, device_rail_visible: false, left_sidebar_visible: true, agent_start: { kind: "claude", models: {} } };
+    fixture.rest.ui_state = { ...fixture.rest.ui_state, sidebar_width: width ?? 264, device_rail_visible: false, left_sidebar_visible: true, agent_start: { kind: "claude", models: {} }, ...(state === "terminal" ? { agent_logo_mode: "shown" as const } : {}) };
     fixture.rest.pane_layouts = checkout.tabs.map(tab => ({ workspace_id: project.id, tab_id: tabId(tab), focused_pane_id: tab.panes[0]!.id, zoomed: false, root: tab.panes.length === 1 ? { type: "pane", pane_id: tab.panes[0]!.id } : { type: "split", direction: "right", ratio: 0.5, first: { type: "pane", pane_id: tab.panes[0]!.id }, second: { type: "pane", pane_id: tab.panes[1]!.id } } }));
     fixture.rest.workspace_view = {
       device_id: "local", path: checkout.path, open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",

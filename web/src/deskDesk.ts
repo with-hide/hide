@@ -8,9 +8,7 @@
 
 import { catalogWorkspaces, checkoutAtRoot, checkoutPlaces, localDeviceId, type DeskOutput, type DeskViewSnapshot, type DetailItem, type SnapshotRest } from "./snapshot";
 import type { ExternalKind } from "./host";
-import { previewKind } from "./filePreview";
 import type { PressPlace } from "./deskRoom";
-import { baseName, wireKey } from "./terminalLinks";
 import type { ViewWorkspace } from "./viewLayout";
 
 /** The folder the room's own desk goes by on the wire, and before a thread's number a thread's (`DeskSlot::path` in `hide-core/src/desk.rs`). */
@@ -92,28 +90,6 @@ export type DeskOpen =
   | { kind: "card"; card: DetailItem }
   /** A file outside every checkout, as this computer's desktop host granted it: the grant, never the path. */
   | { kind: "outside"; grant: string; name: string; file_kind: ExternalKind };
-
-/**
- * A picture an open names, which opens large where it was pressed (design.md, Where a press opens, rule 1): an image
- * file of a checkout, or a View of one, read from `device` under `root`; null for anything else.
- */
-export type DeskPicture = { device: string | null; root: string | null; path: string; name: string };
-
-export function deskPicture(open: DeskOpen): DeskPicture | null {
-  if (open.kind === "file") return previewKind(open.path) === "image" ? { device: open.device_id, root: open.root, path: open.path, name: baseName(open.path) } : null;
-  if (open.kind === "output" && open.output.path !== null && previewKind(open.output.path) === "image") return { device: open.output.device_id, root: open.output.checkout, path: open.output.path, name: open.output.label };
-  return null;
-}
-
-/**
- * The Views not looked at yet that a picture opened in the room shows: the View pressed, or, for a picture named by its
- * path, every View of the bots' that shows that file (`files`, the core's record). A picture opens no tab, so the core
- * cannot tell from its desk that these were looked at; each is told to it (`desk_output_seen`).
- */
-export function pictureLooks(open: DeskOpen, files: readonly DeskOutput[]): { device_id: string; checkout: string; id: string }[] {
-  const shown = open.kind === "output" ? [open.output] : open.kind === "file" ? files.filter((one) => one.path !== null && one.device_id === open.device_id && wireKey(one.path) === wireKey(open.path)) : [];
-  return shown.flatMap((one) => (one.seen || one.device_id === null || one.checkout === null ? [] : [{ device_id: one.device_id, checkout: one.checkout, id: one.id }]));
-}
 
 /** A `desk_view_open` payload, a page to open outside Hide, or why nothing opens (the log's). */
 export type DeskOpenSend =
