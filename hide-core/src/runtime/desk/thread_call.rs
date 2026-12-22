@@ -224,6 +224,7 @@ impl Runtime {
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
+            DeskThreadCall::StopTaken(taken) => Some(taken.thread),
             DeskThreadCall::TalkMore(more) => Some(more.thread),
             DeskThreadCall::Approval(answer) => Some(answer.thread),
         }
@@ -321,10 +322,12 @@ impl Runtime {
             DeskThreadCall::Stop(stop) => {
                 let stopped = self.desk_thread_stop(stop.thread)?;
                 let changed = stopped.is_some();
-                let back = DeskThreadStopped {
-                    back: stopped.flatten(),
-                };
-                Ok((encode(serde_json::to_value(back))?, changed, Vec::new()))
+                let stopped = stopped.unwrap_or_default();
+                Ok((encode(serde_json::to_value(stopped))?, changed, Vec::new()))
+            }
+            DeskThreadCall::StopTaken(taken) => {
+                let changed = self.desk_stop_taken(taken.thread, taken.item);
+                Ok((json!({"thread": taken.thread}), changed, Vec::new()))
             }
             DeskThreadCall::Gone(gone) => {
                 let gone = self.desk_threads_gone(&gone.threads)?;
@@ -1378,7 +1381,7 @@ impl Runtime {
     /// without its line and the removal of its file (review round 1, C1),
     /// and the same delete asked again, after a write failed or took too
     /// long, writes both again: a thread with no line left is deleted.
-    fn desk_thread_delete(
+    pub(super) fn desk_thread_delete(
         &mut self,
         thread: u64,
         end_sessions: bool,
@@ -1450,17 +1453,14 @@ impl Runtime {
     /// ■ in thread `thread`'s box (`desk_stop`): refused while Hide Bot is
     /// off, as every other press but its switch is (D-76); None when no turn
     /// was under way.
-    fn desk_thread_stop(
-        &mut self,
-        thread: u64,
-    ) -> Result<Option<Option<DeskThreadCancelled>>, String> {
+    fn desk_thread_stop(&mut self, thread: u64) -> Result<Option<DeskThreadStopped>, String> {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off".into());
         }
         if self.desk.threads.body(thread).is_none() {
             return Err("thread_not_found".into());
         }
-        let stopped = self.desk_stop(thread);
+        let stopped = self.desk_stop(thread, true);
         if stopped.is_some() {
             self.save_desk();
             self.compose_desk();
@@ -2247,62 +2247,403 @@ pub(super) mod tests {
         assert_eq!(call(&mut runtime, kept), Err("attachments".into()));
     }
 
-    /// Mission-135: ■ before the agent did anything gives the operator's
-    /// post back to the box, words, chips and files, the files held for the
-    /// box's next message as a taken-back post's; the post stays in the
-    /// thread as sent, and a second ■ gives nothing more. The stopped turn
-    /// leaves a reply holding only its end, interrupted, the line under the
-    /// post (with-hide/hide#3820), which the thread's row neither counts nor
-    /// reads as unread, so the thread rests as after any stop (final.html 3).
+    /// The operator's rule of 2026-12-22: ■ before the agent did anything
+    /// but think gives the message back to the box, words, chips and files,
+    /// the files held for the box's next message as a taken-back post's. It
+    /// leaves the thread only once the box says it holds it and the turn
+    /// ended with nothing done, in either order; a thread that held nothing
+    /// else leaves with it, its copy in the bot's conversation too.
     #[test]
-    fn a_stop_before_the_agent_did_anything_gives_the_post_back_once() {
+    fn a_lone_first_post_leaves_with_its_thread_once_the_box_holds_it_and_the_turn_ended() {
+        for taken_first in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            let file = json!({"name": "a.png", "bytes": 1, "path": "/desk/a.png"});
+            let mention = json!({"kind": "thread", "id": "7", "name": "지난 일"});
+            let post = json!({"send": {"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "files": [file], "start": "new", "intent": "one"}});
+            let thread = call(&mut runtime, post).unwrap()["thread"].clone();
+            let first = sent(&received);
+            opened(&mut runtime, AdapterId::CLAUDE);
+            let origin = page(&mut runtime, 1)["row"]["origin"].clone();
+            let room = origin["conversation"].as_u64().unwrap();
+            let holds = |runtime: &mut Runtime| {
+                let read = page(runtime, room);
+                let items = read["items"].as_array().cloned().unwrap_or_default();
+                items.iter().any(|item| item["id"] == origin["item"])
+            };
+
+            let stopped = call(&mut runtime, json!({"stop": {"thread": thread}})).unwrap();
+            let back = json!({"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "kept": [file]});
+            assert_eq!(
+                stopped,
+                json!({"back": back, "item": stopped["item"], "thread_leaves": true})
+            );
+            if taken_first {
+                taken(&mut runtime, 1, &stopped);
+            } else {
+                end(&mut runtime, first.tag, TurnOutcome::Cancelled);
+            }
+            assert_eq!(page(&mut runtime, 1)["head"]["text"], back["text"]);
+            assert!(holds(&mut runtime), "one of the two alone removes nothing");
+            if taken_first {
+                end(&mut runtime, first.tag, TurnOutcome::Cancelled);
+            } else {
+                taken(&mut runtime, 1, &stopped);
+            }
+            assert!(!holds(&mut runtime), "its copy left the conversation");
+            assert_eq!(
+                call(&mut runtime, json!({"read": {"thread": thread}})),
+                Err("thread_not_found".into())
+            );
+            taken(&mut runtime, 1, &stopped);
+
+            let again = json!({"send": {"text": "다시", "kept": ["/desk/a.png"]}});
+            call(&mut runtime, again.clone()).unwrap();
+            assert_eq!(call(&mut runtime, again), Err("attachments".into()));
+        }
+    }
+
+    /// The answer to ■ can be lost on its way (the window reloaded, Hide
+    /// restarted): with no word that a box holds them, the words stay in the
+    /// conversation with `중단됨` under them, in a thread of their own too.
+    #[test]
+    fn a_message_no_box_said_it_holds_stays_with_its_end_line() {
+        for lone in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            let turn = if lone {
+                call(&mut runtime, json!({"send": {"text": "보낸 말"}})).unwrap();
+                let turn = sent(&received);
+                opened(&mut runtime, AdapterId::CLAUDE);
+                turn
+            } else {
+                answered_first(&mut runtime, &received);
+                reply(&mut runtime, "보낸 말");
+                sent(&received)
+            };
+            let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
+            assert_eq!(stopped["back"]["text"], "보낸 말");
+            end(&mut runtime, turn.tag, TurnOutcome::Cancelled);
+            drop((runtime, received));
+
+            let (mut runtime, _received) = started(root.path());
+            let read = page(&mut runtime, 1);
+            let last = read["items"].as_array().unwrap().last().unwrap().clone();
+            assert_eq!(last["end"]["reason"], "interrupted", "{read}");
+            let texts = said(&mut runtime);
+            assert!(texts.contains(&"보낸 말".to_owned()) || read["head"]["text"] == "보낸 말");
+            // Too late: nothing waits for that word any more.
+            taken(&mut runtime, 1, &stopped);
+            assert_eq!(page(&mut runtime, 1)["items"], read["items"]);
+        }
+    }
+
+    /// A message in a thread that holds more leaves the thread alone, its
+    /// end line with it when that came first, whether the agent did nothing
+    /// or only thought; words that crossed the stop go with it. The agent is
+    /// told once, since its session holds the message.
+    #[test]
+    fn a_message_the_box_holds_leaves_after_thoughts_alone_and_the_agent_is_told_once() {
+        for taken_first in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            answered_first(&mut runtime, &received);
+            let before = said(&mut runtime);
+
+            reply(&mut runtime, "잘못 보냄");
+            let wrong = sent(&received);
+            runtime.test_seat_report(SeatReport::Prompted { tag: wrong.tag });
+            runtime.test_seat_report(SeatReport::Thought {
+                tag: wrong.tag,
+                text: "생각 중".into(),
+            });
+            let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
+            assert_eq!(stopped["back"]["text"], "잘못 보냄");
+            assert!(stopped.get("thread_leaves").is_none());
+            assert_eq!(
+                call(&mut runtime, json!({"stop": {"thread": 1}})),
+                Ok(json!({"back": null})),
+                "a second ■ gives nothing more"
+            );
+            if taken_first {
+                taken(&mut runtime, 1, &stopped);
+            }
+            runtime.test_seat_report(SeatReport::Text {
+                tag: wrong.tag,
+                text: "늦은 답".into(),
+            });
+            end(&mut runtime, wrong.tag, TurnOutcome::Cancelled);
+            if !taken_first {
+                assert_eq!(said(&mut runtime).last().unwrap(), "늦은 답");
+                taken(&mut runtime, 1, &stopped);
+            }
+            assert_eq!(said(&mut runtime), before);
+            assert!(!runtime.test_thread_unread(1), "nothing is left to read");
+
+            for (text, told) in [("고친 말", true), ("그다음 말", false)] {
+                reply(&mut runtime, text);
+                let next = sent(&received);
+                assert_eq!(next.text != text, told, "{}", next.text);
+                assert!(next.text.ends_with(text));
+                end(&mut runtime, next.tag, TurnOutcome::Done);
+            }
+        }
+    }
+
+    /// Only the session that holds the message is told it was taken back:
+    /// the same one loaded after a restart is, a new one is not, nor is one
+    /// whose prompt never went out.
+    #[test]
+    fn only_the_session_that_holds_a_message_taken_back_is_told() {
+        for (prompted, same_session, told) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            answered_first(&mut runtime, &received);
+            reply(&mut runtime, "잘못 보냄");
+            let wrong = sent(&received);
+            if prompted {
+                runtime.test_seat_report(SeatReport::Prompted { tag: wrong.tag });
+            }
+            let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
+            taken(&mut runtime, 1, &stopped);
+            end(&mut runtime, wrong.tag, TurnOutcome::Cancelled);
+            drop((runtime, received));
+
+            let (mut runtime, received) = started(root.path());
+            if !same_session {
+                runtime.desk.threads.line_mut(1).unwrap().session = None;
+            }
+            reply(&mut runtime, "고친 말");
+            // The room is told the thread's first answer in a turn of its own.
+            let next = std::iter::repeat_with(|| sent(&received))
+                .find(|send| send.thread == 1)
+                .unwrap();
+            assert_eq!(next.resume.is_some(), same_session);
+            assert_eq!(next.text != "고친 말", told, "{}", next.text);
+        }
+    }
+
+    /// A call that crossed the stop may have changed something: the message
+    /// stays where it is with the call and `중단됨` under it, though a box
+    /// holds its words, and so does the thread it is alone in.
+    #[test]
+    fn a_call_that_crossed_the_stop_keeps_the_message_and_its_thread() {
+        for lone in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            let turn = if lone {
+                call(&mut runtime, json!({"send": {"text": "배포해 줘"}})).unwrap();
+                let turn = sent(&received);
+                opened(&mut runtime, AdapterId::CLAUDE);
+                turn
+            } else {
+                answered_first(&mut runtime, &received);
+                reply(&mut runtime, "배포해 줘");
+                sent(&received)
+            };
+            let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
+            taken(&mut runtime, 1, &stopped);
+            let tool = crate::desk::kept_call(
+                &json!({"toolCallId": "t1", "title": "deploy", "kind": "execute", "status": "in_progress"}),
+                1,
+            );
+            assert!(runtime.test_seat_report(SeatReport::Call {
+                tag: turn.tag,
+                call: tool
+            }));
+            end(&mut runtime, turn.tag, TurnOutcome::Cancelled);
+            taken(&mut runtime, 1, &stopped);
+            let read = page(&mut runtime, 1);
+            let ended = read["items"].as_array().unwrap().last().unwrap();
+            assert_eq!(ended["end"]["reason"], "interrupted");
+            assert_eq!(ended["lines"].as_array().unwrap().len(), 1);
+            assert!(
+                read["head"]["text"] == "배포해 줘"
+                    || said(&mut runtime).contains(&"배포해 줘".to_owned())
+            );
+        }
+    }
+
+    /// The card of a question holds the answer given to it, so that message
+    /// stays.
+    #[test]
+    fn a_stopped_message_that_answered_a_card_stays() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
-        let file = json!({"name": "a.png", "bytes": 1, "path": "/desk/a.png"});
-        let mention = json!({"kind": "thread", "id": "7", "name": "지난 일"});
-        let post = json!({"send": {"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "files": [file]}});
-        call(&mut runtime, post).unwrap();
-        let first = sent(&received);
-        opened(&mut runtime, AdapterId::CLAUDE);
-
-        let back =
-            json!({"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "kept": [file]});
-        assert_eq!(
-            call(&mut runtime, json!({"stop": {"thread": 1}})),
-            Ok(json!({"back": back}))
-        );
+        answered_first(&mut runtime, &received);
+        reply(&mut runtime, "답한 말");
+        let turn = sent(&received);
+        let body = runtime.desk.threads.body_mut(1).unwrap();
+        let answered = body.conversation.items.last().unwrap().id();
+        let id = body.conversation.next_id();
+        body.conversation.push(crate::model::DeskItem::Ask {
+            id,
+            question: "할까요?".into(),
+            choices: Vec::new(),
+            session: None,
+            at_ms: 1,
+            answer: Some(crate::model::DeskAskAnswer {
+                choice: None,
+                text: "답한 말".into(),
+                at_ms: 1,
+                message: answered,
+                author: Default::default(),
+            }),
+            replaced: false,
+            screen: None,
+            bot: None,
+            lost: None,
+        });
         assert_eq!(
             call(&mut runtime, json!({"stop": {"thread": 1}})),
             Ok(json!({"back": null}))
         );
-        runtime.test_seat_report(SeatReport::TurnEnded {
-            tag: first.tag,
-            outcome: TurnOutcome::Cancelled,
-        });
-        let read = page(&mut runtime, 1);
-        assert_eq!(read["head"]["attachments"], json!([file]));
-        let last = read["items"]
-            .as_array()
-            .and_then(|items| items.last())
-            .cloned()
-            .unwrap_or_default();
-        assert_eq!(
-            (&last["kind"], &last["text"], &last["state"]),
-            (&json!("reply"), &json!(""), &json!("stopped")),
-            "the stopped turn's line: {last}"
-        );
-        assert_eq!(last["end"]["reason"], json!("interrupted"));
-        assert!(
-            !runtime.test_thread_unread(1),
-            "the operator's own stop is no reply to read"
-        );
-
-        let again = json!({"send": {"thread": 1, "text": "다시", "kept": ["/desk/a.png"]}});
-        assert_eq!(call(&mut runtime, again.clone()), Ok(json!({"thread": 1})));
-        assert_eq!(call(&mut runtime, again), Err("attachments".into()));
+        end(&mut runtime, turn.tag, TurnOutcome::Cancelled);
     }
 
-    /// Mission-135: ■ gives a reply back as it gives a first post, and
+    /// An agent can answer a stop with an error. Whichever comes first, that
+    /// or the box's word, the message leaves and no failure stands where the
+    /// person only stopped; a failure nobody stopped is said as ever.
+    #[test]
+    fn a_failure_after_a_stop_reads_as_the_stop_and_any_other_is_said() {
+        let failed = || TurnOutcome::Failed(Some("aborted".into()));
+        for taken_first in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            answered_first(&mut runtime, &received);
+            reply(&mut runtime, "다음");
+            let next = sent(&received);
+            end(&mut runtime, next.tag, TurnOutcome::Done);
+            let before = page(&mut runtime, 1)["items"].clone();
+
+            reply(&mut runtime, "잘못 보냄");
+            let wrong = sent(&received);
+            let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
+            if taken_first {
+                taken(&mut runtime, 1, &stopped);
+                end(&mut runtime, wrong.tag, failed());
+            } else {
+                end(&mut runtime, wrong.tag, failed());
+                taken(&mut runtime, 1, &stopped);
+            }
+            let read = page(&mut runtime, 1);
+            assert_eq!(read["items"], before, "taken first: {taken_first}");
+            assert_ne!(read["row"]["state"], "stopped");
+
+            reply(&mut runtime, "진짜 실패");
+            let real = sent(&received);
+            end(&mut runtime, real.tag, failed());
+            let read = page(&mut runtime, 1);
+            let last = read["items"].as_array().unwrap().last().unwrap().clone();
+            assert_eq!(last["notice"], "turn_failed", "{last}");
+            assert_eq!(read["row"]["state"], "stopped");
+        }
+    }
+
+    /// A first post with a message waiting behind it names the thread that
+    /// message is in: it stays with `중단됨` under it and nothing goes back.
+    #[test]
+    fn a_stopped_first_post_with_messages_behind_it_stays_with_its_end_line() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "둘째"}})).unwrap();
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
+        end(&mut runtime, first.tag, TurnOutcome::Cancelled);
+        let read = page(&mut runtime, 1);
+        assert_eq!(read["head"]["text"], "먼저");
+        assert_eq!(read["queued"][0]["text"], "둘째");
+        let last = read["items"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(
+            (&last["kind"], &last["text"], &last["end"]["reason"]),
+            (&json!("reply"), &json!(""), &json!("interrupted"))
+        );
+        assert!(!runtime.test_thread_unread(1), "it is no reply to read");
+    }
+
+    /// An outside connection's words have no box here: the message stays as
+    /// sent, with the end line under it (with-hide/hide#3820).
+    #[test]
+    fn a_stopped_message_that_is_not_the_operator_s_stays_with_its_end_line() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        answered_first(&mut runtime, &received);
+        call(
+            &mut runtime,
+            json!({"send": {"thread": 1, "text": "밖에서"}}),
+        )
+        .unwrap();
+        let turn = sent(&received);
+        let body = runtime.desk.threads.body_mut(1).unwrap();
+        for item in &mut body.conversation.items {
+            if let crate::model::DeskItem::User { text, author, .. } = item
+                && text == "밖에서"
+            {
+                *author = crate::model::DeskThreadOpener::Connection {
+                    id: "c1".into(),
+                    name: "메신저".into(),
+                };
+            }
+        }
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
+        end(&mut runtime, turn.tag, TurnOutcome::Cancelled);
+        let read = page(&mut runtime, 1);
+        let items = read["items"].as_array().unwrap();
+        let [.., message, reply] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        assert_eq!(message["text"], "밖에서");
+        assert_eq!(reply["end"]["reason"], "interrupted");
+    }
+
+    fn end(runtime: &mut Runtime, tag: u64, outcome: TurnOutcome) {
+        runtime.test_seat_report(SeatReport::TurnEnded { tag, outcome });
+    }
+
+    /// The window's box holds what the answer `stopped` to ■ gave it.
+    fn taken(runtime: &mut Runtime, thread: u64, stopped: &Value) {
+        let call_ = json!({"stop_taken": {"thread": thread, "item": stopped["item"]}});
+        assert_eq!(call(runtime, call_), Ok(json!({"thread": thread})));
+    }
+
+    fn reply(runtime: &mut Runtime, text: &str) {
+        call(runtime, json!({"send": {"thread": 1, "text": text}})).unwrap();
+    }
+
+    /// The words thread 1's messages and replies hold.
+    fn said(runtime: &mut Runtime) -> Vec<String> {
+        let read = page(runtime, 1);
+        let items = read["items"].as_array().unwrap().clone();
+        let words = |item: &Value| item["kind"] == "user" || item["kind"] == "reply";
+        let text = |item: Value| item["text"].as_str().unwrap_or_default().to_owned();
+        items.into_iter().filter(words).map(text).collect()
+    }
+
+    /// Thread 1 with one post its agent answered.
+    fn answered_first(runtime: &mut Runtime, received: &Receiver<Order>) {
+        call(runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        let first = sent(received);
+        opened(runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::Text {
+            tag: first.tag,
+            text: "답".into(),
+        });
+        end(runtime, first.tag, TurnOutcome::Done);
+    }
+
+    /// Mission-135: ■ gives a message back, and
     /// gives nothing once the agent wrote a word or made a call, or when no
     /// turn runs.
     #[test]
@@ -2331,9 +2672,10 @@ pub(super) mod tests {
 
         call(&mut runtime, json!({"send": {"thread": 1, "text": "다음"}})).unwrap();
         let reply = sent(&received);
+        let stopped = call(&mut runtime, json!({"stop": {"thread": 1}})).unwrap();
         assert_eq!(
-            call(&mut runtime, json!({"stop": {"thread": 1}})),
-            Ok(json!({"back": {"text": "다음", "mentions": [], "kept": []}}))
+            stopped["back"],
+            json!({"text": "다음", "mentions": [], "kept": []})
         );
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: reply.tag,
@@ -5652,6 +5994,11 @@ pub(super) mod tests {
             let (_, b_seat, ..) = seats[1];
             let (c, c_seat, c_grant, c_tag) = seats[2];
 
+            let words = SeatReport::Text {
+                tag: seats[1].3,
+                text: "begun".into(),
+            };
+            report(&mut runtime, b_seat, words);
             stop(&mut runtime, Some(seats[1].0));
             let cancelled: Vec<usize> = orders(&received)
                 .into_iter()

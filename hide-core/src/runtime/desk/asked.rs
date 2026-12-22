@@ -856,7 +856,7 @@ impl Runtime {
                 cut: true,
             });
         }
-        self.desk_stop(line);
+        self.desk_stop(line, false);
         if let Some(held) = self.desk.threads.line_mut(line) {
             held.paused = false;
         }

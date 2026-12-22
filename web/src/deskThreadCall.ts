@@ -30,8 +30,10 @@ export type DeskThreadCall =
   /** A turn of a list is over: what it still has the core reading is wanted no more. */
   | { threads_stop: DeskThreadsSearch }
   | { cancel: { thread: number } }
-  /** ■ on the thread's turn; it answers the message given back when the agent had done nothing yet (mission-135). */
+  /** ■ on the thread's turn; it answers the message given back when the agent had done nothing but think. */
   | { stop: { thread: number } }
+  /** The words ■ gave back stand in this window's box, so message `item` may leave the thread; said twice it changes nothing. */
+  | { stop_taken: { thread: number; item: number } }
   /**
    * `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's,
    * or with `end_sessions` (`세션도 끝내기`) the ones its row's `ending` lists end in the same call (issue 3784).
@@ -83,7 +85,7 @@ type Answer<C> = C extends { send: unknown } | { open: unknown }
         ? DeskThreadCancelled
         : C extends { stop: unknown }
         ? DeskThreadStopped
-        : C extends { delete: unknown } | { topic: unknown } | { talk_more: unknown }
+        : C extends { delete: unknown } | { stop_taken: unknown } | { topic: unknown } | { talk_more: unknown }
           ? { thread: number }
           : C extends { gone: unknown }
           ? { gone: number[] }

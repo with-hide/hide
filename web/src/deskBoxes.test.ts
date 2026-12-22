@@ -52,5 +52,6 @@ describe("what a box keeps", () => {
     expect(givenBack(draft("그리고"), draft("고쳐 줘"), "before").text).toBe("고쳐 줘\n그리고");
     expect(givenBack(draft("그리고"), draft("고쳐 줘"), "after").text).toBe("그리고\n고쳐 줘");
     expect(givenBack(draft("  "), draft("고쳐 줘"), "before").text).toBe("고쳐 줘");
+    expect(givenBack(draft("그리고"), draft(""), "before"), "nothing given back adds no empty line").toEqual(draft("그리고"));
   });
 });
