@@ -21,12 +21,12 @@ const scrollerOf = (list: HTMLElement): Element | null => list.closest("[data-ph
 
 /**
  * Starts the list `key` where it was left, the top the first time, and starts it so again when `turn` changes, as when 모든 기기 turns
- * to the computer whose row was pressed. Until the list is `whole` it may be too short for its place, another computer's rows coming a
- * moment later, so each drawing of it is brought nearer. From then on, or once it scrolled any other way, its place is the person's.
+ * to the computer whose row was pressed. Until the list is `whole` another computer's rows may still come, under the place or over it,
+ * so each drawing is put there again, reached or not. From then on, or once it scrolled any other way, its place is the person's.
  */
 export function useKeptTop<T extends HTMLElement = HTMLElement>(key: string, { turn = null, whole = true }: { turn?: string | null; whole?: boolean } = {}): RefObject<T | null> {
   const ref = useRef<T>(null);
-  /** `top` is where the list stands for the person; `placed`, only while it waits to reach there, where it was last put. */
+  /** `top` is where the list stands for the person; `placed`, only until it is whole there, where it was last put. */
   const at = useRef<{ top: number; placed: number | null }>({ top: 0, placed: null });
   useLayoutEffect(() => {
     const list = ref.current;
@@ -39,7 +39,8 @@ export function useKeptTop<T extends HTMLElement = HTMLElement>(key: string, { t
     list.style.overflowAnchor = "none";
     const scrolled = () => {
       if (here.placed !== null) {
-        const cut = scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+        // Too short for its place, the list stands at its end, which moves as rows come and go.
+        const cut = here.placed < here.top - 1 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
         if (cut || Math.abs(scroller.scrollTop - here.placed) <= 1) return;
         here.placed = null;
         list.style.overflowAnchor = "";
@@ -60,7 +61,7 @@ export function useKeptTop<T extends HTMLElement = HTMLElement>(key: string, { t
     if (!scroller || here.placed === null) return;
     scroller.scrollTop = here.top;
     here.placed = scroller.scrollTop;
-    if (!whole && here.placed < here.top - 1) return;
+    if (!whole) return;
     here.top = here.placed;
     here.placed = null;
     list.style.overflowAnchor = "";

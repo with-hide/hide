@@ -44,6 +44,10 @@ async function comeBack(page: Page, row: Locator): Promise<void> {
 test("a session opened far down a list comes back to the row it was opened from", async ({ page, mini }) => {
   await expect(resting(page)).toHaveCount(107);
   await comeBack(page, task(page, "MacBook 41"));
+  // Near the top, where this computer's rows alone already reach the place and the other's then come in over it.
+  await comeBack(page, task(page, "MacBook 5"));
+  await comeBack(page, task(page, "MacBook 10"));
+  await comeBack(page, task(page, "Mac mini 8"));
   // A row of the other computer turns the page to that computer; the list come back to is the same one.
   await comeBack(page, task(page, "Mac mini 21"));
   await choose(page, mini.pairing.room);
