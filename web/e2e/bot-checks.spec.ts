@@ -193,6 +193,11 @@ test("the bot's own questions all stand, the newer answered first leaves the old
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
     await expect(page.locator(`${CHECKS} [data-desk-check-question]`)).toHaveText("영상은 언제 올릴까요?");
 
+    // Words about something else leave the one that stands alone where it is: only the bot says they answer it.
+    await type(page, "오늘이 무슨 요일이지?");
+    await expect(page.locator('[data-desk-find-scope="room"] [data-desk-item="reply"]').getByText("Done").last()).toBeVisible();
+    await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "1");
+
     held.daemon = await held.daemon.restart();
     await page.goto("about:blank");
     await page.goto(`${held.daemon.origin}/#token=${held.daemon.token}`);
