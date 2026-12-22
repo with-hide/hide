@@ -119,8 +119,8 @@ A name is judged as it is written and never looked up, so a name that resolves t
 A View the phone drew is kept on it, so it opens at once and with no connection (mission-177; `web/src/mobile/keptStore.ts`).
 It is sealed with AES-256-GCM in the page's IndexedDB, under a key derived by HKDF-SHA-256 from the credential the computer let this phone in with, the room as its salt; the key is derived when it is needed, cannot be exported and is written nowhere, so it lives and ends where the pairing does: in the app the credential is a Keychain or Keystore item, in a browser it stands in the site's storage.
 A View's id and its agent's or thread's address stand under an HMAC of a second derived key, and its name inside the seal, so what reads without the credential is a computer's room, a size and a time; the seal binds each record to its room, name and time.
-At most 50 MiB over every computer and seven days since the computer sent it, the oldest going first, checked on every write and as the page opens.
-The copy goes when the computer answers that the View is gone, was replaced or is refused, or lists that agent's or thread's Views whole without it.
+At most 50 MiB over every computer and seven days since the computer sent it, the oldest going first, checked on every write and as the page opens; one View larger than all of it is not kept, takes no other's room and leaves the copy before it.
+The copy goes when the computer answers that the View is gone, was replaced or is refused, or lists that agent's or thread's Views whole without it, or a Hide Bot thread's row says its sessions have none open.
 Everything of a computer goes when its pairing does, in the one place every end of a pairing passes (`hosts.ts`, `telling`): removed on this phone, refused by the computer, paired anew; a record whose computer is no longer saved goes as the page opens, and a read still landing is not kept.
 
 What it answers: someone who has the phone's files and not its credential, such as a backup, a copy of the app's data or another app, reads no name, no word and no picture of a result; and a phone a person unpaired, or a computer let go, keeps none.

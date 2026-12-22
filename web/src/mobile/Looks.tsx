@@ -5,7 +5,7 @@
 
 import { StatusMark } from "../components/status-mark";
 import { AppWindowIcon, ChevronLeftIcon, ChevronRightIcon, FileDiffIcon, FileIcon, FileKeyIcon, FileLockIcon, FileTextIcon, FileWarningIcon, FileXIcon, GlobeIcon, ImageIcon, LaptopIcon, Loader2Icon, MonitorOffIcon, RefreshCwIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
@@ -59,21 +59,24 @@ export type PdfPage = { at: number; total: number };
  * its content. `children` stand between the head and the content.
  */
 export function LookScreen({ look, rows, back, children }: { look: Viewing; rows: readonly LookRow[]; back: LookBack; children?: ReactNode }) {
-  const [page, setPage] = useState<PdfPage | null>(null);
+  // With the View it is of, so the next one's first drawing never wears the last one's page.
+  const [page, setPage] = useState<{ of: string; page: PdfPage | null } | null>(null);
+  const id = look.row.id;
+  const onPage = useCallback((next: PdfPage | null) => setPage({ of: id, page: next }), [id]);
   const place = lookPlace(look.row.id, look.order, rows);
   return (
     <>
       <PageHead
         back={{ ...back, onClick: closeLook }}
         title={look.row.name}
-        line={<ViewingFacts row={look.row} content={look.content} page={page} />}
+        line={<ViewingFacts row={look.row} content={look.content} page={page?.of === id ? page.page : null} />}
         action={place ? <Pager place={place} /> : null}
         data-phone-viewing={look.row.name}
       />
       {children}
       <CopyLine copy={look.copy} renewing={look.refreshing} />
       {/* Another View is another viewer, so no zoom, fold or page number of the last one stays. */}
-      <LookViewer key={look.row.id} row={look.row} content={look.content} refreshing={look.refreshing} onPage={setPage} />
+      <LookViewer key={look.row.id} row={look.row} content={look.content} refreshing={look.refreshing} onPage={onPage} />
     </>
   );
 }
