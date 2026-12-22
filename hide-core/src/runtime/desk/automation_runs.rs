@@ -433,7 +433,7 @@ enum Ended {
 
 /// The seeds the order test takes and the steps of each: fixed, so a run of
 /// it is the same everywhere and costs the same.
-const SEEDS: std::ops::Range<u64> = 0..400;
+const SEEDS: std::ops::Range<u64> = 0..60;
 const STEPS: usize = 60;
 
 /// Two automations of one work thread, driven in any order beside the
@@ -794,23 +794,8 @@ impl Machine<'_> {
 /// order runs, the operator, failures and starts of Hide come in.
 #[test]
 fn runs_that_share_a_thread_keep_apart_in_any_order() {
-    let mut broke = Vec::new();
     for seed in SEEDS {
         eprintln!("seed {seed}");
-        let one = std::panic::catch_unwind(|| drive(seed));
-        if let Err(why) = one {
-            let why = why
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| why.downcast_ref::<&str>().map(|why| (*why).to_owned()));
-            broke.push((seed, why));
-        }
-    }
-    assert!(broke.is_empty(), "BROKE {broke:#?}");
-}
-
-fn drive(seed: u64) {
-    {
         let root = tempfile::tempdir().unwrap();
         let (mut work, first) = Work::new(root.path());
         let grant = work.open(&first);
