@@ -14,7 +14,7 @@ import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
+import { GROUP_ORDER, askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -332,7 +332,7 @@ type PhoneState = {
   /**
    * What this phone's operator chose on the list, which the desktop's sidebar never sees (PRD mobile-companion-ui D-03): a parent's
    * children opened or closed against what the core opened by default, keyed by `device|pane`; and the folds that were opened, keyed
-   * `group:<id>` or `children:<device|pane>`. Both keep only rows and groups the list still has.
+   * `group:<id>`, `gather:<id>` on 모든 기기, or `children:<device|pane>`. Both keep only rows and groups the list still has.
    */
   childrenOpen: Record<string, boolean>;
   foldsOpen: Record<string, true>;
@@ -374,6 +374,8 @@ type PhoneState = {
   botTalks: boolean;
   /** Whether the open computer takes the answer to a Hide Bot thread's approval card (`bot_approval` in its hello on this page, PRD bot-other-device); false until it says so, so a card on a computer before it is shown alone. */
   botApprovals: boolean;
+  /** Whether the open computer takes ■ on a Hide Bot turn (`bot_stop` in its hello on this page); false until it says so, so a bot's box on a computer before it shows no ■. */
+  botStops: boolean;
   /** Whether the open computer folds a Hide Bot thread's question card in its core (`ask_fold` in its hello on this page, `bot_ask_fold`); false until it says so, so a card on a computer before it shows no `×`. */
   askFolds: boolean;
   /** Whether the open computer puts an agent's own question away from the phone (`session_ask_fold` in its hello); false until it says so, so its tray shows no `×`. */
@@ -462,6 +464,8 @@ type PhoneState = {
   /** The box whose words are on their way, and why the last send from a box was not taken. */
   botSending: { requestId: string; box: string } | null;
   botRefusal: { box: string; code: string } | null;
+  /** The thread whose ■ this phone pressed and hided has not answered; its button is drawn taken. */
+  botStopping: number | null;
   /** A tapped notice of a thread's question (B37), by its ask's id, waiting for the first `bots` frame to name its thread. */
   botNoticed: string | null;
   /** A press sent from the tab that hided has not answered yet; its buttons wait. */
@@ -542,6 +546,7 @@ const initial: PhoneState = {
   spokenPosts: false,
   botTalks: false,
   botApprovals: false,
+  botStops: false,
   askFolds: false,
   sessionAskFolds: false,
   queues: false,
@@ -585,6 +590,7 @@ const initial: PhoneState = {
   answeredHere: [],
   botSending: null,
   botRefusal: null,
+  botStopping: null,
   botNoticed: null,
   automationPending: null,
   automationNotice: null,
@@ -673,6 +679,7 @@ export function applyFrame(frame: ServerFrame): void {
         spokenPosts: frame.spoken === true,
         botTalks: frame.bot_talk === true,
         botApprovals: frame.bot_approval === true,
+        botStops: frame.bot_stop === true,
         askFolds: frame.ask_fold === true,
         sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
@@ -933,7 +940,7 @@ export function showLook(requestId: string, content: LookContent): void {
 /** The choices this phone made that still name a row or group of the new list, so a long session keeps no stale ones. */
 function keptChoices(state: PhoneState, groups: AgentGroup[]): Pick<PhoneState, "childrenOpen" | "foldsOpen"> {
   const rows = new Set(listedAgents(groups).map((agent) => keyTag(agent)));
-  const folds = new Set([...groups.map((group) => foldKey.group(group.group)), ...[...rows].map(foldKey.children)]);
+  const folds = new Set([...GROUP_ORDER.map(foldKey.gathered), ...groups.map((group) => foldKey.group(group.group)), ...[...rows].map(foldKey.children)]);
   return {
     childrenOpen: Object.fromEntries(Object.entries(state.childrenOpen).filter(([tag]) => rows.has(tag))),
     foldsOpen: Object.fromEntries(Object.entries(state.foldsOpen).filter(([key]) => folds.has(key))),
@@ -942,6 +949,8 @@ function keptChoices(state: PhoneState, groups: AgentGroup[]): Pick<PhoneState, 
 
 export const foldKey = {
   group: (id: string) => `group:${id}`,
+  /** The same group on 모든 기기, whose computers may fold what the open one does not. */
+  gathered: (id: string) => `gather:${id}`,
   children: (tag: string) => `children:${tag}`,
 };
 
@@ -1123,9 +1132,26 @@ export function startSent(bot: string, item: number, thread: number | null): voi
   usePhone.setState((state) => {
     if (state.botOpen !== bot || state.startOpen !== item) return {};
     if (thread !== null) return placeFields(state, { kind: "thread", bot, thread });
-    const trail = state.backTrail.at(-1)?.kind === "bot" ? state.backTrail.slice(0, -1) : state.backTrail;
-    return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: trail };
+    return toTalk(state, bot);
   });
+}
+
+/**
+ * Thread `thread` left with its one message, whose words ■ put back in the box they were written in: its page becomes the new
+ * thread's from message `item` in place, or the bot's conversation; a screen gone elsewhere since stays.
+ */
+export function threadLeft(bot: string, thread: number, item: number | null): void {
+  usePhone.setState((state) => {
+    if (state.threadOpen !== thread) return {};
+    if (item !== null) return placeFields(state, { kind: "start", bot, item });
+    return toTalk(state, bot);
+  });
+}
+
+/** The page open over `bot`'s conversation gives way to it, a step back to where it was opened from there, so back never walks in circles. */
+function toTalk(state: PhoneState, bot: string): Partial<PhoneState> {
+  const at = state.backTrail.findLastIndex((place) => place.kind === "bot" && place.id === bot);
+  return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: at < 0 ? state.backTrail : state.backTrail.slice(0, at) };
 }
 
 /** Opens the bot's threads, from the pill of its conversation. */
@@ -1179,6 +1205,11 @@ export function closeBot(): void {
 }
 
 const NO_DRAFT: BotDraft = { text: "" };
+
+/** What two boxes hold as one, `first`'s words before `then`'s. */
+export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefined): BotDraft {
+  return { text: [first?.text, then?.text].filter(Boolean).join("\n"), quote: first?.quote ?? then?.quote, next: first?.next ?? then?.next, bots: [...(first?.bots ?? []), ...(then?.bots ?? [])] };
+}
 
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {

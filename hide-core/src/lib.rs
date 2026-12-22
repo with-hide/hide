@@ -140,7 +140,8 @@ pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookChanges, LookView, LookViews,
     PaneConversation, RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot,
-    RestSections, RightPanelSection, SnapshotDeltaWire, ThreadInputState,
+    RestPatch, RestSections, RightPanelSection, SnapshotDeltaWire, ThreadInputState,
+    rest_patch_step,
 };
 pub use model::{
     CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,

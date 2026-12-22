@@ -10177,6 +10177,7 @@ pub(crate) mod overview_graph_choices;
 /// Owned copy retained by the runtime to stamp revisions by comparison, so
 /// no mutation site needs dirty-tracking discipline.
 mod rest;
+mod rest_patch;
 mod session_thread;
 mod suggestions;
 pub use access::*;
@@ -10185,7 +10186,8 @@ pub use overview_graph::{GraphSession, OverviewGraphSnapshot};
 pub use overview_graph_choices::{
     OVERVIEW_GRAPH_LIST_LIMIT, OverviewGraphChange, OverviewGraphChoices,
 };
-pub use rest::{RestSections, RestWire};
+pub use rest::{RestForm, RestSections, RestWire};
+pub use rest_patch::{RestPatch, step as rest_patch_step};
 pub use session_thread::*;
 pub use suggestions::*;
 
@@ -10254,6 +10256,10 @@ pub struct SnapshotDeltaWire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rest_format: Option<&'static str>,
     pub rest: Option<RestWire<'a>>,
+    /// The changed rows of the long lists, for a reader that asked for them;
+    /// `rest` beside it leaves those fields out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest_patch: Option<&'a RestPatch>,
     /// Usage-only changes never resend the navigator or unrelated UI state.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<&'a crate::usage::model::UsageSnapshot>,
@@ -10320,8 +10326,18 @@ impl<'a> SnapshotDeltaWire<'a> {
         wire.rest = payload.rest.as_deref().map(|rest| RestWire {
             rest,
             have_revision: payload.have_revision,
-            legacy: false,
+            form: RestForm::Fields,
         });
+        wire
+    }
+
+    /// The granular delta with `patch` in place of the fields it patches.
+    pub fn patched(payload: &'a SnapshotDeltaPayload, patch: Option<&'a RestPatch>) -> Self {
+        let mut wire = Self::granular(payload);
+        if let Some(rest) = &mut wire.rest {
+            rest.form = RestForm::Rows;
+        }
+        wire.rest_patch = patch;
         wire
     }
 
@@ -10333,8 +10349,9 @@ impl<'a> SnapshotDeltaWire<'a> {
             rest: payload.rest.as_deref().map(|rest| RestWire {
                 rest,
                 have_revision: 0,
-                legacy: true,
+                form: RestForm::Legacy,
             }),
+            rest_patch: None,
             usage: payload.usage.as_deref(),
             editor: payload.editor.as_deref(),
             changes: payload.changes.as_deref(),

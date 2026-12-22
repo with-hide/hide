@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, FolderIcon, HouseIcon, RepeatIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, FolderIcon, HouseIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
@@ -26,6 +26,7 @@ import type { SurfaceKind } from "./recent";
 import { commandLabel } from "./shortcutLabels";
 import { displayMark } from "./ViewAreas";
 import { AgentMark } from "./AgentMark";
+import { AutomationIcon } from "./components/automation-mark";
 import { BotFace, HideBotFace } from "./components/bot-mark";
 import { agentProductName } from "./agentAdapters";
 import { closeScope, closeSheet, stopWorkCopy, subtreeTitle, type StopWork, type Subtree } from "./close";
@@ -172,7 +173,7 @@ function KindMark({ item, title }: { item: CycleItem; title: string }) {
   if (item.kind === "project") return <FolderIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "main") return <HouseIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
-  if (item.kind === "automation") return <RepeatIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
+  if (item.kind === "automation") return <AutomationIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "desk") return item.detail.kind === "desk" && item.detail.bot ? <BotFace bot={item.detail.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
   return displayMark({ kind: item.kind, label: title });
 }

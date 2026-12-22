@@ -27,6 +27,7 @@ import { missionEntries, openCount, progress, useMissionEntries } from "./missio
 import type { PhoneMission } from "./protocol";
 import type { Notices } from "../notices";
 import { SettingsButton, TabBar } from "./TabBar";
+import { useKeptTop } from "./keptTop";
 import { ScreenHead } from "./layout";
 import { openMission, outOfReach, setMissionFold, usePhone } from "./store";
 
@@ -37,8 +38,9 @@ export function MissionsScreen() {
   const omitted = usePhone((s) => s.missionsOmitted);
   // The last record stays, dimmed, under the line (B45).
   const dim = usePhone(outOfReach);
+  const screen = useKeptTop(`missions:${usePhone((s) => s.room) ?? ""}`, { whole: entries !== null });
   return (
-    <main className="flex min-h-full flex-col" data-phone-missions="true">
+    <main ref={screen} className="flex min-h-full flex-col" data-phone-missions="true">
       <ScreenHead
         title={t("mobile.missions.title")}
         line={entries && entries.length > 0 ? <span data-phone-missions-open={openCount(entries)}>{t("mobile.missions.running", { count: openCount(entries) })}</span> : null}

@@ -342,10 +342,10 @@ function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
       </span>
     );
   }
-  if (entry.automationMark) {
+  if (entry.kind === "automation") {
     return (
       <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" aria-hidden="true">
-        <AutomationMark kind={entry.automationMark} />
+        <AutomationMark />
       </span>
     );
   }

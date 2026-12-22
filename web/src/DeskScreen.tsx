@@ -20,7 +20,6 @@ import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
 import { ImagePreview, RoutePictures, type OpenPicture } from "./components/conversation/image-preview";
-import { useFileSource, useImageFile } from "./imageFile";
 import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesProject, filesShown, followMoved, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type DeskTree, type RoomPicture, type TalkSide, type ThreadsListPlace } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace, threadCount } from "./deskBots";
@@ -28,7 +27,6 @@ import { conversationUnseen, madeFiles, madeMarks, roomLooks, type RoomLook } fr
 import { FilesExplorer, FilesRail } from "./components/desk/files-explorer";
 import { botNowParts, nowSections } from "./deskNow";
 import { threadRow } from "./deskThreads";
-import { ThreadMark } from "./components/desk/thread-mark";
 import { callDeskThreads } from "./deskThreadCall";
 import { standingSessions, StartHead, ThreadFilesButton, ThreadFolderPick, ThreadHead, ThreadMoreMenu, ThreadPanelToggle, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ListFoldButton, ListHead } from "./components/desk/list-head";
@@ -43,7 +41,7 @@ import { layoutDisplays, listKey, shownLine, staleListKeys, threadList, type Lis
 import { AgentPrMark } from "./components/pr-mark";
 import { activeDisplay } from "./areaLayout";
 import { StoredMissionChip } from "./components/mission-chip";
-import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen, type DeskPicture } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
 import { CardOnDesk, useDeskThread } from "./deskFront";
 import { DeskConversation, type ConversationOpens } from "./DeskConversation";
 import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
@@ -573,25 +571,11 @@ function useViewOrigin(): (output: DeskOutput) => ViewOrigin | null {
 
 /**
  * What a thread opened, at the left over the conversation beside the thread (design.md, Where a press opens, rule 2;
- * Settled 1; frame 15): the thread's own desk as it stands, under one line naming the thread it was opened in
- * (`#30 첫 장면 정하기에서 연 것`), so the left never reads as the conversation's.
+ * frame 15): the thread's own desk as it stands, with no head of its own, since the thread beside it carries its name
+ * (operator 2026-12-22).
  */
 function ThreadLeft({ thread, children }: { thread: number; children: ReactNode }) {
-  const { t } = useInterfaceTranslation();
-  const row = useShellStore((s) => threadRow(thread, s.deskThreads));
-  const name = row ? `#${thread} ${row.title}` : `#${thread}`;
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-left={thread}>
-      {/* As tall as the panel's head beside it (`RoomPanel`), so the line under both runs straight across. */}
-      <div className="flex shrink-0 items-center border-b border-border py-sm pr-sm pl-md text-caption text-muted-foreground" data-desk-thread-left-head={thread}>
-        <span className="flex h-(--size-control) min-w-0 items-center gap-xs">
-          {row ? <ThreadMark row={row} /> : null}
-          <span className="min-w-0 truncate">{t("desk.room.openedIn", { thread: name })}</span>
-        </span>
-      </div>
-      {children}
-    </div>
-  );
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-left={thread}>{children}</div>;
 }
 
 /** A thread shrunk to its strip in a narrow room while the left takes the rest (frame 2, 좁은 창): `‹` folds the left and the thread stands again. */
@@ -607,28 +591,17 @@ function ThreadStrip({ onBack }: { onBack: () => void }) {
 }
 
 /**
- * A picture pressed anywhere in the room, opened beside where it was pressed (design.md, Where a press opens, rule 1;
- * operator 2026-12-22): the conversation's picture view (`ImagePreview`, `docked`), a checkout's file read from its machine
- * under its checkout, a message's pictures as it drew them with ‹ › round them; Esc and ✕ close it.
+ * A message's pictures pressed in the room, opened beside where they were pressed (design.md, Where a press opens, rule 1;
+ * operator 2026-12-22): the conversation's picture view (`ImagePreview`, `docked`), as the message drew them with ‹ ›
+ * round them; Esc and ✕ close it. A picture that is a file opens as any file does, a tab of the desk.
  */
 function RoomPictureView({ picture, actions }: { picture: RoomPicture; actions: Actions }) {
-  const close = (at: number | null) => (at === null ? actions.deskClosePicture() : "images" in picture ? actions.deskShowPictures(picture.images, at, picture.from) : undefined);
-  if ("images" in picture) return <ImagePreview docked images={picture.images} at={picture.at} onAt={close} />;
-  return <RoomFilePicture picture={picture.file} onAt={close} />;
-}
-
-function RoomFilePicture({ picture, onAt }: { picture: DeskPicture; onAt: (at: number | null) => void }) {
-  const read = useImageFile(picture.path, useFileSource(picture.device, picture.root));
-  useEffect(() => {
-    if (read === "failed") useShellStore.getState().noteDiagnostic("desk picture: the file could not be read");
-  }, [read]);
-  const images = useMemo(() => [read === "failed" ? { src: null, name: picture.name, failed: true as const } : { src: read, name: picture.name }], [read, picture.name]);
-  return <ImagePreview docked images={images} at={0} onAt={onAt} />;
+  return <ImagePreview docked images={picture.images} at={picture.at} onAt={(at) => (at === null ? actions.deskClosePicture() : actions.deskShowPictures(picture.images, at, picture.from))} />;
 }
 
 /** One picture's view per what it shows, so another picture opens fresh. */
 function pictureKey(picture: RoomPicture): string {
-  return "file" in picture ? `file:${picture.file.device}:${picture.file.path}` : `images:${picture.images.map((image) => image.name).join("|")}`;
+  return picture.images.map((image) => image.name).join("|");
 }
 
 /**

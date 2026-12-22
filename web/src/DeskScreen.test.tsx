@@ -673,6 +673,28 @@ describe("Hide Bot's room", () => {
     expect([useUiStore.getState().deskRoom.settings, unfolds(), document.body.querySelector("[data-desk-glance]") !== null]).toEqual([null, 0, true]);
   });
 
+  // Issue 4178: a start folder saved from the 파일 tab, or in another window, reaches the bot after its settings opened. They
+  // show it at once, and saving another field leaves it as it is.
+  it("follows a start folder saved while the settings stand, and a save of another field leaves it", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    threadCalls.answer = (call) => ("bot_edit" in (call as DeskThreadCall) ? { ok: true, value: { bot: "b-rev" } } : call);
+    await act(async () => actions.openBotSettings({ id: "b-rev" }));
+    const project = () => document.body.querySelector("[data-bot-settings-project]")?.textContent;
+    expect(project()).toBe("Not set");
+    await act(async () => {
+      const name = document.body.querySelector<HTMLInputElement>("[data-bot-settings-name]")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "검토");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saved = withBots();
+    await act(async () => useShellStore.setState({ desk: { ...saved, bots: saved.bots!.map((bot) => (bot.id === "b-rev" ? { ...bot, project: { id: "notes", name: "notes", gone: true } } : bot)) } }));
+    expect(project()).toBe("notes");
+    expect(document.body.querySelector<HTMLInputElement>("[data-bot-settings-name]")?.value, "what was typed stays").toBe("검토");
+    await press("[data-bot-settings-save]");
+    expect(threadCalls.made.at(-1)).toEqual({ bot_edit: { id: "b-rev", name: "검토" } });
+  });
+
   // Operator 2026-12-13: `⚙` stands in the room's head whatever the right shows, 개요 folded or a thread open, pressed
   // while the settings stand there, and pressed again closes them.
   it("keeps ⚙ in the room's head with 개요 folded and with a thread open, pressed while the settings stand, and a second press closes them", async () => {
@@ -2486,18 +2508,15 @@ describe("Hide Bot's room", () => {
     expect(lastOpen()).toMatchObject({ kind: "file", device_id: "deepbox", path: "/home/me/repo/new.md" });
   });
 
-  it("draws an image the card lists from the card's own checkout, not the session's, and opens it beside the conversation", async () => {
+  it("draws an image the card lists from the card's own checkout, not the session's, and opens it as a tab of 파일", async () => {
     const listed: DeskOutput = { id: "view-9", kind: "image", label: "shot.png", thumb: null, seen: true, pr_state: null, device_id: "deepbox", checkout: "/home/me/wt", path: "/home/me/wt/shot.png", url: null };
     const reads = await remoteSessionShowed(["/home/me/wt/shot.png"], [listed]);
     // The shelf and the conversation draw the same file, read once.
     expect(reads).toMatchObject([{ path: "/home/me/wt/shot.png", length: 1, device_id: "deepbox", root: "/home/me/wt" }]);
-    const before = useUiStore.getState().deskRoom;
     await press("[data-desk-hide-part='view'] [data-desk-output='view-9'] [data-desk-tile-open]");
-    // A picture opens in its own view in the panel's place (design.md, Where a press opens, rule 1; operator 2026-12-22):
-    // read from the card's own checkout on its device, nothing opened on a desk and no tab moving.
-    expect(useUiStore.getState().deskRoom).toEqual({ ...before, shown: true, picture: { from: "room", file: { device: "deepbox", root: "/home/me/wt", path: "/home/me/wt/shot.png", name: "shot.png" } } });
-    expect(lastOpen()).toBeUndefined();
-    expect(document.body.querySelector("[data-desk-room-picture='panel'] [data-image-preview-docked]")).not.toBeNull();
+    // An image file opens as any file does (operator 2026-12-22): the View the card lists, from its own checkout on its device.
+    expect(lastOpen()).toMatchObject({ kind: "output", device_id: "deepbox", checkout: "/home/me/wt", id: "view-9" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ tab: "files", picture: null });
   });
 
   // mission-135 tray-views: beside Desk the tray's 볼 것 reads the session's card, the list its head's `뷰 N` chip reads.
@@ -3846,9 +3865,9 @@ describe("Hide Bot's room", () => {
     expect(page.querySelector<HTMLElement>("[data-desk-files-made-name]")?.dataset.deskFilesMadeName).toBe("ot-rooms");
   });
 
-  // design.md, Where a press opens (frame 13): a picture pressed in the conversation opens large where it is, nothing
-  // moving; what a thread opened stands at its left under a line naming the thread (frame 15, Settled 1).
-  it("opens a picture the conversation names in the panel's place, and names the thread at the head of what a thread opened", async () => {
+  // design.md, Where a press opens (frame 13): a message's picture pressed in the conversation opens beside it, nothing
+  // moving; an image file opens as any file; what a thread opened stands at its left with no head of its own (operator 2026-12-22).
+  it("opens a message's picture in the panel's place and an image file as a tab, and heads nothing over what a thread opened", async () => {
     const row = { pane_id: "w1:p2", device_id: "local", identity_label: "fixer", agent_kind: "claude", mark: "going", state: { working: false, asking: false } } as never;
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread());
@@ -3859,21 +3878,29 @@ describe("Hide Bot's room", () => {
     // kept in 스레드 under it, and its ✕ gives the thread back.
     const before = room();
     expect(before).toMatchObject({ tab: "threads", thread: 1 });
-    await act(async () => actions.deskConversationFile({ kind: "project", path: "/work/repo-home/shot.png", device: "local", root: "/work/repo-home" }, false));
-    expect(room()).toEqual({ ...before, shown: true, picture: { from: "room", file: { device: "local", root: "/work/repo-home", path: "/work/repo-home/shot.png", name: "shot.png" } } });
+    const shot = [{ src: "data:image/png;base64,AA", name: "shot.png" }];
+    await act(async () => actions.deskShowPictures(shot, 0, "room"));
+    expect(room()).toEqual({ ...before, shown: true, picture: { from: "room", images: shot, at: 0 } });
     expect(document.body.querySelector("[data-desk-room-picture='panel'] [data-image-preview-docked]")).not.toBeNull();
     expect(document.body.querySelector("[data-hide-bot-thread]")).toBeNull();
     await press("[data-image-preview-close]");
     expect(room()).toEqual({ ...before, shown: true });
     // A tab pressed puts it away too, its tab coming in front.
-    await act(async () => actions.deskConversationFile({ kind: "project", path: "/work/repo-home/shot.png", device: "local", root: "/work/repo-home" }, false));
+    await act(async () => actions.deskShowPictures(shot, 0, "room"));
     await act(async () => actions.deskSelectTab("threads"));
     expect(room().picture).toBeNull();
 
-    // A session a thread opens stands at its left under `Opened in #1 …`, the thread staying in 스레드.
+    // An image file pressed in the thread opens on its desk as any file does, taking the place of a picture open there.
+    await act(async () => actions.deskShowPictures(shot, 0, "thread"));
+    expect(document.body.querySelector("[data-desk-thread-left='1'] [data-image-preview-docked]")).not.toBeNull();
+    await act(async () => actions.deskOpen({ kind: "file", device_id: "local", root: "/work/repo-home", path: "/work/repo-home/shot.png" }));
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "file", path: "/work/repo-home/shot.png", thread: 1 });
+    expect(room()).toMatchObject({ tab: "threads", thread: 1, picture: null, left: { session: null } });
+
+    // A session a thread opens stands at its left, the thread staying in 스레드 and carrying its own name.
     await act(async () => actions.openDeskSession("w1:p2"));
     expect(room()).toMatchObject({ tab: "threads", thread: 1, left: { session: { pane: "w1:p2" } } });
-    expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-thread-left-head='1']")?.textContent).toBe("Opened in #1 first post");
+    expect(document.body.querySelector("[data-desk-thread-left='1']")?.textContent).not.toContain("first post");
     expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-left-session='w1:p2']")).not.toBeNull();
 
     // A web address and a View pressed in the conversation land in 파일 on the conversation's desk, thread 1 set aside

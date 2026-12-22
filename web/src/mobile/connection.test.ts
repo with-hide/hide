@@ -460,6 +460,18 @@ it("confirms every message, one it cannot read too, to a computer whose hello pa
   expect(socket.sent.filter((message) => message.type === "ack")).toEqual([1, 2, 3, 4].map((received) => ({ type: "ack", received })));
 });
 
+// Operator 2026-12-22: a computer that let the phone go waits to hear that its refusal was read, and only then stops waiting for it.
+it("confirms a refusal, the first word of a computer that let it go while it was away", async () => {
+  vi.resetModules();
+  const connection = await import("./connection");
+  current = connection;
+  await pairOn(connection);
+  const socket = FakeSocket.all[0]!;
+  socket.open();
+  socket.receive({ type: "refused", reason: "revoked" });
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([{ type: "ack", received: 1 }]);
+});
+
 it("confirms nothing to a computer whose hello does not ask", async () => {
   const { socket } = await connectedPhone();
   socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });

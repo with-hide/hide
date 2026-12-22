@@ -28,6 +28,10 @@
           "description": "Explicitly requests independently retained rest fields, with nested navigator, terminal and status omissions. Missing keeps schema-2 complete-rest replacement. Unknown formats close with schema_mismatch (4003).",
           "const": "semantic-rest-v1"
         },
+        "rest_patch": {
+          "description": "With snapshot_format, asks for the changed rows of the long lists in place of each whole list (see restPatch). A field of its own because a daemon from before it refuses a format it does not know and ignores this.",
+          "type": "boolean"
+        },
         "have_core": {
           "description": "The `core_instance` of the daemon frame that came before the snapshot `have_revision` was read from. A core started since (a move, a rollback or an update) answers a whole snapshot whatever `have_revision` says, since each core numbers its own revisions.",
           "type": "string",
@@ -186,6 +190,10 @@
               "description": "Present only after snapshot_format negotiation. Each rest field replaces one semantic value; omissions retain, explicit null/empty values clear. Navigator, terminal and status merge their independently revisioned fields. Cursor zero/reset carries all fields.",
               "const": "semantic-rest-v1"
             },
+            "rest_patch": {
+              "description": "The changed rows of navigator.workspaces, agents, devices and agent_scope and of status.remote, only on a connection that asked for them; rest beside it leaves those fields out. A snapshot, and the first delta after a reconnect, carry them whole in rest and no patch.",
+              "$ref": "#/$defs/restPatch"
+            },
             "usage": {
               "description": "The independently revisioned top-level usage section in a snapshot or delta. Delta omission preserves the previous value; an empty nodes array clears it. A fresh snapshot, including a future-cursor reset, always carries the complete section. Usage-only changes do not resend rest.",
               "$ref": "#/$defs/usageSnapshot"
@@ -194,6 +202,46 @@
         },
         "message": { "type": "string" }
       }
+    },
+    "restPatch": {
+      "description": "What changed since the state this connection was last sent, whose revision is base. A client whose revision is another, or that lacks a row a step names, holds a state the patch does not follow: it applies none of it, forgets its revision and connects again for a whole snapshot.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base"],
+      "properties": {
+        "base": { "type": "integer", "minimum": 0 },
+        "navigator": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } },
+        "status": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } }
+      }
+    },
+    "restPatchStep": {
+      "description": "One value's change. {to} replaces it, or adds it where it was not. {in, drop} changes an object: the named fields, then the ones that went. {key, rows, order} changes a list whose rows each carry their own id in the field key: the changed and new rows by id, and, only when rows came, went or moved, the whole list's ids in order. A row or field not named is unchanged.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to"],
+          "properties": { "to": {} }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": {
+            "key": { "type": "string" },
+            "rows": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } },
+            "order": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "in": { "type": "object", "additionalProperties": { "$ref": "#/$defs/restPatchStep" } },
+            "drop": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      ]
     },
     "terminalFrame": {
       "description": "Payload of a terminal frame: pane output from the screen-side hub (PRD core-host-node-terminal D-11, D-22), in the order the panes' nodes produced it. One sequence numbers every pane's chunks; terminal_sequence is the client's cursor after this frame, which it names as have_terminal_sequence, with terminal_epoch as have_terminal_epoch, when it reconnects; each daemon's hub has its own epoch, so a cursor resumes only on the hub that gave it. After a whole snapshot the client resets every terminal and is sent a terminal frame with no chunks that gives its new cursor. A pane whose output a client left unsent past 1 MiB, or that a resume cannot reach, sends that client nothing more until a full frame redraws it. Keys go the other way as the `key` event {pane_id or pending_request, bytes_base64, paste?}, where `paste: true` marks text the screen pasted, its line breaks carriage returns, which the pane's holder wraps in bracketed paste only when the program turned that mode on (the screen cannot know: the fragments it draws never carry the mode), a wheel as `terminal_scroll` {pane_id, direction, lines, column?, row?, modifiers?}, a pointer event as `terminal_mouse` {pane_id, action, button?, column, row, modifiers?, outside?}, and a view's grid as `terminal_viewport` {pane_id, cols, rows, new_view}; all reach the pane's node directly and never the core.",
@@ -1808,6 +1856,13 @@
               "required": ["thread"],
               "properties": { "thread": { "type": "integer", "minimum": 1 } }
             },
+            "stop_taken": {
+              "description": "The words ■ gave back (`stop`'s `back`) stand in the window's box, so message `item` leaves the thread once its turn ends with nothing done; without it the message stays, with its end line. Said twice it changes nothing.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["thread", "item"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 }, "item": { "type": "integer", "minimum": 1 } }
+            },
             "delete": {
               "type": "object",
               "additionalProperties": false,
@@ -1946,7 +2001,7 @@
       }
     },
     "deskThreadResult": {
-      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `threads`: deskThreadsPage; `threads_stop`: {}; `cancel`: {text, mentions, kept}; `stop`: {back}, the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran; `delete`: {thread}; `topic`: {thread}, the room; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_conversation_unreadable` (restore that conversation and restart), `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
+      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `threads`: deskThreadsPage; `threads_stop`: {}; `cancel`: {text, mentions, kept}; `stop`: {back, item, thread_leaves}, `back` the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran, `item` its number, which `stop_taken` names, `thread_leaves` true when the thread holds only that message and leaves with it, both absent otherwise; `stop_taken`: {thread}; `delete`: {thread}; `topic`: {thread}, the room; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_conversation_unreadable` (restore that conversation and restart), `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],

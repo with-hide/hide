@@ -47,7 +47,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   busy: boolean;
   /** The refusal's words, or null. */
   error: string | null;
-  onDraft: (draft: BotDraft) => void;
+  /** The fields a press or a key changed. */
+  onDraft: (part: Partial<BotDraft>) => void;
   onPhoto: () => void;
   onSave: () => void;
   onDelete: () => void;
@@ -66,7 +67,6 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
     const frame = requestAnimationFrame(() => (rename ? name.current?.select() : name.current?.focus()));
     return () => cancelAnimationFrame(frame);
   }, [bot === null, rename]);
-  const set = (part: Partial<BotDraft>) => onDraft({ ...draft, ...part });
   const look = draft.look ?? botLook(draft.name.trim() || bot?.name || "");
   const photo = draft.photo.kind === "new" ? { url: draft.photo.url } : draft.photo.kind === "keep" && bot?.photo && draft.look === (bot.look_picked ? bot.look : null) ? { stored: bot.photo } : null;
   const isDefault = bot?.default ?? false;
@@ -76,7 +76,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   const chars = [...draft.name].length;
   const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort, profile: draft.profile };
   const usage = useShellStore((s) => s.usage);
-  const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
+  const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => onDraft({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
   const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
     <section className={cn("flex min-h-0 min-w-0 flex-1 flex-col text-body", onBack && "bg-background")} aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
@@ -88,7 +88,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
               {isDefault ? <BotFace bot={{ default: true, name: draft.name, look: null, photo: null }} size="large" />
                 : photo && "url" in photo ? <img src={photo.url} alt="" aria-hidden="true" data-bot-face="photo" className="size-(--size-bot-face-large) shrink-0 rounded-lg object-cover" />
                 : <BotFace bot={{ default: false, name: draft.name, look, photo: photo?.stored ?? null }} size="large" />}
-              <Input ref={name} aria-label={t("deskBots.settings.name")} placeholder={t("deskBots.settings.name")} value={draft.name} maxLength={BOT_NAME_CHARS * 2} onChange={(event) => set({ name: event.target.value })}
+              <Input ref={name} aria-label={t("deskBots.settings.name")} placeholder={t("deskBots.settings.name")} value={draft.name} maxLength={BOT_NAME_CHARS * 2} onChange={(event) => onDraft({ name: event.target.value })}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !composingKey(event) && !busy) { event.preventDefault(); onSave(); }
                 }}
@@ -109,7 +109,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
                   </ToggleGroup>
                   <span className="flex items-center gap-sm">
                     <Button variant="text" size="inline" className="text-caption" onClick={onPhoto} data-bot-settings-photo="true">{t("deskBots.settings.photo")}</Button>
-                    {draft.look !== null || photo ? <Button variant="text" size="inline" className="text-caption" onClick={() => set({ look: null, photo: { kind: "none" } })} data-bot-settings-from-name="true">{t("deskBots.settings.fromName")}</Button> : null}
+                    {draft.look !== null || photo ? <Button variant="text" size="inline" className="text-caption" onClick={() => onDraft({ look: null, photo: { kind: "none" } })} data-bot-settings-from-name="true">{t("deskBots.settings.fromName")}</Button> : null}
                   </span>
                 </div>
                 <ToggleGroup type="single" variant="swatch" aria-label={t("deskBots.settings.color")} value={photo ? "" : look.color} onValueChange={(value) => (value ? pickLook({ color: value as BotColor }) : undefined)} data-bot-settings-colors="true">
@@ -125,22 +125,22 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           {/* 역할 is the words every new thread of it is told, which other bots and the `@` menu read too (PRD bot-to-bot-talk 3). */}
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("botTalk.settings.role")}</span>
-            <Textarea aria-label={t("botTalk.settings.role")} placeholder={t("botTalk.settings.rolePlaceholder")} value={draft.words} onChange={(event) => set({ words: event.target.value })} rows={3} data-bot-settings-words="true" />
+            <Textarea aria-label={t("botTalk.settings.role")} placeholder={t("botTalk.settings.rolePlaceholder")} value={draft.words} onChange={(event) => onDraft({ words: event.target.value })} rows={3} data-bot-settings-words="true" />
             <Note>{t("botTalk.settings.roleHint")}</Note>
           </section>
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
             <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
               <DeskAgentBar agents={agents} selection={selection} usage={usage}
-                onAgent={(agent: DeskAgentId, profile: string) => set(agent === draft.agent ? { profile: keptProfile(profile) } : { agent, profile: keptProfile(profile), model: null, effort: null })}
-                onModel={(model) => set({ model })}
-                onEffort={(effort) => set({ effort })} />
+                onAgent={(agent: DeskAgentId, profile: string) => onDraft(agent === draft.agent ? { profile: keptProfile(profile) } : { agent, profile: keptProfile(profile), model: null, effort: null })}
+                onModel={(model) => onDraft({ model })}
+                onEffort={(effort) => onDraft({ effort })} />
             </div>
             <Note>{t("deskBots.settings.agentNote")}</Note>
           </section>
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.project")}</span>
-            <Select value={draft.project ?? NO_PROJECT} onValueChange={(value) => set({ project: value === NO_PROJECT ? null : value })}>
+            <Select value={draft.project ?? NO_PROJECT} onValueChange={(value) => onDraft({ project: value === NO_PROJECT ? null : value })}>
               <SelectTrigger aria-label={t("deskBots.settings.project")} data-bot-settings-project="true" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -162,7 +162,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
             <section className="flex flex-col gap-xs" data-bot-settings-talk={draft.talkLimit}>
               <span className="text-caption font-medium text-subtle-foreground" id={talkLabel}>{t("botTalk.settings.talk")}</span>
               <span className="flex items-center gap-sm">
-                <TalkCount label={talkLabel} value={draft.talkLimit} onChange={(talkLimit) => set({ talkLimit })} />
+                <TalkCount label={talkLabel} value={draft.talkLimit} onChange={(talkLimit) => onDraft({ talkLimit })} />
                 <span className="text-body text-foreground">{t("botTalk.settings.talkUnit")}</span>
               </span>
               <Note>{t("botTalk.settings.talkHint")}</Note>
@@ -173,7 +173,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
               <span className="text-body text-foreground">{t("deskBots.settings.memory")}</span>
               {memoryProblem ? <Note tone="warn" data-bot-settings-memory-problem={memoryProblem}>{t(`deskBots.settings.memory.${memoryProblem}`)}</Note> : <Note>{t("deskBots.settings.memoryNote")}</Note>}
             </span>
-            <Switch checked={draft.memory} onCheckedChange={(memory) => set({ memory })} aria-label={t("deskBots.settings.memory")} data-bot-settings-memory="true" />
+            <Switch checked={draft.memory} onCheckedChange={(memory) => onDraft({ memory })} aria-label={t("deskBots.settings.memory")} data-bot-settings-memory="true" />
           </section>
           {error ? <Note tone="error" data-bot-settings-error="true">{error}</Note> : null}
       </div>

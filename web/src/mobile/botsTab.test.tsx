@@ -325,7 +325,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean } = {}) {
+async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -433,7 +433,7 @@ it("stands a bot's question among 내 차례's agent rows by when it asked, as t
   }
 });
 
-it("folds a read bot question with 쉬는 중's folded rows, as the desktop does, and stands it among them once opened", async () => {
+it("stands a read bot question among 쉬는 중's rows, and folds it with them", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {
     const resting = (pane: string, at: number): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: at, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false, turn: { rested_start_unix_ms: at } as PhoneAgent["turn"] });
@@ -443,14 +443,14 @@ it("folds a read bot question with 쉬는 중's folded rows, as the desktop does
     await serve({ type: "notices", items: [notice("bot_thread_read_question", { kind: "bot", device: "local", bot: read.bot, thread: read.thread }, "seen")], omitted: 0, needs_you: 0 });
     await click('[data-phone-tab="agents"]');
     const group = () => q('[data-phone-group="seen"]')!;
-    // The group's head counts what it did; the fold holds the question with the two rows.
+    // The group's head counts the question with the two rows.
     expect(group().querySelector("[data-phone-group-count]")!.textContent).toBe("3");
-    expect(group().querySelector("[data-phone-bot-ask]")).toBeNull();
-    expect(group().querySelector("[data-phone-fold]")!.textContent).toContain("3");
-    await click('[data-phone-group="seen"] [data-phone-fold]');
     const order = [...group().querySelectorAll<HTMLElement>("[data-phone-row], [data-phone-bot-ask]")].map((row) => row.getAttribute("data-phone-row") ?? row.getAttribute("data-phone-bot-ask"));
     expect(order).toEqual(["local|w1:p1", read.id, "local|w1:p2"]);
-    expect(all('[data-phone-group="seen"] [data-phone-fold]')).toHaveLength(0);
+    await click('[data-phone-group="seen"] [data-phone-fold]');
+    expect(all('[data-phone-group="seen"] :is([data-phone-row], [data-phone-bot-ask])')).toHaveLength(0);
+    expect(group().querySelector("[data-phone-group-count]")!.textContent).toBe("3");
+    await click('[data-phone-group="seen"] [data-phone-fold]');
   } finally {
     await unmount();
   }
@@ -2454,6 +2454,35 @@ it.each([
     await answer({ ok: true, value: {} });
     await answer({ ok: true, value: talkPage({ row: row(), items: [{ ...CARD, ...by, options: undefined, state: "allowed", chosen: "allow_once" }] }) });
     expect(q('[data-desk-approval-answered="allowed"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// The phone's ■ on a bot (operator, 2026-12-22) stands when the desktop's does: while the turn runs, a card it waits on included, for a
+// bot of another device at work there, and not for a question asked at a turn's end; a computer before it is never asked.
+it.each([
+  ["its turn runs", () => started(12, 3, { state: "thinking", answering: true }), [], true, true],
+  ["its turn waits on a card", () => started(12, 3, { state: "asking", answering: true }), [CARD], true, true],
+  ["another device's bot works", () => buildLed({ state: "thinking", participants: [{ bot: BUILD.id, role: "lead", state: "thinking" }] }), [], true, true],
+  ["another device's bot works there while that device is away", () => buildLed({ state: "waiting", participants: [{ bot: BUILD.id, role: "lead", state: "thinking" }], reconnecting: { device_id: BUILD.device_id, device: BUILD.device } }), [], true, false],
+  ["it asked and rests", () => started(12, 3, { state: "asking" }), [], true, false],
+  ["the computer takes no stop", () => started(12, 3, { state: "thinking", answering: true }), [], undefined, false],
+] as const)("shows ■ beside send as the desktop does while %s", async (_, row, items, bot_stop, stands) => {
+  const phone = await connect(false, { bot_stop });
+  const { q, click, calls, answer, unmount } = phone;
+  const stop = () => q("[data-phone-bot-box] [data-phone-stop]");
+  try {
+    await openBuild(phone, row(), [...items]);
+    expect(stop() !== null).toBe(stands);
+    if (!stands) return;
+    expect(q("[data-phone-bot-box] [data-phone-bot-send]"), "words still go to the waiting line").not.toBeNull();
+    await click("[data-phone-bot-box] [data-phone-stop]");
+    expect(calls().at(-1)!.call).toEqual({ stop: { thread: 12 } });
+    expect(stop()!.getAttribute("aria-pressed")).toBe("true");
+    await answer({ ok: false, code: "busy" });
+    expect(stop()!.getAttribute("aria-pressed")).toBeNull();
+    expect(q("[data-phone-bot-refusal]")!.dataset.phoneBotRefusal).toBe("busy");
   } finally {
     await unmount();
   }

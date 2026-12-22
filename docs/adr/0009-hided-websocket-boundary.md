@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-21
-- Code: `hided/src/server.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json`
+- Code: `hided/src/server.rs`, `hide-core/src/model/rest_patch.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json`
 
 ## Decision
 
@@ -11,10 +11,18 @@
 `hided` is the product daemon that owns one `hide-core::Core` on its creating thread.
 Axum workers send dispatch and snapshot commands over a channel; they never call `Core::create`, `dispatch_bytes`, `snapshot_delta`, `on_change` or drop the handle from another thread.
 It binds `127.0.0.1` only.
-The WebSocket handshake is the client's first JSON frame `{token, schema_version, snapshot_format?, have_revision?, have_terminal_sequence?, have_terminal_epoch?}`.
+The WebSocket handshake is the client's first JSON frame `{token, schema_version, snapshot_format?, rest_patch?, have_revision?, have_terminal_sequence?, have_terminal_epoch?}`.
 Schema 2 clients that request `snapshot_format: "semantic-rest-v1"` receive `rest_format: "semantic-rest-v1"` on snapshot payloads: a delta replaces only fields it carries, merging navigator, terminal and status by their direct fields, while arrays replace as complete ordered lists.
 Omission retains a value, `null` clears an optional value and an empty array or map clears a collection; `workspace_view` is explicitly null when absent in this format.
 Without the capability, schema 2 keeps the supported complete-rest delta, including the omitted absent `workspace_view`; an unknown format is refused with `schema_mismatch` before snapshot delivery.
+**Changed rows.** A window also sends `rest_patch: true`, and then the fields that carry a row per pane, project or device (`navigator.workspaces`, `agents`, `devices` and `agent_scope`, and `status.remote`) come as `rest_patch`, their changed rows and fields alone, while `rest` beside it leaves those fields out.
+It is a handshake field of its own and no second format, because a daemon from before it refuses a format it does not know and ignores a field it does not know; a client that sends none, and every reader inside hided, gets what it got before.
+Without it one agent starting or stopping sent about 560 KB several times over, and what the window spent on each stood in front of a wheel's answer.
+A patch (`hide-core/src/model/rest_patch.rs`) is the difference between the state the connection was last sent, which the connection keeps, and the current one, computed on the transport worker that encodes the frame: the runtime counts no rows and keeps no history, and work under its mutex is unchanged.
+Rows are told apart by their own id (`ROW_KEYS`), and their order travels only when rows came, went or moved; a list whose rows carry no such id is sent whole, so a missing key costs bytes and never a wrong row.
+A patch names the revision it follows (`base`); a window that holds another, or lacks a row the patch names, applies none of it, forgets its revision and connects again for a whole snapshot (`web/src/restPatch.ts`, `web/src/ws.ts`).
+A snapshot, and the first delta after a reconnect, carry those fields whole, since the state the client names is no longer held; the connection's patches follow from there.
+Rows a patch does not name keep their object in the window through any reorder, so a component memoized on its row draws only when that row changed.
 A mismatched token, Origin, or schema version, or a ninth concurrent window or tool (another machine's views have seats of their own, [Another machine's screen](0042-another-machines-screen.md#another-machines-screen)), is closed with a reason code (`invalid_token`, `origin_not_allowed`, `schema_mismatch`, `client_limit`) and a diagnostic log line.
 The web shell follows a new token in its address by retiring the previous socket's pending file reads with `socket_closed` and clearing its browser-comment state before opening the successor; the previous socket's late close cannot reject the successor's reads.
 After a valid handshake the daemon reads from the revision the client sent (`have_revision`, the cursor `Core::snapshot_delta_payload` takes), and then one delta frame per core notification burst.

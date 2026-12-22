@@ -1,6 +1,6 @@
-import { ChevronDownIcon, ChevronRightIcon, ClockIcon, EllipsisIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { autoKind, autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowNext, rowOften, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoKind, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
+import { autoMark, autoNotify, autoState, endText, lastText, notifyText, NOTIFY_HINTS, NOTIFY_NAMES, NOTIFY_VALUES, bottomAskHead, rowLine, rowNext, rowOften, rowWhen, WHEN_PICKS, whenLine, type AutoFacts, type BottomAsk, type AutoMark, type ReplyCard, type Words } from "../../autoCard";
 import type { AnsweredHere } from "../../answeredHere";
 import type { DraftRegistration, DraftValues } from "../../automationDraft";
 import { onceText, scheduleText, whenText } from "../../automationWords";
@@ -12,6 +12,7 @@ import { FoldedWords } from "../conversation/folded-words";
 import type { AutomationDraftCard, AutomationMethod, AutomationNotify, AutomationSchedule, AutomationUntil } from "../../snapshot";
 import { useAwayAsks } from "../open-asks";
 import { DeskUserMessage } from "./desk-chat";
+import { AutomationMark } from "../automation-mark";
 import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -54,10 +55,9 @@ export type AutoChange = { notify: AutomationNotify } | { until: AutomationUntil
 
 export type AutoCardSize = "desk" | "phone";
 
-/** ↻ for one that repeats or waits, ◷ for a once time (정한 것 16). */
-export function AutoKindIcon({ kind, className }: { kind: AutoKind; className?: string }) {
-  const Icon = kind === "clock" ? ClockIcon : RotateCwIcon;
-  return <Icon aria-hidden="true" data-auto-kind={kind} className={cn("size-(--size-icon-sm) shrink-0", className)} />;
+/** The bolt inside a line of words, before an automation's name or a thread it keeps, in the line's own grey. */
+export function AutoLineMark({ className }: { className?: string }) {
+  return <AutomationMark className={cn("size-(--size-icon-sm) text-subtle-foreground", className)} />;
 }
 
 /**
@@ -80,7 +80,7 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
     return (
       <section className={cn(cardFrame(size), "opacity-(--opacity-dimmed)")} aria-label={name} data-auto-card={automation.id} data-auto-card-state={state} data-auto-card-look={look}>
         <span className="flex min-w-0 items-center gap-sm">
-          <AutoKindIcon kind={autoKind(automation)} className="text-subtle-foreground" />
+          <AutoLineMark />
           <span className="min-w-0 truncate text-title font-semibold text-foreground">{name}</span>
           <span className="min-w-0 flex-1" />
           <span className="shrink-0 text-caption text-muted-foreground" data-auto-card-changed="true">{t("autoCard.changed")}</span>
@@ -91,7 +91,7 @@ export function AutoCard({ automation, zone, look = "full", size = "desk", press
   }
   const head = (
     <span className="flex min-w-0 items-center gap-sm">
-      <AutoKindIcon kind={autoKind(automation)} className="text-subtle-foreground" />
+      <AutoLineMark />
       <span className={cn("min-w-0 truncate text-title font-semibold text-foreground", state === "off" && "opacity-(--opacity-dimmed)")}>{name}</span>
       <span className="min-w-0 flex-1" />
       {state === "ended" ? <span className="shrink-0 text-caption text-muted-foreground" data-auto-card-ended="true">{t("autoCard.ended")}</span> : (
@@ -343,7 +343,7 @@ export function AutoDot({ mark }: { mark: AutoMark }) {
 
 /**
  * The 자동화 tab's row and 개요's (Doop part AutoRow; 정한 것 10, 34; operator 2026-12-20, option A, Doop page `C0recfoH_I`):
- * the card folded to two lines, its dot, ↻ or ◷, its name and at the right when it runs next (`23분 뒤 · 00:00`); under them
+ * the card folded to two lines, its dot, the bolt, its name and at the right when it runs next (`23분 뒤 · 00:00`); under them
  * how often it runs and the one line the core's values give. A press opens the card in its place (`open`); one that is off
  * offers `켜기` at its right (`onTurnOn`).
  */
@@ -364,7 +364,7 @@ export function AutoRow({ automation, zone, open, size = "desk", onToggle, onThr
       <div className={cn("pointer-events-none relative flex w-full min-w-0 items-start gap-sm px-sm py-xs", size === "phone" ? "min-h-(--size-touch-target) text-body" : "text-body")}>
         <span className="flex h-lh shrink-0 items-center gap-sm">
           <AutoDot mark={mark} />
-          <AutoKindIcon kind={autoKind(automation)} className={cn("text-subtle-foreground", mark === "off" && "opacity-(--opacity-dimmed)")} />
+          <AutoLineMark className={mark === "off" ? "opacity-(--opacity-dimmed)" : undefined} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-baseline gap-sm">
@@ -405,7 +405,6 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onEdit, o
   const [until, setUntil] = useState<AutomationUntil | null>(card.until ?? null);
   const [sending, setSending] = useState(false);
   const schedule = card.schedule ?? picked;
-  const kind: AutoKind = schedule?.kind === "once" ? "clock" : "repeat";
   const register = (runNow: boolean) => {
     if (!schedule || sending || !onRegister) return;
     setSending(true);
@@ -431,7 +430,7 @@ export function AutoDraftCard({ card, zone, size = "desk", onRegister, onEdit, o
     <Touch.Provider value={size === "phone"}>
     <section className={cardFrame(size)} aria-label={card.name} data-auto-draft={card.name}>
       <span className="flex min-w-0 items-center gap-sm">
-        <AutoKindIcon kind={kind} className="text-subtle-foreground" />
+        <AutoLineMark />
         <span className="min-w-0 truncate text-title font-semibold text-foreground">{card.name}</span>
         <span className="min-w-0 flex-1" />
         <span className="shrink-0 text-caption text-muted-foreground">{t("autoCard.draft")}</span>
@@ -551,7 +550,7 @@ export function BottomAskCard({ ask, zone, size = "desk", answering = false, pre
   return (
     <section className={cn("flex min-w-0 flex-col gap-xs rounded-lg border bg-warning/10 break-keep", answering ? "border-warning" : "border-warning/50", size === "phone" ? "p-md" : "px-lg py-md")} aria-label={bottomAskHead(ask, words)} data-auto-bottom-ask={ask.kind} data-auto-bottom-ask-of={ask.automation.id} data-answering={answering || undefined}>
       <span className="flex min-w-0 items-center gap-xs text-caption font-medium text-warning">
-        <AutoKindIcon kind={ask.kind === "call" ? "clock" : "repeat"} />
+        <AutoLineMark className="text-warning" />
         {ask.thread !== null ? (
           <span className="flex min-w-0 flex-1">
             <Button variant="text-link" size="inline" className="min-w-0 truncate text-warning hover:text-warning" onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-head={ask.thread}>{bottomAskHead(ask, words)}</Button>
@@ -578,16 +577,16 @@ export function BottomAskCard({ ask, zone, size = "desk", answering = false, pre
 
 /**
  * 자동화 → 스레드 (round-3, one automation = one thread; the operator's 자동화 ⇄ 스레드 mockup, 9): the line at the top of an
- * automation's screen, `↻ 이 자동화의 스레드 #n · 답글 N · <time> · 스레드 열기 ›`, which opens its thread. Its replies and time
+ * automation's screen, `⚡ 이 자동화의 스레드 #n · 답글 N · <time> · 스레드 열기 ›`, which opens its thread. Its replies and time
  * come with the thread's row where the screen holds it, and stay out where it does not.
  */
-export function AutomationThreadLine({ kind, thread, row, zone, size = "desk", onOpen }: { kind: AutoKind; thread: number; row: { replies: number; last_at_unix_ms: number } | null; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
+export function AutomationThreadLine({ thread, row, zone, size = "desk", onOpen }: { thread: number; row: { replies: number; last_at_unix_ms: number } | null; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
   const words = useWordsIn(zone);
   const { t, language, now } = words;
   const parts = [t("autoCard.threadLine", { thread }), ...(row ? [t("autoCard.threadReplies", { count: row.replies }), whenText(row.last_at_unix_ms, now, zone, language, t)] : [])];
   return (
     <RowButton className={cn("gap-xs rounded-md border border-border px-md text-body", size === "phone" ? "min-h-(--size-touch-target)" : "min-h-(--size-control)")} aria-label={`${parts.join(" · ")} · ${t("autoCard.threadOpen")}`} onClick={onOpen} data-auto-thread-line={thread}>
-      <AutoKindIcon kind={kind} className="text-subtle-foreground" />
+      <AutoLineMark />
       <span className="min-w-0 flex-1 truncate text-foreground">{parts.join(" · ")}</span>
       <span className="flex shrink-0 items-center gap-xxs text-caption font-medium text-subtle-foreground">{t("autoCard.threadOpen")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
     </RowButton>
@@ -595,7 +594,7 @@ export function AutomationThreadLine({ kind, thread, row, zone, size = "desk", o
 }
 
 /**
- * 스레드 → 자동화 (the same mockup, 10): the band under an automation's thread's head, `↻ 자동화 · <언제> · <알림> · <state> ·
+ * 스레드 → 자동화 (the same mockup, 10): the band under an automation's thread's head, `⚡ 자동화 · <언제> · <알림> · <state> ·
  * 자동화 보기 ›`, which opens the automation; its state is said only while it is off or ended.
  */
 export function AutomationThreadBand({ automation, zone, size = "desk", onOpen }: { automation: AutoFacts; zone: string | undefined; size?: AutoCardSize; onOpen: () => void }) {
@@ -605,7 +604,7 @@ export function AutomationThreadBand({ automation, zone, size = "desk", onOpen }
   const parts = [t("autoCard.automation"), rowWhen(automation, words), notifyText(autoNotify(automation), t), ...(state === "off" ? [t("autoCard.stateOff")] : state === "ended" ? [t("autoCard.ended")] : [])];
   return (
     <RowButton className={cn("shrink-0 gap-xs rounded-none border-b border-border px-md text-caption", size === "phone" ? "min-h-(--size-touch-target)" : "min-h-(--size-control)")} aria-label={`${parts.join(" · ")} · ${t("autoCard.automationOpen")}`} onClick={onOpen} data-auto-thread-band={automation.id}>
-      <AutoKindIcon kind={autoKind(automation)} className="text-subtle-foreground" />
+      <AutoLineMark />
       <span className="min-w-0 flex-1 truncate text-subtle-foreground">{parts.join(" · ")}</span>
       <span className="flex shrink-0 items-center gap-xxs font-medium text-foreground">{t("autoCard.automationOpen")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
     </RowButton>

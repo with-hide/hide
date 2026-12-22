@@ -61,6 +61,7 @@ import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
+import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
@@ -268,6 +269,7 @@ export function send(message: PhoneMessage): boolean {
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
+bindBoxes(keptBy);
 bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
@@ -344,6 +346,7 @@ function connect(): void {
     }
     if (frame.type === "refused") {
       refused = true;
+      acks.refused();
       onRefused(frame.reason);
       return;
     }
@@ -646,7 +649,7 @@ export function closeDetail(): void {
   send({ type: "close" });
 }
 
-/** The pairing this page's Views are kept under: none for the sample host, nor before this phone is let in. */
+/** The pairing this page's Views and its boxes' words are kept under: none for the sample host, nor before this phone is let in. */
 function keptBy(): KeptBy | null {
   return !demo && relayHost && credential ? { room: relayHost.room, credential } : null;
 }
@@ -1867,6 +1870,7 @@ function enter(host: PairedHost, kept: readonly KeptFrame[]): void {
   attempt = 0;
   applyKept(kept);
   patch({ screen: "app", macName: host.name, room: host.room });
+  void restoreWords();
   connect();
 }
 
@@ -1884,6 +1888,7 @@ function switchTo(host: PairedHost, query: URLSearchParams, kept: readonly KeptF
   forgetRequests();
   dropTransfer();
   forgetUploads();
+  leaveWords();
   forgetPushResult();
   forgetAppPushResult();
   resetForHost(listScopeOf(query));
