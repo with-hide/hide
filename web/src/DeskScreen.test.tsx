@@ -23,7 +23,7 @@ import { keepSent, letGoTrays } from "./deskComposer";
 import { emptyScope } from "../test/legacyAgentScope";
 import type { DispatchFn } from "./ws";
 import { botBox, EMPTY_BOX, threadBox, type DeskDraft } from "./deskBoxes";
-import { layOutConversation } from "./components/desk/thread-test-layout";
+import { layOutConversation, watchResizes } from "./components/desk/thread-test-layout";
 import { configureVoice, receiveVoiceFrame, useVoiceStore } from "./voice/dictation";
 
 // The window's thread calls, answered here as the core answers them (`threadCalls.answer`), each call kept.
@@ -1627,8 +1627,7 @@ describe("Hide Bot's room", () => {
   });
 
   it("lands at the list's foot when Hide Bot opens again, though the browser nudges the view as the rows fill in", async () => {
-    const resized: (() => void)[] = [];
-    vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized.push(callback); } observe() {} unobserve() {} disconnect() {} });
+    const { laidOut } = watchResizes();
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread());
     const box = document.body.querySelector<HTMLElement>("[data-desk-chat-scroll]")!;
@@ -1636,7 +1635,7 @@ describe("Hide Bot's room", () => {
     Object.defineProperty(box, "scrollHeight", { configurable: true, value: 3072 });
     Object.defineProperty(box, "clientHeight", { configurable: true, value: 600 });
     await act(async () => { box.scrollTop = 1; box.dispatchEvent(new Event("scroll")); });
-    await act(async () => { for (const callback of resized) callback(); });
+    await laidOut();
     expect(box.scrollTop).toBe(3072);
   });
 
