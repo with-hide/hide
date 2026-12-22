@@ -67,7 +67,7 @@ test("a computer that answers late moves no row of the last list, from the first
   await page.locator('[data-phone-agent$="|pane-one"]').tap();
   await page.locator('[data-phone-view="looks"]').tap();
   await page.locator('[data-phone-look="v-report"]').tap();
-  await expect.poll(async () => (await keptOnDisk(page)).looks).toBe(2);
+  await expect.poll(async () => { const { looks, lists } = await keptOnDisk(page); return looks === 2 && lists >= 3; }).toBe(true);
   relay.state.offline = true;
   // Every place the row is painted at, from its first frame on.
   await page.addInitScript(() => {
