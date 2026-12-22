@@ -707,6 +707,89 @@ fn entries_an_agent_switched_off_took_with_its_own_are_put_back_by_their_owner()
     assert!(entries_of(&device_helper) > 0);
 }
 
+/// The desktop app once ran on a computer that is a device now
+/// (with-hide/hide#3848): its hooks and its `hide` command stay beside the
+/// device's own as long as its files do, whatever pass runs. Retiring it
+/// takes off what it put there and nothing else, gives the device's own
+/// `hide` the name, and an app opened again puts its own back.
+#[test]
+fn an_app_that_is_gone_is_retired_by_the_installation_beside_it() {
+    let fixture = Fixture::new();
+    let package = fixture.root.join("Hide.app/Contents/Resources");
+    kit_program(&package, "hide");
+    kit_program(&package, "hide-agent-hooks");
+    let app = KitTarget {
+        kit_dir: package.clone(),
+        ..fixture.target.clone()
+    };
+    let helper_root = fixture.root.join("helper-root");
+    let helper_kit = helper_root.join("current");
+    kit_program(&helper_kit, "hide-agent-hooks");
+    std::fs::write(
+        helper_kit.join(format!("hide{}", std::env::consts::EXE_SUFFIX)),
+        "the device's own",
+    )
+    .unwrap();
+    let device = KitTarget {
+        install: hide_agent_hooks::route::install_of_root(&helper_root),
+        kit_dir: helper_kit.clone(),
+        ..fixture.target.clone()
+    };
+    let entries_of = |kit: &Path| {
+        fixture
+            .settings()
+            .matches(kit.join("hide-agent-hooks").to_str().unwrap())
+            .count()
+    };
+    apply(&app, &Scope::automatic());
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(state(&report, ComponentId::Cli), ComponentState::Absent);
+    let (apps, own) = (entries_of(&package), entries_of(&helper_kit));
+    assert!(apps > 0 && own > 0, "{}", fixture.settings());
+    assert_eq!(crate::app_folders(fixture.home()), [package.clone()]);
+
+    let outcome = |report: &crate::RemoveReport, wanted: ComponentId| {
+        report
+            .components
+            .iter()
+            .find(|(id, _)| *id == wanted)
+            .map(|(_, outcome)| outcome.clone())
+            .unwrap()
+    };
+    let retired = crate::retire_app(&device);
+    for part in [ComponentId::Cli, ComponentId::ClaudeCodeHook] {
+        assert_eq!(
+            outcome(&retired, part),
+            crate::RemoveOutcome::Removed,
+            "{retired:?}"
+        );
+    }
+    assert_eq!(entries_of(&package), 0, "{}", fixture.settings());
+    assert_eq!(entries_of(&helper_kit), own);
+    assert!(fixture.settings().contains("/opt/other/notify.sh"));
+    assert_eq!(
+        state(&status(&device), ComponentId::Cli),
+        ComponentState::Installed
+    );
+    assert!(crate::app_folders(fixture.home()).is_empty());
+    assert!(package.join("hide-agent-hooks").exists() || cfg!(windows));
+
+    // Asked again, nothing of the app is left to take.
+    let again = crate::retire_app(&device);
+    assert_eq!(
+        outcome(&again, ComponentId::ClaudeCodeHook),
+        crate::RemoveOutcome::Absent
+    );
+    assert_eq!(entries_of(&helper_kit), own);
+    assert_eq!(
+        state(&status(&device), ComponentId::Cli),
+        ComponentState::Installed
+    );
+
+    apply(&app, &Scope::automatic());
+    assert_eq!(entries_of(&package), apps, "an app opened again is back");
+}
+
 /// Another machine's work on this account keeps its hook entries and
 /// nothing else (PRD device-connect-iroh D-77 (4), (5)). Its pass writes
 /// entries under its own installation's name beside the account's own

@@ -1987,6 +1987,31 @@ pub const COMMANDS: &[Spec] = &[
             "device_files_open",
         ],
     },
+    // The desktop app that once ran on an SSH device, or here beside a Hide
+    // that runs without it, is gone: its command and hooks come off
+    // (with-hide/hide#3848).
+    Spec {
+        words: &["device", "retire-app"],
+        arguments: &[Arg {
+            name: "device",
+            value: Key,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &["device_app_retired"],
+        refusals: &[
+            "machine_not_permitted",
+            "device_unknown",
+            "machine_unavailable",
+            "device_keeps_its_own",
+            "device_app_running",
+            "device_app_own",
+        ],
+    },
     // Asks a machine this one is a guest of to let this machine open it
     // too; its operator answers there.
     Spec {
@@ -4540,6 +4565,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("report", "tell how one run of an automation ended"),
     ("request", "ask to be let in"),
     ("resume", "start again what pause stopped"),
+    (
+        "retire-app",
+        "take off what a desktop app that is gone left on a device's account",
+    ),
     ("retry", "try a failed connection again now"),
     ("run", "run an automation now"),
     (
@@ -5252,6 +5281,10 @@ fn core_answers() -> Value {
     map.insert("phone_paired".into(), shape(&["name"]));
     map.insert("device_added".into(), shape(&["device", "next_action"]));
     map.insert("device_removed".into(), shape(&["device_id"]));
+    map.insert(
+        "device_app_retired".into(),
+        shape(&["device_id", "removed", "failed"]),
+    );
     map.insert("device_shared".into(), shape(&["link", "expires_unix_ms"]));
     map.insert("device_joined".into(), shape(&["host", "name", "phase"]));
     map.insert("device_allowed".into(), shape(&["answered"]));

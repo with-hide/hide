@@ -127,3 +127,59 @@ pub fn remove_guest(root: &Path, home: &Path) -> crate::RemoveReport {
         keeps: crate::Keeps::Hooks,
     })
 }
+
+/// The folders this account's hook files and its kit record say the desktop
+/// app's programs run from: the package's own, or on Windows its runtime
+/// copy. Empty when the app put nothing on the account.
+pub fn app_folders(home: &Path) -> Vec<PathBuf> {
+    use hide_agent_hooks::{AgentRuntime, install::installed_helper_path, route::APP_INSTALL};
+    let mut programs: Vec<PathBuf> = [AgentRuntime::ClaudeCode, AgentRuntime::Codex]
+        .into_iter()
+        .filter_map(|runtime| installed_helper_path(runtime, home, Some(APP_INSTALL)))
+        .map(PathBuf::from)
+        .collect();
+    if let Ok(record) = crate::record::load(home, APP_INSTALL) {
+        programs.extend(record.cli_destination().map(Path::to_path_buf));
+    }
+    let mut folders: Vec<PathBuf> = programs
+        .iter()
+        .filter_map(|program| program.parent().map(Path::to_path_buf))
+        .collect();
+    folders.sort();
+    folders.dedup();
+    folders
+}
+
+/// Takes off this account what the desktop app's installation put there, for
+/// the installation of `target` beside it (with-hide/hide#3848): its hook
+/// entries and agent pieces, its `hide` command, whose name `target`'s own
+/// takes, and its part of the record. The app's files, the account's skills,
+/// store and folder trust stay. The part it forgets is what tells the app's
+/// next pass that nothing was removed by hand, so an app that is opened
+/// again puts its own back.
+pub fn retire_app(target: &KitTarget) -> crate::RemoveReport {
+    let app = KitTarget {
+        install: hide_agent_hooks::route::APP_INSTALL.to_owned(),
+        profiles: None,
+        ..target.clone()
+    };
+    // Its record says which command is its own, so the command goes first.
+    let command = match crate::lock_account(target) {
+        Ok(_lock) => crate::cli::remove(&app),
+        Err(refusal) => crate::RemoveOutcome::Failed {
+            reason: refusal.detail,
+        },
+    };
+    let mut report = crate::remove(&KitTarget {
+        keeps: crate::Keeps::Hooks,
+        ..app
+    });
+    for (id, outcome) in &mut report.components {
+        if *id == crate::ComponentId::Cli && !matches!(outcome, crate::RemoveOutcome::Failed { .. })
+        {
+            *outcome = command.clone();
+        }
+    }
+    crate::apply(target, &crate::Scope::reinstall([crate::ComponentId::Cli]));
+    report
+}

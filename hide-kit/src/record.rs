@@ -262,6 +262,11 @@ impl Record {
         })
     }
 
+    /// Where this installation's `hide` command led when its kit last saw it.
+    pub(crate) fn cli_destination(&self) -> Option<&Path> {
+        self.mine()?.cli_destination.as_deref()
+    }
+
     /// The profile accounts this installation put pieces in, by key.
     pub(crate) fn targets(&self) -> &BTreeMap<String, TargetRecord> {
         static NONE: BTreeMap<String, TargetRecord> = BTreeMap::new();

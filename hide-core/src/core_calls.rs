@@ -399,6 +399,74 @@ pub enum Catalog {
     Asked(CatalogAsk),
 }
 
+/// `hide device` as the core answers it: here, or asked of the machine the
+/// command names.
+pub enum DeviceAnswer {
+    Answer(Value),
+    Asked(AppRetireAsk),
+}
+
+/// `hide device retire-app`, asked of the node of the machine it names:
+/// [`Self::run`] asks it off the core's lock, and the node's own lock on the
+/// account's kit orders it with any pass under way there.
+pub struct AppRetireAsk {
+    pub(crate) node: std::sync::Arc<dyn crate::node_access::NodeLink>,
+    pub(crate) device: String,
+    pub(crate) cli_dir: String,
+}
+
+impl AppRetireAsk {
+    /// What came off that account and what could not, by the kit's piece
+    /// names, or the refusal's code.
+    pub fn run(self) -> Result<Value, String> {
+        use hide_kit::RemoveOutcome;
+        use hide_node_link::protocol::{AppRetired, Call, KitAction};
+        let answer = crate::node_access::call_as::<AppRetired>(
+            self.node.as_ref(),
+            Call::Kit {
+                action: KitAction::RetireApp,
+                cli_dir: self.cli_dir,
+                retirement_projects: Vec::new(),
+            },
+            crate::kit::KIT_TIMEOUT,
+        );
+        let report = match answer {
+            Ok(AppRetired::Retired(report)) => report,
+            Ok(AppRetired::Running) => return Err("device_app_running".into()),
+            Ok(AppRetired::Own) => return Err("device_app_own".into()),
+            Err(error) => {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "kit", "kind": "device.app_retire_failed",
+                    "device_id": self.device, "reason": error.to_string(),
+                }));
+                return Err("machine_unavailable".into());
+            }
+        };
+        let (mut removed, mut failed) = (Vec::new(), Vec::new());
+        let pieces = report
+            .components
+            .into_iter()
+            .map(|(id, outcome)| (id.code().to_owned(), outcome))
+            .chain(report.agents);
+        for (piece, outcome) in pieces {
+            match outcome {
+                RemoveOutcome::Removed => removed.push(piece),
+                RemoveOutcome::Failed { reason } => {
+                    failed.push(serde_json::json!({ "piece": piece, "reason": reason }));
+                }
+                RemoveOutcome::Absent | RemoveOutcome::Kept { .. } => {}
+            }
+        }
+        let value = serde_json::json!({
+            "device_id": self.device, "removed": removed, "failed": failed,
+        });
+        crate::diagnostic!(serde_json::json!({
+            "component": "kit", "kind": "device.app_retired", "answer": value,
+        }));
+        Ok(value)
+    }
+}
+
 /// The catalog of a paired machine, asked of its own core: [`Self::run`]
 /// asks it off the core's lock.
 pub struct CatalogAsk {

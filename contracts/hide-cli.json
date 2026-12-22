@@ -1993,6 +1993,25 @@
             ],
             "type": "object"
         },
+        "device_app_retired": {
+            "properties": {
+                "device_id": {
+                    "type": "object"
+                },
+                "failed": {
+                    "type": "object"
+                },
+                "removed": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "device_id",
+                "removed",
+                "failed"
+            ],
+            "type": "object"
+        },
         "device_changed": {
             "properties": {
                 "device_id": {
@@ -8397,6 +8416,39 @@
                 "device_direction_needed",
                 "device_local_remove_denied",
                 "device_files_open"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "device_app_retired"
+            ],
+            "arguments": [
+                {
+                    "name": "device",
+                    "required": false,
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "device retire-app",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "device_not_permitted",
+                "device_unknown",
+                "device_unavailable",
+                "device_keeps_its_own",
+                "device_app_running",
+                "device_app_own"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -15337,7 +15389,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:337dc0b9c1e848322c2c43707a06fe1c498d6b63e3fcfe53bf0a9576962d5382",
+    "digest": "sha256:557fe2728615e934c2b6860197f52b528144011301de1c34804eda742e99c560",
     "envelopes": {
         "access": {
             "answer": "value",

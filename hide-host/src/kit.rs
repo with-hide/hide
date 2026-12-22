@@ -28,7 +28,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 
 use crate::error::{ErrorCode, HostError, HostResult};
-use crate::protocol::{KitAction, KitRemoved};
+use crate::protocol::{AppRetired, KitAction, KitRemoved};
 use crate::serve::{Env, KitPlace};
 
 pub use hide_kit::is_build_name;
@@ -198,6 +198,7 @@ fn bundled(
         KitAction::FollowStore => return to_value(hide_kit::follow_store(&target)),
         KitAction::StoreExport => return to_value(hide_kit::export_store(&target)),
         KitAction::Status => hide_kit::status(&target),
+        KitAction::RetireApp => return to_value(AppRetired::Own),
         KitAction::Remove => return Err(not_removed()),
     };
     if let Some(refusal) = report.refused.as_mut() {
@@ -246,6 +247,7 @@ pub fn run_build(
         KitAction::FollowStore => to_value(hide_kit::follow_store(&target)),
         KitAction::StoreExport => to_value(hide_kit::export_store(&target)),
         KitAction::Status => to_value(hide_kit::status(&target)),
+        KitAction::RetireApp => retire_app(&target),
         KitAction::Remove => Err(not_removed()),
     }
 }
@@ -277,6 +279,7 @@ pub fn run_guest(
             ))
         }
         KitAction::Status => to_value(hide_kit::status(&target)),
+        KitAction::RetireApp => to_value(AppRetired::Own),
         KitAction::Remove => Err(not_removed()),
     }
 }
@@ -300,6 +303,7 @@ fn run_kept_by_account(home: &Path, action: KitAction, env: &Env) -> HostResult<
             ))
         }
         KitAction::Status => to_value(hide_kit::status(&target)),
+        KitAction::RetireApp => to_value(AppRetired::Own),
         KitAction::Remove => Err(not_removed()),
     }
 }
@@ -550,6 +554,7 @@ fn run_for_projects(
         KitAction::FollowStore => to_value(hide_kit::follow_store(&target())),
         KitAction::StoreExport => to_value(hide_kit::export_store(&target())),
         KitAction::Status => to_value(hide_kit::status(&target())),
+        KitAction::RetireApp => retire_app(&target()),
         KitAction::Remove => {
             let kit = hide_kit::remove(&target());
             to_value(KitRemoved {
@@ -759,6 +764,18 @@ pub fn remove_installation_hooks(root: &Path, home: &Path) -> Option<hide_kit::R
         return None;
     }
     Some(hide_kit::remove_guest(root, home))
+}
+
+/// Takes what the desktop app put on the account off it
+/// (`hide_kit::retire_app`), unless the app's Hide still runs on this
+/// machine ([`runs`]): its panes' agents report through those entries.
+fn retire_app(target: &hide_kit::KitTarget) -> HostResult<Value> {
+    let app = hide_kit::app_folders(&target.home);
+    to_value(if app.iter().any(|folder| runs(folder)) {
+        AppRetired::Running
+    } else {
+        AppRetired::Retired(hide_kit::retire_app(target))
+    })
 }
 
 /// Whether a process on this machine runs the `hided` of `build`.
@@ -1232,23 +1249,7 @@ mod tests {
         let placement = placed(dir.path(), "bbbbbbbbbbbbbbbb");
         let build = older.root.join(&older.version);
         let helper = build.join(format!("hided{}", std::env::consts::EXE_SUFFIX));
-        // This test program stands in for the helper: a copied system
-        // program is not one, since macOS ends a copy of its own programs
-        // the moment it starts.
-        std::fs::copy(std::env::current_exe().unwrap(), &helper).unwrap();
-        let mut running = std::process::Command::new(&helper)
-            .args([
-                "--exact",
-                "kit::tests::a_helper_stand_in",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(STAND_IN, "1")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut running = run_stand_in(&helper);
         wait_for("the copied helper to run", || runs(&build));
 
         remove_other_builds(&placement.root, &placement.version);
@@ -1284,11 +1285,78 @@ mod tests {
         assert!(!build.exists());
     }
 
+    /// The desktop app beside this installation is retired only once its Hide
+    /// no longer runs on the machine: its panes' agents report through the
+    /// entries that would go (with-hide/hide#3848).
+    #[test]
+    fn an_app_whose_hide_still_runs_is_not_retired() {
+        let dir = tempfile::tempdir().unwrap();
+        let placement = placed(dir.path(), "aaaaaaaaaaaaaaaa");
+        let package = dir.path().join("Hide.app/Contents/Resources");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(placement.home.join(".claude")).unwrap();
+        let program = |name: &str| package.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(program("hide-agent-hooks"), "").unwrap();
+        let state = placement.home.join(".hide/state");
+        hide_agent_hooks::install::install(
+            hide_agent_hooks::AgentRuntime::ClaudeCode,
+            &placement.home,
+            hide_agent_hooks::route::HookTarget::new(&program("hide-agent-hooks"), &state)
+                .and_then(|target| target.of_install(hide_agent_hooks::route::APP_INSTALL))
+                .unwrap(),
+        )
+        .unwrap();
+        let retire = || -> AppRetired {
+            let answer = run_build(
+                &placement,
+                KitAction::RetireApp,
+                "~/.local/bin",
+                &[],
+                Arc::default(),
+                None,
+            )
+            .unwrap();
+            serde_json::from_value(answer).unwrap()
+        };
+        let hooked = || !hide_kit::app_folders(&placement.home).is_empty();
+
+        let mut running = run_stand_in(&program("hided"));
+        wait_for("the app's stand-in to run", || runs(&package));
+        let refused = retire();
+        let kept = hooked();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert_eq!(refused, AppRetired::Running);
+        assert!(kept, "nothing was taken");
+
+        assert!(matches!(retire(), AppRetired::Retired(_)));
+        assert!(!hooked());
+    }
+
+    /// A copy of this test program at `program`, running until it is killed:
+    /// it stands in for a helper, since macOS ends a copy of its own system
+    /// programs the moment it starts.
+    fn run_stand_in(program: &Path) -> std::process::Child {
+        std::fs::copy(std::env::current_exe().unwrap(), program).unwrap();
+        std::process::Command::new(program)
+            .args([
+                "--exact",
+                "kit::tests::a_helper_stand_in",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(STAND_IN, "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
     /// Set on the copy of this program that stands in for a running helper.
     const STAND_IN: &str = "HIDE_HOST_KIT_HELPER_STAND_IN";
 
-    /// The running helper
-    /// `a_build_whose_helper_still_runs_stays_through_an_install_and_a_core_update`
+    /// The running program [`run_stand_in`]
     /// starts from a copy of this program: it runs until it is ended or the
     /// test's end of its input closes. Run without `STAND_IN`, it passes at
     /// once.

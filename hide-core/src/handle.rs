@@ -1987,9 +1987,15 @@ impl Core {
         &self,
         device: &str,
         command: crate::device_command::DeviceCommand,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<crate::core_calls::DeviceAnswer, String> {
+        use crate::core_calls::DeviceAnswer;
         if !check_owner_thread(self, "device.command") {
             return Err("device_unavailable".into());
+        }
+        if let crate::device_command::DeviceCommand::RetireApp { device_id } = &command {
+            return lock_recover(&self.runtime)
+                .app_retire_ask(device, device_id.as_deref())
+                .map(DeviceAnswer::Asked);
         }
         let (answer, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
@@ -2001,7 +2007,7 @@ impl Core {
         if changed {
             notify_change(self);
         }
-        Ok(value)
+        Ok(DeviceAnswer::Answer(value))
     }
 
     /// `hide <path>` for a caller on `device`: brings the project holding

@@ -23,7 +23,7 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 /// Every verb a person types, which `hide --help` and the agent guide list.
-pub const USAGE: &str = "hide device list [--json]\nhide device share [--json]\nhide device add <link or ssh alias> [--name <name>] [--ssh] [--json]\nhide device allow [--json]\nhide device pause <device> [--outgoing|--incoming|--both] [--json]\nhide device resume <device> [--outgoing|--incoming|--both] [--json]\nhide device remove <device> [--outgoing|--incoming|--both] [--json]\nhide device request <device> [--json]\nhide device update <device> [--json]\nhide device address <device> <ip:port> [--json]\nhide device rename <device> <name> [--json]\nhide device retry <device> [--wait] [--json]\nhide device switch <device> [--install] [--json]";
+pub const USAGE: &str = "hide device list [--json]\nhide device share [--json]\nhide device add <link or ssh alias> [--name <name>] [--ssh] [--json]\nhide device allow [--json]\nhide device pause <device> [--outgoing|--incoming|--both] [--json]\nhide device resume <device> [--outgoing|--incoming|--both] [--json]\nhide device remove <device> [--outgoing|--incoming|--both] [--json]\nhide device request <device> [--json]\nhide device update <device> [--json]\nhide device address <device> <ip:port> [--json]\nhide device rename <device> <name> [--json]\nhide device retry <device> [--wait] [--json]\nhide device retire-app [<device>] [--json]\nhide device switch <device> [--install] [--json]";
 
 /// How long `retry --wait` waits for an attempt to connect, reach the
 /// operator's turn or fail: past ssh connecting and a first install of
@@ -300,6 +300,10 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
                 address: address.clone(),
             }
         }
+        (Some("retire-app"), []) => Verb::Core(DeviceCommand::RetireApp { device_id: None }),
+        (Some("retire-app"), [device]) => Verb::Core(DeviceCommand::RetireApp {
+            device_id: Some(named(device)?),
+        }),
         (Some("retry"), [device]) => Verb::Retry {
             device: named(device)?,
         },
@@ -1450,7 +1454,33 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
             format!("{device_id} is shown as {} on this machine.\n", name.trim())
         }
         DeviceCommand::Retry { .. } => retried_lines(value),
+        DeviceCommand::RetireApp { .. } => app_retired_lines(value),
     }
+}
+
+/// What came off a machine's account of the app that once ran there.
+fn app_retired_lines(value: &Value) -> String {
+    let list = |name: &str| value[name].as_array().cloned().unwrap_or_default();
+    let pieces: Vec<String> = list("removed")
+        .iter()
+        .filter_map(|piece| piece.as_str().map(str::to_owned))
+        .collect();
+    let mut lines = if pieces.is_empty() {
+        "Nothing of an older Hide app was left there.\n".to_owned()
+    } else {
+        format!(
+            "Took off what the older Hide app left there: {}. The app's own files stay.\n",
+            pieces.join(", ")
+        )
+    };
+    for failure in list("failed") {
+        lines += &format!(
+            "Could not take off {}: {}\n",
+            failure["piece"].as_str().unwrap_or_default(),
+            failure["reason"].as_str().unwrap_or_default()
+        );
+    }
+    lines
 }
 
 /// A retry's answer for a person: whether it started an attempt, and the
@@ -1737,6 +1767,37 @@ mod tests {
     fn parse_words(words: &[&str]) -> Result<DeviceCli, String> {
         let args: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
         parse(args.iter())
+    }
+
+    /// `retire-app` names a device, or nothing for the machine that runs
+    /// Hide, and its lines say what came off and what could not.
+    #[test]
+    fn retire_app_takes_one_device_or_none_and_says_what_came_off() {
+        let retire = |device_id: Option<&str>| {
+            Ok(DeviceCli {
+                verb: Verb::Core(DeviceCommand::RetireApp {
+                    device_id: device_id.map(str::to_owned),
+                }),
+                json: false,
+                wait: false,
+            })
+        };
+        assert_eq!(parse_words(&["retire-app"]), retire(None));
+        assert_eq!(parse_words(&["retire-app", "pc"]), retire(Some("pc")));
+        assert!(parse_words(&["retire-app", "pc", "mac"]).is_err());
+        let lines = app_retired_lines(&json!({
+            "device_id": "pc", "removed": ["cli", "claude_code_hook"],
+            "failed": [{"piece": "codex_hook", "reason": "it is locked"}],
+        }));
+        assert!(lines.contains("cli, claude_code_hook"), "{lines}");
+        assert!(
+            lines.contains("Could not take off codex_hook: it is locked"),
+            "{lines}"
+        );
+        assert!(
+            app_retired_lines(&json!({"device_id": "pc", "removed": [], "failed": []}))
+                .starts_with("Nothing")
+        );
     }
 
     /// D-86, B39: a connected machine's line names the path its connection

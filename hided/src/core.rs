@@ -262,7 +262,7 @@ enum Command {
     Device {
         device_id: String,
         command: hide_core::device_command::DeviceCommand,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::core_calls::DeviceAnswer, String>>,
     },
     ProjectOpen {
         device_id: String,
@@ -1498,7 +1498,8 @@ impl CoreHandle {
         }
     }
 
-    /// `hide device`, run on the owner thread.
+    /// `hide device`, run on the owner thread; what only the named machine
+    /// can answer is asked of it here, off that thread and the runtime lock.
     pub fn device_command(
         &self,
         device: &str,
@@ -1512,7 +1513,13 @@ impl CoreHandle {
                 reply,
             })
             .map_err(|_| "device_unavailable".to_owned())?;
-        result.recv().map_err(|_| "device_unavailable".to_owned())?
+        match result
+            .recv()
+            .map_err(|_| "device_unavailable".to_owned())??
+        {
+            hide_core::core_calls::DeviceAnswer::Answer(value) => Ok(value),
+            hide_core::core_calls::DeviceAnswer::Asked(ask) => ask.run(),
+        }
     }
 
     pub fn set_file_roots(

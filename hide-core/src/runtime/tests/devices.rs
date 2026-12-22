@@ -998,6 +998,42 @@ fn a_device_is_renamed_by_the_operator_and_a_paired_one_by_its_pairing() {
     assert_eq!(device(&runtime, "mini").label.as_deref(), Some("거실 Mac"));
 }
 
+/// `hide device retire-app` asks the machine it names, by the kit its own
+/// node runs there (with-hide/hide#3848). Only the core's machine may ask,
+/// and a device that cannot be asked is refused before anything is: one that
+/// is not connected, and a paired machine, whose own Hide keeps its account.
+#[test]
+fn retiring_an_app_asks_only_a_connected_device_this_core_runs() {
+    let mut runtime = runtime();
+    let core = crate::node::TEST_NODE;
+    let refused = |runtime: &Runtime, caller: &str, named: Option<&str>| {
+        runtime.app_retire_ask(caller, named).err()
+    };
+    assert_eq!(
+        refused(&runtime, "studio", None).as_deref(),
+        Some("machine_not_permitted")
+    );
+    assert_eq!(
+        refused(&runtime, core, Some("studio")).as_deref(),
+        Some("device_unknown")
+    );
+    assert!(register_allowed_device(&mut runtime, "studio"));
+    assert_eq!(
+        refused(&runtime, core, Some("studio")).as_deref(),
+        Some("machine_unavailable")
+    );
+    runtime.snapshot.ui_state.device_registrations[0].origin = crate::model::LinkOrigin::Peer {
+        key: "ab".repeat(32),
+        switched: false,
+    };
+    assert_eq!(
+        refused(&runtime, core, Some("studio")).as_deref(),
+        Some("device_keeps_its_own")
+    );
+    let here = runtime.app_retire_ask(core, None).unwrap();
+    assert_eq!(here.device, core);
+}
+
 /// Only the core's machine adds, retries or removes a device, an unknown
 /// one is not retried, an alias `ssh` would
 /// read as an option is refused, and a device with a file tab open is not
