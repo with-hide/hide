@@ -26,7 +26,7 @@ function records(stateDir) {
   if (!fs.existsSync(folder)) return [];
   return fs.readdirSync(folder).filter((name) => name.endsWith(".json")).map((name) => {
     const file = path.join(folder, name);
-    // A Windows start time is past what a number holds exactly, so it is kept as written.
+    // A Windows start time is past what a number holds exactly, so it is kept as written (`context`, Node 21 or newer).
     const record = JSON.parse(fs.readFileSync(file, "utf8"), (key, value, context) => (key === "started" ? context.source : value));
     return { file, holder: record.holder?.pid, started: record.holder?.started, program: record.program?.pid };
   }).filter((row) => row.holder !== undefined);
