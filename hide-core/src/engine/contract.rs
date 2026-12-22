@@ -1616,20 +1616,21 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
             prompt,
         })
         .expect("the start is prepared");
-    // As every start into a shell is sent: a program the shell's own startup
-    // or prompt runs for a moment holds the terminal, and the start is asked
-    // again once it has ended (with-hide/hide#3758). The node says whether the
-    // shell reads keys yet, since the line can be longer than a terminal keeps.
-    let node = hide_node::Local::new(Some(built.home.clone()));
-    crate::agent_start::start_at_shell_checked(
-        engine,
-        Some(&node),
-        "c-locale",
-        crate::agent_start::ShellStart::Plain,
-        &start,
-        &|| Ok(()),
-    )
-    .unwrap_or_else(|error| panic!("{named} takes the start: {error:?}"));
+    // Asked again while the engine refuses the shell as busy, as every start
+    // into a shell is (`agent_start::start_within`): a program the shell's own
+    // startup or prompt runs holds the terminal for a moment
+    // (with-hide/hide#3758).
+    until_within(
+        &format!("{named} takes the start"),
+        SHELL_START_WITHIN,
+        || match engine.start_agent(WAIT, &start) {
+            Ok(_) => true,
+            Err(EngineError::Refused { code, .. }) if code == crate::agent_start::PANE_BUSY => {
+                false
+            }
+            Err(error) => panic!("{named} takes the start: {error:?}"),
+        },
+    );
     // Well inside the harness's own bound, so a shell that never runs the
     // start is named, with what its pane shows.
     until_within_showing(
