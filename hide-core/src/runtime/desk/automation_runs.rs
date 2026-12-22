@@ -3,19 +3,30 @@
 //! still waits are that run's, whatever order things come in (ADR 0070, A
 //! run's turn).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use serde_json::{Value, json};
 
-use super::automation_posts::{ROOM, automations, core, later, records, show};
-use super::seat::{SeatOrder, Send, TurnOutcome};
+use super::automation_posts::{ROOM, automations, book, core, later, records, show};
+use super::seat::{EndCause, SeatOrder, TurnEnd, TurnOutcome};
 use super::tests::{event, opened_in, stop};
-use super::thread_call::tests::call as thread_call;
+use super::thread_call::tests::{call as thread_call, started};
 use super::worker::Order;
 use super::{OpenError, Report, SeatReport};
-use crate::automations::Outcome;
+use crate::automations::{Outcome, RunState};
+use crate::desk::AdapterId;
 use crate::runtime::Runtime;
+
+/// A message that went to the thread's agent, which began a turn.
+#[derive(Clone, Debug)]
+struct Prompt {
+    tag: u64,
+    thread: u64,
+    adapter: AdapterId,
+    text: String,
+}
 
 /// A work thread of the default bot, its first turn under way in a seat,
 /// and the automations its bot made there, which wake it.
@@ -28,7 +39,7 @@ struct Work {
 }
 
 impl Work {
-    fn new(root: &Path) -> (Self, Send) {
+    fn new(root: &Path) -> (Self, Prompt) {
         let (mut runtime, received) = core(root);
         // A seat for the bot's conversation beside the thread's.
         runtime.desk.stored.settings.threads_cap = Some(2);
@@ -69,12 +80,17 @@ impl Work {
 
     /// The next prompt that went to the thread's agent, none when none did;
     /// the main bot's own prompts pass by.
-    fn sent(&mut self) -> Option<Send> {
+    fn sent(&mut self) -> Option<Prompt> {
         while let Ok(order) = self.received.try_recv() {
             if let Order::Seat(_, SeatOrder::Send(send)) = order
                 && send.thread != ROOM
             {
-                return Some(*send);
+                return Some(Prompt {
+                    tag: send.tag,
+                    thread: send.thread,
+                    adapter: send.adapter,
+                    text: send.text,
+                });
             }
         }
         None
@@ -84,7 +100,7 @@ impl Work {
         self.runtime.desk.seats.of(self.thread).expect("its seat")
     }
 
-    fn open(&mut self, send: &Send) -> u64 {
+    fn open(&mut self, send: &Prompt) -> u64 {
         let seat = self.seat();
         opened_in(&mut self.runtime, seat, send.adapter)
     }
@@ -103,7 +119,7 @@ impl Work {
     }
 
     /// Turn `send` says `words` and ends `outcome`.
-    fn end(&mut self, send: &Send, words: &str, outcome: TurnOutcome) {
+    fn end(&mut self, send: &Prompt, words: &str, outcome: TurnOutcome) {
         let seat = self.seat();
         for report in [
             SeatReport::Text {
@@ -173,7 +189,7 @@ impl Work {
 /// Two automations that wake one thread, both runs' messages waiting behind
 /// the turn that made them, which ends now: their ids and the first one's
 /// turn.
-fn both_wait(root: &Path) -> (Work, [String; 2], Send) {
+fn both_wait(root: &Path) -> (Work, [String; 2], Prompt) {
     let (mut work, first) = Work::new(root);
     let grant = work.open(&first);
     let ids = ["#1", "#2"].map(|name| work.add(grant, name));
@@ -376,4 +392,400 @@ fn a_run_refused_for_the_sign_in_does_not_go_once_signed_in_again() {
     );
     event(&mut work.runtime, "desk_restart", json!({"thread": 1}));
     assert!(work.sent().is_none(), "the ended run's message went");
+}
+
+/// A run, by its automation's id and its number.
+type Key = (String, u64);
+
+/// How a run's last turn ended, as the test saw it end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ended {
+    Done,
+    Stopped,
+    Failed,
+}
+
+/// The seeds the order test takes and the steps of each: fixed, so a run of
+/// it is the same everywhere and costs the same.
+const SEEDS: std::ops::Range<u64> = 0..60;
+const STEPS: usize = 60;
+
+/// Two automations of one work thread, driven in any order beside the
+/// operator, and what the test knows of their runs from outside: which run
+/// each turn is, how it ended and what it reported.
+struct Machine<'a> {
+    work: Work,
+    root: &'a Path,
+    /// splitmix64: a seed names one order for good.
+    random: u64,
+    /// The turn under way, and whether its process opened.
+    turn: Option<(Prompt, bool)>,
+    /// The process of the thread's seat, whose id its agent's reports carry.
+    grant: u64,
+    /// The run whose message last began a turn, and how its last turn ended.
+    at_work: Option<Key>,
+    ended: BTreeMap<Key, Option<Ended>>,
+    notes: BTreeMap<Key, String>,
+    /// The replies of turns whose run ended quiet.
+    quiet: BTreeMap<Key, Vec<String>>,
+    outcomes: BTreeMap<Key, Outcome>,
+    said: u32,
+}
+
+impl Machine<'_> {
+    fn pick(&mut self, count: usize) -> usize {
+        self.random = self.random.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.random;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        usize::try_from((z ^ (z >> 31)) % count as u64).unwrap()
+    }
+
+    /// The runs the book holds, each with its state and its note.
+    fn runs(&self) -> BTreeMap<Key, (RunState, Option<String>)> {
+        self.work
+            .runtime
+            .automation_book()
+            .iter()
+            .flat_map(|automation| {
+                automation.runs().map(|run| {
+                    (
+                        (automation.id.clone(), run.number),
+                        (run.state, run.note.clone()),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn going(&self) -> Vec<Key> {
+        let runs = self.runs().into_iter();
+        runs.filter(|(_, (state, _))| state.active())
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    fn opened(&mut self) {
+        if let Some((send, opened @ false)) = &mut self.turn {
+            *opened = true;
+            let send = send.clone();
+            self.grant = self.work.open(&send);
+        }
+    }
+
+    /// The run the turn under way is, by the rule the ADR states.
+    fn turn_s_run(&self) -> Option<Key> {
+        let run = self.at_work.clone()?;
+        (self.turn.is_some() && self.ended[&run].is_none() && self.going().contains(&run))
+            .then_some(run)
+    }
+
+    fn turn_ends(&mut self, ended: Ended) {
+        self.turn = None;
+        if let Some(run) = &self.at_work
+            && let Some(last @ None) = self.ended.get_mut(run)
+        {
+            *last = Some(ended);
+        }
+    }
+
+    /// One step, picked by the seed; what does not apply now passes.
+    fn step(&mut self) {
+        let at = self.pick(20);
+        let thread = json!({"thread": self.work.thread});
+        eprintln!("step {at}");
+        match at {
+            0..=3 => {
+                let ids = self.ids();
+                if !ids.is_empty() {
+                    let id = ids[self.pick(ids.len())].clone();
+                    let _ = automations(&mut self.work.runtime, json!({"call": "run", "id": id}));
+                }
+            }
+            4 => {
+                let _ = thread_call(
+                    &mut self.work.runtime,
+                    json!({"send": {"thread": self.work.thread, "text": "and the build?"}}),
+                );
+            }
+            5..=8 => self.end(TurnOutcome::Done),
+            9 => self.end(TurnOutcome::Failed(None)),
+            10 => {
+                self.opened();
+                if self.turn.is_some() {
+                    stop(&mut self.work.runtime, Some(self.work.thread));
+                    self.end(TurnOutcome::Cancelled);
+                }
+            }
+            11 | 12 => {
+                self.opened();
+                self.report();
+            }
+            13 => {
+                let going = self.going();
+                if !going.is_empty() {
+                    let (id, run) = going[self.pick(going.len())].clone();
+                    automations(
+                        &mut self.work.runtime,
+                        json!({"call": "run_stop", "id": id, "run": run}),
+                    )
+                    .unwrap();
+                }
+            }
+            14 => {
+                let ids = self.ids();
+                if ids.len() < 2 && self.turn.is_some() {
+                    self.opened();
+                    self.said += 1;
+                    let name = format!("#{}", self.said);
+                    self.work.add(self.grant, &name);
+                } else if !ids.is_empty() {
+                    let id = ids[self.pick(ids.len())].clone();
+                    automations(&mut self.work.runtime, json!({"call": "remove", "id": id}))
+                        .unwrap();
+                }
+            }
+            15 => {
+                event(&mut self.work.runtime, "desk_queued_clear", thread);
+            }
+            16 => {
+                event(&mut self.work.runtime, "desk_queued_restore", thread);
+            }
+            17 => self.goes_on(),
+            18 => self.breaks(),
+            _ => self.work.tick(),
+        }
+    }
+
+    fn ids(&self) -> Vec<String> {
+        let book = self.work.runtime.automation_book();
+        book.into_iter().map(|one| one.id).collect()
+    }
+
+    /// The turn under way ends `outcome`, with words of its own.
+    fn end(&mut self, outcome: TurnOutcome) {
+        self.opened();
+        let Some((send, _)) = self.turn.clone() else {
+            return;
+        };
+        let run = self.turn_s_run();
+        self.said += 1;
+        let words = format!("reply {}", self.said);
+        self.turn_ends(match outcome {
+            TurnOutcome::Done => Ended::Done,
+            TurnOutcome::Cancelled => Ended::Stopped,
+            _ => Ended::Failed,
+        });
+        if let Some(run) = run {
+            self.quiet.entry(run).or_default().push(words.clone());
+        }
+        self.work.end(&send, &words, outcome);
+    }
+
+    /// The agent reports, and the report is the run's whose turn it is.
+    fn report(&mut self) {
+        if self.turn.is_none() {
+            return;
+        }
+        let run = self.turn_s_run();
+        let outcome = [Outcome::Found, Outcome::Nothing][self.pick(2)];
+        self.said += 1;
+        let note = format!("note {}", self.said);
+        let taken = self.work.report(self.grant, outcome, &note);
+        let named = taken.ok().map(|one| {
+            (
+                one["id"].as_str().unwrap().to_owned(),
+                one["run"].as_u64().unwrap(),
+            )
+        });
+        assert_eq!(named, run, "whose report it is");
+        if let Some(run) = run {
+            self.notes.insert(run.clone(), note);
+            self.outcomes.insert(run, outcome);
+        }
+    }
+
+    /// The operator puts right what holds the thread: `다시 시작` for a
+    /// stopped one, `이어 보내기` for a stopped line.
+    fn goes_on(&mut self) {
+        let thread = json!({"thread": self.work.thread});
+        if self.turn.is_none() {
+            event(&mut self.work.runtime, "desk_restart", thread.clone());
+        }
+        event(&mut self.work.runtime, "desk_queued_resume", thread);
+    }
+
+    /// What ends a turn with no word of the agent's: a sign-in refused, a
+    /// process that cannot open or dies, and Hide itself starting again.
+    fn breaks(&mut self) {
+        let how = self.pick(4);
+        eprintln!("breaks {how}");
+        if how == 3 {
+            return self.hide_starts_again();
+        }
+        let Some((send, opened)) = self.turn.clone() else {
+            return;
+        };
+        let seat = self.work.seat();
+        let report = if opened {
+            self.turn_ends(Ended::Failed);
+            SeatReport::Ended {
+                cause: EndCause::Crashed,
+                detail: None,
+                turn: Some(TurnEnd {
+                    tag: send.tag,
+                    outcome: TurnOutcome::Ended,
+                }),
+                grant: self.grant,
+            }
+        } else {
+            // Its agent never took the message, which waits again.
+            self.turn = None;
+            if let Some(run) = self.at_work.clone() {
+                if self.began(&run) {
+                    self.at_work = None;
+                } else {
+                    self.ended.insert(run, Some(Ended::Done));
+                }
+            }
+            SeatReport::OpenFailed {
+                adapter: send.adapter,
+                error: if how == 0 {
+                    OpenError::Login
+                } else {
+                    OpenError::Failed("no process".into())
+                },
+                turn: send.tag,
+            }
+        };
+        self.work.runtime.desk_report(Report::Seat(seat, report));
+        self.work.runtime.snapshot_delta_payload(0);
+    }
+
+    fn hide_starts_again(&mut self) {
+        self.turn_ends(Ended::Failed);
+        let automations = self.work.runtime.automation_book();
+        self.work.runtime.desk.threads.test_saved();
+        let (runtime, received) = started(self.root);
+        self.work.runtime = runtime;
+        self.work.received = received;
+        self.work.runtime.desk.stored.settings.threads_cap = Some(2);
+        let stored = crate::automations::Stored {
+            automations,
+            ..Default::default()
+        };
+        book(&mut self.work.runtime, self.root, stored);
+        self.work.runtime.snapshot_delta_payload(0);
+    }
+
+    /// The run whose own message began the turn under way.
+    fn message_s_run(&self) -> Option<Key> {
+        let runtime = &self.work.runtime;
+        let turn = runtime.desk.seats.get(self.work.seat())?.turn.as_ref()?;
+        let items = &runtime
+            .desk
+            .threads
+            .body(self.work.thread)?
+            .conversation
+            .items;
+        items.iter().find_map(|item| match item {
+            crate::model::DeskItem::User { id, author, .. } if Some(*id) == turn.message => {
+                author.run().map(|(id, number)| (id.to_owned(), number))
+            }
+            _ => None,
+        })
+    }
+
+    fn began(&self, run: &Key) -> bool {
+        self.message_s_run().as_ref() == Some(run)
+    }
+
+    /// What holds after every step, whatever its order.
+    fn holds(&mut self) {
+        if let Some(send) = self.work.sent() {
+            assert!(self.turn.is_none(), "one turn at a time");
+            self.turn = Some((send, false));
+            if let Some(run) = self.message_s_run() {
+                assert!(
+                    self.going().contains(&run),
+                    "a message went for {run:?}, which had ended"
+                );
+                self.ended.insert(run.clone(), None);
+                self.at_work = Some(run);
+            } else if let Some(run) = &self.at_work
+                && self.ended[run] == Some(Ended::Done)
+            {
+                self.ended.insert(run.clone(), None);
+            }
+        }
+        assert!(self.work.sent().is_none(), "one turn at a time");
+        let going = self.going();
+        if let Some(body) = self.work.runtime.desk.threads.body(self.work.thread) {
+            for message in &body.queued {
+                if let Some((id, number)) = message.author.run() {
+                    let run = (id.to_owned(), number);
+                    assert!(going.contains(&run), "{run:?} ended and its message waits");
+                }
+            }
+        }
+        for (run, (state, note)) in self.runs() {
+            assert_eq!(note.as_ref(), self.notes.get(&run), "{run:?}'s report");
+            let ended = self.ended.get(&run).copied().flatten();
+            if state == RunState::Succeeded {
+                assert_eq!(ended, Some(Ended::Done), "{run:?} succeeded");
+            }
+        }
+        let told = self.work.told();
+        for (run, words) in &self.quiet {
+            if self.outcomes.get(run) == Some(&Outcome::Nothing) && !going.contains(run) {
+                let told = words.iter().find(|word| told.contains(word));
+                assert_eq!(told, None, "the main bot was told quiet {run:?}");
+            }
+        }
+    }
+}
+
+/// With two automations waking one thread, a report is its turn's run's, a
+/// message waits only for a run that goes, a run succeeds only by a turn
+/// that finished, a quiet one is never told, and every run ends, whatever
+/// order runs, the operator, failures and starts of Hide come in.
+#[test]
+fn runs_that_share_a_thread_keep_apart_in_any_order() {
+    for seed in SEEDS {
+        eprintln!("seed {seed}");
+        let root = tempfile::tempdir().unwrap();
+        let (mut work, first) = Work::new(root.path());
+        let grant = work.open(&first);
+        for name in ["#a", "#b"] {
+            work.add(grant, name);
+        }
+        let mut machine = Machine {
+            work,
+            root: root.path(),
+            random: seed,
+            turn: Some((first, true)),
+            grant,
+            at_work: None,
+            ended: BTreeMap::new(),
+            notes: BTreeMap::new(),
+            quiet: BTreeMap::new(),
+            outcomes: BTreeMap::new(),
+            said: 0,
+        };
+        for _ in 0..STEPS {
+            machine.step();
+            machine.holds();
+        }
+        // Left to itself, with the operator putting right what holds it, the
+        // thread comes to rest with no run going.
+        for _ in 0..STEPS {
+            machine.end(TurnOutcome::Done);
+            machine.holds();
+            machine.goes_on();
+            machine.holds();
+            machine.work.tick();
+            machine.holds();
+        }
+        assert_eq!(machine.going(), [], "every run ends");
+    }
 }

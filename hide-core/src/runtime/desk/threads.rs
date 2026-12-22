@@ -3128,7 +3128,7 @@ impl Runtime {
     /// first, and the boxes written in open theirs last, in the room the
     /// messages left (mission-132, `preload.rs`).
     pub(super) fn desk_dispatch(&mut self) -> bool {
-        let settled = self.desk_given_back_settle();
+        let settled = self.desk_given_back_settle() | self.desk_ended_runs_leave();
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
             return settled;
         }
@@ -3395,6 +3395,15 @@ impl Runtime {
         };
         // The agent the operator chose for it opens with this turn.
         let Some(agent) = line.runs_next().0 else {
+            return false;
+        };
+        if let Some((item, run)) = at.and_then(|at| {
+            let message = &body.queued[at];
+            Some((message.id, message.author.run()?.0.to_owned()))
+        }) {
+            self.desk_run_starts(number, item, &run);
+        }
+        let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
         // What its sessions owe it is read with the operator's message, or

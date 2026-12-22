@@ -216,6 +216,32 @@ pub(crate) enum ThreadStopped {
     Failed,
 }
 
+/// The bot automation run a thread works for (ADR 0070, A run's turn): the
+/// run whose message last began a turn there. Every turn after it, until the
+/// next run's message begins one, is that run's too: the agent's own, a
+/// session's end and the operator's answer go on with the run's conversation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadRun {
+    /// The run's message in the thread, by which its book names it too
+    /// (`automations::RunPost::item`).
+    pub item: u64,
+    /// How its last turn ended; none while one is under way, so one a stop
+    /// of Hide cut short reads as unfinished at the next start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<RunTurnEnd>,
+}
+
+/// How a turn of a bot automation's run ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RunTurnEnd {
+    Done,
+    /// The operator stopped it with ■.
+    Stopped,
+    /// It failed, or its process ended under it.
+    Failed,
+}
+
 /// One thread in the index: every fact its state, counts, unread and row are
 /// read from, so no rule needs its body.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -407,6 +433,12 @@ pub(crate) struct ThreadLine {
     /// reads in it still stands in 내 차례 (`question_read` reads `seen`).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub run_read: u64,
+    /// The bot automation run it works for ([`ThreadRun`]): the one record
+    /// of which run a turn is, which the run's report, its end and what its
+    /// main bot is told are read from. None where no run began a turn, and
+    /// an older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<ThreadRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
     /// Hide AI's short title of the thread, its conversation's goal, renamed
@@ -1103,6 +1135,41 @@ impl ThreadLine {
             .collect();
         for project in older {
             self.record_project(project, |_| false);
+        }
+    }
+
+    /// A turn starts in the thread, and goes on with the run it works for. A
+    /// run whose turn failed or was stopped is over, whatever comes after.
+    pub(crate) fn run_turn_starts(&mut self) {
+        if let Some(run) = &mut self.run
+            && run.ended == Some(RunTurnEnd::Done)
+        {
+            run.ended = None;
+        }
+    }
+
+    /// The agent never took message `item`, which began the turn under way:
+    /// the thread works for no run if that was the run's own, which begins
+    /// again with it, and else rests with its run as before the message.
+    pub(crate) fn run_turn_untaken(&mut self, item: u64) {
+        match &mut self.run {
+            Some(run) if run.item == item => {
+                self.run = None;
+                self.reporting = false;
+            }
+            Some(run) if run.ended.is_none() => run.ended = Some(RunTurnEnd::Done),
+            _ => {}
+        }
+    }
+
+    /// The turn under way in the thread ended. Whether it was a run's.
+    pub(crate) fn run_turn_ends(&mut self, ended: RunTurnEnd) -> bool {
+        match &mut self.run {
+            Some(run) if run.ended.is_none() => {
+                run.ended = Some(ended);
+                true
+            }
+            _ => false,
         }
     }
 

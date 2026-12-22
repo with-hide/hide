@@ -32,6 +32,9 @@ pub(super) enum Collect {
     /// This thread's, now, before a new message moves its line: a held one
     /// too, which the next message would otherwise replace.
     Thread(u64),
+    /// The result of the run this thread worked for, as the next run's turn
+    /// starts there: that run is over, whatever else waits in the thread.
+    Run(u64),
 }
 
 impl Runtime {
@@ -104,9 +107,9 @@ impl Runtime {
                 // the run reported is read before its result is told.
                 if !line.reporting
                     || line
-                        .last_reply
-                        .is_some_and(|reply| self.automation_run_replying(line.number, reply))
-                    || line.queued > 0
+                        .run
+                        .is_some_and(|run| self.automation_run_goes(line.number, run.item))
+                    || line.queued > 0 && !matches!(scope, Collect::Run(_))
                     || line.stopped.is_some()
                     || line.last_reply_cut
                     || line.open_ask().is_some()
@@ -121,13 +124,16 @@ impl Runtime {
                 let wanted = match scope {
                     Collect::Due => true,
                     Collect::Room(only) => only == room,
-                    Collect::Thread(only) => only == line.number,
+                    Collect::Thread(only) | Collect::Run(only) => only == line.number,
                 };
                 if !wanted || self.desk.threads.history_full(room) {
                     return None;
                 }
                 let at = line.last_reply_at_ms?;
                 let reply = line.last_reply?;
+                if matches!(scope, Collect::Run(_)) {
+                    return Some((room, line.number, reply, at));
+                }
                 let facts = facts
                     .get_or_insert_with(|| self.desk_all_thread_facts())
                     .get(&line.number)
@@ -146,7 +152,7 @@ impl Runtime {
         // to move a thread's line.
         let ready = match scope {
             Collect::Due | Collect::Room(_) => self.desk_unbundled(ready, now),
-            Collect::Thread(_) => ready,
+            Collect::Thread(_) | Collect::Run(_) => ready,
         };
         if ready.is_empty() {
             return false;

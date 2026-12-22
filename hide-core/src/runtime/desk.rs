@@ -125,9 +125,6 @@ pub(in crate::runtime) struct AutomationPost {
     /// Where a thread it makes starts in the bot's conversation (decision
     /// 13); none starts it in no message.
     pub origin: Option<u64>,
-    /// Whether the run's last reply returns to the main bot unless its
-    /// report says otherwise (`Notify::speaks`).
-    pub reporting: bool,
     pub task: String,
     /// The intent that makes the same time's post one thread.
     pub intent: String,
@@ -1816,10 +1813,6 @@ impl Runtime {
             surface: None,
             spoken: false,
         })?;
-        if let Some(line) = self.desk.threads.line_mut(thread) {
-            line.reporting = post.reporting;
-        }
-        self.desk.threads.changed(thread);
         // As a window's post does: the room shows it and its seat line moves.
         self.desk_changed();
         Ok(thread)
@@ -2581,6 +2574,8 @@ impl Runtime {
         else {
             return;
         };
+        // The agent never took it, so its turn never was a run's.
+        line.run_turn_untaken(message);
         // It goes back with its number, as it came.
         body.conversation.remove(message);
         body.queued.insert(
@@ -2938,6 +2933,7 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
+        line.run_turn_starts();
         let (resume, retell) = (opening.resume, opening.retell);
         let (model, effort) = match switching {
             Some(switch) => (switch.model, switch.effort),
@@ -3063,6 +3059,7 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
+        line.run_turn_starts();
         let now = crate::links::now_ms();
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return false;
@@ -4145,6 +4142,7 @@ impl Runtime {
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
         let session = held.session.as_ref().map(|(_, id)| id.clone());
+        self.desk_run_turn_ended(thread, state, cut);
         let leaves_nothing = self.desk_given_back_ended(&turn, session.as_deref());
         if !leaves_nothing
             && !turn.own

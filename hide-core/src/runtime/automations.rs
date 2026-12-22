@@ -566,6 +566,13 @@ impl Runtime {
             self.save_automations();
         }
         self.sync_viewed_panes();
+        // A run that ended takes its message out of its thread's line. A
+        // turn that starts the next run ends one inside the dispatch, which
+        // took every such message out first, so this never dispatches again
+        // from within it.
+        if self.desk_ended_runs_leave() {
+            self.desk_changed();
+        }
     }
 
     fn save_automations(&self) {
@@ -948,19 +955,45 @@ impl Runtime {
             .collect()
     }
 
-    /// Whether the reply `reply` of thread `thread` is the one of a bot run
-    /// that still goes: its result is drawn once the run ended, so what it
-    /// reported is read first. A run whose message is not yet placed, or
-    /// came after the reply, is a later run, and the reply an earlier one's.
-    pub(super) fn automation_run_replying(&self, thread: u64, reply: u64) -> bool {
-        self.automations.book.automations.iter().any(|automation| {
-            automation.bot_run.thread == Some(thread)
-                && automation
-                    .active_run()
-                    .and_then(|run| run.thread.as_ref())
-                    .filter(|post| post.number == thread)
-                    .and_then(|post| post.item)
-                    .is_some_and(|item| item < reply)
+    /// The bot run going in thread `thread` whose message is `item`: the one
+    /// way a turn of the thread, or its result, finds its run.
+    fn automation_run_at(&self, thread: u64, item: u64) -> Option<RunKey> {
+        self.automations
+            .book
+            .automations
+            .iter()
+            .find_map(|automation| {
+                let run = automation.active_run()?;
+                let post = run.thread.as_ref()?;
+                (post.number == thread && post.item == Some(item))
+                    .then(|| (automation.id.clone(), run.number))
+            })
+    }
+
+    /// Whether the run whose message is `item` still goes in thread
+    /// `thread`: its result is drawn once it ended, so what it reported is
+    /// read first.
+    pub(super) fn automation_run_goes(&self, thread: u64, item: u64) -> bool {
+        self.automation_run_at(thread, item).is_some()
+    }
+
+    /// Whether run `number` of automation `id` ended, or went with its
+    /// automation; never before the book is read.
+    pub(super) fn automation_run_over(&self, id: &str, number: u64) -> bool {
+        self.automations.store.is_some()
+            && !self
+                .run_of(&(id.to_owned(), number))
+                .is_some_and(|run| run.state.active())
+    }
+
+    /// Whether the last reply of a run of automation `id` returns to the
+    /// main bot unless its report says otherwise (`Notify::speaks`).
+    pub(super) fn automation_run_speaks(&self, id: &str) -> bool {
+        self.automations.book.find(id).is_some_and(|automation| {
+            automation
+                .bot_run
+                .notify
+                .speaks(crate::automations::Outcome::Found, automation.last_run())
         })
     }
 
@@ -1083,9 +1116,6 @@ impl Runtime {
                 .origin
                 .filter(|origin| Some(origin.thread) == room)
                 .map(|origin| origin.item),
-            reporting: state
-                .notify
-                .speaks(crate::automations::Outcome::Found, automation.last_run()),
             to_agent: crate::automations::bot_prompt(
                 automation,
                 key.1,
@@ -1167,10 +1197,7 @@ impl Runtime {
     /// than `SEAT_WAIT_MS` is taken back and the time skipped (decisions 8,
     /// 17). Whether it moved.
     fn follow_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
-        let Some((post, started)) = self
-            .run_of(key)
-            .and_then(|run| Some((run.thread.clone()?, run.started_at_unix_ms)))
-        else {
+        let Some(post) = self.run_of(key).and_then(|run| run.thread.clone()) else {
             return false;
         };
         let Some(item) = post.item else {
@@ -1180,13 +1207,53 @@ impl Runtime {
             self.thread_gone(key, now);
             return true;
         };
+        let moved = self.bot_run_turned(key, &post, item, turn, now);
+        if moved {
+            // The lists the thread stood on are made again, which arm a
+            // finished thread's return.
+            self.desk_changed();
+        }
+        moved
+    }
+
+    /// The run of thread `thread` whose message is `item` is over, since the
+    /// next run's turn starts there (`desk_run_starts`): it ends as `turn`
+    /// says its own did, whatever of the thread still works. A call is
+    /// placed by the clock (`follow_bot_run`) and outlasts it.
+    pub(super) fn automation_run_left(&mut self, thread: u64, item: u64, turn: AutomationTurn) {
+        let Some(key) = self.automation_run_at(thread, item) else {
+            return;
+        };
+        let calls = self.automation_mut(&key.0).is_some_and(|automation| {
+            automation.bot_run.notify == crate::automations::Notify::Call
+        });
+        if turn == AutomationTurn::Answered && calls {
+            return;
+        }
+        let Some(post) = self.run_of(&key).and_then(|run| run.thread.clone()) else {
+            return;
+        };
+        self.bot_run_turned(&key, &post, item, turn, super::unix_milliseconds());
+        self.automations_changed(true);
+    }
+
+    /// Bot run `key`, whose message is `item` of thread `post`, goes on or
+    /// ends by how far its turn has come. Whether it moved.
+    fn bot_run_turned(
+        &mut self,
+        key: &RunKey,
+        post: &crate::automations::RunPost,
+        item: u64,
+        turn: AutomationTurn,
+        now: u64,
+    ) -> bool {
+        let started = self.run_of(key).map_or(now, |run| run.started_at_unix_ms);
         match turn {
             AutomationTurn::Working | AutomationTurn::Asking => false,
             AutomationTurn::Waiting { since_ms } => {
                 if now.saturating_sub(since_ms.max(started)) < SEAT_WAIT_MS {
                     return false;
                 }
-                self.desk_automation_withdraw(post.number, item);
                 if let Some(automation) = self.automation_mut(&key.0) {
                     automation.seats_full(key.1, now);
                 }
@@ -3751,19 +3818,8 @@ impl Runtime {
             .ok_or("automation_report_no_run")?;
         let note = crate::automations::checked_note(note.as_deref())?;
         let (id, number) = self
-            .automations
-            .book
-            .automations
-            .iter()
-            .find_map(|automation| {
-                let run = automation.active_run()?;
-                (automation.bot_run.thread == Some(thread)
-                    && run
-                        .thread
-                        .as_ref()
-                        .is_some_and(|post| post.number == thread))
-                .then(|| (automation.id.clone(), run.number))
-            })
+            .desk_run_at_work(thread)
+            .and_then(|item| self.automation_run_at(thread, item))
             .ok_or("automation_report_no_run")?;
         let automation = self.automation_mut(&id).ok_or("automation_report_no_run")?;
         if outcome == crate::automations::Outcome::Done
@@ -3784,7 +3840,9 @@ impl Runtime {
         run.outcome = Some(outcome);
         run.note.clone_from(&note);
         let item = run.thread.as_ref().and_then(|post| post.item);
-        self.desk_automation_speaks(thread, speaks);
+        if self.desk_automation_speaks(thread, speaks) {
+            self.desk_changed();
+        }
         if let Some(item) = item {
             self.desk_automation_mark(
                 thread,

@@ -29,7 +29,7 @@ pub(super) fn core(root: &Path) -> (Runtime, std::sync::mpsc::Receiver<super::wo
 }
 
 /// Installs `stored` as the book, kept in a file of its own.
-fn book(runtime: &mut Runtime, root: &Path, stored: crate::automations::Stored) {
+pub(super) fn book(runtime: &mut Runtime, root: &Path, stored: crate::automations::Stored) {
     runtime.live = Some(crate::engine::fake::FakeEngine::absent().live());
     let file = root.join(format!("automations-{}.json", stored.automations.len()));
     let (store, _, _) = crate::runtime::automations::restore(file);

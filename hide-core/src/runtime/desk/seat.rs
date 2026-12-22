@@ -2510,13 +2510,18 @@ pub(super) mod tests {
         let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let (issued, issues) = mpsc::channel();
         let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
-        let (runner, process, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let (runner, process, held) = idle_runner(&runtime, root.path(), 0, one, platform);
         let mut open = the_next_message(&runtime, &received, one).opening();
         // Another thread's session, which the running process does not hold.
         open.thread = Some(9);
         open.resume = Some("s9".into());
+        // The runner waits in an end before it, so both are handed over
+        // before it reaches the open.
+        let waits = held.lock().unwrap();
+        assert!(runner.send(SeatOrder::End).is_ok());
         assert!(runner.send(SeatOrder::Open(Box::new(open))).is_ok());
         assert!(runner.send(SeatOrder::End).is_ok());
+        drop(waits);
         drop(runner);
         assert!(gone(process));
         assert!(issues.try_recv().is_err(), "the given-up open opened");
