@@ -1220,7 +1220,6 @@ fn install_any<'a>(
         return Ok(InstallOutcome {
             changed: false,
             preserved_entries: preserved,
-            edited_entries: 0,
         });
     }
     if !taken.is_empty() {
