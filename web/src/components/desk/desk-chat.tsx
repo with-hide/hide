@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, MicIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type LiHTMLAttributes, type ReactNode, type Ref, type RefObject } from "react";
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, authorMine, postName, type PostAuthor } from "./post-author";
@@ -52,7 +52,7 @@ import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailP
 import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
-import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
+import { rowEstimate, type ConversationRow, type Letter, type RowGap, type RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
@@ -66,7 +66,8 @@ import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
-import { scrollAnchor, scrollToItem } from "../../conversationScroll";
+import { CONVERSATION_RESIZED, scrollAnchor } from "../../conversationScroll";
+import { useDrawnRows, useSelectedRows, type RowSpan } from "../conversation/drawn-rows";
 import { conversationBot } from "../../deskBoxes";
 import { rowBotFace } from "../../deskBots";
 import { sameDay, threadRow } from "../../deskThreads";
@@ -1235,6 +1236,21 @@ function firstPost(first: { item: number; text: string; mentions: readonly DeskM
   return { kind: "user", id: first.item, at_ms: first.at_ms, text: first.text, mentions: first.mentions, attachments: first.attachments, author: first.author } as DeskItem;
 }
 
+/** One `li` of the conversation: a message's row, a day's line; `estimate` is how tall it is taken to be before it is drawn and measured. */
+type ChatRow = { key: string; aliases?: readonly string[]; estimate: number; draw: (place: RowPlace | undefined) => ReactNode };
+/** Where a row stands in a list that draws only the rows near its viewport; none in one that draws them all. */
+type RowPlace = LiHTMLAttributes<HTMLLIElement> & { ref: Ref<HTMLLIElement>; "data-index": number; style: CSSProperties };
+const NO_CHAT_ROWS: readonly ChatRow[] = [];
+
+/** How tall a message's row is taken to be before it is measured (`rowEstimate`), its head and the lines under it included. */
+function deskRowEstimate(row: DeskRow, headed: boolean, lined: boolean): number {
+  const body = row.kind === "segment" ? row.segment.rows.reduce((sum, one) => sum + rowEstimate(one), 0)
+    : row.kind !== "item" ? 28
+    : row.item.kind === "user" ? 24 + 24 * row.item.text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 60)), 0)
+    : row.item.kind === "ask" || row.item.kind === "approval" ? 160 : 32;
+  return body + (headed ? 40 : 0) + (lined ? 48 : 0);
+}
+
 /**
  * A thread's conversation (D-17, D-39, D-75, B7-B16; Doop page `가독성 (Slack처럼) 12-03`, ThreadMsg): the first post
  * whole with `답글 N` under it, then every message at the left with its writer's face, name and time but the operator's
@@ -1243,8 +1259,9 @@ function firstPost(first: { item: number; text: string; mentions: readonly DeskM
  * first saying how long it thought, a letter it sent as its band and a session it started as its line where they came;
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
+ * With `opens` only the rows near the viewport are drawn, by a session's conversation's own rule (`useDrawnRows`).
  */
-export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, opens, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1258,6 +1275,12 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   days?: boolean;
   /** What stands under messages: the lines of the threads started from them (contract B5). */
   lines?: MessageLines;
+  /**
+   * The list stands right in the box that scrolls (its parent, positioned), so only the rows near that box's viewport are drawn; `at` is the
+   * row it opens at, by its `data-scroll-anchor`, null for its foot. The box's owner follows the foot and holds the place
+   * (`useConversationFoot`). Without it every row is drawn.
+   */
+  opens?: { at: string | null };
   /** A message held by a finger, where a message's tools are a sheet (the phone): which one is raised now, and what a hold does. */
   hold?: MessageHold;
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
@@ -1334,12 +1357,17 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const shownIds = useMemo(() => new Set([...items.map((item) => item.id), ...(first ? [first.item] : [])]), [items, first]);
   const rowOf = (item: number) => (first?.item === item ? String(item) : deskItemRow(built.rows, item));
   const anchored = (key: string) => (list.current ? scrollAnchor(list.current, key) : null);
+  // Lit, the row is drawn wherever it stands, and is brought to the middle once it is.
+  const seeking = useRef<(() => void) | null>(null);
+  const bring = (key: string) => {
+    seeking.current?.();
+    light(key);
+    seeking.current = bringToMiddle(() => anchored(key));
+  };
+  useEffect(() => () => seeking.current?.(), []);
   const find = (item: number) => {
     const key = rowOf(item);
-    const row = key === null ? null : anchored(key);
-    if (key === null || !row) return;
-    scrollToItem(row, { block: "center" });
-    light(key);
+    if (key !== null) bring(key);
   };
   const goPress = goTo?.press ?? null;
   // The row a go from outside lit, until its fill ends: the go ends with it however it ends, faded, taken over by a
@@ -1367,8 +1395,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       return undefined;
     }
     going.current = key;
-    light(key);
-    return bringToMiddle(() => anchored(key));
+    bring(key);
+    return () => seeking.current?.();
   }, [goPress]);
   const foundEnd = (key: string) => setFound((now) => (now?.key === key ? null : now));
   const replyBy = posts?.bot ?? (hold ? (bot?.name ?? null) : null);
@@ -1655,78 +1683,160 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         return null;
     }
   };
+  // What stands over the messages: the first post, how many replies it has, the way to the ones before the page. It is drawn
+  // wherever the conversation is read, so a page read in under it leaves the messages being read where they were.
+  const top: ReactNode[] = [];
+  if (first && !runs.hidden.has(first.item) && runs.heads.has(first.item)) {
+    top.push(
+      <li key={first.item} className="relative isolate flex min-w-0 flex-col" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
+        <RunHeadLine head={runs.heads.get(first.item)!} size={size === "phone" ? "phone" : "desktop"} />
+        {lines?.under(first.item) ?? null}
+      </li>,
+    );
+  } else if (first && head && !runs.hidden.has(first.item)) {
+    if (days) top.push(<li key="~first-day"><DayCaption at={first.at_ms} className="px-lg" /></li>);
+    top.push(
+      <li key={first.item} className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
+        {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
+        <HeldMessage hold={hold} post={head}>
+        <ThreadMessage face={inWindow ? null : firstCall !== null && talk ? <BotFace bot={talk.faceOf(firstCall)} size="message" /> : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={firstCall !== null && talk ? tagged(talk.names(firstCall), { kind: "woke", n: 1 }, talk.deviceOf(firstCall)) : postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+          <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} mine={mineHere(first.author)} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
+          {lines?.under(first.item) ?? null}
+        </ThreadMessage>
+        </HeldMessage>
+      </li>,
+    );
+    if (first.replies > 0 && !inWindow) {
+      top.push(<li key="~replies" className="px-lg pt-md pb-xs"><RuleLine align="start" tone="count" data-desk-thread-count={String(first.replies)}>{t("desk.list.replies", { count: first.replies })}</RuleLine></li>);
+    }
+  }
+  if (earlier) top.push(<li key="~earlier" className="flex justify-center py-sm">{earlier}</li>);
+  const rows: ChatRow[] = [];
+  const push = (key: string, estimate: number, draw: ChatRow["draw"], aliases?: readonly string[]) => rows.push({ key, estimate, draw, aliases });
+  built.rows.forEach((row, index) => {
+    const by = writers[index]!;
+    const day = days ? dayOver(index) : null;
+    const { grouped, ends, at, head, timed } = groups[index]!;
+    // One key through a turn's end (`drawnKey`), so the line being read is never drawn again; its place and a quote find it by its own.
+    const key = drawnKey(row, handed);
+    if (day !== null) push(`~day-${key}`, 32, (place) => <li {...place} key={`~day-${key}`}><DayCaption at={day} className="px-lg" /></li>);
+    push(key, deskRowEstimate(row, by !== null && !grouped, under[index] !== null), (place) => {
+      const folded = row.kind === "item" && row.item.kind === "ask" && questionFolded(row.item, actions.questionFold);
+      const linked = links[index]!;
+      const held = heldPost(row);
+      const body = row.kind === "item" ? own(row.item, row.index, linked[0]!)
+        : row.kind === "segment" ? [...row.segment.rows.map((one, at) => {
+          const link = linked[at]!;
+          return (
+            // A step that joins the one before keeps its room inside the rail, so the rail runs on unbroken.
+            // The segment's last row grows to its message row's bottom, so a step there meets the next row's on the rail.
+            <div key={one.key} className={cn("flex min-w-0 flex-col", at === row.segment.rows.length - 1 && "grow", !link.above && GAP[one.gap])} data-thread-row={one.key}>
+              <TurnRow row={one} segment={row.segment} context={context} link={link} />
+            </div>
+          );
+        }), <ReadAloudMark key="reading" reply={row.segment.source.key} hint={inWindow} />]
+        : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
+        : row.kind === "turn_end" && row.source.end ? (
+          <div className="px-lg py-sm">
+            <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} />
+          </div>
+        )
+        : row.kind === "cut" ? <RunTrail run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+        // Its own key, `<reply>~trail`, which the reply's first row's key (its id) does not move.
+        : row.kind === "trail" ? <TrailLine summary={row.summary} open={row.open} onToggle={() => onToggle(`${row.source.key}~trail`)} size={railSize} />
+        : <DeskReply text={row.source.text} />;
+      return (
+        // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
+        // carry their own gaps.
+        <li {...place} key={key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED, place?.className)} style={{ ...raisedAt(hold, held?.item), ...place?.style }} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
+          {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
+          {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by, index)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
+        </li>
+      );
+    // A selection that starts in the first post reaches down from the first row.
+    }, [...(key === row.key ? [] : [row.key]), ...(index === 0 && first ? [String(first.item)] : [])]);
+  });
+  const dropped = threadRow?.reconnecting;
+  if (dropped) push("~dropped", 32, (place) => <li {...place} key="~dropped"><DropLine device={dropped.device} size={size === "phone" ? "phone" : "desktop"} /></li>);
+  const near = useRowsNearView(list, opens, rows, top.length, found?.key ?? null, lit?.list ?? null);
   return (
     <ChatSize.Provider value={size}>
     <BotWordNames.Provider value={botWords}>
     <PicturePreview>
-    <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead")} aria-label={t("desk.name")} data-desk-chat={items.length}>
-      {first && runs.hidden.has(first.item) ? null : first && runs.heads.has(first.item) ? (
-        <li className="relative isolate flex min-w-0 flex-col" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item}>
-          <RunHeadLine head={runs.heads.get(first.item)!} size={size === "phone" ? "phone" : "desktop"} />
-          {lines?.under(first.item) ?? null}
+    <ol ref={list} className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col", inWindow ? "text-body" : "py-sm text-subhead", near && "shrink-0")} onPointerDownCapture={near?.onTouch} onFocusCapture={near?.onTouch} aria-label={t("desk.name")} data-desk-chat={items.length}>
+      {top}
+      {near ? (
+        <li ref={near.field} role="none" className="relative shrink-0" style={{ height: near.height }} data-desk-chat-field="true">
+          <ol role="none">{near.drawn.map(({ index, place }) => rows[index]!.draw(place))}</ol>
         </li>
-      ) : first && head ? (
-        <>
-          {days ? <DayCaption at={first.at_ms} className="px-lg" /> : null}
-          <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
-            {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
-            <HeldMessage hold={hold} post={head}>
-            <ThreadMessage face={inWindow ? null : firstCall !== null && talk ? <BotFace bot={talk.faceOf(firstCall)} size="message" /> : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={firstCall !== null && talk ? tagged(talk.names(firstCall), { kind: "woke", n: 1 }, talk.deviceOf(firstCall)) : postName(first.author, mineHere(first.author))} at={first.at_ms} grouped={false} ends size={messageSize} mine={mineHere(first.author)} tools={posts ? quoteTools(head, posts, false) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
-              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} mine={mineHere(first.author)} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
-              {lines?.under(first.item) ?? null}
-            </ThreadMessage>
-            </HeldMessage>
-          </li>
-          {first.replies > 0 && !inWindow ? (
-            <li className="px-lg pt-md pb-xs"><RuleLine align="start" tone="count" data-desk-thread-count={String(first.replies)}>{t("desk.list.replies", { count: first.replies })}</RuleLine></li>
-          ) : null}
-        </>
-      ) : null}
-      {earlier ? <li className="flex justify-center py-sm">{earlier}</li> : null}
-      {built.rows.map((row, index) => {
-        const by = writers[index]!;
-        const day = days ? dayOver(index) : null;
-        const { grouped, ends, at, head, timed } = groups[index]!;
-        const folded = row.kind === "item" && row.item.kind === "ask" && questionFolded(row.item, actions.questionFold);
-        const linked = links[index]!;
-        const held = heldPost(row);
-        const body = row.kind === "item" ? own(row.item, row.index, linked[0]!)
-          : row.kind === "segment" ? [...row.segment.rows.map((one, at) => {
-            const link = linked[at]!;
-            return (
-              // A step that joins the one before keeps its room inside the rail, so the rail runs on unbroken.
-              // The segment's last row grows to its message row's bottom, so a step there meets the next row's on the rail.
-              <div key={one.key} className={cn("flex min-w-0 flex-col", at === row.segment.rows.length - 1 && "grow", !link.above && GAP[one.gap])} data-thread-row={one.key}>
-                <TurnRow row={one} segment={row.segment} context={context} link={link} />
-              </div>
-            );
-          }), <ReadAloudMark key="reading" reply={row.segment.source.key} hint={inWindow} />]
-          : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
-          : row.kind === "turn_end" && row.source.end ? (
-            <div className="px-lg py-sm">
-              <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} />
-            </div>
-          )
-          : row.kind === "cut" ? <RunTrail run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
-          // Its own key, `<reply>~trail`, which the reply's first row's key (its id) does not move.
-          : row.kind === "trail" ? <TrailLine summary={row.summary} open={row.open} onToggle={() => onToggle(`${row.source.key}~trail`)} size={railSize} />
-          : <DeskReply text={row.source.text} />;
-        const line = (
-          // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
-          // carry their own gaps.
-          <li key={drawnKey(row, handed)} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
-            {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={mineRow(row) ? postName(by.author, true) : nameOf(by, index)} at={at} grouped={grouped} ends={ends} size={messageSize} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} mine={mineRow(row)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
-          </li>
-        );
-        return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;
-      })}
-      {threadRow?.reconnecting ? <li><DropLine device={threadRow.reconnecting.device} size={size === "phone" ? "phone" : "desktop"} /></li> : null}
+      ) : rows.map((row) => row.draw(undefined))}
     </ol>
     </PicturePreview>
     </BotWordNames.Provider>
     </ChatSize.Provider>
   );
+}
+
+/** A list that draws every row holds none for a selection. */
+const NO_LIST: RefObject<HTMLOListElement | null> = { current: null };
+
+/**
+ * The rows of a conversation in its scroll box that are drawn, each with its place (`useDrawnRows`), or null for one that draws
+ * them all (no `opens`). Besides the rows near the viewport it keeps the one it opened at, a selection's, the lit ones, and any
+ * the reader pressed or put the keyboard in, so what they unfolded or typed there stands when they come back to it.
+ */
+function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: string | null } | undefined, given: readonly ChatRow[], above: number, quoted: string | null, hit: string | null) {
+  const on = opens !== undefined;
+  const [at] = useState(opens?.at ?? null);
+  const selected = useSelectedRows(on ? list : NO_LIST);
+  const [touched, setTouched] = useState<ReadonlySet<string>>(NO_OPEN);
+  const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...[quoted, hit, ...touched].flatMap((key) => (key === null ? [] : [[key, key] as const]))], [selected, quoted, hit, touched]);
+  // The rows' heights and places are laid out again only when the rows themselves changed, not each time they are drawn.
+  const shape = given.map((row) => `${row.key} ${row.estimate} ${row.aliases ?? ""}`).join("\n");
+  const rows = useMemo(() => (on ? given : NO_CHAT_ROWS), [on, shape]);
+  // The room the rows stand in, under what heads them, and where it starts in the scroll box. They stand from its own top, so
+  // what heads them growing or going moves them in the same layout a page's change does, before the reader's place is put back.
+  const field = useRef<HTMLLIElement>(null);
+  const [margin, setMargin] = useState(0);
+  const box = () => list.current?.parentElement ?? null;
+  const holder = useRef<ReturnType<typeof useDrawnRows> | null>(null);
+  // Before the list takes hold of its box (its effect is the next one): where the rows start in the box, and, the first time,
+  // where the box is about to stand, so the first paint draws the rows seen there.
+  useLayoutEffect(() => {
+    const scroller = box();
+    if (!on || !scroller || !field.current) return;
+    // The box is positioned, so this stands from its content's top wherever it is scrolled.
+    const top = field.current.offsetTop;
+    setMargin(top);
+    const { virtualizer, rowIndex } = holder.current!;
+    if (virtualizer.scrollElement) {
+      // What heads the rows changed height above the messages being read, which stay where they are.
+      if (top === margin || scroller.scrollTop < margin) return;
+      scroller.scrollTop += top - margin;
+      virtualizer.scrollOffset = (virtualizer.scrollOffset ?? 0) + top - margin;
+      return;
+    }
+    const opened = at === null ? undefined : rowIndex(at);
+    virtualizer.scrollOffset = opened === undefined ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+      : top + rows.slice(0, opened).reduce((sum, row) => sum + row.estimate, 0);
+  });
+  const near = useDrawnRows({ enabled: on, scroller: box, rows, estimate: useCallback((index: number) => rows[index]!.estimate, [rows]), keep, held: at, pad: 0, margin, followsEnd: false });
+  holder.current = near;
+  const { virtualizer, rowIndex } = near;
+  const height = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    if (on) box()?.dispatchEvent(new Event(CONVERSATION_RESIZED));
+  }, [on, height]);
+  if (!on) return null;
+  const onTouch = (event: { target: EventTarget }) => {
+    const key = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-scroll-anchor]")?.dataset.scrollAnchor : undefined;
+    if (key !== undefined) setTouched((now) => (now.has(key) ? now : new Set([...now].filter((one) => rowIndex(one) !== undefined)).add(key)));
+  };
+  const drawn = virtualizer.getVirtualItems().map(({ index, start }) => ({
+    index,
+    place: { ref: virtualizer.measureElement, "data-index": index, "aria-posinset": above + index + 1, "aria-setsize": above + rows.length, className: "absolute inset-x-0", style: { top: start - margin } } satisfies RowPlace,
+  }));
+  return { field, height, drawn, onTouch };
 }
 
 const NO_BOT_WORDS: readonly string[] = [];

@@ -47,7 +47,7 @@ import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { BackgroundEndLine, LiveToolLine, ThreadImage } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
-import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
+import { AT_END, useDrawnRows, useSelectedRows, type RowSpan } from "../conversation/drawn-rows";
 
 /** The agent's own todo list (ACP `plan`): each entry in its state, the current one in the working mark. */
 function AcpPlan({ entries }: { entries: readonly AcpPlanEntry[] }) {
@@ -316,46 +316,8 @@ function copiedWords(row: ConversationRow): string | null {
   return row.kind === "text" || row.kind === "progress" ? row.line.text : null;
 }
 
-/** How near an end of the conversation still counts as at it, in pixels. */
-const AT_END = 24;
-/** The rows drawn past each edge of the viewport, so a scroll shows drawn rows before the next are measured. */
-const OVERSCAN = 6;
 /** The room above the first row and below the last, `--spacing-md`. */
 const LIST_PAD = 12;
-
-/** A run of rows by their keys, both ends included; `null` reaches the conversation's first or last row. */
-type RowSpan = readonly [string | null, string | null];
-
-/**
- * The rows a selection in the conversation covers, by key, while one stands: a drag across messages, or one that
- * scrolled past the viewport, keeps every row between its ends drawn, so the browser copies all of it. An end outside
- * the conversation reaches its first or last row.
- */
-function useSelectedRows(box: RefObject<HTMLDivElement | null>): RowSpan | null {
-  const [span, setSpan] = useState<RowSpan | null>(null);
-  useEffect(() => {
-    const element = box.current;
-    if (!element) return undefined;
-    const document = element.ownerDocument;
-    const rowAt = (node: Node, edge: null): string | null => {
-      const at = node instanceof Element ? node : node.parentElement;
-      const row = at?.closest<HTMLElement>("[data-thread-row]");
-      return row && element.contains(row) ? row.dataset.threadRow! : edge;
-    };
-    const changed = () => {
-      const selection = document.getSelection();
-      let next: RowSpan | null = null;
-      if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
-        const range = selection.getRangeAt(0);
-        if (range.intersectsNode(element)) next = [rowAt(range.startContainer, null), rowAt(range.endContainer, null)];
-      }
-      setSpan((now) => (now?.[0] === next?.[0] && now?.[1] === next?.[1] && (now === null) === (next === null) ? now : next));
-    };
-    document.addEventListener("selectionchange", changed);
-    return () => document.removeEventListener("selectionchange", changed);
-  }, [box]);
-  return span;
-}
 
 /** What a press on a message's words still gives to the message: a chip, a box, a code block's `복사`. */
 const PRESSABLE = "a, button, input, textarea, select, label, [role='button'], [contenteditable='true']";
@@ -401,16 +363,9 @@ function useBrowserSelection(box: RefObject<HTMLDivElement | null>) {
   }, [box, surface]);
 }
 
-/** Whether a row's change of height moves the scroll by as much (`useThreadList`). */
-function keepsReadingPlace(item: VirtualItem, _delta: number, instance: Virtualizer<HTMLDivElement, Element>): boolean {
-  const top = (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
-  return instance.itemSizeCache.has(item.key) ? item.end <= top : item.start < top;
-}
-
 /**
- * The conversation's rows near its scroll viewport, and its scrolling (B25, issue 3101). Only the rows within a few of
- * the viewport are drawn, each measured as it is drawn and kept by its key while it is not; the rows of `keep` are
- * drawn wherever they stand (a selection, the lit question, the place being restored) and so is the foot.
+ * The conversation's rows near its scroll viewport (`useDrawnRows`), and its scrolling (B25, issue 3101). The rows of
+ * `keep` are drawn wherever they stand (a selection, the lit question, the place being restored) and so is the foot.
  *
  * While the operator is at its end, what the session writes next is brought into view; a page read in above, or a row
  * above the viewport changing height, leaves the rows they are reading where they were (`anchorTo: "end"`); reaching
@@ -426,40 +381,19 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const anchor = useRef<ScrollPlace | null>(kept);
   const atEnd = useRef(kept === null);
   const lastTop = useRef(0);
-  // Each row by its key and by its other keys (a run or a row of Views that grew at its start, a question by its call),
-  // so a reading place or a selection held on a key the row had follows it; built from the rows drawn now, no more.
-  const indexOf = useMemo(() => new Map(rows.map((row, index) => [row.key, index])), [rows]);
-  const aliasOf = useMemo(() => new Map(rows.flatMap((row) => (row.aliases ?? []).map((alias) => [alias, row.key] as const))), [rows]);
-  const rowIndex = useCallback((key: string) => indexOf.get(key) ?? indexOf.get(aliasOf.get(key) ?? ""), [indexOf, aliasOf]);
-  const held = anchor.current?.anchor ?? null;
-  const foot = rows.at(-1)?.kind === "foot" ? rows.length - 1 : null;
-  // Every row a span covers, as indexes; recomputed when the rows or the spans move, not on every scroll.
-  const drawn = useMemo(() => {
-    const spans = held === null ? keep : [...keep, [held, held] as const];
-    const indexes: number[] = foot === null ? [] : [foot];
-    for (const [from, to] of spans) {
-      const first = from === null ? 0 : rowIndex(from);
-      const last = to === null ? rows.length - 1 : rowIndex(to);
-      if (first === undefined || last === undefined) continue;
-      for (let index = Math.min(first, last); index <= Math.max(first, last); index += 1) indexes.push(index);
-    }
-    return indexes;
-  }, [keep, held, foot, rowIndex, rows.length]);
-  const rangeExtractor = useCallback((range: Range) => {
-    if (drawn.length === 0) return defaultRangeExtractor(range);
-    return [...new Set([...defaultRangeExtractor(range), ...drawn])].sort((a, b) => a - b);
-  }, [drawn]);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => ref.current,
-    estimateSize: useCallback((index: number) => rowEstimate(rows[index]), [rows]),
-    getItemKey: useCallback((index: number) => rows[index]?.key ?? index, [rows]),
-    rangeExtractor,
-    overscan: OVERSCAN,
-    paddingStart: LIST_PAD,
-    paddingEnd: LIST_PAD,
-    anchorTo: "end",
-    scrollEndThreshold: AT_END,
+  // On a phone, programmatic `scrollTop` writes during an active touch drag or momentum scroll cancel iOS WebKit momentum
+  // and cause visible stutter, so a row's new height moves the scroll only once the gesture settles.
+  const touching = useRef(false);
+  const { virtualizer, indexOf, aliasOf } = useDrawnRows({
+    scroller: () => ref.current,
+    rows,
+    estimate: useCallback((index: number) => rowEstimate(rows[index]), [rows]),
+    keep,
+    held: anchor.current?.anchor ?? null,
+    foot: rows.at(-1)?.kind === "foot" ? rows.length - 1 : null,
+    pad: LIST_PAD,
+    followsEnd: true,
+    still: (scrolling) => phone && (touching.current || scrolling),
   });
   // Which way the reader is reading the record, from their own input only (a wheel, a key, a drag or a touch): the list's
   // own scrolls (following the foot, holding a place as rows join or are measured, bringing a find's hit to the middle)
@@ -467,7 +401,6 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const heading = useRef<"older" | "newer" | null>(null);
   const steeredUntil = useRef(0);
   const pressed = useRef(false);
-  const touching = useRef(false);
   const lastHeight = useRef(0);
   const steer = (ms = STEER_MS) => {
     steeredUntil.current = Math.max(steeredUntil.current, performance.now() + ms);
@@ -495,21 +428,6 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     touching.current = false;
     steer(TOUCH_STEER_MS);
   };
-  // A row above the viewport that changes height (an image that arrives late, words that wrap again) moves the
-  // scroll by as much, whichever way the reader scrolls, so what they read stays put: a row measured for the first
-  // time when its top is above the viewport, a row measured again when the whole of it is. The library's own rule
-  // skips the second while scrolling up, which let the reading line move. On a phone, programmatic `scrollTop`
-  // writes during an active touch drag or momentum scroll cancel iOS WebKit momentum and cause visible stutter,
-  // so phone adjustments wait until the gesture settles.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
-    if (phone && (touching.current || instance.isScrolling)) return false;
-    return keepsReadingPlace(item, delta, instance);
-  };
-  // What the rows no longer hold (a page let go, a thread read anew) is forgotten, so the measured heights stay as
-  // many as the rows.
-  useEffect(() => {
-    for (const key of virtualizer.itemSizeCache.keys()) if (!indexOf.has(key as string)) virtualizer.itemSizeCache.delete(key);
-  }, [indexOf, virtualizer]);
   useLayoutEffect(() => {
     const box = ref.current;
     return () => {
