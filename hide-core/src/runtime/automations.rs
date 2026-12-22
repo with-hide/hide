@@ -913,9 +913,8 @@ impl Runtime {
     /// followed to its turn's end: the thread's body is then read in and
     /// kept (`desk_load_owed_bodies`), since the run reads it to its end.
     pub(super) fn automation_wakes(&self, thread: u64) -> bool {
-        self.automations.book.automations.iter().any(|automation| {
-            automation.bot_run.thread == Some(thread) && automation.active_run().is_some()
-        })
+        let mut automations = self.automations.book.automations.iter();
+        automations.any(|automation| automation.running_thread() == Some(thread))
     }
 
     /// The time the last run of automation `id` went for, from its report
@@ -1010,8 +1009,7 @@ impl Runtime {
             .book
             .automations
             .iter()
-            .filter(|automation| automation.active_run().is_some())
-            .filter_map(|automation| automation.bot_run.thread)
+            .filter_map(Automation::running_thread)
             .collect()
     }
 
@@ -1092,6 +1090,7 @@ impl Runtime {
         let day = run.due_unix_ms.unwrap_or(now);
         let state = &automation.bot_run;
         let room = self.desk_conversation_number(&bot.id);
+        let woken = state.thread;
         let post = super::desk::AutomationPost {
             bot: bot.id.clone(),
             thread: state.thread,
@@ -1153,7 +1152,7 @@ impl Runtime {
                 true
             }
             Err("desk_thread_gone") => {
-                self.thread_gone(key, now);
+                self.thread_gone(key, woken.unwrap_or_default(), now);
                 true
             }
             Err("desk_off") if self.desk_posts() == DeskPosts::Waking => false,
@@ -1187,7 +1186,7 @@ impl Runtime {
             return false;
         };
         let Some(turn) = self.desk_automation_turn(post.number, item) else {
-            self.thread_gone(key, now);
+            self.thread_gone(key, post.number, now);
             return true;
         };
         let moved = self.bot_run_turned(key, &post, item, turn, now);
@@ -1335,18 +1334,19 @@ impl Runtime {
         tells
     }
 
-    /// The thread run `key` wakes is gone (round-3 decision 7): the run
+    /// Thread `thread` of run `key` is gone (round-3 decision 7): the run
     /// ends stopped, and the automation stops quietly with the line that
     /// says why, its thread let go so turning it on again makes a new one.
-    fn thread_gone(&mut self, key: &RunKey, now: u64) {
+    /// One that writes to another bot since goes on there.
+    fn thread_gone(&mut self, key: &RunKey, thread: u64, now: u64) {
         let Some(automation) = self.automation_mut(&key.0) else {
             return;
         };
-        let Some(thread) = automation.bot_run.thread.take() else {
-            return;
-        };
-        if automation.on() {
-            automation.stop_for_person(PauseReason::ThreadDeleted, now);
+        if automation.bot_run.thread == Some(thread) {
+            automation.bot_run.thread = None;
+            if automation.on() {
+                automation.stop_for_person(PauseReason::ThreadDeleted, now);
+            }
         }
         if automation
             .active_run()
@@ -1376,17 +1376,20 @@ impl Runtime {
             .book
             .automations
             .iter()
-            .filter(|automation| automation.bot_run.thread == Some(thread))
+            .filter(|automation| {
+                [automation.bot_run.thread, automation.running_thread()].contains(&Some(thread))
+            })
             .map(|automation| {
-                let run = automation.active_run().map_or(0, |run| run.number);
-                (automation.id.clone(), run)
+                let running = automation.running_thread() == Some(thread);
+                let run = automation.active_run().filter(|_| running);
+                (automation.id.clone(), run.map_or(0, |run| run.number))
             })
             .collect();
         if keys.is_empty() {
             return;
         }
         for key in &keys {
-            self.thread_gone(key, now);
+            self.thread_gone(key, thread, now);
         }
         // The wait it held goes with it now (decision 24).
         self.sync_automation_waits(now);
@@ -1457,7 +1460,8 @@ impl Runtime {
             .automations
             .iter()
             .filter(|automation| !automation.done())
-            .filter_map(|automation| automation.bot_run.thread)
+            .flat_map(|automation| [automation.bot_run.thread, automation.running_thread()])
+            .flatten()
             .collect()
     }
 
