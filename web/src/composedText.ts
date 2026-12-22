@@ -4,105 +4,100 @@
 // xterm reads a finished composition one task after `compositionend`
 // (`CompositionHelper`), by which time other work may have run: a press on
 // another tab, a split, a project or the bot's room ends the composition and
-// takes the keyboard in one task, and xterm empties the textarea as it loses
-// the keyboard, so the last syllable was lost; and a page too busy to run that
-// task between two syllables read some of them twice, or, at the Enter behind
-// them, only the last. Composed text is sent from here instead, each
-// composition once: a task after it ends as xterm does, and before a key or
-// the loss of the keyboard that comes sooner. What xterm reads itself is
-// dropped, so this follows the two states of its helper exactly.
+// takes the keyboard a few milliseconds later, less than a busy page needs to
+// run that task, and xterm empties the textarea as it loses the keyboard, so
+// the last syllable was lost; and a page too busy to run it between two
+// syllables read some of them twice, or, at the Enter behind them, only the
+// last. Here the one method xterm reads composed text in is replaced, so xterm
+// never reads it: each composition is sent once, a task after it ends, and
+// before a key, a paste or the loss of the keyboard that comes sooner.
 
+import type { Terminal } from "@xterm/xterm";
 import type { Composing } from "./afterComposition";
+
+/** The parts of xterm's `CompositionHelper` this stands in for. It has no public name for any of them. */
+type Helper = {
+  /** Set by xterm at `compositionstart`: its composition view is drawn. */
+  _isComposing: boolean;
+  /** Has xterm's keydown end what is unsent before the key, and leave an input method's own keys alone. */
+  _isSendingComposition: boolean;
+  _compositionView: HTMLElement;
+  /** Ends the composition: at `compositionend` with `wait`, for a key that comes ahead of it without. */
+  _finalizeComposition(wait: boolean): void;
+};
+
+function compositionHelper(term: Terminal): Helper {
+  const helper = (term as unknown as { _core?: { _compositionHelper?: Partial<Helper> } })._core?._compositionHelper;
+  if (typeof helper?._finalizeComposition !== "function" || typeof helper._isComposing !== "boolean" || typeof helper._isSendingComposition !== "boolean" || !helper._compositionView) {
+    throw new Error("xterm's CompositionHelper changed: composedText.ts has to be read against it");
+  }
+  return helper as Helper;
+}
 
 /** A composition not sent yet: where it begins in the textarea, and where its text goes. */
 type Unsent<Target> = { at: number; target: Target };
 
-/** The keys xterm leaves a composition open for: Shift, Control, Alt, CapsLock and the input method's own. */
-const LEAVES_OPEN = new Set([16, 17, 18, 20, 229]);
-
 export type ComposedText = {
-  /** Before xterm handles a keydown: one that ends the composition for it sends the text first. */
-  beforeKey(event: KeyboardEvent): void;
-  /** As xterm sends a key itself: its read of a composition came before this, or not at all. */
-  xtermsKey(): void;
-  /** Whether `data` from xterm is its own read of composed text, to be dropped. */
-  xtermsRead(data: string): boolean;
-  /** Sends everything not sent yet and ends an open composition: the terminal is losing the keyboard. */
+  /** Sends everything not sent yet and ends an open composition: the textarea is about to be emptied. */
   leave(): void;
 };
 
 /**
- * Follows what is composed in a terminal's textarea `area` for the life of the
- * terminal. `take` names where input goes now: asked as a composition starts,
- * so a syllable begun before ⌘T still goes to the pane it was typed in.
- * Added after xterm's own listeners, so each task here runs right after xterm's.
+ * Sends what is composed in an opened terminal, for its life. `take` names
+ * where input goes now: asked as a composition starts, so a syllable begun
+ * before ⌘T still goes to the pane it was typed in. `state.commitPending` is
+ * kept true while a composition has ended and is not sent.
  */
 export function followComposition<Target>(
+  term: Terminal,
   area: HTMLTextAreaElement,
   state: Composing,
   take: () => Target,
   send: (target: Target, text: string) => void,
 ): ComposedText {
-  /** In the order composed; the last is still open while `open`. */
+  const helper = compositionHelper(term);
+  /** In the order composed; the last is still open while xterm is composing. */
   const unsent: Unsent<Target>[] = [];
-  let open = false;
   /** How much of the textarea a key or a leave has sent, for an input method that ends its composition only later. */
   let sentTo = 0;
-  let readDue = false;
+  const settle = () => {
+    state.commitPending = unsent.length > (helper._isComposing ? 1 : 0);
+    helper._isSendingComposition = state.commitPending;
+  };
   /** Sends every composition, or those up to `last`. */
   const flush = (last?: Unsent<Target>) => {
     for (let next = unsent.shift(); next; next = unsent.shift()) {
       const text = area.value.slice(next.at, unsent[0]?.at);
       if (text) send(next.target, text);
-      if (next === last) return;
+      if (next === last) break;
     }
-    sentTo = area.value.length;
+    if (unsent.length === 0) sentTo = area.value.length;
+    settle();
   };
   area.addEventListener("compositionstart", () => {
     unsent.push({ at: area.value.length, target: take() });
-    open = true;
   });
-  area.addEventListener("compositionend", () => {
+  helper._finalizeComposition = (wait) => {
+    const open = helper._isComposing;
+    helper._compositionView.classList.remove("active");
+    helper._isComposing = false;
+    if (!wait) return flush();
     if (!open) unsent.push({ at: Math.min(sentTo, area.value.length), target: take() });
-    open = false;
+    settle();
+    // The textarea may hold the final text only once this event is over.
     const ended = unsent.at(-1)!;
-    state.commitPending = true;
     setTimeout(() => {
-      state.commitPending = false;
       if (unsent.includes(ended)) flush(ended);
     }, 0);
-  });
+  };
   return {
-    beforeKey(event) {
-      if (LEAVES_OPEN.has(event.keyCode) || !(open || state.commitPending)) return;
-      flush();
-      open = false;
-      state.commitPending = false;
-      // xterm now reads the composition too, once, in this same keydown,
-      // unless its own late read has just run and only the send here had not.
-      readDue = true;
-    },
-    xtermsKey() {
-      readDue = false;
-    },
-    xtermsRead(data) {
-      if (readDue) {
-        readDue = false;
-        return true;
-      }
-      // Anything else xterm sends meanwhile, such as a reply to the program, is not in the textarea.
-      return state.commitPending && area.value.includes(data);
-    },
     leave() {
       if (unsent.length === 0) return;
+      // The browser ends no composition whose text is gone, and whoever else follows it would wait for its end.
+      if (helper._isComposing) area.dispatchEvent(new CompositionEvent("compositionend"));
       flush();
       area.value = "";
       sentTo = 0;
-      // The browser ends no composition whose text is gone, and xterm would go on drawing it over the screen.
-      if (open) {
-        open = false;
-        area.dispatchEvent(new CompositionEvent("compositionend"));
-      }
     },
   };
 }

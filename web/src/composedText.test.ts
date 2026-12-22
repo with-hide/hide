@@ -193,7 +193,7 @@ it("a syllable begun by the key that ends the one before it goes only once it is
   expect(sent.map(([, text]) => text)).toEqual(["한", "글"]);
 });
 
-it("syllables ended before xterm's task runs all go ahead of the Enter behind them", async () => {
+it("syllables ended before any task runs all go ahead of the Enter behind them", async () => {
   const area = terminal("w1:p1");
   for (const syllable of "가나다") quickly(area, syllable);
   area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
@@ -201,17 +201,53 @@ it("syllables ended before xterm's task runs all go ahead of the Enter behind th
   expect(sent.map(([, text]) => text).join("")).toBe("가나다\r");
 });
 
-it("a syllable ended between two of xterm's late reads is sent once", async () => {
-  const area = terminal("w1:p1");
-  quickly(area, "가");
-  await Promise.resolve();
-  quickly(area, "나");
-  vi.advanceTimersToNextTimer();
-  vi.advanceTimersToNextTimer();
-  vi.advanceTimersToNextTimer();
-  quickly(area, "다");
-  await vi.advanceTimersByTimeAsync(5);
-  expect(sent.map(([, text]) => text).join("")).toBe("가나다");
+/** Collects the tasks queued from here on, so one runs at a time: fake timers run all that are due together, and a browser may handle an input between any two. */
+function queued() {
+  const tasks: (() => void)[] = [];
+  const queue = vi.spyOn(globalThis, "setTimeout").mockImplementation(((task: () => void) => tasks.push(task)) as never);
+  return {
+    run: (most = Infinity) => { for (let ran = 0; ran < most && tasks.length > 0; ran += 1) tasks.shift()!(); },
+    restore: () => queue.mockRestore(),
+  };
+}
+const press = (area: HTMLTextAreaElement, key: string, keyCode: number, more: KeyboardEventInit = {}) => area.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, keyCode, bubbles: true, ...more }));
+
+it("two syllables and an Enter go once each, in order, whichever tasks run between them", () => {
+  const heard: string[] = [];
+  for (let first = 0; first <= 4; first += 1) for (let second = 0; second <= 4; second += 1) {
+    const area = terminal("w1:p1");
+    const tasks = queued();
+    quickly(area, "가");
+    tasks.run(first);
+    quickly(area, "나");
+    tasks.run(second);
+    press(area, "Enter", 13);
+    tasks.run();
+    tasks.restore();
+    heard.push(sent.splice(0).map(([, text]) => text).join(""));
+    detach.pop()!();
+  }
+  expect(heard).toEqual(Array(25).fill("가나\r"));
+});
+
+it("a paste goes behind the text composed before it, and one much later is kept whole, whichever tasks run between them", () => {
+  const paste = (area: HTMLTextAreaElement, text: string) => area.dispatchEvent(Object.assign(new Event("paste", { bubbles: true }), { clipboardData: { getData: () => text } }));
+  for (let ran = 0; ran <= 4; ran += 1) {
+    const area = terminal("w1:p1");
+    const tasks = queued();
+    quickly(area, "글");
+    tasks.run(ran);
+    // The pasted text is already in the line, as a copied word is.
+    paste(area, "글");
+    quickly(area, "말");
+    tasks.run(ran);
+    press(area, "Meta", 91, { metaKey: true });
+    tasks.run();
+    paste(area, "말");
+    tasks.restore();
+    expect(sent.splice(0).map(([, text]) => text), `${ran} tasks`).toEqual(["글", "글", "말", "말"]);
+    detach.pop()!();
+  }
 });
 
 it("a key that ends a composition ahead of the input method sends it once, and what is composed on after it", async () => {
@@ -234,19 +270,4 @@ it("an ordinary key whose letter is already in the line reaches the program behi
   for (const key of ["a", "b"]) area.dispatchEvent(new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), bubbles: true }));
   await vi.advanceTimersByTimeAsync(5);
   expect(sent.map(([, text]) => text)).toEqual(["글", "a", "b"]);
-});
-
-it("a key that falls between xterm's late read and the send behind it reaches the program after the text", async () => {
-  const area = terminal("w1:p1");
-  await compose(area, "글");
-  // Fake timers run every task due at one time together; a browser may handle a key between two.
-  const tasks: (() => void)[] = [];
-  const queue = vi.spyOn(globalThis, "setTimeout").mockImplementation(((task: () => void) => tasks.push(task)) as never);
-  end(area);
-  queue.mockRestore();
-  tasks.shift()!();
-  area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
-  for (const task of tasks) task();
-  expect(tasks).toHaveLength(1);
-  expect(sent.map(([, text]) => text)).toEqual(["글", "\r"]);
 });

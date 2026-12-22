@@ -1512,11 +1512,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
     // An input method's key outside a composition sends its change from
     // `inputMethodEdits`; xterm's own read of it would send the whole line.
-    if (!action) {
-      if (instance.inputMethod?.takes(event, instance.commitPending)) return false;
-      instance.composed?.beforeKey(event);
-      return true;
-    }
+    if (!action) return !instance.inputMethod?.takes(event, instance.commitPending);
     event.preventDefault();
     if (action.kind === "bytes") {
       send(action.bytes);
@@ -1552,9 +1548,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       setKept(instance, null);
     } else if (instance.selection) instance.selection.drawn = null;
   });
-  term.onKey(() => instance.composed?.xtermsKey());
   term.onData((data) => {
-    if (instance.composed?.xtermsRead(data)) return;
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
     // A reply to the program goes at once while composed text is still to
     // come; a key joins the input already waiting behind that text, with no
@@ -1618,14 +1612,14 @@ export function attachTerminal(
     const area = shown.term.textarea;
     if (!area) throw new Error(`pane ${paneId}'s terminal opened without its input textarea`);
     shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
-    shown.composed = followComposition(area, shown, () => takeKeyPayload(shown.paneId), (target, text) => {
+    shown.composed = followComposition(shown.term, area, shown, () => takeKeyPayload(shown.paneId), (target, text) => {
       // A pane that closed takes its unfinished syllable with it: closing it
       // was the operator's own act, and a key to it would read as lost.
       if (!target || ("pane_id" in target && !shown.host && !attachedPaneIds().includes(target.pane_id))) return;
       dispatchKey(shown, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
     });
-    // On the way down, before xterm's own blur listener empties the textarea.
-    shown.element.addEventListener("blur", () => shown.composed?.leave(), { capture: true });
+    // On the way down, before xterm's own listener for either empties the textarea.
+    for (const type of ["blur", "paste"]) shown.element.addEventListener(type, () => shown.composed?.leave(), { capture: true });
     shown.renderer = loadTerminalRenderer(shown.term, (reason) => {
       if (probeEnabled()) useShellStore.getState().noteDiagnostic(`terminal.renderer pane=${paneId} mode=dom reason=${reason}`);
     });
