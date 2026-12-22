@@ -9,10 +9,11 @@
 //! PTY reader only marks them changed, and the watch's writer reads them at
 //! most once per [`MIN_FACTS_INTERVAL`] and sends them only when they differ
 //! from the last it sent. Nothing wakes the writer of a pane whose program
-//! is quiet, so an idle pane sends nothing. The first facts on a watch, and
-//! the facts after each rule set it is given, are sent whatever they are, so
-//! a node that knows nothing yet, or that changed which rules fit, hears the
-//! pane at once.
+//! is quiet, except to ask again what a read could not settle
+//! ([`LINE_EDITING_RECHECK`], [`UNREAD_RECHECK_MAX`]), so an idle pane sends
+//! nothing. The first facts on a watch, and the facts after each rule set it
+//! is given, are sent whatever they are, so a node that knows nothing yet, or
+//! that changed which rules fit, hears the pane at once.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::Sender;
@@ -46,6 +47,14 @@ pub const LINE_EDITING_RECHECK: Duration = Duration::from_millis(100);
 /// `AGENT_START_DEADLINE`), after which the start has ended either way and
 /// the mode is read again at the program's next output.
 pub const LINE_EDITING_RECHECK_FOR: Duration = Duration::from_secs(120);
+
+/// The longest wait before a foreground the system could not say is read
+/// again while the pane is quiet. The first such read is made after
+/// [`LINE_EDITING_RECHECK`] and each later one after as long again as the
+/// spell has lasted, so one failed read is made up for at once, while a
+/// hundred panes whose reads keep failing cost ten reads a second between
+/// them. A pane whose foreground is read is never read on a timer for it.
+pub const UNREAD_RECHECK_MAX: Duration = Duration::from_secs(10);
 
 /// What a watch's writer has to do: messages to send first, then the facts
 /// when they may have changed.
@@ -282,8 +291,9 @@ enum Job {
     Read {
         owed: bool,
     },
-    /// Nothing changed by the time the terminal's line editing is asked
-    /// again ([`LINE_EDITING_RECHECK`]).
+    /// Nothing changed by the time the terminal's line editing, or a
+    /// foreground the last read could not say, is asked again
+    /// ([`LINE_EDITING_RECHECK`], [`UNREAD_RECHECK_MAX`]).
     Recheck,
 }
 
@@ -301,13 +311,23 @@ impl FactsWriter {
         // The program that holds the terminal while it edits lines and since
         // when, so its line editing is asked again for a bounded time.
         let mut editing: Option<(u32, Instant)> = None;
-        // Whether the last read could not say what holds the terminal, so
-        // the log has it once per spell.
-        let mut was_unread = false;
+        // Since when no read could say what holds the terminal. The log has
+        // each spell's start and end, and the facts are read again without
+        // the pane changing, since a program that waits for keys writes
+        // nothing that would have them read.
+        let mut unread_since: Option<Instant> = None;
         loop {
-            let recheck = editing
-                .filter(|(_, since)| since.elapsed() < LINE_EDITING_RECHECK_FOR)
-                .map(|_| Instant::now() + LINE_EDITING_RECHECK);
+            let recheck = match unread_since {
+                Some(since) => Some(
+                    since
+                        .elapsed()
+                        .clamp(LINE_EDITING_RECHECK, UNREAD_RECHECK_MAX),
+                ),
+                None => editing
+                    .filter(|(_, since)| since.elapsed() < LINE_EDITING_RECHECK_FOR)
+                    .map(|_| LINE_EDITING_RECHECK),
+            }
+            .map(|wait| Instant::now() + wait);
             let owed = match self.next_job(next, recheck) {
                 Job::Send(message) => {
                     let closing = matches!(message, HolderMessage::Closed(_));
@@ -316,6 +336,7 @@ impl FactsWriter {
                     }
                     continue;
                 }
+                Job::Recheck if unread_since.is_some() => false,
                 Job::Recheck => {
                     let sent = last.as_ref().and_then(|facts| facts.line_editing);
                     let program = editing.map(|(pid, _)| pid);
@@ -333,18 +354,24 @@ impl FactsWriter {
                     Ok(program) => (program, None),
                     Err(unread) => (None, Some(unread)),
                 };
-            if let Some(unread) = unread
-                && !was_unread
-            {
-                self.log.event(
+            match (unread, unread_since) {
+                (Some(unread), None) => self.log.event(
                     "holder.foreground_unread",
                     &[
                         ("generation", self.generation.into()),
                         ("reason", unread.reason().into()),
                     ],
-                );
+                ),
+                (None, Some(since)) => self.log.event(
+                    "holder.foreground_read_again",
+                    &[
+                        ("generation", self.generation.into()),
+                        ("unread_ms", (since.elapsed().as_millis() as u64).into()),
+                    ],
+                ),
+                _ => {}
             }
-            was_unread = unread.is_some();
+            unread_since = unread.map(|_| unread_since.unwrap_or_else(Instant::now));
             if !self.program_package
                 && let Some(program) = &mut program
             {
@@ -514,7 +541,7 @@ impl WatchConnection {
 
 #[cfg(test)]
 mod tests {
-    use hide_holder_protocol::Size;
+    use hide_holder_protocol::{Capability, CloseReason, Size, read_watch_holder};
 
     use super::*;
 
@@ -717,6 +744,58 @@ mod tests {
         assert_eq!(set_rules(&rules, 0, None), None);
         assert_eq!(set_rules(&rules, 1, None), Some(true));
         assert_eq!(set_rules(&rules, 1, json), Some(false));
+    }
+
+    /// An agent that drew its screen and waits for keys writes nothing more.
+    /// A read that could not say what holds the terminal just then is made
+    /// again without the pane changing: kept as the last word, it left the
+    /// agent starting on its row until its start's deadline. Each further
+    /// failure doubles the wait, so four take at least 800 ms.
+    #[test]
+    fn a_foreground_the_system_could_not_say_is_read_again_while_the_pane_is_quiet() {
+        let shell = std::process::id();
+        let reads = std::sync::atomic::AtomicU32::new(0);
+        let wake = Arc::new(Wake::default());
+        let writer = FactsWriter {
+            generation: 1,
+            wake: wake.clone(),
+            pane: Arc::new(pane()),
+            rules: SharedRules::default(),
+            shell,
+            program_package: false,
+            group: Box::new(move || {
+                match reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                    0..4 => Err(Unknown::Unreadable),
+                    _ => Ok(shell),
+                }
+            }),
+            line_editing: None,
+            foreground_unread: true,
+            alternate_screen: false,
+            program_status: false,
+            log: Log::open(None, "p").unwrap(),
+        };
+        let (mut node, stream) = LocalStream::pair().unwrap();
+        node.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let shutdown = stream.shutdown_handle();
+        let (written, _ended) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        wake.owe();
+        let serving = std::thread::spawn(move || writer.serve(stream, &shutdown, &written));
+        let mut unread = || match read_watch_holder(&mut node, &[Capability::ForegroundUnread]) {
+            Ok(HolderMessage::Facts(facts)) => facts.foreground_unread,
+            other => panic!("the watch sent {other:?}"),
+        };
+        let sent = [unread(), unread()];
+        let took = started.elapsed();
+        wake.send(HolderMessage::Closed(Closed::new(
+            CloseReason::TakenOver,
+            "the test ended",
+        )));
+        serving.join().unwrap();
+        assert_eq!(sent, [Some(true), Some(false)]);
+        assert!(took >= Duration::from_millis(800), "read again in {took:?}");
     }
 
     #[test]
