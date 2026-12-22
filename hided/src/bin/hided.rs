@@ -68,6 +68,9 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(2);
     }
+    if let Some(minute) = hided::env::fixture_minute_ms() {
+        hide_core::minute::set_fixture_minute(minute);
+    }
     let result = run(role);
     // Before every exit below, so the records queued last reach the log.
     hide_core::diagnostics::drain();

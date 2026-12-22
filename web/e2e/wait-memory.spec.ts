@@ -3,6 +3,8 @@
 // (ADR 0020). A worker's `hide wait memory 4GB` waits while 2 GB are
 // available and puts it to sleep at its next rest, its row saying what it
 // waits on; 6 GB at normal pressure ends it and its notice wakes the worker.
+// The core keeps a short minute (`shortMinute`), so each pass is waited for
+// without a real one.
 // Its plain `hide wait memory` then waits at warning beside a mission's
 // waiting node on `{"memory": "4GB"}`, which says it cannot read the memory
 // available while the machine gives none; at normal pressure with 6 GB the
@@ -17,10 +19,10 @@ import { agentIn, chooseCoreLanguage, closePane, withControl } from "./daemon-ac
 import { startFixture } from "./engine-fixture";
 import { spawnChild } from "./fixture-agents";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
-import { startHided, type Daemon } from "./hided-fixture";
+import { FIXTURE_MINUTE_MS, shortMinute, startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 
-test.describe.configure({ timeout: 420_000 }); // wait-ok: the minute sleep pass, the 15 s pressure read and the D1 minute, each waited for below
+test.describe.configure({ timeout: 180_000 }); // wait-ok: two agent starts, the short minute's passes and the D1 minute, each waited for below
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
 type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
@@ -68,7 +70,7 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
   reading("level=normal available_gb=2");
   let daemon: Daemon | null = null;
   try {
-    daemon = await startHided(fixture, "wait-memory", undefined, { HIDE_TEST_MEMORY_PRESSURE_FILE: pressure });
+    daemon = await startHided(fixture, "wait-memory", undefined, { HIDE_TEST_MEMORY_PRESSURE_FILE: pressure, ...shortMinute(fixture) });
     const live = daemon;
     const [lead, beside] = fixture.panes;
     await withControl(live, (control) => closePane(control, beside));
@@ -88,18 +90,18 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
     await enterWorkspace(page, "fixture");
     await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the fixture daemon's first snapshot drawing the lead pane
 
-    // A wait is taken once the machine's first reading lands, within 15 s; before it the machine is unread and the wait refused.
+    // A wait is taken once the machine's first reading lands; before it the machine is unread and the wait refused.
     let made: Answer = { ok: false };
     await expect.poll(async () => {
       made = await answer(worker, ["wait", "memory", "4GB", "--for", "2h"]);
       return made.ok ? "taken" : made.error?.code ?? JSON.stringify(made);
-    }, { timeout: 40_000, intervals: [2_000] }).toBe("taken"); // wait-ok: the machine's first 15 s memory reading
+    }, { timeout: 40_000, intervals: [250] }).toBe("taken"); // wait-ok: the machine's first memory reading
     expect(made.value?.target).toEqual({ memory: "4GB" });
     expect(made.value?.words).toBe("free memory · 4GB available");
     expect(made.value?.ended, "with 2 GB available the wait does not end at once").toBeUndefined();
 
     // At rest and off the operator's screen, the waiting worker sleeps within the minute pass.
-    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [2_000] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
+    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
     // The worker is the lead's child, folded under its row until shown.
     await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
     // The sleeping row says what it waits on in its hover card, beside its moon.
@@ -119,13 +121,15 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
 
     // 6 GB at normal pressure ends the wait as met, and its notice wakes the worker into its own conversation.
     reading("level=normal available_gb=6");
-    await expect.poll(ended, { message: records(), timeout: 60_000 }).toBe(1); // wait-ok: the next 15 s reading and the 10 s wait tick that ends the wait
-    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [2_000] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
+    await expect.poll(ended, { message: records(), timeout: 60_000 }).toBe(1); // wait-ok: the next reading and the wait tick that ends the wait
+    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [500] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
     await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
 
     // At warning the worker's plain wait waits, and so does the Conductor's sized waiting node beside it.
     reading("level=warning available_gb=6");
     await expect.poll(async () => JSON.stringify((await answer(worker, ["wait", "memory"])).value), { timeout: 40_000 }).not.toContain('"ended"'); // wait-ok: the warning reading reaching the core before the wait is made
+    // A wait asked for before that reading ended at once and is counted here.
+    const endedBefore = ended();
     await expect.poll(async () => (await conductor(["mission", "create", "--title", "메모리 기다려 빌드"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core's first read of this machine's projects
     await ok(conductor, ["mission", "plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
       { key: "room", title: "빌드 전 메모리", kind: "wait", wait: { memory: "4GB" } },
@@ -146,25 +150,25 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
 
     // A reading with no memory available: still waiting, and the card and `mission show` say the machine cannot give it.
     reading("level=warning");
-    await expect(card.locator('[data-wait-unread="available"]')).toContainText("쓸 수 있는 메모리를 읽을 수 없음", { timeout: 40_000 }); // wait-ok: the next 15 s reading reaching the card
+    await expect(card.locator('[data-wait-unread="available"]')).toContainText("쓸 수 있는 메모리를 읽을 수 없음", { timeout: 40_000 }); // wait-ok: the next reading reaching the card
     await card.screenshot({ path: test.info().outputPath("wait-memory-node-unread-ko.png") });
     await withControl(live, (control) => chooseCoreLanguage(control, "en"));
     await expect(card.locator('[data-wait-unread="available"]')).toContainText("can't read available memory", { timeout: 20_000 }); // wait-ok: the card drawn again in the core's new language
     await card.screenshot({ path: test.info().outputPath("wait-memory-node-unread.png") });
     await expect.poll(shown, { timeout: 20_000 }).toMatch(/room · working.*cannot read available memory/); // wait-ok: the same reading in the mission view
     // The worker sleeps on its plain wait meanwhile.
-    await expect.poll(lifecycle, { message: `the waiting worker sleeps again; ${records()}`, timeout: 150_000, intervals: [2_000] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
+    await expect.poll(lifecycle, { message: `the waiting worker sleeps again; ${records()}`, timeout: 150_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
     await hover("waiting for free memory", "wait-memory-worker-asleep-plain");
 
     // Normal with 6 GB: the worker's older plain wait goes first, the node a minute later, and its Conductor is told.
     reading("level=normal available_gb=6");
-    await expect.poll(ended, { message: records(), timeout: 60_000 }).toBe(2); // wait-ok: the next 15 s reading and the 10 s wait tick
-    await expect.poll(shown, { timeout: 120_000, intervals: [2_000] }).toMatch(/room · done/); // wait-ok: the D1 minute since the worker's release
+    await expect.poll(ended, { message: records(), timeout: 60_000 }).toBe(endedBefore + 1); // wait-ok: the next reading and the wait tick
+    await expect.poll(shown, { timeout: 120_000, intervals: [500] }).toMatch(/room · done/); // wait-ok: the D1 minute since the worker's release
     const settled = diagnostics(live, '"mission.wait_settled"').filter((record) => record.node === "room" && record.outcome === "memory_free");
     expect(settled.length, records()).toBe(1);
-    const releases = diagnostics(live, '"wait.memory_released"').map((record) => Number(record.at_unix_ms));
-    expect(releases.length, records()).toBe(3);
-    expect(releases[2]! - releases[1]!).toBeGreaterThanOrEqual(60_000);
+    const [workerRelease, nodeRelease] = diagnostics(live, '"wait.memory_released"').slice(-2);
+    expect([workerRelease?.waiter, nodeRelease?.waiter], records()).toEqual([expect.stringMatching(/^wait-/), expect.stringMatching(/^mission-/)]);
+    expect(Number(nodeRelease!.at_unix_ms) - Number(workerRelease!.at_unix_ms)).toBeGreaterThanOrEqual(FIXTURE_MINUTE_MS);
     await expect.poll(async () => (await conductor(["inbox"])).out, { timeout: 60_000 }).toContain("The wait for free memory · 4GB available is met"); // wait-ok: the Conductor's status cell for the met node
     await expect(card).toHaveAttribute("data-node-status", "done", { timeout: 20_000 }); // wait-ok: the card's done after the snapshot carries it
     await card.screenshot({ path: test.info().outputPath("wait-memory-node-done.png") });

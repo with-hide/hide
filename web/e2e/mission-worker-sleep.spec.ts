@@ -4,7 +4,8 @@
 // wakes it into the same conversation and then rings, the operator's pane
 // keeps the focus throughout, the worker's node finishing puts it to sleep
 // again without the hours, and the request still pending does not wake it a
-// second time. B12 (no sleep again after a wake) is the runtime test's.
+// second time. B12 (no sleep again after a wake) is the runtime test's. The
+// core keeps a short minute (`shortMinute`).
 
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
@@ -14,7 +15,7 @@ import { agentIn, closePane, corePaneFocus, tabOfPane, withControl } from "./dae
 import { startFixture } from "./engine-fixture";
 import { spawnChild } from "./fixture-agents";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
-import { startHided, type Daemon } from "./hided-fixture";
+import { FIXTURE_MINUTE_MS, shortMinute, startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 import { chord } from "./chords";
 import { quietFor } from "./wait";
@@ -64,7 +65,7 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
   const fixture = await startFixture({ family: true });
   let daemon: Daemon | null = null;
   try {
-    daemon = await startHided(fixture, "mission-worker-sleep");
+    daemon = await startHided(fixture, "mission-worker-sleep", undefined, shortMinute(fixture));
     const [lead, beside] = fixture.panes;
     const live = daemon;
     // The Conductor is alone in its project, as a mission's lead is: its one worker is spawned below.
@@ -119,7 +120,7 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     expect(JSON.stringify(report)).toContain('"state":"pending"');
     const reportId = (report.value as { id: string }).id;
     const sleepRecords = () => JSON.stringify(diagnostics(live, "agent_sleep.").slice(-12));
-    await quietFor(page, 8_000, "a report letter starts no wake; a request starts one within a tick");
+    await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a report letter starts no wake in a tick nor at two minute passes; a request starts one within a tick");
     expect(await asleep(), `a report wakes no one; ${sleepRecords()}`).toBe(true);
 
     // B2, B5: a request wakes it into the same conversation; the operator's pane keeps the focus.
@@ -153,15 +154,15 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     await ok(conductor, ["mission", "plan", "--json", JSON.stringify({ scope: "pr", nodes: [{ key: "fix", title: "리뷰 수정", kind: "change", delivery: "pr", criteria: ["지적이 고쳐졌다"] }] })]);
     await ok(conductor, ["mission", "start"]);
     await ok(conductor, ["mission", "node", "fix", "--status", "working", "--agent-id", worker.id, "--line", "고치는 중"]);
-    await quietFor(page, 5_000, "a working node marks no one; a finish marks its worker at once");
+    await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a working node marks no one, so two minute passes sleep no one; a finish marks its worker at once");
     expect(await asleep(), `a working node sleeps no one; ${sleepRecords()}`).toBe(false);
     await ok(conductor, ["mission", "node", "fix", "--status", "dropped"]);
-    await expect.poll(asleep, { message: `the finished node's worker sleeps within the minute pass; ${sleepRecords()}`, timeout: 150_000, intervals: [2_000] }).toBe(true);
+    await expect.poll(asleep, { message: `the finished node's worker sleeps within the minute pass; ${sleepRecords()}`, timeout: 150_000, intervals: [500] }).toBe(true);
     const missionSleeps = diagnostics(live, '"agent_sleep.ending"').filter((record) => record.pane_id === worker.pane && record.trigger === "mission");
     expect(missionSleeps.length, `the node's finish put it to sleep; ${sleepRecords()}`).toBeGreaterThan(0);
     // The request still pending woke it once already, so it does not wake it again.
     expect(await show(requestId), "the request is still pending, so only the once rule keeps the worker asleep").toContain('"state":"pending"');
-    await quietFor(page, 10_000, "a pending letter's wake starts within a tick of the sleep landing");
+    await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a pending letter's wake starts within a tick of the sleep landing, and each minute pass queues the wakes again");
     expect(await asleep(), `a letter wakes its recipient once; ${sleepRecords()}`).toBe(true);
     expect(letterWakes()).toBe(1);
     // The Conductor itself never sleeps for its mission.

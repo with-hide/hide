@@ -14,20 +14,20 @@ use std::time::Duration;
 use hide_node_link::memory::{MemoryPressure, PressureAnswer};
 use hide_node_link::protocol::Call;
 
-use crate::agent_sleep::DECISION_INTERVAL_MS;
+use crate::minute::{MINUTE_MS, minute_ms};
 use crate::node_access::{NodeLink, call_as};
 use crate::waits::{MemoryAsk, MemoryValue};
 
-/// Read four times for each decision, so the minute acts on a level at most
-/// this old: once pressure ends, the next decision sees it. The read is one
-/// kernel value or one small file on the machine.
-const READ_INTERVAL: Duration = Duration::from_secs(15);
+/// Read four times for each minute decision, every 15 s, so the minute acts
+/// on a level at most that old: once pressure ends, the next decision sees
+/// it. The read is one kernel value or one small file on the machine.
+const READS_PER_MINUTE: u64 = 4;
 /// The node reads one kernel value or one small file; a machine too pressed
 /// or too far to answer in this is unread for the minute.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// An answer older than this, from a reader that stalled, is no answer: four
 /// reads' time, so a stalled reader sleeps one agent at most.
-const FRESH_FOR_MS: u64 = DECISION_INTERVAL_MS;
+const FRESH_FOR_MS: u64 = MINUTE_MS;
 
 /// One machine's last answer, and when it came.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,7 +118,8 @@ pub(crate) enum Judged {
     Unread(MemoryValue),
 }
 
-/// Reads one machine's pressure on a worker, every [`READ_INTERVAL`].
+/// Reads one machine's pressure on a worker, [`READS_PER_MINUTE`] times a
+/// minute.
 pub(crate) struct PressureReader {
     inner: crate::reader::BackgroundRead<(), PressureReading>,
 }
@@ -128,7 +129,7 @@ impl PressureReader {
     pub(crate) fn new(node: Arc<dyn NodeLink>) -> Self {
         Self {
             inner: crate::reader::BackgroundRead::new(
-                READ_INTERVAL,
+                Duration::from_millis(minute_ms() / READS_PER_MINUTE),
                 Duration::ZERO,
                 move |_: &()| read_now(node.as_ref()),
             ),
@@ -173,7 +174,7 @@ mod tests {
     /// answer from a reader that stalled do not.
     #[test]
     fn only_a_fresh_warning_or_critical_answer_presses() {
-        let now = 1_000_000 + DECISION_INTERVAL_MS;
+        let now = 1_000_000 + MINUTE_MS;
         assert_eq!(
             level(&reading(Ok(MemoryPressure::Warning)), now),
             Some(MemoryPressure::Warning)
@@ -194,7 +195,7 @@ mod tests {
     #[test]
     fn the_plain_ask_is_met_only_by_a_fresh_normal_answer() {
         let plain = MemoryAsk::default();
-        let now = 1_000_000 + DECISION_INTERVAL_MS;
+        let now = 1_000_000 + MINUTE_MS;
         let judge = |level, at| reading(level).judge(plain, at);
         assert_eq!(judge(Ok(MemoryPressure::Normal), now), Judged::Met);
         assert_eq!(judge(Ok(MemoryPressure::Normal), now + 1), Judged::Waiting);
