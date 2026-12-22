@@ -338,7 +338,7 @@ impl Runtime {
         };
         // The operator's words that go on with the run wait for the sign-in
         // or the process: it did not finish.
-        let goes_on = line.run.as_ref().is_some_and(|run| run.item == item)
+        let held_back = line.run.as_ref().is_some_and(|run| run.item == item)
             && line.held()
             && body
                 .queued
@@ -348,7 +348,7 @@ impl Runtime {
             (Some(RunTurnEnd::Failed), _) => AutomationTurn::Stopped(line.stopped),
             (Some(RunTurnEnd::Stopped), _) => AutomationTurn::Withdrawn,
             (_, Some(DeskThreadState::Asking)) => AutomationTurn::Asking,
-            (Some(RunTurnEnd::Done), _) if goes_on => AutomationTurn::Stopped(line.stopped),
+            (Some(RunTurnEnd::Done), _) if held_back => AutomationTurn::Stopped(line.stopped),
             // What stopped the thread since is not this run's: its own turn
             // finished.
             (Some(RunTurnEnd::Done), Some(DeskThreadState::Done | DeskThreadState::Stopped)) => {

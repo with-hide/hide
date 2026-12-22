@@ -27,6 +27,10 @@ That run's message begins a new conversation of the agent, so every turn after i
 The operator's words given to a run's turn while it goes (`지금 전달`, `desk/deliver.rs`) are read in that turn and leave it that run's; a run's message is no words of theirs and begins its own turn.
 A run's report, its end and what the main bot is told of it are read from that record and never from the thread's state, which the next turn moves (with-hide/hide#4305): a turn that failed or was stopped ends its run whatever is answered after it, and the next run's turn first ends the run before by its own turn and returns what it found (`desk_run_starts`), though a session of its still works.
 Only a run that calls outlasts it: it calls with its own words once the thread rests, and goes until the operator answers, stops or removes it, however the turns behind it end.
+An answer to a call is taken only for the run that called, a call put off goes with its run, and turning the automation off keeps back neither, since a run going finishes.
+A run is followed from its thread's words: where a start of Hide left them out of memory the clock asks for them first (`desk_load_owed_bodies`), words that cannot be read end the run failed (`desk_thread_unreadable`), and an index of threads that cannot be read says nothing is gone.
+Its thread is the one its message went to (`Automation::running_thread`), though the automation writes to another bot since.
+A run whose question was answered with words the agent's sign-in refused did not finish and ends failed.
 A run's message goes to its agent only while its run goes: one whose run ended, by whatever way, leaves the line before anything goes, also one that `되돌리기` or a start of Hide brought back (`desk_ended_runs_leave`).
 
 A run ends by its report, `hide automation report found|nothing|unchecked|done [--note <line>]`, made from the seat of the thread it woke while the thread works for it (`automation_report_no_run` otherwise); a run that reports nothing counts as `found`, so no safety net rests on Hide AI.

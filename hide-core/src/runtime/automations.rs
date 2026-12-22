@@ -1156,7 +1156,9 @@ impl Runtime {
                 true
             }
             Err("desk_thread_gone") => {
-                self.thread_gone(key, woken.unwrap_or_default(), now);
+                if let Some(thread) = woken {
+                    self.thread_gone(key, thread, now);
+                }
                 true
             }
             Err("desk_off") if self.desk_posts() == DeskPosts::Waking => false,
