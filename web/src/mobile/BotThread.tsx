@@ -5,7 +5,7 @@
 // the missions and the pull requests, which open their phone pages; `작업공간 ↗` and `파일` stay off, as a session opens nothing
 // on the phone (B40). A new thread not sent yet (`BotStart`) is the same page with its quote and its box alone.
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ViewsChipFace } from "../components/desk/output-shelf";
 import { OpeningWords, OriginQuote } from "../components/desk/origin-quote";
 import { MadeParts } from "../components/made-parts";
@@ -20,6 +20,7 @@ import { BotTalk, useBotPage } from "./BotTalk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, startFrom, startOf } from "./botDesk";
 import { openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
+import { FindButton } from "./FindBar";
 import { PageHead } from "./layout";
 import { LooksList, LookScreen } from "./Looks";
 import { PhoneChip } from "./parts";
@@ -74,6 +75,8 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     if (!first && connected) openThreadLooks(thread);
   }, [connected, looksUp, thread, viewsKey]);
   const box = useMemo(() => ({ kind: "reply" as const, thread }), [thread]);
+  const finds = usePhone((s) => s.finds);
+  const [finding, setFinding] = useState(false);
   const back = { label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "thread" };
   if (page?.state === "gone") {
     return (
@@ -91,10 +94,12 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         // The bot taking its messages, and who answers, called or joined, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
         lead={headFace !== null ? <TalkFace bot={headFace} row={talkRow} size="line" /> : undefined}
         title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>}
+        action={finds ? <FindButton open={finding} onPress={() => setFinding(!finding)} /> : undefined}
         line={made || headSays ? <>{headSays ? <span className="min-w-0 truncate text-body text-muted-foreground" data-desk-thread-with="true">{headSays}</span> : null}{made ? <ThreadMadeChips thread={thread} made={made} /> : null}</> : null}
       />
       <ThreadAutomationBand thread={thread} />
       <BotTalk
+        onFindClose={finds && finding ? () => setFinding(false) : null}
         bot={bot} thread={thread} row={row} page={page} box={box} scrollKey={`phone:${host ?? ""}:thread:${thread}`}
         lead={origin && page?.page ? (
           <>

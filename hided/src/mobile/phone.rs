@@ -661,10 +661,11 @@ struct Detail {
 /// alone: it asks for a hit only once it was told how many there are.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 enum FindAsk {
-    /// None: the conversation goes back to its newest page where a hit took
-    /// it elsewhere.
+    /// None: the conversation stays where a hit took it.
     #[default]
     Over,
+    /// The conversation's newest page again, after a hit took it elsewhere.
+    Latest,
     Search(String),
     /// The hit counted from the newest, 1 first, of the last search, whose
     /// conversation takes the place of what the phone holds.
@@ -673,6 +674,9 @@ enum FindAsk {
 
 impl FindAsk {
     fn of(message: &Value) -> Option<Self> {
+        if message.get("latest") == Some(&Value::Bool(true)) {
+            return Some(Self::Latest);
+        }
         match (message.get("term"), message.get("show")) {
             (Some(term), None) => term.as_str().map(|term| match term.trim() {
                 "" => Self::Over,
@@ -865,11 +869,9 @@ fn spawn_detail(
                     if changed.is_err() { return; }
                     let asked = finds.borrow_and_update().clone();
                     match asked {
-                        FindAsk::Over => {
-                            search = None;
-                            // The next pass opens the newest page.
-                            transcript = transcript.filter(|open| !open.apart());
-                        }
+                        FindAsk::Over => search = None,
+                        // The next pass opens the newest page.
+                        FindAsk::Latest => transcript = transcript.filter(|open| !open.apart()),
                         FindAsk::Search(term) => search = Some(Search::start(&mobile, &key, term)),
                         FindAsk::Show(index) => {
                             let hit = search.as_ref().and_then(|search| search.hits.get(index - 1));
@@ -7003,6 +7005,7 @@ mod tests {
         );
         assert_eq!(ask(json!({"term": " "})), Some(FindAsk::Over));
         assert_eq!(ask(json!({"show": 3})), Some(FindAsk::Show(3)));
+        assert_eq!(ask(json!({"latest": true})), Some(FindAsk::Latest));
         for refused in [
             json!({}),
             json!({"show": 0}),

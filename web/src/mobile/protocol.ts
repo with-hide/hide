@@ -551,7 +551,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`terminalKeys.ts`). */ terminal_keys?: boolean; /** The computer takes a key with Ctrl, Alt or Shift, and Home, End and their like. */ terminal_chords?: boolean; /** The computer keeps a Hide Bot message's 🎤 (`bot_thread` `send.spoken`), mission-167. */ spoken?: boolean; /** The computer folds a Hide Bot thread's question card in its core (`bot_ask_fold`). */ ask_fold?: boolean; /** The computer puts an agent's own question away from the phone (`session_ask_fold`). */ session_ask_fold?: boolean; /** The computer takes a person's `@` of bots on a send (`bot_thread` `send.to`) and `3번 더` (`bot_thread` `talk_more`), PRD bot-to-bot-talk. */ bot_talk?: boolean; /** The computer takes the answer to a Hide Bot thread's approval card (`bot_thread` `approval`) and sends a waiting card's `options`; without it the phone shows the card alone. */ bot_approval?: boolean; /** The computer takes ■ on a Hide Bot turn (`bot_thread` `stop` and `stop_taken`) and says which rows it stands on (`PhoneThreadRow.answering`). */ bot_stop?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer sends the changed lines of a change list's file (`look_code`); from one before it a list is its names and counts alone. */ look_code?: boolean; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`terminalKeys.ts`). */ terminal_keys?: boolean; /** The computer finds words in a session's whole conversation (`find`) and in a Hide Bot thread's (`bot_thread` `find`). */ find?: boolean; /** The computer takes a key with Ctrl, Alt or Shift, and Home, End and their like. */ terminal_chords?: boolean; /** The computer keeps a Hide Bot message's 🎤 (`bot_thread` `send.spoken`), mission-167. */ spoken?: boolean; /** The computer folds a Hide Bot thread's question card in its core (`bot_ask_fold`). */ ask_fold?: boolean; /** The computer puts an agent's own question away from the phone (`session_ask_fold`). */ session_ask_fold?: boolean; /** The computer takes a person's `@` of bots on a send (`bot_thread` `send.to`) and `3번 더` (`bot_thread` `talk_more`), PRD bot-to-bot-talk. */ bot_talk?: boolean; /** The computer takes the answer to a Hide Bot thread's approval card (`bot_thread` `approval`) and sends a waiting card's `options`; without it the phone shows the card alone. */ bot_approval?: boolean; /** The computer takes ■ on a Hide Bot turn (`bot_thread` `stop` and `stop_taken`) and says which rows it stands on (`PhoneThreadRow.answering`). */ bot_stop?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer sends the changed lines of a change list's file (`look_code`); from one before it a list is its names and counts alone. */ look_code?: boolean; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -578,6 +578,8 @@ export type ServerFrame =
    * (`resting`): the words of the lines the notice list stands where it says.
    */
   | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; /** The agents a definition file adds to those, after them in a box's list; under a key of their own, since a page before it stops at a kind it was not built with in `agents`. Absent with none, and from a computer before it. */ added_agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean; /** The bots of the devices that computer opens, which the box's `@` lists after its own (`desk.device_bots`, PRD bot-other-device); absent while none and from an older computer. */ device_bots?: DeskDeviceBot[] }
+  /** How many hits a find's search has in the open detail's whole conversation, `truncated` when its older part was not counted, and why it stopped short. */
+  | { type: "found"; device_id: string; pane_id: string; term: string | null; total: number; truncated: boolean; unavailable?: "unavailable" | "record_changed" }
   /** Keys typed into the open detail's pane that were not sent or may not have arrived, by the kind of the desktop's input-lost notice (`KEYS_LOST` in `errorNotice.ts`); a computer before it tells none. */
   | { type: "input_lost"; device_id: string; pane_id: string; kind: string }
   /** What each running Hide Bot turn does now, by thread: the step the desktop's working line says, and when its message was sent, no word of it (issue 3697). A computer before it sends none, and a thread at work reads `생각 중`. */
@@ -611,6 +613,8 @@ export type ServerFrame =
       sessions?: Record<string, ThreadSession>;
       /** The cursor for the page before the oldest message; null at the start. */
       before?: number | null;
+      /** On a reset a find asked for: which hit of the record it stands around, and that hit's update among `updates`. */
+      found?: { index: number; id: number };
       /** What the agent runs now, on a reset or an append from a computer that answers (its hello says `answer`); null while nothing does. */
       running?: Running | null;
     }
@@ -679,6 +683,10 @@ export type PhoneMessage =
   | { type: "still_open"; request_id: string; still: string }
   /** A picture the operator sent, by the name the computer's Hide kept it under, to a computer whose hello says `sent_files`. */
   | { type: "still_open"; request_id: string; sent: string }
+  /** The find in the open detail's conversation: a term to search, "" ending it; the hit of that search to bring, 1 for the newest; or the conversation's newest page again after one took it elsewhere. */
+  | { type: "find"; term: string }
+  | { type: "find"; show: number }
+  | { type: "find"; latest: true }
   /** A picture of the operator's own that the open conversation's record alone holds, by the name its message was sent with (`_meta.hide.picture`), which only a computer that reads it back sends. */
   | { type: "still_open"; request_id: string; picture: string }
   | { type: "wake_sleeping_session" | "check_sleeping_session"; request_id: string; sleep_id: string }
@@ -871,11 +879,16 @@ export type PhoneBotTurn = { step: DeskStepKind | null; writing?: boolean; loadi
 export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
+/** What a `find` in a Hide Bot thread answers; `truncated` and `unavailable` as a session's (`found`). */
+export type FoundItems = { hits: number[]; truncated: boolean; unavailable?: "unavailable" };
+
 export type BotThreadCall =
   | { read: { thread: number; before?: number; after?: number } }
   | { list: { bot: string; before: number; since?: number } }
   /** The bot's threads by when each last moved, or those `find` names, the page after `from`, of what changed after `since` (contract B17, B20). */
   | { threads: { bot: string; outside: boolean; find: string; from: DeskThreadSpot | null; since?: number } }
+  /** The items of a thread whose words hold `term`, newest first (`FoundItems`), to a computer whose hello says `find`. */
+  | { find: { thread: number; term: string } }
   /** `새 주제로 시작` in bot `bot`'s room, to a computer whose hello says `switch` (mission-163). */
   | { topic: { bot: string } }
   /** `3번 더` on a talk's last question, to a computer whose hello says `bot_talk` (PRD bot-to-bot-talk). */
@@ -1438,7 +1451,7 @@ export const MAX_UPDATES = 3_000;
  * What a detail holds of a conversation: the messages a computer before the thread sent, or the thread's updates with their
  * parts and sessions, and the cursor of the page before the oldest.
  */
-export type Conversation = { messages: ConversationMessage[]; updates: PhoneThreadUpdate[]; parts: Record<string, ThreadPart>; sessions: Record<string, ThreadSession>; before: number | null };
+export type Conversation = { messages: ConversationMessage[]; updates: PhoneThreadUpdate[]; parts: Record<string, ThreadPart>; sessions: Record<string, ThreadSession>; before: number | null; /** It stands around a message a find brought, not at the session's end, and follows nothing the agent says. */ apart?: true };
 
 const isMessageUpdate = (item: PhoneThreadUpdate) => item.update.sessionUpdate === "user_message_chunk" || item.update.sessionUpdate === "agent_message_chunk";
 
@@ -1450,15 +1463,17 @@ export function messageCount(conversation: Pick<Conversation, "messages" | "upda
 /** What a detail holds after one conversation frame: a fresh page, appended messages, or an older page. */
 export function mergeConversation(
   current: Conversation | null,
-  frame: { mode?: "reset" | "append" | "older"; messages?: ConversationMessage[]; updates?: PhoneThreadUpdate[]; drop_from?: number | null; parts?: Record<string, ThreadPart>; sessions?: Record<string, ThreadSession>; before?: number | null },
+  frame: { mode?: "reset" | "append" | "older"; messages?: ConversationMessage[]; updates?: PhoneThreadUpdate[]; drop_from?: number | null; parts?: Record<string, ThreadPart>; sessions?: Record<string, ThreadSession>; before?: number | null; found?: { index: number; id: number } },
 ): Conversation {
   const messages = frame.messages ?? [];
   const updates = frame.updates ?? [];
   const parts = frame.parts ?? {};
   const sessions = frame.sessions ?? {};
-  if (!current || frame.mode === "reset" || !frame.mode) return { messages, updates, parts, sessions, before: frame.before ?? null };
+  if (!current || frame.mode === "reset" || !frame.mode) return { messages, updates, parts, sessions, before: frame.before ?? null, ...(frame.found ? { apart: true as const } : {}) };
+  const apart = current.apart ? { apart: true as const } : {};
   if (frame.mode === "older") {
     const merged: Conversation = {
+      ...apart,
       messages: [...messages.filter((item) => item.id < (current.messages[0]?.id ?? Number.POSITIVE_INFINITY)), ...current.messages],
       updates: [...updates.filter((item) => item.id < (current.updates[0]?.id ?? Number.POSITIVE_INFINITY)), ...current.updates],
       // A later page's reading of a call, and of where a session runs, wins.
@@ -1473,6 +1488,7 @@ export function mergeConversation(
   const dropFrom = frame.drop_from;
   const held = typeof dropFrom === "number" ? current.updates.filter((item) => item.id < dropFrom) : current.updates;
   const next: Conversation = {
+    ...apart,
     messages: [...current.messages, ...messages.filter((item) => item.id > (current.messages.at(-1)?.id ?? -1))],
     updates: [...held, ...updates.filter((item) => item.id > (held.at(-1)?.id ?? -1))],
     parts: { ...current.parts, ...parts },
@@ -1499,7 +1515,7 @@ function withinCaps(next: Conversation, older: boolean): Conversation {
     cut += 1;
   }
   const keptUpdates = next.updates.slice(cut);
-  return { ...namedBy(keptUpdates, next), messages: keptMessages, updates: keptUpdates, before: older ? null : (keptMessages[0]?.id ?? keptUpdates[0]?.id ?? null) };
+  return { ...(next.apart ? { apart: true as const } : {}), ...namedBy(keptUpdates, next), messages: keptMessages, updates: keptUpdates, before: older ? null : (keptMessages[0]?.id ?? keptUpdates[0]?.id ?? null) };
 }
 
 /** The parts the kept updates' calls made and the sessions those parts and the updates' letters name, and no others. */

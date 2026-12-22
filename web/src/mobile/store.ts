@@ -10,7 +10,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
-import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
+import type { DeskAgentId, InputQueue, SessionThreadFindSection, ThreadLeftover } from "../snapshot";
 import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
@@ -23,6 +23,7 @@ import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
 import type { KeptFrame, KeptFrameType } from "./keptList";
 import { overReadings } from "./usageModel";
+import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
 
 export type Screen =
@@ -205,6 +206,8 @@ export type Detail = {
   queue: InputQueue | null;
   /** The words the pane's terminal input holds, which the strip over the reply shows; null while it holds none or the computer sends none. */
   leftover: ThreadLeftover | null;
+  /** The find in its conversation, from its first search until its bar closes. */
+  find?: SessionFind | null;
   /**
    * A session that may leave a bounded list frame (a mission a Hide Bot thread started, mission-147), with its name, "" for
    * none. Kept from its first open, even while listed, and in back history: only the computer can say it is gone (`rows`
@@ -385,6 +388,8 @@ type PhoneState = {
   terminalKeys: boolean;
   /** The computer takes a key with Ctrl, Alt or Shift, so the rows' keys are this phone's to choose. */
   terminalChords: boolean;
+  /** The computer finds words in a whole conversation, so a conversation's head has a way to its find. */
+  finds: boolean;
   /** Whether the open computer sends the changed lines of a change list's files (`look_code` in its hello on this page); false until it says so, so a list from one before it is its names and counts alone. */
   looksCode: boolean;
   /** The agents' usage on the open computer, from its last `usage` frame; null until one came and from a computer that sends none. */
@@ -442,6 +447,8 @@ type PhoneState = {
    * none, so the 에이전트 tab's bot section stands only where a frame listed a bot. Kept across a lost connection, dimmed under the line once it is out of reach.
    */
   bots: PhoneBotsState | null;
+  /** The find open over a Hide Bot conversation or thread, its hits newest first; `press` moves with each step. */
+  botFind: { thread: number; section: SessionThreadFindSection; hits: readonly number[]; press: number } | null;
   /** What each running turn does now, by thread, in the shape a working line reads (`threadTurnLine`); empty on a computer that sends none. */
   botTurns: Readonly<Record<string, LiveTurnFacts>>;
   /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
@@ -557,6 +564,7 @@ const initial: PhoneState = {
   queues: false,
   terminalKeys: false,
   terminalChords: false,
+  finds: false,
   looksCode: false,
   usage: null,
   files: [],
@@ -583,6 +591,7 @@ const initial: PhoneState = {
   automationOpen: null,
   bots: null,
   botTurns: {},
+  botFind: null,
   botOpen: null,
   threadOpen: null,
   startOpen: null,
@@ -692,9 +701,12 @@ export function applyFrame(frame: ServerFrame): void {
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
         terminalChords: frame.terminal_chords === true,
+        finds: frame.find === true,
         looksCode: frame.look_code === true,
         unheard: heldFrames(state),
         botTurns: {},
+        // A search ended with the connection that asked it: the next press searches the term again.
+        ...(state.detail?.find ? { detail: { ...state.detail, find: null } } : {}),
         // Usage and `look_code` came in one release: a computer put back to an older one sends neither, so its last usage goes.
         ...(frame.look_code === true ? {} : { usage: null }),
       });
@@ -820,7 +832,15 @@ export function applyFrame(frame: ServerFrame): void {
       const current = detail.conversation === "none" ? null : detail.conversation;
       const conversation = frame.state === "ok" ? mergeConversation(current, frame) : "none";
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
-      patch({ detail: { ...detail, conversation, running } });
+      const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
+      patch({ detail: { ...detail, conversation, running, find } });
+      return;
+    }
+    case "found": {
+      const detail = state.detail;
+      if (!detail?.find || !sameKey(detail.key, frame) || !detail.conversation || detail.conversation === "none") return;
+      // The record was replaced under the search: the next press searches it again.
+      if (frame.unavailable === "record_changed" || frame.term === detail.find.section.term) patch({ detail: { ...detail, find: searched(detail.find, detail.conversation, frame) } });
       return;
     }
     case "ask": {

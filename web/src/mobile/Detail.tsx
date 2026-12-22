@@ -28,14 +28,16 @@ import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
+import { FindBar, FindButton } from "./FindBar";
 import { QuickKeys } from "./QuickKeys";
 import { keyLabel, letGo, typedKey, useTerminalKeys, withHeld } from "./terminalKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookCards, LookScreen, LooksList, lookOutputs } from "./Looks";
 import { viewsInOrder } from "../components/conversation/rows";
 import { ThreadView, type TurnViews } from "../components/desk/thread-view";
+import { lineHolding, threadFindCount } from "../threadView";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
 import type { DeskSessionRef } from "../desk";
@@ -113,6 +115,9 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const [composing, setComposing] = useState(false);
   // The words being written, kept here so the bar keeps them as it moves between the conversation, which hands it its tray, and the other tabs.
   const [text, setText] = useState("");
+  // The find bar over the conversation, on a computer that finds.
+  const finds = usePhone((s) => s.finds);
+  const [finding, setFinding] = useState(false);
   // The question of the tray the next reply answers (`답하기`), for the agent it was pressed on.
   const [question, setQuestion] = useState<{ agent: string; id: string; text: string } | null>(null);
   const detail = usePhone((s) => s.detail);
@@ -195,6 +200,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         title={agent?.title ?? detail?.offList ?? ""}
         line={agent ? <PlaceParts agent={agent} alone /> : null}
         titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
+        action={finds && showsConversation ? <FindButton open={finding} onPress={() => setFinding(!finding)} /> : undefined}
       >
         {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
         {(hasConversation || hasLooks) && detail ? (
@@ -226,6 +232,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       {agent && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
       <ConnectionLine className="px-lg" />
       {noteLine}
+      {finding && showsConversation ? <SessionFindBar onClose={() => setFinding(false)} /> : null}
       {sleep && detail && tab !== "looks" ? (
         <SleepState sleep={sleep} agentKey={detail.key} />
       ) : tab === "looks" && detail ? (
@@ -285,6 +292,14 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
       })}
     </div>
   );
+}
+
+/** The find bar over the session's conversation, which ends its find as it goes: closed, or the terminal shown. */
+function SessionFindBar({ onClose }: { onClose: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const find = usePhone((s) => s.detail?.find?.section ?? null);
+  useEffect(() => endFind, []);
+  return <FindBar count={(term) => threadFindCount(find, () => true, term, t)} onStep={findInConversation} onClose={onClose} />;
 }
 
 /** Where the agent stands, under the head (Doop 02, 09, 10): the state's word in its mark's colour, the row's line and how long ago it changed. */
@@ -473,7 +488,9 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const folds = usePhone((s) => s.sessionAskFolds);
   const answersLines = usePhone(takesLines);
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
-  const working = agent ? agentWorking(agent) : false;
+  const apart = conversation.apart === true;
+  // Around a message a find brought nothing runs: what the agent does now stands at the session's end.
+  const working = agent && !apart ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
   // While it works, the owl's line is timed as the desktop's is: from the turn's one start. A Mac that predates the turn times
   // it as it did, from its command's start or the last word or change. An unknown running line draws no owl, since a command
@@ -500,6 +517,12 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
       draw: (ids) => <LookCards rows={ids.flatMap((id) => byId.get(id) ?? [])} onPress={(look) => pressLook(look, viewsInOrder(lines))} />,
     };
   }, [looks, lines]);
+  const find = usePhone((s) => s.detail?.find ?? null);
+  const found = useMemo(() => {
+    if (!find || find.at === null) return null;
+    const id = lineHolding(conversation.updates.map((one) => String(one.id)), lines, String(find.at));
+    return id === null ? null : { id, term: find.section.term, at: `${find.at}:${find.press}` };
+  }, [find, conversation, lines]);
   // A name the conversation presses opens that agent's detail: one of this phone's rows by its pane, else by the name it is known by here.
   const onSession = useCallback((session: DeskSessionRef) => {
     const listed = session.pane_id && key ? agents.find((one) => one.pane_id === session.pane_id && one.device_id === key.device_id) : undefined;
@@ -523,7 +546,9 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         bots={bots}
         composer={null}
         inputBox={bar}
-        ask={ask ? <AskCard ask={ask} disabled={disabled} /> : null}
+        ask={ask && !apart ? <AskCard ask={ask} disabled={disabled} /> : null}
+        found={found}
+        onLatest={apart ? readLatest : undefined}
         asks={agent?.open_asks}
         // The question goes on a line of its own before the words, which a computer of one-line replies refuses.
         onAnswer={answersLines ? onAnswer : undefined}

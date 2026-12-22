@@ -55,6 +55,7 @@ import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
+import { searching, stepped } from "./sessionFind";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
@@ -459,6 +460,8 @@ function connect(): void {
       return;
     }
     applyFrame(frame);
+    // The hits are counted: the newest one is shown, where the phone holds it or as the computer brings it.
+    if (frame.type === "found") stepFind(1);
     if (frame.type === "looks") forgetUnlisted(frame);
     if (frame.type === "look_result" || frame.type === "look_changes") {
       settleLook();
@@ -989,6 +992,40 @@ export function loadOlder(): void {
   send({ type: "older", before });
 }
 
+/**
+ * The find bar's search or step (docs/ui-behavior/phone-app.md): a term not searched yet, or one that found nothing, is searched over
+ * the whole record by the computer; else the next older hit (`1`) or newer (`-1`) is shown.
+ */
+export function findInConversation(term: string, by: -1 | 1): void {
+  const detail = usePhone.getState().detail;
+  if (!detail || !detail.conversation || detail.conversation === "none") return;
+  const { find } = detail;
+  if (find?.section.term === term && find.section.searching) return;
+  if (find?.section.term === term && find.section.total > 0) return stepFind(by);
+  if (send({ type: "find", term })) patch({ detail: { ...detail, find: searching(term, find?.press ?? 0) } });
+}
+
+function stepFind(by: -1 | 1): void {
+  const detail = usePhone.getState().detail;
+  if (!detail?.find || detail.find.section.searching || !detail.conversation || detail.conversation === "none") return;
+  const { find, ask } = stepped(detail.find, detail.conversation, by);
+  if (ask === null) patch({ detail: { ...detail, find } });
+  else send({ type: "find", show: ask });
+}
+
+/** The find bar closed: nothing is lit, and the conversation stays where the last hit took it (`readLatest`). */
+export function endFind(): void {
+  const detail = usePhone.getState().detail;
+  if (!detail?.find) return;
+  send({ type: "find", term: "" });
+  patch({ detail: { ...detail, find: null } });
+}
+
+/** `최신으로`: the conversation's newest page again, after a hit took it elsewhere. */
+export function readLatest(): void {
+  send({ type: "find", latest: true });
+}
+
 let requestCounter = 0;
 /**
  * The last reply sent: the same words with the same files are the same reply, sent again under the same request id (B27); the files
@@ -1213,6 +1250,8 @@ export function sendReply(text: string): boolean {
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is still the same reply's.
+  // What is said goes at the session's end, so the conversation goes back there from where a find took it.
+  if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const intent = `${text}\u0000${attached.ids.join(",")}`;
   const requestId = lastReply?.intent === intent ? lastReply.requestId : newRequestId();
   lastReply = { intent, files: attached.ids, requestId };
