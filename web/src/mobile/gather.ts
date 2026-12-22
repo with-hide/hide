@@ -1,7 +1,7 @@
 // The phone's gathered view (PRD device-connect-iroh D-56, D-69, B55, B62):
 // every group of every computer this phone is paired with, in one list, each
 // row marked with its computer. Each computer's core decides its own rows,
-// their groups, order and folds by the desktop 태스크 list's rule; this joins
+// their groups and order by the desktop 태스크 list's rule; this joins
 // them, each computer's rows in its own order, and says, per computer, why
 // its rows are not there yet. Pure, so every rule is tested without a socket.
 
@@ -225,10 +225,9 @@ export type LineRun<R, O> = { rows: R[] } | { own: O };
 /**
  * A group's rows with its own lines stood among them by the desktop 태스크 list's rule (`standItems`, operator decision 2026-12-07),
  * cut into runs so each run draws with its own part: the rows keep the core's order, and own lines that stand next to each other and
- * come from one source (`owns`, a kind of one computer) stay one run. `shown`, given only while a folding group (`groupFolds`) is
- * closed, says how many rows are open, the rest folded as the core folds them (`more`, 쉬는 중's every row); what stands after the
- * last open row folds with them, an own line too, and with no row open everything folds, as the desktop's 쉬는 중 folds its items
- * with its tasks; `folded` counts it all for `더 보기 N`.
+ * come from one source (`owns`, a kind of one computer) stay one run. `shown` says how many rows are open while the group is folded
+ * (`rowsShown`); what stands after the last open row folds with them, an own line too, and with no row open everything folds, as the
+ * desktop's 쉬는 중 folds its items with its tasks; `folded` counts it all for `더 보기 N`.
  */
 export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows: readonly R[], owns: readonly O[], rowOf: (row: R) => GroupRow, shown?: number): { runs: LineRun<R, O>[]; folded: number } {
   const units = owns.flatMap(({ own }, source) => ownRowTimes(own).map((since, index) => ({ source, index, since })));
@@ -268,11 +267,13 @@ export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows:
 }
 
 /**
- * Whether a group folds behind `더 보기`: one whose rows the core folded (`more`), and 쉬는 중 always, which the desktop folds whole,
- * so a line resting there with no agent row folds as one beside a resting agent does.
+ * How many of a group's rows stand open, every one when undefined. 쉬는 중 is folded whole or not at all, as this phone keeps it
+ * (`rest`, `useRestFold`), whatever the core folds for the desktop; any other group a computer from before the task rule folded
+ * (`more`) shows its first rows until its `더 보기` was pressed (`opened`).
  */
-export function groupFolds(group: GroupId, more: readonly unknown[]): boolean {
-  return more.length > 0 || group === "seen";
+export function rowsShown(group: { group: GroupId; rows: readonly unknown[]; more?: readonly unknown[] }, rest: boolean, opened: boolean): number | undefined {
+  if (group.group === "seen") return rest ? undefined : 0;
+  return opened || !group.more?.length ? undefined : group.rows.length;
 }
 
 /** A run of own lines' key in its list: its kind and its first row's id, which no other run of the list starts with. */

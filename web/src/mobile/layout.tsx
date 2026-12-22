@@ -43,13 +43,21 @@ export function ScreenHead({ title, line, action, retrying, ownDot = false, ...d
 /**
  * A list section's head (a group of the agent list, the 에이전트 tab's bot section): its title and how many it holds, 내 차례's in
  * the warning colour. One part draws every head of a list, so none folds or reads apart from the others. `end` stands the count at
- * the row's right, over the numbers and times its rows end with.
+ * the row's right, over the numbers and times its rows end with. `fold` is a section the person folds and unfolds from its head,
+ * where the press stays in place however long the section is.
  */
-export function SectionHead({ title, count, warning = false, end = false }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean }) {
+export function SectionHead({ title, count, warning = false, end = false, fold }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string } }) {
+  const { t } = useInterfaceTranslation();
   return (
-    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", fold && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
       <span>{title}</span>
       {count === null ? null : <span className="font-mono" data-phone-group-count={count}>{count}</span>}
+      {fold ? (
+        // As tall as a finger without making this head taller than the others.
+        <Button variant="text" size="inline" aria-expanded={fold.open} className="-my-sm ml-auto min-h-(--size-touch-target) min-w-(--size-touch-target) justify-end text-body" data-phone-fold={fold.tag} onClick={fold.onToggle}>
+          {t(fold.open ? "missionScreen.fewer" : "mobile.mission.unfold")}
+        </Button>
+      ) : null}
     </h2>
   );
 }

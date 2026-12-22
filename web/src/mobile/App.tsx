@@ -10,7 +10,7 @@ import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
 import { AutomationDetail } from "./AutomationDetail";
 import { Detail } from "./Detail";
-import { GroupRows } from "./ListRows";
+import { GroupHead, GroupRows } from "./ListRows";
 import { MissionDetail } from "./MissionDetail";
 import { MissionsScreen } from "./MissionsScreen";
 import { PrDetail } from "./PrDetail";
@@ -23,10 +23,9 @@ import { BotRoom } from "./BotRoom";
 import { BotSection, botTileItems } from "./BotsScreen";
 import { BotStart, BotThread } from "./BotThread";
 import { BotThreadList } from "./BotThreadList";
-import { ScreenHead, SectionHead } from "./layout";
+import { useKeptTop } from "./keptTop";
+import { ScreenHead } from "./layout";
 import {
-  GROUP_TITLE,
-  type GroupId,
   REFUSAL_NOTICE,
   headerLine,
   machinesName,
@@ -70,7 +69,7 @@ export function App() {
       {demo ? (
         <div className="flex h-full flex-col">
           <DemoBar />
-          <div className="min-h-0 flex-1 overflow-y-auto"><Screens /></div>
+          <div className="min-h-0 flex-1 overflow-y-auto" data-phone-scroller=""><Screens /></div>
         </div>
       ) : <Screens />}
     </Shared>
@@ -255,8 +254,10 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   useEffect(() => {
     if (!gatheredView) patch({ gatheredNeedsYou: null });
   }, [gatheredView]);
+  // 모든 기기 is one list whichever of its computers is open.
+  const screen = useKeptTop(gatheredView ? "agents:all" : `agents:${activeRoom ?? ""}`);
   return (
-    <main className="flex min-h-full flex-col">
+    <main ref={screen} className="flex min-h-full flex-col">
       {/* The computer's name is the screen's title (Doop 01); on the hosted phone it opens the device sheet. */}
       <ScreenHead
         retrying={retrying}
@@ -299,7 +300,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           if (count === 0) return null;
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
-              <GroupHead id={id} count={count} />
+              <GroupHead group={id} count={count} />
               <GroupRows group={group ?? { group: id, count: 0, rows: [] }} own={ownRows.filter((rows) => rows.group === id)} />
               {id === "needs_you" && beyond > 0 ? <TurnBeyondLine name={macName ?? "hide"} count={beyond} /> : null}
             </section>
@@ -313,11 +314,6 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       <StartSheet />
     </main>
   );
-}
-
-function GroupHead({ id, count }: { id: GroupId; count: number }) {
-  const { t } = useInterfaceTranslation();
-  return <SectionHead title={t(GROUP_TITLE[id])} count={count} warning={id === "needs_you"} />;
 }
 
 /** Shown once after pairing, in a browser tab: keep hide on the Home Screen (B11). */
