@@ -225,6 +225,10 @@ pub(crate) struct Handshake {
     pub(crate) have_revision: Option<u64>,
     /// Absent keeps the schema-2 complete-rest transition contract.
     pub(crate) snapshot_format: Option<String>,
+    /// Asks for the long lists' changed rows beside `snapshot_format`
+    /// (`hide_core::RestPatch`). A field of its own and no second format: an
+    /// older daemon refuses a format it does not know and ignores this.
+    pub(crate) rest_patch: Option<bool>,
     /// The `core_instance` of the daemon frame before the snapshot the
     /// client's revision came from. A revision counts only on the core that
     /// numbered it: a core moved, rolled back or updated numbers its own.
@@ -1041,7 +1045,11 @@ async fn screen_loop(
         Some(core) if Some(core) != own_core => 0,
         _ => handshake.have_revision.unwrap_or(0),
     };
-    let granular = handshake.snapshot_format.as_deref() == Some("semantic-rest-v1");
+    let mut form = match handshake.snapshot_format.as_deref() {
+        Some("semantic-rest-v1") if handshake.rest_patch == Some(true) => SnapshotForm::Rows(None),
+        Some("semantic-rest-v1") => SnapshotForm::Fields,
+        _ => SnapshotForm::Legacy,
+    };
     let mut notify = state.core.notify.subscribe();
     // A change in a watched folder is announced on this socket beside the
     // snapshot stream; the client re-reads the one folder it names (B2).
@@ -1148,7 +1156,8 @@ async fn screen_loop(
             return;
         }
     }
-    let Ok(pulled) = pull_snapshot(Arc::clone(&state.core), have_revision, granular).await else {
+    let Ok(pulled) = pull_snapshot(Arc::clone(&state.core), have_revision, form.clone()).await
+    else {
         client_gone(&state, connection, renderer, desktop);
         return;
     };
@@ -1161,6 +1170,7 @@ async fn screen_loop(
         return;
     }
     have_revision = pulled.revision;
+    form.sent(pulled.rest);
     let first = pulled.kind;
     // The one snapshot read under way, and whether the core changed again
     // since it began. The read waits for the core, so the loop goes on
@@ -1242,7 +1252,7 @@ async fn screen_loop(
                 if pulling.is_some() {
                     changed_again = true;
                 } else {
-                    pulling = Some(Box::pin(pull_snapshot(Arc::clone(&state.core), have_revision, granular)));
+                    pulling = Some(Box::pin(pull_snapshot(Arc::clone(&state.core), have_revision, form.clone())));
                 }
             }
             pulled = async {
@@ -1257,6 +1267,7 @@ async fn screen_loop(
                     break;
                 }
                 have_revision = pulled.revision;
+                form.sent(pulled.rest);
                 // A whole snapshot resets the client's terminals too.
                 if pulled.kind == FrameKind::Snapshot
                     && let Some(terminals) = &terminals
@@ -1264,7 +1275,7 @@ async fn screen_loop(
                     terminals.restart();
                 }
                 if std::mem::take(&mut changed_again) {
-                    pulling = Some(Box::pin(pull_snapshot(Arc::clone(&state.core), have_revision, granular)));
+                    pulling = Some(Box::pin(pull_snapshot(Arc::clone(&state.core), have_revision, form.clone())));
                 }
             }
             () = async {
@@ -6952,6 +6963,28 @@ struct Pulled {
     kind: FrameKind,
     revision: u64,
     envelope: String,
+    /// The state the frame leaves its reader at.
+    rest: Arc<hide_core::RestSections>,
+}
+
+/// How a connection takes the core's state.
+#[derive(Clone)]
+enum SnapshotForm {
+    Legacy,
+    Fields,
+    /// The changed rows since the state this connection was last sent, which
+    /// it holds because the runtime keeps only the newest. `None` until its
+    /// first frame: a reconnecting client names a revision whose state is
+    /// gone, so what changed since comes as whole fields once.
+    Rows(Option<Arc<hide_core::RestSections>>),
+}
+
+impl SnapshotForm {
+    fn sent(&mut self, rest: Arc<hide_core::RestSections>) {
+        if let Self::Rows(kept) = self {
+            *kept = Some(rest);
+        }
+    }
 }
 
 /// Reads and encodes what changed since `have_revision`. It borrows nothing
@@ -6959,7 +6992,7 @@ struct Pulled {
 async fn pull_snapshot(
     core: Arc<CoreHandle>,
     have_revision: u64,
-    granular: bool,
+    form: SnapshotForm,
 ) -> Result<Pulled, ()> {
     let mut payload = read_delta(Arc::clone(&core), have_revision).await?;
     let kind = match classify_frame(have_revision, Some(payload.revision)) {
@@ -6970,6 +7003,7 @@ async fn pull_snapshot(
         }
     };
     let revision = payload.revision;
+    let rest = Arc::clone(&payload.current_rest);
     // One encoding, on a transport worker, after typed ownership has left
     // both Runtime and the dispatch owner thread.
     let envelope = tokio::task::spawn_blocking(move || {
@@ -6979,16 +7013,21 @@ async fn pull_snapshot(
             kind: &'static str,
             payload: hide_core::SnapshotDeltaWire<'a>,
         }
+        let patch;
+        let payload = match (&form, kind) {
+            (SnapshotForm::Legacy, _) => hide_core::SnapshotDeltaWire::borrow(&payload),
+            (SnapshotForm::Rows(Some(kept)), FrameKind::Delta) => {
+                patch = hide_core::RestPatch::between(have_revision, kept, &payload.current_rest)?;
+                hide_core::SnapshotDeltaWire::patched(&payload, patch.as_ref())
+            }
+            _ => hide_core::SnapshotDeltaWire::granular(&payload),
+        };
         serde_json::to_string(&Envelope {
             kind: match kind {
                 FrameKind::Snapshot => "snapshot",
                 FrameKind::Delta => "delta",
             },
-            payload: if granular {
-                hide_core::SnapshotDeltaWire::granular(&payload)
-            } else {
-                hide_core::SnapshotDeltaWire::borrow(&payload)
-            },
+            payload,
         })
     })
     .await
@@ -6998,6 +7037,7 @@ async fn pull_snapshot(
         kind,
         revision,
         envelope,
+        rest,
     })
 }
 
