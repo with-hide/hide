@@ -120,8 +120,6 @@ EXCERPT = 2000
 HEAD = 600
 CUT = "\n[...]\n"
 LAST_STEPS = 6
-# A trace's list of steps past this is not read.
-TRACE_BYTES = 16 * 1024 * 1024
 # A GitHub token, and the one a fixture's address hands its daemon (`#token=`).
 TOKEN = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})|(?<=[#?&]token=)[^\s\"'&)]+")
 
@@ -197,15 +195,14 @@ def last_steps(attachments):
 
     A trace is a zip whose `test.trace` holds one JSON event a line: `before`
     and `after` for each step, times in milliseconds on one clock, and `error`
-    where the test ran out of time. What starts after that is teardown.
+    where the test ran out of time. What starts after that is teardown. A step
+    with no stack is Playwright's own setup, shown only when nothing else ran.
     """
     path = next((item.get("path") for item in attachments if item.get("name") == "trace"), None)
     if not path or not Path(path).is_file():
         return ""
     try:
         with zipfile.ZipFile(path) as archive:
-            if archive.getinfo("test.trace").file_size > TRACE_BYTES:
-                return "(the trace is too large to read its last steps)"
             events = [json.loads(line) for line in archive.read("test.trace").decode("utf-8").splitlines()]
         start = next(event["monotonicTime"] for event in events if event["type"] == "context-options")
         steps, ended = [], set()
@@ -217,13 +214,13 @@ def last_steps(attachments):
             elif event["type"] == "after":
                 ended.add(event["callId"])
         lines = []
-        for step in steps[-LAST_STEPS:]:
+        for step in ([step for step in steps if step.get("stack")] or steps)[-LAST_STEPS:]:
             line = " ".join(f"{(step['startTime'] - start) / 1000:.1f}s {step['title']} {step.get('subtitle') or ''}".split())
             for called in (step.get("stack") or [])[:1]:
                 # A Windows runner writes its paths with backslashes.
                 line += f" ({PureWindowsPath(called['file']).name}:{called['line']})"
             lines.append(line if step["callId"] in ended else f"{line}, unfinished")
-    except (OSError, KeyError, ValueError, StopIteration, zipfile.BadZipFile) as error:
+    except (OSError, LookupError, TypeError, AttributeError, ValueError, StopIteration, zipfile.BadZipFile) as error:
         return f"(the trace could not be read: {type(error).__name__}: {error})"
     return "Last steps:\n" + "\n".join(lines)
 
@@ -270,6 +267,10 @@ def playwright_failed(report, suite):
     return playwright_tests(report, suite, "unexpected")
 
 
+# How Vitest reports a test, or a hook of one, that ran past its limit.
+VITEST_HANG = re.compile(r"(?:Error: )?(?:Test|Hook) timed out in ")
+
+
 def junit_error(node, case):
     """What a failed attempt said, with its own output when it said only how it ended.
 
@@ -279,7 +280,7 @@ def junit_error(node, case):
     followed is inside it; the case's own is the last attempt's.
     """
     error = (node.text or "").strip() or node.get("message") or node.get("type") or ""
-    if error != node.get("type") and "Test timed out in " not in error.partition("\n")[0]:
+    if error != node.get("type") and not VITEST_HANG.match(error):
         return error
     attempt = case if node.tag in ("failure", "error") else node
     outputs = ((label, (attempt.findtext(name) or "").strip())

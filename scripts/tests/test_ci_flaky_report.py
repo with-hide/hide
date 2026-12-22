@@ -82,16 +82,22 @@ class Reading(unittest.TestCase):
             '<failure message="Test timed out in 5000ms." type="Error">\nError: Test timed out in 5000ms.\n at src/a.test.tsx:3:2\n</failure></testcase>'
             '<testcase classname="src/a.test.tsx" name="bots &gt; closes"><system-out>noise</system-out>'
             '<failure message="no" type="AssertionError">AssertionError: no</failure></testcase>'
+            '<testcase classname="src/a.test.tsx" name="bots &gt; set up"><system-err>no answer</system-err>'
+            '<failure message="Hook timed out in 10000ms." type="Error">Error: Hook timed out in 10000ms.</failure></testcase>'
             '<testcase classname="src/a.test.tsx" name="bots &gt; steady"/></testsuite></testsuites>'
         )
         self.assertEqual(r.junit_failed(root, "web"), [
             {"file": "web/src/a.test.tsx", "line": None, "name": "bots > opens",
              "error": "Error: Test timed out in 5000ms.\n at src/a.test.tsx:3:2\n\nIts output:\nasked twice"},
-            {"file": "web/src/a.test.tsx", "line": None, "name": "bots > closes", "error": "AssertionError: no"}])
+            {"file": "web/src/a.test.tsx", "line": None, "name": "bots > closes", "error": "AssertionError: no"},
+            {"file": "web/src/a.test.tsx", "line": None, "name": "bots > set up",
+             "error": "Error: Hook timed out in 10000ms.\n\nIts error output:\nno answer"}])
 
     # `test.trace` as Playwright 1.63 writes it, cut to what is read.
     TRACE = [
         {"type": "context-options", "monotonicTime": 1000},
+        {"type": "before", "callId": "fixture@0", "startTime": 1100, "title": 'Fixture "page"', "stack": []},
+        {"type": "after", "callId": "fixture@0", "endTime": 1200},
         {"type": "before", "callId": "pw:api@1", "startTime": 1500, "title": "Click", "subtitle": "locator('button')",
          "stack": [{"file": "D:\\a\\hide\\web\\e2e\\a.spec.ts", "line": 4}]},
         {"type": "after", "callId": "pw:api@1", "endTime": 1600},
@@ -125,9 +131,14 @@ class Reading(unittest.TestCase):
         self.assertEqual(text, "Test timeout of 30000ms exceeded.\n\nError: locator.click: waiting for locator('#nope')")
 
     def test_a_trace_that_cannot_be_read_says_so_and_keeps_the_error(self):
-        text = self.timed_out(b"not a zip")
-        self.assertIn("Test timeout of 30000ms exceeded.", text)
-        self.assertIn("the trace could not be read: BadZipFile", text)
+        for trace, why in ((b"not a zip", "BadZipFile"), ([{"type": "error"}], "StopIteration"), (["a line of another shape"], "TypeError")):
+            with self.subTest(why=why):
+                text = self.timed_out(trace)
+                self.assertIn("Test timeout of 30000ms exceeded.", text)
+                self.assertIn(f"the trace could not be read: {why}", text)
+
+    def test_a_test_that_never_left_playwrights_setup_says_the_step_it_was_in(self):
+        self.assertIn('0.1s Fixture "page", unfinished', self.timed_out([self.TRACE[0], self.TRACE[1], {"type": "error"}]))
 
     def test_an_assertion_that_failed_in_time_is_its_own_evidence(self):
         self.assertEqual(r.playwright_error({"status": "failed", "error": {"message": "expected 1"}, "attachments": [{"name": "trace", "path": "/none"}]}), "expected 1")
