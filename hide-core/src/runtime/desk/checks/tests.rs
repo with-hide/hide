@@ -106,11 +106,7 @@ impl Desk {
         self.answer_said(grant, (thread, item, None))
     }
 
-    fn answer_said(
-        &mut self,
-        grant: u64,
-        named: (u64, u64, Option<u64>),
-    ) -> Result<Value, String> {
+    fn answer_said(&mut self, grant: u64, named: (u64, u64, Option<u64>)) -> Result<Value, String> {
         let node = self.runtime.node.as_str().to_owned();
         self.runtime
             .desk_thread_answer(&node, &desk_caller_id(grant), named)
@@ -137,8 +133,18 @@ impl Desk {
 
     /// The newest message thread `thread` was sent.
     fn newest(&self, thread: u64) -> u64 {
-        let items = &self.runtime.desk.threads.body(thread).unwrap().conversation.items;
-        let sent = items.iter().rev().find(|item| matches!(item, DeskItem::User { .. }));
+        let items = &self
+            .runtime
+            .desk
+            .threads
+            .body(thread)
+            .unwrap()
+            .conversation
+            .items;
+        let sent = items
+            .iter()
+            .rev()
+            .find(|item| matches!(item, DeskItem::User { .. }));
         sent.expect("a message").id()
     }
 
@@ -294,8 +300,10 @@ fn words_typed_in_the_main_box_reach_the_thread_that_asked_once() {
     let (asks, card) = desk.asking("Merge the fix?", &["Merge", "Not yet"]);
     let (turn, grant) = desk.say("go ahead, but after lunch");
     assert!(
-        turn.text
-            .contains(&format!("- #{asks}:{card}:{} thread #{asks}", desk.newest(ROOM))),
+        turn.text.contains(&format!(
+            "- #{asks}:{card}:{} thread #{asks}",
+            desk.newest(ROOM)
+        )),
         "{}",
         turn.text
     );
@@ -374,10 +382,10 @@ fn typed_words_answer_the_conversations_own_question_only_when_it_stands_alone()
     assert_eq!(answered(&desk.card(ROOM, card)), None);
     assert_eq!(answered(&desk.card(asks, other)), None);
     assert_eq!(desk.ids().len(), 2);
-    assert!(
-        turn.text
-            .contains(&format!("- #{ROOM}:{card}:{} your question", desk.newest(ROOM)))
-    );
+    assert!(turn.text.contains(&format!(
+        "- #{ROOM}:{card}:{} your question",
+        desk.newest(ROOM)
+    )));
 
     desk.answer(grant, ROOM, card).unwrap();
     assert_eq!(answered(&desk.card(ROOM, card)), Some("the second one"));
@@ -533,7 +541,10 @@ fn only_the_message_that_answers_goes_to_the_thread_that_asked() {
     assert_eq!(desk.said(asks), ["Which one?", "the first"]);
     desk.answer_said(grant, (notes, other, Some(first)))
         .unwrap();
-    assert_eq!(answered(&desk.card(notes, other)), Some("delete the old branch"));
+    assert_eq!(
+        answered(&desk.card(notes, other)),
+        Some("delete the old branch")
+    );
     assert_eq!(
         desk.answer_said(grant, (notes, other, Some(first + 1000))),
         Err("desk_answer_no_words".into()),
@@ -578,10 +589,14 @@ fn a_retry_keeps_who_wrote_the_message_and_what_it_answered() {
         name: "Hermes".into(),
     };
     let body = desk.runtime.desk.threads.body_mut(thread).unwrap();
-    let wrote = body.conversation.items.iter_mut().find_map(|item| match item {
-        DeskItem::User { author, .. } => Some(author),
-        _ => None,
-    });
+    let wrote = body
+        .conversation
+        .items
+        .iter_mut()
+        .find_map(|item| match item {
+            DeskItem::User { author, .. } => Some(author),
+            _ => None,
+        });
     *wrote.unwrap() = hermes.clone();
     desk.end(&asked, TurnOutcome::Failed(Some("network".into())));
     call(&mut desk.runtime, json!({"retry": {"thread": thread}})).unwrap();

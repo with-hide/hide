@@ -432,7 +432,10 @@ impl Runtime {
         let turn = seat.turn.as_ref().filter(|turn| turn.thread == room)?;
         let items = &self.desk.threads.body(room)?.conversation.items;
         let began = turn.message.map(|message| (message, &turn.to_agent));
-        let delivered = turn.delivered.iter().map(|one| (one.message, &one.to_agent));
+        let delivered = turn
+            .delivered
+            .iter()
+            .map(|one| (one.message, &one.to_agent));
         let taken: Vec<_> = began.into_iter().chain(delivered).collect();
         taken
             .into_iter()
@@ -576,10 +579,12 @@ impl Runtime {
     fn desk_is_command(&self, thread: u64, text: &str) -> bool {
         let line = self.desk.threads.line(thread);
         let agent = line.and_then(|line| line.runs_next().0);
-        agent.or(self.desk.stored.selection.agent).is_some_and(|agent| {
-            hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
-                != hide_desk::commands::Kind::Message
-        })
+        agent
+            .or(self.desk.stored.selection.agent)
+            .is_some_and(|agent| {
+                hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
+                    != hide_desk::commands::Kind::Message
+            })
     }
 }
 

@@ -2021,7 +2021,11 @@ mod tests {
                 intent: "k".into(),
             },
             hide_core::DeskThreadCommand::Stop { thread: 1 },
-            hide_core::DeskThreadCommand::Answer { thread: 1, item: 2, said: None },
+            hide_core::DeskThreadCommand::Answer {
+                thread: 1,
+                item: 2,
+                said: None,
+            },
         ] {
             let (action, waits) = thread_exchange(&command);
             assert!(action, "{command:?}");
