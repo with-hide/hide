@@ -449,7 +449,7 @@ fn a_core_that_cannot_read_its_state_keeps_it_and_says_where() {
         let deadline = std::time::Instant::now() + DISK_WAIT;
         while !saved() {
             assert!(std::time::Instant::now() < deadline, "{fault:?}: no save");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(std::time::Duration::from_millis(5)); // wait-ok: the change in the file the save thread writes, within DISK_WAIT
         }
         let kept = faulty.release();
         assert_eq!(kept.len(), 1, "{fault:?}: the original is kept");
