@@ -429,6 +429,23 @@ it("reads the new computer's pictures when the old one's was still being read, a
   expect((await old).map((one) => one.status), "nobody waits on the computer that was left").toEqual(["rejected", "rejected"]);
 });
 
+it("reads a thread of the new computer whose number the old one's was still being read under, and answers a card's press of the old one no", async () => {
+  const { connection, hosts, a, serve } = await pageOnA();
+  const { readThread } = await import("./botThreads");
+  const asked = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
+  readThread(12);
+  const card = connection.phoneAutomationCall({ action: "edit", id: "a1", until: null });
+  expect(asked(a)).toEqual([{ read: { thread: 12 } }]);
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  readThread(12);
+  expect(asked(b)).toEqual([{ read: { thread: 12 } }]);
+  expect(await card).toBe(false);
+});
+
 it("keeps the head and tabs in the app while another computer opened on one of its agents connects, then opens that agent", async () => {
   const { connection, hosts, serve } = await pageOnA();
   await act(async () => connection.closeDetail());

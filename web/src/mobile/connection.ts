@@ -500,13 +500,8 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   const state = usePhone.getState();
   failPendingSleep();
   failLoadingLook();
-  stillsLost();
   uploadsLost(null);
-  refuseWaitingBotCalls();
-  for (const [id, answer] of cardCalls) {
-    cardCalls.delete(id);
-    answer(false);
-  }
+  answerWaiting();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
   if (state.missionReopen) patch({ missionReopen: null, missionAnswerError: { mission: state.missionReopen.mission, notice: missionReopenFailure("offline") } });
   if (lastNow) patch({ missionAnswerError: { mission: lastNow.mission, notice: missionAnswerFailure("offline") } });
@@ -524,6 +519,19 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   if (retries && !hidden()) clock.lost();
   patch({ connected: false, ...NOTHING_WAITS, ...(state.stopWaits ? { inputError: inputFailure("stop_unsent") } : {}) });
   if (retries) scheduleRetry();
+}
+
+/**
+ * Answers everything still waiting on the socket that is gone, as unsent: the pictures, the bot calls and a card's press. Each holds
+ * back the next ask of its kind or name, on this computer or on the one switched to.
+ */
+function answerWaiting(): void {
+  stillsLost();
+  refuseWaitingBotCalls();
+  for (const [id, answer] of cardCalls) {
+    cardCalls.delete(id);
+    answer(false);
+  }
 }
 
 function onRefused(reason: string): void {
@@ -1893,11 +1901,10 @@ export function leaveHost(listScope: "all" | "one"): void {
   pairCode = null;
   relayHost = null;
   credential = null;
+  attempt = 0;
   forgetRequests();
   dropTransfer();
-  // Its next picture is asked of the computer entered now, which the one still being read held back (`pumpStills`).
-  stillsLost();
-  refuseWaitingBotCalls();
+  answerWaiting();
   forgetUploads();
   leaveWords();
   forgetPushResult();
