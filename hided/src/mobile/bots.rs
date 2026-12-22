@@ -982,12 +982,20 @@ mod tests {
             core_call(&reply, &bots(&["hide"])),
             Ok(CoreCall::Files(_))
         ));
+        // An answer to a card may carry files too, as a window's may.
+        let answer = call(
+            json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "direct", "stages": [stage(1)]}}),
+        )
+        .unwrap();
+        let CoreCall::Files(send) = core_call(&answer, &bots(&["hide"])).unwrap() else {
+            panic!("an answer with files goes as a window's send");
+        };
+        assert_eq!((&send["ask"], &send["stages"]), (&json!(4), &json!([stage(1)])));
         let nine: Vec<String> = (0..9).map(stage).collect();
         for refused in [
             json!({"send": {"bot": "hide", "text": "x", "stages": ["../a.png"]}}),
             json!({"send": {"bot": "hide", "text": "x", "stages": [stage(1), stage(1)]}}),
             json!({"send": {"bot": "hide", "text": "x", "stages": nine}}),
-            json!({"send": {"thread": 1, "text": "x", "ask": 4, "stages": [stage(1)]}}),
         ] {
             let refused = call(refused).unwrap();
             assert!(core_call(&refused, &bots(&["hide"])).is_err());
