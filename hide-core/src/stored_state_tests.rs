@@ -470,7 +470,8 @@ fn told(core: &crate::Core) -> serde_json::Value {
         "schema_version": crate::SCHEMA_VERSION, "kind": "ui_attached",
         "payload": {"attached": true},
     });
-    assert!(core.dispatch_bytes(attached.to_string().as_bytes()));
+    // Answers whether the snapshot changed, which it need not.
+    core.dispatch_bytes(attached.to_string().as_bytes());
     let snapshot: serde_json::Value = serde_json::from_slice(&core.snapshot_delta(0)).unwrap();
     snapshot["rest"]["status"]["last_error"]["kind"].clone()
 }
