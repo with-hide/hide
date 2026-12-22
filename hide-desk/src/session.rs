@@ -303,13 +303,19 @@ fn steered(answer: &Result<Value, CallError>) -> Steered {
     match answer {
         Ok(answer) => match answer.get("outcome").and_then(Value::as_str) {
             Some("injected") => Steered::Taken,
-            Some("promptRequired") => Steered::NotTaken,
+            // codex-acp says `failed` for a message Codex refused.
+            Some("promptRequired" | "failed") => Steered::NotTaken,
             _ => Steered::Unknown,
         },
-        // JSON-RPC's refusals of the request itself: no such method, or
-        // params it does not read. Any other error can come after the agent
-        // took the message.
-        Err(CallError::Rejected(rejected)) if matches!(rejected.code, -32602 | -32601) => {
+        // Refusals of the request itself: JSON-RPC's own (no such method,
+        // params it does not read) and ACP's for a session it does not
+        // hold. An internal error can come after the agent took the message.
+        Err(CallError::Rejected(rejected)) if matches!(rejected.code, -32602..=-32600 | -32002) => {
+            Steered::NotTaken
+        }
+        // claude-agent-acp says so before it hands the message on; reworded,
+        // it reads as unknown, which sends nothing by itself.
+        Err(CallError::Rejected(rejected)) if rejected.message.contains("session has ended") => {
             Steered::NotTaken
         }
         Err(CallError::Busy) => Steered::NotTaken,
@@ -792,12 +798,72 @@ mod tests {
             ),
             (Ok(json!({"outcome": "startedNewTurn"})), Steered::Unknown),
             (refused(-32601), Steered::NotTaken),
+            (Ok(json!({"outcome": "failed"})), Steered::NotTaken),
+            (refused(-32002), Steered::NotTaken),
             (refused(-32603), Steered::Unknown),
+            (
+                Err(CallError::Rejected(crate::rpc::RpcError {
+                    code: -32603,
+                    message: "Internal error: The Claude Agent session has ended. Please start a new session.".into(),
+                })),
+                Steered::NotTaken,
+            ),
             (Err(CallError::Unanswered), Steered::Unknown),
             (Err(CallError::Closed("ended".into())), Steered::Unknown),
         ] {
             assert_eq!(steered(&answer), becomes, "{answer:?}");
         }
+    }
+
+    /// The request as claude-agent-acp 0.99.1 and codex-acp 2.5.0 read it:
+    /// without `idleBehavior` a turn that just ended would start another.
+    #[test]
+    fn a_message_mid_turn_asks_the_agent_to_start_no_turn_of_its_own() {
+        use std::io::{Read, Write};
+        use std::sync::{Arc, mpsc};
+        struct Out(mpsc::Sender<Vec<u8>>);
+        impl Write for Out {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.send(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        /// One answer, then the stream's end.
+        struct In(mpsc::Receiver<Vec<u8>>);
+        impl Read for In {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Ok(bytes) = self.0.recv() else {
+                    return Ok(0);
+                };
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                Ok(bytes.len())
+            }
+        }
+        let (written, asked) = mpsc::channel();
+        let (answers, reads) = mpsc::channel();
+        let (connection, _reader) =
+            Connection::start(In(reads), Out(written), Arc::new(|_| {})).unwrap();
+        let steering = std::thread::spawn(move || steer(&connection, "s-1", "둘째"));
+        let line = asked.recv().unwrap();
+        answers
+            .send(
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"outcome\":\"injected\"}}\n".to_vec(),
+            )
+            .unwrap();
+        assert_eq!(steering.join().unwrap(), Steered::Taken);
+        let request: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(request["method"], "_session/steering");
+        assert_eq!(
+            request["params"],
+            json!({
+                "sessionId": "s-1",
+                "prompt": [{"type": "text", "text": "둘째"}],
+                "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+            })
+        );
     }
 
     #[test]

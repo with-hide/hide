@@ -5,7 +5,7 @@
 //!
 //! Whether an agent can is what its session's `initialize` said
 //! (`Seat::steers`), never its name. While the answer is on its way the seat
-//! holds the message (`Seat::handing`) and the message its own mark on disk
+//! holds the message ([`Handing`]) and the message its own mark on disk
 //! (`DeskQueuedMessage::handing`), so a process or a Hide that ends meanwhile
 //! leaves a message marked and held by no seat: one nobody can say was
 //! taken, which stops the line and goes again only by the operator's press.
@@ -14,24 +14,61 @@ use hide_desk::commands::Kind;
 use hide_desk::session::Steered;
 
 use super::seat::{Hand, SeatOrder};
-use super::{Order, sent_with_files};
+use super::{Delivered, Order, sent_with_files};
 use crate::desk::thread_store::ThreadLine;
 use crate::model::{DeskItem, DeskQueuedMessage, DeskWaitingMessage};
 use crate::runtime::Runtime;
 
+/// A waiting message on its way to a running turn (`Seat::handing`).
+pub(super) struct Handing {
+    thread: u64,
+    message: u64,
+    /// The process asked. Once the seat's is another or none, no answer
+    /// comes any more ([`Runtime::desk_handing_settle`]).
+    grant: u64,
+    /// ■ was pressed on the turn meanwhile.
+    pub(super) stopped: bool,
+}
+
 impl Runtime {
     /// The message of thread `thread` on its way to the running turn.
     pub(super) fn desk_handing(&self, thread: u64) -> Option<u64> {
-        let seat = self.desk.seats.of(thread)?;
-        self.desk.seats.get(seat)?.handing
+        let held = self.desk.seats.get(self.desk.seats.of(thread)?)?;
+        let handing = held.handing.as_ref()?;
+        (held.grant == Some(handing.grant)).then_some(handing.message)
+    }
+
+    /// Lets go of every message whose agent's process went before it
+    /// answered, however it went: nobody can say whether the agent took it,
+    /// so its line stops at it. The one place that decides so, read before
+    /// anything else goes.
+    pub(super) fn desk_handing_settle(&mut self) -> bool {
+        let gone: Vec<u64> = self
+            .desk
+            .seats
+            .iter_mut()
+            .filter_map(|(_, held)| {
+                let grant = held.grant;
+                held.handing.take_if(|handing| grant != Some(handing.grant))
+            })
+            .map(|handing| handing.thread)
+            .collect();
+        for thread in &gone {
+            if let Some(line) = self.desk.threads.line_mut(*thread) {
+                line.paused = true;
+            }
+            self.desk.threads.changed(*thread);
+        }
+        !gone.is_empty()
     }
 
     /// The seat whose running turn takes a message of thread `line` now: its
-    /// agent takes one mid-turn, the turn answers a prompt of Hide's and is
-    /// not being stopped, and the line neither stopped nor moves to another
-    /// agent. A bot of another device runs in no seat of this machine.
+    /// agent takes one mid-turn, the turn answers a message rather than a
+    /// command or work the agent began itself, ■ was not pressed on it, and
+    /// the line neither is stopped nor moves to another agent. A bot of
+    /// another device runs in no seat of this machine.
     fn desk_takes_now(&self, line: &ThreadLine) -> Option<usize> {
-        if line.paused || line.held() || line.switch.is_some() {
+        if line.paused || line.switch.is_some() {
             return None;
         }
         let seat = self.desk.seats.of(line.number)?;
@@ -55,10 +92,6 @@ impl Runtime {
         };
         message.author.is_operator()
             && message.hotkey.is_none()
-            && message.call.is_none()
-            && !message.placed
-            && !message.once
-            && !message.handing
             && (message.to_agent.is_some()
                 || hide_desk::commands::kind(agent, self.agent_commands_of(agent), &message.text)
                     == Kind::Message)
@@ -90,9 +123,6 @@ impl Runtime {
     /// `지금 전달` on message `id` of thread `thread`. A refusal leaves it
     /// waiting, as it was.
     pub(super) fn desk_deliver(&mut self, thread: u64, id: u64) -> Result<(), &'static str> {
-        if !self.desk.stored.settings.enabled {
-            return Err("desk_off");
-        }
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         let seat = self.desk_takes_now(line).ok_or("desk_not_deliverable")?;
         let message = self
@@ -116,7 +146,12 @@ impl Runtime {
             .get_mut(seat)
             .ok_or("desk_not_deliverable")?;
         let grant = held.grant.ok_or("desk_not_deliverable")?;
-        held.handing = Some(id);
+        held.handing = Some(Handing {
+            thread,
+            message: id,
+            grant,
+            stopped: false,
+        });
         if let Some(body) = self.desk.threads.body_mut(thread)
             && let Some(message) = body.queued.iter_mut().find(|message| message.id == id)
         {
@@ -141,16 +176,17 @@ impl Runtime {
     /// The agent's word on message `id`, given to the turn of `seat`: taken,
     /// it stands in the conversation where it came in that turn, as any
     /// message of the operator's; not taken, it waits as before and goes
-    /// when the turn ends; with no word, the line stops at it.
+    /// when the turn ends; with no word, the line stops at it. A turn ■
+    /// ended meanwhile reads it no more, whatever the agent said: it waits
+    /// in the line ■ stopped.
     pub(super) fn desk_handed(&mut self, seat: usize, id: u64, steered: Steered) -> bool {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return false;
         };
-        if held.handing != Some(id) {
-            return false;
-        }
-        held.handing = None;
-        let Some(thread) = held.thread else {
+        let Some(Handing {
+            thread, stopped, ..
+        }) = held.handing.take_if(|handing| handing.message == id)
+        else {
             return false;
         };
         crate::diagnostic!(serde_json::json!({
@@ -172,6 +208,7 @@ impl Runtime {
         };
         match steered {
             Steered::NotTaken => body.queued[at].handing = false,
+            Steered::Taken if stopped => body.queued[at].handing = false,
             Steered::Unknown => line.paused = true,
             Steered::Taken => {
                 let message = body.queued.remove(at);
@@ -186,10 +223,13 @@ impl Runtime {
                     spoken: message.spoken,
                     call: None,
                 });
-                // A turn ■ is ending keeps it as something it was given: the
-                // words are not in the box, so they stay in the conversation.
-                if let Some(turn) = held.turn.as_mut().filter(|turn| !turn.stopping) {
-                    turn.delivered.push((id, message.to_agent));
+                if let Some(turn) = held.turn.as_mut() {
+                    let after = turn.done();
+                    turn.delivered.push(Delivered {
+                        message: id,
+                        to_agent: message.to_agent,
+                        after,
+                    });
                 }
                 self.desk_mark_item(thread, id);
             }

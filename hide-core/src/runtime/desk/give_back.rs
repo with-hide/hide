@@ -3,7 +3,7 @@
 //! handed over by the answer to ■, which a window that lost its connection
 //! never gets, so it stands in the conversation until two things are sure:
 //! the window said its box holds the words (`stop_taken`), and the turn
-//! ended with nothing done ([`Turn::acted`]). Missing either, it stays there
+//! ended with nothing more done ([`Turn::acts`]). Missing either, it stays there
 //! with `중단됨` under it, as after any stop.
 
 use serde_json::json;
@@ -15,13 +15,17 @@ use crate::runtime::Runtime;
 /// the next one.
 const TAKEN_BACK_NOTE: &str = "(The person stopped you and took back the message they had just sent, before this one. Treat it as never sent: do not answer it or act on it.)";
 
-/// A message handed to a box that its thread still holds, until the thread's
-/// next turn.
+/// Messages handed to a box that their thread still holds, until its next
+/// turn.
 pub(super) struct GivenBack {
-    /// The turn it began.
+    /// The turn that had them.
     tag: u64,
-    /// The message that began it, then those it was given while it ran.
+    /// The messages it did nothing with, in the order it got them.
     messages: Vec<u64>,
+    /// What it had done by then ([`Turn::acts`]); anything more keeps them.
+    acts: usize,
+    /// The message that began it is among them, so nothing of it stays.
+    whole: bool,
     /// The window said its box holds it.
     taken: bool,
     /// The turn ended with nothing done.
@@ -36,36 +40,48 @@ struct Ended {
 }
 
 impl Runtime {
-    /// Hands message `message`, which began the turn ■ just stopped in
-    /// `seat`, back to the box: its words, chips and files, the files held
-    /// as a taken-back post's are, and after them those of the messages the
-    /// turn was given while it ran (`desk/deliver.rs`). None for one that stays whatever the
-    /// agent did: no words of the operator's, one that answered a question
-    /// card, which holds that answer, and a thread's first post with
-    /// anything after it, which names the thread.
+    /// Hands `untouched`, the messages the turn ■ just stopped in `seat` did
+    /// nothing with ([`Turn::untouched`]), back to the box: their words,
+    /// chips and files in the order they were sent, the files held as a
+    /// taken-back post's are. One that stays whatever the agent did is left
+    /// out: no words of the operator's, one that answered a question card,
+    /// which holds that answer, and a thread's first post with anything else
+    /// in the thread, which it names. None when none is left.
     pub(super) fn desk_give_back(
         &mut self,
         seat: usize,
         thread: u64,
-        message: u64,
+        untouched: Vec<u64>,
     ) -> Option<DeskThreadStopped> {
         let turn = self.desk.seats.get(seat)?.turn.as_ref()?;
-        let messages: Vec<u64> = std::iter::once(message)
-            .chain(turn.delivered.iter().map(|(id, _)| *id))
-            .collect();
-        let mut back = self.desk_operator_message(thread, message)?;
-        for delivered in &messages[1..] {
-            let more = self.desk_operator_message(thread, *delivered)?;
+        let (tag, acts, began) = (turn.tag, turn.acts(), turn.message);
+        let mut messages = untouched;
+        messages.retain(|message| {
+            self.desk_operator_message(thread, *message).is_some()
+                && !self.desk_answered_a_card(thread, *message)
+        });
+        let thread_leaves = match self.desk_leaves_with(thread, &messages, None) {
+            Some(leaves) => leaves,
+            None => {
+                let head = self.desk.threads.body(thread)?.head.item;
+                messages.retain(|message| *message != head);
+                false
+            }
+        };
+        let item = *messages.first()?;
+        let mut back = self.desk_operator_message(thread, item)?;
+        for message in &messages[1..] {
+            let more = self.desk_operator_message(thread, *message)?;
             back.text = format!("{}\n{}", back.text, more.text);
             back.mentions.extend(more.mentions);
             back.kept.extend(more.kept);
         }
-        let thread_leaves = self.desk_leaves_with(thread, &messages, None)?;
-        let tag = self.desk_turn_tag(seat)?;
         self.desk.given_back.insert(
             thread,
             GivenBack {
                 tag,
+                acts,
+                whole: began.is_some_and(|began| messages.contains(&began)),
                 messages,
                 taken: false,
                 ended: None,
@@ -74,23 +90,24 @@ impl Runtime {
         self.desk_hold_files(back.kept.clone());
         Some(DeskThreadStopped {
             back: Some(back),
-            item: Some(message),
+            item: Some(item),
             thread_leaves,
         })
     }
 
+    fn desk_answered_a_card(&self, thread: u64, message: u64) -> bool {
+        self.desk.threads.body(thread).is_some_and(|body| {
+            body.conversation.items.iter().any(|item| {
+                matches!(item, DeskItem::Ask { answer: Some(answer), .. } if answer.message == message)
+            })
+        })
+    }
+
     /// Whether thread `thread` leaves with `messages`, holding nothing else
-    /// but `reply`; none when they cannot leave it.
+    /// but `reply`; none when its first post is among them and it holds more.
     fn desk_leaves_with(&self, thread: u64, messages: &[u64], reply: Option<u64>) -> Option<bool> {
         let line = self.desk.threads.line(thread)?;
         let body = self.desk.threads.body(thread)?;
-        let items = &body.conversation.items;
-        let answers_a_card = items.iter().any(|item| {
-            matches!(item, DeskItem::Ask { answer: Some(answer), .. } if messages.contains(&answer.message))
-        });
-        if answers_a_card {
-            return None;
-        }
         if line.is_conversation() || !messages.contains(&body.head.item) {
             return Some(false);
         }
@@ -98,7 +115,7 @@ impl Runtime {
             && line.guest.is_none()
             && line.away.is_empty()
             && body.queued.is_empty()
-            && items.iter().all(|item| {
+            && body.conversation.items.iter().all(|item| {
                 messages.contains(&item.id())
                     || Some(item.id()) == reply
                     || matches!(item, DeskItem::Notice { .. })
@@ -134,7 +151,7 @@ impl Runtime {
     }
 
     /// `turn` ended. Whether it leaves nothing in the conversation, its
-    /// message going with it ([`Self::desk_given_back_settle`]): words that
+    /// messages going with it ([`Self::desk_given_back_settle`]): words that
     /// crossed the stop answer what the person may send again, and are
     /// dropped. A call may have changed something, so its turn stays as any
     /// stopped one does.
@@ -143,13 +160,12 @@ impl Runtime {
         if !self.desk_given_back(turn) {
             return false;
         }
-        let leaves = self
-            .desk
-            .given_back
-            .get(&thread)
+        let given = self.desk.given_back.get(&thread);
+        let same = given.is_some_and(|given| given.acts == turn.acts());
+        let leaves = given
             .and_then(|given| self.desk_leaves_with(thread, &given.messages, None))
             .is_some();
-        if turn.acted() || !leaves {
+        if !same || !leaves {
             self.desk.given_back.remove(&thread);
             return false;
         }
@@ -160,7 +176,7 @@ impl Runtime {
             reply: None,
             session: session.filter(|_| turn.prompted).map(str::to_owned),
         });
-        given.taken
+        given.taken && given.whole
     }
 
     /// Turn `tag` of `thread` left reply `reply`, which goes with its
@@ -170,7 +186,7 @@ impl Runtime {
             .desk
             .given_back
             .get_mut(&thread)
-            .filter(|given| given.tag == tag)
+            .filter(|given| given.tag == tag && given.whole)
             .and_then(|given| given.ended.as_mut())
         {
             ended.reply = Some(reply);

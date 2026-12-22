@@ -493,16 +493,15 @@ struct Turn {
     /// its seat, round-3 정한 것 3), whose cards its reply carries.
     changed: Vec<String>,
     /// ■ came before the agent did anything (`desk_stop`): a turn that
-    /// leaves nothing else says so on a reply of its own, and a second ■
-    /// before it ends gives nothing more.
+    /// leaves nothing else says so on a reply of its own.
     stopped_first: bool,
     /// Its prompt went into the agent's session (`SeatReport::Prompted`).
     prompted: bool,
-    /// ■ was pressed on it: nothing more is given to it.
+    /// ■ was pressed on it: nothing more is given to it, and another ■ gives
+    /// nothing back.
     stopping: bool,
-    /// The waiting messages it took while it ran (`desk/deliver.rs`), with
-    /// what reached the agent in place of their words.
-    delivered: Vec<(u64, Option<String>)>,
+    /// The waiting messages it took while it ran (`desk/deliver.rs`).
+    delivered: Vec<Delivered>,
     /// The agent started it on its own, with no prompt of Desk's: it woke
     /// itself, as when background work it did not wait on ended
     /// (`SeatReport::OwnTurn`). It tells the agent nothing, so it tells no
@@ -518,25 +517,67 @@ struct Turn {
     called: Vec<u64>,
 }
 
+/// A message the running turn took.
+struct Delivered {
+    message: u64,
+    /// What reached the agent in place of its words.
+    to_agent: Option<String>,
+    /// What the turn had done when it took it.
+    after: Done,
+}
+
+/// How much a turn did besides thinking: it only grows, so a message after
+/// which it is the same is one the agent did nothing with yet.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Done {
+    acts: usize,
+    written: usize,
+}
+
 impl Turn {
-    /// Whether the agent did something besides thinking and writing: a call,
-    /// a card, a file it opened, an automation it drafted or changed, a bot
-    /// it called. Lines past their cap were not thoughts alone, and a message
-    /// given to it is the operator's doing.
+    /// What the agent did besides thinking and writing: a call, a card, a
+    /// file it opened, an automation it drafted or changed, a bot it called.
+    /// Lines past their cap were not thoughts alone, and a message given to
+    /// it is the operator's doing.
+    fn acts(&self) -> usize {
+        let lines = self.lines.lines.iter().filter(|line| match line {
+            crate::model::DeskTurnLine::Thought { .. } => false,
+            crate::model::DeskTurnLine::Item { id, .. } => {
+                !self.delivered.iter().any(|one| one.message == *id)
+            }
+            _ => true,
+        });
+        usize::from(self.anchor.is_some())
+            + self.lines.cut as usize
+            + lines.count()
+            + self.files.len()
+            + self.drafts.len()
+            + self.changed.len()
+            + self.called.len()
+    }
+
     fn acted(&self) -> bool {
-        self.anchor.is_some()
-            || self.lines.cut > 0
-            || self.lines.lines.iter().any(|line| match line {
-                crate::model::DeskTurnLine::Thought { .. } => false,
-                crate::model::DeskTurnLine::Item { id, .. } => {
-                    !self.delivered.iter().any(|(delivered, _)| delivered == id)
-                }
-                _ => true,
-            })
-            || !self.files.is_empty()
-            || !self.drafts.is_empty()
-            || !self.changed.is_empty()
-            || !self.called.is_empty()
+        self.acts() > 0
+    }
+
+    fn done(&self) -> Done {
+        Done {
+            acts: self.acts(),
+            written: self.answer.written(),
+        }
+    }
+
+    /// The messages the agent did nothing with yet, in the order it got
+    /// them: the one that began the turn while it only thought, and those
+    /// given to it since it last did something.
+    fn untouched(&self) -> Vec<u64> {
+        let done = self.done();
+        let began = self.message.filter(|_| done == Done::default());
+        let delivered = self.delivered.iter().filter(|one| one.after == done);
+        began
+            .into_iter()
+            .chain(delivered.map(|one| one.message))
+            .collect()
     }
 }
 
@@ -2584,7 +2625,7 @@ impl Runtime {
             .chain(
                 turn.delivered
                     .iter()
-                    .map(|(id, to_agent)| (*id, None, to_agent.clone(), None)),
+                    .map(|one| (one.message, None, one.to_agent.clone(), None)),
             )
             .collect();
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -2647,7 +2688,7 @@ impl Runtime {
             .iter()
             .filter_map(|(_, seat)| seat.turn.as_ref())
             .flat_map(|turn| {
-                let delivered = turn.delivered.iter().map(|(id, _)| *id);
+                let delivered = turn.delivered.iter().map(|one| one.message);
                 turn.message
                     .into_iter()
                     .chain(delivered)
@@ -2767,8 +2808,9 @@ impl Runtime {
         let (kept, messages) = std::mem::take(&mut body.queued)
             .into_iter()
             .partition(|message| Some(message.id) == going);
+        // One on its way when ■ was pressed still waits as stopped.
+        line.paused = !kept.is_empty();
         body.queued = kept;
-        line.paused = false;
         self.desk.cleared.insert(
             thread,
             DeskCleared {
@@ -3177,16 +3219,18 @@ impl Runtime {
         let seat = self.desk.seats.of(thread)?;
         let held = self.desk.seats.get_mut(seat)?;
         let turn = held.turn.as_mut()?;
-        // Nothing done but thinking, and not stopped so by an earlier ■.
-        let idle = !turn.stopped_first
-            && turn.answer.written() == 0
-            && !turn.acted()
-            && held.approvals.is_empty();
-        let message = turn.message.filter(|_| idle);
-        if message.is_some() {
-            turn.stopped_first = true;
-        }
+        // A second ■ before the turn ends gives nothing more.
+        let untouched = if turn.stopping {
+            Vec::new()
+        } else {
+            turn.untouched()
+        };
+        turn.stopped_first |= turn.message.is_some_and(|one| untouched.contains(&one));
         turn.stopping = true;
+        // A stopped turn reads nothing more, whatever the agent answers.
+        if let Some(handing) = &mut held.handing {
+            handing.stopped = true;
+        }
         // The operator stopped the turn: a plain refusal it ended on is
         // not told, since the agent is not to go on.
         if held
@@ -3219,9 +3263,9 @@ impl Runtime {
         }
         self.desk.threads.changed(thread);
         Some(
-            message
-                .filter(|_| gives)
-                .and_then(|message| self.desk_give_back(seat, thread, message))
+            gives
+                .then(|| self.desk_give_back(seat, thread, untouched))
+                .flatten()
                 .unwrap_or_default(),
         )
     }

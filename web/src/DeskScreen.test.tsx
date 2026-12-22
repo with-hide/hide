@@ -3050,6 +3050,41 @@ describe("Hide Bot's room", () => {
         expect([delivered(), (posts() as { text: string }[]).map((post) => post.text)]).toEqual([[], ["셋"]]);
       });
 
+      // Operator 2026-12-22: a ↵ within half a second of the one that sent is a double tap; the button is pressed on purpose.
+      it("gives nothing on a ↵ right after the send, and the button gives at once", async () => {
+        const at = (ms: number) => act(async () => {
+          const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+          Object.defineProperty(event, "timeStamp", { value: ms });
+          replyBox().dispatchEvent(event);
+        });
+        setReplyDraft("셋");
+        await render(desk(), undefined, two());
+        await at(1000);
+        await act(async () => setReplyDraft(""));
+        await at(1499);
+        expect([delivered(), posts().length]).toEqual([[], 1]);
+        await act(async () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-queued-deliver]`)!.click());
+        expect(delivered()).toEqual([{ thread: 1, id: 5 }]);
+        await at(1500);
+        expect(delivered()).toHaveLength(2);
+      });
+
+      it("sends a box that holds a file alone", async () => {
+        const file = { name: "shot.png", bytes: 2, path: "/state/desk-attachments/s1-shot.png" };
+        useUiStore.setState((now) => ({ deskBoxes: { ...now.deskBoxes, [REPLY]: { ...EMPTY_BOX, kept: [file] } } }));
+        await render(desk(), undefined, two());
+        await press({});
+        expect([delivered(), posts().length]).toEqual([[], 1]);
+      });
+
+      it("leaves ↵ to an open / menu", async () => {
+        setReplyDraft("/con");
+        await render(desk(), undefined, two());
+        await act(async () => { useShellStore.setState({ deskCommands: commands }); });
+        await press({});
+        expect([delivered(), posts(), replyDraft().text]).toEqual([[], [], "/context "]);
+      });
+
       it("offers nothing where the running turn takes no message, and says one is on its way", async () => {
         await render(desk(), undefined, thread([], { queued: [waiting(5, "하나")] }));
         await press({});

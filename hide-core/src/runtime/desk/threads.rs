@@ -3042,7 +3042,7 @@ impl Runtime {
     /// first, and the boxes written in open theirs last, in the room the
     /// messages left (mission-132, `preload.rs`).
     pub(super) fn desk_dispatch(&mut self) -> bool {
-        let settled = self.desk_given_back_settle();
+        let settled = self.desk_handing_settle() | self.desk_given_back_settle();
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
             return settled;
         }

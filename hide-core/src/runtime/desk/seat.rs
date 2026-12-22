@@ -122,6 +122,22 @@ pub(super) struct Hand {
     pub(super) receipt: Option<crate::latest_file::Written>,
 }
 
+impl Hand {
+    /// Gives it to the turn of session `session_id`, once its mark is on
+    /// disk; one that is not, or whose file is gone, is given to nobody and
+    /// waits for a turn of its own, which says why.
+    fn give(&self, connection: &hide_desk::rpc::Connection, session_id: &str) -> session::Steered {
+        let marked = self
+            .receipt
+            .as_ref()
+            .is_none_or(|written| written.wait(crate::latest_file::DISK_WAIT).is_ok());
+        if !marked || !self.files.is_empty() && files_gone(self.node.as_ref(), &self.files) {
+            return session::Steered::NotTaken;
+        }
+        session::steer(connection, session_id, &self.text)
+    }
+}
+
 /// What a seat's runner tells the runtime of its process.
 ///
 /// Each report names what it answers: a turn (its tag) or a process (its
@@ -1044,29 +1060,25 @@ impl SeatWorker {
         }
     }
 
-    /// Gives a waiting message to the turn under way. The agent's word can
-    /// take a while, so a thread of its own waits for it (one per seat at
-    /// most, bounded by [`session::STEER_TIMEOUT`]) while the turn's
-    /// messages, a stop and a card's answer still go through here.
+    /// Gives a waiting message to the turn under way. Its mark reaching the
+    /// disk, the look at its files and the agent's word can each take a
+    /// while, so a thread of its own waits for them (one per seat at most,
+    /// each wait bounded) while the turn's messages, a stop and a card's
+    /// answer still go through here.
     fn hand(&mut self, hand: Hand) {
         let ready = self
             .running
             .as_ref()
             .filter(|running| running.grant == hand.grant)
-            .filter(|running| running.turn.running().is_some() && running.turn.own().is_none())
-            .filter(|_| hand.files.is_empty() || !files_gone(hand.node.as_ref(), &hand.files))
-            .filter(|_| {
-                hand.receipt
-                    .as_ref()
-                    .is_none_or(|written| written.wait(crate::latest_file::DISK_WAIT).is_ok())
-            });
-        let not_taken = SeatReport::Handed {
+            .filter(|running| running.turn.running().is_some() && running.turn.own().is_none());
+        let not_taken = SeatOrder::Handed {
             grant: hand.grant,
             message: hand.message,
             steered: session::Steered::NotTaken,
         };
         let Some(running) = ready else {
-            return self.tell(not_taken);
+            let _ = self.orders.send(not_taken);
+            return;
         };
         let connection = Arc::clone(running.host.connection());
         let session_id = running.session_id.clone();
@@ -1074,7 +1086,7 @@ impl SeatWorker {
         let started = std::thread::Builder::new()
             .name("hide-desk-steer".into())
             .spawn(move || {
-                let steered = session::steer(&connection, &session_id, &hand.text);
+                let steered = hand.give(&connection, &session_id);
                 let _ = orders.send(SeatOrder::Handed {
                     grant: hand.grant,
                     message: hand.message,
@@ -1087,7 +1099,7 @@ impl SeatWorker {
                 "kind": "desk.steer_unstarted",
                 "error": error.to_string(),
             }));
-            self.tell(not_taken);
+            let _ = self.orders.send(not_taken);
         }
     }
 

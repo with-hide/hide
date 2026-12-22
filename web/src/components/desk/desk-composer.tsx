@@ -49,6 +49,9 @@ import { clearVoiceLine, prewarmVoice, useVoiceStore } from "../../voice/dictati
 import { ListeningDot, TalkBar, TalkButton, VoiceBar, VoiceButton, VoiceStop, VoiceWords, voiceLine, Waveform } from "./voice-parts";
 import { talkBusy, talkPhase, type TalkSend } from "../../voice/talk";
 
+/** A ↵ this soon after the one that sent the box's words is a double tap, never `지금 전달` (operator 2026-12-22). */
+const DOUBLE_TAP_MS = 500;
+
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
 
 /**
@@ -283,6 +286,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
   const recalled = useRef<RecallPlace | null>(null);
+  // When ↵ last sent the box's words, by the event's own clock.
+  const sentAt = useRef(-Infinity);
   // Where the caret stands in the words, which dictation inserts at: every change and move the box reports.
   const caretAt = useRef(value.length);
   const latest = useRef({ value, onChange });
@@ -391,10 +396,16 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     // Enter sends and Shift+Enter starts a line, while Desk answers too (the message waits for its turn); a key that ends an IME composition only commits it, and the `@` menu takes its own Enter.
     if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || composingKey(event) || (menuOpen && !menuEmpty)) return;
     event.preventDefault();
-    // A press of its own, bare: a key held since the send, a chord and an open menu's ↵ give nothing.
-    if (empty && onEnterEmpty && !menuOpen && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) return onEnterEmpty();
+    // A press of its own, bare: a key held since the send and a chord give nothing.
+    if (empty && onEnterEmpty && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // A double tap on the send is one send, so a ↵ right after it gives nothing either.
+      if (event.timeStamp - sentAt.current >= DOUBLE_TAP_MS) onEnterEmpty();
+      return;
+    }
     // ↵ while send waits sends nothing and the words stay.
-    if (!blocked) (onSendApart && holdsFieldModifier(event, keySystem()) ? onSendApart : onSend)();
+    if (blocked) return;
+    sentAt.current = event.timeStamp;
+    (onSendApart && holdsFieldModifier(event, keySystem()) ? onSendApart : onSend)();
   };
   // Escape is ■'s press while ■ stands, and nothing otherwise; a menu over the box and an input method's composition keep
   // their own Escape. On Hide Bot's screen it reaches the ■ of the place the keyboard is in (`useEscapeStop`); the

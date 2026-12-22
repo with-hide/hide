@@ -186,9 +186,8 @@ pub(super) struct Seat {
     /// Its open process's agent takes a message into the turn it runs.
     pub(super) steers: bool,
     /// The waiting message given to its running turn whose answer is still
-    /// to come (`desk/deliver.rs`). It goes with the process: with no answer
-    /// left to come, nobody knows whether the agent took it.
-    pub(super) handing: Option<u64>,
+    /// to come (`desk/deliver.rs`).
+    pub(super) handing: Option<super::deliver::Handing>,
 }
 
 impl Seat {
@@ -219,7 +218,6 @@ impl Seat {
         self.opening = None;
         self.running = crate::model::DeskRunningWork::default();
         self.steers = false;
-        self.handing = None;
     }
 
     /// Whether it holds a thread or a box written in.
@@ -263,6 +261,10 @@ impl Seats {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (usize, &Seat)> {
         self.seats.iter().enumerate()
+    }
+
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (usize, &mut Seat)> {
+        self.seats.iter_mut().enumerate()
     }
 
     pub(super) fn get(&self, seat: usize) -> Option<&Seat> {

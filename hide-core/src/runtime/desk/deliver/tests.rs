@@ -5,11 +5,12 @@ use hide_desk::AdapterId;
 use hide_desk::session::Steered;
 use serde_json::{Value, json};
 
+use crate::model::DeskThreadOpener;
 use crate::runtime::Runtime;
 use crate::runtime::desk::seat::{EndCause, Hand, SeatOrder, SeatReport, TurnEnd, TurnOutcome};
 use crate::runtime::desk::tests::{event, opened, sent};
 use crate::runtime::desk::thread_call::tests::{call, started};
-use crate::runtime::desk::{Order, seat};
+use crate::runtime::desk::{OpenError, Order, seat};
 
 /// Thread 1 with one turn under way on an agent that takes a message
 /// mid-turn, or not, and "둘째" waiting behind it.
@@ -84,6 +85,16 @@ impl Bot {
             tag: self.turn.tag,
             outcome,
         });
+    }
+
+    /// The operator's messages that stand in the conversation.
+    fn users(&mut self) -> Vec<String> {
+        let page = self.page();
+        let items = page["items"].as_array().unwrap().iter();
+        items
+            .filter(|item| item["kind"] == "user")
+            .map(|item| item["text"].as_str().unwrap().to_owned())
+            .collect()
     }
 
     /// The texts of the messages that went as prompts of their own.
@@ -192,23 +203,40 @@ fn a_message_on_its_way_when_the_process_or_hide_ends_is_never_sent_again_by_its
     let went = std::iter::from_fn(|| received.try_recv().ok())
         .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))));
     assert!(!went, "the message was sent again");
+}
 
-    let other = tempfile::tempdir().unwrap();
-    let mut ended = bot(other.path(), true);
-    ended.deliver().unwrap();
-    let (grant, tag) = (ended.grant, ended.turn.tag);
-    ended.runtime.test_seat_report(SeatReport::Ended {
-        cause: EndCause::Crashed,
-        detail: Some("exit 1".into()),
-        turn: Some(TurnEnd {
-            tag,
-            outcome: TurnOutcome::Ended,
-        }),
-        grant,
-    });
-    event(&mut ended.runtime, "desk_restart", json!({"thread": 1}));
-    assert_eq!(ended.page()["queued"][0]["failure"], "uncertain");
-    assert!(ended.prompts().is_empty());
+/// However its process goes while a message is on its way, the thread is not
+/// left waiting for an answer that cannot come: the message says nobody
+/// knows, and goes on `보내기`.
+#[test]
+fn a_process_that_goes_while_a_message_is_on_its_way_frees_the_thread() {
+    for restarted in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = bot(root.path(), true);
+        bot.deliver().unwrap();
+        if restarted {
+            event(&mut bot.runtime, "desk_restart", json!({"thread": 1}));
+        } else {
+            bot.runtime.test_seat_report(SeatReport::Ended {
+                cause: EndCause::Crashed,
+                detail: Some("exit 1".into()),
+                turn: Some(TurnEnd {
+                    tag: bot.turn.tag,
+                    outcome: TurnOutcome::Ended,
+                }),
+                grant: bot.grant,
+            });
+        }
+        let page = bot.page();
+        assert_eq!(page["queued"][0]["failure"], "uncertain", "{restarted}");
+        assert_eq!(page["queued_paused"], true);
+        assert!(bot.prompts().is_empty(), "it was sent again by itself");
+        bot.answered(Steered::Taken);
+        assert_eq!(bot.page()["queued"][0]["failure"], "uncertain", "too late");
+        let send = json!({"thread": 1, "id": bot.waiting});
+        event(&mut bot.runtime, "desk_queued_send", send);
+        assert_eq!(bot.prompts(), ["둘째"], "{restarted}");
+    }
 }
 
 /// Where the agent never said it takes one mid-turn, and once ■ was pressed,
@@ -256,14 +284,7 @@ fn a_stop_takes_the_delivered_message_back_with_the_one_that_began_the_turn() {
             call(&mut bot.runtime, taken).unwrap();
         }
         bot.ends(TurnOutcome::Cancelled);
-        let page = bot.page();
-        let users: Vec<&Value> = page["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|item| item["kind"] == "user")
-            .map(|item| &item["text"])
-            .collect();
+        let users = bot.users();
         if worked {
             assert_eq!(stopped["back"], Value::Null);
             assert_eq!(users, ["둘째", "셋째"]);
@@ -272,4 +293,162 @@ fn a_stop_takes_the_delivered_message_back_with_the_one_that_began_the_turn() {
             assert!(users.is_empty(), "{users:?}");
         }
     }
+}
+
+/// A message still on its way when ■ is pressed is read by no turn, whatever
+/// the agent answers: it waits in the stopped line, and only what began the
+/// turn goes back to the box.
+#[test]
+fn a_stop_before_the_answer_leaves_the_message_waiting_in_the_stopped_line() {
+    for (answer, failure) in [
+        (Steered::Taken, Value::Null),
+        (Steered::NotTaken, Value::Null),
+        (Steered::Unknown, json!("uncertain")),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = bot(root.path(), true);
+        bot.says("답");
+        bot.deliver().unwrap();
+        let stopped = call(&mut bot.runtime, json!({"stop": {"thread": 1}})).unwrap();
+        assert_eq!(stopped["back"], Value::Null, "the turn had written");
+        bot.answered(answer);
+        bot.ends(TurnOutcome::Cancelled);
+        let page = bot.page();
+        assert_eq!(page["queued"][0]["id"], bot.waiting, "{answer:?}");
+        assert_eq!(page["queued"][0]["failure"], failure, "{answer:?}");
+        assert_eq!(page["queued_paused"], true);
+        assert!(bot.users().is_empty(), "it stands in one place");
+        assert!(bot.prompts().is_empty());
+        event(&mut bot.runtime, "desk_queued_resume", json!({"thread": 1}));
+        assert_eq!(bot.prompts(), ["둘째"], "once, {answer:?}");
+    }
+}
+
+/// ■ after the bot took a message and did nothing with it yet gives that one
+/// back; what it did before stays. A window that never says it holds the
+/// words leaves them in the conversation.
+#[test]
+fn a_stop_right_after_a_delivery_gives_back_the_delivered_message_alone() {
+    for held in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = bot(root.path(), true);
+        bot.says("전부 돌릴게요.");
+        bot.deliver().unwrap();
+        bot.answered(Steered::Taken);
+        let stopped = call(&mut bot.runtime, json!({"stop": {"thread": 1}})).unwrap();
+        assert_eq!(stopped["back"]["text"], "둘째");
+        assert_eq!(stopped["thread_leaves"], json!(null));
+        assert_eq!(
+            call(&mut bot.runtime, json!({"stop": {"thread": 1}})).unwrap()["back"],
+            Value::Null,
+            "a second ■ gives nothing twice"
+        );
+        if held {
+            let taken = json!({"stop_taken": {"thread": 1, "item": stopped["item"]}});
+            call(&mut bot.runtime, taken).unwrap();
+        }
+        bot.ends(TurnOutcome::Cancelled);
+        let page = bot.page();
+        assert_eq!(page["queued"], json!([]));
+        let reply = page["items"].as_array().unwrap().last().unwrap();
+        assert_eq!(reply["text"], "전부 돌릴게요.");
+        assert_eq!(reply["end"]["reason"], "interrupted");
+        let kept: &[&str] = if held { &[] } else { &["둘째"] };
+        assert_eq!(bot.users(), kept);
+        assert!(bot.prompts().is_empty());
+    }
+}
+
+/// `✕` and `모두 지우기` leave alone a message the agent may have by now, and
+/// a line cleared after ■ goes on with the next message.
+#[test]
+fn a_message_on_its_way_can_not_be_taken_out_and_a_cleared_line_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let mut bot = bot(root.path(), true);
+    waits(&mut bot.runtime, "셋째");
+    bot.deliver().unwrap();
+    let remove = json!({"thread": 1, "id": bot.waiting});
+    event(&mut bot.runtime, "desk_queued_remove", remove);
+    event(&mut bot.runtime, "desk_queued_clear", json!({"thread": 1}));
+    let queued = bot.page()["queued"].clone();
+    assert_eq!(queued.as_array().unwrap().len(), 1);
+    assert_eq!(queued[0]["id"], bot.waiting);
+    bot.answered(Steered::Taken);
+    assert_eq!(bot.users(), ["둘째"]);
+
+    waits(&mut bot.runtime, "넷째");
+    call(&mut bot.runtime, json!({"stop": {"thread": 1}})).unwrap();
+    bot.ends(TurnOutcome::Cancelled);
+    event(&mut bot.runtime, "desk_queued_clear", json!({"thread": 1}));
+    call(
+        &mut bot.runtime,
+        json!({"send": {"thread": 1, "text": "다섯째"}}),
+    )
+    .unwrap();
+    assert_eq!(bot.prompts(), ["다섯째"]);
+}
+
+/// Only the operator's own words go into a running turn: an automation's and
+/// another bot's wait, and so does a command, which runs as a prompt alone.
+#[test]
+fn only_words_of_the_operators_own_are_offered() {
+    let root = tempfile::tempdir().unwrap();
+    let mut bot = bot(root.path(), true);
+    bot.runtime.agent_commands.lists.insert(
+        AdapterId::CLAUDE,
+        vec![hide_desk::commands::Command {
+            name: "compact".into(),
+            description: String::new(),
+            hint: None,
+        }],
+    );
+    let authors = [
+        DeskThreadOpener::Automation {
+            id: "a".into(),
+            name: "아침".into(),
+            day: "12-22".into(),
+            run: None,
+        },
+        DeskThreadOpener::Bot {
+            id: "b".into(),
+            name: "다른 봇".into(),
+        },
+    ];
+    for author in authors {
+        let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+        body.queued[0].author = author;
+        assert!(bot.page()["queued"][0].get("deliverable").is_none());
+        assert_eq!(bot.deliver(), Err("desk_not_deliverable".into()));
+    }
+    let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+    body.queued[0].author = DeskThreadOpener::default();
+    assert_eq!(bot.page()["queued"][0]["deliverable"], true);
+    let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+    body.queued[0].text = "/compact".into();
+    assert!(bot.page()["queued"][0].get("deliverable").is_none());
+    assert_eq!(bot.deliver(), Err("desk_not_deliverable".into()));
+}
+
+/// An agent that asks for a sign-in took nothing of its turn: what the turn
+/// was given waits again behind the message that began it.
+#[test]
+fn a_refused_sign_in_puts_a_delivered_message_back_in_the_line() {
+    let root = tempfile::tempdir().unwrap();
+    let mut bot = bot(root.path(), true);
+    bot.says("답");
+    bot.ends(TurnOutcome::Done);
+    bot.turn = sent(&bot.received);
+    bot.waiting = waits(&mut bot.runtime, "셋째");
+    bot.deliver().unwrap();
+    bot.answered(Steered::Taken);
+    bot.runtime.test_seat_report(SeatReport::OpenFailed {
+        adapter: AdapterId::CLAUDE,
+        error: OpenError::Login,
+        turn: bot.turn.tag,
+    });
+    let page = bot.page();
+    let queued = page["queued"].as_array().unwrap();
+    let texts: Vec<&Value> = queued.iter().map(|message| &message["text"]).collect();
+    assert_eq!(texts, ["둘째", "셋째"]);
+    assert!(bot.users().is_empty());
 }
