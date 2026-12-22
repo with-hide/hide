@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hide_core::guest_panes::{MAX_PANES, pane_is_listed};
@@ -39,6 +39,10 @@ const TAP_WITHIN: Duration = Duration::from_secs(5);
 
 /// How long one frame to the node may wait on a node that reads nothing.
 const WRITE_WITHIN: Duration = Duration::from_secs(5);
+
+/// How long a close waits for the node to say its pane ended: what a node
+/// told to end now takes for all of its panes, and a second for the answer.
+const CLOSE_WITHIN: Duration = super::END_WITHIN;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -141,6 +145,9 @@ pub struct GuestTap {
     /// Told after a pane joined or left the guest's list.
     changed: Box<dyn Fn() + Send + Sync>,
     state: Mutex<State>,
+    /// Told when a pane left the list or the connection to the node ended,
+    /// for a close that waits ([`GuestTap::terminate`]).
+    settled: Condvar,
 }
 
 impl GuestTap {
@@ -186,6 +193,7 @@ impl GuestTap {
                     .collect(),
                 ..State::default()
             }),
+            settled: Condvar::new(),
         })
     }
 
@@ -324,6 +332,8 @@ impl GuestTap {
         if let Some(reader) = state.reader.take() {
             reader.shutdown();
         }
+        drop(state);
+        self.settled.notify_all();
     }
 
     fn read(&self, endpoint: &Path) {
@@ -370,6 +380,7 @@ impl GuestTap {
             state.reader = None;
         }
         drop(state);
+        self.settled.notify_all();
         self.record("guest_tap.ended", json!({"reason": ended}));
     }
 
@@ -420,6 +431,7 @@ impl GuestTap {
                 });
                 self.save(&state);
                 drop(state);
+                self.settled.notify_all();
                 if unlisted > 0 {
                     self.record("guest_tap.panes_unlisted", json!({"panes": unlisted}));
                 }
@@ -451,6 +463,7 @@ impl GuestTap {
                 }
                 self.save(&state);
                 drop(state);
+                self.settled.notify_all();
                 self.hub.forget(&guest_pane_id(&self.device, &pane));
                 (self.changed)();
             }
@@ -607,17 +620,31 @@ impl GuestTap {
     }
 
     /// Ends the guest's pane for this machine's operator (B10): its node
-    /// closes it, whether or not the guest is connected. Refused
-    /// `node_unavailable` when the node's tap could not be told, so the
-    /// pane still runs and the window that asked says so.
+    /// closes it, whether or not the guest is connected, and the close is
+    /// answered once the node said the pane is gone. That the frame was
+    /// written proves nothing: a node that has just ended may leave the
+    /// write to succeed, as a Windows pipe does (with-hide/hide#4378).
+    /// Refused `node_unavailable` when the connection ended or the wait ran
+    /// out first, since the pane may still run; asked again, the node ends
+    /// a pane that is still there and nothing else. Blocks up to
+    /// [`CLOSE_WITHIN`].
     pub fn terminate(&self, pane: &str) -> Result<(), &'static str> {
+        let connection = lock(&self.state).connection;
         let told = self.send(&ToNode::Terminate {
             pane: pane.to_owned(),
         });
-        if told {
-            Ok(())
-        } else {
+        let (state, _) = self
+            .settled
+            .wait_timeout_while(lock(&self.state), CLOSE_WITHIN, |state| {
+                told && state.panes.contains_key(pane)
+                    && state.connection == connection
+                    && state.writer.is_some()
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.panes.contains_key(pane) {
             Err("node_unavailable")
+        } else {
+            Ok(())
         }
     }
 
@@ -1219,7 +1246,11 @@ pub(crate) mod tests {
                 pane: "w1:p1".to_owned()
             }
         );
-        assert_eq!(tap.terminate("w1:p1"), Ok(()));
+        // A close is answered once the node said the pane is gone.
+        let closing = std::thread::spawn({
+            let tap = Arc::clone(&tap);
+            move || tap.terminate("w1:p1")
+        });
         assert_eq!(
             heard(&mut node),
             ToNode::Terminate {
@@ -1267,11 +1298,26 @@ pub(crate) mod tests {
         );
         changed.recv_timeout(WITHIN).expect("a pane left");
         assert_eq!(saved(&file), [("w1:p2".to_owned(), 0, 0)]);
+        assert_eq!(closing.join().unwrap(), Ok(()));
 
-        // The node's end of the connection goes: a close written into it
-        // fails, or finds the connection already ended, and either way no
-        // close is claimed for a pane that still runs.
+        // The node ends with the close written to it and not carried out:
+        // no close is claimed for a pane that still runs.
+        let closing = std::thread::spawn({
+            let tap = Arc::clone(&tap);
+            move || tap.terminate("w1:p2")
+        });
+        assert_eq!(
+            heard(&mut node),
+            ToNode::Terminate {
+                pane: "w1:p2".to_owned()
+            }
+        );
         drop(node);
+        assert_eq!(
+            closing.join().unwrap(),
+            Err("node_unavailable"),
+            "a close its node did not carry out is no close"
+        );
         assert_eq!(
             tap.terminate("w1:p2"),
             Err("node_unavailable"),
