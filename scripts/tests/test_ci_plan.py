@@ -309,6 +309,8 @@ class Selection(unittest.TestCase):
                   if "audit-shipped-packages.py" in step.get("run", "")]
         self.assertEqual(len(audits), 1)
         self.assertIn("needs.plan.outputs.deny == 'true'", audits[0]["if"])
+        # Once a run, in one part of the lane's two.
+        self.assertIn("matrix.part == 'static and desktop'", audits[0]["if"])
 
     def test_the_conpty_pin_runs_the_kit_contract_test_that_holds_the_windows_kit_to_it(self):
         pin = plan("contracts/conpty.json")

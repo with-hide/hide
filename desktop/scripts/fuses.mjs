@@ -12,7 +12,7 @@
 // loading allows.
 //
 // The three Node switches are off: each lets whoever starts the app's own
-// executable run their JavaScript as Hide, with the microphone, camera and
+// executable run their Node code as Hide, with the microphone, camera and
 // automation grants the operator gave Hide. ELECTRON_RUN_AS_NODE turns the app
 // into a plain Node, NODE_OPTIONS loads a file into its main process, and
 // `--inspect` (or SIGUSR1) opens a debugger on it. Hide starts none of its

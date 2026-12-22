@@ -398,7 +398,7 @@ jobs:
       - name: Check the npm packages that ship for high advisories
         # Beside the Rust lane's cargo-deny and planned with it: for a changed
         # lockfile, and nightly, whose failure is filed as an issue.
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.plan.outputs.deny == 'true' }}
+        if: ${{ !cancelled() && matrix.part == 'static and desktop' && steps.install.outcome == 'success' && needs.plan.outputs.deny == 'true' }}
         timeout-minutes: 5
         run: python3 scripts/audit-shipped-packages.py
 

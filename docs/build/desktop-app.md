@@ -7,9 +7,10 @@
 
 `desktop/` is a pnpm workspace member; `pnpm install` at the root installs it with the web shell.
 Electron downloads its runtime into `desktop/node_modules/electron/dist/` on the first launch rather than at install, so a lane that only typechecks never fetches it.
-`desktop/scripts/package.mjs` turns off four of Electron's fuses in the built app before it is signed (`desktop/scripts/fuses.mjs`) and reads them back from the result: `GrantFileProtocolExtraPrivileges`, and the three that let whoever starts the app's executable run their own JavaScript as Hide, with the grants Hide holds (`ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`, and `--inspect` with `SIGUSR1`).
+`desktop/scripts/package.mjs` turns off four of Electron's fuses in the built app before it is signed (`desktop/scripts/fuses.mjs`) and reads them back from the result: `GrantFileProtocolExtraPrivileges`, and the three that let whoever starts the app's executable run their own Node code in it, with the grants Hide holds (`ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`, and `--inspect` with `SIGUSR1`).
+Chromium's own `--remote-debugging-port` is no fuse and still opens: a debugger there reaches the app's pages, not its main process.
 The desktop end-to-end suite runs on a copy of Electron flipped the same way, made once into `desktop/dist/electron-fused/` before its tests, with only the debugger left open, since Playwright drives an Electron app through it.
-A test that drives a packaged app opens the debugger of its own throwaway copy first, with `node desktop/scripts/open-inspector.mjs <app>`, which refuses a package that did not have the shipped fuses.
+A test that drives a packaged app opens the debugger of its own throwaway copy first, with `node desktop/scripts/open-inspector.mjs <app>`, which refuses a package that did not have the shipped fuses and signs a macOS one again without the hardened runtime, under which an ad-hoc signature starts no app.
 CI acquires that lock-resolved runtime once with `bash scripts/verify-web.sh desktop electron-install` before desktop or packaged-app fixtures, using the dependency's own checksum-verifying installer within a five-minute step.
 An acquisition failure blocks the suite at that prerequisite and retains the upstream error instead of retrying the download in each test.
 
