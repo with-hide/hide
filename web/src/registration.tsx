@@ -56,8 +56,6 @@ export function useRegistration(registrations: readonly WorkspaceRegistration[],
   const [sent, setSent] = useState<Sent | null>(null);
   const [shellRefusal, setShellRefusal] = useState<{ path: string; reason: string } | null>(null);
   const coreError = useErrorSince(sent?.at ?? null, ["workspace.create", "workspace.remove_in_flight", "workspace.control_unavailable"]);
-  const added = sent === null ? undefined : addedProject(sent.device, sent.known, registrations);
-
   const hided = sent && pathRefusal?.kind === "create_workspace" && pathRefusal.path === sent.path ? pathRefusal : null;
   const shown = shellRefusal
     ? { ...shellRefusal, text: refusalText(shellRefusal.reason, t) }
@@ -71,7 +69,9 @@ export function useRegistration(registrations: readonly WorkspaceRegistration[],
             : { path: sent.path, reason: coreError.kind, text: coreErrorText(coreError, t, "coreError.project.addFailed") }
         : null;
 
-  // The project appearing is the answer; the dialog closes on it.
+  // The project appearing is the answer; the dialog closes on it. An add already answered with a refusal or a question
+  // has none coming, so a project that appears then is another add's and leaves the question up.
+  const added = sent === null || shown !== null ? undefined : addedProject(sent.device, sent.known, registrations);
   useEffect(() => {
     if (!added) return;
     onAdded?.(added);

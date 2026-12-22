@@ -109,6 +109,30 @@ it("asks once about a folder outside home and sends it again with the confirmati
   await again.unmount();
 });
 
+// with-hide/hide#3420: another add, an agent's or another window's, landing while the question stands closed the dialog.
+it("keeps the question about a folder when another project is added meanwhile", async () => {
+  const picked = "/Volumes/Work/app";
+  window.hideHost = { kind: "electron", platform: "darwin", pickFolder: vi.fn(async () => picked) } as never;
+  const { events, unmount } = await mount(state());
+  const register = (...rows: { id: number; path: string }[]) =>
+    act(async () => {
+      const rest = useShellStore.getState().rest as unknown as ReturnType<typeof state>["rest"];
+      const registrations = [...rest.ui_state.workspace_registrations, ...rows.map((row) => ({ ...row, device_id: "local" }))];
+      useShellStore.setState({ rest: { ...rest, ui_state: { workspace_registrations: registrations } } } as never);
+    });
+  await act(async () => find("[data-add-project-browse]")!.click());
+  await refuse(picked, "needs_confirmation");
+  await register({ id: 8, path: "/Users/me/other" });
+  expect(find("[data-registration-confirm]")).not.toBeNull();
+
+  // Confirmed, the folder's own project is the answer, and the dialog closes on it.
+  await act(async () => find("[data-registration-confirm-add]")!.click());
+  expect(creates(events).at(-1)).toMatchObject({ path: picked, confirmed_outside_home: picked });
+  await register({ id: 9, path: picked });
+  expect(find("[data-add-project]")).toBeNull();
+  await unmount();
+});
+
 it("asks once about the project a folder outside home belongs to, and confirms that project", async () => {
   const picked = "/srv/repo/public";
   window.hideHost = { kind: "electron", platform: "linux", pickFolder: vi.fn(async () => picked) } as never;
