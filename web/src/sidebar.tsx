@@ -7,7 +7,7 @@ import { deviceScope } from "./agentScope";
 import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "./i18n/client";
 import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PinIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { automationNames, drawnInTree, hideAiCheckoutOf, originLine } from "./hideAiOrigin";
 import type { Actions } from "./actions";
 import { Button } from "./components/ui/button";
@@ -39,7 +39,7 @@ import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sid
 import { ownAskKey, ownAskRowId, standOwnAsks } from "./ownAsks";
 import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
 import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./components/sidebar-desk-ask-row";
-import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
+import { RAIL_ELBOW, samePlace, TreeRails, type TreePlace } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
 import { waitingTerminalNumber, drawnCollection, moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type DrawnSegment, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
@@ -88,6 +88,7 @@ import { TabMark } from "./TabMark";
 import { botGroupTurn, isBotGroup, threadPost, threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
 import { ThreadPostHint } from "./components/desk/thread-post-hint";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
+import { sameData } from "./steady";
 import { ColumnEdge } from "./components/column-edge";
 import { tokenPx } from "./tokenPx";
 import { useUiStore } from "./ui";
@@ -808,25 +809,36 @@ function openRowPullRequest(actions: Actions, pane: string, pull: SessionPull, e
 
 function RaisedAgentRow({ listed: { agent, device, chip }, context }: { listed: ListedAgent; context: ListContext }) {
   return (
-    <SidebarAgentRow
+    <RaisedRow
       agent={agent}
       // The device in front is the whole list, so no row of its own names it (PRD home-device-rail B2); another device's Needs You row does.
       device={chip ?? null}
       place={context.placeOf(device, agent.pane_id)}
-      depth={0}
-      ask={agent.state.needs_you}
       selected={agent.pane_id === context.focusRowPane}
-      onOpen={(id) => context.actions.openSidebarRow(id)}
-      onOpenPullRequest={(pull, external) => openRowPullRequest(context.actions, agent.pane_id, pull, external)}
-      inset={PROJECT_COLUMN}
       number={context.numberOf?.(agent.pane_id, null) ?? null}
       menu={context.agentRowMenu}
       pulls={context.familyOf(agent)}
-      onOpenMission={(id) => context.actions.openMission(id, { pane: agent.pane_id })}
       actions={context.actions}
     />
   );
 }
+
+/** A raised row's handlers, made from what it is given, so a snapshot that leaves its agent alone draws nothing here. */
+const RaisedRow = memo(function RaisedRow({ agent, actions, ...drawn }: Pick<ComponentProps<typeof SidebarAgentRow>, "agent" | "device" | "place" | "selected" | "number" | "menu" | "pulls"> & { actions: Actions }) {
+  return (
+    <SidebarAgentRow
+      {...drawn}
+      agent={agent}
+      depth={0}
+      ask={agent.state.needs_you}
+      onOpen={(id) => actions.openSidebarRow(id)}
+      onOpenPullRequest={(pull, external) => openRowPullRequest(actions, agent.pane_id, pull, external)}
+      inset={PROJECT_COLUMN}
+      onOpenMission={(id) => actions.openMission(id, { pane: agent.pane_id })}
+      actions={actions}
+    />
+  );
+});
 
 // The Projects columns (PRD sidebar-readability D-2, sidebar-quiet-mark-indent
 // D-06): a project with checkouts draws no glyph, so its name starts at the
@@ -1875,37 +1887,24 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
         const remote = depth > 0 && agent.device_id !== undefined && agent.device_id !== parentDevice
           ? { label: machineName(devices, agent.device_id, t), reachable: reachable.split("\n").includes(agent.device_id) }
           : null;
-        const tree: SidebarTreeSlot = {
-          place: line.place,
-          fold,
-          open: opens ? depth < 2 && !agent.lineage_collapsed : null,
-          onToggle: () => context.actions.toggleAgentTree(agent.pane_id),
-          popover: hasChildren && depth >= 2 ? {
-            agents: context.agents,
-            onOpenChild: (id, label) => context.actions.followRelation(agent.pane_id, id, label),
-            onTask: () => context.actions.revealTask(agent.pane_id),
-            actions: context.actions,
-          } : null,
-        };
         return (
-          <SidebarAgentRow
+          <TreeAgentRow
             key={`${agent.pane_id}:${depth}`}
             agent={agent}
+            parentPane={parent?.pane_id ?? null}
+            place={line.place}
             device={depth === 0 && agent.device_id !== undefined && agent.device_id !== deviceId ? machineName(devices, agent.device_id, t) : null}
-            place={null}
             depth={depth}
-            tree={tree}
-            remote={remote}
+            opens={opens}
+            popoverAgents={hasChildren && depth >= 2 ? context.agents : null}
+            remoteLabel={remote?.label ?? null}
+            reachable={remote?.reachable ?? true}
             selected={agent.pane_id === context.focusRowPane}
-            onOpen={depth === 0 || !parent ? (id) => context.actions.openSidebarRow(id) : (id) => context.actions.followRelation(parent.pane_id, id, agent.identity_label)}
-            onOpenPullRequest={(pull, external) => openRowPullRequest(context.actions, agent.pane_id, pull, external)}
             inset={inset}
-            // A tree row is one line with no branch (B14); the popover names a differing branch.
-            branchShown={false}
+            fold={fold}
             number={depth === 0 ? context.numberOf?.(agent.pane_id, checkoutId) ?? null : null}
             menu={context.agentRowMenu}
             pulls={context.familyOf(agent)}
-            onOpenMission={depth === 0 ? (id) => context.actions.openMission(id, { pane: agent.pane_id }) : undefined}
             actions={context.actions}
           />
         );
@@ -1913,6 +1912,54 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
     </ul>
   );
 }
+
+/**
+ * One agent of a tree. It takes its place, its device and its parent as values and makes the row's handlers from
+ * them, so a snapshot that moves another agent draws nothing here: a tree's rows are made anew with each agent change.
+ */
+const TreeAgentRow = memo(function TreeAgentRow({ agent, parentPane, place, opens, popoverAgents, remoteLabel, reachable, fold, depth, actions, ...drawn }: Pick<ComponentProps<typeof SidebarAgentRow>, "agent" | "device" | "depth" | "selected" | "inset" | "number" | "menu" | "pulls"> & {
+  /** The parent whose row is drawn above, through which a child opens. */
+  parentPane: string | null;
+  place: TreePlace;
+  /** The row has children or subagents of its own to list. */
+  opens: boolean;
+  /** Every agent, for a grandchild whose children open in the tree popover; null for any other row. */
+  popoverAgents: AgentRow[] | null;
+  /** The device of a child on another one than its parent's, and whether it can be reached (B14). */
+  remoteLabel: string | null;
+  reachable: boolean;
+  fold: string;
+  actions: Actions;
+}) {
+  const tree: SidebarTreeSlot = {
+    place,
+    fold,
+    open: opens ? depth < 2 && !agent.lineage_collapsed : null,
+    onToggle: () => actions.toggleAgentTree(agent.pane_id),
+    popover: popoverAgents ? {
+      agents: popoverAgents,
+      onOpenChild: (id, label) => actions.followRelation(agent.pane_id, id, label),
+      onTask: () => actions.revealTask(agent.pane_id),
+      actions,
+    } : null,
+  };
+  return (
+    <SidebarAgentRow
+      {...drawn}
+      agent={agent}
+      place={null}
+      depth={depth}
+      tree={tree}
+      remote={remoteLabel === null ? null : { label: remoteLabel, reachable }}
+      onOpen={parentPane === null ? (id) => actions.openSidebarRow(id) : (id) => actions.followRelation(parentPane, id, agent.identity_label)}
+      onOpenPullRequest={(pull, external) => openRowPullRequest(actions, agent.pane_id, pull, external)}
+      // A tree row is one line with no branch (B14); the popover names a differing branch.
+      branchShown={false}
+      onOpenMission={depth === 0 ? (id) => actions.openMission(id, { pane: agent.pane_id }) : undefined}
+      actions={actions}
+    />
+  );
+}, (before, after) => samePlace(before.place, after.place) && sameData({ ...before, place: null }, { ...after, place: null }));
 
 const NO_PANES: ReadonlySet<string> = new Set();
 

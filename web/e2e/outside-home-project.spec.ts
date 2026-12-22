@@ -11,6 +11,7 @@ import { dumpOnFailure } from "./failure-dump";
 import { startFixture } from "./engine-fixture";
 import { asFirstRun, startHided, type Daemon } from "./hided-fixture";
 import { openOtherCheckouts, sendEvent, showExplorer } from "./wire";
+import { onRest } from "./rest-frames";
 import { toPage } from "../../desktop/src/main/wirePath";
 
 test.describe.configure({ timeout: 180_000 });
@@ -31,17 +32,15 @@ type Listed = { id: string; checkouts?: { tabs?: { panes?: unknown[] }[] }[] };
  */
 function watchCore(page: Page): Seen {
   const seen: Seen = { paths: null, unread: new Set(), paned: new Set() };
-  page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
-    try {
-      const frame = JSON.parse(String(payload)) as { payload?: { rest?: { ui_state?: { workspace_registrations?: { path: string }[] }; navigator?: { workspaces?: Listed[] }; status?: { last_error?: { kind: string; occurred_at: number } | null } } } };
-      const listed = frame.payload?.rest?.ui_state?.workspace_registrations;
-      if (listed) seen.paths = listed.map((registration) => registration.path);
-      const rows = frame.payload?.rest?.navigator?.workspaces;
-      if (rows) seen.paned = new Set(rows.filter((row) => row.checkouts?.some((checkout) => checkout.tabs?.some((tab) => (tab.panes?.length ?? 0) > 0))).map((row) => row.id));
-      const error = frame.payload?.rest?.status?.last_error;
-      if (error?.kind === "worktree.create_unread") seen.unread.add(error.occurred_at);
-    } catch { /* Terminal frames are binary. */ }
-  }));
+  onRest(page, (state) => {
+    const rest = state as { ui_state?: { workspace_registrations?: { path: string }[] }; navigator?: { workspaces?: Listed[] }; status?: { last_error?: { kind: string; occurred_at: number } | null } };
+    const listed = rest.ui_state?.workspace_registrations;
+    if (listed) seen.paths = listed.map((registration) => registration.path);
+    const rows = rest.navigator?.workspaces;
+    if (rows) seen.paned = new Set(rows.filter((row) => row.checkouts?.some((checkout) => checkout.tabs?.some((tab) => (tab.panes?.length ?? 0) > 0))).map((row) => row.id));
+    const error = rest.status?.last_error;
+    if (error?.kind === "worktree.create_unread") seen.unread.add(error.occurred_at);
+  });
   return seen;
 }
 

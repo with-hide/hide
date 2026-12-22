@@ -10,6 +10,26 @@ export type HidedWs =
   | MemoryHookAsk
   | ProjectOpen
   | WorkspaceResult;
+/**
+ * One value's change. {to} replaces it, or adds it where it was not. {in, drop} changes an object: the named fields, then the ones that went. {key, rows, order} changes a list whose rows each carry their own id in the field key: the changed and new rows by id, and, only when rows came, went or moved, the whole list's ids in order. A row or field not named is unchanged.
+ */
+export type RestPatchStep =
+  | {
+      to: unknown;
+    }
+  | {
+      key: string;
+      rows?: {
+        [k: string]: RestPatchStep;
+      };
+      order?: string[];
+    }
+  | {
+      in?: {
+        [k: string]: RestPatchStep;
+      };
+      drop?: string[];
+    };
 export type LimitCell =
   | {
       state: "unsupported";
@@ -266,6 +286,10 @@ export interface Handshake {
    */
   snapshot_format?: "semantic-rest-v1";
   /**
+   * With snapshot_format, asks for the changed rows of the long lists in place of each whole list (see restPatch). A field of its own because a daemon from before it refuses a format it does not know and ignores this.
+   */
+  rest_patch?: boolean;
+  /**
    * The `core_instance` of the daemon frame that came before the snapshot `have_revision` was read from. A core started since (a move, a rollback or an update) answers a whole snapshot whatever `have_revision` says, since each core numbers its own revisions.
    */
   have_core?: string;
@@ -332,10 +356,23 @@ export interface ServerFrame {
      * Present only after snapshot_format negotiation. Each rest field replaces one semantic value; omissions retain, explicit null/empty values clear. Navigator, terminal and status merge their independently revisioned fields. Cursor zero/reset carries all fields.
      */
     rest_format?: "semantic-rest-v1";
+    rest_patch?: RestPatch;
     usage?: UsageSnapshot;
     [k: string]: unknown;
   };
   message?: string;
+}
+/**
+ * The changed rows of navigator.workspaces, agents, devices and agent_scope and of status.remote, only on a connection that asked for them; rest beside it leaves those fields out. A snapshot, and the first delta after a reconnect, carry them whole in rest and no patch.
+ */
+export interface RestPatch {
+  base: number;
+  navigator?: {
+    [k: string]: RestPatchStep;
+  };
+  status?: {
+    [k: string]: RestPatchStep;
+  };
 }
 /**
  * The independently revisioned top-level usage section in a snapshot or delta. Delta omission preserves the previous value; an empty nodes array clears it. A fresh snapshot, including a future-cursor reset, always carries the complete section. Usage-only changes do not resend rest.
