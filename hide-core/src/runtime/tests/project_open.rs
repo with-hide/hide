@@ -662,7 +662,8 @@ fn an_ssh_project_does_not_wait_for_this_hosts_guest_panes() {
 }
 
 /// The engine's session with project `old` on tab `w-old:t1` and, once it is
-/// opened, `new` on `w-new:t1`, each tab one pane.
+/// opened, `new` on `w-new:t1`, each tab one pane, with the engine's
+/// keyboard in the last one.
 fn two_projects(old: &str, new: Option<&str>) -> SessionSnapshotPayload {
     let rows = [Some(("w-old", old)), new.map(|path| ("w-new", path))];
     let each = |row: &dyn Fn(&str, &str) -> serde_json::Value| {
@@ -674,8 +675,8 @@ fn two_projects(old: &str, new: Option<&str>) -> SessionSnapshotPayload {
     let rect = serde_json::json!({"x": 0, "y": 0, "width": 80, "height": 24});
     crate::sidebar::owned_label_fixture(serde_json::json!({
         "agents": [],
-        "focused_workspace_id": "w-old",
-        "focused_pane_id": "w-old:p1",
+        "focused_workspace_id": if new.is_some() { "w-new" } else { "w-old" },
+        "focused_pane_id": if new.is_some() { "w-new:p1" } else { "w-old:p1" },
         "workspaces": each(&|id, _| serde_json::json!({
             "workspace_id": id, "label": id, "active_tab_id": format!("{id}:t1")})),
         "tabs": each(&|id, _| serde_json::json!({
@@ -696,8 +697,8 @@ fn two_projects(old: &str, new: Option<&str>) -> SessionSnapshotPayload {
 /// then on it is the engine's, and goes when the engine closes it.
 #[test]
 fn a_session_from_before_a_project_opened_does_not_take_its_first_tab_away() {
-    let old = "/tmp/hide-open-order-old";
-    let new = "/tmp/hide-open-order-new";
+    let old = "/private/tmp/hide-open-order-old";
+    let new = "/private/tmp/hide-open-order-new";
     let mut runtime = live_runtime();
     let node = runtime.node.as_str().to_owned();
     let base = vec![workspace::registration(old, "old", &node).unwrap()];
