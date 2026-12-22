@@ -31,11 +31,15 @@ esac
 
 # The `hide` a start with a first input runs on the pane's machine (`hide
 # agent exec --prompt-file`), which an engine test's node names beside it.
-bash scripts/verify-cargo.sh build -p hided --bin hide
-case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) export HIDE_TEST_HIDE_BIN="$_repository/target/debug/hide.exe" ;;
-    *) export HIDE_TEST_HIDE_BIN="$_repository/target/debug/hide" ;;
-esac
+# A caller that has one built names it (`rust.yml` runs the tests from an
+# archive that holds it), and nothing is compiled for it.
+if [ -z "${HIDE_TEST_HIDE_BIN:-}" ]; then
+    bash scripts/verify-cargo.sh build -p hided --bin hide
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) export HIDE_TEST_HIDE_BIN="$_repository/target/debug/hide.exe" ;;
+        *) export HIDE_TEST_HIDE_BIN="$_repository/target/debug/hide" ;;
+    esac
+fi
 
 # Windows' pinned ConPTY runtime, which the holder linked there runs on
 # (contracts/conpty.json, `docs/BUILD.md`).
