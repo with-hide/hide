@@ -928,6 +928,16 @@ pub struct LookViews {
     pub omitted: usize,
 }
 
+/// Where the conversation of a pane's agent is read, beside the session the
+/// agent reports: the account that holds it, and the background session it
+/// went on in while it is there (docs/delivery/commands.md, An agent in its
+/// background).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaneConversation {
+    pub account: hide_agent_adapter::AccountKey,
+    pub continued_in: Option<String>,
+}
+
 /// One file of a checkout's change list, as the phone shows it: a name and
 /// line counts. Its changed lines are a read of their own
 /// (`PreparedChanges::read_diff`).

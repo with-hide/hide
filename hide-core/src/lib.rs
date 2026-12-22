@@ -139,8 +139,9 @@ pub use handle::{Core, DESK_ASK_SAVED_WITHIN, DeskThreadAnswer, ExecAsk, Prepare
 pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookChanges, LookView, LookViews,
-    RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot, RestPatch, RestSections,
-    RightPanelSection, SnapshotDeltaWire, ThreadInputState, rest_patch_step,
+    PaneConversation, RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot,
+    RestPatch, RestSections, RightPanelSection, SnapshotDeltaWire, ThreadInputState,
+    rest_patch_step,
 };
 pub use model::{
     CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,

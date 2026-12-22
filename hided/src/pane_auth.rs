@@ -143,6 +143,20 @@ impl Capability {
         matches!(self.binding, Binding::Desk { .. })
     }
 
+    /// The caller id the Workspace command `request` runs under: the proved
+    /// one, with the background session the request names
+    /// (`workspace_cli::BACKGROUND_SESSION`). Desk and a connection are their
+    /// own identity, which no session adds to.
+    pub(crate) fn view_caller(&self, request: &Value) -> String {
+        let named = request[crate::workspace_cli::BACKGROUND_SESSION].as_str();
+        match (&self.binding, named) {
+            (Binding::Pane { .. } | Binding::Checkout, Some(session)) => {
+                hide_core::workspace_control::background_caller_id(session, &self.pane_id)
+            }
+            _ => self.pane_id.clone(),
+        }
+    }
+
     /// The shell a pane-bound credential was proved against; none for any
     /// other binding.
     fn pane_shell(&self) -> Option<i32> {
@@ -947,7 +961,7 @@ fn attest_bootstrap(
     // holds in the future.
     if matches!(
         Caller::parse(&request.pane_id),
-        Caller::Checkout { .. } | Caller::Access { .. }
+        Caller::Checkout { .. } | Caller::Access { .. } | Caller::Background { .. }
     ) {
         return Err("invalid_request".into());
     }
@@ -2431,6 +2445,48 @@ mod tests {
         // Its end ends the seat.
         registry.revoke_desk(&path);
         assert_eq!(registry.seat_caller(&token, own), None);
+    }
+
+    /// The session a command names in its request reaches the core beside the
+    /// caller the daemon proved, never in its place, and adds nothing to
+    /// Desk's own identity.
+    #[test]
+    fn a_workspace_command_runs_as_its_proved_caller_beside_the_session_it_names() {
+        use crate::workspace_cli::naming_session;
+        use hide_core::workspace_control::Caller;
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
+        let context = hide_core::desk::desk_context("local");
+        let own = std::process::id() as i32;
+        let held = |path: &Path| {
+            let reference: Reference = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            registry.get(&reference.token).unwrap()
+        };
+        let (pane, _) = registry
+            .issue(
+                &Attestation::pane("w1:p1", context.clone(), own),
+                "fedcba9876543210fedcba9876543210",
+                12345,
+                None,
+            )
+            .unwrap();
+        let desk = registry
+            .issue_desk(3, "0123456789abcdef0123456789abcdef", 12345, context)
+            .unwrap();
+        registry
+            .bind_desk(&desk, own, process_start(own).unwrap())
+            .unwrap();
+        let request = || json!({"type": "workspace_action"});
+        let named = naming_session(request(), Some("793ac980-ec4c".to_owned()));
+        assert_eq!(held(&pane).view_caller(&request()), "w1:p1");
+        assert_eq!(
+            Caller::parse(&held(&pane).view_caller(&named)),
+            Caller::Background {
+                session: "793ac980-ec4c",
+                proved: "w1:p1"
+            }
+        );
+        assert_eq!(held(&desk).view_caller(&named), "hide:desk:3");
     }
 
     #[test]
