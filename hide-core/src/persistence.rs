@@ -1184,15 +1184,7 @@ pub fn save(
     };
     let bytes = serde_json::to_vec_pretty(&stored)
         .map_err(|_| "UI state could not be encoded".to_owned())?;
-    if crate::latest_file::keep_unsaved(path, &bytes)
-        .map_err(|why| format!("The UI state {why}"))?
-    {
-        return Err(format!(
-            "{} {}",
-            path.display(),
-            crate::latest_file::NOT_IN_PLACE
-        ));
-    }
+    crate::latest_file::may_save(path).map_err(|why| format!("{} {why}", path.display()))?;
     hide_platform::fs::atomic::write_file_durable(
         path,
         &bytes,

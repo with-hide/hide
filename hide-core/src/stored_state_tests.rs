@@ -1,13 +1,13 @@
 //! What each saved store does when its file is damaged, locked, from a newer
 //! build, refused by the disk or cut short by a stop: what a start could not
-//! use is never replaced, and what changes meanwhile is kept too.
+//! use is never replaced.
 //!
 //! A store of one file ([`STORES`]) sets a damaged or newer one aside and
 //! starts again beside it. One it could not open may be whole: it stays for
-//! the next start, and this run's changes go to `<name>.unsaved`. A folder
-//! with an index (the missions, Hide Bot's threads and the bots they name)
-//! stays as it is and is not written in that run, since a new index would
-//! drop what the folder still holds
+//! the next start, and this run saves nothing over it. A folder with an index
+//! (the missions, Hide Bot's threads and the bots they name) stays as it is
+//! and is not written in that run, since a new index would drop what the
+//! folder still holds
 //! ([`a_folder_whose_index_a_start_cannot_read_is_left_whole`]).
 
 use std::collections::BTreeMap;
@@ -235,15 +235,6 @@ fn a_damaged_or_newer_file_is_set_aside_and_the_store_saves_in_its_place() {
     }
 }
 
-/// What this run changes while the file in its place is not its own.
-/// Automations take no change instead, and say so on their screen.
-fn assert_unsaved(store: &Store, path: &Path) {
-    let name = path.file_name().unwrap().to_str().unwrap();
-    let unsaved = path.with_file_name(format!("{name}.unsaved"));
-    let closed = store.name == "automations";
-    assert_eq!(unsaved.exists(), !closed, "{}", store.name);
-}
-
 /// A file that only could not be opened is whole: moved, the operator would
 /// find their devices and agents gone. It stays, also once it opens again
 /// within the run, and the next start reads it.
@@ -262,7 +253,6 @@ fn a_file_that_was_locked_at_the_start_is_read_whole_by_the_next_one() {
         save(3);
         drop(save);
         assert_eq!(locked.release(), [path.clone()], "{}", store.name);
-        assert_unsaved(store, &path);
         (store.start)(state.path())(4);
         assert!(asides(&path).is_empty(), "{}: it reads", store.name);
         assert_ne!(
@@ -292,7 +282,6 @@ fn a_file_that_cannot_be_set_aside_is_not_saved_over_in_that_run() {
         save(2);
         drop(save);
         assert_eq!(faulty.release(), [path.clone()], "{}", store.name);
-        assert_unsaved(store, &path);
     }
 }
 

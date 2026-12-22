@@ -43,7 +43,8 @@ A saved file a start cannot use (damaged, written by a newer build, or locked by
 
 - A damaged or newer file that stands alone (`core-state.json`, `automations.json`, `desk/desk.json`, a mission's history, the bot connections and `input-queue.json`) is moved beside itself as `<name>.unreadable-<time>`, and that part of Hide starts empty (`latest_file::read_or_set_aside`).
 - One that only could not be opened (locked, or no permission) may be whole, so it stays in its place and the next start reads it, as does one that could not be moved.
-  Until then nothing is saved over it: this run's changes are kept as `<name>.unsaved` beside it, and automations take none.
+  Until then nothing is saved over it, so what changes in that part meanwhile lasts only as long as the run; automations take no change.
+  On Windows a file another program holds is tried again for up to a second first (`hide_platform::fs::atomic::open_when_free`).
   A locked `core-state.json` stops the daemon's start instead, and the app names the file.
 - A folder with an index (`missions/`, and `desk/threads/` with `desk/bots.json`) stays as it is and is not written in that run, since a new index would drop what the folder still holds.
   A bot list that cannot be read closes the threads with it, whose lines name its bots.

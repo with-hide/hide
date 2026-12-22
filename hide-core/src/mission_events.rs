@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::latest_file::{keep_unsaved, read_capped, read_or_set_aside, write_bytes};
+use crate::latest_file::{may_save, read_capped, read_or_set_aside, write_bytes};
 use crate::missions::{
     AttentionReason, FixReason, HideAction, NodeStatus, OperatorAction, Strength,
 };
@@ -791,12 +791,9 @@ fn run(
                 if added || work.rewrite || failing.contains(&mission) {
                     // A history this start could not open is no failed write,
                     // which would hold the book back for the whole run.
-                    result = encode(log).and_then(|bytes| {
-                        if keep_unsaved(&path, &bytes)? {
-                            return Ok(());
-                        }
-                        write_bytes(&path, &bytes)
-                    });
+                    if may_save(&path).is_ok() {
+                        result = encode(log).and_then(|bytes| write_bytes(&path, &bytes));
+                    }
                 }
             }
             match result {

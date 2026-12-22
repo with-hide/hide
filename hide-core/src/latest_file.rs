@@ -724,21 +724,9 @@ fn write<T>(
     write_bytes(path, &encode(value)?)
 }
 
-/// A companion file uses the same private replacement as its root. A file
-/// this start could not use is not replaced ([`keep_unsaved`]), which its
-/// owner hears as a failed save.
+/// A companion file uses the same private replacement as its root.
 pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if keep_unsaved(path, bytes)? {
-        return Err(NOT_IN_PLACE.to_owned());
-    }
-    replace(path, bytes)
-}
-
-/// Why a save that [`keep_unsaved`] took counts as failed: the next start
-/// reads the original.
-pub(crate) const NOT_IN_PLACE: &str = "holds what Hide could not read as it started, so the change is kept beside it as .unsaved; start Hide again to read the original";
-
-fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    may_save(path)?;
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -770,6 +758,12 @@ pub(crate) fn keep_first_copy(path: &Path, bytes: &[u8]) -> Result<bool, String>
 /// moved.
 pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String> {
     std::fs::File::open(path).map_err(|error| format!("could not be opened: {error}"))?;
+    move_aside(path, now_unix_ms)
+}
+
+/// [`set_aside`] for a file its owner makes again from what it holds, so
+/// one that cannot be opened makes way too.
+pub(crate) fn move_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -784,7 +778,7 @@ pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String
 
 /// The files that still hold what this start could not use, by path: one it
 /// could not open, which may be whole and is read by the next start, or one
-/// it could not move. No save of this run replaces them ([`keep_unsaved`]).
+/// it could not move. No save of this run replaces them ([`may_save`]).
 static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 fn held() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
@@ -832,16 +826,14 @@ pub(crate) fn read_or_set_aside<T>(
     })
 }
 
-/// Whether `path` holds what this start could not use, in which case
-/// `bytes`, the store as this run changed it, are kept beside it as
-/// `<name>.unsaved` instead of in its place.
-pub(crate) fn keep_unsaved(path: &Path, bytes: &[u8]) -> Result<bool, String> {
-    if !held().contains(path) {
-        return Ok(false);
+/// Refuses a save over what this start could not use ([`HELD`]).
+pub(crate) fn may_save(path: &Path) -> Result<(), String> {
+    if held().contains(path) {
+        return Err(
+            "holds what Hide could not read as it started; start Hide again to read it".into(),
+        );
     }
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".unsaved");
-    replace(&path.with_file_name(name), bytes).map(|()| true)
+    Ok(())
 }
 
 /// What a read held to a cap came to.
@@ -876,7 +868,7 @@ pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
         reason,
         bytes: bytes as u64,
     };
-    let file = match std::fs::File::open(path) {
+    let file = match hide_platform::fs::atomic::open_when_free(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Capped::Missing,
         Err(error) => return failed(format!("could not be opened: {error}"), 0),

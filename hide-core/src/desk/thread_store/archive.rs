@@ -291,7 +291,7 @@ pub(super) fn committed(file: &ThreadFile) {
 }
 
 fn preserve(path: &Path, thread: u64) -> Result<(), String> {
-    let kept = crate::latest_file::set_aside(path, crate::links::now_ms())?;
+    let kept = crate::latest_file::move_aside(path, crate::links::now_ms())?;
     crate::diagnostic!(serde_json::json!({
         "component": "desk", "kind": "desk.history_file_preserved",
         "thread": thread, "file": kept.file_name().and_then(|name| name.to_str()),
