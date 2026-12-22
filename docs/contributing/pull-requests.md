@@ -158,6 +158,7 @@ python3 scripts/check-core-touches-no-machine.py
 python3 scripts/check-iroh-stays-behind-the-seam.py  # only hide-peer-iroh links iroh and noq
 python3 scripts/check-code-host-seam.py              # starting a code host's program, its addresses and its key stay inside its unit
 bash scripts/verify-cargo.sh deny                    # licenses and advisories of Cargo.lock, after a dependency change (scripts/install-cargo-deny.sh)
+python3 scripts/audit-shipped-packages.py            # high advisories in the npm packages that ship, after pnpm-lock.yaml changes
 python3 scripts/check-timed-waits.py --base origin/main  # no new e2e `timeout:` override or Rust test sleep beyond scripts/timed-waits-baseline.json, and no baseline number raised
 python3 scripts/check-ai-prompt-language.py
 python3 scripts/check-agent-screen-rules.py          # a changed built-in [screen] raised its version and has a captured screen

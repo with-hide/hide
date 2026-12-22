@@ -97,7 +97,9 @@ The git call log is now a recorder the core's tests turn on at run time (`hide_h
 The Rust lane runs it for a pull request that changes `Cargo.lock`, `deny.toml` or the installer, and nightly.
 Main's push run does not: the advisory database changes with no commit of ours, and a new advisory against a crate main already has is the nightly's to report, not a reason to stop merges.
 A new license is added to `deny.toml` in the pull request that brings its crate.
-An advisory is fixed by moving the crate; when the fix is behind a pin and the fault reaches no code Hide calls, it is listed under `ignore` with that reason and what removes the entry.
+The npm packages that ship are held to the same rule by `python3 scripts/audit-shipped-packages.py`, a step of the web and desktop checks planned with it (`pnpm-lock.yaml`, `pnpm-workspace.yaml` or the script changed, and nightly): no high or critical advisory in what a workspace member's `dependencies` reach, or in Electron.
+A build tool belongs in `devDependencies`, which it does not judge.
+An advisory is fixed by moving the crate or the package; when the fix is behind a pin and the fault reaches no code Hide calls, it is listed under `ignore`, or for an npm package under `auditConfig.ignoreGhsas` in `pnpm-workspace.yaml`, with that reason and what removes the entry.
 
 ### One integration test binary per crate
 
