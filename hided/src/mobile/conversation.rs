@@ -37,6 +37,7 @@ use serde_json::{Map, Value, json};
 
 use super::pane::PaneError;
 use hide_core::agent_state::phone::FRAME_LIMIT;
+use hide_core::{FoundWords, RecordHit, RecordUnread};
 
 /// The messages one page carries at most: the operator's and the agent's.
 pub const PAGE_MESSAGES: usize = 30;
@@ -132,6 +133,8 @@ const READS_PER_PAGE: usize = 8;
 const PROOF_READS: usize = 2
     * (hide_session::thread::THREAD_PAGE_BYTES / hide_session::thread::THREAD_TAIL_BYTES) as usize
     + 1;
+/// The messages after a found one its page holds at most.
+const AFTER_HIT: usize = 8;
 /// The thread pages the read of one picture goes back through at most.
 const PICTURE_READS: usize = 64;
 /// The characters one message carries; the rest is cut and marked.
@@ -334,6 +337,13 @@ struct Reader {
 }
 
 impl Reader {
+    fn of(accounts: &Accounts, account: &AccountKey, source: &Source) -> Result<Self, ReadError> {
+        Ok(Self {
+            accounts: accounts.reading(source.agent, account).map_err(refused)?,
+            request: source.thread_request(account.clone()),
+        })
+    }
+
     fn read(&self, read: ThreadRead) -> Result<hide_session::thread::ThreadPage, ReadError> {
         let request = ThreadRequest {
             read,
@@ -470,6 +480,9 @@ pub struct Transcript {
     /// which an appended record may continue.
     newest: Option<MessageKey>,
     older: Arc<Mutex<Older>>,
+    /// Opened around a found message rather than at the session's end, so
+    /// it follows nothing.
+    apart: bool,
 }
 
 /// Where the live page starts and what the phone was sent of it.
@@ -705,14 +718,23 @@ impl Transcript {
         source: Source,
         form: Form,
     ) -> Result<(Self, Page), ReadError> {
-        let accounts = accounts.reading(source.agent, account).map_err(refused)?;
-        let reader = Reader {
-            accounts,
-            request: source.thread_request(account.clone()),
-        };
+        let reader = Reader::of(accounts, account, &source)?;
         let newest = reader.read(ThreadRead::Newest)?;
-        let end = newest.end.clone();
         let read = updates_of(&newest);
+        Self::holding(source, reader, form, read, &newest, false)
+    }
+
+    /// The conversation whose newest updates are `read`, of the thread page
+    /// `newest`, and its first page.
+    fn holding(
+        source: Source,
+        reader: Reader,
+        form: Form,
+        read: Vec<Value>,
+        newest: &hide_session::thread::ThreadPage,
+        apart: bool,
+    ) -> Result<(Self, Page), ReadError> {
+        let end = newest.end.clone();
         let (live_start, newest_len) = (newest.start.clone(), read.len());
         let older = Arc::new(Mutex::new(Older {
             held: read,
@@ -737,6 +759,7 @@ impl Transcript {
             next_id: FIRST_ID,
             newest: None,
             older,
+            apart,
         };
         let page = open.pager().page(None)?;
         open.newest = page
@@ -753,6 +776,74 @@ impl Transcript {
         Ok((open, page))
     }
 
+    /// Searches the session `source` names whole for `term`, by a window's
+    /// find's own rule.
+    pub fn find(
+        accounts: &Accounts,
+        account: &AccountKey,
+        source: &Source,
+        term: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<FoundWords<RecordHit>, ReadError> {
+        let reader = Reader::of(accounts, account, source)?;
+        Ok(hide_core::find_in_record(
+            |read| {
+                reader.read(read).map_err(|error| match error {
+                    ReadError::Refused(reason) if reason == "thread_cursor_stale" => {
+                        RecordUnread::Replaced
+                    }
+                    _ => RecordUnread::Unavailable,
+                })
+            },
+            term,
+            cancel,
+        ))
+    }
+
+    /// The conversation around `hit`, in place of its newest page: up to
+    /// [`AFTER_HIT`] messages after the one found, and as many before it as
+    /// fill a page, whose pulls go on from there. It follows nothing the
+    /// agent writes ([`Transcript::apart`]). Answers the found update's
+    /// entry id too.
+    pub fn open_at(
+        accounts: &Accounts,
+        account: &AccountKey,
+        source: Source,
+        form: Form,
+        hit: &RecordHit,
+    ) -> Result<(Self, Page, u64), ReadError> {
+        let reader = Reader::of(accounts, account, &source)?;
+        let found = reader.read(hit.read.clone())?;
+        let mut held = updates_of(&found);
+        if hit.update >= held.len() {
+            return Err(ReadError::Refused("thread_cursor_stale".to_owned()));
+        }
+        // As many messages after it as leave the found one on the page.
+        let parts = hide_core::thread_page_parts(&held, &BTreeMap::new());
+        let mut ends = held
+            .iter()
+            .enumerate()
+            .skip(hit.update + 1)
+            .filter(|(_, update)| message_key(update).is_some())
+            .map(|(at, _)| at + 1)
+            .take(AFTER_HIT)
+            .collect::<Vec<_>>();
+        ends.insert(0, hit.update + 1);
+        let end = ends
+            .into_iter()
+            .rfind(|end| page_start(&held[..*end], &parts).is_none_or(|start| start <= hit.update))
+            .unwrap_or(hit.update + 1);
+        held.truncate(end);
+        let id = FIRST_ID - (end - hit.update) as u64;
+        let (open, page) = Self::holding(source, reader, form, held, &found, true)?;
+        Ok((open, page, id))
+    }
+
+    /// It stands apart from the session's end, around a found message.
+    pub fn apart(&self) -> bool {
+        self.apart
+    }
+
     /// The picture of the operator's own that the phone was sent as `name`
     /// ([`picture_name`]) in the session `source` names, read again from the
     /// record, newest page first: a phone holds so few messages that it is
@@ -764,10 +855,7 @@ impl Transcript {
         source: &Source,
         name: &str,
     ) -> Result<Option<Vec<u8>>, ReadError> {
-        let reader = Reader {
-            accounts: accounts.reading(source.agent, account).map_err(refused)?,
-            request: source.thread_request(account.clone()),
-        };
+        let reader = Reader::of(accounts, account, source)?;
         let mut next = Some(ThreadRead::Newest);
         for _ in 0..PICTURE_READS {
             let Some(read) = next else { break };
@@ -816,6 +904,9 @@ impl Transcript {
     pub fn poll(&mut self) -> Result<Tail, ReadError> {
         if self.older.lock().map_or(true, |older| older.stale) {
             return Ok(Tail::Reset);
+        }
+        if self.apart {
+            return Ok(Tail::Entries(Page::default()));
         }
         match self.form {
             Form::Messages => self.poll_on(),
@@ -2140,6 +2231,60 @@ mod tests {
         let oldest = pager.before(older.before.unwrap()).unwrap();
         assert_eq!(words(&oldest), texts("m", 0..10));
         assert_eq!(oldest.before, None);
+    }
+
+    /// A find reads the whole record, newest hit first, and a hit off the
+    /// pages the phone holds opens the conversation around it: a page with
+    /// the words found on it, some of what came after, and pulls of what
+    /// came before, which follows nothing the agent writes meanwhile.
+    #[test]
+    fn a_found_message_opens_the_conversation_around_it_and_older_pages_go_on_from_there() {
+        let session = Session::new(&[]);
+        let filler = "x".repeat(4 * 1024);
+        let said = |at: u32| match at {
+            40 | 1200 => format!("m{at} the Needle {filler}"),
+            _ => format!("m{at} {filler}"),
+        };
+        session.append(
+            &(0..1300)
+                .map(|at| session.assistant(&said(at), at))
+                .collect::<Vec<_>>(),
+        );
+        let accounts = Accounts::new(&session.home);
+        let found = Transcript::find(
+            &accounts,
+            &AccountKey::Default,
+            &session.source(),
+            "needle",
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!((found.hits.len(), found.unavailable), (2, None));
+        let (mut open, page, id) = Transcript::open_at(
+            &accounts,
+            &AccountKey::Default,
+            session.source(),
+            Form::ThreadTurnEnds,
+            &found.hits[1],
+        )
+        .unwrap();
+        let name = |text: &str| text.split(' ').next().unwrap().to_owned();
+        let names = |page: &Page| {
+            words(page)
+                .iter()
+                .map(|text| name(text))
+                .collect::<Vec<_>>()
+        };
+        let hit = page.entries.iter().find(|entry| entry.id == id).unwrap();
+        assert_eq!(name(hit.update["content"]["text"].as_str().unwrap()), "m40");
+        let shown = names(&page);
+        assert_eq!(shown.last().unwrap(), &format!("m{}", 40 + AFTER_HIT));
+        assert!(entries_len(&page.entries, &page.parts) <= FRAME_BYTES);
+        let older = open.pager().before(page.before.unwrap()).unwrap();
+        let first: u32 = shown[0][1..].parse().unwrap();
+        assert_eq!(names(&older).last().unwrap(), &format!("m{}", first - 1));
+        session.append(&[session.assistant("m1300", 1300)]);
+        assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
     }
 
     /// A picture pasted into the agent's own input is in its record alone:

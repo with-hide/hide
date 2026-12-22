@@ -652,7 +652,108 @@ struct Detail {
     shown: tokio::sync::watch::Receiver<Option<ask::Shown>>,
     /// The cursors of older conversation pages the phone pulled for.
     older: mpsc::Sender<u64>,
+    /// The find in its conversation, as the phone last asked it.
+    find: tokio::sync::watch::Sender<FindAsk>,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// What a phone asks of the find in the open conversation, the last word
+/// alone: it asks for a hit only once it was told how many there are.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum FindAsk {
+    /// None: the conversation goes back to its newest page where a hit took
+    /// it elsewhere.
+    #[default]
+    Over,
+    Search(String),
+    /// The hit counted from the newest, 1 first, of the last search, whose
+    /// conversation takes the place of what the phone holds.
+    Show(usize),
+}
+
+impl FindAsk {
+    fn of(message: &Value) -> Option<Self> {
+        match (message.get("term"), message.get("show")) {
+            (Some(term), None) => term.as_str().map(|term| match term.trim() {
+                "" => Self::Over,
+                _ => Self::Search(term.to_owned()),
+            }),
+            (None, Some(show)) => show
+                .as_u64()
+                .and_then(|at| usize::try_from(at).ok())
+                .filter(|at| *at > 0)
+                .map(Self::Show),
+            _ => None,
+        }
+    }
+}
+
+/// A search of the open conversation, which stops reading once dropped.
+struct Search {
+    term: String,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// None once it was answered with `hits`.
+    walk: Option<tokio::task::JoinHandle<Option<hide_core::FoundWords<hide_core::RecordHit>>>>,
+    hits: Vec<hide_core::RecordHit>,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Search {
+    fn start(mobile: &Arc<Mobile>, key: &AgentKey, term: String) -> Self {
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let walk = tokio::task::spawn_blocking({
+            let (mobile, cancel) = (Arc::clone(mobile), Arc::clone(&cancel));
+            let (pane_id, term) = (key.engine_pane_id().to_owned(), term.clone());
+            move || {
+                let (source, account) = conversation_source(&mobile, &pane_id).ok()??;
+                Transcript::find(
+                    &mobile.session_accounts(),
+                    &account,
+                    &source,
+                    &term,
+                    &cancel,
+                )
+                .ok()
+            }
+        });
+        Self {
+            term,
+            cancel,
+            walk: Some(walk),
+            hits: Vec::new(),
+        }
+    }
+
+    /// Waits for the answer and tells it, how many hits there are and never
+    /// where; pends once it was told.
+    async fn told(&mut self, key: &AgentKey) -> Value {
+        let Some(walk) = self.walk.as_mut() else {
+            return std::future::pending().await;
+        };
+        let found = walk.await.ok().flatten();
+        self.walk = None;
+        let mut frame = json!({
+            "type": "found", "device_id": key.device_id, "pane_id": key.pane_id,
+            "term": self.term, "total": 0, "truncated": false,
+        });
+        match found {
+            Some(found) => {
+                frame["total"] = json!(found.hits.len());
+                frame["truncated"] = json!(found.truncated);
+                if let Some(reason) = found.unavailable {
+                    frame["unavailable"] = json!(reason);
+                }
+                self.hits = found.hits;
+            }
+            None => frame["unavailable"] = json!("unavailable"),
+        }
+        frame
+    }
 }
 
 impl Drop for Detail {
@@ -671,6 +772,7 @@ fn spawn_detail(
     frames: mpsc::Sender<Value>,
     mut asks: tokio::sync::watch::Receiver<Ask>,
     mut older: mpsc::Receiver<u64>,
+    mut finds: tokio::sync::watch::Receiver<FindAsk>,
     shown: tokio::sync::watch::Sender<Option<ask::Shown>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -688,6 +790,7 @@ fn spawn_detail(
         let mut told_queue: Option<Value> = None;
         // The words the pane's terminal input holds the phone was last told.
         let mut told_leftover: Option<Value> = None;
+        let mut search: Option<Search> = None;
         loop {
             let ask = *asks.borrow_and_update();
             let mut outgoing = Vec::new();
@@ -755,6 +858,39 @@ fn spawn_detail(
             tokio::select! {
                 _ = tokio::time::sleep(DETAIL_INTERVAL) => {}
                 changed = asks.changed() => if changed.is_err() { return },
+                frame = async { search.as_mut().unwrap().told(&key).await }, if search.is_some() => {
+                    if frames.send(frame).await.is_err() { return; }
+                }
+                changed = finds.changed() => {
+                    if changed.is_err() { return; }
+                    let asked = finds.borrow_and_update().clone();
+                    match asked {
+                        FindAsk::Over => {
+                            search = None;
+                            // The next pass opens the newest page.
+                            transcript = transcript.filter(|open| !open.apart());
+                        }
+                        FindAsk::Search(term) => search = Some(Search::start(&mobile, &key, term)),
+                        FindAsk::Show(index) => {
+                            let hit = search.as_ref().and_then(|search| search.hits.get(index - 1));
+                            let Some(hit) = hit.cloned() else { continue };
+                            let Some((open, mut frame)) = show_hit(&mobile, &key, form, hit).await else {
+                                // The record changed under the search: the
+                                // phone is told, and searches it again.
+                                let term = search.take().map(|search| search.term.clone());
+                                let frame = json!({
+                                    "type": "found", "device_id": key.device_id, "pane_id": key.pane_id,
+                                    "term": term, "total": 0, "truncated": false, "unavailable": "record_changed",
+                                });
+                                if frames.send(frame).await.is_err() { return; }
+                                continue;
+                            };
+                            frame["found"]["index"] = json!(index);
+                            transcript = Some(open);
+                            if frames.send(frame).await.is_err() { return; }
+                        }
+                    }
+                }
                 Some(cursor) = older.recv() => {
                     let Some((pager, session)) = transcript.as_ref().map(|open| (open.pager(), open.source().session())) else { continue };
                     let reader = Arc::clone(&mobile);
@@ -780,6 +916,35 @@ fn spawn_detail(
             }
         }
     })
+}
+
+/// The conversation around one hit of a find, in place of what the phone
+/// holds: a `reset` of its own that says which update was found.
+async fn show_hit(
+    mobile: &Arc<Mobile>,
+    key: &AgentKey,
+    form: Form,
+    hit: hide_core::RecordHit,
+) -> Option<(Transcript, Value)> {
+    let (reader, pane_id) = (Arc::clone(mobile), key.engine_pane_id().to_owned());
+    let opened = tokio::task::spawn_blocking(move || {
+        let (source, account) = conversation_source(&reader, &pane_id).ok()??;
+        let session = source.session();
+        let (open, mut page, found) =
+            Transcript::open_at(&reader.session_accounts(), &account, source, form, &hit)
+                .map_err(|error| conversation_failed(&format!("find: {error}")))
+                .ok()?;
+        let sessions = sessions_of(&reader, &session, &mut page, form);
+        Some((open, page, sessions, found))
+    })
+    .await
+    .ok()
+    .flatten()?;
+    let (open, page, sessions, found) = opened;
+    let mut frame = conversation_frame(key, "reset", &page, form, sessions);
+    frame["before"] = json!(page.before);
+    frame["found"] = json!({"id": found});
+    Some((open, frame))
 }
 
 /// The Views the agent in the pane `key` names has open, asked of the core on
@@ -1624,6 +1789,10 @@ async fn run(
     // those keys and lets the person choose the row; to an older computer
     // the phone shows the keys it takes.
     hello["terminal_chords"] = json!(true);
+    // An addition: it finds words in the open detail's whole conversation
+    // (`find`) and in a Hide Bot thread's (`bot_thread` `find`); from an
+    // older computer the phone shows no way to a find.
+    hello["find"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // holds the automations tab's place for a computer that says it sends
     // the `automations` frame, before that frame comes; an older bundle
@@ -1880,6 +2049,7 @@ async fn handle(
             });
             let (older, older_asks) = mpsc::channel(1);
             let (told, shown) = tokio::sync::watch::channel(None);
+            let (find, finds) = tokio::sync::watch::channel(FindAsk::default());
             // Opening it is a look: the core reads it as the desktop's focus
             // would while it stays open, and wakes nothing.
             mobile.set_viewing(connection, Some(key.clone()));
@@ -1894,6 +2064,7 @@ async fn handle(
                 frames.clone(),
                 asks,
                 older_asks,
+                finds,
                 told,
             );
             open.detail = Some(Detail {
@@ -1901,6 +2072,7 @@ async fn handle(
                 ask,
                 shown,
                 older,
+                find,
                 task,
             });
             None
@@ -1938,6 +2110,16 @@ async fn handle(
                     let _ = detail.older.try_send(cursor);
                 }
                 (_, None) => refusal_logged("scope.refused", Some(phone_id), "older"),
+                (None, Some(_)) => {}
+            }
+            None
+        }
+        "find" => {
+            match (open.detail.as_ref(), FindAsk::of(message)) {
+                (Some(detail), Some(ask)) => {
+                    detail.find.send_replace(ask);
+                }
+                (_, None) => refusal_logged("scope.refused", Some(phone_id), "find"),
                 (None, Some(_)) => {}
             }
             None
@@ -6810,6 +6992,26 @@ mod tests {
         // The View still arrives whole.
         line.until(|frame| frame["type"] == "look_end").await;
         mobile.shutdown().await;
+    }
+
+    #[test]
+    fn a_find_is_a_term_a_hit_by_its_place_or_its_end() {
+        let ask = |message: Value| FindAsk::of(&message);
+        assert_eq!(
+            ask(json!({"term": "expiry "})),
+            Some(FindAsk::Search("expiry ".to_owned()))
+        );
+        assert_eq!(ask(json!({"term": " "})), Some(FindAsk::Over));
+        assert_eq!(ask(json!({"show": 3})), Some(FindAsk::Show(3)));
+        for refused in [
+            json!({}),
+            json!({"show": 0}),
+            json!({"show": -1}),
+            json!({"term": 1}),
+            json!({"term": "a", "show": 1}),
+        ] {
+            assert_eq!(ask(refused.clone()), None, "{refused}");
+        }
     }
 
     /// Keys a pane did not take are told on the phone that has that pane

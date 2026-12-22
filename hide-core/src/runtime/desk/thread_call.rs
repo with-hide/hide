@@ -220,6 +220,7 @@ impl Runtime {
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
             | DeskThreadCall::Threads(_)
+            | DeskThreadCall::Find(_)
             | DeskThreadCall::ThreadsStop(_)
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
@@ -285,7 +286,7 @@ impl Runtime {
             }
             // Answered by `Core::desk_thread_call`, whose caller's thread
             // reads the records a find needs.
-            DeskThreadCall::Threads(_) => Err("invalid_request".into()),
+            DeskThreadCall::Threads(_) | DeskThreadCall::Find(_) => Err("invalid_request".into()),
             DeskThreadCall::ThreadsStop(stop) => {
                 self.desk.threads.finds.stop(&stop);
                 Ok((json!({}), false, Vec::new()))
