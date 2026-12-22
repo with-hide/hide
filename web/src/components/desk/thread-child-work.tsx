@@ -14,6 +14,7 @@ import { cn } from "../../lib/utils";
 import { MissionHover } from "../../PaneMissionChip";
 import type { DeskThreadChildSession, DeskThreadChildWork, DeskThreadRow, Mission, SessionPull } from "../../snapshot";
 import { useShellStore } from "../../store";
+import type { LineAsk } from "../../talkLines";
 import { childHold, childMissionLine, childProgress, childSessionsLine, type ChildMissionLine } from "../../threadChildWork";
 import { RAIL_ELBOW } from "../agent-tree";
 import { KindIcon } from "../kind-mark";
@@ -64,6 +65,13 @@ export function useStandingWork(work: DeskThreadChildWork | undefined): Standing
 }
 
 const NO_SESSIONS: readonly DeskThreadChildSession[] = [];
+
+/** Whether the question `ask`, once read, is what one of the lines that stand says in the warning colour, so the line over them does not say it twice. */
+export function askSaidBelow(ask: LineAsk | null, row: Pick<DeskThreadRow, "asking_missions">, work: StandingWork): boolean {
+  if (ask?.ask.kind === "mission") return work.mission?.id === ask.ask.mission && row.asking_missions?.includes(ask.ask.mission) === true;
+  // The core marks `ask` on the one session its thread's question is about.
+  return ask?.ask.kind === "session" && work.sessions.some((session) => session.ask !== undefined);
+}
 
 /**
  * The lines of a thread's row: its first mission's, then its sessions', each only while it has one; `asking` is the

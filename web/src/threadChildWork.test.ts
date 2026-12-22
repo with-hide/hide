@@ -95,7 +95,7 @@ describe("a thread's one line while its missions or sessions work", () => {
     expect(say(row({ state: "stopped", blocked: "signed_out", child_work }))).toMatchObject({ tone: "ask" });
     expect(say(row({ state: "waiting", wait: 2, child_work }))).toMatchObject({ text: null, turn: { phase: "waiting", place: 2 } });
     expect(say(row({ state: "asking", child_work }), null, read({ kind: "question", line: "Which one?" })).text).toBe("Which one?");
-    // A session's own question, once read, is said by the session's words alone.
-    expect(say(row({ state: "asking", child_work: { sessions: [session("a", { ask: "question" })] } }), null, read({ kind: "session", pane_id: "w1:a", name: "a", asks: "question", line: "Which one?" })).text).toBe(`a · ${t("desk.list.child.hold.question")}`);
+    // A session's own question too, once read: the one line may be its mission's, which says nothing of the session.
+    expect(say(row({ state: "asking", child_work: { sessions: [session("a", { ask: "question" })] } }), null, read({ kind: "session", pane_id: "w1:a", name: "a", asks: "question", line: "Which one?" })).text).toContain("Which one?");
   });
 });

@@ -161,8 +161,7 @@ function ownLineWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1], t
   const turn = threadTurnLine(at.live, row, row.state === "asking", row.waiting_since_unix_ms ?? null);
   // A wait for a seat is the operator's to take back (`취소`), so it stays.
   if (turn) return { tone: "quiet", text: null, turn, ...(row.state === "waiting" ? {} : YIELDS) };
-  // What a mission or a session of its asks, its own line under this one says.
-  if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null, ...(at.resting.ask.kind === "mission" || at.resting.ask.kind === "session" ? YIELDS : {}) };
+  if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null };
   if (row.state === "stopped") return { tone: "stop", text: t("desk.notice.turn_failed"), turn: null };
   const text = previewText(row, at.jobs, t)?.text ?? null;
   return row.mark === "done" ? { tone: "read", text, turn: null } : { tone: "quiet", text, turn: null, ...YIELDS };

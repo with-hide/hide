@@ -23,6 +23,7 @@ import { GLANCE_ROW, GlanceSlot } from "./glance-panel";
 import { ThreadAutos, ThreadFace, useFaceAction, useThreadFacts, type FaceAction, type ThreadFacts } from "./thread-face";
 import { talkAbout } from "../../ask/ask";
 import { ThreadMark } from "./thread-mark";
+import { unsaidTurn } from "./working-line";
 import { AgentMark } from "../../AgentMark";
 import { placeName } from "./glance-connections";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
@@ -52,13 +53,14 @@ export function ThreadRowView({ number, title, mark, logo = null, face = null, w
   size?: "desktop" | "phone";
   onOpen: () => void;
 }) {
+  const { t } = useInterfaceTranslation();
   const phone = size === "phone";
   const small = phone ? "text-body" : "text-caption";
   // A Hide & Peek conversation names what it was about, its first picture's name, where projects stand.
   const about = row?.source === "hotkey" ? talkAbout(row) : null;
   return (
     <div className={cn("relative rounded-xs py-xs hover:bg-accent", phone ? "min-h-(--size-touch-target) px-lg" : GLANCE_ROW)} data-desk-thread-row={number} data-desk-thread-row-tone={words.tone}>
-      <RowOverlayButton hover={false} aria-label={[title, found?.text ?? words.text].filter(Boolean).join(", ")} onClick={onOpen} data-desk-thread-row-open="true" />
+      <RowOverlayButton hover={false} aria-label={[title, found?.text ?? words.text, unsaidTurn(t, words)].filter(Boolean).join(", ")} onClick={onOpen} data-desk-thread-row-open="true" />
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <ThreadFace
           name="desk-thread-row" place={phone ? "phone" : "row"} mark={<GlanceSlot className="h-lh">{mark}</GlanceSlot>} logo={face ?? (phone ? null : logo)} title={title}

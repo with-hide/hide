@@ -28,13 +28,13 @@ import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
-import { ThreadChildWork, useStandingWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
+import { askSaidBelow, ThreadChildWork, useStandingWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
 import { ThreadFace, useFaceAction, useThreadFacts } from "./thread-face";
 import { ThreadMark } from "./thread-mark";
 import { TalkFace, useTalkNames } from "./bot-talk";
 import { lineFaceBot } from "../../botTalk";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
-import { workingWords } from "./working-line";
+import { unsaidTurn } from "./working-line";
 
 /** What a press on a line does, each for its thread; the phone has no menu and takes nothing back, so it gives neither. */
 export type ThreadLineActions = {
@@ -170,8 +170,8 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const work = useStandingWork(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session") ? undefined : row.child_work);
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
-  const wordless = work !== null && words.yields === true;
-  const doing = words.turn && (wordless || words.text !== null) ? workingWords(t, words.turn.phase, words.turn.place, words.turn.line) : null;
+  const wordless = work !== null && (words.yields === true || askSaidBelow(facts.resting, row, work));
+  const doing = unsaidTurn(t, words, wordless);
   const logo = face !== null ? <TalkFace bot={face} row={row} size="line" /> : logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null;
   const strong = words.tone === "ask" || words.tone === "read";
   const mine = useContext(MessageSide) === "right";
