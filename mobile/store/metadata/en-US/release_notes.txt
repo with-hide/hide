@@ -1,6 +1,10 @@
-- Press the microphone in a bot's box and speak: the phone's own speech recognition turns it into text.
-- Hand a bot a repeating check; it tells you only when there is something to see.
-- Your messages show as bubbles on the right, and a bot's steps fold into one line once it answers.
-- A bot's threads are listed by what is going on.
-- A bot's question card stays folded on every screen once you fold it.
-- Kept messages no longer redraw and flicker when a bot thread's page moves.
+- Open the files, changed code and PDFs an agent opened right on the phone, with no window open on the computer.
+- See each agent's usage as a ring on the list, and every account's remaining limits with one press.
+- Stop a working bot from the phone, and pass a waiting message to it at once with Send now.
+- Bots call other bots with @, even a bot on another device, and work together in a thread.
+- Answer a question or put it away right above the message box.
+- The app opens on your last list, and a short drop shows only as a small dot.
+- The connection stays while the in-app browser is open.
+- Resting agents are listed open from the start, and stay folded if you fold them.
+- A phone you disconnected from the computer is told so when you open it again.
+- The list and the message box no longer jump, and the keyboard stays open, while the computer answers.
