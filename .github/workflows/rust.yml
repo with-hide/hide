@@ -135,8 +135,8 @@ jobs:
           # What these ignored tests need, in the one script the repeat lane
           # calls too (docs/TESTING.md, "The repeat lane").
           . scripts/prepare-ignored-tests.sh
-          bash scripts/verify-cargo.sh nextest --profile ci -p hide-node --lib -E 'test(=ssh::host::bootstrap::tests::the_remote_command_starts_the_script_in_every_login_shell)' --run-ignored only --no-capture
-          bash scripts/verify-cargo.sh nextest --profile ci -p hide-host -p hide-core --lib -E 'test(/^shell_integration::real_shell_tests::/) | test(/^engine::own::shell_line::real_shell_tests::/) | test(/^engine::contract::/)' --run-ignored only --no-capture
+          bash scripts/verify-cargo.sh nextest --profile ci -p hide-node --lib -E 'test(=ssh::host::bootstrap::tests::the_remote_command_starts_the_script_in_every_login_shell)' --run-ignored only --success-output immediate --test-threads 1
+          bash scripts/verify-cargo.sh nextest --profile ci -p hide-host -p hide-core --lib -E 'test(/^shell_integration::real_shell_tests::/) | test(/^engine::own::shell_line::real_shell_tests::/) | test(/^engine::contract::/)' --run-ignored only --success-output immediate --test-threads 1
       - name: Every gh command line on the oldest gh Hide supports
         # hide-host/src/gh.rs: each command line the node runs `gh` with
         # parses on `MINIMUM_VERSION` (hide-node-link/src/gh.rs), which
@@ -146,7 +146,7 @@ jobs:
         timeout-minutes: 10
         run: |
           gh_bin=$(bash scripts/fetch-gh.sh "$RUNNER_TEMP/gh-minimum")
-          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --no-capture
+          HIDE_TEST_GH_BIN=$gh_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=gh::tests::every_command_line_parses_on_the_oldest_gh_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
       - name: Every glab command line on the oldest glab Hide supports
         # hide-host/src/glab.rs: each command line the node runs `glab` with
         # parses on `MINIMUM_VERSION` (hide-node-link/src/glab.rs), which
@@ -156,7 +156,7 @@ jobs:
         timeout-minutes: 10
         run: |
           glab_bin=$(bash scripts/fetch-glab.sh "$RUNNER_TEMP/glab-minimum")
-          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --no-capture
+          HIDE_TEST_GLAB_BIN=$glab_bin bash scripts/verify-cargo.sh nextest --profile ci -p hide-host --lib -E 'test(=glab::tests::every_command_line_parses_on_the_oldest_glab_hide_supports)' --run-ignored only --success-output immediate --test-threads 1
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run
