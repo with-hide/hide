@@ -45,7 +45,7 @@ import { VersionScreen } from "./HostList";
 import { ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
-import { GatheredList, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
+import { GatheredList, HostLines, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
 import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
 import { LinkOpenContext, type LinkOpener } from "../linkOpen";
@@ -240,7 +240,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const bots = usePhone((s) => s.bots);
   const usage = usePhone((s) => s.usage);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
-  const { hosts, computers, activeRoom, presence, retrying, line: deviceLine } = useDeviceLine(hosted, gathered);
+  const { hosts, computers, revoked, activeRoom, presence, retrying, line: deviceLine } = useDeviceLine(hosted, gathered);
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
   // agent's while the list left agents out.
   const listed = usePhone((s) => JSON.stringify(ownListed(s)));
@@ -287,7 +287,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {/* The bots lead the 에이전트 tab, as the desktop sidebar's bots stand above its task list (mission-131, 2026-12-06). */}
       <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} />
-      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
+      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} revoked={revoked} activeRoom={activeRoom} dim={dim} presence={presence} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
         {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
         {groups && groups.every((group) => group.count === 0) && own.every((line) => line.count === 0) && beyond === 0 ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="agents">
@@ -309,6 +309,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         {groups && omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-agents-omitted={omitted}>{t("mobile.omitted", { count: omitted })}</p>
         ) : null}
+        {/* The last computer left to gather from shows its own list; the one that let this phone go still says so under it. */}
+        {hosted && !computers ? <HostLines lines={revoked.map((host) => ({ host, line: "revoked" }))} /> : null}
       </div>}
       <TabBar active="agents" />
       <StartSheet />

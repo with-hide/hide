@@ -263,6 +263,25 @@ it("offers no gathered view on a computer whose build offers no connections betw
 });
 
 // B56, D-57: a phone paired with one computer opens as it did, with no computer row and no other connection.
+// Operator 2026-12-22: a computer that let the phone go is not one that is switched off.
+it("keeps a line for a computer that let this phone go, with the press that pairs it again, on 모든 기기 and under the one list left", async () => {
+  pair(MAC, MINI, PC);
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: false, lastSeen: 1, revoked: true });
+  await tell(PC.room, { online: false, lastSeen: 1 });
+  expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("offline");
+  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("revoked");
+  expect(line(MINI.room)!.textContent).toBe("맥미니DisconnectedReconnect");
+  // Its credential is gone from the phone, so nothing dials it again.
+  expect(JSON.parse(localStorage.getItem(HOSTS_KEY)!).find((host: { room: string }) => host.room === MINI.room).credential).toBeNull();
+  await tell(PC.room, { online: false, lastSeen: 1, revoked: true });
+  expect(container.querySelector("[data-phone-device-fold]")).toBeNull();
+  expect([...container.querySelectorAll("[data-phone-host-line]")].map((one) => one.getAttribute("data-phone-host-room"))).toEqual([MINI.room, PC.room]);
+  await act(async () => container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!.click());
+  expect(assign).toHaveBeenCalledWith("/?add=1");
+});
+
 it("keeps a phone paired with one computer on that computer's own list", async () => {
   pair(MAC);
   const { watch, opened } = watcher();

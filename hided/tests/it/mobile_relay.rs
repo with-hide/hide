@@ -448,7 +448,9 @@ async fn a_phone_revoked_while_away_is_refused_when_it_dials_and_then_the_link_g
     .await;
     state(&mut window, |s| s["phones"] == json!([])).await;
     drop(window);
+    running.mobile.shutdown().await;
     running.stop();
+    drop(running);
     drop(device);
 
     let running = hided::start_daemon(env(dir.path(), port)).await.unwrap();
