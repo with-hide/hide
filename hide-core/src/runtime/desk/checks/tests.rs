@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::super::Report;
 use super::super::seat::{SeatReport, Send, TurnOutcome};
-use super::super::tests::{event, opened_in, sent};
+use super::super::tests::{ask_permission, claude_options, event, opened_in, permission_with, sent};
 use super::super::thread_call::tests::{call, started};
 use super::super::worker::Order;
 use crate::model::{DeskCheck, DeskCheckKind, DeskItem};
@@ -624,5 +624,56 @@ fn a_retry_keeps_who_wrote_the_message_and_what_it_answered() {
         again.text.contains("Merge the fix?") && again.text.ends_with("Yes"),
         "{}",
         again.text
+    );
+}
+
+/// Decision 6: an approval and an agent that is signed out stand with the
+/// rest, oldest first. Each is answered in its thread, so it is neither put
+/// away here nor answered by words typed in the main box.
+#[test]
+fn an_approval_and_a_signed_out_agent_stand_and_take_no_words() {
+    let mut desk = Desk::new();
+    let (asks, card) = desk.asking("Which day?", &[]);
+    ask_permission(&mut desk.runtime);
+    let (work, grant) = desk.thread("clean up");
+    let request = permission_with(grant, "rm -r build", claude_options());
+    desk.report(&work, request);
+    let [first, approval] = desk.checks() else {
+        panic!("{:?}", desk.checks());
+    };
+    assert_eq!(first.id, format!("desk:{asks}:{card}"));
+    assert!(matches!(approval.what, DeskCheckKind::Approval { .. }));
+    assert_eq!((approval.thread, approval.folds), (Some(work.thread), false));
+    let (_, item) = super::super::threads::ask_of(&approval.id).unwrap();
+
+    let (turn, grant) = desk.say("yes, go on");
+    assert!(
+        !turn.text.contains(&format!("#{}:{item}", work.thread)),
+        "it is listed with no name: {}",
+        turn.text
+    );
+    assert_eq!(
+        desk.answer(grant, work.thread, item),
+        Err("desk_answer_on_card".into())
+    );
+    desk.end(&turn, TurnOutcome::Done);
+
+    call(
+        &mut desk.runtime,
+        json!({"send": {"text": "look it up", "start": "new", "intent": "held"}}),
+    )
+    .unwrap();
+    let held = sent(&desk.received);
+    let refused = SeatReport::OpenFailed {
+        adapter: held.adapter,
+        error: super::super::OpenError::Login,
+        turn: held.tag,
+    };
+    desk.report(&held, refused);
+    let blocked = desk.checks().iter().find(|check| check.thread == Some(held.thread));
+    let blocked = blocked.expect("the signed-out thread stands");
+    assert!(
+        matches!(blocked.what, DeskCheckKind::Blocked { .. }) && !blocked.folds,
+        "{blocked:?}"
     );
 }
