@@ -332,11 +332,12 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   const device = led?.device;
   const writer = useMemo(() => ({ face, name: leader.name, agent, ...(device ? { device } : {}) }), [face, leader.name, agent, device]);
   // The desktop thread's working line at the foot, from the row as the computer's frames carry it, as the desktop
-  // draws it from its live row: `생각 중` while its agent works, Hide AI's line for the turn once it came (PRD
+  // draws it from its live row: what its agent does now (`bot_turns`), Hide AI's line for the turn once it came (PRD
   // bot-thread-analysis B6, B22). The page's own row is as old as its last read, and a row's state moves without its
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
-  const working = useMemo(() => (workUnheard(row) ? null : threadTurnLine(null, row, row.state === "asking", null)), [row]);
+  const turn = usePhone((s) => s.botTurns[thread] ?? null);
+  const working = useMemo(() => (workUnheard(row) ? null : threadTurnLine(turn, row, row.state === "asking", null)), [row, turn]);
   const askFolds = usePhone((s) => s.askFolds);
   const approvals = usePhone((s) => s.botApprovals);
   const approvalsCut = useMemo(() => new Set(pageItems(page).flatMap((item) => (item.kind === "approval" && item.truncated ? [item.id] : []))), [page]);

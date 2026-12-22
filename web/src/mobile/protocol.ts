@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { AgentUsage, LimitCell, UsagePreferences, DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
-import type { DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
+import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -578,6 +578,8 @@ export type ServerFrame =
    * (`resting`): the words of the lines the notice list stands where it says.
    */
   | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; /** The agents a definition file adds to those, after them in a box's list; under a key of their own, since a page before it stops at a kind it was not built with in `agents`. Absent with none, and from a computer before it. */ added_agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean; /** The bots of the devices that computer opens, which the box's `@` lists after its own (`desk.device_bots`, PRD bot-other-device); absent while none and from an older computer. */ device_bots?: DeskDeviceBot[] }
+  /** What each running Hide Bot turn does now, by thread: the step the desktop's working line says, and when its message was sent, no word of it (issue 3697). A computer before it sends none, and a thread at work reads `생각 중`. */
+  | { type: "bot_turns"; threads: Record<string, PhoneBotTurn> }
   /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
   | { type: "notice_state"; tags: string[]; complete: boolean }
   /** The agents' usage, to a phone whose first frame says `usage` (`ASKS`), again when it changes; an older computer sends none. */
@@ -857,6 +859,9 @@ export type PhoneThreadMade = {
   missions?: string[];
   pulls?: SessionPull[];
 };
+
+/** One running turn as the computer tells it (`PhoneBotTurn` in hide-core): `writing` once it has written words, `loading` while its agent's process opens. */
+export type PhoneBotTurn = { step: DeskStepKind | null; writing?: boolean; loading?: boolean; since_unix_ms: number };
 
 /** A thread's line of 내 차례 (`desk_threads.asks`); only a mission session carries its address to the phone. */
 export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };

@@ -11,6 +11,7 @@ import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
 import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
+import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
@@ -439,6 +440,8 @@ type PhoneState = {
    * none, so the 에이전트 tab's bot section stands only where a frame listed a bot. Kept across a lost connection, dimmed under the line once it is out of reach.
    */
   bots: PhoneBotsState | null;
+  /** What each running turn does now, by thread, in the shape a working line reads (`threadTurnLine`); empty on a computer that sends none. */
+  botTurns: Readonly<Record<string, LiveTurnFacts>>;
   /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
   backTrail: PhonePlace[];
   /** The bot open on the 에이전트 tab, and the one page open over its conversation: a thread, a new thread from a message (its item), or the bot's threads. */
@@ -576,6 +579,7 @@ const initial: PhoneState = {
   sentLook: null,
   automationOpen: null,
   bots: null,
+  botTurns: {},
   botOpen: null,
   threadOpen: null,
   startOpen: null,
@@ -686,6 +690,7 @@ export function applyFrame(frame: ServerFrame): void {
         terminalKeys: frame.terminal_keys === true,
         looksCode: frame.look_code === true,
         unheard: heldFrames(state),
+        botTurns: {},
         // Usage and `look_code` came in one release: a computer put back to an older one sends neither, so its last usage goes.
         ...(frame.look_code === true ? {} : { usage: null }),
       });
@@ -735,6 +740,9 @@ export function applyFrame(frame: ServerFrame): void {
       });
       return;
     }
+    case "bot_turns":
+      patch({ botTurns: Object.fromEntries(Object.entries(frame.threads).map(([thread, turn]) => [thread, { text: turn.writing ? "…" : "", step: turn.step, loading: turn.loading, started_at_ms: turn.since_unix_ms }])) });
+      return;
     case "bots": {
       const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents && frame.added_agents ? [...frame.agents, ...frame.added_agents] : frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable, device_bots: frame.device_bots };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
@@ -861,7 +869,7 @@ const NONE_SENT = {
   missions: { missions: null, missionsFailed: false, missionsOmitted: 0 },
   prs: { prs: null },
   automations: { automations: null, automationsZone: undefined },
-  bots: { bots: null },
+  bots: { bots: null, botTurns: {} },
   notices: { notices: null },
 } satisfies Record<ListFrameType, Partial<PhoneState>>;
 

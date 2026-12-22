@@ -1493,6 +1493,7 @@ async fn run(
     let mut prs = mobile.subscribe_prs();
     let mut automations = mobile.subscribe_automations();
     let mut bots = mobile.subscribe_bots();
+    let mut bot_turns = mobile.subscribe_bot_turns();
     let mut notices = mobile.subscribe_notices();
     let mut meta = mobile.subscribe_meta();
     let mut usage = mobile.subscribe_usage();
@@ -1641,6 +1642,7 @@ async fn run(
         // An addition: an older bundle passes an unknown frame by, and draws
         // no bot tab (PRD Hide Bot 2 B35).
         Some(super::bots::bots_frame(&bots.borrow_and_update())),
+        Some(super::bots::turns_frame(&bot_turns.borrow_and_update())),
         // After the lists it names, so the phone finds each item's words.
         Some(notices_frame(&notices.borrow_and_update())),
         usage_frame(&usage.borrow_and_update(), asked.usage),
@@ -1734,6 +1736,10 @@ async fn run(
             changed = bots.changed(), if idle => {
                 if changed.is_err() { return; }
                 outbox.queue(&super::bots::bots_frame(&bots.borrow_and_update()), phone_id);
+            }
+            changed = bot_turns.changed(), if idle => {
+                if changed.is_err() { return; }
+                outbox.queue(&super::bots::turns_frame(&bot_turns.borrow_and_update()), phone_id);
             }
             changed = notices.changed(), if idle => {
                 if changed.is_err() { return; }

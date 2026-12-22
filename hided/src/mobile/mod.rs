@@ -64,7 +64,7 @@ use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
 use projection::{
-    AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs, PhoneUsage,
+    AgentKey, PhoneAutomations, PhoneBotTurns, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs, PhoneUsage,
     Projection,
 };
 use store::{
@@ -650,6 +650,10 @@ pub struct Mobile {
     /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
     /// built from the core's own `desk` and `desk_threads` sections.
     bots: watch::Sender<Arc<PhoneBots>>,
+    /// What each running Hide Bot turn does now, projected from the core's
+    /// `desk_live`, which moves with every word a turn writes: sent on only
+    /// when a step, a start or an end moved.
+    bot_turns: watch::Sender<Arc<PhoneBotTurns>>,
     /// The core's one notice list as a phone reads it (mission-135 phone):
     /// its missions', automations' and Hide Bot threads' items on the
     /// machines `projection` lists, and its 내 차례 count.
@@ -806,6 +810,7 @@ impl Mobile {
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
             bots: watch::channel(Arc::new(PhoneBots::default())).0,
+            bot_turns: watch::channel(Arc::new(PhoneBotTurns::default())).0,
             notices: watch::channel(Arc::new(PhoneNotices::default())).0,
             usage: watch::channel(Arc::new(PhoneUsage::default())).0,
             look_budget: Arc::new(look_budget),
@@ -1217,6 +1222,16 @@ impl Mobile {
         });
     }
 
+    fn publish_bot_turns(&self, turns: PhoneBotTurns) {
+        self.bot_turns.send_if_modified(|current| {
+            let moved = **current != turns;
+            if moved {
+                *current = Arc::new(turns);
+            }
+            moved
+        });
+    }
+
     /// Republishes Hide Bot's bots when they changed, and records when the
     /// rows first go over the frame's budget, not on every change while they
     /// stay over (the count is in the frame).
@@ -1285,6 +1300,10 @@ impl Mobile {
 
     pub fn subscribe_bots(&self) -> watch::Receiver<Arc<PhoneBots>> {
         self.bots.subscribe()
+    }
+
+    pub fn subscribe_bot_turns(&self) -> watch::Receiver<Arc<PhoneBotTurns>> {
+        self.bot_turns.subscribe()
     }
 
     /// The bots and threads a phone may name in a request now.
@@ -3044,6 +3063,7 @@ impl Mobile {
                         true
                     }
                 });
+                self.publish_bot_turns(PhoneBotTurns::default());
                 self.publish_usage(PhoneUsage::default());
                 self.own_asks.send_replace(Arc::default());
                 tokio::select! {
@@ -3100,6 +3120,9 @@ impl Mobile {
             }
             if desk_moved {
                 self.publish_bots(PhoneBots::project(desk.as_deref(), desk_threads.as_deref()));
+            }
+            if let Some(section) = &payload.desk_live {
+                self.publish_bot_turns(PhoneBotTurns::project(section));
             }
             let current_rest = &payload.current_rest;
             let usage_moved = payload.usage.is_some()

@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::projection::PhoneBots;
+use super::projection::{PhoneBotTurns, PhoneBots};
 use super::{InputState, Mobile, Reservation};
 use hide_core::agent_state::phone::{
     PhoneThreadPage, PhoneThreadStopped, PhoneThreadsPage, rows_of_wire,
@@ -36,6 +36,12 @@ pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
     let mut frame = serde_json::to_value(bots).unwrap_or_else(|_| json!({}));
     frame["type"] = json!("bots");
     frame
+}
+
+/// What each running turn does now, beside the rows (`PhoneBotTurns`); a
+/// bundle before it passes the frame by.
+pub(super) fn turns_frame(turns: &PhoneBotTurns) -> Value {
+    json!({"type": "bot_turns", "threads": turns.threads})
 }
 
 /// The calls a phone makes, and nothing else of a window's: no chips, no bot

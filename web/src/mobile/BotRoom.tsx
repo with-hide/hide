@@ -39,11 +39,11 @@ const NO_JOBS: Readonly<Record<string, never>> = {};
 const NO_ARRIVALS = new Set<number>();
 const nothing = () => undefined;
 
-/** Where the lines read what their rows do not carry: the phone's frames and its own drafts. The phone is sent no running turn. */
+/** Where the lines read what their rows do not carry: the phone's frames and its own drafts. */
 const PHONE_LINES: ThreadLineSource = {
   size: "phone",
   useFacts: (thread) => ({
-    live: null,
+    live: usePhone((s) => s.botTurns[thread] ?? null),
     ask: usePhone((s) => s.bots?.asks?.find((one) => asksIn(one, thread)) ?? null),
     resting: usePhone((s) => s.bots?.resting?.find((one) => asksIn(one, thread)) ?? null),
     mission: useMissionWords(usePhone((s) => heldRow(s, thread)?.missions)),

@@ -1985,6 +1985,27 @@ it("goes on with the bot's one conversation, each thread a line under the messag
   }
 });
 
+// Issue 3697: the step the desktop's working line says, from the computer's `bot_turns`, on every line a working thread has.
+it("says what a working bot does now under its message, in its threads and at its conversation's foot, and falls back to thinking on a computer that sends no turns", async () => {
+  const phone = await connect();
+  const { q, serve, click, unmount } = phone;
+  const line = () => q('[data-desk-line="12"] [data-working-line]')?.textContent;
+  const foot = () => q('[data-desk-item="working"] [data-working-line]');
+  try {
+    const working = { state: "thinking", mark: "going" } as const;
+    await openTalk(phone, talking({ talk: working, rows: [started(12, 3, working)] }));
+    expect([line(), foot()?.textContent]).toEqual(["Thinking", "Thinking"]);
+    await serve({ type: "bot_turns", threads: { 12: { step: "other", since_unix_ms: NOW }, [TALK]: { step: null, writing: true, since_unix_ms: NOW } } });
+    expect([line(), foot()?.dataset.workingLine]).toEqual(["Running a command", "answering"]);
+    await click("[data-desk-head-now]");
+    expect(q('[data-phone-bot-item="12"] [data-working-line]')?.textContent).toBe("Running a command");
+    await serve({ type: "bot_turns", threads: {} });
+    expect(q('[data-phone-bot-item="12"] [data-working-line]')?.textContent).toBe("Thinking");
+  } finally {
+    await unmount();
+  }
+});
+
 it("starts a thread from a held message, whose draft stays under it as a dashed line", async () => {
   const phone = await connect();
   const { q, click, type, unmount } = phone;
