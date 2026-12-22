@@ -12,6 +12,7 @@ import path from "node:path";
 import { linkFixtureTranscripts } from "../../web/e2e/pane-fixture";
 import { bundledExecutable, linkBundle } from "../../web/e2e/bundled-app";
 import { dumpOnFailure, pageSide } from "../../web/e2e/failure-dump";
+import { failOnPolicyRefusal } from "../../web/e2e/page-policy";
 import { startFixture, type AgentFixture } from "../../web/e2e/engine-fixture";
 import { aiSettingsFile, type Daemon } from "../../web/e2e/hided-fixture";
 import { endPaneHolders } from "../../web/e2e/pane-holders.mjs";
@@ -448,6 +449,7 @@ async function start(appDir: string, env: Record<string, string>, executablePath
     // retains this handle beyond test teardown if closing the app fails.
     const child = app.process();
     owner.candidates.add(child);
+    failOnPolicyRefusal(app.context());
     // Playwright's `close()` returns once the app's debugging pipe closes,
     // which can come before this process has exited: on Windows the process is
     // the cmd.exe Playwright starts the app under, which exits after it. A

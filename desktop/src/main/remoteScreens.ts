@@ -659,7 +659,13 @@ export class RemoteScreens {
         const reason = await answer.json().then((body: { reason?: unknown }) => (typeof body.reason === "string" ? body.reason : "not_connected"), () => "not_connected");
         this.failed(device, key, reason);
       }
-      return new Response(answer.body, { status: answer.status, headers: { "content-type": answer.headers.get("content-type") ?? "application/octet-stream" } });
+      // The daemon's own page headers, which hold another machine's page to this machine's rules (`with_shell_page_headers`).
+      const headers = new Headers({ "content-type": "application/octet-stream" });
+      for (const name of ["content-type", "content-security-policy", "x-content-type-options"]) {
+        const value = answer.headers.get(name);
+        if (value !== null) headers.set(name, value);
+      }
+      return new Response(answer.body, { status: answer.status, headers });
     } catch {
       if (page) this.failed(device, key, "not_connected");
       return new Response("", { status: 503 });

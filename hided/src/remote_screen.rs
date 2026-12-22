@@ -860,12 +860,16 @@ async fn guest_file(
     }
 }
 
+/// The other machine's file under this machine's own page headers, so what its
+/// page may do here never rests on what that machine, or an older Hide on it, sent.
 fn asset_response(kind: &str, body: Bytes) -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, kind)
-        .body(Body::from(body))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    crate::server::with_shell_page_headers(
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, kind)
+            .body(Body::from(body))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+    )
 }
 
 /// One GET over a host's screen stream.
@@ -1333,6 +1337,17 @@ mod tests {
             status,
             serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
         )
+    }
+
+    // Another machine's page runs here under this machine's own rules, which a
+    // host that sent none, or other ones, has no say in.
+    #[test]
+    fn another_machines_page_carries_this_machines_page_policy() {
+        let page = asset_response("text/html; charset=utf-8", Bytes::from_static(b"<p>"));
+        assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
+        assert_eq!(page.headers()["x-content-type-options"], "nosniff");
+        let policy = page.headers()["content-security-policy"].to_str().unwrap();
+        assert!(policy.contains("script-src 'self' 'wasm-unsafe-eval';"), "{policy}");
     }
 
     // A route the registry made is answered with its folder for a file page
