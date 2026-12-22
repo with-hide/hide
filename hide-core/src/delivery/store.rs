@@ -479,7 +479,7 @@ pub fn read_value(path: &Path) -> Result<Option<Value>, String> {
     if !path.exists() && !legacy_path(path).exists() {
         return Ok(None);
     }
-    let (store, _) = LedgerStore::open_file(path)?;
+    let (store, _) = LedgerStore::open_file(path, true)?;
     let unreadable = |_| "ledger_unavailable".to_owned();
     let rest: String = store
         .connection
@@ -522,7 +522,7 @@ pub fn write_value(path: &Path, value: &Value) -> Result<(), String> {
         }
         tables.push((table, keyed));
     }
-    let (mut store, _) = LedgerStore::open_file(path)?;
+    let (mut store, _) = LedgerStore::open_file(path, true)?;
     let transaction = store
         .connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -564,7 +564,7 @@ pub fn write_value(path: &Path, value: &Value) -> Result<(), String> {
 /// with every committed row, whatever its records hold: a migration keeps
 /// the original so before it rewrites it.
 pub fn copy(path: &Path, destination: &Path) -> Result<(), String> {
-    LedgerStore::open_file(path)?.0.copy_to(destination)
+    LedgerStore::open_file(path, true)?.0.copy_to(destination)
 }
 
 /// The tables of records, by the name of the ledger's list each holds.
