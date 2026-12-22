@@ -5,7 +5,7 @@ use hide_desk::AdapterId;
 use hide_desk::session::Steered;
 use serde_json::{Value, json};
 
-use crate::model::DeskThreadOpener;
+use crate::model::{DeskHotkeyAsk, DeskQueuedMessage, DeskThreadOpener};
 use crate::runtime::Runtime;
 use crate::runtime::desk::seat::{EndCause, Hand, SeatOrder, SeatReport, TurnEnd, TurnOutcome};
 use crate::runtime::desk::tests::{event, opened, sent};
@@ -260,6 +260,24 @@ fn a_turn_that_takes_no_message_offers_none() {
         json!({"thread": 1}),
     );
     assert_eq!(stopped.deliver(), Err("desk_not_deliverable".into()));
+
+    // Work the agent began itself, a command's turn, and a stopped line.
+    let refuses: [fn(&mut Runtime); 3] = [
+        |runtime| runtime.desk.test_seat_mut().turn.as_mut().unwrap().own = true,
+        |runtime| {
+            let turn = runtime.desk.test_seat_mut().turn.as_mut().unwrap();
+            turn.kind = hide_desk::commands::Kind::Command;
+        },
+        |runtime| runtime.desk.threads.line_mut(1).unwrap().paused = true,
+    ];
+    for (at, refuse) in refuses.into_iter().enumerate() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = bot(root.path(), true);
+        assert_eq!(bot.page()["queued"][0]["deliverable"], true);
+        refuse(&mut bot.runtime);
+        assert!(bot.page()["queued"][0].get("deliverable").is_none(), "{at}");
+        assert_eq!(bot.deliver(), Err("desk_not_deliverable".into()), "{at}");
+    }
 }
 
 /// ■ before the agent did anything takes back what it was given too, in the
@@ -389,7 +407,8 @@ fn a_message_on_its_way_can_not_be_taken_out_and_a_cleared_line_goes_on() {
 }
 
 /// Only the operator's own words go into a running turn: an automation's and
-/// another bot's wait, and so does a command, which runs as a prompt alone.
+/// another bot's wait, and so do the operator's that need a turn of their
+/// own or stand somewhere already.
 #[test]
 fn only_words_of_the_operators_own_are_offered() {
     let root = tempfile::tempdir().unwrap();
@@ -422,11 +441,28 @@ fn only_words_of_the_operators_own_are_offered() {
     }
     let body = bot.runtime.desk.threads.body_mut(1).unwrap();
     body.queued[0].author = DeskThreadOpener::default();
+    let plain = body.queued[0].clone();
     assert_eq!(bot.page()["queued"][0]["deliverable"], true);
-    let body = bot.runtime.desk.threads.body_mut(1).unwrap();
-    body.queued[0].text = "/compact".into();
-    assert!(bot.page()["queued"][0].get("deliverable").is_none());
-    assert_eq!(bot.deliver(), Err("desk_not_deliverable".into()));
+    // A command, words of the small ask window's, ones that stand in the
+    // conversation already, and ones nobody can say were taken.
+    let kept: [fn(&mut DeskQueuedMessage); 4] = [
+        |message| message.text = "/compact".into(),
+        |message| {
+            message.hotkey = Some(DeskHotkeyAsk {
+                picked: None,
+                pick: None,
+            })
+        },
+        |message| message.placed = true,
+        |message| message.handing = true,
+    ];
+    for (at, keep) in kept.into_iter().enumerate() {
+        let body = bot.runtime.desk.threads.body_mut(1).unwrap();
+        body.queued[0] = plain.clone();
+        keep(&mut body.queued[0]);
+        assert!(bot.page()["queued"][0].get("deliverable").is_none(), "{at}");
+        assert_eq!(bot.deliver(), Err("desk_not_deliverable".into()), "{at}");
+    }
 }
 
 /// An agent that asks for a sign-in took nothing of its turn: what the turn

@@ -85,13 +85,17 @@ impl Runtime {
 
     /// Whether `message` is one `지금 전달` gives: words of the operator's
     /// that wait. A command of the agent's runs only as a prompt of its own,
-    /// and a hotkey message moves its conversation at its own turn.
+    /// and a hotkey message moves its conversation at its own turn. One that
+    /// stands in the conversation already would stand there twice, and one
+    /// nobody can say was taken goes only by `보내기`.
     fn desk_deliverable(&self, line: &ThreadLine, message: &DeskQueuedMessage) -> bool {
         let Some(agent) = line.agent else {
             return false;
         };
         message.author.is_operator()
             && message.hotkey.is_none()
+            && !message.placed
+            && !message.handing
             && (message.to_agent.is_some()
                 || hide_desk::commands::kind(agent, self.agent_commands_of(agent), &message.text)
                     == Kind::Message)
