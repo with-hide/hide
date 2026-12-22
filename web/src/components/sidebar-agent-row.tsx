@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { botStarter } from "../bots";
-import { memo, useRef, type KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { AgentRowMark } from "../AgentRowMark";
 import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -109,7 +109,7 @@ export type SidebarTreeSlot = {
  * thicken it (PRD sidebar-typography D-02). `number` is the digit an ⌥ hold
  * shows at the row's top right (PRD electron-digit-shortcuts-hints B5).
  */
-export const SidebarAgentRow = memo(function SidebarAgentRow({
+export function SidebarAgentRow({
   agent,
   device,
   place,
@@ -166,6 +166,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const session = sessionOfAgent(agent);
   const rename = useSessionRename(session, main);
   // Each row reads only the facts it draws, so a snapshot that moves nothing here renders nothing.
+  // An added agent's product name and logo are read outside the row's props, from what the core read of its definition.
+  useShellStore((s) => s.rest?.status?.agent_definitions);
   const closing = useShellStore((s) => agentClosing(s.rest?.status?.async_operations, agent.pane_id));
   // The session open beside Desk reads as the selected row while Desk is in front, and its hint says where it is (PRD desk-2-ui B4).
   const beside = useBesideDesk(agent.pane_id);
@@ -354,7 +356,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
     </li>
     </EntryContextMenu>
   );
-});
+}
 
 /** A tree row's chevron: it folds the row's children in place, or on a grandchild opens the popover rooted on it (B13). */
 function RowChevron({ agent, tree, returnFocus }: { agent: AgentRow; tree: SidebarTreeSlot; returnFocus: () => void }) {
