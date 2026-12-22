@@ -41,6 +41,16 @@ async function ok(hide: Hide, args: string[]): Promise<Answer> {
   return got;
 }
 
+/** Makes `args`' wait once the core has the machine's reading: before one, and after a read that failed, the wait is refused as unread. */
+async function takenWait(hide: Hide, args: string[]): Promise<Record<string, unknown>> {
+  let made: Answer = { ok: false };
+  await expect.poll(async () => {
+    made = await answer(hide, ["wait", "memory", ...args]);
+    return made.ok ? "taken" : made.error?.code ?? JSON.stringify(made);
+  }, { timeout: 40_000, intervals: [250] }).toBe("taken"); // wait-ok: the machine's next memory reading
+  return made.value ?? {};
+}
+
 /** Every record of `kind` the daemon's diagnostic logs hold. */
 function diagnostics(daemon: Daemon, kind: string): Record<string, unknown>[] {
   const found: Record<string, unknown>[] = [];
@@ -91,14 +101,10 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
     await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the fixture daemon's first snapshot drawing the lead pane
 
     // A wait is taken once the machine's first reading lands; before it the machine is unread and the wait refused.
-    let made: Answer = { ok: false };
-    await expect.poll(async () => {
-      made = await answer(worker, ["wait", "memory", "4GB", "--for", "2h"]);
-      return made.ok ? "taken" : made.error?.code ?? JSON.stringify(made);
-    }, { timeout: 40_000, intervals: [250] }).toBe("taken"); // wait-ok: the machine's first memory reading
-    expect(made.value?.target).toEqual({ memory: "4GB" });
-    expect(made.value?.words).toBe("free memory · 4GB available");
-    expect(made.value?.ended, "with 2 GB available the wait does not end at once").toBeUndefined();
+    const made = await takenWait(worker, ["4GB", "--for", "2h"]);
+    expect(made.target).toEqual({ memory: "4GB" });
+    expect(made.words).toBe("free memory · 4GB available");
+    expect(made.ended, "with 2 GB available the wait does not end at once").toBeUndefined();
 
     // At rest and off the operator's screen, the waiting worker sleeps within the minute pass.
     await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 60_000, intervals: [500] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
@@ -132,12 +138,7 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
     reading("changing");
     await expect.poll(failedReads, { timeout: 40_000 }).toBeGreaterThan(failedBefore); // wait-ok: the failed reading taken by the core
     reading("level=warning available_gb=6");
-    let plain: Answer = { ok: false };
-    await expect.poll(async () => {
-      plain = await answer(worker, ["wait", "memory"]);
-      return plain.ok ? "taken" : plain.error?.code ?? JSON.stringify(plain);
-    }, { timeout: 40_000, intervals: [250] }).toBe("taken"); // wait-ok: the warning reading, before which the machine is unread and the wait refused
-    expect(plain.value?.ended, "at warning the wait does not end at once").toBeUndefined();
+    expect((await takenWait(worker, [])).ended, "at warning the wait does not end at once").toBeUndefined();
     await expect.poll(async () => (await conductor(["mission", "create", "--title", "메모리 기다려 빌드"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core's first read of this machine's projects
     await ok(conductor, ["mission", "plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
       { key: "room", title: "빌드 전 메모리", kind: "wait", wait: { memory: "4GB" } },
