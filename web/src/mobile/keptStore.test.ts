@@ -110,6 +110,35 @@ describe("how much is kept", () => {
   });
 });
 
+describe("a box's words", () => {
+  const draft = { text: "the operator's private words" };
+  it("come back whole, unreadable on the phone, and stand in no list of Views", async () => {
+    expect(await store.keepBox(A, "bot:deploy", { text: "first" })).toBe(true);
+    await store.keepBox(A, "bot:deploy", draft);
+    await store.keepBox(A, "thread:14", { text: "sent since" });
+    await store.keepBox(A, "thread:14", null);
+    expect(await store.readBoxes(A)).toEqual([{ box: "bot:deploy", draft }]);
+    expect(await store.listKept(A)).toEqual([]);
+    const { dump } = await onDisk();
+    for (const secret of ["private words", "bot:deploy"]) expect(dump).not.toContain(secret);
+  });
+
+  it("give no View their room, and go with their age and their pairing", async () => {
+    await store.keepBox(A, "bot:deploy", draft);
+    vi.setSystemTime(NOW + HOUR);
+    for (const id of ["a", "b", "c"]) await keep(id, text("x".repeat(store.KEPT_BYTES * 0.4)));
+    expect(await store.listKept(A)).toHaveLength(2);
+    expect(await store.readBoxes(A)).toHaveLength(1);
+    vi.setSystemTime(NOW + store.KEPT_MS);
+    await store.sweepKept([A.room]);
+    expect(await store.readBoxes(A)).toEqual([]);
+    await store.keepBox(A, "bot:deploy", draft);
+    await store.forgetKept(A.room);
+    expect(await store.readBoxes(A)).toEqual([]);
+    expect(await store.keepBox(A, "bot:deploy", draft), "nothing is kept for a pairing that went").toBe(false);
+  });
+});
+
 it("tries the pairing's keys again after a derivation that failed", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const derive = vi.spyOn(crypto.subtle, "deriveKey").mockRejectedValueOnce(new Error("busy"));
@@ -159,4 +188,5 @@ it("reads as nothing kept, and never fails its caller, where the phone cannot st
   await expect(store.readKept(A, PANE, "a")).resolves.toBeNull();
   vi.stubGlobal("indexedDB", undefined);
   await expect(store.listKept(A)).resolves.toEqual([]);
+  await expect(store.keepBox(A, "bot:deploy", { text: "words" })).resolves.toBe(false);
 });
