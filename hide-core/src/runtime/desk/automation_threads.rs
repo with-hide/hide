@@ -302,6 +302,10 @@ impl Runtime {
         thread: u64,
         item: u64,
     ) -> Option<AutomationTurn> {
+        // An index that cannot be read lists no thread and says none is gone.
+        if self.desk.threads.unreadable() {
+            return Some(AutomationTurn::Working);
+        }
         self.desk.threads.line(thread)?;
         if self.desk.threads.body(thread).is_none() {
             // Let go before a start of Hide: nothing but its run asks for
