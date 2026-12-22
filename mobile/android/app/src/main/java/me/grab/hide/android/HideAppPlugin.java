@@ -101,7 +101,12 @@ public class HideAppPlugin extends Plugin {
                 return;
             }
             WebTab tab = new WebTab(activity, browser, (session) -> show(call, activity, tabOf(activity, browser, session, url)));
-            activity.webOpened(tab::close);
+            GatedWebView page = (GatedWebView) getBridge().getWebView();
+            page.setUnderTab(true);
+            activity.webOpened(() -> {
+                page.setUnderTab(false);
+                tab.close();
+            });
         });
     }
 

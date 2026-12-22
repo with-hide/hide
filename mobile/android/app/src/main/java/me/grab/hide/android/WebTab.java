@@ -11,8 +11,9 @@ import androidx.browser.customtabs.CustomTabsSession;
 import java.util.function.Consumer;
 
 /**
- * The app's session with the browser whose tab stands over it ({@code HideApp.openWeb}). Android freezes an app a minute
- * after another covers it, and the page's connection to the computer with it. A browser that knows
+ * The app's session with the browser whose tab stands over it ({@code HideApp.openWeb}), which keeps the page's connection to
+ * the computer: the page goes on under the tab ({@link GatedWebView#setUnderTab}). Android freezes an app a minute after
+ * another covers it, the page with it. A browser that knows
  * {@link #EXTRA_KEEP_ALIVE}, as Chrome does, binds {@link WebTabService} for as long as its tab is on screen, which keeps
  * the app running under the tab and not once the person leaves the tab too; it does so only for a session of the app's
  * own, held here from the press until the app is in front again.

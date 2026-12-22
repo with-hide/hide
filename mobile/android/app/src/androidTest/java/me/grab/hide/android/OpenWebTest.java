@@ -11,6 +11,7 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.view.View;
 import android.webkit.WebView;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.browser.customtabs.CustomTabsSessionToken;
@@ -104,7 +105,8 @@ public class OpenWebTest {
     }
 
     @Test
-    public void theBrowserCanKeepTheAppRunningUnderItsTabAndIsHeldUntilTheAppIsInFrontAgain() throws Exception {
+    public void thePageGoesOnUnderTheTabAndTheBrowserThatKeepsTheAppRunningIsLetGoWithIt() throws Exception {
+        PageScript.run(webView, "window.seen = []; document.addEventListener('visibilitychange', () => seen.push(document.visibilityState))");
         // The real browser: the monitor's answer in its place would bring the app's activity to the front again.
         browserStarts = true;
         assertEquals("opened", ask("'https://localhost:9/'"));
@@ -115,10 +117,14 @@ public class OpenWebTest {
         assertTrue(instrumentation.getTargetContext().getPackageManager().getServiceInfo(keeper.getComponent(), 0).exported);
         untilFront(false);
         untilHeld(true);
+        // Android has told the web view that its window is gone; a page that hears it is one Chromium will freeze.
+        untilWindowGone();
+        assertEquals("\"visible\"", PageScript.read(webView, "document.visibilityState"));
 
         shell("input keyevent KEYCODE_BACK");
         untilFront(true);
         untilHeld(false);
+        until("seen.join() === 'hidden,visible'");
     }
 
     @Test
@@ -175,6 +181,16 @@ public class OpenWebTest {
             if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the app never " + (front ? "came to the front" : "was covered"));
             SystemClock.sleep(100); // wait-ok: the next look at the app's own state
         }
+    }
+
+    private void untilWindowGone() {
+        AtomicReference<Integer> window = new AtomicReference<>();
+        long deadline = SystemClock.uptimeMillis() + 30_000;
+        do {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("the app's window never went away");
+            SystemClock.sleep(100); // wait-ok: the next look at the window's own state
+            instrumentation.runOnMainSync(() -> window.set(webView.getWindowVisibility()));
+        } while (window.get() == View.VISIBLE);
     }
 
     /** Until Android lists the app among those bound to the browser's tab service, or no longer does. */
