@@ -131,7 +131,7 @@ test("a full-screen program comes back on its last screen, nothing of which a dr
     fs.mkdirSync(dir);
     const log = path.join(dir, "bytes.log");
     await withControl(stack.daemon, async (control) => sendKeys(control, pane, `${altScreenProgram(dir, log, stack.server.shell).command}\r`));
-    await expect.poll(text, { timeout: 15_000 }).toMatch(/^1\s/);
+    await expect.poll(text).toMatch(/^1\s/);
     await expect.poll(() => page.evaluate((id) => window.__hideProbe!.paneView(id)?.alternate, pane)).toBe(true);
     const left = await text();
     await showFiveMore(page, stack);
