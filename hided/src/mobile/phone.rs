@@ -403,6 +403,7 @@ async fn refuse(socket: &mut Socket, reason: &str, before: u64) -> bool {
     tokio::time::timeout(REFUSAL_READ_LIMIT, async {
         while let Some(Ok(message)) = socket.recv().await {
             if let Message::Text(text) = message
+                && text.len() <= MAX_FRAME
                 && let Ok(said) = serde_json::from_str::<Value>(&text)
                 && said["type"] == "ack"
                 && said["received"].as_u64() == Some(before + 1)
