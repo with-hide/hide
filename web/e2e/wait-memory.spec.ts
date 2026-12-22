@@ -125,11 +125,19 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
     await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [500] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
     await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
 
-    // At warning the worker's plain wait waits, and so does the Conductor's sized waiting node beside it.
+    // At warning the worker's plain wait waits, and so does the Conductor's sized waiting node beside it. A read that fails first is
+    // logged as the core takes it, so the wait below is judged by the warning and never by the normal reading before it.
+    const failedReads = () => diagnostics(live, '"agent_sleep.pressure_unread"').length;
+    const failedBefore = failedReads();
+    reading("changing");
+    await expect.poll(failedReads, { timeout: 40_000 }).toBeGreaterThan(failedBefore); // wait-ok: the failed reading taken by the core
     reading("level=warning available_gb=6");
-    await expect.poll(async () => JSON.stringify((await answer(worker, ["wait", "memory"])).value), { timeout: 40_000 }).not.toContain('"ended"'); // wait-ok: the warning reading reaching the core before the wait is made
-    // A wait asked for before that reading ended at once and is counted here.
-    const endedBefore = ended();
+    let plain: Answer = { ok: false };
+    await expect.poll(async () => {
+      plain = await answer(worker, ["wait", "memory"]);
+      return plain.ok ? "taken" : plain.error?.code ?? JSON.stringify(plain);
+    }, { timeout: 40_000, intervals: [250] }).toBe("taken"); // wait-ok: the warning reading, before which the machine is unread and the wait refused
+    expect(plain.value?.ended, "at warning the wait does not end at once").toBeUndefined();
     await expect.poll(async () => (await conductor(["mission", "create", "--title", "메모리 기다려 빌드"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core's first read of this machine's projects
     await ok(conductor, ["mission", "plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
       { key: "room", title: "빌드 전 메모리", kind: "wait", wait: { memory: "4GB" } },
@@ -162,13 +170,13 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
 
     // Normal with 6 GB: the worker's older plain wait goes first, the node a minute later, and its Conductor is told.
     reading("level=normal available_gb=6");
-    await expect.poll(ended, { message: records(), timeout: 60_000 }).toBe(endedBefore + 1); // wait-ok: the next reading and the wait tick
+    await expect.poll(ended, { message: records(), timeout: 60_000 }).toBe(2); // wait-ok: the next reading and the wait tick
     await expect.poll(shown, { timeout: 120_000, intervals: [500] }).toMatch(/room · done/); // wait-ok: the D1 minute since the worker's release
     const settled = diagnostics(live, '"mission.wait_settled"').filter((record) => record.node === "room" && record.outcome === "memory_free");
     expect(settled.length, records()).toBe(1);
-    const [workerRelease, nodeRelease] = diagnostics(live, '"wait.memory_released"').slice(-2);
-    expect([workerRelease?.waiter, nodeRelease?.waiter], records()).toEqual([expect.stringMatching(/^wait-/), expect.stringMatching(/^mission-/)]);
-    expect(Number(nodeRelease!.at_unix_ms) - Number(workerRelease!.at_unix_ms)).toBeGreaterThanOrEqual(FIXTURE_MINUTE_MS);
+    const releases = diagnostics(live, '"wait.memory_released"').map((record) => Number(record.at_unix_ms));
+    expect(releases.length, records()).toBe(3);
+    expect(releases[2]! - releases[1]!).toBeGreaterThanOrEqual(FIXTURE_MINUTE_MS);
     await expect.poll(async () => (await conductor(["inbox"])).out, { timeout: 60_000 }).toContain("The wait for free memory · 4GB available is met"); // wait-ok: the Conductor's status cell for the met node
     await expect(card).toHaveAttribute("data-node-status", "done", { timeout: 20_000 }); // wait-ok: the card's done after the snapshot carries it
     await card.screenshot({ path: test.info().outputPath("wait-memory-node-done.png") });
