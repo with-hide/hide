@@ -171,7 +171,7 @@ function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output
  * drawn as a session at work is, for itself and every session it started, which have no row of their own (operator
  * decision 2026-12-11). Both on the same row body: the thread's own mark (`ThreadMark`, as its room's reply bar draws it:
  * green for a finished reply, the white dot for a stopped or cut one, the grey dot breathing while its agent thinks and
- * held still while only its sessions work) beside its bot's face, which wears ↻ or ◷ while an automation keeps the thread
+ * held still while only its sessions work) beside its bot's face, which wears the bolt while an automation keeps the thread
  * (`ThreadBotFace`), `#N` and its first post with the time its reply came or
  * it last moved, the reply's one line (Hide AI's summary of it, else its first line) while it is to read, none at work,
  * whose hover says what it does now (`threadWorkWords`), and the 볼 것 chip of a View it opened that the operator has not

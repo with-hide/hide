@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
-import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, WaypointsIcon } from "lucide-react";
+import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, SearchIcon, WaypointsIcon } from "lucide-react";
 import type { FrontTitle } from "../devices";
 import { cn } from "../lib/utils";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { SidebarSectionHead, type SidebarSectionMenuProps } from "./sidebar-section";
 import { Button } from "./ui/button";
+import { AutomationIcon } from "./automation-mark";
 import { Kbd } from "./ui/kbd";
 import { RowButton } from "./ui/row-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -180,7 +181,7 @@ export function SidebarShortcuts({
             <Hint {...rowHint(automations.count > 0 && !automations.off ? t("automationScreen.rowHint", { count: automations.count }) : t("automationScreen.title"), automations.off)}>
               <RowButton aria-current={automations.selected ? "page" : undefined} aria-disabled={automations.off ? true : undefined} data-sidebar-automations="true" onClick={automations.off ? undefined : automations.onOpen}
                 className={cn(OFF_ROW, "h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", automations.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-                <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+                <AutomationIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-left">{t("automationScreen.title")}</span>
                 {automations.count > 0 && !automations.off ? <span data-automations-count={automations.count} className="text-caption tabular-nums text-subtle-foreground">{automations.count}</span> : null}
               </RowButton>

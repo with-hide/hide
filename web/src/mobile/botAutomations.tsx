@@ -1,6 +1,6 @@
 // A bot's automations on the phone (round-3, S18 and the phone frames; mission-169): the desktop's own parts at the phone's
 // size, read from the phone's `automations` frame. A reply's cards (`ReplyAutomationCards`), the questions at the foot of the
-// bot's conversation (`useBottomAsks`), the ↻ and ◷ of a thread's line (`ThreadAutos`) and the 자동화 tab's groups
+// bot's conversation (`useBottomAsks`), the bolt of a thread's line (`ThreadAutos`) and the 자동화 tab's groups
 // (`AutoGroupsList`). The phone runs, stops and turns an automation on again as it did, registers a reply's draft and changes
 // a card's 알림 and 끝 through its `automation` request; 편집 and 삭제, the automation screen's form and confirm, stay on the computer.
 
@@ -27,7 +27,7 @@ function usePhoneAutomations(bot: string): readonly PhoneAutomation[] {
   return useMemo(() => (items ?? NO_AUTOMATIONS).filter((one) => one.bot === bot), [items, bot]);
 }
 
-/** The phone's reads for a thread's ↻ and ◷ (`ThreadAutos`). */
+/** The phone's reads for a thread's bolt and next time (`ThreadAutos`). */
 export const PHONE_THREAD_AUTOS: ThreadAutoReads = {
   useAuto: (thread) => {
     const items = usePhone((s) => s.automations);

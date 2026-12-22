@@ -1,4 +1,3 @@
-import { isOnce } from "./automationWords";
 import { askThread } from "./botTalk";
 import { MarkerType, ReactFlow, ReactFlowProvider, useReactFlow, useNodesInitialized, type Edge, type Node, type NodeTypes, type EdgeTypes } from "@xyflow/react";
 import { EyeIcon, EyeOffIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon, LocateFixedIcon, RotateCcwIcon } from "lucide-react";
@@ -570,7 +569,7 @@ function OverviewMissionAsk({ ask, actions }: { ask: MissionAsk; actions: Action
 function OverviewAutomationAsk({ ask, actions }: { ask: AutomationAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return <div className="og-ask" data-graph-automation-ask={ask.automation.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark kind={isOnce(ask.automation) ? "once" : "repeat"} /><span>{ask.automation.name}</span></Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={t("automationScreen.open", { name: ask.automation.name })} onClick={() => actions.openAutomation(ask.automation.id)}><AutomationMark /><span>{ask.automation.name}</span></Button>
     <p><AutomationAskLine ask={ask} /></p>
     <AutomationAskChoices ask={ask} actions={actions} />
   </div>;

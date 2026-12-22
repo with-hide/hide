@@ -18,7 +18,7 @@ export type AutoFacts = Pick<Automation, "id" | "name" | "schedule" | "next_run_
 /** The choice its schedule reads as: the core's `reads_as`, which the phone gets as `schedule` itself. */
 const readsAs = (automation: AutoFacts) => automation.reads_as ?? automation.schedule;
 
-/** Its mark (정한 것 16, 29): ↻ for one that repeats or waits, ◷ for a once time and a bot's follow-up. */
+/** Whether it repeats, or wakes at one time: a once time and a bot's follow-up (정한 것 16, 29). It decides words; its mark is the one bolt (operator 2026-12-23). */
 export type AutoKind = "repeat" | "clock";
 
 /** The tab's groups in the order they stand (정한 것 11, 33; operator 2026-12-20, option A): 할 말 있음, 켜짐, 꺼짐, 끝남 (folded). */
@@ -32,7 +32,7 @@ export type AutoMark = "ask" | "read" | "rest" | "off" | "end";
 export type AutoState = "made" | "off" | "ended";
 
 export function autoKind(automation: Pick<Automation, "schedule">): AutoKind {
-  // A wait that wakes once is a follow-up's ◷ as a once time is; one that wakes each time repeats.
+  // A wait that wakes once is a follow-up, as a once time is; one that wakes each time repeats.
   const schedule = automation.schedule;
   return schedule.kind === "once" || (schedule.kind === "wait" && !schedule.repeat) ? "clock" : "repeat";
 }
@@ -283,7 +283,7 @@ export function bottomAsks(automations: readonly AutoFacts[], bot: string, t: Tr
   return asks.sort((a, b) => a.at - b.at);
 }
 
-/** A bottom question's head: `↻ <name> #n이 물어요 · 09:01`, `◷ 울림 · 09:00`, `↻ <name>이 멈췄어요 · 09:01`. */
+/** A bottom question's head: `<name> #n이 물어요 · 09:01`, `울림 · 09:00`, `<name>이 멈췄어요 · 09:01`. */
 export function bottomAskHead(ask: BottomAsk, words: Words): string {
   const { t, language, zone, now } = words;
   const time = whenText(ask.at, now, zone, language, t);
@@ -344,9 +344,9 @@ export const WHEN_PICKS = [
 ] as const satisfies readonly Automation["schedule"][];
 
 /**
- * What a thread's lines show of the automations that wake it (정한 것 16, 28, 31, 41): ↻ before its title for one an
- * automation repeats or waits on, ◷ for a once time and a bot's follow-up, and the soonest time one wakes it next; none for
- * a thread no automation wakes. A thread an ended automation woke keeps its ↻ and has no next time.
+ * What a thread's lines show of the automations that wake it (정한 것 16, 28, 31, 41): the bolt before its title, whether
+ * one repeats or it is a once time or a bot's follow-up, and the soonest time one wakes it next; none for a thread no
+ * automation wakes. A thread an ended automation woke keeps its bolt and has no next time.
  */
 export type ThreadAuto = { kind: AutoKind; next: number | null };
 

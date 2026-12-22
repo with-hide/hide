@@ -18,7 +18,7 @@ export function BotFace({ bot, size, className }: { bot: PhoneFace; size: keyof 
   return <DeskBotFace bot={drawn(bot)} size={SIZE[size]} className={className} />;
 }
 
-/** The face on a thread's row, wearing ↻ or ◷ while an automation keeps the thread, as the desktop's row does. */
+/** The face on a thread's row, wearing the bolt while an automation keeps the thread, as the desktop's row does. */
 export function ThreadBotFace({ thread, bot }: { thread: number; bot: PhoneFace }) {
   return <DeskThreadBotFace thread={thread} bot={drawn(bot)} />;
 }

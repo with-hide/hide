@@ -528,6 +528,11 @@ html[data-view-drag="row-resize"] * {
   --badge-bottom-cut: var(--size-reply-bar-badge-ring);
   --badge-bottom-radius: var(--radius-reply-bar-agent);
 }
+@utility badge-corner-message-automation {
+  --badge-bottom-size: var(--size-agent-mark);
+  --badge-bottom-out: var(--spacing-xs);
+  --badge-bottom-cut: var(--size-reply-bar-badge-ring);
+}
 @utility badge-corner-mark-automation {
   --badge-bottom-size: var(--size-bot-face-badge-message);
   --badge-bottom-out: var(--spacing-xxs);

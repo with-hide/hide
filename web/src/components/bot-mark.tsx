@@ -1,15 +1,14 @@
-import { ClockIcon, RepeatIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
 import { agentProductName } from "../agentAdapters";
-import type { AutoKind } from "../autoCard";
 import { useInterfaceTranslation } from "../i18n/client";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook } from "../bots";
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
 import { useSentPictures } from "../sentPictures";
 import type { DeskAttachment } from "../snapshot";
+import { AutomationBadge, AutomationIcon } from "./automation-mark";
 import { MarkCircle } from "./mark-shapes";
 import { markLook } from "./status-mark";
 
@@ -68,6 +67,7 @@ const CORNER = {
   replyDot: "badge-corner-reply-dot",
   replyAgent: "badge-corner-reply-agent",
   messageAgent: "badge-corner-message-agent",
+  messageAutomation: "badge-corner-message-automation",
   markAutomation: "badge-corner-mark-automation",
 } as const;
 
@@ -144,32 +144,28 @@ export function MyFace({ className }: { className?: string }) {
 }
 
 /**
- * An automation's face where its post stands in a bot's room (PRD bot-automation B9, Doop ①): the repeat mark in the
+ * An automation's face where its post stands in a bot's room (PRD bot-automation B9, Doop ①): its bolt in the
  * foreground colour on an outlined tile, where `나` stands on a filled one, so a scheduled post stands apart from the
- * operator's at a glance (operator 2026-12-06). It takes no colour: the automation colour (`--automation-once`) says
- * an automation runs once, and a room's post may come from a repeating one. Decorative: its name stands beside it.
+ * operator's at a glance (operator 2026-12-06). Decorative: its name stands beside it.
  */
 export function AutomationFace({ className }: { className?: string }) {
   return (
     <span aria-hidden="true" data-automation-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md border border-border text-foreground", className)}>
-      <RepeatIcon className="size-(--size-icon)" />
+      <AutomationIcon className="size-(--size-icon)" />
     </span>
   );
 }
 
 /**
- * A bot's own face, since the bot does the work, wearing an automation's mark where a message wears its agent's logo, cut out
+ * A bot's own face, since the bot does the work, wearing an automation's badge where a message wears its agent's logo, cut out
  * of the face as that logo is: on an automation's post in its bot's conversation (`message`, contract B16), and on the row of
- * a thread an automation wakes (`mark`, `ThreadBotFace`; operator 2026-12-23), where `clock` is a once time or a bot's
- * follow-up in the once colour, as `AutomationMark` draws one. Decorative: words beside it name the automation.
+ * a thread an automation keeps (`mark`, `ThreadBotFace`; operator 2026-12-23). Decorative: words beside it name the automation.
  */
-export function AutomationBotFace({ bot, kind = "repeat", size = "message", className }: { bot: DeskBotFaceOf; kind?: AutoKind; size?: "message" | "mark"; className?: string }) {
-  const Icon = kind === "clock" ? ClockIcon : RepeatIcon;
+export function AutomationBotFace({ bot, size = "message", className }: { bot: DeskBotFaceOf; size?: "message" | "mark"; className?: string }) {
   return (
-    <span aria-hidden="true" data-automation-face="bot" data-auto-kind={kind} className={cn("relative flex shrink-0", size === "mark" ? CORNER.markAutomation : CORNER.replyAgent, className)}>
+    <span aria-hidden="true" data-automation-face="bot" className={cn("relative flex shrink-0", size === "mark" ? CORNER.markAutomation : CORNER.messageAutomation, className)}>
       <span className="flex badge-hole-bottom"><BotFace bot={bot} size={size} /></span>
-      {/* The small face's mark takes a heavier line, which the same stroke would lose at its size. */}
-      <span className={cn(BOTTOM_BADGE, "items-center justify-center", kind === "clock" ? "text-automation-once" : "text-foreground")}><Icon className="size-full" strokeWidth={size === "mark" ? 3 : 2.5} /></span>
+      <AutomationBadge className={cn(BOTTOM_BADGE, "rounded-full")} />
     </span>
   );
 }

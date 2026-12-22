@@ -18,7 +18,7 @@ import { Button } from "../ui/button";
 import { FoundWords } from "./desk-chat";
 import { AgoWords, ThreadTime } from "./thread-clock";
 import { AutomationBotFace, BotFace, type DeskBotFaceOf } from "../bot-mark";
-import { AutoKindIcon } from "./auto-card";
+import { AutoLineMark } from "./auto-card";
 import { WorkingLine } from "./working-line";
 
 /** Under a message in the conversation (on the phone too, where a word beside the line reaches a finger's height), in a list at the right, or in the phone's list at a finger's size. */
@@ -73,14 +73,14 @@ export const ThreadAutos = createContext<ThreadAutoReads>({
   useZone: () => useShellStore((s) => s.automations?.zone),
 });
 
-/** An opened thread's ↻ or ◷ beside its title, as its line has it (S2, S5, S12, S15); nothing for a thread no automation keeps. */
+/** An opened thread's bolt beside its title, as its line has it (S2, S5, S12, S15); nothing for a thread no automation keeps. */
 export function ThreadAutoMark({ thread, className }: { thread: number; className?: string }) {
   const auto = useContext(ThreadAutos).useAuto(thread);
-  return auto ? <AutoKindIcon kind={auto.kind} className={cn("shrink-0 self-center text-subtle-foreground", className)} /> : null;
+  return auto ? <AutoLineMark className={cn("self-center", className)} /> : null;
 }
 
 /**
- * The bot's face beside a thread's mark on its row of the operator's lists, wearing ↻ or ◷ at its lower right while an
+ * The bot's face beside a thread's mark on its row of the operator's lists, wearing the bolt at its lower right while an
  * automation keeps the thread, whatever the thread does now, so the operator's own work and an automation's read apart at a
  * glance (operator 2026-12-23); the face alone for any other thread.
  */
@@ -90,20 +90,19 @@ export function ThreadBotFace({ thread, bot }: { thread: number; bot: DeskBotFac
   if (!auto) return <BotFace bot={bot} size="mark" />;
   return (
     <>
-      <AutomationBotFace bot={bot} kind={auto.kind} size="mark" />
+      <AutomationBotFace bot={bot} size="mark" />
       <span className="sr-only">{t("automationScreen.look.kindRepeat")}</span>
     </>
   );
 }
 
-/** `◷ 다음 19:00` after a follow-up's number (S15, 정한 것 28): when the bot wakes the thread next. */
+/** `다음 19:00` after a follow-up's number (S15, 정한 것 28): when the bot wakes the thread next. */
 function NextWake({ auto, small }: { auto: ThreadAuto; small: string }) {
   const reads = useContext(ThreadAutos);
   const words = useWordsIn(reads.useZone());
   if (auto.kind !== "clock" || auto.next === null) return null;
   return (
-    <span className={cn("flex shrink-0 items-center gap-xxs text-muted-foreground", small)} data-desk-thread-next={auto.next}>
-      <AutoKindIcon kind="clock" />
+    <span className={cn("shrink-0 text-muted-foreground", small)} data-desk-thread-next={auto.next}>
       {words.t("autoCard.threadNext", { when: whenText(auto.next, words.now, words.zone, words.language, words.t) })}
     </span>
   );
@@ -162,8 +161,7 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
       <div className={cn("flex min-w-0", look.title, look.head, mine && "justify-end")}>
         {mark}
         {logo}
-        {/* ↻ before the title; ◷ stands after the number with its next time (NextWake), before the title only once it has none. */}
-        {auto && (auto.kind === "repeat" || auto.next === null) ? <AutoKindIcon kind={auto.kind} className={cn("-mr-xxs text-subtle-foreground", look.inline ? "" : "self-center")} /> : null}
+        {auto ? <AutoLineMark className={cn("-mr-xxs", look.inline ? "" : "self-center")} /> : null}
         {mine ? null : <span className={cn("min-w-0 truncate", (look.weights ?? WEIGHT)[weight])} {...part("title", "true")}>{title}</span>}
         {mine ? null : numbered}
         {auto && !mine ? <NextWake auto={auto} small={look.small} /> : null}

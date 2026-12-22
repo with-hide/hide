@@ -345,7 +345,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
             <li key={key(ask.id)} className="relative" data-phone-gathered-ask={key(ask.id)}>
               <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, ask.id))} />
               <div className="pointer-events-none relative flex">
-                <AutomationAskBody name={ask.name} once={ask.once} reason={ask.reason} computer={computer} />
+                <AutomationAskBody name={ask.name} reason={ask.reason} computer={computer} />
               </div>
             </li>
           ))}
