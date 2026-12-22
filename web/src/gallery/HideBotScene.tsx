@@ -325,7 +325,7 @@ function projectCase(state: SceneState): ProjectCase | null {
         rows: [["이거 인수인계 받아서 진행해보자", [CREATOR]], ["왜 계속 노란색이지?", [CREATOR]], ["대화 배경색이 헷갈리거든", [APP]], ["hide-ai 봇 스레드 대화분석", [APP]], ["1.4.2 릴리즈 총정리", [APP]]], parts: [CREATOR, APP],
       };
     case "overview-idle":
-      return { bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, rows: [["지난달 강의 자료 정리", [CREATOR]]], parts: [CREATOR] };
+      return { bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["지난달 강의 자료 정리", [CREATOR]], ["수강생 쿠폰 새소식 초안 다듬기", [CREATOR]]], parts: [CREATOR] };
     default:
       return null;
   }

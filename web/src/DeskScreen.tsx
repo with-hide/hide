@@ -67,7 +67,8 @@ import { outputTrayViews, SessionPrMark, SessionViews } from "./components/desk/
 import { ThreadsList, type ThreadsListPages } from "./components/desk/threads-list";
 import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
-import { NowList } from "./components/desk/glance-now";
+import { NowList, RECENT_THREADS, RecentThreads } from "./components/desk/glance-now";
+import { laterFirst } from "./activityPages";
 import { AutomationForm } from "./AutomationForm";
 import { automationOfThread } from "./autoCard";
 import { AutomationThreadBand } from "./components/desk/auto-card";
@@ -1033,6 +1034,10 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   const sections = useMemo(() => nowSections(threads, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS), [threads, named, bot, asked, unread.rows]);
   const reads = sections.find((one) => one.group === "done")?.lines.length ?? 0;
   useEffect(() => { if (reads < asked && unread.more && unread.state === "ready") unread.onMore(); }, [reads, asked, unread]);
+  // With nothing going on, the threads that moved last stand in 지금's place (operator 2026-12-22).
+  const idle = named && sections.length === 0;
+  const over = useThreadPages({ bot, ongoing: false, on: idle });
+  const recent = useMemo(() => (idle ? [...over.rows].sort(laterFirst).slice(0, RECENT_THREADS) : NO_ROWS), [idle, over.rows]);
   const { presses, dialog } = useRoomThreadPresses(actions, bot);
   const automationPresses = useAutomationPresses(actions, bot);
   const own = named ? botOf(desk, bot) : null;
@@ -1056,7 +1061,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
       {dialog}
       <GlancePanel
         top={top}
-        now={<NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
+        now={idle ? <RecentThreads rows={recent} total={threadCount(held)} jobs={jobs} presses={presses} onAll={() => actions.deskSelectTab("threads")} /> : <NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
         automation={<NextAutomationPart automations={automations} zone={automationSection?.zone} presses={automationPresses} onAll={() => actions.deskSelectTab("automations")} newForm={newAutomationForm(automationSection, bot, actions)} />}
         outside={own ? <OutsideSources bot={{ id: bot, face: own }} rows={outside} connections={reach.connections} invites={reach.invites} own={ownWindowOnly} connectable={access !== null && access !== undefined} actions={actions} onOpen={(opened) => actions.deskOpenOutside(bot, opened)} /> : null}
         week={<BotWeekLine read={read} onOpen={() => actions.deskOpenPage("week")} />}
