@@ -826,6 +826,122 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     assert_eq!(restored.rebuilt, [1]);
 }
 
+/// The main conversation's several questions: each settles by its own card,
+/// so whatever a stop cut of a newer one leaves an older waiting, and a body
+/// that went gets every card back.
+#[test]
+fn each_of_several_questions_settles_by_its_own_card() {
+    use crate::model::DeskAskAnswer;
+    let card = |item: u64, answered: bool| DeskItem::Ask {
+        id: item,
+        question: format!("Question {item}?"),
+        choices: Vec::new(),
+        session: None,
+        at_ms: item,
+        answer: answered.then(|| DeskAskAnswer {
+            choice: None,
+            text: "yes".into(),
+            at_ms: 20,
+            message: 20,
+            author: Default::default(),
+        }),
+        replaced: false,
+        screen: None,
+        bot: None,
+        lost: None,
+    };
+    let asking = |items: &[u64]| {
+        let mut line = ThreadLine::new(1, None, "talk", &[]);
+        for item in items {
+            line.hold_ask(ThreadAsk::of(&card(*item, false)).unwrap());
+        }
+        line
+    };
+    let body_of = |items: Vec<DeskItem>| {
+        let mut body = ThreadBody::centre(&asking(&[]));
+        for item in items {
+            body.conversation.keep(item);
+        }
+        body
+    };
+    let waits = |line: &ThreadLine, body: &ThreadBody| {
+        let cards: Vec<u64> = body
+            .conversation
+            .items
+            .iter()
+            .filter(|item| item.waits_for_answer())
+            .map(DeskItem::id)
+            .collect();
+        let asks: Vec<u64> = line.waiting_asks().map(|ask| ask.item).collect();
+        assert_eq!(asks, cards, "the line and the cards agree");
+        asks
+    };
+
+    // Both files whole: nothing changes.
+    let mut line = asking(&[3, 5, 9]);
+    let mut body = body_of(vec![card(3, false), card(5, false), card(9, false)]);
+    assert!(!line.settle_ask(&mut body));
+    assert_eq!(waits(&line, &body), [3, 5, 9]);
+
+    // The newest or a middle one answered, the index not written since.
+    for gone in [9, 5] {
+        let mut line = asking(&[3, 5, 9]);
+        let cards = [3, 5, 9].map(|item| card(item, item == gone));
+        let mut body = body_of(cards.to_vec());
+        assert!(line.settle_ask(&mut body));
+        let left: Vec<u64> = [3, 5, 9].into_iter().filter(|one| *one != gone).collect();
+        assert_eq!(waits(&line, &body), left);
+    }
+
+    // The newest answered, both files written, then the body gone: the
+    // number it was settled by passes no question that still waits.
+    let mut line = asking(&[3, 5, 9]);
+    let mut kept = body_of(vec![card(3, false), card(5, false), card(9, false)]);
+    line.take_ask(&mut kept, 9).unwrap();
+    let mut body = body_of(Vec::new());
+    body.settled_ask = kept.settled_ask;
+    assert!(line.settle_ask(&mut body));
+    assert_eq!(waits(&line, &body), [3, 5]);
+    // Then the older two: an index that still holds one lets it go.
+    let stale = line.clone();
+    line.take_ask(&mut kept, 3).unwrap();
+    line.take_ask(&mut kept, 5).unwrap();
+    assert!(line.ask.is_none() && line.earlier_asks.is_empty());
+    let mut line = stale;
+    let mut body = body_of(Vec::new());
+    body.settled_ask = kept.settled_ask;
+    assert!(line.settle_ask(&mut body));
+    assert!(waits(&line, &body).is_empty());
+
+    // The body gone with every question: each card is made again.
+    let mut line = asking(&[3, 5, 9]);
+    let body = ThreadBody::lost(&mut line);
+    assert_eq!(waits(&line, &body), [3, 5, 9]);
+    assert!(body.conversation.next_id >= 9);
+
+    // An ask cut before its index was never told to its agent.
+    let mut line = asking(&[3]);
+    let mut body = body_of(vec![card(3, false), card(5, false)]);
+    assert!(line.settle_ask(&mut body));
+    assert_eq!(waits(&line, &body), [3]);
+}
+
+/// A line an older Hide wrote holds one question, which reads as it is and
+/// is written the same again.
+#[test]
+fn a_line_with_one_question_reads_and_writes_as_before() {
+    let mut line = ThreadLine::new(1, None, "talk", &[]);
+    line.ask = Some(
+        serde_json::from_value(serde_json::json!({"item": 3, "at_ms": 7, "question": "Which day?"}))
+            .unwrap(),
+    );
+    let written = serde_json::to_value(&line).unwrap();
+    assert!(written.get("earlier_asks").is_none());
+    let read: ThreadLine = serde_json::from_value(written).unwrap();
+    assert_eq!(read, line);
+    assert_eq!(read.waiting_asks().count(), 1);
+}
+
 /// A thread's file as this build writes it, its line naming `bot`.
 fn written_body(threads: &Path, number: u64, bot: Option<&str>) {
     let mut line = ThreadLine::new(number * 1000, Some(AdapterId::CLAUDE), "글", &[]);

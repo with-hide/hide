@@ -383,3 +383,93 @@ fn the_fold_of_the_part_is_kept_per_bot_across_a_restart() {
     let (runtime, _received) = started(root.path());
     assert_eq!(folded(&runtime), true);
 }
+
+/// Decision 16: what the main conversation asks apart stands apart, each is
+/// answered on its own whichever comes first, and a restart keeps what waits.
+#[test]
+fn the_main_conversations_questions_all_stand_and_each_is_answered_on_its_own() {
+    let mut desk = Desk::new();
+    let (turn, grant) = desk.say("plan the launch");
+    let day = desk.ask(grant, "Which day?", &["Tuesday", "Friday"]);
+    let room = desk.ask(grant, "Which room?", &[]);
+    let guests = desk.ask(grant, "Who comes?", &[]);
+    assert_eq!(
+        desk.ask(grant, "Which room?", &[]),
+        room,
+        "asked again while it waits it is the same question"
+    );
+    desk.end(&turn, TurnOutcome::Done);
+    let id = |card: u64| format!("desk:{ROOM}:{card}");
+    assert_eq!(desk.ids(), [id(day), id(room), id(guests)]);
+
+    let press = |desk: &mut Desk, text: &str, card: u64| {
+        let answer = json!({"send": {
+            "bot": "hide", "source": "conversation", "text": text, "ask": card, "way": "direct",
+        }});
+        call(&mut desk.runtime, answer)
+    };
+    press(&mut desk, "the team", guests).unwrap();
+    assert_eq!(answered(&desk.card(ROOM, guests)), Some("the team"));
+    assert_eq!(desk.ids(), [id(day), id(room)], "the older two still wait");
+    assert!(
+        press(&mut desk, "the team", guests).is_err(),
+        "it was answered"
+    );
+
+    let Desk {
+        runtime,
+        received,
+        root,
+    } = desk;
+    drop((runtime, received));
+    let (runtime, received) = started(root.path());
+    let mut desk = Desk {
+        runtime,
+        received,
+        root,
+    };
+    assert_eq!(desk.ids(), [id(day), id(room)], "and after a restart");
+    press(&mut desk, "Friday", day).unwrap();
+    assert_eq!(desk.ids(), [id(room)]);
+    assert!(event(
+        &mut desk.runtime,
+        "desk_ask_fold",
+        json!({"id": id(room), "status": "dismissed"}),
+    ));
+    assert!(desk.checks().is_empty());
+}
+
+/// At its cap the conversation lets go of a question the operator put away,
+/// and refuses one more while every one still waits for them.
+#[test]
+fn past_the_cap_a_question_put_away_makes_room_and_none_else_does() {
+    use crate::desk::thread_store::WAITING_ASKS;
+    let mut desk = Desk::new();
+    let (_, grant) = desk.say("ask me everything");
+    let cards: Vec<u64> = (0..WAITING_ASKS)
+        .map(|n| desk.ask(grant, &format!("Question {n}?"), &[]))
+        .collect();
+    let node = desk.runtime.node.as_str().to_owned();
+    let refused = desk.runtime.desk_thread_ask_command(
+        &node,
+        &desk_caller_id(grant),
+        "One more?",
+        &[],
+        None,
+    );
+    assert_eq!(refused.map(|_| ()), Err("desk_ask_full".into()));
+    assert_eq!(desk.ids().len(), WAITING_ASKS);
+
+    let away = cards[2];
+    event(
+        &mut desk.runtime,
+        "desk_ask_fold",
+        json!({"id": format!("desk:{ROOM}:{away}"), "status": "dismissed"}),
+    );
+    desk.ask(grant, "One more?", &[]);
+    assert_eq!(desk.ids().len(), WAITING_ASKS);
+    assert!(
+        matches!(desk.card(ROOM, away), DeskItem::Ask { replaced: true, answer: None, .. }),
+        "the one put away is closed"
+    );
+}

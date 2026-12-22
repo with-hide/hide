@@ -514,7 +514,85 @@ fn folders() -> tempfile::TempDir {
     drop(core(state.path()));
     let rooms = std::fs::read_to_string(layout::desk_rooms_index(&threads)).unwrap();
     assert!(rooms.contains("\"bot\":\"b1\""), "{rooms}");
+    ask_in_the_conversation(&threads, &rooms);
+    drop(core(state.path()));
     state
+}
+
+/// Three questions of the made bot's conversation that wait at once, as its
+/// agent asked them: on its line and as cards in its file.
+fn ask_in_the_conversation(threads: &Path, rooms: &str) {
+    use hide_kit::layout;
+    let number = layout::DESK_CONVERSATION_BASE + 1;
+    let mut index: serde_json::Value = serde_json::from_str(rooms).unwrap();
+    let path = layout::desk_thread_file(threads, number);
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let first = body["conversation"]["next_id"].as_u64().unwrap() + 1;
+    let asks: Vec<serde_json::Value> = (first..first + 3)
+        .map(|item| json!({"item": item, "at_ms": item, "question": format!("Question {item}?")}))
+        .collect();
+    let lines = index["lines"].as_array_mut().unwrap();
+    let line = lines.iter_mut().find(|line| line["number"] == number).unwrap();
+    line["earlier_asks"] = json!(asks[..2]);
+    line["ask"] = asks[2].clone();
+    let items = body["conversation"]["items"].as_array_mut().unwrap();
+    items.extend(asks.iter().map(|ask| {
+        json!({"kind": "ask", "id": ask["item"], "question": ask["question"], "at_ms": ask["at_ms"]})
+    }));
+    body["conversation"]["next_id"] = json!(first + 2);
+    std::fs::write(layout::desk_rooms_index(threads), index.to_string()).unwrap();
+    std::fs::write(path, body.to_string()).unwrap();
+}
+
+/// The questions the made bot's conversation waits on, as its line and as
+/// its cards say.
+fn questions(state: &Path) -> [Vec<u64>; 2] {
+    use hide_kit::layout;
+    let threads = layout::desk_threads_dir(state);
+    let number = layout::DESK_CONVERSATION_BASE + 1;
+    let read = |path: PathBuf| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let index = read(layout::desk_rooms_index(&threads));
+    let lines = index["lines"].as_array().unwrap();
+    let line = lines.iter().find(|line| line["number"] == number).unwrap();
+    let earlier = line["earlier_asks"].as_array().into_iter().flatten();
+    let asks = earlier
+        .chain(line.get("ask"))
+        .map(|ask| ask["item"].as_u64().unwrap())
+        .collect();
+    let body = read(layout::desk_thread_file(&threads, number));
+    let cards = body["conversation"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| {
+            item["kind"] == "ask" && item.get("answer").is_none_or(|a| a.is_null())
+                && item["replaced"] != true
+        })
+        .map(|item| item["id"].as_u64().unwrap())
+        .collect();
+    [asks, cards]
+}
+
+/// A conversation holds several questions at once: a stop between the two
+/// files, or a file of it that is gone, loses none that still waits.
+#[test]
+fn a_conversations_questions_all_come_back_when_its_file_is_gone() {
+    use hide_kit::layout;
+    let state = folders();
+    let [asks, cards] = questions(state.path());
+    assert_eq!(asks.len(), 3, "each waits after a start");
+    assert_eq!(asks, cards);
+    let threads = layout::desk_threads_dir(state.path());
+    std::fs::remove_file(layout::desk_thread_file(
+        &threads,
+        layout::DESK_CONVERSATION_BASE + 1,
+    ))
+    .unwrap();
+    drop(core(state.path()));
+    assert_eq!(questions(state.path()), [asks.clone(), asks]);
 }
 
 /// Every saved file of the missions, the bots and the threads.

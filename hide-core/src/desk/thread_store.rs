@@ -37,6 +37,11 @@ use crate::model::{
     DeskThreadOpener as ThreadOpener, DeskThreadPreview as ThreadPreview,
 };
 
+/// The questions the main conversation keeps waiting at once. At the cap one
+/// the operator put away makes room, the oldest first; while none is, a new
+/// one is refused (`desk_ask_full`).
+pub(crate) const WAITING_ASKS: usize = 16;
+
 const SCHEMA_VERSION: u32 = 1;
 // Older readers reject a body with parts before they can save just its tail.
 const PAGED_BODY: u32 = 2;
@@ -75,9 +80,9 @@ pub(crate) const MAX_THREAD_PROJECTS: usize = MAX_SPAWNED;
 /// is led by a session the thread started, and the line remembers as many
 /// of those.
 pub(crate) const MAX_THREAD_MISSIONS: usize = MAX_SPAWNED;
-/// The folds a line keeps ([`ThreadLine::folded`]): a thread holds one
-/// question at a time, so the newest few are every one still standing.
-pub(crate) const FOLDED_ASKS: usize = 8;
+/// The folds a line keeps ([`ThreadLine::folded`]): every question the main
+/// conversation can hold, and the few more its sessions and a stop put up.
+pub(crate) const FOLDED_ASKS: usize = WAITING_ASKS + 8;
 /// The first post's words a line keeps for the list (D-16): past the six
 /// lines its row shows before `더 보기` in any script (operator 2026-12-03),
 /// the thread itself holding the whole post.
@@ -478,9 +483,16 @@ pub(crate) struct ThreadLine {
     /// agent only once the index holding it is on disk, and the body's
     /// [`ThreadBody::settled_ask`] says whether it was answered since, so a
     /// body read settles the two ([`ThreadLine::settle_ask`]) however a stop
-    /// fell between their writes.
+    /// fell between their writes. Of the main conversation's several, the
+    /// newest; every reader goes through [`ThreadLine::waiting_asks`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
+    /// The main conversation's questions asked before `ask` that still wait
+    /// too, the oldest first; empty in a work thread, which holds one. With
+    /// `ask` at most [`WAITING_ASKS`]. An older Hide reads past them and
+    /// closes their cards when it reads the body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_asks: Vec<ThreadAsk>,
     /// The questions of its line the operator folded with `×` (무시하기),
     /// by the item its 내 차례 line is named after (`DeskThreadAsk::id`):
     /// its agent's card's or the reply Hide AI read as one, an item id, or
@@ -848,6 +860,7 @@ impl ThreadLine {
             paused: false,
             stopped: None,
             ask: None,
+            earlier_asks: Vec::new(),
             folded: Vec::new(),
             ends: ThreadEnds::default(),
             lead: None,
@@ -966,7 +979,7 @@ impl ThreadLine {
     /// The questions its agents put to the operator that still wait, folded
     /// ones too, the oldest first.
     pub(crate) fn waiting_asks(&self) -> impl DoubleEndedIterator<Item = &ThreadAsk> {
-        self.ask.iter()
+        self.earlier_asks.iter().chain(&self.ask)
     }
 
     /// The waiting question on card `item`.
@@ -974,25 +987,35 @@ impl ThreadLine {
         self.waiting_asks().find(|ask| ask.item == item)
     }
 
-    /// The line lets go of question `item`, `body` saying so first
-    /// ([`ThreadBody::settled_ask`]); its card there is the caller's to
-    /// settle.
+    /// The line lets go of question `item`, `body` saying so first; its card
+    /// there is the caller's to settle. [`ThreadBody::settled_ask`] never
+    /// passes a question that still waits, whose card a lost body would then
+    /// not get back.
     pub(crate) fn take_ask(&mut self, body: &mut ThreadBody, item: u64) -> Option<ThreadAsk> {
         let ask = self.drop_ask(item)?;
-        body.settled_ask = body.settled_ask.max(ask.item);
+        if self.waiting_asks().all(|waits| waits.item > ask.item) {
+            body.settled_ask = body.settled_ask.max(ask.item);
+        }
         Some(ask)
     }
 
     /// Question `item` waits no more, with no answer kept.
     pub(crate) fn drop_ask(&mut self, item: u64) -> Option<ThreadAsk> {
-        let ask = self.ask.take_if(|ask| ask.item == item)?;
+        let ask = match self.earlier_asks.iter().position(|ask| ask.item == item) {
+            Some(at) => self.earlier_asks.remove(at),
+            None => {
+                let ask = self.ask.take_if(|ask| ask.item == item)?;
+                self.ask = self.earlier_asks.pop();
+                ask
+            }
+        };
         self.unfold(ask.item);
         Some(ask)
     }
 
-    /// `ask`, just asked, waits.
+    /// `ask`, just asked, waits, beside those that wait already.
     pub(crate) fn hold_ask(&mut self, ask: ThreadAsk) {
-        self.ask = Some(ask);
+        self.earlier_asks.extend(self.ask.replace(ask));
     }
 
     /// Those of [`Self::waiting_asks`] the operator did not fold.
@@ -1357,15 +1380,18 @@ impl ThreadLine {
         self.last_at_ms = self.last_at_ms.max(newest);
     }
 
-    /// Settles the line's question with `body` as it was read: the one
-    /// question that waits is the line's (an ask is answered only once the
-    /// index holding it is on disk), unless the body says it was answered
-    /// since ([`ThreadBody::settled_ask`], written before the index that
-    /// lets it go). Its card waits in the body, made again from the line
-    /// when the body lost it, or taken back from a newer card whose ask was
-    /// never answered; every other card that still waits is closed, since
-    /// its ask never reached the index. Whether either changed (review
-    /// round 2, S3).
+    /// Settles the line's questions with `body` as it was read: those that
+    /// wait are the line's (an ask is answered only once the index holding
+    /// it is on disk), but for each the body says is over, which it was
+    /// before the index that lets it go. Each is read by its own card, so
+    /// what became of a newer one says nothing of an older: the card holds
+    /// an answer, or was closed by its number ([`ThreadBody::settled_ask`]),
+    /// or is in the body no more and its number is settled. A question that
+    /// still waits has its card waiting, made again from the line when the
+    /// body lost it, or taken back from a newer card whose ask was never
+    /// answered; every other card that still waits is closed, since its ask
+    /// never reached the index. Whether anything changed (review round 2,
+    /// S3).
     pub(crate) fn settle_ask(&mut self, body: &mut ThreadBody) -> bool {
         let mut changed = std::mem::take(&mut body.conversation.archive.recovered);
         if changed {
@@ -1373,33 +1399,46 @@ impl ThreadLine {
             self.line_since_ms = None;
         }
         let settled = body.settled_ask.max(body.conversation.archive.closed_ask);
-        if self.ask.as_ref().is_some_and(|ask| ask.item <= settled) {
-            self.ask = None;
-            changed = true;
-        }
-        let live = self.ask.as_ref().map(|ask| ask.item);
-        let mut found = false;
-        for item in &mut body.conversation.items {
-            let DeskItem::Ask {
-                id,
-                answer: None,
-                replaced,
-                ..
-            } = item
-            else {
-                continue;
+        let waiting: Vec<ThreadAsk> = self.waiting_asks().cloned().collect();
+        for ask in waiting {
+            let card = body
+                .conversation
+                .items
+                .iter_mut()
+                .find(|item| item.id() == ask.item);
+            let over = match card {
+                Some(DeskItem::Ask {
+                    answer: Some(_), ..
+                }) => true,
+                Some(DeskItem::Ask { replaced, .. }) => {
+                    let over = *replaced && ask.item <= settled;
+                    changed |= !over && std::mem::replace(replaced, false);
+                    over
+                }
+                _ if ask.item <= settled => true,
+                _ => {
+                    body.conversation.keep(ask.card());
+                    changed = true;
+                    false
+                }
             };
-            if Some(*id) == live {
-                found = true;
-                changed |= std::mem::replace(replaced, false);
-            } else if !*replaced {
-                *replaced = true;
+            if over {
+                self.drop_ask(ask.item);
                 changed = true;
             }
         }
-        if let Some(ask) = self.ask.as_ref().filter(|_| !found) {
-            body.conversation.keep(ask.card());
-            changed = true;
+        for item in &mut body.conversation.items {
+            if let DeskItem::Ask {
+                id,
+                answer: None,
+                replaced: replaced @ false,
+                ..
+            } = item
+                && self.waiting_ask(*id).is_none()
+            {
+                *replaced = true;
+                changed = true;
+            }
         }
         changed
     }

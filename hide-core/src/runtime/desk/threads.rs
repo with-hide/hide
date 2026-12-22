@@ -3949,6 +3949,7 @@ mod tests {
             paused: false,
             stopped: None,
             ask: None,
+            earlier_asks: Vec::new(),
             folded: Vec::new(),
             ends: Default::default(),
             lead: None,

@@ -8,7 +8,7 @@
 use serde_json::{Value, json};
 
 use crate::agent_state::tally::phone::pathless;
-use crate::desk::thread_store::ThreadAsk;
+use crate::desk::thread_store::{ThreadAsk, WAITING_ASKS};
 use crate::links::agent_asks::ThreadQuestion;
 use crate::model::{
     DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
@@ -65,9 +65,9 @@ impl Runtime {
     /// `hide thread ask`, its sizes already admitted
     /// (`DeskThreadCommand::valid`): only a Hide Bot thread's agent, in the
     /// seat it sits in now, asks; a session it names is one of its own
-    /// (D-34). The thread holds one question: a new one takes the place of
-    /// one still waiting, whose card says so, since the agent asks what it
-    /// needs now. With the answer comes the wait for the index holding the
+    /// (D-34). A work thread holds one question: a new one takes the place
+    /// of one still waiting, whose card says so, since the agent asks what
+    /// it needs now. The main conversation's each stand until answered. With the answer comes the wait for the index holding the
     /// question to reach the disk: the agent is told it asked only once it
     /// did, so a question a stop cut before its index is one the agent
     /// knows it must ask again (review round 2, S3).
@@ -223,9 +223,9 @@ impl Runtime {
         Ok((json!({"thread": there, "item": id}), written))
     }
 
-    /// Thread `thread`'s question card, placed: the one question that waits
-    /// on its line (`ThreadLine::ask`), a card it replaces saying so. Its
-    /// item, and the wait for the index holding it.
+    /// Thread `thread`'s question card, placed: it waits on the thread's
+    /// line (`ThreadLine::waiting_asks`), a card it takes the place of
+    /// saying so. Its item, and the wait for the index holding it.
     pub(super) fn desk_place_ask(
         &mut self,
         thread: u64,
@@ -235,16 +235,37 @@ impl Runtime {
         screen: Option<(&str, &str)>,
         AskOf { call, by, lost }: AskOf,
     ) -> Result<(u64, Option<crate::latest_file::Written>), String> {
-        // A work thread keeps one question, whose card says it was replaced;
-        // the main conversation's requests are apart, so each of its stands.
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found".into());
         };
-        let waiting = match line.is_conversation() {
-            true => None,
-            false => line.ask.as_ref().map(|ask| ask.item),
-        }
-        .and_then(|item| line.drop_ask(item));
+        // A work thread keeps one question, whose card says it was replaced;
+        // the main conversation's requests are apart, so each of its stands,
+        // up to [`WAITING_ASKS`].
+        let waiting = if line.is_conversation() {
+            // Asked again word for word while it waits (its agent missed the
+            // answer to the command) it is the same question.
+            let pane = session.as_ref().map(|session| session.pane_id.as_str());
+            let again = line.open_asks().find(|ask| {
+                screen.is_none()
+                    && ask.screen.is_none()
+                    && (&ask.question, &ask.call, &ask.by) == (&question.to_owned(), &call, &by)
+                    && ask.pane() == pane
+                    && ask.choices.iter().eq(choices.iter().map(|choice| choice.trim()))
+            });
+            if let Some(item) = again.map(|ask| ask.item) {
+                return Ok((item, self.desk.threads.changed_written(thread)));
+            }
+            if line.waiting_asks().count() < WAITING_ASKS {
+                None
+            } else {
+                let away = line.waiting_asks().find(|ask| line.folds(ask.item));
+                let away = away.map(|ask| ask.item).ok_or("desk_ask_full")?;
+                line.take_ask(body, away)
+            }
+        } else {
+            let one = line.ask.as_ref().map(|ask| ask.item);
+            one.and_then(|item| line.drop_ask(item))
+        };
         // A screen question the new one takes the place of is answered no
         // (the agent asks something else first), so its step never runs.
         let replaced_screen = waiting.as_ref().and_then(|waiting| waiting.screen.clone());
