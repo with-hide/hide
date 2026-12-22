@@ -152,7 +152,8 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         said = hears(said, frame);
         // Before its list, a computer is still connecting: its own lines wait for the list rather than stand alone.
         if (said !== before && said.gathered) tell();
-        if (frame.type === "refused") { denied = frame.reason !== "mobile_off"; revoked = refusalOf(frame.reason) === "revoked"; if (!denied) clock.refused(); ws.close(); }
+        // The computer closes the socket once it hears that its refusal was read (`Acks.refused`).
+        if (frame.type === "refused") { acks.refused(); denied = frame.reason !== "mobile_off"; revoked = refusalOf(frame.reason) === "revoked"; if (!denied) clock.refused(); }
       } catch { ws.close(); }
     };
     ws.onmessage = (event) => acks.take(() => read(event), confirm);

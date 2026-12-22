@@ -120,6 +120,17 @@ The usage sentences other than local network, microphone and speech recognition 
 The core reads it in `a_steps_card_facts_are_the_ones_the_desktop_decides` (`hide-core/src/agent_state/tally/phone/missions.rs`), which builds the phone frame from each case, and the web shell in `web/src/missionCard.test.ts`, which runs the desktop's own `nodeRun` and `nodeSteps` on it; both compare with the same expected values, so a rule changed on one side fails the other's test.
 Add a case when either side's rule gains a branch; the expected values are the card's, written by hand, never copied from either side's output.
 
+# Changed rows
+
+`fixtures/rest-patch.json` holds the core's writer of changed rows and the window's reader equal ([ADR 0009](../docs/adr/0009-hided-websocket-boundary.md), Changed rows): `states` is one chain of states, each a few random edits after the last (rows added, removed, moved and changed at every depth, fields that come and go, a list that loses its row ids), and `steps` is the patch from each to the next.
+The core's `each_step_of_the_shared_states_is_the_one_the_file_names` (`hide-core/src/model/rest_patch_tests.rs`) writes each step again, and `web/src/restPatch.test.ts` lays the steps one after another and compares with each whole state.
+Add a state when either side's rule gains a branch, and write the steps again, never by hand:
+
+```sh
+bash scripts/verify-cargo.sh build -p hide-core --example export_rest_patch_steps
+target/debug/examples/export_rest_patch_steps contracts/fixtures/rest-patch.json > /tmp/steps.json && mv /tmp/steps.json contracts/fixtures/rest-patch.json
+```
+
 # Outside reads
 
 `outside-reads.json` is the most of an outside file one read asks for, of hided's own reader (`hided/src/outside_files.rs`) or of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).

@@ -302,16 +302,15 @@ describe("automations", () => {
     ],
   } as unknown as AutomationsSection;
 
-  it("finds an automation by its name under its own group, with its schedule and mark", () => {
+  it("finds an automation by its name under its own group, with its schedule", () => {
     const found = filterEntries(automationEntries(section, "en", t), "nightly");
-    expect(found.map((entry) => [entry.id, entry.group.id, entry.automationId, entry.automationMark])).toEqual([["automation:nightly", "automations", "nightly", "repeat"]]);
+    expect(found.map((entry) => [entry.id, entry.group.id, entry.automationId])).toEqual([["automation:nightly", "automations", "nightly"]]);
     expect(found[0]?.subtitle).toBe("Every day 09:00");
     expect(found[0]?.status).toBeUndefined();
   });
 
-  it("says why a paused one is paused and marks a once automation as once", () => {
+  it("says why a paused one is paused", () => {
     const [launch] = filterEntries(automationEntries(section, "en", t), "launch");
-    expect(launch?.automationMark).toBe("once");
     expect(launch?.status?.tone).toBe("muted");
     expect(launch?.status?.label).not.toBe("");
   });

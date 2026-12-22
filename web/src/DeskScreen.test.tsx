@@ -673,6 +673,28 @@ describe("Hide Bot's room", () => {
     expect([useUiStore.getState().deskRoom.settings, unfolds(), document.body.querySelector("[data-desk-glance]") !== null]).toEqual([null, 0, true]);
   });
 
+  // Issue 4178: a start folder saved from the 파일 tab, or in another window, reaches the bot after its settings opened. They
+  // show it at once, and saving another field leaves it as it is.
+  it("follows a start folder saved while the settings stand, and a save of another field leaves it", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    threadCalls.answer = (call) => ("bot_edit" in (call as DeskThreadCall) ? { ok: true, value: { bot: "b-rev" } } : call);
+    await act(async () => actions.openBotSettings({ id: "b-rev" }));
+    const project = () => document.body.querySelector("[data-bot-settings-project]")?.textContent;
+    expect(project()).toBe("Not set");
+    await act(async () => {
+      const name = document.body.querySelector<HTMLInputElement>("[data-bot-settings-name]")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "검토");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saved = withBots();
+    await act(async () => useShellStore.setState({ desk: { ...saved, bots: saved.bots!.map((bot) => (bot.id === "b-rev" ? { ...bot, project: { id: "notes", name: "notes", gone: true } } : bot)) } }));
+    expect(project()).toBe("notes");
+    expect(document.body.querySelector<HTMLInputElement>("[data-bot-settings-name]")?.value, "what was typed stays").toBe("검토");
+    await press("[data-bot-settings-save]");
+    expect(threadCalls.made.at(-1)).toEqual({ bot_edit: { id: "b-rev", name: "검토" } });
+  });
+
   // Operator 2026-12-13: `⚙` stands in the room's head whatever the right shows, 개요 folded or a thread open, pressed
   // while the settings stand there, and pressed again closes them.
   it("keeps ⚙ in the room's head with 개요 folded and with a thread open, pressed while the settings stand, and a second press closes them", async () => {

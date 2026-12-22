@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { botStarter } from "../bots";
-import { memo, useRef, type KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { AgentRowMark } from "../AgentRowMark";
 import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -12,7 +12,7 @@ import { AgentRecordTitle } from "./agent-record-title";
 import { SessionNameField, useSessionRename } from "./session-name-field";
 import { sessionOfAgent } from "../sessionWork";
 import { RowLineText } from "./row-line-text";
-import { automationBadge, automationNames, automationRun, homeTurnLine, originLine } from "../hideAiOrigin";
+import { automationNames, automationRun, homeTurnLine, originLine } from "../hideAiOrigin";
 import { AgentForkMark } from "./fork-mark";
 import { RevisitStar, starred } from "./revisit-mark";
 import { RowLetterMark } from "./letter-mark";
@@ -109,7 +109,7 @@ export type SidebarTreeSlot = {
  * thicken it (PRD sidebar-typography D-02). `number` is the digit an ⌥ hold
  * shows at the row's top right (PRD electron-digit-shortcuts-hints B5).
  */
-export const SidebarAgentRow = memo(function SidebarAgentRow({
+export function SidebarAgentRow({
   agent,
   device,
   place,
@@ -166,6 +166,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const session = sessionOfAgent(agent);
   const rename = useSessionRename(session, main);
   // Each row reads only the facts it draws, so a snapshot that moves nothing here renders nothing.
+  // An added agent's product name and logo are read outside the row's props, from what the core read of its definition.
+  useShellStore((s) => s.rest?.status?.agent_definitions);
   const closing = useShellStore((s) => agentClosing(s.rest?.status?.async_operations, agent.pane_id));
   // The session open beside Desk reads as the selected row while Desk is in front, and its hint says where it is (PRD desk-2-ui B4).
   const beside = useBesideDesk(agent.pane_id);
@@ -313,7 +315,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
         mark={<>
           <StatusMark mark={unreachable ? null : agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} data-agent-status-mark={unreachable ? "none" : agent.mark} data-agent-status={agent.status_code} />
           {/* A Hide AI row is never in a tree; the Hide owl stands beside the status mark (PRD agent-mark-quiet D-04). The provider's logo follows the view mode or an ⌥ hold, with the owl as its badge (PRD agent-logo-view-mode D-04, D-09). An automation run's row wears the automation's repeat arrow or clock there instead (operator decisions 2026-11-21, 2026-12-02). */}
-          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} />
+          <AgentRowMark kind={agent.agent_kind} automation={automationRun(agent)} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} />
         </>}
         head={<>
           {/* The row button's name already reads all of this out. */}
@@ -354,7 +356,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
     </li>
     </EntryContextMenu>
   );
-});
+}
 
 /** A tree row's chevron: it folds the row's children in place, or on a grandchild opens the popover rooted on it (B13). */
 function RowChevron({ agent, tree, returnFocus }: { agent: AgentRow; tree: SidebarTreeSlot; returnFocus: () => void }) {
