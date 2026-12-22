@@ -3751,6 +3751,7 @@ impl Runtime {
                 (Some(tab_id), Some(path), Some(workspace_id)) => {
                     self.draw_created_tab(super::drawn_ahead::ProvisionalTab {
                         workspace_id: Some(workspace_id),
+                        opened: None,
                         tab_id: tab_id.to_owned(),
                         pane_id: pane_id.to_owned(),
                         cwd: path.to_owned(),

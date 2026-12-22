@@ -776,6 +776,64 @@ mod tests {
         );
     }
 
+    /// ⌘K's 이어서 lists by the operator's own last word: a message in the
+    /// room is the conversation's, a post placed there with ⌘↵ its
+    /// thread's alone, and a connected program's message moves nothing.
+    #[test]
+    fn a_threads_operator_time_moves_with_the_operators_own_words_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"source":"conversation","text":"in the room"}}),
+        )
+        .unwrap();
+        let room = super::super::conversation::number(None).unwrap();
+        let at = |runtime: &mut Runtime, thread: u64| {
+            runtime.compose_desk_threads();
+            let line = runtime.desk.threads.line(thread).unwrap();
+            runtime
+                .desk_thread_row_of(line, &Default::default())
+                .operator_at_unix_ms
+        };
+        let past = |runtime: &mut Runtime, thread: u64| {
+            runtime
+                .desk
+                .threads
+                .line_mut(thread)
+                .unwrap()
+                .operator_at_ms = Some(1);
+        };
+        assert!(at(&mut runtime, room) > Some(1));
+        past(&mut runtime, room);
+
+        let post = json!({"send":{"text":"a new thread","start":"new","intent":"post"}});
+        let thread = call(&mut runtime, post).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        assert!(at(&mut runtime, thread) > Some(1));
+        assert_eq!(at(&mut runtime, room), Some(1));
+
+        let tool = bot_connection(&mut runtime, "hide");
+        let posted = talk(&mut runtime, &tool, json!({"text":"a program's post"})).unwrap();
+        let thread = posted["thread"].as_u64().unwrap();
+        assert_eq!(at(&mut runtime, thread), None);
+        call(
+            &mut runtime,
+            json!({"send":{"thread":thread,"text":"my words"}}),
+        )
+        .unwrap();
+        assert!(at(&mut runtime, thread) > Some(1));
+        past(&mut runtime, thread);
+        talk(
+            &mut runtime,
+            &tool,
+            json!({"text":"more of the program's","thread":thread}),
+        )
+        .unwrap();
+        assert_eq!(at(&mut runtime, thread), Some(1));
+    }
+
     #[test]
     fn converted_retries_find_the_old_post_and_reply_without_changing_either_writer() {
         let root = tempfile::tempdir().unwrap();

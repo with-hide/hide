@@ -1844,41 +1844,6 @@ pub(super) struct LinkOpenSetPayload {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct TerminalScrollPayload {
-    pub(super) pane_id: String,
-    pub(super) direction: String,
-    pub(super) lines: u16,
-    #[serde(default)]
-    pub(super) column: Option<u16>,
-    #[serde(default)]
-    pub(super) row: Option<u16>,
-    #[serde(default)]
-    pub(super) modifiers: u8,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TerminalMousePayload {
-    pub(super) pane_id: String,
-    pub(super) action: hide_node_link::terminal::MouseAction,
-    #[serde(default)]
-    pub(super) button: Option<hide_node_link::terminal::MouseButton>,
-    pub(super) column: u16,
-    pub(super) row: u16,
-    #[serde(default)]
-    pub(super) modifiers: u8,
-    #[serde(default)]
-    pub(super) outside: Option<OutsideCell>,
-}
-
-/// The cell under the pointer when a held button dragged it past the pane's
-/// grid: a column or row below zero or past the last one.
-#[derive(Debug, Deserialize)]
-pub(super) struct OutsideCell {
-    pub(super) column: i32,
-    pub(super) row: i32,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct TerminalResizePayload {
     pub(super) pane_id: String,
     pub(super) cols: u16,
@@ -2070,8 +2035,6 @@ pub(super) enum Event {
     DeviceSwitch(DeviceSwitchPayload),
     AiSettings(AiSettingsPayload),
     TerminalResize(TerminalResizePayload),
-    TerminalScroll(TerminalScrollPayload),
-    TerminalMouse(TerminalMousePayload),
     PaneFind(PaneFindPayload),
     PaneFindOpen(PaneFindOpenPayload),
     PaneTextScale(PaneTextScalePayload),
@@ -2508,8 +2471,6 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         }
         "ai_settings" => decode!(AiSettingsPayload, AiSettings),
         "terminal_resize" => decode!(TerminalResizePayload, TerminalResize),
-        "terminal_scroll" => decode!(TerminalScrollPayload, TerminalScroll),
-        "terminal_mouse" => decode!(TerminalMousePayload, TerminalMouse),
         "pane_find" => decode!(PaneFindPayload, PaneFind),
         "pane_find_open" => decode!(PaneFindOpenPayload, PaneFindOpen),
         "pane_text_scale" => decode!(PaneTextScalePayload, PaneTextScale),
@@ -4488,43 +4449,6 @@ impl Runtime {
                     inode: payload.inode,
                 },
             }),
-            Event::TerminalMouse(payload) => {
-                // The pane's holder knows the program's mouse mode and
-                // encodes the event for it, or drops it, as Ghostty does.
-                self.mouse_pane(super::terminal::MouseRequest {
-                    pane_id: payload.pane_id,
-                    action: payload.action,
-                    button: payload.button,
-                    column: payload.column,
-                    row: payload.row,
-                    modifiers: payload.modifiers,
-                    outside: payload.outside.map(|cell| (cell.column, cell.row)),
-                });
-                false
-            }
-            Event::TerminalScroll(payload) => {
-                if !matches!(payload.direction.as_str(), "up" | "down") || payload.lines == 0 {
-                    self.set_error(
-                        "terminal.invalid_scroll",
-                        "Scroll needs a direction and positive line count",
-                        false,
-                    );
-                    return true;
-                }
-                // The engine owns the pane's history, so the wheel is a request it
-                // answers with a fresh frame rather than a local buffer move.
-                let lines =
-                    i32::from(payload.lines) * if payload.direction == "up" { 1 } else { -1 };
-                self.scroll_pane(
-                    &payload.pane_id,
-                    terminal::ScrollRequest {
-                        lines,
-                        column: payload.column,
-                        row: payload.row,
-                        modifiers: payload.modifiers,
-                    },
-                )
-            }
             Event::TerminalResize(payload) => {
                 if payload.rows == 0 || payload.cols == 0 {
                     self.set_error(
@@ -5371,14 +5295,14 @@ impl Runtime {
 }
 
 impl Event {
-    /// Terminal input and output, which arrive per keystroke and per chunk
-    /// and never move a Workspace's areas.
+    /// What a terminal's screen sends the core often and which never moves a
+    /// Workspace's areas: its grid while it is dragged, and a paste's steps.
+    /// Keys, the wheel and pointer events go to the pane's node beside the
+    /// core.
     pub(super) fn is_terminal_io(&self) -> bool {
         matches!(
             self,
             Event::TerminalResize(_)
-                | Event::TerminalScroll(_)
-                | Event::TerminalMouse(_)
                 | Event::Attachment(_)
                 | Event::AttachmentReady(_)
                 | Event::AttachmentAction(_)

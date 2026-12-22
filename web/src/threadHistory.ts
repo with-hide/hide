@@ -9,13 +9,21 @@ const weights = new WeakMap<object, number>();
 const KEEP_ITEMS = 200;
 const KEEP_BYTES = 4 * 1024 * 1024;
 
+/** How many bytes `item` is encoded, counted once while it lives. */
+export function encodedBytes(item: object): number {
+  const known = weights.get(item);
+  if (known !== undefined) return known;
+  const weight = new TextEncoder().encode(JSON.stringify(item)).length;
+  weights.set(item, weight);
+  return weight;
+}
+
 export function keepThreadWindow<T extends object>(items: T[], forward: boolean): T[] {
   let bytes = 0;
   let count = 0;
   while (count < items.length && count < KEEP_ITEMS) {
     const item = items[forward ? items.length - count - 1 : count]!;
-    const weight = weights.get(item) ?? new TextEncoder().encode(JSON.stringify(item)).length;
-    weights.set(item, weight);
+    const weight = encodedBytes(item);
     if (count && bytes + weight > KEEP_BYTES) break;
     bytes += weight;
     count++;

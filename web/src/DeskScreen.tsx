@@ -48,6 +48,7 @@ import { CardOnDesk, useDeskThread } from "./deskFront";
 import { DeskConversation, type ConversationOpens } from "./DeskConversation";
 import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
 import { usePostMenu } from "./usePostMenu";
+import { useArrivalRing } from "./useArrivalRing";
 import { conversationRow } from "./talkLines";
 import { botBox, EMPTY_BOX, startBox, threadBox, type ThreadStart } from "./deskBoxes";
 import { useTalkStore } from "./voice/talk";
@@ -67,7 +68,8 @@ import { outputTrayViews, SessionPrMark, SessionViews } from "./components/desk/
 import { ThreadsList, type ThreadsListPages } from "./components/desk/threads-list";
 import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
-import { NowList } from "./components/desk/glance-now";
+import { NowList, RECENT_THREADS, RecentThreads } from "./components/desk/glance-now";
+import { laterFirst } from "./activityPages";
 import { AutomationForm } from "./AutomationForm";
 import { automationOfThread } from "./autoCard";
 import { AutomationThreadBand } from "./components/desk/auto-card";
@@ -663,6 +665,7 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
   const box = useRef<MentionInputHandle>(null);
   // Its messages start no thread of their own: threads go one level deep (contract B5).
   const posts = usePostMenu(threadBox(thread), face.name, actions);
+  const ring = useArrivalRing(threadBox(thread));
   const gone = read.state === "gone";
   useEffect(() => {
     if (!gone) return;
@@ -699,7 +702,8 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
     <AnswerFolders.Provider value={talk.folders}>
     <GoneThreads.Provider value={talk.gone}>
     <SessionChipProvider source={chips}>
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
+      {ring}
       <ThreadMade made={row?.made} row={row} folders={treeFolders} actions={actions} room={room}>
         {(made, more) => (
           <ThreadHead
@@ -1002,7 +1006,7 @@ function useDeskJobs(): Readonly<Record<string, DeskJob>> {
 
 /**
  * 개요, the panel's first tab (PRD Hide Bot 2 D-28; contract B19; mission-168 frame 17), or its `최근 7일` page
- * (`deskRoom.page`) until its `‹`: the bot's threads that go on now as one list under `지금 n`, each pressed open in 스레드;
+ * (`deskRoom.page`) until its `‹`: the bot's threads that go on now as one list under `지금 n`, or the last ones while none does, each pressed open in 스레드;
  * `다음 자동화`, the next automation's card with `자동화 n ›` to the 자동화 tab; `바깥에서 온 대화`, one row per place, which
  * lists that talk in 스레드; and the week's row at its foot.
  */
@@ -1033,6 +1037,10 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   const sections = useMemo(() => nowSections(threads, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS), [threads, named, bot, asked, unread.rows]);
   const reads = sections.find((one) => one.group === "done")?.lines.length ?? 0;
   useEffect(() => { if (reads < asked && unread.more && unread.state === "ready") unread.onMore(); }, [reads, asked, unread]);
+  // With nothing going on, the threads that moved last stand in 지금's place (operator 2026-12-22).
+  const idle = named && sections.length === 0;
+  const over = useThreadPages({ bot, ongoing: false, on: idle });
+  const recent = useMemo(() => (idle ? [...over.rows].sort(laterFirst).slice(0, RECENT_THREADS) : NO_ROWS), [idle, over.rows]);
   const { presses, dialog } = useRoomThreadPresses(actions, bot);
   const automationPresses = useAutomationPresses(actions, bot);
   const own = named ? botOf(desk, bot) : null;
@@ -1056,7 +1064,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
       {dialog}
       <GlancePanel
         top={top}
-        now={<NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
+        now={idle ? <RecentThreads rows={recent} total={threadCount(held)} jobs={jobs} presses={presses} onAll={() => actions.deskSelectTab("threads")} /> : <NowList sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} />}
         automation={<NextAutomationPart automations={automations} zone={automationSection?.zone} presses={automationPresses} onAll={() => actions.deskSelectTab("automations")} newForm={newAutomationForm(automationSection, bot, actions)} />}
         outside={own ? <OutsideSources bot={{ id: bot, face: own }} rows={outside} connections={reach.connections} invites={reach.invites} own={ownWindowOnly} connectable={access !== null && access !== undefined} actions={actions} onOpen={(opened) => actions.deskOpenOutside(bot, opened)} /> : null}
         week={<BotWeekLine read={read} onOpen={() => actions.deskOpenPage("week")} />}

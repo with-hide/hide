@@ -1,7 +1,7 @@
 // The phone keeps its header and answer controls around the shared desktop mission graph.
 
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, FilePlusIcon, ListIcon, NetworkIcon, ThumbsUpIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useElapsed } from "../components/elapsed";
 import { GatePlanList } from "../components/mission-gate";
 import { MissionDestinationTag } from "../components/mission-options";
@@ -62,17 +62,13 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
         line={
           // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.
           <span className="flex min-w-0 flex-1 items-center gap-x-xs overflow-hidden whitespace-nowrap">
-            <span className="flex min-w-0 shrink items-center gap-xs" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
-              {bot ? <BotFace bot={bot} size="mark" /> : open && mission.conductor.present && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null}
-              {onConductor ? (
-                <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) min-w-0 gap-xs text-body" data-phone-mission-chat="true" onClick={onConductor}>
-                  <span className="min-w-0 truncate">{stateWord}</span>
-                  <span className="shrink-0">{thread && bot ? ` #${thread.thread}` : ` ${t("mobile.mission.chat")}`}</span>
-                  <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
-                </Button>
-              ) : <span className="min-w-0 truncate">{stateWord}</span>}
-            </span>
-            {stepsOmitted > 0 ? null : <span className="shrink-0">· {t("mobile.mission.progress", { done, total })}</span>}
+            {onConductor ? null : (
+              <span className="flex min-w-0 shrink items-center gap-xs" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
+                {bot ? <BotFace bot={bot} size="mark" /> : open && mission.conductor.present && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null}
+                <span className="min-w-0 truncate">{stateWord}</span>
+              </span>
+            )}
+            {stepsOmitted > 0 ? null : <span className="shrink-0" data-phone-mission-progress="true">{onConductor ? null : "· "}{t("mobile.mission.progress", { done, total })}</span>}
             {/* Where the results go as the desktop's head names it, in the line's own text (Doop 14), only while a step lands there and the Mac sent the branch (PRD mission-destination D-18, D-38, B17); one repository's branch stays on this line. */}
             {named ? null : destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} touch className="shrink-[10] border-none px-none text-body" />)}
           </span>
@@ -91,6 +87,7 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
             {destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch wide className="border-none px-none text-body" />)}
           </div>
         ) : null}
+        {onConductor ? <ConductorButton mission={mission} name={bot ? bot.name : open ? t("mission.conductor") : stateWord} mark={bot ? <BotFace bot={bot} size="mark" /> : open && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null} detail={thread && bot ? `#${thread.thread}` : null} onOpen={onConductor} /> : null}
         {mission.nodes.length > 0 ? <div className="mt-sm"><ProgressCells tones={missionCells(mission)} size="head" /></div> : null}
       </PageHead>
       <ConnectionLine className="px-lg" />
@@ -106,6 +103,25 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
       </div>
       {asking ? <WrittenAnswer mission={mission} reachable={!dim} /> : null}
     </main>
+  );
+}
+
+/**
+ * The way to whoever conducts the mission, a filled row of a finger's height under the head's line that opens their
+ * conversation (operator decision 2026-12-22): it stays in the head, so it is in reach however far the steps are scrolled.
+ */
+function ConductorButton({ mission, mark, name, detail, onOpen }: { mission: PhoneMission; mark: ReactNode; name: string; detail: string | null; onOpen: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Button variant="secondary" className="mt-sm h-auto min-h-(--size-touch-target) w-full justify-start gap-sm px-md text-body" onClick={onOpen} data-phone-mission-chat="true" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
+      {mark}
+      <span className="min-w-0 truncate">{name}</span>
+      {detail ? <span className="shrink-0 text-muted-foreground">{detail}</span> : null}
+      <span className="ml-auto flex shrink-0 items-center gap-xs text-muted-foreground">
+        {t("mobile.mission.chat")}
+        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
+      </span>
+    </Button>
   );
 }
 
@@ -381,7 +397,8 @@ function WrittenAnswer({ mission, reachable }: { mission: PhoneMission; reachabl
           onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
           placeholder={t("mobile.mission.replyPlaceholder")}
           ring
-          disabled={view.closed || !reachable}
+          disabled={view.closed}
+          away={!reachable}
           sendDisabled={blocked || text.length === 0}
           input={{ maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}
           send={{ "data-phone-answer-send": "true" }}

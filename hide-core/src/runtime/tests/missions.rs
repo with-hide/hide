@@ -23760,6 +23760,67 @@ fn a_ready_node_with_no_review_decision_tells_its_conductor_to_merge_it_once_per
     );
 }
 
+/// A check recorded on a node with no live checker rings the Conductor, who
+/// binds one, even when it already saw an earlier cell of the node that
+/// still stands.
+#[test]
+fn a_check_with_no_checker_rings_a_conductor_that_saw_an_earlier_cell_of_the_node() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"agent_id": "agent-2", "pr": 7}}),
+    )
+    .unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now, Some(now));
+    runtime.take_conductor_cells("mission-1");
+    assert!(runtime.status_rings_due().is_empty());
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": HEAD})),
+    )
+    .unwrap();
+    let rings = runtime.status_rings_due();
+    assert!(
+        rings
+            .iter()
+            .any(|ring| ring.line.contains("no live checker holds it")),
+        "{:?}",
+        rings.iter().map(|ring| &ring.line).collect::<Vec<_>>()
+    );
+}
+
+/// mission-177: a node ready for its merge rings its resting Conductor even
+/// when the Conductor already saw an earlier cell of the node that still
+/// stands, since the merge is its move now; the same head rings once.
+#[test]
+fn a_ready_node_rings_a_conductor_that_saw_an_earlier_cell_of_it() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    merge_owner_mission(&mut runtime, "merge", None);
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now, Some(now));
+    assert_eq!(runtime.take_conductor_cells("mission-1").len(), 1);
+    let rings = |runtime: &mut Runtime| {
+        runtime
+            .status_rings_due()
+            .into_iter()
+            .filter(|ring| ring.line.contains(" is ready on commit "))
+            .count()
+    };
+    assert_eq!(rings(&mut runtime), 0);
+    runtime.drive_mission_health(now + 1);
+    assert_eq!(rings(&mut runtime), 1);
+    assert_eq!(ready_lines(&mut runtime).len(), 1);
+    runtime.drive_mission_health(now + 2);
+    assert_eq!(rings(&mut runtime), 0, "told once per head");
+}
+
 /// A CI that passes after a failure is recorded for its effects, no news
 /// of its own: the failure's standing cell goes, the pass counts as told on
 /// its head, and the Conductor is rung for nothing (no letter, no cell).

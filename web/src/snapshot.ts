@@ -4380,6 +4380,8 @@ export type DeskThreadRow = {
   origin?: DeskThreadOrigin;
   at_unix_ms: number;
   last_at_unix_ms: number;
+  /** When the operator last wrote in it themselves, never a program, a bot or an automation; absent when they never did, and from an older core. */
+  operator_at_unix_ms?: number;
   last_reply_at_unix_ms?: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
   agent: DeskAgentId | null;

@@ -53,6 +53,10 @@ const SUMMARY_AFTER: Duration = Duration::from_secs(2);
 const TURN: Duration = Duration::from_millis(20);
 /// The rest between two turns while files wait to be read.
 const REST: Duration = Duration::from_millis(30);
+/// How often the files a listing refused are listed again (D-17, B32). A
+/// reader learns to take one in a new build of Hide, here or on the device,
+/// and the first listing after a start or a connection is a retry too.
+const RETRY_REFUSED: Duration = Duration::from_secs(60 * 60);
 /// A listing reaches back this far before the last one started, so a file
 /// written while it ran is listed again.
 const LIST_OVERLAP_MS: u64 = 60_000;
@@ -61,6 +65,10 @@ const BACKFILL_DONE: &str = "backfill_done";
 /// When the own node's sessions were last listed; a device's is
 /// `listed_at:<device>`.
 pub(crate) const LISTED_AT: &str = "listed_at";
+/// When the oldest file a listing refused was modified, absent with none
+/// refused, and `refused_since:<device>` for a device's. One time stands for
+/// every refused file, so what is remembered never grows with them.
+pub(crate) const REFUSED_SINCE: &str = "refused_since";
 
 /// What the worker hands back to the runtime.
 pub trait Sink: Send + 'static {
@@ -500,6 +508,8 @@ pub(in crate::links) struct State {
     dirty: Dirty,
     placement: Placement,
     listed: Option<Instant>,
+    /// When a listing last reached back to the refused files.
+    retried: Option<Instant>,
     panes_at: Option<Instant>,
     pruned: Option<Instant>,
     /// What the archive holds, for retention and making room; `None` until
@@ -536,6 +546,7 @@ impl State {
             dirty: Dirty::default(),
             placement: Placement::default(),
             listed: None,
+            retried: None,
             panes_at: None,
             pruned: None,
             archived: None,
@@ -601,23 +612,76 @@ impl State {
 
 /// One listing of changed files, read page by page: its time is recorded as
 /// listed only once every page has been read without a failed write, so a
-/// failure is listed again rather than skipped (D-17, B32).
+/// failure is listed again rather than skipped (D-17, B32). A file whose
+/// reader refused it is no failure of the listing, since listing again
+/// cannot change it: the listing's time moves on, and [`REFUSED_SINCE`]
+/// keeps the refused files to be listed again every [`RETRY_REFUSED`].
 struct Listing {
     started: u64,
     since: u64,
     /// The next page's end: a full page may hide older files.
     next: Option<u64>,
     failed: bool,
+    /// Whether it reached back to the files refused before it.
+    retry: bool,
+    /// When the oldest file still refused was modified.
+    refused_since: Option<u64>,
+}
+
+/// The meta key of this machine's listing fact, or of `device`'s.
+fn listing_key(name: &str, device: Option<&str>) -> String {
+    device.map_or_else(|| name.to_owned(), |device| format!("{name}:{device}"))
 }
 
 impl Listing {
-    fn start(since: u64) -> Self {
-        Self {
-            started: now_ms(),
+    /// Starts where the last listing recorded for this machine (or
+    /// `device`) did, or with nothing recorded at the last 90 days (D-17);
+    /// a `retry` reaches back to the oldest refused file as well. A file
+    /// read before is not read again: its stamp is known.
+    fn start(store: &LinkStore, device: Option<&str>, retry: bool) -> Result<Self, String> {
+        let time = |name| -> Result<Option<u64>, String> {
+            Ok(store
+                .meta(&listing_key(name, device))?
+                .map(|at| at.parse().unwrap_or(0)))
+        };
+        let started = now_ms();
+        let oldest = started.saturating_sub(BACKFILL_MS);
+        let mut since = time(LISTED_AT)?.map_or(oldest, |at| at.saturating_sub(LIST_OVERLAP_MS));
+        let mut refused_since = time(REFUSED_SINCE)?;
+        if retry && let Some(refused) = refused_since.take() {
+            since = since.min(refused.max(oldest));
+        }
+        Ok(Self {
+            started,
             since,
             next: None,
             failed: false,
+            retry,
+            refused_since,
+        })
+    }
+
+    /// Notes a file its reader refused, by when it was modified.
+    fn refused(&mut self, modified_unix_ms: u64) {
+        self.refused_since = Some(
+            self.refused_since
+                .map_or(modified_unix_ms, |since| since.min(modified_unix_ms)),
+        );
+    }
+
+    /// Records the listing as listed through. The refused files are written
+    /// before the time moves past them and forgotten after it, so a write
+    /// that fails between the two only lists them once more.
+    fn record(&self, store: &LinkStore, device: Option<&str>) -> Result<(), String> {
+        let refused_key = listing_key(REFUSED_SINCE, device);
+        if let Some(since) = self.refused_since {
+            store.set_meta(&refused_key, &since.to_string())?;
         }
+        store.set_meta(&listing_key(LISTED_AT, device), &self.started.to_string())?;
+        if self.refused_since.is_none() {
+            store.delete_meta(&refused_key)?;
+        }
+        Ok(())
     }
 
     /// Takes one page, newest first, and sets where the next one ends.
@@ -628,8 +692,8 @@ impl Listing {
         device: &str,
     ) {
         self.next = None;
-        if page.refused > 0 {
-            self.failed = true;
+        if let Some(oldest) = page.oldest_refused_unix_ms {
+            self.refused(oldest);
             crate::diagnostic!(serde_json::json!({
                 "component": "links", "kind": "listing.reader_refused", "device_id": device,
                 "files": page.refused,
@@ -1040,6 +1104,12 @@ fn run(client: &LinkClient, paths: &Paths, own: &dyn NodeLink, sink: &impl Sink)
     }
 }
 
+/// Whether the next listing reaches back to the refused files: the first of
+/// a process or a connection, and one every [`RETRY_REFUSED`] after it.
+fn retry_due(retried: Option<Instant>) -> bool {
+    retried.is_none_or(|at| at.elapsed() >= RETRY_REFUSED)
+}
+
 fn list_every(state: &State) -> Duration {
     if state.panel.is_some() || state.record.is_some() {
         LIST_OPEN_EVERY
@@ -1120,18 +1190,13 @@ fn log_write(code: &str, what: &str) {
 fn list(store: &LinkStore, own: &dyn NodeLink, paths: &Paths, state: &mut State) {
     state.listed = Some(Instant::now());
     if state.listing.is_none() {
-        let since = match (store.meta(BACKFILL_DONE), store.meta(LISTED_AT)) {
-            (Ok(Some(_)), Ok(Some(at))) => at
-                .parse::<u64>()
-                .unwrap_or(0)
-                .saturating_sub(LIST_OVERLAP_MS),
-            (Ok(_), Ok(_)) => now_ms().saturating_sub(BACKFILL_MS),
-            (Err(code), _) | (_, Err(code)) => {
+        match Listing::start(store, None, retry_due(state.retried)) {
+            Ok(listing) => state.listing = Some(listing),
+            Err(code) => {
                 log_write(&code, "listing");
                 return;
             }
-        };
-        state.listing = Some(Listing::start(since));
+        }
     }
     let Some(listing) = state.listing.as_mut() else {
         return;
@@ -1170,9 +1235,12 @@ fn finish_listing(store: &LinkStore, state: &mut State) {
     if listing.failed {
         return;
     }
-    if let Err(code) = store.set_meta(LISTED_AT, &listing.started.to_string()) {
+    if let Err(code) = listing.record(store, None) {
         log_write(&code, "listing");
         return;
+    }
+    if listing.retry {
+        state.retried = Some(Instant::now());
     }
     if !state.filled {
         if let Err(code) = store.set_meta(BACKFILL_DONE, "1") {
@@ -1201,20 +1269,6 @@ fn read_turn(
         let Some(candidate) = state.queue.pop_front() else {
             break;
         };
-        if let Err(error) = hide_node_link::link::check_reader_support(
-            own,
-            candidate.agent,
-            hide_node_link::sessions::ReaderFeature::Links,
-        ) {
-            crate::diagnostic!(serde_json::json!({
-                "component": "links", "kind": "session.reader_refused",
-                "agent": candidate.agent.as_str(), "code": link_code(&error, "node"),
-            }));
-            if let Some(listing) = state.listing.as_mut() {
-                listing.failed = true;
-            }
-            continue;
-        }
         let checkpoint = match store.checkpoint(&paths.local_device, &candidate.path) {
             Ok(checkpoint) => checkpoint,
             Err(code) => {
@@ -1263,7 +1317,7 @@ fn read_turn(
                 "agent": refusal.agent.as_str(), "code": refusal.reason.code(),
             }));
             if let Some(listing) = state.listing.as_mut() {
-                listing.failed = true;
+                listing.refused(candidate.modified_unix_ms);
             }
             continue;
         }
@@ -1306,6 +1360,8 @@ struct DeviceQueue {
     queue: VecDeque<Candidate>,
     listing: Option<Listing>,
     listed: Option<Instant>,
+    /// When a listing last reached back to the refused files.
+    retried: Option<Instant>,
     /// After a failed call, when the device is asked again.
     retry_at: Option<Instant>,
     /// Whether its first listing has been read through (B24).
@@ -1356,7 +1412,7 @@ fn device_turn(store: &mut LinkStore, sink: &impl Sink, state: &mut State, clien
             .or_insert_with(|| DeviceQueue {
                 // A device listed through before is not filling for the first time.
                 filled: store
-                    .meta(&format!("{LISTED_AT}:{device}"))
+                    .meta(&listing_key(LISTED_AT, Some(&device)))
                     .is_ok_and(|at| at.is_some()),
                 ..DeviceQueue::default()
             });
@@ -1414,17 +1470,6 @@ fn read_device(
         .collect::<Vec<_>>();
     let mut requests = Vec::with_capacity(batch.len());
     for candidate in &batch {
-        if let Err(error) = hide_node_link::link::check_reader_support(
-            channel,
-            candidate.agent,
-            hide_node_link::sessions::ReaderFeature::Links,
-        ) {
-            log_device(device, "reader", &link_code(&error, "device_helper"));
-            if let Some(listing) = entry.listing.as_mut() {
-                listing.failed = true;
-            }
-            continue;
-        }
         match store.checkpoint(device, &candidate.path) {
             Ok(checkpoint) => requests.push(ReadRequest {
                 agent: candidate.agent,
@@ -1465,7 +1510,7 @@ fn read_device(
         {
             log_device(device, "reader", refusal.reason.code());
             if let Some(listing) = entry.listing.as_mut() {
-                listing.failed = true;
+                listing.refused(candidate.modified_unix_ms);
             }
             continue;
         }
@@ -1512,14 +1557,11 @@ fn list_device(
     entry: &mut DeviceQueue,
 ) -> Result<(), String> {
     if entry.listing.is_none() {
-        let since = match store.meta(&format!("{LISTED_AT}:{device}"))? {
-            Some(at) => at
-                .parse::<u64>()
-                .unwrap_or(0)
-                .saturating_sub(LIST_OVERLAP_MS),
-            None => now_ms().saturating_sub(BACKFILL_MS),
-        };
-        entry.listing = Some(Listing::start(since));
+        entry.listing = Some(Listing::start(
+            store,
+            Some(device),
+            retry_due(entry.retried),
+        )?);
     }
     let Some(listing) = entry.listing.as_mut() else {
         return Ok(());
@@ -1547,13 +1589,14 @@ fn finish_device(store: &LinkStore, device: &str, entry: &mut DeviceQueue) {
     if listing.failed {
         return;
     }
-    match store.set_meta(
-        &format!("{LISTED_AT}:{device}"),
-        &listing.started.to_string(),
-    ) {
-        Ok(()) => entry.filled = true,
-        Err(code) => log_write(&code, "listing"),
+    if let Err(code) = listing.record(store, Some(device)) {
+        log_write(&code, "listing");
+        return;
     }
+    if listing.retry {
+        entry.retried = Some(Instant::now());
+    }
+    entry.filled = true;
 }
 
 fn log_device(device: &str, what: &str, code: &str) {
@@ -2225,6 +2268,231 @@ mod tests {
         assert_eq!(store.meta("listed_at:mini").unwrap(), None);
         assert!(!entry.filled);
         assert!(entry.listing.is_none());
+    }
+
+    /// A node over a real home whose build does not read Antigravity yet,
+    /// or whose reads fail, which records what it was asked.
+    struct PartialReader {
+        home: PathBuf,
+        reads_antigravity: bool,
+        fails_reads: bool,
+        since: Mutex<Vec<u64>>,
+        read: Mutex<Vec<String>>,
+    }
+
+    impl NodeLink for PartialReader {
+        fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+            use hide_node_link::sessions::ReaderFeatures;
+            static ALL: std::sync::LazyLock<ReaderFeatures> =
+                std::sync::LazyLock::new(ReaderFeatures::implemented);
+            static OLDER: std::sync::LazyLock<ReaderFeatures> =
+                std::sync::LazyLock::new(ReaderFeatures::protocol24);
+            Some(if self.reads_antigravity { &ALL } else { &OLDER })
+        }
+        fn call(&self, call: Call, timeout: Duration) -> Result<LinkAnswer, LinkError> {
+            match &call {
+                Call::LinkFiles { since_unix_ms, .. } => {
+                    self.since.lock().unwrap().push(*since_unix_ms);
+                }
+                Call::LinkRead { requests } => {
+                    if self.fails_reads {
+                        return Err(LinkError::Unknown("cut".into()));
+                    }
+                    self.read
+                        .lock()
+                        .unwrap()
+                        .extend(requests.iter().map(|request| request.path.clone()));
+                }
+                other => panic!("unexpected call {other:?}"),
+            }
+            Device {
+                home: self.home.clone(),
+                connected: AtomicBool::new(true),
+            }
+            .call(call, timeout)
+        }
+    }
+
+    impl PartialReader {
+        fn new(home: &Path) -> Self {
+            Self {
+                home: home.into(),
+                reads_antigravity: false,
+                fails_reads: false,
+                since: Mutex::default(),
+                read: Mutex::default(),
+            }
+        }
+
+        fn last_since(&self) -> u64 {
+            *self.since.lock().unwrap().last().unwrap()
+        }
+
+        fn take_read(&self) -> Vec<String> {
+            std::mem::take(&mut *self.read.lock().unwrap())
+        }
+    }
+
+    /// One listing of this machine, or of the device `mini`, to its end.
+    enum Lister {
+        Own(Box<State>),
+        Device(DeviceQueue),
+    }
+
+    impl Lister {
+        fn new(device: Option<&str>) -> Self {
+            match device {
+                None => Self::Own(Box::new(State::new())),
+                Some(_) => Self::Device(DeviceQueue::default()),
+            }
+        }
+
+        fn retried(&mut self) -> &mut Option<Instant> {
+            match self {
+                Self::Own(state) => &mut state.retried,
+                Self::Device(entry) => &mut entry.retried,
+            }
+        }
+
+        fn list(&mut self, store: &mut LinkStore, node: &PartialReader) {
+            let client = LinkClient::open_mailbox_for_test();
+            match self {
+                Self::Own(state) => {
+                    let paths = Paths {
+                        store: PathBuf::new(),
+                        search: PathBuf::new(),
+                        local_device: "local".into(),
+                    };
+                    list(store, node, &paths, state);
+                    while !state.queue.is_empty() {
+                        read_turn(store, node, &paths, state, &client);
+                    }
+                    finish_listing(store, state);
+                    assert!(state.listing.is_none());
+                }
+                Self::Device(entry) => {
+                    list_device(store, "mini", node, entry).unwrap();
+                    while !entry.queue.is_empty() && entry.retry_at.is_none() {
+                        read_device(store, "mini", node, entry, &mut None, &client);
+                    }
+                    if entry.queue.is_empty() {
+                        finish_device(store, "mini", entry);
+                        assert!(entry.listing.is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    fn listed_times(store: &LinkStore, device: Option<&str>) -> (Option<u64>, Option<u64>) {
+        let time = |name| {
+            store
+                .meta(&listing_key(name, device))
+                .unwrap()
+                .map(|at| at.parse().unwrap())
+        };
+        (time(LISTED_AT), time(REFUSED_SINCE))
+    }
+
+    /// A file no reader took held the listing's time still, so every listing
+    /// walked and answered every file changed since, for twenty days on one
+    /// machine. The time moves on past it, and the file is read once a
+    /// reader takes it (D-17, B32).
+    #[test]
+    fn a_refused_file_holds_no_listing_back_and_is_read_once_a_reader_takes_it() {
+        for device in [None, Some("mini")] {
+            let home = tempfile::tempdir().unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+            let read = printed_a_pull_request(home.path(), "read", "2026-07-01T00:00:00Z");
+            let id = "7f3c1a52-0c1e-4b8e-9a53-2f8d6c1b7e90";
+            let brain = home.path().join(".gemini/antigravity-cli/brain");
+            let logs = brain.join(id).join(".system_generated/logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            let refused = logs.join("transcript_full.jsonl");
+            std::fs::write(&refused, "").unwrap();
+            let written = |at: u64| {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&refused)
+                    .unwrap()
+                    .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(at))
+                    .unwrap();
+            };
+            let day = 86_400_000;
+            let refused_at = now_ms() - 10 * day;
+            written(refused_at);
+            // The install as it is stuck: the last listing that finished is
+            // older than the file no reader took.
+            store.set_meta(BACKFILL_DONE, "1").unwrap();
+            let stuck = now_ms() - 20 * day;
+            store
+                .set_meta(&listing_key(LISTED_AT, device), &stuck.to_string())
+                .unwrap();
+
+            let mut node = PartialReader::new(home.path());
+            let mut lister = Lister::new(device);
+            let started = now_ms();
+            lister.list(&mut store, &node);
+            assert_eq!(node.last_since(), stuck - LIST_OVERLAP_MS);
+            assert_eq!(node.take_read(), [read]);
+            let (listed, held) = listed_times(&store, device);
+            assert!(listed.unwrap() >= started, "{device:?}");
+            assert_eq!(held, Some(refused_at), "{device:?}");
+
+            // The next one asks only for what changed since, and keeps the
+            // refused file owed; one more file is changed and refused.
+            let later = now_ms();
+            written(later);
+            lister.list(&mut store, &node);
+            assert_eq!(node.last_since(), listed.unwrap() - LIST_OVERLAP_MS);
+            assert_eq!(listed_times(&store, device).1, Some(refused_at));
+            written(refused_at);
+
+            // An hour on, the listing reaches back to the refused file. A
+            // machine up for less than an hour has no such instant to name.
+            *lister.retried() = Instant::now().checked_sub(RETRY_REFUSED);
+            if lister.retried().is_some() {
+                lister.list(&mut store, &node);
+                assert_eq!(node.last_since(), refused_at);
+                assert_eq!(node.take_read(), Vec::<String>::new());
+                assert_eq!(listed_times(&store, device).1, Some(refused_at));
+            }
+
+            // A build that reads it starts: it is read, and nothing is owed.
+            node.reads_antigravity = true;
+            let mut lister = Lister::new(device);
+            lister.list(&mut store, &node);
+            assert_eq!(node.last_since(), refused_at);
+            let [taken] = &node.take_read()[..] else {
+                panic!("the refused file alone is read");
+            };
+            assert!(taken.ends_with("transcript_full.jsonl"), "{taken}");
+            assert_eq!(listed_times(&store, device).1, None);
+        }
+    }
+
+    /// A read the node itself failed is a failure of the listing, not a
+    /// refused file: its time stays, and the file is listed again (B32).
+    #[test]
+    fn a_failed_read_keeps_the_listings_time_and_the_file_is_read_next() {
+        for device in [None, Some("mini")] {
+            let home = tempfile::tempdir().unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+            let path = printed_a_pull_request(home.path(), "read", "2026-07-01T00:00:00Z");
+            let mut node = PartialReader::new(home.path());
+            node.fails_reads = true;
+            let mut lister = Lister::new(device);
+            lister.list(&mut store, &node);
+            assert_eq!(listed_times(&store, device), (None, None), "{device:?}");
+
+            node.fails_reads = false;
+            let mut lister = Lister::new(device);
+            lister.list(&mut store, &node);
+            assert_eq!(node.take_read(), [path], "{device:?}");
+            assert!(listed_times(&store, device).0.is_some(), "{device:?}");
+        }
     }
 
     /// B20, B40: a connected device's session reaches a Mac project's panel
