@@ -6,7 +6,10 @@
 // view while another tab is shown. Coming back to a tab shows the last frame
 // at once; nothing is re-requested unless the size changed. An instance is
 // disposed only when the core reports the pane released or no longer lists
-// it (`retainTerminals`), never on a tab switch.
+// it (`retainTerminals`), never on a tab switch. A released pane's screen is
+// kept as text (`lastScreens.ts`) and drawn into the pane's next instance
+// until its first full frame, which clears it; it is not live, so meanwhile
+// it has no cursor and takes no selection, link or press (`Instance.last`).
 //
 // The wheel is the engine's too (PRD S2 B19): the pane has no local scrollback,
 // so a wheel batch becomes one `terminal_scroll` per animation frame, which
@@ -41,6 +44,8 @@ import { terminalKey } from "./keys";
 import { noteWriteComplete, probeEnabled } from "./probe";
 import { loadTerminalRenderer } from "./terminalRenderer";
 import { cellWidth, holdTerminalFont, setTerminalFontFamily, terminalFontFamily, watchPixelRatio, type TerminalFont } from "./terminalFonts";
+import { linkedCore } from "./keptThreads";
+import { forgetLastScreen, keepLastScreen, lastScreen, retainLastScreens } from "./lastScreens";
 import { remoteControl, remoteTargetOfPane } from "./remote";
 import { keyPayload, noteTerminalFocus } from "./keyTarget";
 import { autoscrollRows, bufferRow, drawnSelection, orderPoints, selectionToText, type CellRow, type HistoryPoint } from "./selection";
@@ -90,6 +95,8 @@ type Instance = {
   observer: ResizeObserver | null;
   /** A self-contained snapshot arrived while parked; the next show asks for a full frame. */
   stale: boolean;
+  /** It draws the pane's kept screen (`lastScreens.ts`), not a live one, until the first full frame. */
+  last: boolean;
   /** The grid the core last got from this instance, so a host resize that keeps it sends nothing; null when the core may not have one. */
   grid: { cols: number; rows: number } | null;
   /** What the core last got measured with that grid (`floorMeasure`), as sent. */
@@ -176,7 +183,7 @@ let identityCatalog: SnapshotRest | null | undefined;
 const identities = new Map<string, string>();
 let reconciledCatalog: SnapshotRest | null | undefined;
 
-function terminalIdentity(paneId: string): string | null {
+function terminalIdentities(): ReadonlyMap<string, string> {
   const rest = useShellStore.getState().rest;
   if (identityCatalog !== rest) {
     identityCatalog = rest;
@@ -191,7 +198,11 @@ function terminalIdentity(paneId: string): string | null {
       }
     }
   }
-  return identities.get(paneId) ?? null;
+  return identities;
+}
+
+function terminalIdentity(paneId: string): string | null {
+  return terminalIdentities().get(paneId) ?? null;
 }
 
 /** Readdress once per snapshot, before an old host parks or a new one attaches. */
@@ -423,6 +434,7 @@ export function feedChunks(chunks: TerminalChunk[]) {
 
 /** A self-contained snapshot may follow a core restart; every pane redraws from its next full frame. */
 export function resetAllTerminals() {
+  retainLastScreens(new Set());
   for (const instance of instances.values()) {
     endGesture(instance);
     clearSelection(instance);
@@ -432,8 +444,65 @@ export function resetAllTerminals() {
     forgetBellLines(instance.term);
     instance.lastView = null;
     instance.grid = null;
+    setLast(instance, false);
     if (!instance.host) instance.stale = true;
   }
+}
+
+/** Marks the instance as drawing its pane's kept screen; the mark also takes the pointer off the cells (`createInstance`). */
+function setLast(instance: Instance, last: boolean) {
+  instance.last = last;
+  instance.element.toggleAttribute("data-last-screen", last);
+}
+
+/**
+ * Whether the pane's first full frame is on its way, the only time its kept
+ * screen may stand in for it: the core is linked, the pane's device too, and
+ * its session neither ended nor failed.
+ */
+function comingBack(paneId: string): boolean {
+  const state = useShellStore.getState();
+  const pane = state.rest?.terminal?.panes?.find((row) => row.pane_id === paneId);
+  return !!linkedCore(state) && paneAcceptsInput(paneId)
+    && !!pane && !pane.closed && !["ended", "unavailable", "closing"].includes(pane.transport_state);
+}
+
+/** Draws the pane's kept screen into its new instance, at the grid it was left at only: rows of another grid would wrap or stand elsewhere. */
+function drawLastScreen(instance: Instance) {
+  const { term, grid } = instance;
+  const kept = instance.identity ? lastScreen(instance.identity) : null;
+  if (!kept || grid?.cols !== kept.cols || grid.rows !== kept.rows || !comingBack(instance.paneId)) return;
+  setLast(instance, true);
+  if (term.unicode.activeVersion !== kept.widths) term.unicode.activeVersion = kept.widths;
+  writeNow(term, kept.text);
+  queueBellLines(term, bellLineColors);
+}
+
+/**
+ * Parses `text` before this returns. xterm's `write` parses in a later task,
+ * which the browser may paint before, and the pane then shows one blank
+ * frame; its core still has the write that does not wait, which its typings
+ * leave out. Without it the text comes one frame late.
+ */
+function writeNow(term: Terminal, text: string) {
+  const core = (term as unknown as { _core: { _writeBuffer?: { writeSync?(data: string): void } } })._core;
+  if (core._writeBuffer?.writeSync) core._writeBuffer.writeSync(text);
+  else term.write(text);
+}
+
+/** Takes a kept screen off again, once what is already on its way to the terminal was read: a full frame in it is live and stays. */
+function clearLastScreen(instance: Instance) {
+  instance.term.write("", () => {
+    if (!instance.last) return;
+    instance.term.reset();
+    forgetBellLines(instance.term);
+    setLast(instance, false);
+  });
+}
+
+/** Takes the kept screen off every pane whose full frame is no longer on its way; run when the core's link or snapshot changed. */
+export function settleLastScreens() {
+  for (const instance of instances.values()) if (instance.last && !comingBack(instance.paneId)) clearLastScreen(instance);
 }
 
 export function terminalFor(paneId: string | null): Terminal | null {
@@ -518,6 +587,14 @@ export function attachedPaneIds(): string[] {
     .map((pane) => pane.pane_id);
 }
 
+/** Disposes an instance the core no longer streams, keeping its screen while the core still lists the pane, as `released`. */
+function letGo(paneId: string, instance: Instance) {
+  const listed = useShellStore.getState().rest?.terminal?.panes?.some((pane) => pane.pane_id === paneId);
+  // One still drawing its kept screen has nothing newer to keep.
+  if (listed && instance.identity && !instance.last) keepLastScreen(instance.identity, instance.term);
+  disposeInstance(paneId, instance);
+}
+
 function disposeInstance(paneId: string, instance: Instance) {
   instance.disposeHandlers();
   instance.font.release();
@@ -589,6 +666,7 @@ function sendGrid(paneId: string, instance: Instance, newView: boolean, onlyChan
     instance.grid = null;
     return;
   }
+  if (instance.last && (instance.grid?.cols !== term.cols || instance.grid.rows !== term.rows)) clearLastScreen(instance);
   // The measure goes with the grid even when the grid kept its size, since a
   // wider canvas or another cell moves what the floor says without moving it.
   const measured = isGuestPaneId(paneId) ? null : floorMeasure(instance);
@@ -962,6 +1040,13 @@ function onMouseDown(instance: Instance, event: MouseEvent) {
   if (event.button !== 0 || (event.ctrlKey && keySystem() === "mac")) return;
   endGesture(instance);
   if (instance.link.hovered) return;
+  if (instance.last) {
+    // Not the pane's screen now, so a press only takes the keyboard.
+    event.preventDefault();
+    event.stopPropagation();
+    instance.term.focus();
+    return;
+  }
   const geometry = cellGeometry(instance);
   if (!geometry) return;
   const program = terminalView(instance.term)?.mouse === true && !event.shiftKey && !event.altKey;
@@ -1158,7 +1243,7 @@ export function terminalSelectionText(paneId: string): string | null {
 /** Resolves only the cell right-clicked, using the link provider's existing bounds and cache. */
 export async function terminalLinkAt(paneId: string, point: { clientX: number; clientY: number }): Promise<TerminalContextLink | null> {
   const instance = instances.get(paneId);
-  const geometry = instance && cellGeometry(instance);
+  const geometry = instance && !instance.last && cellGeometry(instance);
   if (!instance || !geometry || point.clientX < geometry.rect.left || point.clientX >= geometry.rect.right
     || point.clientY < geometry.rect.top || point.clientY >= geometry.rect.bottom) return null;
   const cell = cellAt(geometry, point);
@@ -1295,7 +1380,7 @@ export async function pasteClipboard(paneId: string, where: string): Promise<voi
 /** Selects the pane's whole text, for Copy to take; the pane keeps no scrollback, so that is what it shows. */
 export function selectAllText(paneId: string) {
   const instance = instances.get(paneId);
-  if (!instance) return;
+  if (!instance || instance.last) return;
   clearSelection(instance);
   instance.term.selectAll();
 }
@@ -1318,7 +1403,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   // (issue 1279). It stands inset from the pane's edges, so the text never
   // touches the pane border; the inset is on the box the fit measures, never a
   // padding inside it, so the grid sent out is the one that fits the inset box.
-  element.className = "absolute inset-x-sm inset-y-xs isolate";
+  // A kept screen takes no pointer on its cells, so no link lights up on it.
+  element.className = "absolute inset-x-sm inset-y-xs isolate [&[data-last-screen]_.xterm-screen]:pointer-events-none";
   element.dataset.terminal = paneId;
   const link: LinkState = { hovered: false };
   watchFontPixelRatio();
@@ -1348,6 +1434,14 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   term.loadAddon(new UnicodeGraphemesAddon());
   followWraps(term);
   followView(term);
+  // Every full frame starts with a soft reset and a clear (`RESET` in
+  // `hide-holder/src/encode.rs`), and nothing else sends one: from here the
+  // screen is the pane's own.
+  term.parser.registerCsiHandler({ intermediates: "!", final: "p" }, () => {
+    if (instance.last) setLast(instance, false);
+    if (instance.identity) forgetLastScreen(instance.identity);
+    return false;
+  });
   const instance: Instance = {
     paneId,
     identity: terminalIdentity(paneId),
@@ -1364,6 +1458,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     beside: false,
     observer: null,
     stale: false,
+    last: false,
     grid: null,
     floor: null,
     wheel: { rows: 0, remainder: 0, column: 0, row: 0, modifiers: 0, frame: null },
@@ -1541,6 +1636,7 @@ export function attachTerminal(
   const needsFrame = fresh || shown.stale;
   shown.stale = false;
   sendGrid(paneId, shown, needsFrame);
+  if (fresh) drawLastScreen(shown);
   if (!fresh) shown.term.refresh(0, shown.term.rows - 1);
   return () => {
     reconcileTerminalIds();
@@ -1555,7 +1651,7 @@ export function attachTerminal(
     // A pane closed while shown left the core's list before its view
     // unmounted, so the park decides for itself instead of waiting for a
     // later change to sweep it.
-    if (!attachedPaneIds().includes(shown.paneId)) disposeInstance(shown.paneId, shown);
+    if (!attachedPaneIds().includes(shown.paneId)) letGo(shown.paneId, shown);
   };
 }
 
@@ -1569,6 +1665,7 @@ export function retainTerminals() {
   const attached = new Set(attachedPaneIds());
   for (const [paneId, instance] of instances) {
     if (attached.has(paneId) || instance.host) continue;
-    disposeInstance(paneId, instance);
+    letGo(paneId, instance);
   }
+  retainLastScreens(new Set(terminalIdentities().values()));
 }
