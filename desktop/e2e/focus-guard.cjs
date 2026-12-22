@@ -4,21 +4,14 @@
 // to the file `--hide-e2e-focus-report` names; `fixture.ts` reads it after the
 // test and fails a test not tagged @needs-focus (issue 232). A file rather than
 // stderr, so a report from before Playwright attaches or just before quit is kept.
-//
-// It also moves `app.quit` to a turn of the loop: `app.close()` calls it from
-// the debugger, inside whatever the host is executing (`inLoopTurn` in fixture.ts).
 
 const fs = require("node:fs");
-const { setImmediate } = require("node:timers");
 const { app } = require("electron");
 const { disabledTestFeatures } = require("../../web/e2e/browser-launch.cjs");
 
 // Merge the launcher's effective features before app readiness. An explicit
 // executable (the fused candidate) runs without Playwright's default loader.
 if (process.platform === "win32") app.commandLine.appendSwitch("disable-features", disabledTestFeatures(app.commandLine.getSwitchValue("disable-features")));
-
-const quit = app.quit.bind(app);
-app.quit = () => void setImmediate(quit);
 
 const file = app.commandLine.getSwitchValue("hide-e2e-focus-report");
 if (!file) throw new Error("focus-guard.cjs needs --hide-e2e-focus-report=<file>");

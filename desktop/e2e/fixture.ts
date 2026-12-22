@@ -456,6 +456,13 @@ async function start(appDir: string, env: Record<string, string>, executablePath
     // returns once the recorded process has exited.
     const closeApp = app.close.bind(app);
     app.close = async () => {
+      // Playwright's close calls `app.quit` from the debugger, not through the evaluate above, so that call is moved to
+      // a turn of the loop here (`inLoopTurn`); until then the app's quit is the one it ships. An app that has already
+      // ended has none to move.
+      await app.evaluate(({ app: host }) => {
+        const quit = host.quit.bind(host);
+        host.quit = () => void setImmediate(quit);
+      }).catch(() => undefined);
       await closeApp();
       await exitOf(child, CANDIDATE_EXIT_MS, "after app.close() returned");
     };
@@ -474,8 +481,7 @@ async function start(appDir: string, env: Record<string, string>, executablePath
  * starting that timer, or Electron that window's `show`, left the host with
  * an uncaught `timer._onTimeout is not a function` or `Object has been
  * destroyed` no operator's app can have (with-hide/hide#3269, #3728).
- * `app.close()` quits through `app.quit`, which `focus-guard.cjs` defers the
- * same way.
+ * `app.close()` defers the quit Playwright evaluates the same way (`start`).
  */
 function inLoopTurn(app: ElectronApplication): void {
   type Call = { body: string; arg: unknown };
