@@ -2194,7 +2194,7 @@ pub struct Runtime {
     /// checkout path (`worktrees::WorktreeProjectRequest::turn_ends`).
     worktree_turn_ends: HashMap<String, BTreeMap<String, u64>>,
     /// This machine's panes whose agent was working at the last scope
-    /// refresh: one that stops has its project's worktrees read again, since
+    /// refresh: one that stops has the checkout it is in read again, since
     /// Git's watch does not see an edit left unstaged (PRD
     /// project-panel-results D-21, B17).
     turn_working_panes: HashSet<String>,

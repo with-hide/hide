@@ -532,17 +532,16 @@ fn an_agent_that_stops_has_its_own_worktree_of_thirty_measured_alone() {
 }
 
 /// The reader's next answer to what `runtime` asks of its worktrees now.
-#[allow(clippy::disallowed_methods)] // a polling helper: the reader is polled, so it sleeps between looks, bounded by a deadline
 fn worktrees_answer(
     reader: &mut crate::worktrees::WorktreeReader,
     runtime: &Runtime,
 ) -> crate::model::WorktreeCatalogSnapshot {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        if let Some(answer) = reader.read_unwatched_if_due(runtime.worktrees_request()) {
-            return answer.catalog;
-        }
-        assert!(Instant::now() < deadline, "no worktrees were answered");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let request = runtime.worktrees_request();
+    let started = reader.read_unwatched_if_due(request.clone());
+    assert!(started.is_none(), "the read was already done");
+    reader.join_pending();
+    reader
+        .read_unwatched_if_due(request)
+        .expect("the finished read is handed back")
+        .catalog
 }

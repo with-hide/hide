@@ -51,20 +51,22 @@ pub enum Remeasure<'a> {
 }
 
 impl Remeasure<'_> {
-    /// Whether the worktree at `path` is named.
-    fn names(self, path: &Path) -> bool {
-        match self {
-            Self::Every => true,
-            Self::Moved { named } => {
-                !named.is_empty() && {
-                    let listed = crate::catalog::comparison(path);
-                    named.iter().any(|named| {
-                        crate::root::native_absolute(named)
-                            .is_some_and(|named| crate::catalog::comparison(&named) == listed)
-                    })
-                }
-            }
-        }
+    /// Which of the `listed` worktrees are named, in their order.
+    fn named(self, listed: &[ListedWorktree]) -> Vec<bool> {
+        let named: Vec<String> = match self {
+            Self::Every => return vec![true; listed.len()],
+            Self::Moved { named } => named
+                .iter()
+                .filter_map(|path| crate::root::native_absolute(path))
+                .map(|path| crate::catalog::comparison(&path))
+                .collect(),
+        };
+        listed
+            .iter()
+            .map(|worktree| {
+                !named.is_empty() && named.contains(&crate::catalog::comparison(&worktree.path))
+            })
+            .collect()
     }
 
     /// Whether `facts` still answer for a worktree that is not named and
@@ -715,10 +717,7 @@ fn measure(
         .collect();
     let earlier = measured.earlier(root);
     let last = |index: usize| earlier.get(&listed[index].path);
-    let named: Vec<bool> = listed
-        .iter()
-        .map(|worktree| again.names(&worktree.path))
-        .collect();
+    let named = again.named(&listed);
     let mut answers: Vec<Option<WorktreeFacts>> = (0..listed.len())
         .map(|index| {
             last(index)
