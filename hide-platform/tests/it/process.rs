@@ -3760,6 +3760,63 @@ mod line_input {
         assert_eq!(line_input(pid).unwrap(), LineInput::Lines { limit: LIMIT });
     }
 
+    /// A session that controls `terminal` and keeps it on `kept` alone, or
+    /// on no descriptor, with `stdin` for its standard input.
+    fn session_keeping(terminal: &File, kept: Option<i32>, stdin: Stdio) -> Session {
+        let mut command = Command::new("sleep");
+        command
+            .arg("30")
+            .stdin(stdin)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let terminal = terminal.as_raw_fd();
+        // SAFETY: only async-signal-safe calls between fork and exec, on a
+        // descriptor the parent keeps open until the spawn returns; the copy
+        // `dup2` makes stays open past the exec, the original does not.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setsid() < 0
+                    || libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0
+                    || kept.is_some_and(|kept| libc::dup2(terminal, kept) < 0)
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Session(command.spawn().unwrap())
+    }
+
+    /// with-hide/hide#4367: csh and tcsh close their standard streams and
+    /// keep the terminal on another descriptor.
+    #[test]
+    fn a_terminal_a_shell_moved_off_its_standard_streams_is_read_the_same() {
+        let _one = serial();
+        let terminal = terminal();
+        let shell = session_keeping(&terminal.slave, Some(99), Stdio::null());
+        let pid = shell.0.id();
+        assert_eq!(line_input(pid).unwrap(), LineInput::Lines { limit: LIMIT });
+        set_canonical(&terminal.slave, false);
+        assert_eq!(line_input(pid).unwrap(), LineInput::Keys);
+    }
+
+    /// Another terminal the process holds is not the one it controls: how
+    /// that one takes keys never answers for a terminal that cannot be read.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_terminal_that_is_not_the_controlling_one_is_never_read_for_it() {
+        let _one = serial();
+        let (controlled, other) = (terminal(), terminal());
+        set_canonical(&other.slave, false);
+        let shell = session_keeping(
+            &controlled.slave,
+            None,
+            other.slave.try_clone().unwrap().into(),
+        );
+        let error = line_input(shell.0.id()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    }
+
     #[test]
     fn a_process_that_controls_no_terminal_or_is_gone_has_no_line_input() {
         let _one = serial();
