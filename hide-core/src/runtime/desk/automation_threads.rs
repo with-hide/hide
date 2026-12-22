@@ -7,8 +7,8 @@
 //! `runtime/automations.rs`'s; this file only reads and moves the thread.
 
 use super::{AutomationPost, DeskPosts};
-use crate::desk::thread_store::ThreadStopped;
-use crate::model::{DeskItem, DeskQueuedMessage, DeskThreadState};
+use crate::desk::thread_store::{RunTurnEnd, ThreadRun, ThreadStopped};
+use crate::model::{DeskItem, DeskQueuedMessage, DeskReplyState, DeskThreadState, SessionEnd};
 use crate::runtime::Runtime;
 
 /// How far a run's turn in its thread has come.
@@ -20,13 +20,14 @@ pub(in crate::runtime) enum AutomationTurn {
     Working,
     /// The thread puts a question to the operator.
     Asking,
-    /// Its turn ended with a reply after its message.
+    /// Its turn ended done.
     Answered,
-    /// Its message left the thread unsent: the operator took it out of the
-    /// line.
+    /// The operator ended it: they took its message out of the line, or
+    /// stopped its turn with ■.
     Withdrawn,
-    /// The thread stopped (its process ended, its agent refused the
-    /// sign-in, a turn failed, or ■ stopped its line).
+    /// Its turn failed or was cut short, or the thread stopped before it
+    /// (its process ended, its agent refused the sign-in, or ■ stopped its
+    /// line).
     Stopped(Option<ThreadStopped>),
 }
 
@@ -250,7 +251,6 @@ impl Runtime {
         line.switch = None;
         line.session = None;
         line.stopped = stopped;
-        line.reporting = post.reporting;
         let id = body.conversation.next_id();
         body.queued.push(DeskQueuedMessage {
             id,
@@ -303,50 +303,120 @@ impl Runtime {
         item: u64,
     ) -> Option<AutomationTurn> {
         let line = self.desk.threads.line(thread)?;
-        // Its turn ended: a reply after its message, or its message placed
-        // in the conversation (a turn that ended with no words leaves no
-        // reply), no longer waiting. The body is kept while a run goes
-        // (`automation_wakes`); until it is read in, the run waits.
-        let (queued, placed) = self
-            .desk
-            .threads
-            .body(thread)
-            .map_or((true, false), |body| {
-                (
-                    body.queued.iter().any(|message| message.id == item),
-                    body.conversation
-                        .items
-                        .iter()
-                        .any(|placed| placed.id() == item),
-                )
-            });
-        let answered = (placed && !queued) || line.last_reply.is_some_and(|reply| reply > item);
         // A line its process or its sign-in holds goes nowhere until the
         // operator acts, whatever the lists read last.
         if line.held() {
             return Some(AutomationTurn::Stopped(line.stopped));
         }
-        Some(match self.desk_thread_state_of(thread) {
-            Some(DeskThreadState::Asking) => AutomationTurn::Asking,
-            Some(DeskThreadState::Stopped) => AutomationTurn::Stopped(line.stopped),
-            Some(DeskThreadState::Done) if answered => AutomationTurn::Answered,
-            Some(DeskThreadState::Done) if !queued && !placed => AutomationTurn::Withdrawn,
-            _ => match line.line_since_ms.filter(|_| !answered) {
-                Some(since_ms) => AutomationTurn::Waiting { since_ms },
-                None => AutomationTurn::Working,
-            },
+        let state = self.desk_thread_state_of(thread);
+        let Some(run) = line.run.filter(|run| run.item == item) else {
+            // The body is kept while a run goes (`automation_wakes`); until
+            // it is read in, the run waits.
+            let Some(body) = self.desk.threads.body(thread) else {
+                return Some(AutomationTurn::Working);
+            };
+            return Some(if body.queued.iter().any(|message| message.id == item) {
+                match (state, line.line_since_ms) {
+                    (Some(DeskThreadState::Stopped), _) => AutomationTurn::Stopped(line.stopped),
+                    (_, Some(since_ms)) => AutomationTurn::Waiting { since_ms },
+                    (_, None) => AutomationTurn::Working,
+                }
+            } else if body.conversation.items.iter().any(|one| one.id() == item) {
+                // The next run's turn began: only its call is left of it
+                // (`desk_run_starts`).
+                AutomationTurn::Answered
+            } else {
+                AutomationTurn::Withdrawn
+            });
+        };
+        Some(match (run.ended, state) {
+            (Some(RunTurnEnd::Failed), _) => AutomationTurn::Stopped(line.stopped),
+            (Some(RunTurnEnd::Stopped), _) => AutomationTurn::Withdrawn,
+            (_, Some(DeskThreadState::Asking)) => AutomationTurn::Asking,
+            (Some(RunTurnEnd::Done), Some(DeskThreadState::Done)) => AutomationTurn::Answered,
+            (Some(RunTurnEnd::Done), Some(DeskThreadState::Stopped)) => {
+                AutomationTurn::Stopped(line.stopped)
+            }
+            _ => AutomationTurn::Working,
         })
     }
 
-    /// Takes run message `item` back from thread `thread`'s line, where it
-    /// waited for a seat too long (round-3 decision 17): it never goes.
-    pub(in crate::runtime) fn desk_automation_withdraw(&mut self, thread: u64, item: u64) {
-        if self.desk_queued_remove(thread, item) {
-            if let Some(line) = self.desk.threads.line_mut(thread) {
-                line.reporting = false;
-            }
-            self.desk_changed();
+    /// The message of the run thread `thread` works for (`ThreadRun`), whose
+    /// agent may still say how it ended; none once its turn failed or was
+    /// stopped.
+    pub(in crate::runtime) fn desk_run_at_work(&self, thread: u64) -> Option<u64> {
+        let run = self.desk.threads.line(thread)?.run?;
+        matches!(run.ended, None | Some(RunTurnEnd::Done)).then_some(run.item)
+    }
+
+    /// Message `item` of a run of automation `id` begins the next turn of
+    /// thread `thread`, a new conversation of its agent, so the run before
+    /// is over: it ends by its own turn, and what it found returns to the
+    /// main bot before this one's reply takes its place.
+    pub(super) fn desk_run_starts(&mut self, thread: u64, item: u64, id: &str) {
+        let before = self.desk.threads.line(thread).and_then(|line| line.run);
+        if let Some(before) = before {
+            let turn = match before.ended {
+                Some(RunTurnEnd::Done) => AutomationTurn::Answered,
+                Some(RunTurnEnd::Stopped) => AutomationTurn::Withdrawn,
+                // One turn runs at a time, so none of its is under way.
+                Some(RunTurnEnd::Failed) | None => {
+                    AutomationTurn::Stopped(Some(ThreadStopped::Failed))
+                }
+            };
+            self.automation_run_left(thread, before.item, turn);
+            self.desk_collect_results(super::results::Collect::Run(thread), crate::links::now_ms());
         }
+        let speaks = self.automation_run_speaks(id);
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.run = Some(ThreadRun { item, ended: None });
+            line.reporting = speaks;
+        }
+    }
+
+    /// The turn of thread `thread` ended as `state` and `cut` say, which its
+    /// run ends by.
+    pub(super) fn desk_run_turn_ended(
+        &mut self,
+        thread: u64,
+        state: DeskReplyState,
+        cut: Option<SessionEnd>,
+    ) {
+        let ended = match (state, cut) {
+            (DeskReplyState::Done, _) => RunTurnEnd::Done,
+            (DeskReplyState::Stopped, Some(SessionEnd::Interrupted)) => RunTurnEnd::Stopped,
+            (DeskReplyState::Stopped, _) => RunTurnEnd::Failed,
+        };
+        let run = self.desk.threads.line_mut(thread);
+        if run.is_some_and(|line| line.run_turn_ends(ended)) {
+            // A turn that leaves nothing in the conversation saves nothing
+            // else.
+            self.desk.threads.line_changed(thread);
+        }
+    }
+
+    /// Takes the messages of runs that ended out of every line: one goes to
+    /// its agent only while its run goes, however the run ended (stopped,
+    /// removed, its time skipped at the seat cap) and however the message
+    /// came back (`되돌리기`, a start). Whether one left.
+    pub(in crate::runtime) fn desk_ended_runs_leave(&mut self) -> bool {
+        let ended: Vec<(u64, u64)> = self
+            .desk
+            .threads
+            .bodies()
+            .flat_map(|body| body.queued.iter().map(|message| (body.number, message)))
+            .filter(|(_, message)| {
+                message
+                    .author
+                    .run()
+                    .is_some_and(|(id, number)| self.automation_run_over(id, number))
+            })
+            .map(|(thread, message)| (thread, message.id))
+            .collect();
+        for &(thread, item) in &ended {
+            self.desk_queued_remove(thread, item);
+        }
+        !ended.is_empty()
     }
 
     /// The agent and the profile thread `thread` runs on, which a run's
@@ -396,8 +466,6 @@ impl Runtime {
         if through > line.run_read {
             line.run_read = through;
             self.desk.threads.changed(thread);
-            // The lists the thread stood on as one to read are made again.
-            self.desk_changed();
         }
     }
 
@@ -452,16 +520,18 @@ impl Runtime {
     }
 
     /// Whether thread `thread`'s last reply returns to its main bot when its
-    /// turn ends (`Notify::speaks`, the result return of `results.rs`). The
-    /// lists are made again, which arm a finished thread's return.
-    pub(in crate::runtime) fn desk_automation_speaks(&mut self, thread: u64, speaks: bool) {
-        if let Some(line) = self.desk.threads.line_mut(thread)
-            && line.reporting != speaks
-        {
-            line.reporting = speaks;
+    /// turn ends (`Notify::speaks`, the result return of `results.rs`).
+    /// Whether that moved.
+    pub(in crate::runtime) fn desk_automation_speaks(&mut self, thread: u64, speaks: bool) -> bool {
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return false;
+        };
+        let moved = line.reporting != speaks;
+        line.reporting = speaks;
+        if moved {
             self.desk.threads.changed(thread);
-            self.desk_changed();
         }
+        moved
     }
 
     /// Thread `thread`'s bot and the question it puts to the operator now,

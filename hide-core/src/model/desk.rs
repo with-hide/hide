@@ -2638,6 +2638,18 @@ impl DeskThreadOpener {
         matches!(self, Self::Operator { from: None })
     }
 
+    /// The automation and the number of its run whose message this is; none
+    /// for every other author, and for an automation's post from before one
+    /// thread per automation, whose run ended as it was posted.
+    pub(crate) fn run(&self) -> Option<(&str, u64)> {
+        match self {
+            Self::Automation {
+                id, run: Some(run), ..
+            } => Some((id, run.number)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn program(&self) -> Option<&str> {
         match self {
             Self::Operator { from } => from.as_deref(),
