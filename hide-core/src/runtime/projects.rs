@@ -3545,15 +3545,6 @@ impl Runtime {
                 }));
                 removal.phase = "failed".to_owned();
                 removal.notice = Some(failure.notice);
-                // What stopped it (a repository in an ignored folder, a dirty
-                // file) can be news no Git file tells of, and a second
-                // confirmation of the same row would be refused the same way.
-                match removal.device_id.clone() {
-                    Some(device) => {
-                        self.request_device_worktrees(&device, true);
-                    }
-                    None => self.refresh_worktrees(),
-                }
             }
         }
         true

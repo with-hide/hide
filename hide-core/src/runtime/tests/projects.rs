@@ -4268,9 +4268,9 @@ fn a_removal_the_check_refused_has_the_catalog_read_again() {
         notice: None,
     });
     let before = runtime.worktrees_request();
-    assert!(runtime.ingest_worktree_close_result(
+    assert!(runtime.ingest_worktree_preflight_result(
         1,
-        &[],
+        Vec::new(),
         Err(crate::worktree_control::RemovalFailure::new(
             crate::model::WorktreeRemovalNotice::ChangedWhileClosing,
             "ignored repositories would be deleted: out/nested",
