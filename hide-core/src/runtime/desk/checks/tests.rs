@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 use super::super::Report;
 use super::super::seat::{SeatReport, Send, TurnOutcome};
-use super::super::tests::{ask_permission, claude_options, event, opened_in, permission_with, sent};
+use super::super::tests::{
+    ask_permission, claude_options, event, opened_in, permission_with, sent,
+};
 use super::super::thread_call::tests::{call, started};
 use super::super::worker::Order;
 use crate::model::{DeskCheck, DeskCheckKind, DeskItem};
@@ -643,7 +645,10 @@ fn an_approval_and_a_signed_out_agent_stand_and_take_no_words() {
     };
     assert_eq!(first.id, format!("desk:{asks}:{card}"));
     assert!(matches!(approval.what, DeskCheckKind::Approval { .. }));
-    assert_eq!((approval.thread, approval.folds), (Some(work.thread), false));
+    assert_eq!(
+        (approval.thread, approval.folds),
+        (Some(work.thread), false)
+    );
     let (_, item) = super::super::threads::ask_of(&approval.id).unwrap();
 
     let (turn, grant) = desk.say("yes, go on");
@@ -657,6 +662,7 @@ fn an_approval_and_a_signed_out_agent_stand_and_take_no_words() {
         Err("desk_answer_on_card".into())
     );
     desk.end(&turn, TurnOutcome::Done);
+    desk.end(&work, TurnOutcome::Cancelled);
 
     call(
         &mut desk.runtime,
@@ -670,7 +676,10 @@ fn an_approval_and_a_signed_out_agent_stand_and_take_no_words() {
         turn: held.tag,
     };
     desk.report(&held, refused);
-    let blocked = desk.checks().iter().find(|check| check.thread == Some(held.thread));
+    let blocked = desk
+        .checks()
+        .iter()
+        .find(|check| check.thread == Some(held.thread));
     let blocked = blocked.expect("the signed-out thread stands");
     assert!(
         matches!(blocked.what, DeskCheckKind::Blocked { .. }) && !blocked.folds,
