@@ -864,11 +864,12 @@ impl Runtime {
     /// no time left on or before it ends by itself. Whether it changed.
     fn bot_times(&mut self, index: usize, now: u64) -> bool {
         let automation = &mut self.automations.book.automations[index];
-        if automation.bot().is_none() || !automation.on() {
+        if automation.bot().is_none() {
             return false;
         }
         // `30분 뒤에 다시` came due: the run going puts its call in its
-        // thread again (`follow_bot_run`), waking no agent.
+        // thread again (`follow_bot_run`), waking no agent. Off lets a run
+        // going finish, so it does then too.
         if automation
             .bot_run
             .again_at_unix_ms
@@ -876,6 +877,9 @@ impl Runtime {
         {
             automation.bot_run.again_at_unix_ms = None;
             return true;
+        }
+        if !automation.on() {
+            return false;
         }
         if automation.bot_run.ended_at_unix_ms.is_none()
             && !automation.schedule.is_once()
