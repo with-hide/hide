@@ -118,19 +118,18 @@ impl Work {
             .0
     }
 
-    /// Turn `send` says `words` and ends `outcome`.
+    /// Turn `send` says `words`, if any, and ends `outcome`.
     fn end(&mut self, send: &Prompt, words: &str, outcome: TurnOutcome) {
         let seat = self.seat();
-        for report in [
-            SeatReport::Text {
-                tag: send.tag,
-                text: words.into(),
-            },
-            SeatReport::TurnEnded {
-                tag: send.tag,
-                outcome,
-            },
-        ] {
+        let said = (!words.is_empty()).then(|| SeatReport::Text {
+            tag: send.tag,
+            text: words.into(),
+        });
+        let ended = SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome,
+        };
+        for report in said.into_iter().chain([ended]) {
             self.runtime.desk_report(Report::Seat(seat, report));
         }
         self.runtime.snapshot_delta_payload(0);
@@ -251,6 +250,24 @@ fn the_main_bot_is_told_the_found_run_and_not_the_quiet_one_beside_it() {
         work.runtime.tick_desk_results(u64::MAX);
         assert_eq!(work.told(), [words], "the quiet run was #{}", quiet + 1);
     }
+}
+
+/// A run that ends with no words has no result: the reply before it is a
+/// quiet run's, which nobody is told.
+#[test]
+fn a_run_that_said_nothing_does_not_return_the_quiet_run_s_reply_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut work, [_, two], first) = both_wait(root.path());
+    let grant = work.open(&first);
+    work.report(grant, Outcome::Nothing, "quiet").unwrap();
+    work.end(&first, "nothing new", TurnOutcome::Done);
+    let second = work.sent().expect("the second run's turn");
+    work.open(&second);
+    work.end(&second, "", TurnOutcome::Done);
+    work.tick();
+    assert_eq!(work.state(&two), "succeeded");
+    work.runtime.tick_desk_results(u64::MAX);
+    assert_eq!(work.told(), Vec::<String>::new());
 }
 
 /// A run stopped or removed while its message waits behind another turn
@@ -426,8 +443,8 @@ struct Machine<'a> {
     at_work: Option<Key>,
     ended: BTreeMap<Key, Option<Ended>>,
     notes: BTreeMap<Key, String>,
-    /// The replies of turns whose run ended quiet.
-    quiet: BTreeMap<Key, Vec<String>>,
+    /// What the turns of each run said.
+    words: BTreeMap<Key, Vec<String>>,
     outcomes: BTreeMap<Key, Outcome>,
     said: u32,
 }
@@ -570,14 +587,18 @@ impl Machine<'_> {
         };
         let run = self.turn_s_run();
         self.said += 1;
-        let words = format!("reply {}", self.said);
+        // One turn in four says nothing.
+        let words = match self.pick(4) {
+            0 => String::new(),
+            _ => format!("reply {}", self.said),
+        };
         self.turn_ends(match outcome {
             TurnOutcome::Done => Ended::Done,
             TurnOutcome::Cancelled => Ended::Stopped,
             _ => Ended::Failed,
         });
-        if let Some(run) = run {
-            self.quiet.entry(run).or_default().push(words.clone());
+        if let Some(run) = run.filter(|_| !words.is_empty()) {
+            self.words.entry(run).or_default().push(words.clone());
         }
         self.work.end(&send, &words, outcome);
     }
@@ -739,7 +760,7 @@ impl Machine<'_> {
             }
         }
         let told = self.work.told();
-        for (run, words) in &self.quiet {
+        for (run, words) in &self.words {
             if self.outcomes.get(run) == Some(&Outcome::Nothing) && !going.contains(run) {
                 let told = words.iter().find(|word| told.contains(word));
                 assert_eq!(told, None, "the main bot was told quiet {run:?}");
@@ -771,7 +792,7 @@ fn runs_that_share_a_thread_keep_apart_in_any_order() {
             at_work: None,
             ended: BTreeMap::new(),
             notes: BTreeMap::new(),
-            quiet: BTreeMap::new(),
+            words: BTreeMap::new(),
             outcomes: BTreeMap::new(),
             said: 0,
         };

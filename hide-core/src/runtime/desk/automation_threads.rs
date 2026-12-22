@@ -331,7 +331,6 @@ impl Runtime {
         Some(match (run.ended, state) {
             (Some(RunTurnEnd::Failed), _) => AutomationTurn::Stopped(line.stopped),
             (Some(RunTurnEnd::Stopped), _) => AutomationTurn::Withdrawn,
-            (None, _) if !self.desk_turn_under_way(thread) => AutomationTurn::Stopped(line.stopped),
             (_, Some(DeskThreadState::Asking)) => AutomationTurn::Asking,
             (Some(RunTurnEnd::Done), Some(DeskThreadState::Done)) => AutomationTurn::Answered,
             (Some(RunTurnEnd::Done), Some(DeskThreadState::Stopped)) => {
@@ -339,14 +338,6 @@ impl Runtime {
             }
             _ => AutomationTurn::Working,
         })
-    }
-
-    fn desk_turn_under_way(&self, thread: u64) -> bool {
-        self.desk
-            .seats
-            .of(thread)
-            .and_then(|seat| self.desk.seats.get(seat))
-            .is_some_and(|seat| seat.turn.is_some())
     }
 
     /// The message of the run thread `thread` works for (`ThreadRun`), whose
@@ -367,6 +358,7 @@ impl Runtime {
             let turn = match before.ended {
                 Some(RunTurnEnd::Done) => AutomationTurn::Answered,
                 Some(RunTurnEnd::Stopped) => AutomationTurn::Withdrawn,
+                // One turn runs at a time, so none of its is under way.
                 Some(RunTurnEnd::Failed) | None => {
                     AutomationTurn::Stopped(Some(ThreadStopped::Failed))
                 }

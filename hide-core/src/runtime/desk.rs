@@ -2933,7 +2933,7 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
-        line.run_turn_starts(message);
+        line.run_turn_starts();
         let (resume, retell) = (opening.resume, opening.retell);
         let (model, effort) = match switching {
             Some(switch) => (switch.model, switch.effort),
@@ -3059,7 +3059,7 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
-        line.run_turn_starts(None);
+        line.run_turn_starts();
         let now = crate::links::now_ms();
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return false;

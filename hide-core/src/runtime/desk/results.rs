@@ -131,6 +131,15 @@ impl Runtime {
                 }
                 let at = line.last_reply_at_ms?;
                 let reply = line.last_reply?;
+                // A run that left no reply (its turn failed, was cut short or
+                // said nothing) has no result: the reply before its message
+                // is an earlier run's, whose own report said who hears it.
+                if line.run.is_some_and(|run| {
+                    let items = body.conversation.items.iter().map(DeskItem::id);
+                    items.skip_while(|id| *id != reply).any(|id| id == run.item)
+                }) {
+                    return None;
+                }
                 if matches!(scope, Collect::Run(_)) {
                     return Some((room, line.number, reply, at));
                 }

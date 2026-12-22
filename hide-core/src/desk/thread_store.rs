@@ -225,8 +225,8 @@ pub(crate) struct ThreadRun {
     /// The run's message in the thread, by which its book names it too
     /// (`automations::RunPost::item`).
     pub item: u64,
-    /// How its last turn ended; none while one is under way, so one a stop
-    /// of Hide cut short reads as unfinished at the next start.
+    /// How its last turn ended; none while one is under way. One a stop of
+    /// Hide cut short failed, which the next start settles ([`restore`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<RunTurnEnd>,
 }
@@ -1139,18 +1139,13 @@ impl ThreadLine {
         }
     }
 
-    /// A turn `message` began starts in the thread, and goes on with the run
-    /// it works for. A run whose turn failed or was stopped is over, whatever
-    /// comes after, and so is one whose turn a stop of Hide cut short.
-    pub(crate) fn run_turn_starts(&mut self, message: Option<u64>) {
+    /// A turn starts in the thread, and goes on with the run it works for. A
+    /// run whose turn failed or was stopped is over, whatever comes after.
+    pub(crate) fn run_turn_starts(&mut self) {
         if let Some(run) = &mut self.run
-            && Some(run.item) != message
+            && run.ended == Some(RunTurnEnd::Done)
         {
-            run.ended = match run.ended {
-                Some(RunTurnEnd::Done) => None,
-                None => Some(RunTurnEnd::Failed),
-                over => over,
-            };
+            run.ended = None;
         }
     }
 
@@ -2009,6 +2004,8 @@ pub(crate) fn restore(
     }
     for line in &mut index.lines {
         line.fold_projects();
+        // No turn is under way at a start: a run's that was went with Hide.
+        line.run_turn_ends(RunTurnEnd::Failed);
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
