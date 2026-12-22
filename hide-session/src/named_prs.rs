@@ -371,7 +371,8 @@ pub(crate) fn name(
                 host,
                 None,
                 number,
-                Some(folder.to_string_lossy().into_owned()),
+                // As the project folders it is matched with are spelled.
+                Some(hide_platform::path::to_wire_lossy(folder)),
             );
         }
         (None, Place::Unknown) => {}
@@ -511,6 +512,10 @@ mod tests {
     /// move the folder, and an argv that runs PowerShell hands it a
     /// PowerShell script.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+    )]
     fn a_powershell_call_is_read_in_its_own_syntax() {
         let powershell = |input: Value| super::tool_call(&input, Some("/work"), Syntax::PowerShell);
         let in_app = vec![NamedPr {
@@ -746,6 +751,10 @@ gh pr view 5",
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+    )]
     fn a_number_alone_belongs_to_the_folder_the_call_ran_in() {
         assert_eq!(
             shell_call("cd ../app-review && gh pr view 5"),
@@ -794,6 +803,32 @@ gh pr view 5",
             shell_call("cd ~/x && gh pr view 5 --repo acme/app"),
             vec![at("acme/app", 5)]
         );
+    }
+
+    /// A folder named by Windows' `\` is answered as the project folders it
+    /// is matched with are spelled, or its pull request joins no project.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_folder_is_answered_in_the_wire_spelling() {
+        for (command, folder) in [
+            ("gh pr view 5", "C:/work/app"),
+            (r"cd ..\review; gh pr view 5", "C:/work/review"),
+        ] {
+            assert_eq!(
+                super::tool_call(
+                    &json!({ "command": command }),
+                    Some(r"C:\work\app"),
+                    Syntax::PowerShell
+                ),
+                vec![NamedPr {
+                    repository: None,
+                    number: 5,
+                    folder: Some(folder.into()),
+                    host: None,
+                }],
+                "{command}"
+            );
+        }
     }
 
     /// The review of #1859: the four pull requests mission-13's record lost
