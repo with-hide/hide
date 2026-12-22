@@ -93,7 +93,7 @@ jobs:
           HIDE_TEST_CLAUDE_BIN: ${{ steps.agents.outputs.claude }}
           HIDE_TEST_HOLDER_BIN: ${{ github.workspace }}/target/debug/hide-holder${{ matrix.system == 'windows' && '.exe' || '' }}
           HIDE_HOLDER_CONPTY: ${{ matrix.system == 'windows' && format('{0}/holder-conpty', runner.temp) || '' }}
-        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'test(/^codex_binary::/) | test(/^agent_start::real_agent_trust_tests::/)' --run-ignored only --no-capture --no-fail-fast
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'test(/^codex_binary::/) | test(/^agent_start::real_agent_trust_tests::/)' --run-ignored only --success-output immediate --test-threads 1 --no-fail-fast
       - name: Mint the development issues token
         # Development issues live in this repository (docs/TESTING.md,
         # Flaky tests); the App's token reads this run and files them. A run
