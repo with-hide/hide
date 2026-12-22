@@ -14,7 +14,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0006. Resident process ownership](adr/0006-resident-process-ownership.md) | `desktop/src/main/spawn.ts`, `desktop/src/main/host.ts`, `hided/src/supervisor.rs`, `hide-node/src/terminal/holder.rs`, `hide-node/src/ssh/host.rs`, `hide-host/src/serve.rs` |
 | [0007. The daemon lives with its panes](adr/0007-daemon-lives-with-its-panes.md) | `hided/src/server.rs`, `hided/src/build_id.rs`, `hided/src/env.rs`, `hided/src/state_move.rs` |
 | [0008. Updating the core](adr/0008-updating-the-core.md) | `hided/src/core_update.rs`, `hided/src/node_role.rs`, `hided/src/started_cores.rs` |
-| [0009. hided and the WebSocket boundary](adr/0009-hided-websocket-boundary.md) | `hided/src/server.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json` |
+| [0009. hided and the WebSocket boundary](adr/0009-hided-websocket-boundary.md) | `hided/src/server.rs`, `hide-core/src/model/rest_patch.rs`, `hided/src/server/`, `hided/src/node_panes.rs`, `hided/src/pane_auth.rs`, `contracts/hided-ws.schema.json` |
 | [0010. The pane holder](adr/0010-pane-holder.md) | `hide-holder/`, `hide-holder-protocol/`, `vendor/portable-pty/` |
 | [0011. Pane records and reconcile](adr/0011-pane-records-and-reconcile.md) | `hide-kit/src/panes.rs`, `hide-kit/src/panes/`, `hide-holder/src/record.rs` |
 | [0012. The node's holder panes](adr/0012-node-holder-panes.md) | `hide-node/src/terminal/holder.rs`, `hide-node/src/terminal/holder/` |

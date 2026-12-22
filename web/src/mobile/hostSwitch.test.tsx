@@ -6,7 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
+import { freshPage, importAppFirst } from "./testPage";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import type { PhoneAgent, PhoneBot, PhoneMission, PhoneThreadRow } from "./protocol";
 import { notice } from "../../test/notices";
@@ -15,9 +15,7 @@ vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
-importAppFirst(class {});
+importAppFirst();
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -138,12 +136,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
-  vi.resetModules();
 });
 
 /** A fresh page open on computer A, its list drawn, its agent's detail open with words typed in the reply. */
 async function pageOnA() {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   page = connection;
   const { usePhone, patch } = await import("./store");
@@ -249,7 +246,7 @@ it("shows a computer by the name its hello gives, so a phone paired before shows
     { room: A, name: "mac-a.local", protocol: PHONE_PROTOCOL, lastSeen: null },
     { room: B, name: "mac-b.local", protocol: PHONE_PROTOCOL, lastSeen: null },
   ]));
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   page = connection;
   const { App } = await import("./App");
@@ -414,6 +411,41 @@ it("sends the new computer nothing of the old one's uploads or replies, and its 
   expect(inputs(b)[0]!.request_id).not.toBe(inputs(a)[0]!.request_id);
 });
 
+it("reads the new computer's pictures when the old one's was still being read, and asks it for none of the old one's", async () => {
+  const { connection, usePhone, hosts, a, serve } = await pageOnA();
+  const { readPhoneStill } = await import("./stills");
+  usePhone.setState({ pendingInput: null });
+  const asked = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "still_open").map((message) => message.still);
+  // On A: one picture being read and one behind it in line.
+  const old = Promise.allSettled([readPhoneStill("a-1"), readPhoneStill("a-2")]);
+  expect(asked(a)).toEqual(["a-1"]);
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  void readPhoneStill("b-1").catch(() => undefined);
+  expect(asked(b)).toEqual(["b-1"]);
+  expect((await old).map((one) => one.status), "nobody waits on the computer that was left").toEqual(["rejected", "rejected"]);
+});
+
+it("reads a thread of the new computer whose number the old one's was still being read under, and answers a card's press of the old one no", async () => {
+  const { connection, hosts, a, serve } = await pageOnA();
+  const { readThread } = await import("./botThreads");
+  const asked = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
+  readThread(12);
+  const card = connection.phoneAutomationCall({ action: "edit", id: "a1", until: null });
+  expect(asked(a)).toEqual([{ read: { thread: 12 } }]);
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  readThread(12);
+  expect(asked(b)).toEqual([{ read: { thread: 12 } }]);
+  expect(await card).toBe(false);
+});
+
 it("keeps the head and tabs in the app while another computer opened on one of its agents connects, then opens that agent", async () => {
   const { connection, hosts, serve } = await pageOnA();
   await act(async () => connection.closeDetail());
@@ -525,7 +557,7 @@ it("does not say the notifications of the new computer failed when the old one's
 });
 
 it("opens the computer a notification names when the page's own load is still reading", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   page = connection;
   const hosts = await import("./hosts");
@@ -567,7 +599,7 @@ it("opens what a pressed address of the open computer asks in front of its detai
 it.each(["the pairing is read after", "the pairing is read before", "the pairing fails after"] as const)(
   "keeps the notification's computer when %s it is opened, and never sends it the pairing's code",
   async (order) => {
-    vi.resetModules();
+    await freshPage();
     let settle!: (pair: unknown) => void;
     let refuse!: () => void;
     pairing.next = new Promise((resolve, reject) => { settle = resolve; refuse = () => reject(new Error("qr")); });
@@ -599,7 +631,7 @@ it.each(["the pairing is read after", "the pairing is read before", "the pairing
 );
 
 it("sends a computer reached by Back from a pairing page its own credential, never the pairing's code", async () => {
-  vi.resetModules();
+  await freshPage();
   const P = "p".repeat(43);
   pairing.next = Promise.resolve({ v: 2, room: P, noise_key: "n".repeat(43), name: "Mac P", code: "one-time-code" });
   address.search = `?host=${P}&connect=1`;

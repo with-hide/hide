@@ -147,7 +147,7 @@ export type GroupRow = ({ kind: "agent" } & PhoneAgent) | ({ kind: "sleeping" } 
 
 /**
  * `count` is every top row of the group, the folded ones too; `rows` are the rows shown, in the task order across the computer and its
- * devices (`tasks::Standing`), `more` the folded ones behind the group's "더 보기" (쉬는 중's every row, from a computer that cuts by tasks),
+ * devices (`tasks::Standing`), `more` the ones the core folds (쉬는 중's every row, from a computer that cuts by tasks; `rowsShown` says what the phone draws of them),
  * `more_asleep` how many of those sleep.
  */
 export type AgentGroup = { group: GroupId; count: number; rows: GroupRow[]; more?: GroupRow[]; more_asleep?: number };

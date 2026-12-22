@@ -155,7 +155,7 @@ describe("an automation's one thread", () => {
     expect(runShow([reply(1, 0)], sameDay).hidden.size).toBe(0);
   });
 
-  it("marks a thread ↻ for a repeating automation and ◷ with the soonest next time for follow-ups (S15, S17)", () => {
+  it("reads a thread as repeating for a repeating automation, and as one time with the soonest next time for follow-ups (S15, S17)", () => {
     const at = (thread: number, extra: Partial<AutoFacts>) => facts({ thread: { number: thread, bot: "creator", state: "done" }, ...extra });
     const once = (date: string) => ({ kind: "once", date, time: "19:00" }) as AutoFacts["schedule"];
     expect(threadAuto(170, [at(170, {})])).toEqual({ kind: "repeat", next: NOW + 9 * 3_600_000 });
@@ -168,7 +168,7 @@ describe("an automation's one thread", () => {
     expect(whenLine(later, words)).toBe("오늘 00:30에 다시 울려요");
   });
 
-  // #4177 (waits): a wait reads as its condition, with no next time; once it is ◷ and ends with its run, each time ↻; the
+  // #4177 (waits): a wait reads as its condition, with no next time; once it is one time and ends with its run, each time it repeats; the
   // card's 마지막 확인 names when it last woke the thread, unless a report came after.
   it("words a wait's 언제, its mark, its end and when it last woke", () => {
     const wait = (repeat: boolean, extra: Partial<AutoFacts> = {}) => {

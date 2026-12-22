@@ -8,7 +8,8 @@
 //! operator's tailnet (`direct.rs`) when the two share one. The direct door
 //! runs only while a phone is paired or the QR window wants a code; the relay
 //! socket also stays up while a bot connection that joined by the relay or a
-//! live bot invite exists (`bot_relay.rs`, mission-157 D9). In a phone session
+//! live bot invite exists (`bot_relay.rs`, mission-157 D9), or a phone that was
+//! let go has not heard so (`Phones::owes_goodbye`). In a phone session
 //! (`phone.rs`) a phone sees the agent list (`projection.rs`), reads and answers one pane
 //! (`pane.rs`), reads its agent's conversation (`conversation.rs`), and
 //! receives Web Push (`push.rs`). The core knows nothing of
@@ -399,14 +400,19 @@ impl Inner {
         network && self.phone_roads_needed()
     }
 
-    /// Whether the relay socket is needed: phone roads or live bot demand.
+    /// Whether the relay socket is needed: phone roads, live bot demand, or a
+    /// phone that was let go and has not heard it, which only a refusal over
+    /// the link can tell (`Phones::owes_goodbye`). That last one opens no
+    /// direct door and keeps no program running.
     /// Keys are prepared for this demand even before networking is enabled.
     fn relay_socket_needed(
         &self,
         bot_relay_demand: &hide_core::access::BotRelayDemand,
         now_ms: u64,
     ) -> bool {
-        self.phone_roads_needed() || bot_relay_demand.is_live(now_ms)
+        self.phone_roads_needed()
+            || bot_relay_demand.is_live(now_ms)
+            || self.phones.owes_goodbye(now_ms)
     }
 
     /// Whether the relay socket runs for that demand on this host.
@@ -759,6 +765,7 @@ impl Mobile {
                 }));
             }
         }
+        phones.owe_older_goodbyes(settings.relay_keys.is_some(), now_ms());
         let push_mode = settings.push_mode;
         let bot_relay_demand = config.core.bot_relay_demand();
         let look_budget = look_budget::LookBudget::load(store::views_path(&config.state_dir));
@@ -1797,9 +1804,10 @@ impl Mobile {
             .values()
             .map(|phone| phone.phone_id.clone())
             .collect();
-        let revoked = {
+        let (revoked, waited) = {
             let mut inner = self.lock();
-            inner.phones.sweep(now_ms(), &connected)
+            let revoked = inner.phones.sweep(now_ms(), &connected);
+            (revoked, inner.phones.drop_late_goodbyes(now_ms()))
         };
         for phone in &revoked {
             hide_core::diagnostic!(json!({
@@ -1807,7 +1815,7 @@ impl Mobile {
                 "reason": "inactive_7_days", "had_subscription": phone.reachable(),
             }));
         }
-        if !revoked.is_empty() {
+        if !revoked.is_empty() || waited {
             self.roads_changed();
             self.publish();
         }
@@ -1977,7 +1985,7 @@ impl Mobile {
             let mut inner = self.lock();
             inner.inputs.remove(phone_id);
             inner.held.remove(phone_id);
-            let removed = inner.phones.revoke(phone_id);
+            let removed = inner.phones.revoke(phone_id, now_ms());
             if removed.is_some() {
                 inner
                     .notices
@@ -2089,6 +2097,29 @@ impl Mobile {
             Ok(())
         } else {
             Err("revoked")
+        }
+    }
+
+    /// A phone that dialed with `credential` said it read its refusal
+    /// (`phone::refuse`). The relay link may have waited for that alone, and
+    /// ends once this connection closes (`relay::serve_link`).
+    pub(super) fn credential_heard_goodbye(&self, credential: &str) {
+        let heard = self.lock().phones.credential_heard_goodbye(credential);
+        self.goodbye_heard(heard);
+    }
+
+    /// The same of a phone revoked while it was connected.
+    pub(super) fn phone_heard_goodbye(&self, phone_id: &str) {
+        let heard = self.lock().phones.heard_goodbye(phone_id);
+        self.goodbye_heard(heard);
+    }
+
+    fn goodbye_heard(&self, heard: bool) {
+        if heard {
+            hide_core::diagnostic!(json!({
+                "component": "mobile_phone", "kind": "phone.revoke_heard",
+            }));
+            self.roads_changed();
         }
     }
 
@@ -2263,6 +2294,17 @@ impl Mobile {
     pub fn set_viewing(&self, connection: u64, viewing: Option<AgentKey>) {
         if let Some(phone) = self.live().get_mut(&connection) {
             phone.viewing = viewing;
+        }
+        self.announce_viewing();
+    }
+
+    /// The phone on this connection is being refused: it looks at nothing any
+    /// more, though its socket stays until it read why.
+    pub(super) fn stop_viewing(&self, connection: u64) {
+        if let Some(phone) = self.live().get_mut(&connection) {
+            phone.viewing = None;
+            phone.thread = None;
+            phone.usage = false;
         }
         self.announce_viewing();
     }

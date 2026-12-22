@@ -110,6 +110,9 @@ it("says why phones cannot connect in one line over the rows only while the rela
   // With no phone and no QR window the relay is off, which is not a problem to show.
   await set({ relay: { state: "off" }, phones: [] });
   expect(q("[data-mobile-problem]")).toBeNull();
+  // A link that waits to tell a revoked phone so, or carries a bot, is down for no phone either.
+  await set({ relay: { state: "retrying" }, phones: [] });
+  expect(q("[data-mobile-problem]")).toBeNull();
   await unmount();
 });
 

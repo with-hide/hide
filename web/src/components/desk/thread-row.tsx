@@ -109,7 +109,7 @@ function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof 
   // An automation's thread at rest says when it wakes next (S17, `쉬는 중 · 다음 10:00`).
   if (resting !== null && words.tone !== "ask" && words.tone !== "stop") return { ...words, text: words.text ? `${resting} · ${words.text}` : resting };
   const named = row.opener.kind === "connection" ? row.opener.name : row.opener.kind === "operator" ? row.opener.from : undefined;
-  // An automation's thread its ↻ or ◷ already marks says no `자동화가 열었어요` (round-3 정한 것 16).
+  // An automation's thread the bolt already marks says no `자동화가 열었어요` (round-3 정한 것 16).
   const from = row.source ? t("desk.row.from", { place: placeName({ place: row.source, name: named }, t) }) : row.opener.kind === "automation" && !marked ? t("desk.row.byAutomation") : null;
   return from === null ? words : { ...words, text: words.text ? `${from} · ${words.text}` : from };
 }
