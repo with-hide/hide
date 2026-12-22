@@ -289,8 +289,11 @@ fn a_watch_names_the_program_in_the_foreground_and_none_once_the_shell_holds_it(
                 PROTOCOL_VERSION,
                 Instant::now() + HANG_LIMIT,
             ),
-            Ok(Answer::Processes { shell, foreground: Foreground::Known { group, .. } })
-                if group != shell
+            // The shell's child holds the terminal before it becomes cat,
+            // and its facts would name it as the shell it still is
+            // (with-hide/hide#3963).
+            Ok(Answer::Processes { shell, foreground: Foreground::Known { group, members } })
+                if group != shell && members.iter().any(|member| member.name.as_deref() == Some("cat"))
         )
     });
     // cat writes nothing of its own; the terminal's echo of a line typed

@@ -464,6 +464,13 @@ impl WriterLife {
         self.0.flight.dropped();
     }
 
+    /// Whether each typed command it was handed was written, for a test
+    /// that has the holder answer after one.
+    #[cfg(test)]
+    pub(super) fn typed_is_written(&self) -> bool {
+        self.0.flight.written()
+    }
+
     /// Its reader read something the holder sent: every typed write that
     /// had returned when it looked was followed. One load when nothing was
     /// written since.

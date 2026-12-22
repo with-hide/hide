@@ -23,7 +23,7 @@ use hide_node::terminal::holder::RECONCILE_ROUNDS;
 
 use crate::role::GO;
 use crate::support::{
-    Holder, Home, PIDS_FILE, ROLE, Running, current_version, node_theme, pids_in, role_program,
+    HANG_LIMIT, Holder, Home, PIDS_FILE, ROLE, Running, current_version, node_theme, pids_in, role_program,
     shell, source, start_with, wait_until,
 };
 
@@ -430,7 +430,9 @@ fn a_holder_that_fails_after_claim_reports_before_waiting_on_the_records_lock() 
     wait_until("the holder to claim its record", || {
         folder.record("p1").holder.is_some()
     });
-    let held = record::lock(&lock_path, Duration::ZERO)
+    // The holder writes its claim under that lock and lets it go after, so
+    // the lock is waited for (with-hide/hide#4293).
+    let held = record::lock(&lock_path, HANG_LIMIT)
         .unwrap()
         .expect("the test holds the records lock");
     std::fs::write(&release, b"go\n").unwrap();

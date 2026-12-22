@@ -542,6 +542,9 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
     // behind them. More keys than the cap would overflow the writer and make
     // that answer immediate, which is a different path.
     let piece = hide_node_link::terminal::MAX_UNSENT_KEY_BYTES / 8;
+    // The writer gives up on these keys by its own bound, which runs from
+    // here and not from the renewal's ask.
+    let written = Instant::now();
     for _ in 0..8 {
         next.service.type_into(
             KeyTarget::Pane(PANE.to_owned()),
@@ -566,14 +569,13 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
             message: "released".to_owned(),
         });
     }
-    let started = Instant::now();
     let kept = renew_pane(&next.linked, &shell_start(&folder));
     assert!(
         matches!(&kept, Ok(HolderRenewal::Kept { code, .. }) if code == "pane_input_unsettled"),
         "{kept:?}"
     );
     if !released {
-        assert!(started.elapsed() >= Duration::from_secs(4), "it waited");
+        assert!(written.elapsed() >= Duration::from_secs(4), "it waited");
     }
     // A released session's writer is let go a second after its release, its
     // keys not written: the renewal is told that, or waits it out.
