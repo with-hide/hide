@@ -11,7 +11,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { closeStartSheet, editStartSheet, submitStart } from "./connection";
 import { noticeText } from "./protocol";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { selectionOf, startFailure, startProblem } from "./start";
 import { WhereWords, WhoWords } from "./StartWords";
 import { outOfReach, usePhone } from "./store";
@@ -37,12 +37,7 @@ export function StartSheet() {
       }}>
         <SheetTitle className="text-headline">{t("mobile.start.title")}</SheetTitle>
         <SheetDescription className="sr-only">{t("mobile.start.description")}</SheetDescription>
-        {away ? (
-          <p role="status" className="flex items-center gap-md rounded-lg bg-secondary px-md py-sm text-subhead text-subtle-foreground" data-phone-start-unreachable="true">
-            <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-            <span><OfflineText /></span>
-          </p>
-        ) : null}
+        <ConnectionLine box />
         <WhereWords catalog={catalog} selection={selection} choice={sheet.choice} disabled={pending} onChange={(choice) => editStartSheet({ choice })} />
         <textarea
           ref={text}

@@ -1,4 +1,4 @@
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 // One agent's detail on the phone (PRD mobile-companion B24-B28, D-18): the
 // row's head; the agent's conversation from its own transcript, the
 // operator's messages as ❯ blocks and the agent's Markdown at full width, with
@@ -214,11 +214,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         ) : null}
       </PageHead>
       {agent && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
-      {offline ? (
-        <div role="status" className="shrink-0 bg-secondary px-lg py-sm text-subhead text-subtle-foreground" data-phone-unreachable="true">
-          <OfflineText />
-        </div>
-      ) : null}
+      <ConnectionLine className="px-lg" />
       {noteLine}
       {sleep && detail && tab !== "looks" ? (
         <SleepState sleep={sleep} agentKey={detail.key} />

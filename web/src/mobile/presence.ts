@@ -4,10 +4,12 @@ import { ASKS, missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, 
 import { RelaySocket } from "./relaySocket";
 import { Acks, ASKS_ACKS } from "./acks";
 import { awayClock, type Away } from "./link";
-import { keepFrame, type KeptFrame } from "./keptList";
+import { dropFrames, FIRST_LISTS_PING, keepFrame, KEPT_TYPES, type KeptFrame } from "./keptList";
 
 export type Presence = {
   online: boolean;
+  /** It has sent everything it sends at first on this connection, so what is not here it has none of (`overLast`). */
+  whole?: true;
   /** While not `online`, how far the loss has come (`link.ts`); absent once it is known to take no connection (revoked, another protocol). */
   away?: Away;
   /** Its 내 차례 as its core counts it (its notice list's `needs_you`), once its list came. */
@@ -41,7 +43,7 @@ export type Presence = {
 };
 
 /** What a computer's frames say of it, apart from its connection. */
-type Said = Omit<Presence, "online" | "away" | "lastSeen" | "name" | "protocolMismatch" | "revoked">;
+type Said = Omit<Presence, "online" | "whole" | "away" | "lastSeen" | "name" | "protocolMismatch" | "revoked">;
 
 const NO_FRAMES: OwnFrames = { missions: null, automations: null, bots: null };
 
@@ -73,12 +75,18 @@ export function keptPresence(host: PairedHost, kept: readonly KeptFrame[]): Pres
   return said.gathered ? { ...said, online: false, away: "retrying", lastSeen: host.lastSeen } : null;
 }
 
+/** `last` as it stands while nobody watches it, and as the watch starts again: its rows at the first step of a loss (`link.ts`). */
+export function atRest(last: Presence): Presence | null {
+  if (last.protocolMismatch !== undefined) return last;
+  return last.gathered ? { ...last, whole: undefined, online: false, away: "retrying" } : null;
+}
+
 /**
- * What is drawn of a computer: what its connection says now over what it last said, which stands through a short loss and until each
- * frame comes again. One out of reach for good (`unreachable`), let go or of another protocol takes its rows with it (B62).
+ * What is drawn of a computer: what its connection says now over what it last said, which stands through a short loss and until the
+ * computer has said everything it says at first (`whole`). One out of reach for good (`unreachable`), let go or of another protocol takes its rows with it (B62).
  */
 export function overLast(last: Presence | undefined, now: Presence): Presence {
-  if (!last?.gathered || (!now.online && (now.away === undefined || now.away === "unreachable"))) return now;
+  if (!last?.gathered || now.whole || (!now.online && (now.away === undefined || now.away === "unreachable"))) return now;
   const before = last.frames ?? NO_FRAMES;
   const frames = now.frames ? { missions: now.frames.missions ?? before.missions, automations: now.frames.automations ?? before.automations, bots: now.frames.bots ?? before.bots } : before;
   // Not which notices stand (`noticeStanding`): that is the computer's own word of now, never of before.
@@ -110,7 +118,9 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let protocolMismatch: number | undefined;
     let revoked = false;
     let said: Said = {};
-    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...said });
+    let whole = false;
+    const came = new Set<string>();
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...said, ...(whole ? { whole } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     // It asks to be paced like the phone's own session, and confirms what it reads to a computer that does (`acks.ts`).
@@ -124,7 +134,13 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
       heard = Date.now();
       try {
         const frame = JSON.parse(String(event.data)) as ServerFrame;
-        if (frame.type === "hello") { acks.hello(frame); attempt = 0; clock.rest(); lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); }
+        if (frame.type === "hello") { acks.hello(frame); attempt = 0; clock.rest(); lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); ws.send(JSON.stringify({ type: "ping", id: FIRST_LISTS_PING })); }
+        if (frame.type === "pong" && !whole) {
+          whole = true;
+          dropFrames(host, KEPT_TYPES.filter((type) => !came.has(type)));
+          tell();
+        }
+        came.add(frame.type);
         keepFrame(host, frame);
         const before = said;
         said = hears(said, frame);

@@ -527,3 +527,40 @@ it("counts each computer in the 모든 기기 fold by its core's 내 차례, a m
   await unfold();
   expect(container.querySelector(`[data-phone-computer-choice="${MINI.room}"] [data-phone-computer-needs]`)?.textContent).toBe("1");
 });
+
+// mission-177: what another computer last said stands only until it has said everything it says at first (`whole`).
+it("shows another computer's last bots and count until it said everything anew, and none it did not say again", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await render(watch);
+  const needs: Presence["gathered"] = [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }];
+  const bots: Presence["bots"] = [{ id: "hide", name: "Hide", default: true, look: null, unread: false, turn: true }];
+  const tiles = () => container.querySelector("[data-phone-bot-section]")?.getAttribute("data-phone-bot-section") ?? null;
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: needs, bots, whole: true });
+  expect(tiles()).toBe("1");
+  await tell(MINI.room, { online: false, away: "retrying", lastSeen: 1 });
+  await tell(MINI.room, { online: true, lastSeen: 2, gathered: needs });
+  expect(tiles(), "its bots may still be on the way").toBe("1");
+  await tell(MINI.room, { online: true, lastSeen: 2, gathered: needs, whole: true });
+  expect(tiles()).toBeNull();
+});
+
+it("starts another computer's loss over from its rows alone when the app is opened again", async () => {
+  pair(MAC, MINI);
+  const { watch, tell, opened } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }], whole: true });
+  await tell(MINI.room, { online: false, away: "reconnecting", lastSeen: 1 });
+  expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
+  let gone = true;
+  const hides = vi.spyOn(document, "hidden", "get").mockImplementation(() => gone);
+  opened.length = 0;
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  gone = false;
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(opened).toEqual(["맥미니"]);
+  expect(line(MINI.room)).toBeNull();
+  const row = container.querySelector(`[data-phone-gathered="${MINI.room}|mini|mini-ask"]`)!;
+  expect(row.className).not.toContain("opacity");
+  hides.mockRestore();
+});

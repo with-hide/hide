@@ -153,16 +153,42 @@ it("keeps a page the address asked for waiting when the kept list is from before
   expect(q('[data-phone-tabs="missions"]')).toBeNull();
 });
 
-it("drops a kept frame its computer no longer sends", async () => {
+const USAGE = { type: "usage", preferences: { pinned: [], hidden: [] }, agents: [] };
+const AUTOMATIONS = { type: "automations", items: [], zone: "UTC" };
+const PONG = { type: "pong", id: 0 };
+
+it("lets go of what the computer did not say again once it said everything it says at first, on the screen and on disk", async () => {
+  const { readList } = await import("./keptStore");
   const first = await load();
   await first.greet();
-  await first.serve(agents(agent("결제 수정")), { type: "automations", items: [], zone: "UTC" }, NOTICES);
+  await first.serve(agents(agent("결제 수정")), AUTOMATIONS, NOTICES, USAGE);
   await leave();
   const again = await load();
-  expect(again.store.usePhone.getState().automations).toEqual([]);
+  const held = () => { const { automations, usage, groups, unheard } = again.store.usePhone.getState(); return { automations: automations !== null, usage: usage !== null, groups: groups !== null, unheard: [...unheard].sort() }; };
+  expect(held()).toEqual({ automations: true, usage: true, groups: true, unheard: ["agents", "automations", "notices", "usage"] });
   await again.greet();
+  // Asked right behind the hello, so its answer comes behind the first lists.
+  expect(again.socket.sent.map((text) => JSON.parse(text) as object)).toContainEqual({ type: "ping", id: 0 });
   await again.serve(agents(agent("결제 수정")), NOTICES);
-  expect(again.store.usePhone.getState()).toMatchObject({ automations: null, fromKept: [] });
+  expect(held(), "nothing goes while its first lists may still be coming").toMatchObject({ automations: true, usage: true });
+  await again.serve(PONG);
+  expect(held()).toEqual({ automations: false, usage: false, groups: true, unheard: [] });
+  await leave();
+  expect((await readList({ room: A, credential: "credential-a" })).map((text) => (JSON.parse(text) as { type: string }).type).sort()).toEqual(["agents", "notices"]);
+});
+
+it("treats what stood before a loss the same: a computer that comes back with no usage keeps none on the screen", async () => {
+  const page = await load();
+  await page.greet();
+  await page.serve(agents(agent("결제 수정")), NOTICES, USAGE, PONG);
+  const { usePhone } = page.store;
+  await act(async () => { page.socket.readyState = 3; page.socket.onclose?.(); });
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2), { timeout: 3_000 });
+  expect(usePhone.getState().usage, "it stands while the connection is being made").not.toBeNull();
+  const next = FakeSocket.all[1]!;
+  next.readyState = 1;
+  await act(async () => { next.onopen?.(); for (const frame of [HELLO, agents(agent("결제 수정")), NOTICES, PONG]) next.onmessage?.({ data: JSON.stringify(frame) }); });
+  expect(usePhone.getState()).toMatchObject({ connected: true, usage: null, unheard: [] });
 });
 
 it.each(["removed on this phone", "refused by the computer"])("keeps nothing of a computer %s", async (how) => {

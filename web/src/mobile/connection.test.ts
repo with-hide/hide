@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { pairOn, pairingPage } from "./pairingPage";
+import { openPairing, pairOn, pairingPage } from "./pairingPage";
 
 // The phone's session with hided, its socket and the clock substituted (the
 // pairing page's stand-in, pairingPage.ts): what a half-open session to a
@@ -163,6 +163,19 @@ it("counts a loss only while the page is looked at, so coming back never opens o
   // Left again while the line stood, it comes back to the dot.
   setVisibility("hidden");
   expect(usePhone.getState().away).toBe("retrying");
+});
+
+it("counts nothing on a pairing page that waits for its press, however often the app is left and opened", async () => {
+  vi.resetModules();
+  const connection = await import("./connection");
+  current = connection;
+  const { usePhone } = await import("./store");
+  await openPairing(connection);
+  setVisibility("hidden");
+  setVisibility("visible");
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(usePhone.getState()).toMatchObject({ screen: "pair", away: "retrying" });
+  expect(FakeSocket.all).toHaveLength(0);
 });
 
 it("says a computer that takes no phones is off at once, since it said so itself", async () => {

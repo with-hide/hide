@@ -18,7 +18,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { delegatePrompt } from "../prDelegate";
 import { closeDelegate, editDelegate, fillDelegatePrompt, readFeedbackAgain, submitDelegate } from "./connection";
 import { AgentChoice } from "./AgentChoice";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { Field } from "./parts";
 import { prOf } from "./prModel";
 import { noticeText } from "./protocol";
@@ -55,12 +55,7 @@ export function PrDelegateSheet() {
       <SheetContent side="bottom" className="phone-safe-bottom max-h-full gap-md overflow-y-auto rounded-t-xl px-lg pt-lg pb-lg" data-phone-pr-delegate-sheet={pr?.key} onOpenAutoFocus={(event) => event.preventDefault()}>
         <SheetTitle className="text-headline">{t("prWork.delegateTitle", pullWords({ number, reference }))}</SheetTitle>
         <SheetDescription className="line-clamp-2 break-words text-body text-muted-foreground">{title}</SheetDescription>
-        {away ? (
-          <p role="status" className="flex items-center gap-md rounded-lg bg-secondary px-md py-sm text-subhead text-subtle-foreground" data-phone-unreachable="true">
-            <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-            <span><OfflineText /></span>
-          </p>
-        ) : null}
+        <ConnectionLine box />
         <Field label={t("issue.worktreeBranch")}>
           <Input
             mono

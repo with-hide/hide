@@ -194,6 +194,16 @@ describe("a computer's last list", () => {
     expect(await lists()).toEqual([]);
   });
 
+  it("starts empty when the same computer is paired anew, and one kind goes when it is kept no more", async () => {
+    await store.keepList(A, LIST);
+    await store.startKeeping(A.room);
+    expect(await lists()).toEqual([]);
+    const anew = { ...A, credential: "new" };
+    await store.keepList(anew, LIST);
+    await store.keepList(anew, [{ type: "missions", text: null }]);
+    expect(await store.readList(anew)).toEqual([LIST[0]!.text]);
+  });
+
   it("goes when its computer is not among the saved ones as the app opens", async () => {
     await store.keepList(A, LIST);
     await store.sweepKept(["room-b"]);

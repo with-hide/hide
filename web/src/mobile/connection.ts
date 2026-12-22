@@ -45,10 +45,10 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
-import { keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
+import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
 import { awayClock } from "./link";
 import { openWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
@@ -352,8 +352,14 @@ function connect(): void {
       credential = frame.credential;
       storeCredential(frame.credential);
     }
-    if (frame.type === "pong") return;
     const by = keptBy();
+    if (frame.type === "pong") {
+      if (frame.id === FIRST_LISTS_PING) {
+        const gone = dropUnheard();
+        if (by) dropFrames(by, gone);
+      }
+      return;
+    }
     if (by) keepFrame(by, frame);
     if (frame.type === "hello") {
       acks.hello(frame);
@@ -373,6 +379,8 @@ function connect(): void {
         watch.silentLimit = typeof frame.silent_limit_ms === "number" && frame.silent_limit_ms > 0 ? frame.silent_limit_ms : null;
       }
       applyFrame(frame);
+      // Something from before this connection stands: the answer says when all of it has been said anew or is gone.
+      if (usePhone.getState().unheard.length > 0) send({ type: "ping", id: FIRST_LISTS_PING });
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.
       if (frame.attachments === true) uploadsConnected();
       else dropFiles();
@@ -1803,9 +1811,10 @@ function listenToPage(): void {
     }
     directMayRetry();
     wake();
-    if (!stopped && !usePhone.getState().connected) clock.lost();
+    // Only while a connection is being made: a page that waits for a press, as a pairing does before 연결, has lost nothing.
+    if (socket && !usePhone.getState().connected) clock.lost();
   });
-  window.addEventListener("pagehide", () => { writeKept(); stop(); });
+  window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
   // Back and forward between computers this page switched to in place follow the address as a load of it would.
   window.addEventListener("popstate", () => {
@@ -1938,6 +1947,7 @@ async function keptHost(room: string | null): Promise<{ host: PairedHost; kept: 
 export function stop(): void {
   stopped = true;
   clock.rest();
+  writeKept();
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   clearSleepTimer();

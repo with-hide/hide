@@ -276,17 +276,17 @@ export function listKept(by: KeptBy): Promise<KeptRow[]> {
 const readHeads = async (): Promise<Head[]> =>
   (await within<Head[]>("readonly", (heads, _bodies, answer) => { heads.getAll().onsuccess = (event) => answer((event.target as IDBRequest<Head[]>).result); })) ?? [];
 
-/** Keeps each frame of a computer's list under its type, sealed, in place of the one before it. */
-export function keepList(by: KeptBy, frames: readonly { type: string; text: string }[]): Promise<void> {
+/** Keeps each frame of a computer's list under its type, sealed, in place of the one before it; one with no `text` is kept no more. */
+export function keepList(by: KeptBy, frames: readonly { type: string; text: string | null }[]): Promise<void> {
   const at = Date.now();
   return inTurn(async () => {
     if (ended.has(by.room)) return;
     const keys = await keysOf(by);
-    const records = await Promise.all(frames.map(async ({ type, text }): Promise<List> => {
+    const records = await Promise.all(frames.map(async ({ type, text }): Promise<string | List> => {
       const record = { id: await named(keys, `list\n${type}`), room: by.room, at };
-      return { ...record, list: await seal(keys, boundTo("list", record), encoder.encode(text)) };
+      return text === null ? record.id : { ...record, list: await seal(keys, boundTo("list", record), encoder.encode(text)) };
     }));
-    await within<void>("readwrite", (_heads, _bodies, _answer, lists) => { for (const record of records) lists.put(record); });
+    await within<void>("readwrite", (_heads, _bodies, _answer, lists) => { for (const record of records) if (typeof record === "string") lists.delete(record); else lists.put(record); });
   }, undefined);
 }
 

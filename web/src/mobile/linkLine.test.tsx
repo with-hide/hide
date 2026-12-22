@@ -58,7 +58,7 @@ it.each<[string, () => ReactNode]>([
 it("the start sheet says it only once it lasts", async () => {
   patch({ startSheet: { ...CLOSED_SHEET, open: true } });
   await act(async () => root.render(<><PhoneLanguageBoundary /><StartSheet /></>));
-  const line = () => document.querySelector("[data-phone-start-unreachable]")?.textContent ?? null;
+  const line = () => document.querySelector("[data-phone-start-sheet] [data-phone-unreachable]")?.textContent ?? null;
   await act(async () => patch({ connected: false, away: "retrying" }));
   expect(line()).toBeNull();
   await act(async () => patch({ away: "reconnecting" }));

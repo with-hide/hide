@@ -885,7 +885,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await sheet.locator('[data-phone-start-text="true"]').fill("오프라인 초안");
     await phoneContextA.setOffline(true);
     const reconnect = relay.cutPhones();
-    await expect(sheet.locator('[data-phone-start-unreachable="true"]')).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.locator('[data-phone-unreachable="true"]')).toBeVisible({ timeout: 30_000 });
     await expect(sheet.locator('[data-phone-start-submit="true"]')).toBeDisabled();
     await expect(sheet.locator('[data-phone-start-text="true"]')).toHaveValue("오프라인 초안");
     await screenshot(phone, "mobile-phone-start-offline");

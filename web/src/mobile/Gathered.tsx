@@ -26,7 +26,7 @@ import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostS
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { OtherRowMissions } from "./rowMissions";
 import { keptFrames } from "./keptList";
-import { keptPresence, overLast, watchHost, type Presence } from "./presence";
+import { atRest, keptPresence, overLast, watchHost, type Presence } from "./presence";
 import { botAskTag, GROUP_TITLE, keyTag, ownCount, type GroupId, type PhoneNotices } from "./protocol";
 import { SectionHead } from "./layout";
 import { patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
@@ -166,23 +166,28 @@ export function usePresences(hosts: readonly ConnectableHost[], activeRoom: stri
   useEffect(() => {
     const others = latest.current.filter((host) => host.room !== activeRoom);
     let live = true;
-    // What they last said is not what they say now: it stands as a kept list does until each says its own.
-    setPresence((all) => Object.fromEntries(others.flatMap((host) => {
-      const last = all[host.room];
-      return last?.gathered ? [[host.room, { ...last, online: false, away: "retrying" as const }]] : [];
+    // What they last said is not what they say now, nor how long they have been away what the person has waited: each stands as a kept
+    // list does until it says its own, from when nobody looks and again as the watch starts.
+    const rest = () => setPresence((all) => Object.fromEntries(others.flatMap((host) => {
+      const last = all[host.room] && atRest(all[host.room]!);
+      return last ? [[host.room, last]] : [];
     })));
-    for (const host of others) {
-      if (enabled) void keptFrames(host).then((frames) => {
-        const kept = keptPresence(host, frames);
-        if (live && kept) setPresence((all) => ({ ...all, [host.room]: all[host.room] ? overLast(kept, all[host.room]!) : kept }));
-      });
-    }
+    const recall = () => {
+      for (const host of others) {
+        void keptFrames(host).then((frames) => {
+          const kept = keptPresence(host, frames);
+          if (live && kept) setPresence((all) => ({ ...all, [host.room]: all[host.room] ? overLast(kept, all[host.room]!) : kept }));
+        });
+      }
+    };
     let stops: (() => void)[] = [];
     const renamed = new Set<string>();
     const stop = () => { for (const close of stops) close(); stops = []; };
     const follow = () => {
       stop();
+      rest();
       if (document.hidden || !enabled) return;
+      recall();
       stops = others.map((host) => watch(host, (next) => {
         if (next.revoked) {
           void hostStore().revoke(host.room).catch((error: unknown) => console.warn("phone.revoke_failed", { room: host.room, error: String(error) }));

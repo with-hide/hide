@@ -11,7 +11,7 @@ import { outOfReach, usePhone } from "./store";
 /** The kept Views, newest first, while the computer is out of reach and sent no list since this page opened; nothing otherwise. */
 export function KeptLooks() {
   const { t } = useInterfaceTranslation();
-  const alone = usePhone((s) => outOfReach(s) && (s.groups === null || s.fromKept.includes("agents")));
+  const alone = usePhone((s) => outOfReach(s) && (s.groups === null || s.unheard.includes("agents")));
   const room = usePhone((s) => s.room);
   const [kept, setKept] = useState<KeptRow[]>([]);
   useEffect(() => {
