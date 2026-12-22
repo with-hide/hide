@@ -26,14 +26,19 @@ const QUESTIONS: usize = 6000;
 /// How many single questions follow the burst, each told on its own.
 const LATER: usize = 20;
 
-/// A holder whose program, once told (step 1), asks [`QUESTIONS`] questions
-/// and says `asked`, then at each later step asks one more and says
-/// `again-<step>`; its writes to the program are held until the file it
-/// answers exists.
+/// A holder whose program asks one question and says `ready`, once told
+/// (step 1) asks [`QUESTIONS`] questions and says `asked`, then at each later
+/// step asks one more and says `again-<step>`; its writes to the program are
+/// held until the file it answers exists.
+///
+/// The first answer waits from before the burst, so the refusals are one run
+/// until the writes go on: a holder that read more of the burst at once than
+/// fits, with nothing waiting, would refuse that much, take what it read next
+/// and refuse again (with-hide/hide#3310).
 fn questioning(home: &Home) -> (Script, Holder, PathBuf) {
     let mut burst = QUESTION.repeat(QUESTIONS);
     burst.extend_from_slice(b"asked");
-    let mut steps = vec![b"ready".to_vec(), burst];
+    let mut steps = vec![first_question(), burst];
     for step in 2..2 + LATER {
         let mut one = QUESTION.to_vec();
         one.extend_from_slice(format!("again-{step}").as_bytes());
@@ -44,6 +49,12 @@ fn questioning(home: &Home) -> (Script, Holder, PathBuf) {
     let hold: OsString = release.clone().into();
     let holder = script.start_with(home, &[(HOLD_WRITES, &hold)]);
     (script, holder, release)
+}
+
+/// What the program says before its burst: a question of its own, whose
+/// answer waits once `ready` is drawn.
+pub fn first_question() -> Vec<u8> {
+    [QUESTION, b"ready"].concat()
 }
 
 /// Lets the writes go on, then asks one question at a time until `resumed`
@@ -121,6 +132,7 @@ fn answers_past_their_bound_are_refused_and_told_to_a_node_that_accepts_notices(
         connection.welcome.sends,
         vec![Capability::Screen, Capability::Notices]
     );
+    connection.wait_for_text("ready");
     script.go(1);
     let refused = connection.wait_notice(|notice| notice.reason == NoticeReason::AnswersRefused);
     assert_eq!(refused.count, 1, "{refused:?}");
@@ -151,6 +163,7 @@ fn a_node_that_does_not_accept_notices_is_sent_none() {
     let (script, holder, release) = questioning(&home);
     let mut connection: Connection = holder.open();
     assert_eq!(connection.welcome.sends, vec![Capability::Screen]);
+    connection.wait_for_text("ready");
     script.go(1);
     refused_logged(&holder, &mut connection);
     connection.wait_for_text("asked");

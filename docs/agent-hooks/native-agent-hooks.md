@@ -44,6 +44,7 @@ Grok fails open on everything but a refusal, so its hook prints nothing on those
 A failure goes to the guard's log, never to the agent (B5).
 
 The count is the same per-pane record and the same report to the core as Claude Code's (above), changed under an exclusive lock on `panes.lock` in the hooks' records folder (private to the account), so subagents started in parallel are all counted, and a lock not taken within one second is written down as the pane's last report failure.
+An update never empties the record before it writes it: ext4 sends such a file to the disk as it is closed and the next update waits for that, so on a machine whose disk was busy parallel starts ran out of that second and were not counted (with-hide/hide#3292).
 A subagent start adds one working, a subagent stop moves one from working to done.
 Grok's `Stop` from inside a subagent leaves the count alone, and the main session's `Stop` sets working to the number of `subagent` entries in `backgroundTasks`, so a background subagent stays counted past the turn and its own `SubagentStop` ends it (D-06); a payload that is cut off or unreadable leaves the count alone.
 The core judges a Grok pane instrumented by that agent's hook piece in the kit (`hide_core::agent_hooks::kit_hook_status` for the agent's `HookDialect`, as for Pi's and omp's extension), not by a Claude Code or Codex component.
