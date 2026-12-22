@@ -2204,6 +2204,8 @@ impl LabelWorker {
             record.wake_read(),
             record.turn_ended(),
             record.answered_calls(),
+            record.continued_elsewhere(),
+            record.continued_in().map(str::to_owned),
         );
         let lost_before = record
             .turns
@@ -2219,6 +2221,8 @@ impl LabelWorker {
             record.wake_read(),
             record.turn_ended(),
             record.answered_calls(),
+            record.continued_elsewhere(),
+            record.continued_in().map(str::to_owned),
         ) != waited;
         // The read the turn's end was owed landed. The read moved `turns_seq`
         // to the state it was owed for, so the release is published with it.

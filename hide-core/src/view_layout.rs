@@ -1375,6 +1375,7 @@ mod tests {
             name: "Agent".into(),
             profile: None,
             thread: None,
+            proved_terminal: None,
         };
         layout.display_mut(&marked).unwrap().opener = Some(opener.clone());
         assert!(layout.repair().is_empty(), "the move says nothing");

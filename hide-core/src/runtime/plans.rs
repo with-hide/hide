@@ -1079,7 +1079,10 @@ impl Runtime {
     /// plan waiting for review and the questions it put to the operator
     /// that still wait. One question holds the row, the one asked
     /// first; the others are counted behind it (D-13). The open questions
-    /// are also carried on the row whatever it does, for its `?N`.
+    /// are also carried on the row whatever it does, for its `?N`. A session
+    /// whose conversation went on in its agent's background asks nothing
+    /// here: the operator answers it there, and only a turn of this session
+    /// would close its question.
     fn lay_reviews_on(
         &mut self,
         device: &str,
@@ -1098,7 +1101,11 @@ impl Runtime {
                     Asked::Session(asked) => session.as_ref() == Some(asked),
                     Asked::Pane(pane) => *pane == agent.pane_id,
                 })
-                .filter(|(_, since, subject, _)| open_ask_stands(agent, subject, *since))
+                .filter(|(_, since, subject, _)| {
+                    open_ask_stands(agent, subject, *since)
+                        && !(matches!(subject, AskSubject::OpenAsk { .. })
+                            && self.row_in_background(device, agent))
+                })
                 .collect();
             agent.open_asks = session.as_ref().and_then(|session| {
                 let items: Vec<OpenAskSnapshot> = mine

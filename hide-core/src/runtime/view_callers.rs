@@ -72,9 +72,10 @@ impl Runtime {
                 .map_or(Place::Shelf, Place::Tray),
             Caller::Pane(pane) if self.pane_opener(pane).is_ok() => Place::Shelf,
             Caller::Pane(_) => self.front_place(key),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => {
-                self.front_place(key)
-            }
+            Caller::Checkout { .. }
+            | Caller::Access { .. }
+            | Caller::Desk { .. }
+            | Caller::Background { .. } => self.front_place(key),
         }
     }
 
@@ -89,7 +90,7 @@ impl Runtime {
                 self.front_workspace_key().as_ref() == Some(key)
                     && self.operator_pane(&key.0) == Some(pane)
             }
-            Caller::Checkout { .. } | Caller::Access { .. } => false,
+            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Background { .. } => false,
         }
     }
 

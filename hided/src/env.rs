@@ -659,6 +659,8 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
     // session whose supervisor runs outside that pane is bound by its folder
     // instead (`pane_auth::attest_bootstrap`). A process that names a pane
     // is never an outside program, so it never runs as a bot's key (B19).
+    // Its Workspace commands name the session beside the pane
+    // (`workspace_cli::view_request`), which says whose their Views are.
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {
