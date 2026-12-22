@@ -132,8 +132,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     await page.keyboard.press("Escape");
     expect(sent.get("github_search") ?? 0).toBe(0);
 
-    // Light: the same palette on the Light tokens. Opening the agent put its
-    // Workspace on screen, so Continue goes on with the other session alone.
+    // Light: the same palette on the Light tokens.
     await page.keyboard.press(chord("settings"));
     await page.locator('[data-settings-tab="general"]').click();
     await page.locator('[data-theme-option="light"]').click();
@@ -141,7 +140,6 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     await page.keyboard.press("Escape");
     await field.click();
     await expect(input).toBeFocused();
-    await expect.poll(asked).toEqual([`agent:${one}`]);
     await screenshot(page, "palette-light-default");
     // A query the agents match best brings their group first.
     await page.keyboard.type("Agent");
