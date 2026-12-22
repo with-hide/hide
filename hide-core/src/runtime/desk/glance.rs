@@ -99,7 +99,6 @@ impl Runtime {
             profile: None,
             thread,
             proved_terminal: None,
-            proved_terminal: None,
         }
     }
 

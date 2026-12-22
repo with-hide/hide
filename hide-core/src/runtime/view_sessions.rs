@@ -648,7 +648,6 @@ mod tests {
             profile: None,
             thread: None,
             proved_terminal: None,
-            proved_terminal: None,
         }
     }
 
