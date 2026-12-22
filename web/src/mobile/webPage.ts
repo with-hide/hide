@@ -25,7 +25,7 @@ function openOutside(address: string): void {
 
 /** The iPhone app's own browser stands over the page. */
 let over = false;
-/** The person left the app from that browser, which Capacitor tells the page (`pause`, `resume`): the page itself stays hidden. */
+/** The person left the app from that browser, which the app tells the page (`pause`, `resume`): the page itself stays hidden. */
 let left = false;
 
 /**

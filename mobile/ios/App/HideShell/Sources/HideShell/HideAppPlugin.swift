@@ -40,6 +40,14 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
         observers += [Notification.Name.hidePairLinkArrived, .hidePushOpenArrived].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.web?.dismiss(animated: true) }
         }
+        // Capacitor tells the page that the app left the front and came back (`pause`, `resume`) only while the page's view
+        // is in a window, which it is not under a web page.
+        observers += [(UIApplication.didEnterBackgroundNotification, "pause"), (UIApplication.willEnterForegroundNotification, "resume")].map { name, event in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.web != nil, self.bridge?.viewController?.viewIfLoaded?.window == nil else { return }
+                self.bridge?.triggerDocumentJSEvent(eventName: event)
+            }
+        }
     }
 
     deinit {
