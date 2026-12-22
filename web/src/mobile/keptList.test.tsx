@@ -158,20 +158,19 @@ it("keeps what stands under the head through a launch, and closes notifications 
   const first = await load();
   await first.greet();
   await first.serve({ type: "meta", push_mode: "off", other_phones: 2 }, agents(agent("결제 수정")), NOTICES, { type: "pong", id: 0 });
-  const line = () => q("header")!.textContent;
-  const before = line();
-  expect(before).toMatch(/2/);
+  const others = () => q("header")!.textContent!.includes("2 other phones connected");
+  expect(others()).toBe(true);
   await leave();
   closeStale.mockClear();
 
   const again = await load();
-  expect(line()).toBe(before);
+  expect(others()).toBe(true);
   await again.greet();
-  expect(line()).toBe(before);
+  expect(others()).toBe(true);
   await again.serve(agents(agent("결제 수정")), NOTICES);
   expect(closeStale).toHaveBeenCalled();
   await again.serve({ type: "meta", push_mode: "off", other_phones: 0 });
-  expect(line()).not.toBe(before);
+  expect(others()).toBe(false);
 });
 
 const BOTS = { type: "bots", bots: [], rows: [], omitted: 0 };
