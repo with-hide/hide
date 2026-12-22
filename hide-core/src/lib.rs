@@ -71,6 +71,7 @@ pub mod local_issues;
 pub mod memory_command;
 pub mod memory_hook;
 mod memory_pressure;
+pub mod minute;
 pub mod mission_criteria;
 pub mod mission_events;
 mod mission_health;
@@ -113,6 +114,8 @@ mod split_tree;
 mod start_claim;
 mod start_prompt;
 pub mod store_command;
+#[cfg(test)]
+mod stored_state_tests;
 pub mod suggestions;
 pub mod tasks;
 mod terminal_attachments;
