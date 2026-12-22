@@ -2,27 +2,48 @@
 //! their pane (Claude Code's `/bg` or `←`, with-hide/hide#4066).
 //!
 //! Claude Code does not say which background session a pane shows, so Hide
-//! does not follow the conversation there (operator decision 2026-12-16):
-//! the registration of the session a read found moved is in its agent's
-//! background, and every surface asks [`AgentsInBackground::holds`], the one
-//! decision: its life (`coordination::life`), a letter to it, a bell into its
-//! pane, `hide agent end` and the pane's header
+//! types nothing for such an agent into its pane (operator decision
+//! 2026-12-16): the registration of the session a read found moved is in its
+//! agent's background, and every surface asks [`AgentsInBackground::holds`],
+//! the one decision: its life (`coordination::life`), a letter to it, a bell
+//! into its pane, `hide agent end` and the pane's header
 //! (docs/delivery/commands.md, An agent in its background).
+//!
+//! The moved session's file does name the background session its conversation
+//! went on in, and that session is the pane's agent's still (operator
+//! decision 2026-12-23): the pane's conversation is read from it
+//! ([`AgentsInBackground::went_on_in`]), and a View its commands open is that
+//! agent's ([`Runtime::view_caller`]). Which pane a command's process
+//! descends from says nothing of that: Claude Code's one supervisor runs every
+//! background session under the pane that started it first, with that pane's
+//! environment.
 
-use std::collections::{BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::delivery::Actor;
 use crate::labels::overlay::LabelOverlay;
+use crate::workspace_control::{Caller, checkout_caller_id};
 
 use super::Runtime;
 
-/// By machine, each pane, as an actor names it, with the digest of the
-/// session whose last read found the conversation went on elsewhere
+/// By machine, each pane, as an actor names it, with the session whose last
+/// read found the conversation went on elsewhere
 /// (`LabelOverlay::continued_elsewhere`). Each machine's observation pass
 /// lays its own, so it holds at most one entry per pane of each machine, and
 /// a machine's entries go with its connection.
 #[derive(Debug, Default)]
-pub(crate) struct AgentsInBackground(HashMap<String, BTreeSet<(String, String)>>);
+pub(crate) struct AgentsInBackground(HashMap<String, BTreeMap<String, Moved>>);
+
+/// A pane's session whose conversation went on in a background session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Moved {
+    /// The digest of the pane's own session.
+    session: String,
+    /// The background session it went on in; none from a read that did not
+    /// name it.
+    into: Option<String>,
+}
 
 impl AgentsInBackground {
     /// Whether the conversation of `session` in `pane` of `device` moved to
@@ -32,11 +53,23 @@ impl AgentsInBackground {
     /// session its last read found moved; one that reports another session
     /// runs another conversation, which no read found moved.
     pub(crate) fn holds(&self, device: &str, pane: &str, session: Option<&str>) -> bool {
-        self.0.get(device).is_some_and(|moved| {
-            moved.iter().any(|(moved_pane, moved_session)| {
-                moved_pane == pane && session.is_none_or(|session| moved_session == session)
-            })
-        })
+        self.moved(device, pane)
+            .is_some_and(|moved| session.is_none_or(|session| moved.session == session))
+    }
+
+    /// The background session the conversation `session` of `pane` went on
+    /// in, while it is there.
+    pub(super) fn went_on_in(&self, device: &str, pane: &str, session: &str) -> Option<&str> {
+        self.moved(device, pane)
+            .filter(|moved| {
+                crate::engine::tokens::session_digest(session).as_ref() == Some(&moved.session)
+            })?
+            .into
+            .as_deref()
+    }
+
+    fn moved(&self, device: &str, pane: &str) -> Option<&Moved> {
+        self.0.get(device)?.get(pane)
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -56,13 +89,17 @@ impl Runtime {
     /// once.
     pub(super) fn lay_agents_in_background(&mut self, device: &str, labels: Option<&LabelOverlay>) {
         let node = self.node.as_str();
-        let moved: BTreeSet<(String, String)> = labels
+        let moved: BTreeMap<String, Moved> = labels
             .into_iter()
             .flat_map(LabelOverlay::continued_elsewhere)
-            .filter_map(|(pane, session)| {
+            .filter_map(|(pane, session, into)| {
                 let pane =
                     crate::address::pane_for_caller(crate::address::Reader::On(node), device, pane);
-                Some((pane, crate::engine::tokens::session_digest(session)?))
+                let moved = Moved {
+                    session: crate::engine::tokens::session_digest(session)?,
+                    into: into.map(str::to_owned),
+                };
+                Some((pane, moved))
             })
             .collect();
         let before = self
@@ -71,11 +108,15 @@ impl Runtime {
             .get(device)
             .cloned()
             .unwrap_or_default();
-        for (pane, _) in moved.difference(&before) {
+        let held = |of: &BTreeMap<String, Moved>, pane: &str, moved: &Moved| {
+            of.get(pane)
+                .is_some_and(|other| other.session == moved.session)
+        };
+        for (pane, _) in moved.iter().filter(|(pane, m)| !held(&before, pane, m)) {
             crate::diagnostic!(serde_json::json!({"component": "delivery",
                 "kind": "agent.in_background", "device": device, "pane_id": pane}));
         }
-        for (pane, _) in before.difference(&moved) {
+        for (pane, _) in before.iter().filter(|(pane, m)| !held(&moved, pane, m)) {
             crate::diagnostic!(serde_json::json!({"component": "delivery",
                 "kind": "agent.back_from_background", "device": device, "pane_id": pane}));
         }
@@ -83,6 +124,89 @@ impl Runtime {
             self.agents_in_background.forget(device);
         } else {
             self.agents_in_background.0.insert(device.to_owned(), moved);
+        }
+    }
+
+    /// Whether the conversation `row` of `device` runs went on in its agent's
+    /// background, so what its session asked is answered there and nothing
+    /// written in this session can close it.
+    pub(super) fn row_in_background(
+        &self,
+        device: &str,
+        row: &crate::model::SidebarAgentSnapshot,
+    ) -> bool {
+        let pane = crate::address::pane_for_caller(
+            crate::address::Reader::On(self.node.as_str()),
+            device,
+            &row.pane_id,
+        );
+        row.lineage_session.as_deref().is_some_and(|session| {
+            self.agents_in_background
+                .holds(device, &pane, Some(session))
+        })
+    }
+
+    /// Whose a Workspace command's Views are, as a caller id: the caller as
+    /// the daemon proved it, but for a command a background session ran
+    /// ([`Caller::Background`]), whose process says only which pane's agent
+    /// started its supervisor. Its Views are those of the agent whose
+    /// conversation that session is, and nobody's when no pane's is.
+    pub(super) fn view_caller<'a>(
+        &self,
+        device: &str,
+        checkout: &str,
+        caller_id: &'a str,
+    ) -> Cow<'a, str> {
+        let Caller::Background { session, proved } = Caller::parse(caller_id) else {
+            return Cow::Borrowed(caller_id);
+        };
+        let pane = match Caller::parse(proved) {
+            Caller::Pane(pane) => Some(pane),
+            _ => None,
+        };
+        match self.conversation_pane(device, pane, session) {
+            Some(pane) => Cow::Owned(pane),
+            None => Cow::Owned(checkout_caller_id("background", checkout)),
+        }
+    }
+
+    /// The pane of `device` whose agent's conversation is `session`, a
+    /// background session: the pane whose session went on in it, or that
+    /// reports it as its own; `proved`, the pane the caller's process
+    /// descends from, before another that holds it too.
+    fn conversation_pane(
+        &self,
+        device: &str,
+        proved: Option<&str>,
+        session: &str,
+    ) -> Option<String> {
+        let mut holders = self.machine_agents(device).iter().filter(|row| {
+            row.session_id.as_deref() == Some(session)
+                || self
+                    .agents_in_background
+                    .moved(device, &row.pane_id)
+                    .is_some_and(|moved| moved.into.as_deref() == Some(session))
+        });
+        let first = holders.next()?;
+        Some(
+            holders
+                .chain([first])
+                .find(|row| Some(row.pane_id.as_str()) == proved)
+                .unwrap_or(first)
+                .pane_id
+                .clone(),
+        )
+    }
+
+    /// The session of the pane the daemon proved `caller_id`'s command by;
+    /// none for a caller in no pane.
+    pub(super) fn proved_scope(
+        &self,
+        caller_id: &str,
+    ) -> Option<crate::view_feedback::SessionScope> {
+        match Caller::parse(caller_id).proved() {
+            Caller::Pane(pane) => self.session_scope_of_pane(pane),
+            _ => None,
         }
     }
 

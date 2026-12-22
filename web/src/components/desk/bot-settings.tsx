@@ -1,5 +1,5 @@
 import { MinusIcon, PlusIcon } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
 import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
@@ -29,11 +29,11 @@ const NO_PROJECT = "none";
 /**
  * The bot settings (PRD Hide Bot 2 D-09, B4, B6, B8, B9, B29; drawings ⑤ and ⑪), standing at the room's right where
  * 개요, a thread or a session does, under `‹ 개요`, which goes back (Escape does not): the name with its count, the face
- * (the animal and tile colour picked, a picture, or the ones the name gives), the agent and model a new post takes,
- * the project the bot works in (`일하는 프로젝트`: where it starts and what its threads belong to), the words always
- * added and the Memory switch, then `봇 지우기…` (dimmed with its reason for the default bot) and the one primary
- * action. A refusal is said under the fields; they stay until the core takes the save. Drawn from props: the caller
- * owns the core calls (`BotSettingsPanel`).
+ * (the animal and tile colour picked, a picture, or the ones the name gives), its role (`역할`) and how it answers
+ * (`답변 스타일`), the agent and model a new post takes, the project the bot works in (`일하는 프로젝트`: where it starts and
+ * what its threads belong to) and the Memory switch, then `봇 지우기…` (dimmed with its reason for the default bot) and
+ * the one primary action. A refusal is said under the fields; they stay until the core takes the save. Drawn from
+ * props: the caller owns the core calls (`BotSettingsPanel`).
  */
 export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack, back }: {
   /** The bot whose settings these are; null makes a new one. */
@@ -128,6 +128,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
             <Textarea aria-label={t("botTalk.settings.role")} placeholder={t("botTalk.settings.rolePlaceholder")} value={draft.words} onChange={(event) => onDraft({ words: event.target.value })} rows={3} data-bot-settings-words="true" />
             <Note>{t("botTalk.settings.roleHint")}</Note>
           </section>
+          {draft.answerStyle !== null ? <AnswerStyle value={draft.answerStyle} onChange={(answerStyle) => onDraft({ answerStyle })} /> : null}
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
             <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
@@ -185,6 +186,27 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           ) : null}
           <Button disabled={busy} onClick={onSave} data-bot-settings-save="true">{busy ? t("deskBots.settings.saving") : bot ? t("deskBots.settings.save") : t("deskBots.settings.create")}</Button>
       </div>
+    </section>
+  );
+}
+
+/**
+ * `답변 스타일` (mission-181 decisions 1, 25): the box holds the operator's own words alone, which are added to the
+ * default every bot answers by; the default reads over the box under `기본 스타일 보기`, the same sentences the bot is told
+ * (`contracts/bot-answer-style.json`). Other bots never read it.
+ */
+function AnswerStyle({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="flex flex-col gap-xs" data-bot-settings-style="true">
+      <span className="flex items-baseline justify-between gap-sm text-caption">
+        <span className="font-medium text-subtle-foreground">{t("deskBots.settings.style")}</span>
+        <Button variant="text" size="inline" aria-expanded={open} onClick={() => setOpen(!open)} data-bot-settings-style-toggle="true">{t(open ? "deskBots.settings.styleFold" : "deskBots.settings.styleShow")}</Button>
+      </span>
+      {open ? <p className="border-l-(length:--size-selected-edge) border-border pl-sm text-body whitespace-pre-line break-keep text-muted-foreground" data-bot-settings-style-default="true">{t("deskBots.settings.styleDefault")}</p> : null}
+      <Textarea aria-label={t("deskBots.settings.style")} placeholder={t("deskBots.settings.stylePlaceholder")} value={value} onChange={(event) => onChange(event.target.value)} rows={2} data-bot-settings-style-words="true" />
+      <Note>{t("deskBots.settings.styleHint")}</Note>
     </section>
   );
 }

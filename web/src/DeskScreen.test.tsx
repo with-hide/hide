@@ -695,6 +695,36 @@ describe("Hide Bot's room", () => {
     expect(threadCalls.made.at(-1)).toEqual({ bot_edit: { id: "b-rev", name: "검토" } });
   });
 
+  // mission-181 with issue 4178: 답변 스타일 is a field of the settings like the others, the bot's newest until it is changed here.
+  it("follows an answer style saved elsewhere while the settings stand, and saves it only once changed here", async () => {
+    const saved = withBots();
+    const styled = (answer_style: string): DeskSection => ({ ...saved, bots: saved.bots!.map((bot) => ({ ...bot, answer_style: bot.id === "b-rev" ? answer_style : "" })) });
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(styled(""));
+    threadCalls.answer = (call) => ("bot_edit" in (call as DeskThreadCall) ? { ok: true, value: { bot: "b-rev" } } : call);
+    const type = (at: string, text: string) => act(async () => {
+      const field = document.body.querySelector<HTMLInputElement | HTMLTextAreaElement>(at)!;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const style = () => document.body.querySelector<HTMLTextAreaElement>("[data-bot-settings-style-words]")!.value;
+    const elsewhere = (words: string) => act(async () => useShellStore.setState({ desk: styled(words) }));
+
+    await act(async () => actions.openBotSettings({ id: "b-rev" }));
+    await type("[data-bot-settings-words]", "Reviews pull requests.");
+    await elsewhere("반말로");
+    expect(style()).toBe("반말로");
+    await press("[data-bot-settings-save]");
+    expect(threadCalls.made.at(-1)).toEqual({ bot_edit: { id: "b-rev", words: "Reviews pull requests." } });
+
+    await act(async () => actions.openBotSettings({ id: "b-rev" }));
+    await type("[data-bot-settings-style-words]", "짧게");
+    await elsewhere("존댓말로");
+    expect(style(), "what was typed stays").toBe("짧게");
+    await press("[data-bot-settings-save]");
+    expect(threadCalls.made.at(-1)).toEqual({ bot_edit: { id: "b-rev", answer_style: "짧게" } });
+  });
+
   // Operator 2026-12-13: `⚙` stands in the room's head whatever the right shows, 개요 folded or a thread open, pressed
   // while the settings stand there, and pressed again closes them.
   it("keeps ⚙ in the room's head with 개요 folded and with a thread open, pressed while the settings stand, and a second press closes them", async () => {

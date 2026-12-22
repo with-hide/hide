@@ -84,6 +84,8 @@ Available is the memory the system can give a new program now without swapping o
 | Windows | `GlobalMemoryStatusEx` available physical memory |
 
 `HIDE_TEST_MEMORY_PRESSURE_FILE` (`hided::env`, test-only) names a file holding a level, and optionally `available_gb=<n>` and `total_gb=<n>`, that this machine's node answers in place of the system's, read at each answer, so an isolated candidate is pressed without pressing the machine.
+The minute these passes keep is one value (`hide_core::minute`): the sleep decision, the memory read four times in it, the wait clock's six ticks and the least time between two memory waits let go on one machine.
+`HIDE_TEST_MINUTE_MS` (`hided::env`, test-only) shortens it for an end-to-end test that crosses several of them, and is read only under a fixture HOME, so an operator's core keeps 60 seconds whatever the variable says; no length a person or an agent asked for follows it.
 
 #### Conductors kept awake
 

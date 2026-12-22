@@ -144,6 +144,13 @@ Both judges read it, the desktop window (`desktop/src/main/externalFiles.ts`) an
 The desktop window judges a file it grants or wakes (`externalRoute` and `agentOpen`, `desktop/src/main/externalFiles.test.ts`), and hided judges one it grants with no window open and every read it makes for a phone or another computer's screen (`viewer_of` and `judge_first`, `hided/src/outside_files.rs`); each test runs every case, so a rule changed on one side fails the other's.
 Add a case when either side's rule gains a branch.
 
+# Bot answer style
+
+`bot-answer-style.json` is the default every bot answers by, to which its operator's own words are added and win where they differ, one sentence an entry, the same sentences in each interface language ([docs/ui-behavior/hide-bot/bots-and-notices.md](../docs/ui-behavior/hide-bot/bots-and-notices.md#the-bot-settings)).
+`hide-desk` compiles the English into what every bot is told, and the bot settings show the operator's language under `기본 스타일 보기` (`web/src/i18n/resources/deskBots.ts`), so the two never say different things.
+It is written by hand: change a sentence in every language together; `web/src/components/desk/bot-settings.test.tsx` refuses a language with another number of sentences.
+A changed English sentence is told once to every open bot session with its next message.
+
 # Local network hosts
 
 `local-network-hosts.json` is the table of cases that holds two judges of a host equal: which hosts are this machine's or a private network's (`local`) and which are the internet's (`public`), each spelled as in an address.

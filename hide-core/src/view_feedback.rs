@@ -101,6 +101,12 @@ pub struct Opener {
     /// here; none for every other agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<u64>,
+    /// The terminal the daemon proved the opening command by, when a
+    /// background session ran it: which session it was is the command's own
+    /// word, so that word alone never lets another command drive the page it
+    /// opened ([`Self::driven_by`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proved_terminal: Option<String>,
 }
 
 impl Opener {
@@ -125,6 +131,17 @@ impl Opener {
         self.device_id == scope.device_id
             && (self.terminal_id == scope.terminal_id
                 || (self.session.is_some() && self.session == scope.session))
+    }
+
+    /// Whether a command proved to run in `proved` drives the outside page
+    /// this opener opened: the proved session's own, or, for a background
+    /// session's command that says it is `named`, one that session opened
+    /// under this same proof.
+    pub fn driven_by(&self, proved: &SessionScope, named: Option<&SessionScope>) -> bool {
+        self.of_session(proved)
+            || (named.is_some_and(|named| self.of_session(named))
+                && self.device_id == proved.device_id
+                && self.proved_terminal.as_ref() == Some(&proved.terminal_id))
     }
 }
 

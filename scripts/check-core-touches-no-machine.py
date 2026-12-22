@@ -94,9 +94,9 @@ STORES = {
     "hide-core/src/usage_ledger/store.rs": (1, "the core's usage ledger and retained daily totals"),
     "hide-core/src/local_issues.rs": (5, "the core's local issue store"),
     "hide-core/src/mission_events.rs": (
-        4,
-        "the core's per-mission event logs; its folder "
-        "is made, each log written, and an ended mission's log deleted or swept; "
+        2,
+        "the core's per-mission event logs; an ended mission's log is deleted or "
+        "swept, and each log is written through latest_file; "
         "the same writer then asks mission_store to write the mission files "
         "after the logs they go with",
     ),
@@ -110,11 +110,12 @@ STORES = {
         "and committed shelf eviction also deletes its owned history",
     ),
     "hide-core/src/latest_file.rs": (
-        9,
+        10,
         "the write and read of a core store that keeps only its latest value "
         "(the saved GitHub answers, the panes held as a draft, the automations), "
         "the one copy a store keeps of the file a schema conversion read, "
-        "the file a store could not read set aside beside it after checking for collisions, "
+        "the file a store could not read set aside beside it after checking that it "
+        "opens and for collisions, "
         "and the file a store of many files removes after what was handed before it",
     ),
     "hide-core/src/desk/thread_store.rs": (

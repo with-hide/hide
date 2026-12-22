@@ -2742,6 +2742,7 @@ async fn scoped_client_loop(
                                     return Err(("renderer_unavailable".to_owned(), NO_SCREEN));
                                 }
                                 let desktop_renderers = &screens.desktop_renderers;
+                                let viewer = cap.view_caller(&value);
                                 let result = match command {
                                     ScopedRequest::BrowserConnect(display_id) => {
                                         if desktop_renderers.load(Ordering::SeqCst) == 0 {
@@ -2753,7 +2754,7 @@ async fn scoped_client_loop(
                                         let result = core
                                             .workspace_query(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 hide_core::workspace_control::Query::ViewList,
                                             )
                                             .map_err(|refusal| {
@@ -2784,7 +2785,7 @@ async fn scoped_client_loop(
                                         let result = core
                                             .workspace_query(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 hide_core::workspace_control::Query::ViewList,
                                             )
                                             .map_err(|refusal| {
@@ -3144,11 +3145,7 @@ async fn scoped_client_loop(
                                         })?,
                                     ScopedRequest::Query(query) => {
                                         let mut result = core
-                                            .workspace_query(
-                                                &cap.context.device_id,
-                                                &cap.pane_id,
-                                                query,
-                                            )
+                                            .workspace_query(&cap.context.device_id, &viewer, query)
                                             .map_err(|refusal| {
                                                 (refusal.reason.to_owned(), refusal.next_action)
                                             })?;
@@ -3220,7 +3217,7 @@ async fn scoped_client_loop(
                                         let preparation = core
                                             .workspace_prepare_action(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 &cap.context,
                                                 &command_request_id,
                                                 &action,
@@ -3243,7 +3240,7 @@ async fn scoped_client_loop(
                                         let result = core
                                             .workspace_action(
                                                 &cap.context.device_id,
-                                                &cap.pane_id,
+                                                &viewer,
                                                 &cap.context,
                                                 &command_request_id,
                                                 action,

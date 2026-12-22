@@ -1101,7 +1101,7 @@ fn connection_scope(
             Reach::Web
         } else if !file_pages {
             return Err(FILE_PAGE_PANE_ONLY);
-        } else if external && !view.openers.iter().any(|opener| opener.here) {
+        } else if external && !view.openers.iter().any(|opener| opener.drives) {
             return Err(OUTSIDE_PAGE_NOT_OPENED);
         } else {
             Reach::File {
@@ -1661,13 +1661,15 @@ mod tests {
         view.grant = Some(GRANT.into());
         view.operator = opener.is_none();
         view.openers = opener
-            .map(|here| {
+            .map(|drives| {
                 vec![hide_core::workspace_control::ViewOpener {
                     name: "agent-1".into(),
                     provider: "claude".into(),
                     session: None,
                     pane_id: Some("w1:p1".into()),
-                    here,
+                    // Shown as its own is not enough to drive it.
+                    here: true,
+                    drives,
                 }]
             })
             .unwrap_or_default();

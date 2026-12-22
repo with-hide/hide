@@ -50,6 +50,7 @@ describe("a bot's settings as a save sends them", () => {
     const draft = { ...botDraft(null, { agent: "codex", model: null, effort: null }), name: "  리뷰  " };
     expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, profile: null, project: null, words: "", memory: true });
     expect(botEditOf(null, { ...draft, talkLimit: 6 }, null)).toMatchObject({ talk_limit: 6 });
+    expect(botEditOf(null, { ...draft, answerStyle: "반말로" }, null)).toMatchObject({ words: "", answer_style: "반말로" });
     const picked = { ...draft, look: { animal: "fox", color: "sage" } as const };
     expect(botEditOf(null, picked, null)).toMatchObject({ look: { animal: "fox", color: "sage" } });
     expect(botEditOf(null, { ...draft, photo: { kind: "new", url: "blob:x" } }, "stage-0")).toMatchObject({ photo: "stage-0" });
@@ -61,6 +62,17 @@ describe("a bot's settings as a save sends them", () => {
     expect(botEditOf(BOT, { ...draft, words: "두 줄로", project: null }, null)).toEqual({ words: "두 줄로", project: null });
     // mission-132: a profile picked for the bot goes as its model does.
     expect(botEditOf(BOT, { ...draft, profile: "p-work" }, null)).toEqual({ profile: "p-work" });
+  });
+
+  it("sends an answer style only once changed, an emptied one as empty, and none to a core that keeps none", () => {
+    const styled: DeskBot = { ...BOT, answer_style: "반말로" };
+    const draft = botDraft(styled, { agent: null, model: null, effort: null });
+    expect(draft.answerStyle).toBe("반말로");
+    expect(botEditOf(styled, draft, null)).toEqual({});
+    expect(botEditOf(styled, { ...draft, answerStyle: "" }, null)).toEqual({ answer_style: "" });
+    const older = botDraft(BOT, { agent: null, model: null, effort: null });
+    expect(older.answerStyle).toBeNull();
+    expect(botEditOf(BOT, { ...older, words: "두 줄로" }, null)).toEqual({ words: "두 줄로" });
   });
 
   it("takes the picture away with a picked look or the name's, and keeps it while only the name changes", () => {

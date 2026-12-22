@@ -24,6 +24,27 @@ pub const HIDE_PANE_ID: &str = "HIDE_PANE_ID";
 /// that one pane (reproduced 2026-12-02).
 pub const CLAUDE_JOB_DIR: &str = "CLAUDE_JOB_DIR";
 
+/// The variable Claude Code names the session by in every command it runs.
+pub const CLAUDE_CODE_SESSION_ID: &str = "CLAUDE_CODE_SESSION_ID";
+
+/// The background session this process was run by, which its pane's name
+/// does not say ([`detached`]): what a `hide` command names itself by beside
+/// that pane, so the core credits the Views it opens to the agent whose
+/// conversation the session is. A claim that decides nothing else
+/// (`hide_core::workspace_control::Caller::Background`).
+pub fn background_session() -> Option<String> {
+    background_session_named_by(|key| std::env::var(key).ok())
+}
+
+/// The background session `get` names, by the same rule as
+/// [`background_session`].
+pub fn background_session_named_by(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    if !detached(&get) {
+        return None;
+    }
+    get(CLAUDE_CODE_SESSION_ID).filter(|session| !session.is_empty())
+}
+
 /// Whether `get` is the environment of a process whose hook reports speak
 /// for no pane although it may carry a pane's name: a session Claude Code's
 /// supervisor runs, and whatever it runs.
@@ -124,6 +145,24 @@ mod tests {
             named_by(env(&[
                 (HIDE_PANE_ID, "w1:p2"),
                 (CLAUDE_JOB_DIR, "~/.claude/jobs/793ac980"),
+            ])),
+            None
+        );
+        // Its commands name the session that ran them; a pane's own agent
+        // is named by its pane.
+        let background = [
+            (HIDE_PANE_ID, "w1:p2"),
+            (CLAUDE_JOB_DIR, "~/.claude/jobs/793ac980"),
+            (CLAUDE_CODE_SESSION_ID, "793ac980-1"),
+        ];
+        assert_eq!(
+            background_session_named_by(env(&background)).as_deref(),
+            Some("793ac980-1")
+        );
+        assert_eq!(
+            background_session_named_by(env(&[
+                (HIDE_PANE_ID, "w1:p2"),
+                (CLAUDE_CODE_SESSION_ID, "793ac980-1"),
             ])),
             None
         );

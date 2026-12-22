@@ -319,15 +319,18 @@ describe("the Memory tab", () => {
 
   it("draws the budget reset in the viewer's timezone, including a different calendar day", async () => {
     const budget = memory({ usable_cards: 0, analysis: "check_budget_exhausted", check_resume_at_unix_ms: Date.UTC(2026, 9, 14), rows: [row(3, { verifying: true })] });
+    // The system's timezone is the process's, which a test file's thread cannot change: a format made with none named takes the viewer's.
+    const Format = Intl.DateTimeFormat;
+    const viewerIn = (timeZone: string) => vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (language, options) { return new Format(language, { timeZone, ...options }); } as typeof Format);
     try {
-      vi.stubEnv("TZ", "Asia/Seoul");
+      viewerIn("Asia/Seoul");
       await render(budget);
       expect(container.querySelector("[data-memory-checks]")?.textContent).toContain("October 14 at 9:00 AM");
-      vi.stubEnv("TZ", "America/Los_Angeles");
+      viewerIn("America/Los_Angeles");
       await render(budget);
       expect(container.querySelector("[data-memory-checks]")?.textContent).toContain("October 13 at 5:00 PM");
     } finally {
-      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
     }
   });
 

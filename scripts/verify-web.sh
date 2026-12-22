@@ -2,7 +2,7 @@
 # The web and desktop entrypoint for verification, as plain argv.
 #
 # Usage: verify-web.sh [install [--ignore-scripts | holder | docs] | PACKAGE ACTION [args...]]
-# PACKAGE: web, desktop, mobile (test only), relay-protocol (typecheck only), site (build and test only). ACTION: typecheck, lint, test, build, e2e, e2e-list,
+# PACKAGE: web, desktop, mobile (test only), relay-protocol (typecheck only), site (build and test only). ACTION: typecheck, lint, test, build, e2e, e2e-run (web only: e2e on what `e2e` and `build` made before), e2e-list,
 # bundle, build:phone and build:docs-embed (web only), playwright-install,
 # package and electron-install (desktop only).
 #
@@ -93,6 +93,12 @@ if (( $# > 0 )); then
                 pnpm --dir "$directory" build
             fi
             exec pnpm --dir "$directory" exec playwright test "$@"
+            ;;
+        e2e-run)
+            # The tests alone, on a phone app and stand-in peer already built:
+            # CI's shards download both from the lane's build jobs.
+            [[ "$package" == web ]] || { printf 'e2e-run requires web\n' >&2; exit 2; }
+            exec pnpm --dir web exec playwright test "$@"
             ;;
         e2e-list)
             # Discovery imports specs, but never launches the built app. Keep
