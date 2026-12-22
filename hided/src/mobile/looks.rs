@@ -797,7 +797,11 @@ async fn send(
 fn listed<'a>(files: &'a [LookChange], view: &LookView) -> (Vec<&'a LookChange>, Option<usize>) {
     let mut listed: Vec<&LookChange> = files.iter().take(CHANGE_FILES).collect();
     let opened = Place::of(&view.checkout_path, &view.path)
-        .and_then(|place| files.iter().position(|file| file.path == place.page.as_str()))
+        .and_then(|place| {
+            files
+                .iter()
+                .position(|file| file.path == place.page.as_str())
+        })
         .map(|at| {
             if at < CHANGE_FILES {
                 return at;

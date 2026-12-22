@@ -88,7 +88,7 @@ export function LookScreen({ look, rows, back, children }: { look: Viewing; rows
 function ViewingTitle({ row }: { row: LookRow }) {
   const word = useKindWord()(row);
   if (row.kind !== "changes") return row.name;
-  return <span className="line-clamp-2 whitespace-normal wrap-anywhere">{word} · {row.name}</span>;
+  return <span className="line-clamp-2 break-keep whitespace-normal wrap-anywhere">{word} · {row.name}</span>;
 }
 
 /** The head's second line: how much a change list changed, which page of a PDF is on screen, else what the View is. */
