@@ -29,6 +29,13 @@ use hide_desk::AdapterId;
 /// threads' rows keep the rest.
 const CONVERSATION_BUDGET: usize = LIST_BUDGET / 4;
 
+/// The bytes every bot's `확인할 것` may take whole, the oldest first; one
+/// past them is sent with its first line and no choices, and is answered in
+/// its thread. Past twice as many bytes the newest are left out until older
+/// ones are answered, so no number of questions makes a frame the relay
+/// refuses.
+const CHECKS_BUDGET: usize = LIST_BUDGET / 4;
+
 /// The longest reply line a row carries, in characters: one line on a
 /// phone's row.
 const LINE_CHARS: usize = 200;
@@ -613,6 +620,7 @@ impl PhoneBots {
                 ..agent.clone()
             })
             .partition(|agent| agent.id.key().is_some());
+        bound_checks(&mut bots, CHECKS_BUDGET);
         let beside = wire_len(&bots)
             + wire_len(&agents)
             + wire_len(&added_agents)
@@ -849,6 +857,43 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
             title: cut(title),
             line: line.as_deref().map(cut),
         },
+    }
+}
+
+/// Holds what waits over every bot's box to `budget` ([`CHECKS_BUDGET`]).
+fn bound_checks(bots: &mut [PhoneBot], budget: usize) {
+    let mut order: Vec<(u64, usize, usize)> = Vec::new();
+    for (bot, of) in bots.iter().enumerate() {
+        let checks = of.checks.iter().enumerate();
+        order.extend(checks.map(|(at, check)| (check.since_unix_ms, bot, at)));
+    }
+    order.sort_unstable();
+    let mut spent = 0;
+    let mut out = Vec::new();
+    for (_, bot, at) in order {
+        let check = &mut bots[bot].checks[at];
+        if spent + wire_len(&*check) > budget
+            && let PhoneCheckKind::Question {
+                question, choices, ..
+            } = &mut check.what
+        {
+            *question = cut(question);
+            choices.clear();
+        }
+        spent += wire_len(&*check);
+        if spent > budget * 2 {
+            out.push((bot, at));
+        }
+    }
+    if out.is_empty() {
+        return;
+    }
+    crate::diagnostic!(serde_json::json!({
+        "component": "phone", "kind": "phone.checks_cut", "dropped": out.len(),
+    }));
+    out.sort_unstable();
+    for (bot, at) in out.into_iter().rev() {
+        bots[bot].checks.remove(at);
     }
 }
 
@@ -1525,6 +1570,57 @@ mod tests {
         // for it, and its line of 읽을 것 is drawn from its row.
         let reads = vec![5];
         assert_eq!(project(&DeskThreadsSection { reads, ..threads }), [1, 5, 9]);
+    }
+
+    /// mission-181: however many questions wait, the frame passes: the oldest
+    /// whole, then their first line alone, and the newest left out.
+    #[test]
+    fn any_number_of_waiting_questions_fits_the_frame_the_oldest_whole() {
+        let check = |n: u64| DeskCheck {
+            id: format!("desk:{n}:1"),
+            thread: Some(n),
+            in_thread: None,
+            title: format!("Thread {n}"),
+            since_unix_ms: n,
+            what: DeskCheckKind::Question {
+                question: format!("Question {n}?\n{}", "x".repeat(2000)),
+                choices: vec!["y".repeat(200); 6],
+                item: Some(1),
+                writes: true,
+                more: false,
+            },
+            folds: true,
+            automation: false,
+            asker: None,
+            device_bot: None,
+            lost: None,
+        };
+        let mut threads = DeskThreadsSection::default();
+        // Two bots whose questions came in turns.
+        for (id, odd) in [("hide", 1), ("deploy", 0)] {
+            threads.bots.push(DeskBotThreads {
+                bot: id.into(),
+                checks: (1..=1200).filter(|n| n % 2 == odd).map(check).collect(),
+                ..DeskBotThreads::default()
+            });
+        }
+        let bots = PhoneBots::project(
+            Some(&desk(true, vec![bot("hide", true), bot("deploy", false)])),
+            Some(&threads),
+        );
+        assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+        let words = |bot: &str, at: usize| match &bots.bot(bot).unwrap().checks[at].what {
+            PhoneCheckKind::Question {
+                question, choices, ..
+            } => (question.len(), choices.len()),
+            other => panic!("{other:?}"),
+        };
+        for bot in ["hide", "deploy"] {
+            assert!(words(bot, 0).0 > 2000 && words(bot, 0).1 == 6, "{bot}");
+            let last = bots.bot(bot).unwrap().checks.len() - 1;
+            assert_eq!(words(bot, last).1, 0, "{bot}: a later one by its line");
+            assert!(last > 20 && last < 599, "{bot}: {last}");
+        }
     }
 
     /// Review S12: source rows that alone pass the budget leave, newest
