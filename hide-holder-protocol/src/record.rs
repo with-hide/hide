@@ -564,6 +564,7 @@ mod tests {
     /// rather than failing a start at once (with-hide/hide#3847).
     #[cfg(windows)]
     #[test]
+    #[allow(clippy::disallowed_methods)] // the hold plays another program, whose release has no event
     fn a_held_record_is_read_once_its_holder_lets_go() {
         use std::os::windows::fs::OpenOptionsExt;
         let folder = tempfile::tempdir().unwrap();
@@ -576,7 +577,7 @@ mod tests {
                 .open(&path)
                 .unwrap();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(100)); // wait-ok: the read under test to meet the hold and begin its own wait, which says nothing
                 drop(file);
             })
         };
