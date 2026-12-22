@@ -28,7 +28,12 @@ const HOLDER_END: Duration = Duration::from_secs(10);
 /// once its shell is ready for keys.
 pub const PROMPT: &str = "fixture-ready> ";
 
-/// The device's id, as the fixture registers it.
+/// The device's machine id, and the SSH alias it is added by. The two are
+/// one here: a device whose alias is another name takes its machine's id on
+/// its first connection and connects a second time, which hashed and offered
+/// the whole build (about 580 MB on macOS) twice in every journey's setup
+/// and ran past `READY_BOUND` on a busy runner (with-hide/hide#3367).
+/// Taking the id is `hide-core`'s to prove (`runtime/tests/device_names.rs`).
 pub const DEVICE: &str = "remote";
 
 /// What keeps a daemon's connection to another Hide on this machine: its
@@ -929,9 +934,7 @@ impl Fixture {
         }
         fs::create_dir_all(local_env.home.join(".ssh"))?;
         // The device is another machine than the core's: its node and the
-        // probe read this as its machine id, which names the device once it
-        // first connects, so it is added by its alias and connects as
-        // `DEVICE`.
+        // probe read this as its machine id, which names the device.
         remote_env.set(hide_platform::host::MACHINE_ID_VARIABLE, DEVICE);
         // A Hide of the account's own, when a journey starts one, keeps
         // its connection on this machine too, and reads no Tailscale.
@@ -946,7 +949,7 @@ impl Fixture {
         let network = super::relay::Relay::start(ssh.port)?;
         fs::write(
             local_env.home.join(".ssh/config"),
-            ssh.client_config_through("delivery-fixture", network.port)?,
+            ssh.client_config_through(DEVICE, network.port)?,
         )?;
         local_env.set("HIDE_STATE_DIR", state.as_os_str());
         local_env.set("HIDE_KEEP_ALIVE", "1");
@@ -1187,7 +1190,7 @@ impl Fixture {
         };
         screen.event(
             "register_device",
-            json!({"label":"Remote fixture","ssh_alias":"delivery-fixture","host_consent":true}),
+            json!({"label":"Remote fixture","ssh_alias":DEVICE,"host_consent":true}),
         )?;
         wait_for("connected private SSH device", || {
             let snapshot = screen.snapshot()?;

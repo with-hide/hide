@@ -759,15 +759,18 @@ async fn a_guests_work_runs_on_its_host_from_the_guests_build_and_outlives_each_
 
     // B10, D-74: the host's operator ends one pane of the guest's work from
     // a window, and the rest of that work stays.
-    wait_within("the guest's link to its node started anew", WITHIN, || {
+    // The node answering is not yet a session the core commands over: a
+    // project added in between is registered with no terminal
+    // (with-hide/hide#3290).
+    wait_within("the guest's session on its node started anew", WITHIN, || {
         Ok(guest
             .screen()
             .snapshot()?
-            .pointer("/navigator/devices")
+            .pointer("/status/remote")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .any(|row| row["id"] == host_id.as_str() && row["host"]["state"] == "ready")
+            .any(|row| row["target_id"] == host_id.as_str() && row["state"] == "connected")
             .then_some(()))
     })
     .unwrap();

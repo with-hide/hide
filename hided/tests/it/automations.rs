@@ -126,9 +126,16 @@ async fn serving(port: u16) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_automation_that_is_on_keeps_an_idle_daemon_until_none_is_on() {
     let dir = tempfile::tempdir().unwrap();
-    let running = hided::start_daemon(daemon_env(dir.path())).await.unwrap();
-
-    let mut screen = window(&running).await;
+    // Made on a daemon that is kept alive: the idle one ends a second after
+    // its start with nothing on, which a slow window would come after
+    // (with-hide/hide#4119).
+    let making = hided::start_daemon(Env {
+        keep_alive: true,
+        ..daemon_env(dir.path())
+    })
+    .await
+    .unwrap();
+    let mut screen = window(&making).await;
     send(
         &mut screen,
         "automation_add",
@@ -141,6 +148,9 @@ async fn an_automation_that_is_on_keeps_an_idle_daemon_until_none_is_on() {
     listed(&mut screen, &["Nightly"]).await;
     screen.close(None).await.unwrap();
     drop(screen);
+    making.stop();
+    drop(making);
+    let running = hided::start_daemon(daemon_env(dir.path())).await.unwrap();
 
     // Past the idle window with no screen and no pane: held by the
     // automation that is on.
