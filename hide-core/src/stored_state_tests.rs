@@ -249,10 +249,20 @@ fn a_file_that_was_locked_at_the_start_is_read_whole_by_the_next_one() {
         };
         let mut save = (store.start)(state.path());
         save(2);
-        assert_eq!(locked.release(), [path.clone()], "{}", store.name);
+        assert_eq!(
+            locked.release(),
+            std::slice::from_ref(&path),
+            "{}",
+            store.name
+        );
         save(3);
         drop(save);
-        assert_eq!(locked.release(), [path.clone()], "{}", store.name);
+        assert_eq!(
+            locked.release(),
+            std::slice::from_ref(&path),
+            "{}",
+            store.name
+        );
         (store.start)(state.path())(4);
         assert!(asides(&path).is_empty(), "{}: it reads", store.name);
         assert_ne!(
@@ -281,7 +291,12 @@ fn a_file_that_cannot_be_set_aside_is_not_saved_over_in_that_run() {
         drop(full);
         save(2);
         drop(save);
-        assert_eq!(faulty.release(), [path.clone()], "{}", store.name);
+        assert_eq!(
+            faulty.release(),
+            std::slice::from_ref(&path),
+            "{}",
+            store.name
+        );
     }
 }
 
@@ -544,7 +559,11 @@ fn a_folder_whose_index_a_start_cannot_read_is_left_whole() {
                 continue;
             };
             drop(core(state.path()));
-            assert_eq!(faulty.release(), [path.clone()], "{case}: left in place");
+            assert_eq!(
+                faulty.release(),
+                std::slice::from_ref(&path),
+                "{case}: left in place"
+            );
             let after = files(state.path());
             for (other, bytes) in healthy.iter().filter(|(other, _)| **other != path) {
                 assert_eq!(after.get(other), Some(bytes), "{case}: {}", other.display());
