@@ -266,34 +266,29 @@ fn a_hand_off_goes_once_per_request() {
     );
 }
 
-/// B17, D-21: an agent that stops working has the worktrees of its project
-/// read again once, so changes it left unstaged reach the 흘린 것; an agent
-/// that keeps working, or one already stopped, reads nothing.
+/// B17, D-21: an agent that stops working has its checkout read again once,
+/// so changes it left unstaged reach the 흘린 것; an agent that keeps
+/// working, or one already stopped, reads nothing.
 #[test]
-fn an_agent_that_stops_working_has_its_project_s_worktrees_read_again() {
+fn an_agent_that_stops_working_has_its_checkout_read_again_once() {
     let mut runtime = runtime();
     runtime.snapshot.navigator.agents = vec![agent("p1", "working")];
     project(&mut runtime, vec![worktree("emails", 0, "aaa", Some("p1"))]);
-    let generation = |runtime: &Runtime| {
-        runtime
-            .worktree_project_generations
-            .get("/fixture")
-            .copied()
-            .unwrap_or(0)
-    };
-    let before = generation(&runtime);
+    let request = |runtime: &Runtime| runtime.worktrees_request().projects.remove(0);
+    let before = request(&runtime);
     runtime.refresh_agent_scopes();
-    assert_eq!(
-        generation(&runtime),
-        before,
-        "a working agent reads nothing"
-    );
+    assert_eq!(request(&runtime), before, "a working agent reads nothing");
     runtime.snapshot.navigator.agents = vec![agent("p1", "idle")];
     runtime.refresh_agent_scopes();
-    assert_eq!(generation(&runtime), before + 1);
+    let ended = request(&runtime);
+    assert_eq!(
+        ended.turn_ends,
+        BTreeMap::from([("/fixture/emails".to_owned(), 1)])
+    );
+    assert_eq!(ended.generation, before.generation, "no explicit read");
     assert!(runtime.snapshot.git_worktrees_loading);
     runtime.refresh_agent_scopes();
-    assert_eq!(generation(&runtime), before + 1, "once per stop");
+    assert_eq!(request(&runtime), ended, "once per stop");
 }
 
 /// B9: `남은 것` reads the worktree it shows by that worktree's own path,

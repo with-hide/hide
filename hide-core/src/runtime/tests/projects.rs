@@ -4245,6 +4245,47 @@ fn a_repository_the_reader_stopped_answering_for_does_not_stop_the_removal() {
     assert_eq!(phase(&moved).as_deref(), Some("failed"));
 }
 
+/// The check before a removal looks into the ignored folders itself, so it
+/// can find a repository the catalog's row does not name. The refusal has
+/// every worktree measured again, so the next confirmation names it.
+#[test]
+fn a_removal_the_check_refused_has_the_catalog_read_again() {
+    let mut runtime = runtime();
+    runtime.snapshot.worktree_removal = Some(crate::model::WorktreeRemovalSnapshot {
+        device_id: None,
+        id: 1,
+        repository_root: "/repo".into(),
+        checkout_path: "/repo.worktrees/open".into(),
+        expected_head_sha: Some("abc".into()),
+        expected_branch: Some("open".into()),
+        protected_base_branch: Some("main".into()),
+        branch: Some("open".into()),
+        delete_branch: false,
+        force_delete_branch: false,
+        discard_changes: false,
+        expected_ignored_repositories: Vec::new(),
+        phase: "checking".into(),
+        notice: None,
+    });
+    let before = runtime.worktrees_request();
+    assert!(runtime.ingest_worktree_close_result(
+        1,
+        &[],
+        Err(crate::worktree_control::RemovalFailure::new(
+            crate::model::WorktreeRemovalNotice::ChangedWhileClosing,
+            "ignored repositories would be deleted: out/nested",
+        ))
+    ));
+    assert_eq!(
+        runtime.snapshot().worktree_removal.as_ref().unwrap().phase,
+        "failed"
+    );
+    assert_eq!(
+        runtime.worktrees_request().generation,
+        before.generation + 1
+    );
+}
+
 /// A finished removal takes its row out in the same frame, without making
 /// every project's Git state stale; a catalog read that started before the
 /// removal settled still lists the worktree and cannot bring the row back,

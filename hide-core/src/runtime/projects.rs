@@ -548,6 +548,11 @@ impl Runtime {
                     .get(path)
                     .copied()
                     .unwrap_or(0),
+                turn_ends: self
+                    .worktree_turn_ends
+                    .get(path)
+                    .cloned()
+                    .unwrap_or_default(),
                 base_override: crate::project_settings::base_choice(
                     &self.snapshot.ui_state.project_settings,
                     &self.snapshot.ui_state.project_base_branches,
@@ -3339,6 +3344,7 @@ impl Runtime {
         self.forget_recent_checkouts(|held| checkout_ids.contains(&held.checkout_id));
         if let Some(path) = local_path {
             self.worktree_project_generations.remove(&path);
+            self.worktree_turn_ends.remove(&path);
         }
         if let Some(device) = device {
             self.refresh_device_catalog(&device);
@@ -3539,6 +3545,15 @@ impl Runtime {
                 }));
                 removal.phase = "failed".to_owned();
                 removal.notice = Some(failure.notice);
+                // What stopped it (a repository in an ignored folder, a dirty
+                // file) can be news no Git file tells of, and a second
+                // confirmation of the same row would be refused the same way.
+                match removal.device_id.clone() {
+                    Some(device) => {
+                        self.request_device_worktrees(&device, true);
+                    }
+                    None => self.refresh_worktrees(),
+                }
             }
         }
         true

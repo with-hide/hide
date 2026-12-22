@@ -68,6 +68,11 @@ pub struct WorktreeProjectRequest {
     pub remote_default: Option<String>,
     /// An explicit read of this project, independent of other repositories.
     pub generation: u64,
+    /// The number of the last turn an agent ended in each of its checkouts,
+    /// by path, counted up over the project. The read that follows one
+    /// measures again the checkouts whose number moved since the read before
+    /// it and no other, however many ended while a read ran.
+    pub turn_ends: BTreeMap<String, u64>,
 }
 
 /// One project's freshness key: its request and OS watch generation.
@@ -884,7 +889,8 @@ fn read_observed(
             }
             // Only an explicit read (a refresh, an Overview opening) asks
             // every worktree again; a Git change or a new base is read from
-            // the worktrees whose inputs moved. So is a project's first read
+            // the worktrees whose inputs moved, and a turn's end from the
+            // checkouts it ended in. So is a project's first read
             // when nothing has asked an explicit one since the core started
             // (both generations start at 0): its node kept what it measured
             // across the restart, and reuses only what did not move.
@@ -895,7 +901,17 @@ fn read_observed(
                 }
                 None => *generation == 0 && observation.request.generation == 0,
             };
-            let project = read(node, &observation.request, reuse_unchanged);
+            let read_before = cached.map(|(_, cached, _)| &cached.request.turn_ends);
+            let ended = observation
+                .request
+                .turn_ends
+                .iter()
+                .filter(|(path, last)| {
+                    read_before.and_then(|before| before.get(*path)) != Some(*last)
+                })
+                .map(|(path, _)| path.clone())
+                .collect();
+            let project = read(node, &observation.request, reuse_unchanged, ended);
             if let Some(project) = project.as_ref() {
                 log_new_failures(None, cached.and_then(|(_, _, last)| last.as_ref()), project);
             }
@@ -1060,6 +1076,7 @@ fn read(
     node: &dyn crate::node_access::NodeLink,
     project: &WorktreeProjectRequest,
     reuse_unchanged: bool,
+    remeasure: Vec<String>,
 ) -> Option<ProjectWorktreesSnapshot> {
     let unavailable = |reason: String| {
         Some(ProjectWorktreesSnapshot {
@@ -1082,6 +1099,7 @@ fn read(
             base_override: project.base_override.clone(),
             remote_default: project.remote_default.clone(),
             reuse_unchanged,
+            remeasure,
         },
         WORKTREES_TIMEOUT,
     ) {
@@ -1106,7 +1124,7 @@ fn read_project(
         bases,
         (base_override, None),
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     ))
 }
 
@@ -1527,6 +1545,7 @@ mod tests {
                 base_override: None,
                 remote_default: None,
                 generation: 0,
+                turn_ends: BTreeMap::new(),
             })
             .collect()
     }
