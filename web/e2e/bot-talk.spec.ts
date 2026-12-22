@@ -206,10 +206,10 @@ test("a post that starts with a long quote stays inside the conversation's colum
     const head = "나 세금 때문에 지금 절세할 수 있는 거 올해 것 좀 찾아볼래? 내 사업자 지금 꽤나 소득이 높아서 낮출 수 있는 건 다 하려고 매입도 하나 하려고";
     const quoted = (item: number, words: string) => `> [${head}](#item-${item})\n> ${head}\n\n${words}`;
     await deskCall(stack, { send: { bot: "hide", source: "conversation", text: quoted(1, "이거 다시 봐 줘"), mentions: [], intent: "bot-talk-quote-centre" } });
-    await deskCall(stack, { send: { thread: 1, text: quoted(1, "이 답도 다시 봐 줘"), mentions: [], intent: "bot-talk-quote-thread" } });
+    await deskCall(stack, { send: { thread: POSTS, text: quoted(1, "이 답도 다시 봐 줘"), mentions: [], intent: "bot-talk-quote-thread" } });
     await expect(room.locator("[data-desk-quote]")).toHaveCount(1);
-    await room.locator("[data-desk-line='1'] [data-desk-line-open]").click();
-    const side = page.locator("[data-hide-bot-thread='1']");
+    await room.locator(`[data-desk-line='${POSTS}'] [data-desk-line-open]`).click();
+    const side = page.locator(`[data-hide-bot-thread='${POSTS}']`);
     await expect(side.locator("[data-desk-quote]")).toHaveCount(1);
     const sideways = (scroll: Locator) => scroll.evaluate((element) => element.scrollWidth - element.clientWidth);
     await expect.poll(() => sideways(room.locator("[data-desk-chat-scroll]"))).toBe(0);
@@ -261,21 +261,21 @@ test("my message is a bubble at the right that folds past seven lines, its tools
     await long.locator("[data-folded-words-toggle='less']").click();
     await expect(fold).toHaveAttribute("data-folded-words", "folded");
 
-    // A post with its thread: the tools stand over its bubble, 스레드 열기 first, and the line hangs from its right.
-    const first = room.locator("[data-desk-message-mine]").filter({ has: page.locator("[data-desk-line='1']") });
+    // The last post Hide kept, with its thread: the tools stand over its bubble, 스레드 열기 first, and the line hangs from its right.
+    const first = room.locator("[data-desk-message-mine]").filter({ has: page.locator(`[data-desk-line='${POSTS}']`) });
     await first.scrollIntoViewIfNeeded();
     await first.locator("[data-desk-user-words='mine']").hover();
     const tools = first.locator("[data-desk-post-tools='bubble']");
     await expect(tools).toBeVisible();
     await expect(tools.locator("[data-desk-post-tool]").first()).toHaveAttribute("data-desk-post-tool", "start");
-    const line = first.locator("[data-desk-line='1']");
+    const line = first.locator(`[data-desk-line='${POSTS}']`);
     await expect(line).toHaveAttribute("data-desk-line-side", "right");
     // One read of the three, since the conversation moves as the bot answers.
     const at = await first.evaluate((message) => {
       const box = (selector: string) => message.querySelector(selector)!.getBoundingClientRect();
       const words = box("[data-desk-user-words='mine']");
       const over = box("[data-desk-post-tools='bubble']");
-      const hung = box("[data-desk-line='1']");
+      const hung = box("[data-desk-line]");
       return { toolsAbove: words.top - over.bottom, toolsRight: over.right - words.right, lineRight: hung.right - words.right, lineBelow: hung.top - words.bottom };
     });
     expect(at.toolsAbove).toBeGreaterThanOrEqual(-1);

@@ -838,6 +838,22 @@ describe("a bot's lasting conversation", () => {
     expect(find(`${CENTRE} li[data-scroll-anchor="10"]`)?.dataset.deskQuoted).toBe("true");
   });
 
+  it("leaves the messages being read where they are as a line comes in under the first one, far above them", async () => {
+    layOutConversation({ viewport: 400 });
+    let under = 60;
+    const offsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetTop")!.get!;
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-desk-chat-field") ? under : offsetTop.call(this); });
+    talk = Array.from({ length: 80 }, (_, at) => (at % 2 ? bot(at + 1, `답 ${at + 1}`) : me(at + 1, `물음 ${at + 1}`)));
+    await open();
+    const scroller = find("[data-desk-chat-scroll]")!;
+    await readUp(scroller, 1500);
+
+    under = 110;
+    rows = [row(7, "첫 장면 정하기", { origin: { conversation: TALK, item: 1, opened_by: "bot", asked_in: "conversation" } })];
+    await draw();
+    expect(scroller.scrollTop).toBe(1550);
+  });
+
   it("opens the thread a message quotes on a press on its quote", async () => {
     rows = [row(7, "첫 장면 정하기")];
     talk = [...talk, me(3, "> [마케팅 · 10:01](#thread-7-item-2)\n> 처음 10초를 생각해 봤어요\n\n이걸로 가자")];
