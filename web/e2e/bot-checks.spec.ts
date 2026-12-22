@@ -59,12 +59,12 @@ const said = async (held: Held, number: number) => {
 };
 const answered = async (held: Held, number: number) => (await read(held, number)).items.flatMap((item: DeskItem) => (item.kind === "ask" ? [item.answer?.text ?? null] : []));
 
-/** Waits for thread `number`'s agent to have answered what it was last sent, so the next turn asked of the stand-in is not taken by it. */
-const settled = (held: Held, number: number) =>
-  expect.poll(async () => {
-    const { items, queued } = await read(held, number);
-    return queued.length === 0 && items.findLastIndex((item) => item.kind === "reply" && item.state === "done") > items.findLastIndex((item) => item.kind === "user");
-  }).toBe(true);
+/**
+ * Waits for the main bot to have told thread `number`'s result, the last turn that thread leads to: the stand-in gives the
+ * next turn asked of it to whichever message comes first, the main bot's own about a result included.
+ */
+const told = (page: Page, number: number) =>
+  expect(page.locator(`[data-desk-find-scope="room"] [data-desk-result-thread="${number}"]`).first()).toBeVisible();
 
 async function type(page: Page, words: string) {
   await page.locator('[data-desk-find-scope="room"] [data-desk-composer-input]').click();
@@ -120,7 +120,7 @@ test("what threads ask stands over the main box and each answer given there reac
 
     // Words just typed: the bot is given the question and passes them on, however often it runs the command.
     const name = await named(page, release);
-    for (const answered of [broken, issue, title]) await settled(held, answered);
+    for (const done of [broken, issue, title]) await told(page, done);
     nextTurn(held.seat, { hide: [["thread", "answer", name], ["thread", "answer", name]], says: "릴리스 스레드에 전했어요." });
     await type(page, "금요일로 하자");
     await expect(page.locator(CHECKS)).toHaveCount(0);
