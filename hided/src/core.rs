@@ -100,7 +100,7 @@ enum Command {
         pane_id: String,
         terminal_id: String,
         command: Box<hide_core::delivery::Command>,
-        reply: Sender<Result<hide_core::delivery::worker::Prepared, String>>,
+        reply: Sender<Result<hide_core::delivery::worker::KeptLetter, String>>,
     },
     MemoryPrepare {
         device_id: String,
@@ -764,7 +764,7 @@ impl CoreHandle {
         pane: &str,
         terminal: &str,
         command: hide_core::delivery::Command,
-    ) -> Result<hide_core::delivery::worker::Prepared, String> {
+    ) -> Result<hide_core::delivery::worker::KeptLetter, String> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::KeptLetterPrepare {

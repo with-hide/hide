@@ -861,6 +861,41 @@ pub fn apply_in(
     }
 }
 
+/// Keeps the send `command` of `sender`, which was answered `queued` while
+/// this core was away and which nobody can take now (`worker::KeptLetter`),
+/// as a letter that came back: it ends `no_recipient` with `reason` where a
+/// failed bell's is kept, as [`Ledger::refuse_core`] ends one, so its sender
+/// reads it under `returned` in `hide inbox`. Its recipient is the target as
+/// the sender wrote it, an identity no agent has: the same send made again
+/// once someone can take it is a new letter. Kept twice it is one letter.
+pub(crate) fn come_back(
+    ledger: &mut Ledger,
+    sender: &Actor,
+    command: &Command,
+    reason: &str,
+    now: u64,
+) -> Result<Letter, String> {
+    let Command::Send {
+        target,
+        intent,
+        body,
+        kind,
+        ..
+    } = command
+    else {
+        return Err("invalid_request".into());
+    };
+    let recipient = Actor {
+        pane_id: target.clone(),
+        name: target.clone(),
+        kind: "unknown".into(),
+        device_id: sender.device_id.clone(),
+        session: crate::engine::tokens::session_digest(&format!("unreached:{target}")),
+    };
+    let id = send(ledger, sender, &recipient, intent, body, kind, None, now)?.id;
+    ledger.return_letter(&id, reason, now)
+}
+
 /// The letters a pane's hooks handed to `recipient` and could not confirm
 /// in time, which the node of the pane's machine handed over
 /// (`hide_agent_hooks::owed`, `doorbell::Doorbell::settle_owed`): each that

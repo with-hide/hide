@@ -23,6 +23,8 @@ use super::{Actor, Command, mailbox, watch};
 
 const QUEUE_LIMIT: usize = 64;
 const SAVE_BATCH: usize = 32;
+/// How often the store tries a file it could not read again ([`reread`]).
+const REREAD_MS: u64 = 1_000;
 
 #[derive(Clone)]
 pub(crate) struct Client {
@@ -343,6 +345,67 @@ impl Prepared {
     }
 }
 
+/// A letter a guest's node kept while this core was away, and answered
+/// `queued` (`Runtime::prepare_kept_letter`): it is sent as its sender would
+/// have sent it, or comes back to its sender with why not.
+pub struct KeptLetter {
+    client: Client,
+    sender: Actor,
+    /// The send as its sender wrote it.
+    command: Command,
+    prepared: Result<Prepared, String>,
+}
+
+impl KeptLetter {
+    pub(crate) fn new(
+        client: Client,
+        sender: Actor,
+        command: Command,
+        prepared: Result<Prepared, String>,
+    ) -> Self {
+        Self {
+            client,
+            sender,
+            command,
+            prepared,
+        }
+    }
+
+    /// Whether a refusal with `code` is the store's own and may pass, so the
+    /// letter still waits.
+    pub fn waits(code: &str) -> bool {
+        crate::core_calls::passes(code) || code == "capacity"
+    }
+
+    /// Sends the letter and answers it as the store keeps it: on its way, or
+    /// come back. An error leaves it waiting, to be run again ([`Self::waits`]).
+    /// `last` ends the wait for room at its recipient's side: the letter then
+    /// comes back too, once the store has room for it.
+    pub fn run(self, timeout: Duration, last: bool) -> Result<Value, String> {
+        let reason = match self.prepared.and_then(|prepared| prepared.run(timeout)) {
+            Err(code) if !Self::waits(&code) || (last && code == "capacity") => code,
+            answered => return answered,
+        };
+        let value = self.client.submit(
+            Effect::ComeBack {
+                sender: self.sender,
+                command: Box::new(self.command),
+                reason: reason.clone(),
+            },
+            timeout,
+        )?;
+        let letter: ledger::Letter =
+            serde_json::from_value(value.clone()).map_err(|_| "invalid_response")?;
+        if let Some(runtime) = self.client.runtime.upgrade() {
+            runtime
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .kept_letter_came_back(&letter, &reason);
+        }
+        Ok(value)
+    }
+}
+
 /// A repository notice can be due before the first ledger read. Only a
 /// real handover can replace that failure, and it must still say that the
 /// letters could not be read. No letter is acknowledged by this answer.
@@ -545,6 +608,13 @@ pub(crate) enum Effect {
     CoreRefused {
         id: String,
         key: String,
+        reason: String,
+    },
+    /// The send `command` of `sender`, kept while this core was away, has
+    /// nobody to take it, and why (`mailbox::come_back`).
+    ComeBack {
+        sender: Actor,
+        command: Box<Command>,
         reason: String,
     },
     /// Letter `id`, which an agent of another core sent, is `core_id` in
@@ -885,22 +955,28 @@ impl Worker {
         notifier: ChangeNotifier,
         path: PathBuf,
     ) -> Result<(Self, Client), String> {
+        Self::store_writing(runtime, notifier, path, |store, changes| {
+            store.apply(changes)
+        })
+    }
+
+    /// [`Self::store`] with `write` keeping each change, so a test can make
+    /// a write fail.
+    fn store_writing(
+        runtime: Weak<Mutex<Runtime>>,
+        notifier: ChangeNotifier,
+        path: PathBuf,
+        write: impl FnMut(&mut LedgerStore, &Changes<'_>) -> Result<(), ledger::SaveError>
+        + Send
+        + 'static,
+    ) -> Result<(Self, Client), String> {
         let (requests, receiver) = mpsc::sync_channel(QUEUE_LIMIT);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let store_runtime = runtime.clone();
         let thread = thread::Builder::new()
             .name("hide-delivery-store".into())
-            .spawn(move || {
-                run(
-                    store_runtime,
-                    notifier,
-                    path,
-                    receiver,
-                    stopped,
-                    |store: &mut LedgerStore, changes: &Changes<'_>| store.apply(changes),
-                )
-            })
+            .spawn(move || run(store_runtime, notifier, path, receiver, stopped, write))
             .map_err(|_| "delivery_unavailable".to_owned())?;
         let client = Client { requests, runtime };
         let worker = Self {
@@ -1116,6 +1192,14 @@ fn apply(
         Effect::CoreRefused { id, key, reason } => {
             let refused = ledger.refuse_core(id, key, reason, now);
             return Ok((json!({ "refused": refused }), refused));
+        }
+        Effect::ComeBack {
+            sender,
+            command,
+            reason,
+        } => {
+            let letter = mailbox::come_back(ledger, sender, command, reason, now)?;
+            return Ok((json!(letter), false));
         }
         Effect::CoreName { id, core_id } => {
             ledger.name_core_letter(id, core_id);
@@ -1344,6 +1428,9 @@ fn run(
         );
     }
     let mut maintenance_at = 0;
+    // When the file whose last commit is in doubt is read again
+    // ([`reread`]), until it was; none while the file is known.
+    let mut reread_at: Option<u64> = None;
     // Remembers the ledger's capacity watermark `(agents, ended_agents,
     // letters, open_letters, spawns)` when observed registration hit either
     // `AGENT_LIMIT` or the 16 MiB `FILE_LIMIT`, so neither idle maintenance
@@ -1366,6 +1453,9 @@ fn run(
         let Some(runtime) = runtime.upgrade() else {
             break;
         };
+        if reread_at.is_some_and(|at| now() >= at) {
+            reread_at = reread(&mut store, &path, &runtime, &notifier);
+        }
         let state = runtime
             .lock()
             .map_err(|_| "delivery_unavailable".to_owned())
@@ -1484,15 +1574,12 @@ fn run(
             (Some(Ok(())), Ok((file, kept))) => keep(file, kept, &candidate, &mut write),
         };
         if let Err(error) = &saved {
-            if error.uncertain() {
-                match runtime.lock() {
-                    Ok(mut guard) => guard.invalidate_delivery(),
-                    Err(_) => stop.store(true, Ordering::Release),
-                }
-            }
             crate::diagnostic!(json!({"component":"delivery","kind":"ledger.save_failed",
                     "code":error.code(),"persistence":error.diagnostic(),
                     "requests":batch.len()}));
+            if error.uncertain() {
+                reread_at = reread(&mut store, &path, &runtime, &notifier);
+            }
         }
         if saved.is_ok() {
             if changed {
@@ -1588,6 +1675,40 @@ fn run(
     while let Ok(request) = requests.try_recv() {
         let _ = request.reply.send(Err("delivery_unavailable".into()));
     }
+}
+
+/// Reads the file again after a commit that may or may not have kept its
+/// rows, and publishes the ledger it holds, so letters go on from what the
+/// disk kept and never from the memory the commit left in doubt. While it
+/// cannot be read the core has no ledger, and the time to try again is
+/// answered.
+fn reread(
+    store: &mut Result<(LedgerStore, Arc<Ledger>), String>,
+    path: &std::path::Path,
+    runtime: &Mutex<Runtime>,
+    notifier: &ChangeNotifier,
+) -> Option<u64> {
+    // The connection that failed closes first: its view of the file is the
+    // one in doubt.
+    *store = Err("ledger_unavailable".into());
+    *store = LedgerStore::open(path).map(|(file, held, _)| (file, Arc::new(held)));
+    let held = store.as_ref().ok().map(|(_, held)| Arc::clone(held));
+    let index = held
+        .as_deref()
+        .map(|held| Arc::new(super::correspondence::Correspondence::of(held)));
+    let mut guard = runtime.lock().ok()?;
+    let (Some(held), Some(index)) = (held, index) else {
+        guard.invalidate_delivery();
+        return Some(now().saturating_add(REREAD_MS));
+    };
+    crate::diagnostic!(json!({"component":"delivery","kind":"ledger.reread",
+        "letters":held.letters.len()}));
+    let published = guard.publish_delivery_indexed(held, index, true);
+    drop(guard);
+    if published {
+        notifier.notify();
+    }
+    None
 }
 
 /// Keeps `candidate` in the store's file in place of `kept`, the ledger the
@@ -2165,6 +2286,9 @@ fn answer_waits_ended<'a>(
         .filter_map(|letter| Some((letter, letter.answer_wait_ended?)))
         .collect()
 }
+
+#[cfg(test)]
+mod random_order_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2798,8 +2922,35 @@ mod tests {
         }
     }
 
+    /// What a disk answers when it fails as a commit reaches it.
+    const DISK: ledger::StoreFailure = ledger::StoreFailure {
+        kind: "io",
+        extended: Some(10),
+    };
+
+    /// Whether a write puts a letter in the file: the store's own upkeep may
+    /// write before a test's letter does.
+    fn keeps_a_letter(changes: &Changes<'_>) -> bool {
+        changes.diagnostic()["letters"]["ids"]
+            .as_array()
+            .is_some_and(|ids| !ids.is_empty())
+    }
+
+    /// Marks the store at `path` as `version`'s: any but this build's makes
+    /// the next open refuse it, as a disk that is still away would.
+    fn mark_version(path: &std::path::Path, version: i64) {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+    }
+
+    /// A commit failed as the disk went away, and the file cannot be read
+    /// again either: nothing is handed over, confirmed, sent or belled from
+    /// the memory the commit left in doubt. Once the file can be read, the
+    /// same core goes on from what it holds, with no restart.
     #[test]
-    fn unavailable_store_refuses_all_intake_and_effects_until_validated_restart() {
+    fn a_store_that_cannot_be_read_again_refuses_everything_until_it_can_and_then_goes_on() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, actor, target, path) = fixture(root.path());
         let mut installed = Ledger::default();
@@ -2815,11 +2966,30 @@ mod tests {
         )
         .unwrap();
         store::save(&path, &installed).unwrap();
-        let original = store::read_value(&path).unwrap();
+        runtime
+            .lock()
+            .unwrap()
+            .publish_delivery(Arc::new(installed), false);
+        let (away, mut failed) = (path.clone(), false);
+        let (_worker, client) = Worker::store_writing(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+            move |file, changes| {
+                if !keeps_a_letter(changes) || std::mem::replace(&mut failed, true) {
+                    return file.apply(changes);
+                }
+                mark_version(&away, store::SCHEMA_VERSION + 1);
+                Err(ledger::SaveError::Uncertain(DISK))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            submit_send(&client, &actor, &target, "new", "private"),
+            Err("ledger_unavailable".into())
+        );
         {
-            let mut guard = runtime.lock().unwrap();
-            guard.publish_delivery(Arc::new(installed), false);
-            guard.invalidate_delivery();
+            let guard = runtime.lock().unwrap();
             assert!(guard.delivery_state().is_err());
             assert!(guard.delivery_watch_work().is_empty());
             assert!(
@@ -2828,12 +2998,6 @@ mod tests {
                     .is_err()
             );
         }
-        let (worker, client) = Worker::spawn(
-            Arc::downgrade(&runtime),
-            ChangeNotifier::noop(),
-            path.clone(),
-        )
-        .unwrap();
         for command in [
             Command::Pull {
                 prompt_digest: None,
@@ -2844,28 +3008,16 @@ mod tests {
             Command::Confirm {
                 ids: vec![letter.id.clone()],
             },
-            Command::Send {
-                target: "recipient".into(),
-                intent: "new".into(),
-                body: "private".into(),
-                kind: "request".into(),
-                now: false,
-                force: false,
-            },
         ] {
+            let effect = Effect::Command {
+                authority: authority(&target.actor),
+                actor: target.actor.clone(),
+                target: Some(Box::new(target.clone())),
+                command: Box::new(command),
+                language: crate::model::InterfaceLanguage::English,
+            };
             assert_eq!(
-                client
-                    .submit(
-                        Effect::Command {
-                            authority: authority(&target.actor),
-                            actor: target.actor.clone(),
-                            target: Some(Box::new(target.clone())),
-                            command: Box::new(command),
-                            language: crate::model::InterfaceLanguage::English,
-                        },
-                        Duration::from_secs(5)
-                    )
-                    .unwrap_err(),
+                client.submit(effect, Duration::from_secs(5)).unwrap_err(),
                 "ledger_unavailable"
             );
         }
@@ -2875,13 +3027,23 @@ mod tests {
                 .unwrap_err(),
             "ledger_unavailable"
         );
-        assert_eq!(store::read_value(&path).unwrap(), original);
-        drop(worker);
-        let (recovered, _, _, _) = fixture(root.path());
-        assert_eq!(
-            recovered.lock().unwrap().delivery_state().unwrap().letters[0].id,
-            letter.id
-        );
+
+        mark_version(&path, store::SCHEMA_VERSION);
+        wait_for_ledger("the file is read again", || {
+            runtime.lock().unwrap().delivery_state().is_ok()
+        });
+        let intents = |ledger: &Ledger| {
+            ledger
+                .letters
+                .iter()
+                .map(|letter| letter.intent.clone())
+                .collect::<Vec<_>>()
+        };
+        let state = runtime.lock().unwrap().delivery_state().unwrap();
+        assert_eq!(intents(&state), ["pending"]);
+        assert_eq!(state.letters[0].state, ledger::State::Pending);
+        submit_send(&client, &actor, &target, "new", "private").unwrap();
+        assert_eq!(intents(&store::load(&path).unwrap()), ["pending", "new"]);
     }
 
     #[test]
@@ -3377,7 +3539,7 @@ mod tests {
         ledger.validate().unwrap();
     }
 
-    fn upkeep() -> Upkeep {
+    pub(super) fn upkeep() -> Upkeep {
         Upkeep {
             gone: Default::default(),
             ends: Default::default(),
@@ -3786,39 +3948,50 @@ mod tests {
     }
 
     /// B29: a send whose write fails is answered as a failure and is never
-    /// published; a commit that may or may not have kept it stops the core
-    /// answering from memory until a start reads the file again.
+    /// published, and the next letter goes without a restart. After a commit
+    /// that may or may not have kept the letter, the core shows what the file
+    /// holds, and the same send again is one letter either way.
     #[test]
-    fn a_send_whose_write_fails_is_answered_as_a_failure_and_never_published() {
-        for uncertain in [false, true] {
+    fn a_send_whose_write_fails_is_a_failure_and_the_next_one_goes_without_a_restart() {
+        for (uncertain, landed) in [(false, false), (true, false), (true, true)] {
             let root = tempfile::tempdir().unwrap();
             let (runtime, actor, target, path) = fixture(root.path());
-            let failure = ledger::StoreFailure {
-                kind: "io",
-                extended: Some(10),
-            };
-            let (worker, answer) = Worker::store_queued(
+            let mut failed = false;
+            let (worker, client) = Worker::store_writing(
                 Arc::downgrade(&runtime),
+                ChangeNotifier::noop(),
                 path.clone(),
-                send(&actor, &target, "unsaved", "private").effect,
-                move |_, _| {
+                move |file, changes| {
+                    if !keeps_a_letter(changes) || std::mem::replace(&mut failed, true) {
+                        return file.apply(changes);
+                    }
+                    if landed {
+                        file.apply(changes).unwrap();
+                    }
                     Err(if uncertain {
-                        ledger::SaveError::Uncertain(failure)
+                        ledger::SaveError::Uncertain(DISK)
                     } else {
-                        ledger::SaveError::Refused(failure)
+                        ledger::SaveError::Refused(DISK)
                     })
                 },
+            )
+            .unwrap();
+            let case = format!("uncertain {uncertain}, landed {landed}");
+            assert_eq!(
+                submit_send(&client, &actor, &target, "unsaved", "private"),
+                Err("ledger_unavailable".into()),
+                "{case}"
             );
-            let result = answer.recv_timeout(Duration::from_secs(10)).unwrap();
-            assert_eq!(result.unwrap_err(), "ledger_unavailable");
-            drop(worker);
-            let published = runtime.lock().unwrap().delivery_state();
-            if uncertain {
-                assert!(published.is_err());
-            } else {
-                assert!(published.unwrap().letters.is_empty());
+            let published = runtime.lock().unwrap().delivery_state().unwrap();
+            assert_eq!(published.letters.len(), usize::from(landed), "{case}");
+            for intent in ["unsaved", "next"] {
+                submit_send(&client, &actor, &target, intent, "private").unwrap();
             }
-            assert!(store::load(&path).unwrap().letters.is_empty());
+            drop(worker);
+            let kept = store::load(&path).unwrap();
+            let intents: Vec<_> = kept.letters.iter().map(|letter| &letter.intent).collect();
+            assert_eq!(intents, ["unsaved", "next"], "{case}");
+            assert_eq!(*runtime.lock().unwrap().delivery_state().unwrap(), kept);
         }
     }
 

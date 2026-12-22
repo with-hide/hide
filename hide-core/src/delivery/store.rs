@@ -80,6 +80,12 @@ pub const STORE_PAGE_LIMIT: u32 =
 /// stay that long.
 const LOG_KEPT_BYTES: usize = 4 * 1_024 * 1_024;
 
+/// Every commit is on the disk before the core answers for it: a letter
+/// answered as sent was kept (B29). This crate's own tests stop no machine,
+/// so theirs is not waited for: on a loaded runner that wait alone outlived
+/// the time a caller gives the store (#3611, #3612, #3613).
+const SYNCHRONOUS: &str = if cfg!(test) { "OFF" } else { "FULL" };
+
 const SCHEMA: &str = "\
     CREATE TABLE ledger (only INTEGER PRIMARY KEY CHECK (only = 1), body TEXT NOT NULL);\
     CREATE TABLE letters (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, body TEXT NOT NULL);\
@@ -178,11 +184,9 @@ impl LedgerStore {
         connection
             .busy_timeout(Duration::from_secs(2))
             .map_err(|error| failed(path, &error))?;
-        // Every commit is on the disk before the core answers for it: a
-        // letter answered as sent was kept (B29).
         connection
             .execute_batch(&format!(
-                "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; \
+                "PRAGMA journal_mode=WAL; PRAGMA synchronous={SYNCHRONOUS}; PRAGMA secure_delete=ON; \
                  PRAGMA max_page_count={STORE_PAGE_LIMIT}; \
                  PRAGMA journal_size_limit={LOG_KEPT_BYTES};"
             ))

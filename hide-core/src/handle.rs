@@ -1048,7 +1048,7 @@ impl Core {
         pane: &str,
         terminal: &str,
         command: crate::delivery::Command,
-    ) -> Result<crate::delivery::worker::Prepared, String> {
+    ) -> Result<crate::delivery::worker::KeptLetter, String> {
         if !check_owner_thread(self, "delivery.prepare_kept") {
             return Err("delivery_unavailable".into());
         }
