@@ -2521,7 +2521,7 @@ impl Runtime {
                 "ui_state.missing",
                 "UI state was not found; safe defaults were loaded",
             )],
-            persistence::LoadDisposition::Unread(why) => vec![("ui_state.unread", why)],
+            persistence::LoadDisposition::Unread(why) => vec![("ui_state.unread", why.as_str())],
         };
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({
