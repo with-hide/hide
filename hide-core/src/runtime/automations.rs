@@ -1700,6 +1700,10 @@ impl Runtime {
         run.reason = reason.map(reason_code);
         run.closing = close == Close::Idle;
         run.ask = None;
+        // A call put off is its run's, and says nothing of the next one.
+        if ended {
+            automation.bot_run.again_at_unix_ms = None;
+        }
         // A once automation's run that ended waits in the operator's Needs
         // You until they open it, whatever its result (mission-104 O-4),
         // unless a window shows it as it ends, or the failure stopped the
