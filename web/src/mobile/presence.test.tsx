@@ -207,7 +207,7 @@ it("asks the computer it watches to pace its list and confirms every message onc
   const [paced, older] = sockets;
   const sent = (socket: typeof paced) => socket!.sent.map((text) => JSON.parse(text) as Record<string, unknown>);
   for (const socket of [paced, older]) socket!.onopen!();
-  expect(sent(paced)[0]).toEqual({ client_kind: "phone", token: "mini", acks: true, usage: true });
+  expect(sent(paced)[0]).toEqual({ client_kind: "phone", token: "mini", acks: true, usage: true, pdf: true });
   paced!.onmessage!({ data: JSON.stringify({ type: "hello", acks: true }) });
   paced!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
   older!.onmessage!({ data: JSON.stringify({ type: "hello" }) });

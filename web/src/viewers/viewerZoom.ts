@@ -159,11 +159,11 @@ export function boxesNear(layout: Layout, scrollTop: number, viewportHeight: num
 /**
  * The scale a PDF page is drawn at: the scale it is shown at times the
  * device pixel ratio, so it stays sharp, lowered to keep its canvas inside
- * `MAX_PAGE_PIXELS` and the longest canvas side.
+ * `maxPixels` and the longest canvas side.
  */
-export function drawScale(page: Size, shownScale: number, pixelRatio: number): number {
+export function drawScale(page: Size, shownScale: number, pixelRatio: number, maxPixels = MAX_PAGE_PIXELS): number {
   const wanted = shownScale * pixelRatio;
-  const byArea = Math.sqrt(MAX_PAGE_PIXELS / (page.width * page.height));
+  const byArea = Math.sqrt(maxPixels / (page.width * page.height));
   const bySide = MAX_CANVAS_SIDE / Math.max(page.width, page.height);
   return Math.min(wanted, byArea, bySide);
 }

@@ -15,7 +15,8 @@ import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
-import { resultContent, type LookContent } from "./lookContent";
+import { resultContent, sameContent, type LookContent } from "./lookContent";
+import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
@@ -147,18 +148,29 @@ export type Rows = { state: RowsState; text: string; lines: number; more: boolea
 /** The agent's open Views, as the last `looks` frame carried them; `omitted` are the ones past hided's cap. */
 export type Looks = { rows: LookRow[]; omitted: number };
 
+/** Which copy of a View is on screen: `kept` while it is the one this phone kept from an earlier look, `receivedAt` when the computer sent it. */
+export type LookCopy = { kept: boolean; receivedAt: number | null };
+
 /**
  * One View opened full screen (B13). `requestId` names the read in flight, so a late frame of an earlier read, or of one the
  * phone retried, is ignored; `shown` is set once the phone told hided it saw the content (D-15). `reading` is the changed file
- * whose lines are being read under a request of their own, one at a time; a file asked meanwhile waits as `loading`.
+ * whose lines are being read under a request of their own, one at a time; a file asked meanwhile waits as `loading`. `order` is
+ * the list's order when it was opened, which its head pages through (`lookPages.ts`), and `copy` which copy of it is on screen.
  */
-export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean; reading: { requestId: string; file: number } | null };
+export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean; reading: { requestId: string; file: number } | null; order: readonly string[]; copy: LookCopy };
+
+/** A copy not read yet, or read from the computer on this connection. */
+export const freshCopy = (receivedAt: number | null = null): LookCopy => ({ kept: false, receivedAt });
 
 /**
  * A Hide Bot thread's 볼 것 (mission-135): the Views of what its sessions and its bot made (`thread_looks`), null until hided
  * listed them, and the one opened full screen, as an agent's detail holds its own; `refused` when hided reads none for it.
+ * `direct` when the View was pressed in the conversation itself, whose back returns there and not to the list.
  */
-export type ThreadLooks = { thread: number; looks: Looks | null; look: Viewing | null; refused: boolean };
+export type ThreadLooks = { thread: number; looks: Looks | null; look: Viewing | null; refused: boolean; direct?: true };
+
+/** A View kept on this phone, opened while its computer is out of reach and no list of it is on screen (`KeptLooks.tsx`). */
+export type KeptOpen = { scope: LookScope; look: Viewing };
 
 /** Whose Views a 볼 것 read names: an agent's pane, or a Hide Bot thread's. */
 export type LookScope = { device_id: string; pane_id: string } | { thread: number };
@@ -400,6 +412,10 @@ type PhoneState = {
   noticeStanding: NoticeStanding | null;
   /** The 볼 것 of the thread on screen, while its `뷰 N` list is up (mission-135); null otherwise. */
   threadLooks: ThreadLooks | null;
+  /** The Views of the Hide Bot conversation on screen, which its replies draw theirs from (`askTalkLooks`): `looks` null until hided listed them. */
+  talkLooks: { thread: number; looks: Looks | null } | null;
+  /** A kept View opened from the list of an unreachable computer; null otherwise. */
+  keptOpen: KeptOpen | null;
   /**
    * A file the operator sent, opened full screen from its chip in a conversation (mission-135 tray-phone), by the name the
    * computer's Hide kept it under, and what the viewer draws of it; null while none is open.
@@ -540,6 +556,8 @@ const initial: PhoneState = {
   notices: null,
   noticeStanding: null,
   threadLooks: null,
+  talkLooks: null,
+  keptOpen: null,
   sentLook: null,
   automationOpen: null,
   bots: null,
@@ -772,15 +790,18 @@ export function applyFrame(frame: ServerFrame): void {
     case "looks": {
       const looks = { rows: frame.views, omitted: frame.omitted };
       if ("thread" in frame) {
+        if (state.talkLooks?.thread === frame.thread) patch({ talkLooks: { thread: frame.thread, looks: frame.refused === true ? null : looks } });
         const shown = state.threadLooks;
         // A View opened from the tray before its list came takes the list's own facts of it (its kind, when it was opened).
         const listed = shown?.look ? frame.views.find((one) => one.id === shown.look!.row.id) : undefined;
-        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true, look: listed && shown.look ? { ...shown.look, row: listed } : shown.look } });
+        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true, look: listed && shown.look ? { ...shown.look, row: listed, order: shown.look.order.length > 0 ? shown.look.order : listOrder(frame.views, shown.look.row) } : shown.look } });
         return;
       }
       const detail = state.detail;
       if (!detail || !sameKey(detail.key, frame)) return;
-      patch({ detail: { ...detail, looks } });
+      // A View opened before the list came takes the list's order to page through.
+      const look = detail.look && detail.look.order.length === 0 ? { ...detail.look, order: listOrder(frame.views, detail.look.row) } : detail.look;
+      patch({ detail: { ...detail, looks, look } });
       return;
     }
     case "look_result":
@@ -805,6 +826,7 @@ export function applyFrame(frame: ServerFrame): void {
  * with neither. Every read of a View goes through it, so the two share one viewer.
  */
 export function lookOn(state: PhoneState = usePhone.getState()): { scope: LookScope; look: Viewing | null } | null {
+  if (state.keptOpen) return state.keptOpen;
   if (state.threadLooks) return { scope: { thread: state.threadLooks.thread }, look: state.threadLooks.look };
   if (state.detail) return { scope: { device_id: state.detail.key.device_id, pane_id: state.detail.key.pane_id }, look: state.detail.look };
   return null;
@@ -812,10 +834,17 @@ export function lookOn(state: PhoneState = usePhone.getState()): { scope: LookSc
 
 /** Puts `look` on the 볼 것 on screen (`lookOn`). */
 export function putLook(look: Viewing | null): void {
-  const { threadLooks, detail } = usePhone.getState();
-  if (threadLooks) patch({ threadLooks: { ...threadLooks, look } });
+  const { threadLooks, detail, keptOpen } = usePhone.getState();
+  if (keptOpen) patch({ keptOpen: look ? { ...keptOpen, look } : null });
+  else if (threadLooks) patch({ threadLooks: { ...threadLooks, look } });
   else if (detail) patch({ detail: { ...detail, look } });
 }
+
+/** The answers that say nothing new of a View: the copy this phone kept stays on screen under them. */
+const HELD_OVER: ReadonlySet<LookContent["state"]> = new Set(["failed", "budget_spent", "device_unreachable", "no_window", "page"]);
+
+/** Whether an answer leaves a kept copy standing (`HELD_OVER`), rather than replacing it or saying the View is gone. */
+export const heldOver = (content: LookContent): boolean => HELD_OVER.has(content.state);
 
 /** Puts `content` on the View the phone is looking at, or on its changed file, when it is the answer to the read in flight. */
 export function showLook(requestId: string, content: LookContent): void {
@@ -825,7 +854,9 @@ export function showLook(requestId: string, content: LookContent): void {
     return;
   }
   if (!look || look.requestId !== requestId) return;
-  putLook({ ...look, content, refreshing: false });
+  if (look.copy.kept && heldOver(content)) putLook({ ...look, refreshing: false });
+  // The same content read again keeps the object on screen, so the page or the PDF drawn from it is not drawn anew under the reader.
+  else putLook({ ...look, content: sameContent(look.content, content) ? look.content : content, copy: freshCopy(Date.now()), refreshing: false });
 }
 
 /** The choices this phone made that still name a row or group of the new list, so a long session keeps no stale ones. */

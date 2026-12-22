@@ -6,11 +6,15 @@ import { ADD_HINTS_KEY } from "../mobile/addHint";
 import { noticeItem } from "../noticeStandIn";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
-import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate, type PhoneUsage } from "../mobile/protocol";
+import { messageUpdates, type AgentGroup, type AgentKey, type Conversation, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate, type PhoneUsage } from "../mobile/protocol";
 import type { LimitCell, WindowKind } from "../generated/hided-ws";
 import type { Presence } from "../mobile/presence";
 import { noticeConversation, railConversation } from "./railConversationData";
-import type { Detail } from "../mobile/store";
+import { freshCopy, type Detail, type LookCopy } from "../mobile/store";
+import { listOrder } from "../mobile/lookPages";
+import { CHANGES } from "../mobile/demoData";
+import { sampleQuote } from "../mobile/samplePdf";
+import { patchLines } from "../editor/patch";
 
 export const PHONE_ROOM = "a".repeat(43);
 export const PHONE_MAC = "호연의 MacBook Pro";
@@ -193,9 +197,9 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
 }
 
 /** The scenes of the 볼 것 tab and its viewers (PRD mobile-companion-ui B10-B19, B23, B26, B27), in the order the board draws them. */
-export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading";
+export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading" | "phone-look-code" | "phone-look-pdf" | "phone-look-web" | "phone-look-outside" | "phone-look-kept" | "phone-look-budget" | "phone-look-turn";
 
-export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading"];
+export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading", "phone-look-code", "phone-look-pdf", "phone-look-web", "phone-look-outside", "phone-look-kept", "phone-look-budget", "phone-look-turn"];
 
 const LOOK_AGENT = "l1";
 
@@ -264,7 +268,7 @@ const FILES: LookFile[] = [
 ];
 
 const PAGE_ADDRESS = "https://withhide.dev/preview";
-const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; content: LookContent; refreshing?: boolean }> = {
+const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks" | "phone-look-turn">, { id: string; content: LookContent; refreshing?: boolean; copy?: LookCopy }> = {
   "phone-look-changes": { id: "v1", content: { state: "changes", list: "r-1", files: FILES, count: 4, added: 77, removed: 10, code: {} } },
   "phone-look-doc": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-image": { id: "v2", content: { state: "image", url: CHART, size: 319_488 } },
@@ -282,7 +286,23 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
   "phone-look-ended": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },
   "phone-look-loading": { id: "v2", content: { state: "loading" } },
+  // The results of one turn (mission-177, frames ② to ⑦), beside its own list (`TURN_ROWS`).
+  "phone-look-code": { id: "t1", content: { state: "changes", list: "r-2", files: CHANGES.map((change) => change.file), count: 2, added: 9, removed: 2, code: Object.fromEntries(CHANGES.map((change, at) => [at, { state: "code", lines: patchLines(change.hunks), cut: false }])) } },
+  "phone-look-pdf": { id: "t2", content: { state: "pdf", bytes: new TextEncoder().encode(sampleQuote()), size: 0 } },
+  "phone-look-web": { id: "t3", content: { state: "web", url: "https://docs.example.com/payments/start", viewId: "t3" } },
+  "phone-look-outside": { id: "t4", content: { state: "html", document: "<!doctype html><meta name=viewport content='width=device-width'><h2>주문 확인</h2><p>린넨 셔츠 2개 78,000원</p>", size: 0 } },
+  "phone-look-kept": { id: "t5", content: { state: "text", markdown: true, text: "# 장바구니 합계 수정 보고\n\n합계가 상품 개수로 계산되던 문제를 고쳤습니다.\n\n## 확인한 것\n\n- 상품이 없을 때 0원\n- 같은 상품을 여러 개 담았을 때\n", truncated: false }, copy: { kept: true, receivedAt: Date.now() - 10 * MINUTE } },
+  "phone-look-budget": { id: "t2", content: { state: "budget_spent", opensAt: new Date(new Date().setHours(33, 0, 0, 0)).getTime() } },
 };
+
+/** What one turn left, as its rows under its words and its 볼 것 list draw them. */
+const TURN_ROWS: LookRow[] = [
+  { id: "t1", kind: "changes", name: "장바구니 합계 고치기", unseen: true, at: Date.now() - 2 * MINUTE },
+  { id: "t2", kind: "pdf", name: "견적서.pdf", unseen: true, at: Date.now() - 3 * MINUTE },
+  { id: "t3", kind: "page", name: "결제 연동 안내", unseen: true, at: Date.now() - 4 * MINUTE, url: "https://docs.example.com/payments/start", public: true },
+  { id: "t4", kind: "html", name: "결제 화면 시안", unseen: false, at: Date.now() - 5 * MINUTE, outside: true },
+  { id: "t5", kind: "doc", name: "작업 보고서.md", unseen: false, at: Date.now() - 6 * MINUTE },
+];
 
 /**
  * A conversation the phone draws with the desktop's parts, in the scene's language: the agent's words led by ●, a run's
@@ -328,7 +348,24 @@ export function phoneLookDetail(scene: PhoneLookScene): Detail {
   ];
   const base: Detail = { key: KEY, view: "conversation", tab: "looks", rows: null, moreAskedAt: null, conversation: { messages: [], updates: [], parts: {}, sessions: {}, before: null }, olderAskedAt: null, looks: { rows, omitted: 0 }, look: null, ask: null, running: null, queue: null, leftover: null };
   if (scene === "phone-looks") return base;
+  if (scene === "phone-look-turn") return { ...base, tab: "conversation", looks: { rows: TURN_ROWS, omitted: 0 }, conversation: turnConversation() };
   const viewed = VIEWED[scene];
-  const row = [...rows, ...extra].find((candidate) => candidate.id === viewed.id)!;
-  return { ...base, looks: { rows: [...rows, ...extra], omitted: 0 }, look: { row, requestId: `gallery-${scene}`, content: viewed.content, shown: true, refreshing: viewed.refreshing ?? false, reading: null } };
+  const listed = viewed.id.startsWith("t") ? TURN_ROWS : [...rows, ...extra];
+  const row = listed.find((candidate) => candidate.id === viewed.id)!;
+  return { ...base, looks: { rows: listed, omitted: 0 }, look: { row, requestId: `gallery-${scene}`, content: viewed.content, shown: true, refreshing: viewed.refreshing ?? false, reading: null, order: listOrder(listed), copy: viewed.copy ?? freshCopy(Date.now()) } };
+}
+
+/** A turn that opened four Views after its words (mission-177, frame ①). */
+function turnConversation(): Conversation {
+  const at = Date.now() - 8 * MINUTE;
+  const opened = TURN_ROWS.slice(0, 4);
+  const said = (id: number, who: "you" | "agent", text: string, offset: number): ConversationMessage => ({ id, who, text, truncated: false, at_ms: at + offset });
+  return {
+    messages: [], sessions: {}, before: null,
+    updates: [
+      ...messageUpdates([said(1, "you", "장바구니 합계가 이상해. 고치고 견적서도 다시 뽑아줘", 0), said(2, "agent", "합계가 상품 개수로 계산되고 있었어요. 가격을 더하도록 고치고 견적서와 결제 화면 시안도 새로 만들었어요.", 6 * MINUTE)]),
+      ...opened.map((row, index): PhoneThreadUpdate => ({ id: 10 + index, update: { sessionUpdate: "tool_call", toolCallId: `open-${row.id}`, title: "", kind: "execute", status: "completed" } })),
+    ],
+    parts: Object.fromEntries(opened.map((row) => [`open-${row.id}`, { kind: "view" as const, view: "file" as const, target: row.id, view_id: row.id }])),
+  };
 }

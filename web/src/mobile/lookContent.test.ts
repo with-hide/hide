@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addChunk, beginAssembly, clampOffset, fileTag, finishAssembly, LOOK_IMAGE_CAP, LOOK_TEXT_CAP, resultContent, splitPath, countState, zoomBy } from "./lookContent";
+import { patchLines } from "../editor/patch";
+import { addChunk, beginAssembly, clampOffset, diffRows, finishAssembly, LOOK_IMAGE_CAP, LOOK_TEXT_CAP, resultContent, splitPath, countState, zoomBy } from "./lookContent";
 import { replyAbout, splitLooks, type LookHead, type LookResultState, type LookRow } from "./protocol";
 
 const head = (over: Partial<LookHead> = {}): LookHead => ({ type: "look_head", request_id: "r", view_id: "v", mode: "text", size: 3, total: 3, truncated: false, chunks: 1, ...over });
@@ -150,12 +151,9 @@ describe("a phone bundle and a Mac of another build", () => {
 });
 
 describe("the changed files", () => {
-  it("splits a path into its name and folder, and tags the file by its extension", () => {
+  it("splits a path into its name and folder", () => {
     expect(splitPath("hide-platform/src/path.rs")).toEqual({ name: "path.rs", folder: "hide-platform/src" });
     expect(splitPath("README")).toEqual({ name: "README", folder: "" });
-    expect(fileTag("path.rs")).toBe("RS");
-    expect(fileTag("Makefile")).toBe("");
-    expect(fileTag(".gitignore")).toBe("");
   });
 
   it("calls a file binary only when hided found git cannot count it, and a new file left uncounted is neither", () => {
@@ -194,5 +192,23 @@ describe("the list and the reply", () => {
     expect(replyAbout("a]b[c\nd", "x")).toBe("[abc d] x");
     expect(replyAbout("n".repeat(100), "x")).toBe(`[${"n".repeat(60)}] x`);
     expect(replyAbout("\n", "x")).toBe("x");
+  });
+});
+
+describe("a changed file's lines on the phone", () => {
+  const rows = (diff: string) => diffRows(patchLines(diff)).map((row) => (row.kind === "line" ? `${row.change} ${row.number} ${row.text}` : row.kind === "gap" ? `gap ${row.count}` : row.kind));
+
+  it("numbers a removed line by its old place and every other by its new one, with no sign in the words", () => {
+    expect(rows("@@ -18,2 +18,2 @@ fn a()\n keep\n-old\n+new\n")).toEqual(["context 18 keep", "removed 19 old", "added 19 new"]);
+  });
+
+  it("names how many lines between two changes did not change, a side that lost all of its lines counted from the line before", () => {
+    expect(rows("@@ -1,1 +1,1 @@\n-a\n+b\n@@ -10,2 +10,0 @@\n-c\n-d\n@@ -20 +18 @@\n-e\n+f\n")).toEqual(["removed 1 a", "added 1 b", "gap 9", "removed 10 c", "removed 11 d", "gap 7", "removed 20 e", "added 18 f"]);
+    // Two hunks that touch have nothing between them.
+    expect(rows("@@ -1,1 +1,1 @@\n-a\n+b\n@@ -2,1 +2,1 @@\n-c\n+d\n")).not.toContain("gap 0");
+  });
+
+  it("says a side ends without a line break, in place of git's own words", () => {
+    expect(rows("@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n")).toEqual(["removed 1 a", "no_newline", "added 1 a"]);
   });
 });

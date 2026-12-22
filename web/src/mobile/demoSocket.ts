@@ -5,9 +5,10 @@
 
 import { clientI18n, translate } from "../i18n/translator";
 import {
-  CHANGES, DEMO_DEVICE, LOOK_CHANGES, LOOK_HTML, LOOK_IMAGE, START_STATE, agentsFrame, terminalText, base64Of, conversation, looks, lookChart, lookHtml, missionsFrame, noticesFrame, prsFrame, startCatalog, automationsFrame, SIGNED_OUT,
+  CHANGES, DEMO_DEVICE, LOOK_CHANGES, LOOK_HTML, LOOK_IMAGE, LOOK_PDF, START_STATE, agentsFrame, terminalText, base64Of, looks, lookChart, lookHtml, missionsFrame, noticesFrame, prsFrame, startCatalog, automationsFrame, SIGNED_OUT, thread,
   type DemoState, type Said,
 } from "./demoData";
+import { sampleQuote } from "./samplePdf";
 import type { AutomationAction, LookHead, PhoneMessage, ServerFrame } from "./protocol";
 import type { PhoneSocket } from "./relaySocket";
 import { hostedPhone } from "./relayRuntime";
@@ -106,7 +107,7 @@ export class DemoSocket implements PhoneSocket {
   }
 
   private conversationFrame(pane: string): ServerFrame {
-    return { type: "conversation", device_id: DEMO_DEVICE, pane_id: pane, state: "ok", mode: "reset", messages: conversation(translate, this.state, pane), before: null };
+    return { type: "conversation", device_id: DEMO_DEVICE, pane_id: pane, state: "ok", mode: "reset", messages: [], ...thread(translate, this.state, pane), sessions: {}, before: null };
   }
 
   private showDetail(pane: string): void {
@@ -266,6 +267,9 @@ export class DemoSocket implements PhoneSocket {
         return;
       case LOOK_IMAGE:
         this.sendLook(requestId, viewId, "image", lookChart(translate));
+        return;
+      case LOOK_PDF:
+        this.sendLook(requestId, viewId, "pdf", sampleQuote());
         return;
       case LOOK_CHANGES: {
         const files = CHANGES.map(({ file }) => file);

@@ -913,6 +913,11 @@ pub struct LookView {
     pub unseen: bool,
     /// When the agent opened it while unseen, else when it was last looked at.
     pub at_unix_ms: u64,
+    /// When an agent last opened it, seen or not, by which the phone stands
+    /// it under the reply of the turn that opened it; absent for one opened
+    /// before Hide kept the time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened_at_unix_ms: Option<u64>,
 }
 
 /// The Views a pane's agent has open, newest first, and how many more than

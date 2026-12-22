@@ -1,7 +1,7 @@
 // A thread of a bot as a page over its conversation (contract B5; drawings 14-3 and 14-4; PRD Hide Bot 2 B36, B37, B40, B46, B49):
 // the message it started from as a quote, who opened it, its messages and a box to reply (`BotTalk`). Back returns where it was
 // opened from, the conversation where it was read. Its head's second line draws what its sessions made as the core decided it on
-// its row (`made`): `뷰 N`, which opens the thread's 볼 것 as an agent's detail lists and opens its own (`LooksList`, `LookViewer`),
+// its row (`made`): `뷰 N`, which opens the thread's 볼 것 as an agent's detail lists and opens its own (`LooksList`, `LookScreen`),
 // the missions and the pull requests, which open their phone pages; `작업공간 ↗` and `파일` stay off, as a session opens nothing
 // on the phone (B40). A new thread not sent yet (`BotStart`) is the same page with its quote and its box alone.
 
@@ -21,7 +21,7 @@ import { deskItemsOf, deskRowOf, firstPostOf, newerRow, startFrom, startOf } fro
 import { openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
 import { PageHead } from "./layout";
-import { LookViewer, LooksList, ViewingHead } from "./Looks";
+import { LooksList, LookScreen } from "./Looks";
 import { PhoneChip } from "./parts";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
 import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePhone } from "./store";
@@ -82,7 +82,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
       </main>
     );
   }
-  if (looksUp) return <ThreadLooksPage thread={thread} back={threadTabName(thread, title)} opener={bot.name} />;
+  if (looksUp) return <ThreadLooksPage thread={thread} back={threadTabName(thread, title)} />;
   const origin = row?.origin ?? null;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
@@ -185,26 +185,24 @@ function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMa
 
 /**
  * A conversation's 볼 것 (mission-135): the Views of what its sessions and its bot made, listed as an agent's detail lists its own
- * (`LooksList`), its back to the conversation (`back`, its name); a press opens one full screen (`LookViewer`), whose back is to the
- * list. Hided reads none while Hide Bot is off or for a thread it does not hold, which the page says.
+ * (`LooksList`), its back to the conversation (`back`, its name); a press opens one full screen (`LookScreen`), whose back is to the
+ * list, or to the conversation when it was pressed there. Hided reads none while Hide Bot is off or for a thread it does not hold, which the page says.
  */
-export function ThreadLooksPage({ thread, back, opener }: { thread: number; back: string; opener: string }) {
+export function ThreadLooksPage({ thread, back }: { thread: number; back: string }) {
   const { t } = useInterfaceTranslation();
   const shown = usePhone((s) => (s.threadLooks?.thread === thread ? s.threadLooks : null));
   if (!shown) return null;
   if (shown.look) {
-    const viewing = shown.look;
     return (
       <main className="flex h-full flex-col" data-phone-thread-looks={thread}>
-        <ViewingHead row={viewing.row} opener={opener} />
-        <LookViewer row={viewing.row} content={viewing.content} refreshing={viewing.refreshing} />
+        <LookScreen look={shown.look} rows={shown.looks?.rows ?? []} back={shown.direct ? { label: back, tag: "thread" } : { label: t("mobile.tab.looks"), tag: "looks" }} />
       </main>
     );
   }
   return (
     <main className="flex h-full flex-col" data-phone-thread-looks={thread}>
       <PageHead back={{ label: back, onClick: closeThreadLooks, tag: "thread" }} title={t("mobile.tab.looks")} data-phone-thread-looks-head={thread} />
-      {shown.refused ? <p className="px-lg pt-md text-body text-muted-foreground" data-phone-thread-looks-refused="true">{t("mobile.look.refused")}</p> : <LooksList looks={shown.looks} />}
+      {shown.refused ? <p className="px-lg pt-md text-body text-muted-foreground" data-phone-thread-looks-refused="true">{t("mobile.look.refused")}</p> : <LooksList looks={shown.looks} scrollKey={`thread:${thread}`} />}
     </main>
   );
 }

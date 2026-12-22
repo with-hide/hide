@@ -13,7 +13,7 @@ test.describe("narrow heads", () => {
   test.use({ viewport: { width: 320, height: 700 }, hasTouch: true, isMobile: true });
 
   // UI_BEHAVIOR.md, The phone app: the detail's title wraps beside its chips and the strip's children chip stays in the screen on
-  // a narrow phone (I-17), and a View's head keeps its name, kind, opener and time inside the screen however long the name (I-65).
+  // a narrow phone (I-17), and a View's head keeps its name, what it is and its pages inside the screen however long the name (I-65).
   test("a detail's title, chips and strip and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-agent="local|a1"]').tap();
@@ -45,8 +45,8 @@ test.describe("narrow heads", () => {
     await page.locator("[data-phone-look]").first().tap();
     const head = page.locator("[data-phone-viewing]");
     await expect(head).toBeVisible();
-    await expect(head.locator("[data-phone-viewing-opener]")).toBeVisible();
-    for (const part of await head.locator("h1, [data-phone-viewing-opener]").all()) {
+    await expect(head.locator("[data-phone-look-pager]")).toBeVisible();
+    for (const part of await head.locator("h1, [data-phone-head-line], [data-phone-look-pager]").all()) {
       const box = (await part.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(320);
     }

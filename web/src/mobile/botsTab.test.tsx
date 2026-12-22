@@ -1153,9 +1153,12 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     expect(head.querySelectorAll("[data-agent-pr]")).toHaveLength(1);
     expect(head.querySelector("[data-agent-pr]")!.textContent).toContain("3733");
     expect(head.querySelector("[data-workspace-chip], [data-desk-thread-files]")).toBeNull();
-    // `뷰 2` asks hided for the thread's 볼 것 by the thread alone, and lists what it answers as an agent's 볼 것 lists it.
-    await click("[data-phone-thread-views]");
+    // The thread's own page reads its 볼 것 by the thread alone, which its replies draw theirs from (mission-177), and `뷰 2` reads it
+    // again and lists what it answers as an agent's 볼 것 lists it.
+    const asked = () => sent().filter((message) => message.type === "thread_looks").length;
     expect(sent().filter((message) => message.type === "thread_looks")).toEqual([{ type: "thread_looks", thread: 12 }]);
+    await click("[data-phone-thread-views]");
+    expect(asked()).toBe(2);
     expect(q("[data-phone-thread-looks]")).not.toBeNull();
     await serve({ type: "looks", thread: 12, views: [{ id: "v1", kind: "doc", name: "plan.md", unseen: true, at: NOW - 5_000 }, { id: "v2", kind: "page", name: "Preview", unseen: false, at: NOW - 9_000 }], omitted: 0 });
     expect(q("[data-phone-looks]")!.getAttribute("data-phone-looks")).toBe("2");
@@ -1163,7 +1166,7 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     const looked = { ...made, outputs: made.outputs.map((one) => ({ ...one, seen: true })) };
     await serve({ ...BOTS, rows: [row(12, { made: looked })] } as ServerFrame);
     await serve({ ...BOTS, rows: [row(12, { made: looked })] } as ServerFrame);
-    expect(sent().filter((message) => message.type === "thread_looks")).toHaveLength(2);
+    expect(asked()).toBe(3);
     // A row opens its View full screen, asked by the thread and the View's id, and back returns to the list, then to the thread.
     await click('[data-phone-look="v1"]');
     const open = sent().filter((message) => message.type === "look_open").at(-1)!;
@@ -1210,6 +1213,53 @@ it("draws the desktop's tray over a thread's box and opens its View full screen 
     await click("[data-phone-bot-box] [data-tray-views-head]");
     expect(sent().filter((message) => message.type === "look_open").at(-1)).toMatchObject({ thread: 12, view_id: "v1" });
     expect(q("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("plan.md");
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-177: a thread's results stand under the replies whose turns opened them, from the thread's own 볼 것 list, a press opening the
+// one viewer whose back is the thread, and a page of the internet outside; one its sessions closed leaves the thread and this phone.
+it("stands a thread's results under the reply that opened them, opens each and comes back to the thread, and lets go of a closed one", async () => {
+  const { IDBFactory } = await import("fake-indexeddb");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const { q, all, serve, click, answer, unmount } = await connect();
+  const { keepLook, listKept } = await import("./keptStore");
+  const { TEST_QR } = await import("./pairingPage");
+  const clicked: string[] = [];
+  const sent = () => (FakeSocket.instances.at(-1)!.sent as Record<string, unknown>[]);
+  try {
+    localStorage.setItem("hide.phone.installed-hint", "seen");
+    await serve({ type: "paired", credential: "phone-credential", phone_id: "phone-a", name: "Phone" });
+    const made = { outputs: [{ id: "v1", kind: "doc" as const, label: "plan.md", seen: false }, { id: "v2", kind: "page" as const, label: "Guide", seen: false }] };
+    await serve({ ...BOTS, rows: [row(12, { made })] } as ServerFrame);
+    await click("[data-phone-bot-ask] button");
+    const reply = (id: number, at_ms: number) => ({ kind: "reply" as const, id, agent: "claude" as const, text: `reply ${id}`, at_ms, state: "done" as const, sessions: [], missions: [] });
+    await answer({ ok: true, value: { ...page(), row: row(12, { made }), items: [reply(50, NOW - 60_000), reply(51, NOW - 20_000)], more: false } satisfies PhoneThreadPage });
+    const plan = { id: "v1", kind: "doc" as const, name: "plan.md", unseen: true, at: NOW, opened: NOW - 70_000 };
+    await serve({ type: "looks", thread: 12, views: [plan, { id: "v2", kind: "page", name: "Guide", unseen: true, at: NOW, opened: NOW - 30_000, url: "https://docs.example.com/", public: true }], omitted: 0 });
+    // Each under its own reply: the first turn's before the second reply's words, the second's after them.
+    const order = [...q("[data-desk-chat]")!.querySelectorAll<HTMLElement>("[data-phone-turn-look], [data-desk-thread-line='agent'], [data-conversation-text]")].map((one) => one.dataset.phoneTurnLook ?? one.textContent);
+    expect(order.filter((one, at) => order.indexOf(one) === at)).toEqual(["reply 50", "v1", "reply 51", "v2"]);
+    await click('[data-phone-turn-look="v1"]');
+    expect(sent().filter((message) => message.type === "look_open").at(-1)).toMatchObject({ thread: 12, view_id: "v1" });
+    expect(q("[data-phone-look-pager]")!.getAttribute("data-phone-look-pager")).toBe("1/2");
+    // Back is the thread it was pressed in, not the list.
+    await click('[data-phone-back="thread"]');
+    expect(q("[data-phone-thread-looks]")).toBeNull();
+    expect(all("[data-phone-turn-look]")).toHaveLength(2);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicked.push(this.href); });
+    await click('[data-phone-turn-look="v2"]');
+    expect(clicked).toEqual(["https://docs.example.com/"]);
+    expect(sent().at(-1)).toMatchObject({ type: "look_seen", thread: 12, view_id: "v2" });
+    expect(q("[data-phone-viewing]")).toBeNull();
+    // Its sessions closed them all: the row says so, and the copy this phone kept goes with the rows.
+    const by = { room: TEST_QR.room, credential: "phone-credential" };
+    await keepLook(by, { scope: { thread: 12 }, row: plan, content: { state: "text", markdown: false, text: "plan", truncated: false }, at: Date.now() });
+    expect(await listKept(by)).toHaveLength(1);
+    await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);
+    expect(all("[data-phone-turn-look]")).toHaveLength(0);
+    await vi.waitFor(async () => expect(await listKept(by)).toEqual([]));
   } finally {
     await unmount();
   }

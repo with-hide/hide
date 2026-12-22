@@ -1,6 +1,7 @@
 import { serviceWorkerAllowed, appHost } from "./appHost";
 import { keychain } from "./appBridge";
 import { PHONE_PROTOCOL } from "./phoneVersion";
+import { forgetKept } from "./keptStore";
 
 /** Only paired-device identity and credentials persist, never a QR code or conversation. */
 export interface PairedHost {
@@ -180,10 +181,13 @@ export function onHostsChanged(listener: () => void): () => void {
   return () => { changed.delete(listener); };
 }
 
-/** `inner`, telling every `onHostsChanged` listener once a change has landed, so a list on screen reads the computers again. */
+/**
+ * `inner`, telling every `onHostsChanged` listener once a change has landed, so a list on screen reads the computers again. A pairing
+ * that goes takes what this phone kept of the computer with it (`keptStore.ts`), here where every way of ending one passes.
+ */
 function telling(inner: HostStore): HostStore {
   const after = (work: Promise<void>) => work.then(() => { for (const listener of changed) listener(); });
-  return { list: () => inner.list(), save: (host) => after(inner.save(host)), forget: (room) => after(inner.forget(room)), revoke: (room) => after(inner.revoke(room)) };
+  return { list: () => inner.list(), save: (host) => after(inner.save(host)), forget: (room) => after(inner.forget(room).then(() => forgetKept(room))), revoke: (room) => after(inner.revoke(room).then(() => forgetKept(room))) };
 }
 
 /** The store of this page: the Keychain-backed one inside the app, the browser's storage everywhere else. */

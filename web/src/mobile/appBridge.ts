@@ -68,6 +68,17 @@ export async function takeLink(): Promise<string | null> {
   return typeof answer.link === "string" ? answer.link : null;
 }
 
+/** Whether this app has the in-app browser, asked before each call: an app built before it has no `openWeb` in what Capacitor lists of its plugins, and its gate would leave the call unanswered. */
+export function canOpenWeb(): boolean {
+  const headers = (window as unknown as { Capacitor?: { PluginHeaders?: { name?: unknown; methods?: { name?: unknown }[] }[] } }).Capacitor?.PluginHeaders;
+  return Array.isArray(headers) && headers.some((plugin) => plugin.name === "HideApp" && Array.isArray(plugin.methods) && plugin.methods.some((method) => method.name === "openWeb"));
+}
+
+/** Opens a page of the internet over the app; answers once it is up. Rejects `refused_address`, `busy` or `unavailable`. */
+export async function openWeb(url: string): Promise<void> {
+  await bridge().nativePromise("HideApp", "openWeb", { url });
+}
+
 /** Called when a link waits; the event carries no link, `takeLink` does. Returns the way to stop listening. */
 export function onLink(callback: () => void): () => void {
   const handle = bridge().addListener("HideApp", "link", callback);

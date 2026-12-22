@@ -544,6 +544,7 @@ impl Runtime {
                 external: display.external.clone(),
                 unseen: display.unseen.is_some(),
                 at_unix_ms: at(display),
+                opened_at_unix_ms: display.agent_opened_unix_ms,
             })
             .collect();
         crate::model::LookViews { views, omitted }
