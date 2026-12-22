@@ -978,6 +978,8 @@ fn completed_panes_from_another_boot_stay_closed() {
     node.holders().recover(node.owner(), &node.service);
     let recovered = node.holders().recovered(Duration::from_secs(5)).unwrap();
     assert_eq!(recovered.closed, vec!["p0", "p1", "p2"]);
+    let exited: Vec<_> = recovered.exited.iter().map(|pane| &pane.pane).collect();
+    assert_eq!(exited, ["p0", "p2"], "a node's own close is told apart");
     assert!(recovered.ended.is_empty(), "{recovered:?}");
     assert!(recovered.recoverable.is_empty(), "{recovered:?}");
     assert!(recovered.present.is_empty(), "{recovered:?}");
@@ -1175,6 +1177,13 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_only_the_panes_as
         recovered.ended,
         vec![(ENDS.to_owned(), Some(EndReason::ProgramExited))]
     );
+    // What the core brings an agent's pane back by (with-hide/hide#3901).
+    let found = next.holders().recovered(Duration::from_secs(5)).unwrap();
+    assert_eq!(found.closed, [ENDS]);
+    let record = folder.record(ENDS);
+    assert_eq!(found.exited.len(), 1, "{found:?}");
+    assert_eq!(found.exited[0].pane, ENDS);
+    assert_eq!(found.exited[0].incarnation, record.incarnation);
     let ended = next.reports.wait_state(ENDS, "ended");
     assert_eq!(ended.exit_category.as_deref(), Some("program_exited"));
     assert_eq!(next.reports.states(ENDS), ["ended"], "reported once");

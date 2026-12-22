@@ -502,13 +502,14 @@ impl hide_node_link::link::NodeLink for TimeoutDeviceLink {
                 ok(serde_json::json!({ "incarnation": inc }))
             }
             PaneCall::StartReserved { start, .. } => {
-                let left = self.fail_starts.load(Ordering::Acquire);
-                if left > 0
-                    && self
-                        .fail_starts
-                        .compare_exchange(left, left - 1, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                {
+                // Starts run on threads of their own: each takes its failure
+                // whatever the others took meanwhile.
+                let fails =
+                    self.fail_starts
+                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                            left.checked_sub(1)
+                        });
+                if fails.is_ok() {
                     return Err(LinkError::Unknown(
                         "the device did not answer before the start deadline".to_owned(),
                     ));

@@ -143,7 +143,8 @@ struct Shared {
     /// place's, or this machine's for a test engine with no place.
     windows: bool,
     /// Facts a holder sent before its pane entered the topology (a pane
-    /// reserves its id and starts its holder first), laid on once it has.
+    /// reserves its id and starts its holder first) or before the restore
+    /// placed it, laid on once it has.
     /// The oldest goes first past [`EARLY_FACTS_CAP`].
     early: Mutex<Vec<(String, PaneFacts)>>,
     /// The panes whose agent a heal resumed, by the definition resumed
@@ -337,7 +338,8 @@ impl OwnEngine<'static> {
     pub(crate) fn open(holders: Arc<dyn PaneHolders>, place: Place) -> Result<Self, String> {
         let path = hide_kit::layout::engine_session_in(&place.engine_dir);
         let backups = hide_kit::layout::engine_backups_in(&place.engine_dir);
-        let topology = restore::read(&path, &backups);
+        let mut topology = restore::read(&path, &backups);
+        topology.await_restore();
         let saved = topology.panes().map(|(id, _)| id.to_owned()).collect();
         let mut engine = Self::with(topology, holders, Some(place), false)?;
         let session = Arc::clone(&engine.shared.topology);
@@ -718,7 +720,8 @@ impl OwnEngine<'_> {
 
     /// Lays what `pane`'s holder says of it on the pane: its folder, the
     /// agent its foreground runs and the state its screen shows. A pane not
-    /// yet in the topology keeps its latest facts until it enters.
+    /// yet in the topology keeps its latest facts until it enters, and a saved
+    /// one until the restore has taken its agent ([`Topology::takes_facts`]).
     fn pane_facts(&self, pane: &str, facts: &PaneFacts) {
         let catalog = self.shared.definitions.get();
         let applied = self.topology().apply_facts(pane, facts, &catalog);
@@ -850,7 +853,7 @@ impl OwnEngine<'_> {
             let topology = self.topology();
             let (entered, waiting): (Vec<_>, Vec<_>) = early
                 .drain(..)
-                .partition(|(pane, _)| topology.pane(pane).is_ok());
+                .partition(|(pane, _)| topology.takes_facts(pane));
             *early = waiting;
             entered
         };
@@ -1356,8 +1359,16 @@ impl OwnEngine<'_> {
     }
 
     /// Closes `pane`, whose program exited on its own; its holder ended
-    /// with it.
+    /// with it. One a restore had yet to bring its agent back to stays,
+    /// marked as a pane no holder runs, so a Retry or the next restore
+    /// resumes it ([`Topology::cut_resume`]).
     fn program_exited(&self, pane: &str) {
+        let cut = self.topology().cut_resume(pane, Instant::now());
+        if let Some(left) = cut {
+            self.say_not_resumed(&left);
+            self.changed();
+            return;
+        }
         // A pane the engine closed first, or never held, is left alone.
         let removed = self.topology().remove_pane(pane);
         if let Ok(closed) = removed {
@@ -3754,6 +3765,7 @@ mod tests {
     }
 
     mod creation;
+    mod interrupted_restore;
     mod rules_recovery;
 
     /// What a placement saw: each call, in order, with whether the pane's
@@ -5222,6 +5234,7 @@ mod tests {
             owner: 1,
             last_request: 0,
             closed: Vec::new(),
+            exited: Vec::new(),
             ended: Vec::new(),
             present: vec!["w2:p1".to_owned(), "w2:p3".to_owned()],
             recoverable: Vec::new(),
