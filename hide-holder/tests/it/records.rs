@@ -23,8 +23,8 @@ use hide_node::terminal::holder::RECONCILE_ROUNDS;
 
 use crate::role::GO;
 use crate::support::{
-    HANG_LIMIT, Holder, Home, PIDS_FILE, ROLE, Running, current_version, node_theme, pids_in, role_program,
-    shell, source, start_with, wait_until,
+    HANG_LIMIT, Holder, Home, PIDS_FILE, ROLE, Running, current_version, node_theme, pids_in,
+    role_program, shell, source, start_with, wait_until,
 };
 
 static EVENTS: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());

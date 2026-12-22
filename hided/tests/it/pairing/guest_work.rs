@@ -762,7 +762,7 @@ async fn a_guests_work_runs_on_its_host_from_the_guests_build_and_outlives_each_
     // The node answering is not yet a session the core commands over: a
     // project added in between is registered with no terminal
     // (with-hide/hide#3290).
-    wait_within("the guest's session on its node started anew", WITHIN, || {
+    wait_within("the guest's session started anew", WITHIN, || {
         Ok(guest
             .screen()
             .snapshot()?
