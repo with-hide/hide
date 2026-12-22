@@ -84,6 +84,9 @@ export function staleLabel(value: PrStaleness | undefined, t: TFunction<"transla
   return t("agentSessions.pr.stale", { time, host: value.host });
 }
 
+/** One list for every row without a pull request, so a row memoized on it stays. */
+const NO_PULLS: SessionPull[] = [];
+
 /**
  * A row's pull requests as the core lists them (`agent_state::work::family`):
  * its session's and every descendant's, live or ended, worst first; `own`
@@ -91,7 +94,7 @@ export function staleLabel(value: PrStaleness | undefined, t: TFunction<"transla
  * draws under a root that already draws the family.
  */
 export function rowPulls(agent: AgentRow, scope: "family" | "own" = "family"): SessionPull[] {
-  const pulls = agent.pulls?.pulls ?? [];
+  const pulls = agent.pulls?.pulls ?? NO_PULLS;
   return scope === "own" ? pulls.filter((pull) => pull.own) : pulls;
 }
 

@@ -22,53 +22,75 @@ import { otherThreadAutos } from "./botAutomations";
 import { BotAskRow, BotReadRow } from "./BotsScreen";
 import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
-import { computerChip, drawnGroups, gatherGroups, groupFolds, groupLines, hereLine, hostLine, ownLinesOf, ownRowsOf, ownRunKey, turnBeyond, type GatheredGroup, type GatheredHost, type GatheredRow, type HostLine, type KindRows } from "./gather";
+import { computerChip, drawnGroups, gatherGroups, groupLines, hereLine, hostLine, ownLinesOf, ownRowsOf, ownRunKey, rowsShown, turnBeyond, type GatheredGroup, type GatheredHost, type GatheredRow, type HostLine, type KindRows } from "./gather";
 import { openAddress } from "./connection";
 import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
-import { FoldButton, GatheredRowItem } from "./ListRows";
+import { useRestFold } from "./keptFold";
+import { FoldButton, GatheredRowItem, GroupHead } from "./ListRows";
 import { OtherRowMissions } from "./rowMissions";
 import { keptFrames } from "./keptList";
 import { atRest, keptPresence, overLast, watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, keyTag, ownCount, type GroupId, type PhoneAutomation, type PhoneNotices } from "./protocol";
-import { SectionHead } from "./layout";
-import { patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
+import { botAskTag, keyTag, ownCount, type PhoneAutomation, type PhoneNotices } from "./protocol";
+import { foldKey, openFold, patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
 
 /** What the list says of its computers, apart from when each was last seen. */
-const told = (hosts: readonly ConnectableHost[]) => JSON.stringify(hosts.map((host) => ({ ...host, lastSeen: null })));
+const told = (hosts: readonly PairedHost[]) => JSON.stringify(hosts.map((host) => ({ ...host, lastSeen: null })));
 
-/** The computers this phone keeps that can connect, in the order it keeps them; null while they are read or when they cannot be. */
-export function useConnectableHosts(): ConnectableHost[] | null {
-  const [hosts, setHosts] = useState<ConnectableHost[] | null>(null);
+/** What was last read of them: a list screen come back to starts as it was left, not as one computer's list until they are read again. */
+let lastRead: PairedHost[] | null = null;
+/** A change was saved since, so a list opened before it is read again starts from nothing rather than from a computer removed. */
+let stale = false;
+
+/** Forgets what was read of them, for tests. */
+export function forgetReadHosts(): void {
+  lastRead = null;
+  stale = false;
+}
+
+/** The computers this phone keeps, in the order it keeps them; null until they were read or when they cannot be. */
+function useSavedHosts(): PairedHost[] | null {
+  const [hosts, setHosts] = useState(() => (stale ? null : lastRead));
   // Read again for each computer the page opens on and after every change saved since, such as the name a hello gave a computer.
   const room = usePhone((s) => s.room);
   useEffect(() => {
     let live = true;
     const read = () => void hostStore().list().then(
-      (saved) => {
+      (next) => {
         if (!live) return;
-        const next = saved.filter((host): host is ConnectableHost => host.credential !== null);
         // The same list again keeps its identity, so reading it again reconnects no watched computer.
-        setHosts((now) => (now && told(now) === told(next) ? now : next));
+        const same = lastRead && told(lastRead) === told(next) ? lastRead : next;
+        lastRead = same;
+        stale = false;
+        setHosts(same);
       },
-      () => { if (live) setHosts(null); },
+      () => { if (live) { lastRead = null; setHosts(null); } },
     );
     read();
-    const stop = onHostsChanged(read);
+    const stop = onHostsChanged(() => { stale = true; read(); });
     return () => { live = false; stop(); };
   }, [room]);
   return hosts;
 }
 
+const connectable = (hosts: PairedHost[] | null): ConnectableHost[] | null => hosts?.filter((host): host is ConnectableHost => host.credential !== null) ?? null;
+
+/** The computers this phone keeps that can connect. */
+export function useConnectableHosts(): ConnectableHost[] | null {
+  const saved = useSavedHosts();
+  return useMemo(() => connectable(saved), [saved]);
+}
+
 /**
  * The device line of a list tab (mission-131, in place of the sideways chips): `모든 기기 · N ▾`, or the chosen computer's name,
- * which folds open in place into 모든 기기, each computer with its tile, name and 내 차례 count while it is known, and 기기 추가.
+ * which folds open in place into 모든 기기, each computer with its tile, name and 내 차례 count while it is known, each one that let
+ * this phone go with the press that pairs it again (operator 2026-12-22), and 기기 추가.
  * 모든 기기 and this computer stay on this page; another computer opens its own list in its place (`openAddress`), or through the
  * start page when it needs another phone protocol's bundle (B55).
  */
-export function DeviceFold({ hosts, activeRoom, needs }: { hosts: readonly GatheredHost[]; activeRoom: string; /** Each computer's 내 차례 count, by room, while it is known. */ needs: Readonly<Record<string, number>> }) {
+export function DeviceFold({ hosts, revoked = [], activeRoom, needs }: { hosts: readonly GatheredHost[]; revoked?: readonly GatheredHost[]; activeRoom: string; /** Each computer's 내 차례 count, by room, while it is known. */ needs: Readonly<Record<string, number>> }) {
   const { t } = useInterfaceTranslation();
   const scope = usePhone((s) => s.listScope);
   const [open, setOpen] = useState(false);
@@ -106,6 +128,15 @@ export function DeviceFold({ hosts, activeRoom, needs }: { hosts: readonly Gathe
               </RowButton>
             );
           })}
+          {revoked.map((host) => (
+            <RowButton key={host.room} className={row} data-phone-host-reconnect={host.room} onClick={() => window.location.assign(ADD_DEVICE_LINK)}>
+              <span className="size-(--size-control) shrink-0" />
+              <span className="shrink-0 opacity-(--opacity-dimmed)"><DeviceTile letters={tileMonogram(host.name)} compact /></span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">{host.name}</span>
+              <span className="shrink-0 text-muted-foreground">{t("mobile.relay.revoked")}</span>
+              <span className="shrink-0">{t("mobile.relay.reconnect")}</span>
+            </RowButton>
+          ))}
           <RowButton className={row} data-phone-add="true" onClick={() => window.location.assign(ADD_DEVICE_LINK)}>
             <span className="flex size-(--size-control) shrink-0 items-center justify-center"><PlusIcon aria-hidden="true" className="size-(--size-icon)" /></span>
             <span className="min-w-0 flex-1 truncate">{t("mobile.relay.add")}</span>
@@ -131,7 +162,8 @@ export type GatheredStage = { room: string; watch: Watch };
  * computers are watched only while 모든 기기 is on screen (B62), for the list and the line's counts alike.
  */
 export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
-  const hosts = useConnectableHosts();
+  const saved = useSavedHosts();
+  const hosts = useMemo(() => connectable(saved), [saved]);
   const room = usePhone((s) => s.room);
   const scope = usePhone((s) => s.listScope);
   const deviceConnect = usePhone((s) => s.deviceConnect);
@@ -146,9 +178,11 @@ export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
   const needs: Record<string, number> = {};
   for (const [one, seen] of Object.entries(presence)) if (seen.notices) needs[one] = seen.notices.needs_you;
   if (activeRoom && local !== undefined) needs[activeRoom] = local;
+  // The computers that let this phone go: one that just said so is still among `hosts` until its credential is gone from the phone.
+  const letGo = (host: PairedHost) => host.credential === null || presence[host.room]?.revoked === true;
   // The head's dot (`LinkDot`) speaks for every computer whose rows the list draws.
   const retrying = usePhone(quietRetry) || (scope === "all" && Object.values(presence).some((seen) => !seen.online && seen.away === "retrying" && seen.gathered));
-  return { hosts, computers, activeRoom, presence, needs, retrying, line: computers && activeRoom ? <DeviceFold hosts={computers} activeRoom={activeRoom} needs={needs} /> : null };
+  return { hosts, computers, activeRoom, presence, needs, retrying, line: computers && activeRoom ? <DeviceFold hosts={computers.filter((host) => !letGo(host))} revoked={saved?.filter(letGo)} activeRoom={activeRoom} needs={needs} /> : null };
 }
 
 /** What a watcher connects with: a change to anything else of a computer, such as its name, keeps its watcher as it is. */
@@ -377,35 +411,31 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
   }
 }
 
-function GatheredHead({ group, count }: { group: GroupId; count: number }) {
-  const { t } = useInterfaceTranslation();
-  return <SectionHead title={t(GROUP_TITLE[group])} count={count} warning={group === "needs_you"} />;
-}
-
 /**
  * `own` and `owns`: the lines with no agent row the core counts in the group, 내 차례's asks or 읽을 것's once automation results,
  * stood among the rows drawn as the desktop's 태스크 list stands them (`groupLines`).
  */
 function GatheredSection({ group, own, owns, dimmed, chip, beyond }: { group: GatheredGroup; own: number; owns: readonly HostRows[]; dimmed: (host: GatheredHost) => boolean; chip: Chip; beyond: React.ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const [opened, setOpened] = useState(false);
+  const opened = usePhone((s) => s.foldsOpen[foldKey.gathered(group.group)] === true);
+  const rest = useRestFold((s) => s.open);
   const id = group.group;
   const rowKey = (item: GatheredRow) => `${item.host.room}|${item.row.kind === "agent" ? `${item.row.device_id}|${item.row.pane_id}` : item.row.sleep_id}`;
-  const { runs, folded } = groupLines(id, [...group.rows, ...group.more], owns, (item) => item.row, !opened && groupFolds(id, group.more) ? group.rows.length : undefined);
+  const { runs, folded } = groupLines(id, [...group.rows, ...group.more], owns, (item) => item.row, rowsShown(group, rest, opened));
   return (
     <section className="px-xl pt-lg" data-phone-group={id}>
-      <GatheredHead group={id} count={group.count + own} />
+      <GroupHead group={id} count={group.count + own} />
       {runs.map((run) => ("rows" in run ? (
         <ul key={rowKey(run.rows[0]!)} className="divide-y divide-border border-b border-border">
           {run.rows.map((item) => <GatheredRowItem key={rowKey(item)} item={item} dim={dimmed(item.host)} computer={chip(item.host)} />)}
         </ul>
       ) : <OwnLineRun key={`${run.own.host.room}|${ownRunKey(run.own.own)}`} run={run.own} chip={chip} />))}
-      {folded > 0 ? (
+      {folded > 0 && id !== "seen" ? (
         <FoldButton
           label={t("mobile.more", { count: folded })}
           note={group.moreAsleep > 0 ? t("mobile.moreAsleep", { count: group.moreAsleep }) : null}
-          data-phone-fold={`gather:${id}`}
-          onOpen={() => setOpened(true)}
+          data-phone-fold={foldKey.gathered(id)}
+          onOpen={() => openFold(foldKey.gathered(id))}
         />
       ) : null}
       {beyond}

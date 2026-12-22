@@ -13,6 +13,7 @@ import {
 } from "./session-reader-fixture";
 import { enterWorkspace, openSleepingProject, screenshot } from "./wire";
 import { afterCleanup } from "./worker-owned";
+import { onRest } from "./rest-frames";
 import type { AgentRow } from "../src/snapshot";
 
 type QuestionRow = AgentRow & { user_turn?: { kind: string; content: { text: string; choices: string[]; truncated: boolean } | null } };
@@ -84,11 +85,7 @@ async function disableAgentSummaries(page: Page): Promise<void> {
 for (const [kind, id, initialTitle, resumeFlag, fullAccess] of [["pi", PI_ID, PI_TITLE, "--session", []], ["omp", OMP_ID, OMP_TITLE, "--resume", ["--auto-approve"]], ["grok", GROK_ID, GROK_TITLE, "--resume", ["--always-approve"]]] as const) {
 test(`${kind} native title and durable sleep wake the exact conversation in a fresh pane`, async ({ page }) => {
   let agents: QuestionRow[] = [];
-  page.on("websocket", (socket) => socket.on("framereceived", (frame) => {
-    if (typeof frame.payload !== "string") return;
-    const incoming = JSON.parse(frame.payload) as { type: string; payload?: { rest?: { navigator?: { agents?: QuestionRow[] } } } };
-    if (["snapshot", "delta"].includes(incoming.type) && incoming.payload?.rest?.navigator?.agents) agents = incoming.payload.rest.navigator.agents;
-  }));
+  onRest(page, (rest) => { agents = (rest as { navigator?: { agents?: QuestionRow[] } }).navigator?.agents ?? agents; });
   const fixture = await startFixture({ agents: false });
   let daemon: Daemon | null = null;
   try {

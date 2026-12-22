@@ -16,3 +16,13 @@ export async function composeKorean(page: Page, steps: string[][]): Promise<void
     await cdp.detach();
   }
 }
+
+/** Leaves Korean text composing in the focused field, as it is between two keys: `marked` is each marked text in turn, and nothing commits the last. */
+export async function leaveKoreanComposing(page: Page, marked: string[]): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (const text of marked) await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  } finally {
+    await cdp.detach();
+  }
+}

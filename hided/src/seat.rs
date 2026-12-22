@@ -13,7 +13,8 @@
 //! Until the first role mounts, `/health` waits; the seat itself answers
 //! `/starting` with the step the process's start has reached, so a caller
 //! waiting on a slow first start can tell a start that moves from one that
-//! stands still.
+//! stands still. It answers `/stop` too, which asks the process to stop as a
+//! stop signal does, for a system with none to send (`hide stop` on Windows).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -21,8 +22,9 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use hyper::service::Service as _;
 use tokio::sync::{Notify, watch};
 
@@ -175,8 +177,20 @@ impl Seat {
             start: Mutex::new(Start::new()),
         });
         let stopping = Arc::new(Notify::new());
+        let asked = (token.clone(), stop.clone());
         let app = Router::new()
             .route("/starting", get(starting))
+            .route(
+                "/stop",
+                post(move |headers: HeaderMap| async move {
+                    let (token, stop) = asked;
+                    if !crate::server::bearer_matches(&headers, &token) {
+                        return StatusCode::UNAUTHORIZED;
+                    }
+                    stop.end();
+                    StatusCode::NO_CONTENT
+                }),
+            )
             .fallback(forward)
             .with_state(Arc::clone(&mounted));
         let graceful = Arc::clone(&stopping);
@@ -272,7 +286,7 @@ async fn forward(State(mounted): State<Arc<Mounted>>, request: Request) -> Respo
         .await
         .map(|mounts| *mounts);
     if !matches!(ready, Ok(Mounts::Mounted)) {
-        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let router = mounted
         .router
@@ -326,6 +340,36 @@ mod tests {
             .unwrap();
         let answer = String::from_utf8_lossy(&answer[..read]);
         assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    }
+
+    /// `/stop` announces the process's stop to who holds its token alone,
+    /// before any role mounted too.
+    #[tokio::test]
+    async fn a_stop_is_taken_with_the_token_alone() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stop = crate::ending::Ending::new();
+        let seat = Seat::serve(listener, "right".to_owned(), stop.clone()).unwrap();
+        let ask = async |token: &str| {
+            let mut client = tokio::net::TcpStream::connect(("127.0.0.1", seat.port))
+                .await
+                .unwrap();
+            let asked = format!(
+                "POST /stop HTTP/1.1\r\nhost: seat\r\nauthorization: Bearer {token}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            client.write_all(asked.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            tokio::time::timeout(Duration::from_secs(5), client.read_to_string(&mut answer))
+                .await
+                .expect("no answer")
+                .unwrap();
+            answer
+        };
+        let refused = ask("wrong").await;
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+        assert!(!stop.has_ended(), "a refused stop stops nothing");
+        let taken = ask("right").await;
+        assert!(taken.starts_with("HTTP/1.1 204"), "{taken}");
+        assert!(stop.has_ended());
     }
 
     async fn starting(port: u16) -> serde_json::Value {

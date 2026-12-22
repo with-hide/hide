@@ -485,6 +485,7 @@ impl Runtime {
         let brief = hide_desk::BotBrief {
             name: (!bot.is_default()).then(|| bot.name.clone()),
             words: bot.words.clone(),
+            answer_style: bot.answer_style.clone(),
             project,
             memory: None,
             others,
@@ -955,6 +956,7 @@ impl Runtime {
             selection: DeskSelection::default(),
             project: None,
             words: String::new(),
+            answer_style: String::new(),
             memory: false,
             talk_limit: None,
             at_ms: crate::links::now_ms(),
@@ -1100,12 +1102,16 @@ impl Runtime {
         {
             return Err("agent_not_offered");
         }
-        if edit
-            .words
-            .as_ref()
-            .is_some_and(|words| words.len() > DESK_BOT_WORDS_BYTES)
-        {
-            return Err("desk_bot_words_long");
+        for (words, refused) in [
+            (&edit.words, "desk_bot_words_long"),
+            (&edit.answer_style, "desk_bot_answer_style_long"),
+        ] {
+            if words
+                .as_ref()
+                .is_some_and(|words| words.len() > DESK_BOT_WORDS_BYTES)
+            {
+                return Err(refused);
+            }
         }
         if [&edit.model, &edit.effort, &edit.profile]
             .into_iter()
@@ -1186,6 +1192,9 @@ impl Runtime {
         }
         if let Some(words) = &edit.words {
             bot.words = words.trim().to_owned();
+        }
+        if let Some(answer_style) = &edit.answer_style {
+            bot.answer_style = answer_style.trim().to_owned();
         }
         if let Some(memory) = edit.memory {
             bot.memory = memory;
@@ -1583,6 +1592,7 @@ impl Runtime {
                     gone: self.desk.projects.holds(&project.id),
                 }),
                 words: bot.words.clone(),
+                answer_style: bot.answer_style.clone(),
                 memory: bot.memory,
                 memory_problem: self.desk.bots.memory_problems.get(&bot.id).copied(),
                 threads: threads.get(bot.id.as_str()).copied().unwrap_or(0),

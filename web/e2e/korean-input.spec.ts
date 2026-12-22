@@ -1,14 +1,18 @@
 // Korean typed through the browser's input-method path, on an isolated
 // engine and hided: a pane's program reads the syllables before a ⇧↩ pressed
 // right after them, a jamo the input method replaces after an input source
-// switch reaches it as Backspace and the syllable, and an Escape the input
-// method answers while a dialog's field is composing leaves that dialog open.
+// switch reaches it as Backspace and the syllable, a syllable still composing
+// when the operator presses somewhere else reaches the pane it was typed in,
+// and an Escape the input method answers while a dialog's field is composing
+// leaves that dialog open.
 
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
+import path from "node:path";
+import { newTab, openProject, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { composeKorean } from "./ime";
+import { composeKorean, leaveKoreanComposing } from "./ime";
 import { enterWorkspace } from "./wire";
 import { chord } from "./chords";
 import { animationsFinished } from "./wait";
@@ -118,6 +122,60 @@ test("a jamo the input method replaces after an input source switch reaches the 
     await expect.poll(read).toBe(JSON.stringify("한글fableㄹ"));
     await inputMethodKey("로", 1);
     await expect.poll(read).toBe(JSON.stringify("한글fableㄹ\x7f로"));
+  } finally {
+    daemon?.stop();
+    engine.stop();
+  }
+});
+
+// The press ends the composition and takes the keyboard in one browser task,
+// and xterm empties its textarea in between: only a browser gives that order.
+// The last syllable was lost each time.
+test("a syllable still composing when another tab, split, project or the bot is pressed reaches its own pane, once", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const engine = await startFixture();
+  let daemon: Daemon | null = null;
+  try {
+    daemon = await startHided(engine, "korean-leave");
+    const [origin, split] = engine.panes;
+    const other = path.join(engine.root, "other");
+    fs.mkdirSync(other);
+    const tab = await withControl(daemon, async (control) => {
+      const made = await newTab(control, engine, "second");
+      await openProject(control, other, "other");
+      return made.tab;
+    });
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    const project = (name: string) => page.locator("nav[data-sidebar] [data-project]", { has: page.locator("[data-row-name]", { hasText: new RegExp(`^${name}$`) }) }).locator("[data-project-row], button[data-checkout]").first();
+    const terminal = page.locator(`[data-terminal="${origin}"]`);
+    const typing = terminal.locator(".xterm-helper-textarea");
+    const ownTab = page.locator(`[data-tab="${engine.tab}"][role="tab"]`);
+    const presses = {
+      split: page.locator(`[data-terminal="${split}"]`),
+      tab: page.locator(`[data-tab="${tab}"][role="tab"]`),
+      project: project("other"),
+      bot: page.locator('[data-sidebar-bot="hide"]'),
+    };
+    for (const [where, target] of Object.entries(presses)) {
+      await project("fixture").click();
+      await ownTab.click();
+      await expect(terminal, where).toBeVisible();
+      await typing.focus();
+      await expect(typing, where).toBeFocused();
+      const before = engine.inputLogs.map((log) => fs.readFileSync(log).length);
+      await composeKorean(page, [["ㅎ", "하", "한"]]);
+      await leaveKoreanComposing(page, ["ㄱ", "그", "글"]);
+      await target.click();
+      await expect(typing, where).not.toBeFocused();
+      await expect.poll(() => heard(engine.inputLogs[0], before[0]!), { message: where }).toBe("한글");
+      // The next key goes to what was pressed, and neither pane hears the syllable again.
+      if (where === "split") {
+        await page.keyboard.type("x");
+        await expect.poll(() => heard(engine.inputLogs[1], before[1]!)).toBe("x");
+      }
+      expect(heard(engine.inputLogs[0], before[0]!), where).toBe("한글");
+    }
   } finally {
     daemon?.stop();
     engine.stop();

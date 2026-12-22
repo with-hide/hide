@@ -20,6 +20,15 @@ export class Acks {
   }
 
   /**
+   * The computer refused this phone, its last word on the socket. It hears that this was read whichever computer it is and
+   * whether or not it paces: one that let the phone go waits for that (`hided/src/mobile/phone.rs`, `refuse`), and an older one
+   * reads nothing more.
+   */
+  refused(): void {
+    this.acking = true;
+  }
+
+  /**
    * One message arrived: it is counted, one the page cannot read too, since the computer counts what it sent; `read` reads it,
    * and then, to a computer that asked, `send` confirms every message so far.
    */
