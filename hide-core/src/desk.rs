@@ -1997,13 +1997,12 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     let lost = read.is_none();
     let mut stored = read.unwrap_or_default();
     let bots_path = layout::desk_bots_store(state_dir);
-    let mut bots_restored = bots::restore(&bots_path, &stored);
-    if lost && bots_restored.unreadable.is_none() {
-        // The copy of the default bot's agent went with `desk.json`, which
-        // is no older Hide's change to it (`Runtime::desk_bot_copy_matched`):
-        // the bot keeps its agent, and the copy is written again.
-        bots_restored.list.copy = Some(bots::DefaultCopy::default());
-        bots_restored.changed = true;
+    let bots_restored = bots::restore(&bots_path, &stored);
+    if lost && let Some(copy) = &bots_restored.list.copy {
+        // `desk.json` held a copy of the default bot's agent. Unread, it is
+        // no older Hide's change to it (`Runtime::desk_bot_copy_matched`):
+        // it counts as what this build last wrote there.
+        stored.settings.default_agent = copy.copied;
     }
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
