@@ -65,7 +65,7 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 | A mission's question | The mission's own card with its choices, as over its thread's box, or one line and `미션으로` while the window has nothing of it to answer; the phone opens the mission's page |
 | A session a thread started, once the thread left it to the operator | `세션으로 가기`; the phone, which opens no session of a thread's, opens the thread |
 | An approval, an agent signed out, off or not installed | One line and `스레드로`, since what it approves is read there |
-| A thread whose turn failed or whose process ended | `다시 시도`: its last message goes again once with its files, as whoever wrote it and with the question it answered, an automation's run runs again, a process that ended goes on (`Runtime::desk_thread_retry`, which the thread's line and its notice press too) |
+| A thread whose turn failed or whose process ended | `다시 시도`: its last message goes again once with its files, as whoever wrote it and with the question it answered, an automation's run runs again, and a thread whose process ended sends the message it was cut in first, then what waited (`Runtime::desk_thread_retry`, which the thread's line and its notice press too) |
 | An automation stopped for a person | `다시 켜기` |
 
 They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, one line of words on the desktop and two on the phone, which a press opens in its place.
@@ -77,11 +77,11 @@ A question of a bot of another device stands the same and, while its device is a
 No `볼 것` of a thread's Views stands here (operator, 2026-12-23): the bot's message about the result opens the thread, and what the conversation itself opened stays in the same tray under this part as before.
 The bot's own question is one line in the conversation where it was asked while it stands here, so its buttons stand once.
 The main conversation holds up to 16 questions of the bot's at once, and a new one replaces none (operator, 2026-12-22): past that one the operator put away gives its place, the oldest first, and while none is the bot's next question is refused (`desk_ask_full`).
+A thread that asked by a card asks by it alone, whatever Hide AI reads in the words beside it, and a mission's question stands once, on its card.
 N can be more than the amber count of the pill in the room's head: the pill counts threads in 내 차례, while a thread stopped by an error rests in 읽을 것 and an automation stopped before it had a thread has none to count, though each still waits here for one press.
 
-Words just typed in the main box count too.
-With nothing but one question of the bot's own standing they answer it, as they always did.
-Otherwise the message carries the open questions to the bot, whatever its agent (`Runtime::desk_with_checks`), and the bot passes the words on with `hide thread answer '#<thread>:<item>:<message>'`, the name the message brought: the core takes the words of that one message, never the bot's and never what the operator asked beside it, sends them to that thread as the operator's own answer, once however often the command runs, and refuses it in a turn that answers no message of the operator's or only one that was a card's answer already (`desk_answer_no_words`) and for what only a card or a mission answers (`desk_answer_on_card`).
+Words just typed in the main box count too, and only as far as the bot says they answer something, since they may be about anything: with one question of its own standing too, a message about something else leaves it standing.
+Every message carries the open questions to the bot, whatever its agent (`Runtime::desk_with_checks`), and the bot passes the words on with `hide thread answer '#<thread>:<item>:<message>'`, the name the message brought: the core takes the words of that one message, never the bot's and never what the operator asked beside it, sends them to that thread as the operator's own answer, once however often the command runs, and refuses it in a turn that answers no message of the operator's or only one that was a card's answer already (`desk_answer_no_words`) and for what only a card or a mission answers (`desk_answer_on_card`).
 When the bot cannot tell which question they are for, it asks, and nothing is answered.
 
 ### A thread's line

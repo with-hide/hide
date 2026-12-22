@@ -45,6 +45,9 @@ pub(in crate::runtime) struct DeskLabels {
     /// Moves on every start and end, so a thread told twice is news twice.
     seq: u64,
     relay: BTreeMap<u64, (u64, Vec<RelayQuestion>)>,
+    /// Each thread's last reply whose turn put up a question card: the card
+    /// is its question ([`Runtime::desk_label_carded`]).
+    carded: BTreeMap<u64, u64>,
     working: BTreeMap<u64, String>,
     /// Whether the rows last took Hide AI's titles (B3).
     titled: Option<bool>,
@@ -85,6 +88,17 @@ impl Runtime {
         }
     }
 
+    /// Thread `thread`'s turn ended with a reply, `reply` when it put up a
+    /// question card too: whatever Hide AI reads in the words beside the
+    /// card, the thread asks by the card alone, and not again once the
+    /// operator put that away.
+    pub(super) fn desk_label_carded(&mut self, thread: u64, reply: Option<u64>) {
+        match reply {
+            Some(reply) => self.desk.labels.carded.insert(thread, reply),
+            None => self.desk.labels.carded.remove(&thread),
+        };
+    }
+
     /// Threads `numbers` left: their conversation leaves the worker and the
     /// record's lists (D-14, B17).
     pub(super) fn desk_label_gone(&mut self, numbers: &[u64]) {
@@ -92,6 +106,7 @@ impl Runtime {
         for number in numbers {
             labels.news.remove(number);
             labels.relay.remove(number);
+            labels.carded.remove(number);
             labels.working.remove(number);
             labels.gone.insert(*number);
         }
@@ -207,6 +222,7 @@ impl Runtime {
             .seats
             .iter()
             .any(|(_, seat)| seat.turn.as_ref().is_some_and(|turn| turn.thread == thread));
+        let carded = self.desk.labels.carded.get(&thread).copied();
         let mut changed = false;
         // A newer reply supersedes the row's summary, but it cannot unsay a
         // question an earlier reply conveyed.
@@ -230,7 +246,7 @@ impl Runtime {
             let verdict = ThreadVerdict {
                 reply,
                 line,
-                question: question && !running && held.queued == 0,
+                question: question && !running && held.queued == 0 && carded != Some(reply),
             };
             if held.verdict.as_ref() != Some(&verdict) {
                 held.verdict = Some(verdict);

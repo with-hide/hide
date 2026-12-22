@@ -558,6 +558,7 @@ mod tests {
                 .iter()
                 .map(|id| PhoneBot {
                     checks: vec![],
+                    checks_more: 0,
                     id: (*id).into(),
                     name: (*id).into(),
                     default: *id == "hide",

@@ -2274,16 +2274,16 @@ impl Runtime {
         // question only when it is words, so an agent's command still runs
         // as one (B18), and never one the operator folded, which they put
         // away rather than answer: that message goes as it is.
-        // Of several standing over a main box only its bot can tell which
-        // one the words answer (`desk_typed_answers`).
+        // Words typed in a main box may be about anything the bot does, so
+        // only its bot can tell whether they answer what stands over the
+        // box, and which (`desk_with_checks`).
         let answered = match ask {
             _ if prompt.is_some() => None,
             Some(card) => Some(card),
             None if kind != hide_desk::commands::Kind::Message => None,
             None => match self.desk.threads.line(thread) {
-                Some(line) if line.is_conversation() => self.desk_typed_answers(line),
-                Some(line) => line.open_ask().map(|own| own.item),
-                None => None,
+                Some(line) if !line.is_conversation() => line.open_ask().map(|own| own.item),
+                _ => None,
             },
         };
         let left_out = answered.is_none() && kind == hide_desk::commands::Kind::LeftOut;
@@ -4367,6 +4367,15 @@ impl Runtime {
                 ended.reply = Some(id);
             }
             let relay = answered.then_some((id, questions));
+            // Its question is the card it put up, which the operator may put
+            // away; Hide AI's read of the words beside it asks nothing more.
+            let carded = body
+                .conversation
+                .items
+                .iter()
+                .rev()
+                .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
+                .any(|item| matches!(item, DeskItem::Ask { .. }));
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             let automations = automation_mentions(&turn.answer);
@@ -4401,6 +4410,7 @@ impl Runtime {
                 changed_automations,
                 bot: None,
             });
+            self.desk_label_carded(thread, carded.then_some(id));
             self.desk_given_back_reply(thread, turn.tag, id);
             self.desk.threads.changed(thread);
             // Its sessions' questions it was handed are judged with its

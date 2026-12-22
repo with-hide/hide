@@ -454,6 +454,7 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
     PhoneBots {
         bots: vec![PhoneBot {
             checks: vec![],
+            checks_more: 0,
             id: "b1".into(),
             name: "배포 점검".into(),
             default: false,

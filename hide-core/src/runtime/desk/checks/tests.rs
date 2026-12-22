@@ -370,25 +370,27 @@ fn a_bot_passes_no_words_the_operator_did_not_say() {
     assert_eq!(pane.map(|_| ()), Err("desk_answer_not_bot".into()));
 }
 
-/// A question of the main conversation's own is answered by the words typed
-/// in its box while nothing else stands there; beside another one they
-/// answer neither until the bot says which.
+/// Verify round 1, S1: words typed in the main box may be about anything, so
+/// they answer the bot's own question only when it says they do, also while
+/// nothing else stands there.
 #[test]
-fn typed_words_answer_the_conversations_own_question_only_when_it_stands_alone() {
+fn words_typed_in_the_main_box_answer_the_bots_own_question_only_when_it_says_so() {
     let mut desk = Desk::new();
     let (turn, grant) = desk.say("plan the release");
     let card = desk.ask(grant, "Tuesday or Friday?", &["Tuesday", "Friday"]);
     desk.end(&turn, TurnOutcome::Done);
-    let (asks, other) = desk.asking("Merge the fix?", &[]);
-    let (turn, grant) = desk.say("the second one");
-    assert_eq!(answered(&desk.card(ROOM, card)), None);
-    assert_eq!(answered(&desk.card(asks, other)), None);
-    assert_eq!(desk.ids().len(), 2);
+    let name = format!("- #{ROOM}:{card}");
+
+    let (turn, _) = desk.say("ask about the room too");
     assert!(turn.text.contains(&format!(
-        "- #{ROOM}:{card}:{} your question",
+        "{name}:{} your question",
         desk.newest(ROOM)
     )));
+    desk.end(&turn, TurnOutcome::Done);
+    assert_eq!(answered(&desk.card(ROOM, card)), None);
+    assert_eq!(desk.ids(), [format!("desk:{ROOM}:{card}")]);
 
+    let (turn, grant) = desk.say("the second one");
     desk.answer(grant, ROOM, card).unwrap();
     assert_eq!(answered(&desk.card(ROOM, card)), Some("the second one"));
     desk.answer(grant, ROOM, card)
@@ -396,26 +398,87 @@ fn typed_words_answer_the_conversations_own_question_only_when_it_stands_alone()
     let said = desk.said(ROOM);
     let times = said.iter().filter(|text| *text == "the second one").count();
     assert_eq!(times, 1, "{said:?}");
+    assert!(desk.checks().is_empty());
     desk.end(&turn, TurnOutcome::Done);
+}
 
-    call(
+/// Verify round 1, S2: a thread whose process ended under its message sends
+/// it again, ahead of what waited behind it; one that had answered goes on
+/// with what waits alone.
+#[test]
+fn a_retry_after_the_process_ended_sends_the_message_it_cut_first() {
+    for answered_before in [false, true] {
+        let mut desk = Desk::new();
+        let (turn, grant) = desk.thread("run the checks");
+        let thread = turn.thread;
+        if answered_before {
+            desk.end(&turn, TurnOutcome::Done);
+        } else {
+            call(
+                &mut desk.runtime,
+                json!({"send": {"thread": thread, "text": "then the notes"}}),
+            )
+            .unwrap();
+        }
+        let ended = SeatReport::Ended {
+            grant,
+            cause: super::super::seat::EndCause::Crashed,
+            detail: None,
+            turn: (!answered_before).then_some(super::super::seat::TurnEnd {
+                tag: turn.tag,
+                outcome: TurnOutcome::Ended,
+            }),
+        };
+        desk.report(&turn, ended);
+        let [stop] = desk.checks() else {
+            panic!("{:?}", desk.checks());
+        };
+        assert_eq!(stop.what, DeskCheckKind::Stopped);
+        let since = stop.since_unix_ms;
+        let retry = json!({"retry": {"thread": thread, "since": since}});
+        call(&mut desk.runtime, retry).unwrap();
+        assert!(desk.checks().is_empty());
+        if answered_before {
+            assert!(
+                desk.received.try_iter().all(|order| !matches!(
+                    order,
+                    Order::Seat(_, super::super::seat::SeatOrder::Send(_))
+                )),
+                "nothing it answered goes again"
+            );
+            continue;
+        }
+        let (again, _) = desk.next();
+        assert!(again.text.ends_with("run the checks"), "{}", again.text);
+        desk.end(&again, TurnOutcome::Done);
+        let (next, _) = desk.next();
+        assert!(next.text.ends_with("then the notes"), "{}", next.text);
+    }
+}
+
+/// Verify round 1, O1: the words beside a card ask nothing the card does
+/// not, so a card put away does not come back as a question Hide AI read.
+#[test]
+fn a_card_put_away_does_not_come_back_as_its_reply_read_as_a_question() {
+    let mut desk = Desk::new();
+    let (asks, card) = desk.asking("Which day?", &["Tuesday", "Friday"]);
+    let reply = desk.runtime.desk.threads.line(asks).unwrap().last_reply;
+    let id = format!("desk:{asks}:{card}");
+    assert!(event(
         &mut desk.runtime,
-        json!({"send": {"thread": asks, "text": "go"}}),
-    )
-    .unwrap();
-    let (work, _) = desk.next();
-    desk.end(&work, TurnOutcome::Done);
-    let (turn, grant) = desk.say("and the notes?");
-    let alone = desk.ask(grant, "Who writes them?", &[]);
-    desk.end(&turn, TurnOutcome::Done);
-    let (turn, _) = desk.say("I do");
-    assert_eq!(answered(&desk.card(ROOM, alone)), Some("I do"));
-    assert!(
-        turn.text.contains("The operator answered your question"),
-        "{}",
-        turn.text
-    );
-    assert!(!turn.text.contains("hide-open-questions"), "{}", turn.text);
+        "desk_ask_fold",
+        json!({"id": id, "status": "dismissed"}),
+    ));
+    desk.runtime
+        .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+            number: asks,
+            title: None,
+            working_line: None,
+            reply,
+            verdict: Some(("Which day suits you?".into(), true)),
+            relayed: Vec::new(),
+        }]);
+    assert!(desk.checks().is_empty(), "{:?}", desk.checks());
 }
 
 #[test]

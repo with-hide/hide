@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use super::threads::{Facts, ask_id, ask_of, shown_title};
 use crate::desk::thread_store::{ThreadAsk, ThreadLine, ThreadStopped, quote_words};
 use crate::model::{
-    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskMention, DeskThreadAsk,
+    DeskAnswerWay, DeskAttachment, DeskCheck, DeskCheckKind, DeskItem, DeskMention,
+    DeskReplyState, DeskThreadAsk,
     DeskThreadAskKind, DeskThreadOpener, DeskThreadSend,
 };
 use crate::product_analytics::ActiveSurface;
@@ -108,7 +109,9 @@ impl Runtime {
             self.desk_thread_blocked_ask(line, facts)
                 .map(|ask| of(ask, false)),
         );
-        for (since, kind) in self.desk_thread_mission_asks(line) {
+        let missions = self.desk_thread_mission_asks(line);
+        let conducts = !missions.is_empty();
+        for (since, kind) in missions {
             let ask = self.desk_thread_ask_line(line, facts, since, since, kind);
             checks.push(DeskCheck {
                 // Two missions of one thread may ask in one moment.
@@ -129,6 +132,10 @@ impl Runtime {
         }
         if !own
             && let Some((held, _)) = self.desk_thread_held_question(line, facts)
+            // What Hide AI reads in the words that tell of its mission's
+            // question is that question, which only the mission's card takes
+            // an answer to.
+            && !(conducts && matches!(held.ask, DeskThreadAskKind::Question { .. }))
             && !checks.iter().any(|check| check.id == held.id)
         {
             checks.push(of(held, true));
@@ -277,24 +284,6 @@ impl Runtime {
         self.desk_checks(&self.desk_all_thread_facts())
             .remove(bot)
             .unwrap_or_default()
-    }
-
-    /// The question of main conversation `line`'s own that words typed in
-    /// its box answer: the one it holds while nothing else waits on the
-    /// operator over that box. With more standing nobody but the bot can
-    /// tell which one the words are for ([`Self::desk_with_checks`]).
-    pub(super) fn desk_typed_answers(&self, line: &ThreadLine) -> Option<u64> {
-        let bot = self.desk.bots.owner(line.bot.as_deref());
-        match self.desk_bot_checks(bot).as_slice() {
-            [
-                DeskCheck {
-                    thread: Some(thread),
-                    what: DeskCheckKind::Question { item, .. },
-                    ..
-                },
-            ] if *thread == line.number => *item,
-            _ => None,
-        }
     }
 
     /// `sent`, the next message of main conversation `room`, with what
@@ -470,7 +459,9 @@ impl Runtime {
     /// waits. The message goes as whoever wrote it, worded to its agent as
     /// it was: the operator's stands in the thread once more, and another
     /// bot's or a connection's is handed again where it stands, never as
-    /// words the operator said. The thread. A press that names a stop
+    /// words the operator said. One a process ended under goes ahead of what
+    /// waits, and one it had answered before does not go again: only what
+    /// waits goes on. The thread. A press that names a stop
     /// (`since`) sent again after it went changes nothing.
     pub(super) fn desk_thread_retry(
         &mut self,
@@ -485,18 +476,33 @@ impl Runtime {
         if since.is_some() && line.stop_since() != since {
             return Ok(thread);
         }
-        if line.stopped == Some(ThreadStopped::Process) {
-            self.desk_restart(Some(thread));
-            self.desk_changed();
-            return Ok(thread);
-        }
         let lead = line
             .lead
             .clone()
             .filter(|lead| crate::desk::thread_store::away::is_away(lead));
         let own = self.desk.bots.owner(line.seat_bot());
         let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
-        let last = body.conversation.items.iter().rev().find_map(|item| {
+        let stopped = line.stopped == Some(ThreadStopped::Process);
+        let items = &body.conversation.items;
+        let answered = items
+            .iter()
+            .rev()
+            .take_while(|item| !matches!(item, DeskItem::User { .. }))
+            .any(|item| {
+                matches!(
+                    item,
+                    DeskItem::Reply {
+                        state: DeskReplyState::Done,
+                        ..
+                    }
+                )
+            });
+        if stopped && answered {
+            self.desk_restart(Some(thread));
+            self.desk_changed();
+            return Ok(thread);
+        }
+        let last = items.iter().rev().find_map(|item| {
             let DeskItem::User {
                 id,
                 text,
@@ -579,6 +585,12 @@ impl Runtime {
                 let (text, mentions) = (&send.text, send.mentions);
                 let sent =
                     self.desk_thread_reply(thread, text, mentions, vec![], Some(again), answering)?;
+                if let Some(body) = self.desk.threads.body_mut(thread)
+                    && let Some(at) = body.queued.iter().position(|one| one.id == sent)
+                {
+                    let first = body.queued.remove(at);
+                    body.queued.insert(0, first);
+                }
                 if anew {
                     self.desk_talk_spoke(thread, sent, false);
                 }
@@ -637,7 +649,8 @@ fn given(checks: &[DeskCheck], room: u64, said: Option<u64>) -> Option<String> {
     text.push_str(if said.is_some() {
         "Their message below may answer one of them. When it does, run `hide thread answer '<its name>'` \
          before you reply, once for each question it answers: Hide passes on their own words, so never \
-         pass them on yourself. When you cannot tell which one they mean, run nothing and ask them which. \
+         pass them on yourself. When it is about something else, run nothing: they go on waiting. \
+         When you cannot tell which one they mean, run nothing and ask them which. \
          One with no name takes no words: tell them to press it over their message box."
     } else {
         "Do not ask them again."

@@ -1877,7 +1877,7 @@
               "properties": { "thread": { "type": "integer", "minimum": 1 }, "id": { "type": "integer", "minimum": 1 } }
             },
             "retry": {
-              "description": "`다시 시도` on a thread, on its line, its notice or its check (`desk_threads.bots[].checks`): its last message goes again with its files as whoever wrote it, an automation's run runs again, and a thread whose process ended goes on. `since`, the check's `since_unix_ms`, names the stop, and pressed again after it went it sends nothing.",
+              "description": "`다시 시도` on a thread, on its line, its notice or its check (`desk_threads.bots[].checks`): its last message goes again with its files as whoever wrote it, an automation's run runs again, and a thread whose process ended sends the message it was cut in, then what waited. `since`, the check's `since_unix_ms`, names the stop, and pressed again after it went it sends nothing.",
               "type": "object",
               "additionalProperties": false,
               "required": ["thread"],

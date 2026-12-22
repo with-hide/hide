@@ -96,6 +96,15 @@ fn a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both() {
         asking("m-old", "elsewhere", 10),
     ];
     conducting(&mut runtime, thread);
+    // Its bot tells of the question in words Hide AI reads as one too, which
+    // is no third thing to answer (verify round 1, O1).
+    let line = runtime.desk.threads.line_mut(thread).unwrap();
+    line.last_reply = Some(900);
+    line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+        reply: 900,
+        line: "m-old?".into(),
+        question: true,
+    });
     runtime.refresh_desk_mission_calls();
     runtime.refresh_desk_jobs();
     runtime.compose_desk_threads();
