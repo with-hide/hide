@@ -607,6 +607,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a Windows shell marks no first prompt, so its start asks for no pane token"
+    )]
     fn a_native_fork_gets_its_own_unfocused_tab_and_failed_start_closes_only_its_pane() {
         for agent in [
             crate::fork::ForkableAgent::Pi,
@@ -835,6 +839,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a Windows shell marks no first prompt, so its start asks for no pane token"
+    )]
     fn a_grok_fork_resumes_its_proven_session_as_a_new_one_in_its_own_tab() {
         let id = "0199b000-0000-7000-8000-0000000000f0";
         for case in [

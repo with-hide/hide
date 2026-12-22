@@ -3416,6 +3416,10 @@ mod measure_tests {
     /// limit, a slow worktree spent the whole repository's time and the core
     /// gave up on every worktree's answer.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the file system monitor that never answers is a script its `#!` line starts"
+    )]
     fn a_worktree_that_does_not_answer_is_named_and_the_next_is_still_measured() {
         let fixture = Fixture::new(&["stuck", "after"]);
         // The subject of the test: a file system monitor that never answers

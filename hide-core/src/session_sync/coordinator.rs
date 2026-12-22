@@ -2503,6 +2503,10 @@ mod catalog_path_tests {
     use crate::node::test_node;
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_pending_answer_builds_from_the_paths_that_place_every_registration() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("fixture");

@@ -384,6 +384,10 @@ fn a_pull_request_a_tool_printed_is_seen_and_one_its_call_named_is_named_in_ever
 /// Windows and POSIX elsewhere. The session file is read on the machine
 /// whose agent wrote it, so the system running the test is the session's.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+)]
 fn a_recorded_call_is_read_in_the_syntax_of_the_shell_that_ran_it() {
     // The folder as the reader joins it on this system.
     let at = |name: &str| -> String {

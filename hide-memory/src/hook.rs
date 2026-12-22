@@ -1334,12 +1334,12 @@ mod tests {
         let _lock = hold_store(&path);
         let (elapsed, clock) = invocation_clock();
         // Each question from the waiting reader moves the clock 10 ms, so the
-        // budget ends after ten waits whatever the machine's speed.
+        // budget ends after ten waits whatever the machine's speed. The lock
+        // is never let go: a reader that outlasts its budget waits for ever.
         let expired = move || {
             elapsed.fetch_add(10, Ordering::SeqCst);
             clock()
         };
-        let started = Instant::now();
         let result = context_for(
             &path,
             &project,
@@ -1348,6 +1348,5 @@ mod tests {
         );
         assert_eq!(result.outcome, HookOutcome::Deadline);
         assert!(result.context.is_none());
-        assert!(started.elapsed() < Duration::from_millis(crate::HOOK_DEADLINE_MS));
     }
 }

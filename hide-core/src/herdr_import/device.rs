@@ -217,6 +217,10 @@ mod tests {
     // B5, B18: a device save no Hide agent used is offered and not imported
     // until asked.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_device_save_is_only_offered_until_asked() {
         let dir = tempfile::tempdir().unwrap();
         let (device, local) = device(dir.path(), vec![found(NodeServer::Stopped, 1)]);
@@ -231,6 +235,10 @@ mod tests {
     // device's machine id, and tells the core role to start again once; a
     // later look offers the same save and starts nothing.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn an_asked_device_import_keeps_its_save_with_the_machine_and_restarts_once() {
         let dir = tempfile::tempdir().unwrap();
         let (device, local) = device(dir.path(), vec![found(NodeServer::Stopped, 1)]);

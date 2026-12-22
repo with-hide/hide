@@ -103,6 +103,10 @@ fn a_folder_in_a_repository_holding_home_is_refused_as_that_repository() {
 /// plain folder only with the operator's confirmation of it, asked in its own
 /// words; a folder that holds home stays refused.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the root of a drive is refused with another code than `/`"
+)]
 fn home_itself_is_asked_about_once_and_registered_only_when_confirmed() {
     let parent = tempfile::tempdir().unwrap();
     let parent = hide_platform::fs::identity::canonical(parent.path()).unwrap();

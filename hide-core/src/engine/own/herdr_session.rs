@@ -776,6 +776,10 @@ mod tests {
     // the same form, and it reads back as Herdr's restore lays it out: the
     // same ids, folders, names, split and agent session.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_session_each_herdr_release_saved_moves_under_herdr_s_own_ids() {
         for release in ["0.9.5", "0.9.1", "0.8.2"] {
             let session = parse(&fixture(release)).unwrap();
@@ -824,6 +828,10 @@ mod tests {
     // D-3, B11: a workspace that does not hold together is left out with
     // its reason and the rest move.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_workspace_that_does_not_hold_together_is_left_out_and_the_rest_move() {
         let mut session: Value = serde_json::from_str(&fixture("0.9.5")).unwrap();
         let mut broken = session["workspaces"][1].clone();
@@ -869,6 +877,10 @@ mod tests {
     // D-26: a workspace the engine already holds (a development build's
     // save from before the engine numbered its own apart) is left out.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_workspace_the_engine_already_holds_is_left_out_with_why() {
         let converted = convert(
             &parse(&fixture("0.9.5")).unwrap(),
@@ -887,6 +899,10 @@ mod tests {
     // The form before tabs: one tab inline, no id or public numbers, which
     // Herdr numbers again when it restores it.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_workspace_saved_before_tabs_moves_under_a_new_id() {
         let text = serde_json::json!({
             "version": 1,
@@ -930,6 +946,10 @@ mod tests {
     // the engine opens them as it saved them, and importing the same save
     // again moves nothing twice.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn an_import_adds_herdr_s_workspaces_beside_the_engine_s_and_converges() {
         let dir = tempfile::tempdir().unwrap();
         let mut own = super::super::topology::Topology::default();
@@ -983,6 +1003,10 @@ mod tests {
     // D-8: while the Herdr an import reads still runs, no conversation it has
     // open is saved to resume; each waits for the import record.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn an_import_beside_a_running_herdr_saves_no_agent_and_hands_each_back() {
         let dir = tempfile::tempdir().unwrap();
         let session = parse(&fixture("0.9.5")).unwrap();
@@ -1015,6 +1039,10 @@ mod tests {
     // B15: once the Herdr stops, a waiting conversation goes back to its
     // pane, and only to a pane still saved with no agent of its own.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded Herdr saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_waiting_conversation_goes_back_to_its_pane() {
         let dir = tempfile::tempdir().unwrap();
         let session = parse(&fixture("0.9.5")).unwrap();

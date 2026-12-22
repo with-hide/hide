@@ -502,6 +502,10 @@ mod tests {
     /// An update run with no state folder works on the process's default
     /// one, as a node whose placement names none runs it (B10).
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+    )]
     fn an_update_with_no_state_folder_runs_on_the_default_one() {
         let args: Vec<OsString> = ["--previous", "/x/hided", "--intent", "update-1"]
             .into_iter()
