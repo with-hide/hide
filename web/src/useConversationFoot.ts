@@ -3,7 +3,7 @@
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { composingKey } from "./keys";
-import { CONVERSATION_NAVIGATE, keepScroll, keptScroll, placeAt, scrollPlace } from "./conversationScroll";
+import { CONVERSATION_NAVIGATE, CONVERSATION_RESIZED, keepScroll, keptScroll, placeAt, scrollPlace } from "./conversationScroll";
 
 /** A conversation this close to its end follows what arrives. */
 const STICK_PX = 48;
@@ -100,6 +100,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     box.addEventListener("wheel", wheel, { passive: true });
     box.addEventListener("keydown", key);
     box.addEventListener(CONVERSATION_NAVIGATE, navigate);
+    box.addEventListener(CONVERSATION_RESIZED, pin);
     box.addEventListener("focusin", focus);
     box.addEventListener("pointerdown", pointerDown);
     window.addEventListener("pointermove", pointerMove);
@@ -128,6 +129,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       box.removeEventListener("wheel", wheel);
       box.removeEventListener("keydown", key);
       box.removeEventListener(CONVERSATION_NAVIGATE, navigate);
+      box.removeEventListener(CONVERSATION_RESIZED, pin);
       box.removeEventListener("focusin", focus);
       box.removeEventListener("pointerdown", pointerDown);
       window.removeEventListener("pointermove", pointerMove);

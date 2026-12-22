@@ -2,7 +2,7 @@
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forgetScrolls, keepScroll, scrollToItem } from "./conversationScroll";
+import { CONVERSATION_RESIZED, forgetScrolls, keepScroll, scrollToItem } from "./conversationScroll";
 import { useConversationFoot } from "./useConversationFoot";
 
 // jsdom has no layout or ResizeObserver. Model the browser boundary, including clamping after a height change (a read
@@ -75,6 +75,11 @@ it("stays where the operator left the end by a little when a message above grows
   height += 40; box.scrollTop = 810; scroll(); resize(box.firstElementChild!);
   expect(held.current).toBe(false); expect(top).toBe(810);
   box.scrollTop = 840; scroll(); expect(held.current).toBe(true);
+});
+
+it("keeps the end in the same frame its list says it laid out taller", async () => {
+  await draw();
+  height += 210; box.dispatchEvent(new Event(CONVERSATION_RESIZED)); expect(top).toBe(1010);
 });
 
 it.each(["wheel", "key", "drag", "touch"])("lets the operator leave with %s and follows again at the end", async (way) => {

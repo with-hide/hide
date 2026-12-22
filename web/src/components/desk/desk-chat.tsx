@@ -66,7 +66,7 @@ import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
-import { scrollAnchor } from "../../conversationScroll";
+import { CONVERSATION_RESIZED, scrollAnchor } from "../../conversationScroll";
 import { useDrawnRows, useSelectedRows, type RowSpan } from "../conversation/drawn-rows";
 import { conversationBot } from "../../deskBoxes";
 import { rowBotFace } from "../../deskBots";
@@ -1819,8 +1819,12 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
   });
   const near = useDrawnRows({ enabled: on, scroller: box, rows, estimate: useCallback((index: number) => rows[index]!.estimate, [rows]), keep, held: at, pad: 0, margin, followsEnd: false });
   holder.current = near;
-  if (!on) return null;
   const { virtualizer, rowIndex } = near;
+  const height = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    if (on) box()?.dispatchEvent(new Event(CONVERSATION_RESIZED));
+  }, [on, height]);
+  if (!on) return null;
   const onTouch = (event: { target: EventTarget }) => {
     const key = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-scroll-anchor]")?.dataset.scrollAnchor : undefined;
     if (key !== undefined) setTouched((now) => (now.has(key) ? now : new Set([...now].filter((one) => rowIndex(one) !== undefined)).add(key)));
@@ -1829,7 +1833,7 @@ function useRowsNearView(list: RefObject<HTMLOListElement | null>, opens: { at: 
     index,
     place: { ref: virtualizer.measureElement, "data-index": index, "aria-posinset": above + index + 1, "aria-setsize": above + rows.length, className: "absolute inset-x-0", style: { top: start - margin } } satisfies RowPlace,
   }));
-  return { field, height: virtualizer.getTotalSize(), drawn, onTouch };
+  return { field, height, drawn, onTouch };
 }
 
 const NO_BOT_WORDS: readonly string[] = [];
