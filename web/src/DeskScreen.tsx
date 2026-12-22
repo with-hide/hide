@@ -48,6 +48,7 @@ import { CardOnDesk, useDeskThread } from "./deskFront";
 import { DeskConversation, type ConversationOpens } from "./DeskConversation";
 import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
 import { usePostMenu } from "./usePostMenu";
+import { useArrivalRing } from "./useArrivalRing";
 import { conversationRow } from "./talkLines";
 import { botBox, EMPTY_BOX, startBox, threadBox, type ThreadStart } from "./deskBoxes";
 import { useTalkStore } from "./voice/talk";
@@ -664,6 +665,7 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
   const box = useRef<MentionInputHandle>(null);
   // Its messages start no thread of their own: threads go one level deep (contract B5).
   const posts = usePostMenu(threadBox(thread), face.name, actions);
+  const ring = useArrivalRing(threadBox(thread));
   const gone = read.state === "gone";
   useEffect(() => {
     if (!gone) return;
@@ -700,7 +702,8 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
     <AnswerFolders.Provider value={talk.folders}>
     <GoneThreads.Provider value={talk.gone}>
     <SessionChipProvider source={chips}>
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
+      {ring}
       <ThreadMade made={row?.made} row={row} folders={treeFolders} actions={actions} room={room}>
         {(made, more) => (
           <ThreadHead
