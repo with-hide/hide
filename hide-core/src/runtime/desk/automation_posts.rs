@@ -1501,6 +1501,50 @@ fn a_read_question_rests_over_the_reply_of_a_run_that_goes_on() {
     );
 }
 
+/// The same reply over a session the run handed its work to: the run goes on
+/// until that session ends, so the thread stands in 작업 중 as its mark says,
+/// never green on no list.
+#[test]
+fn a_run_that_waits_on_its_session_stands_among_the_working() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = core(root.path());
+    let (_, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    assert!(runtime.tick_automations(due));
+    settle(&mut runtime, due);
+    let turn = sent(&received);
+    opened(&mut runtime, turn.adapter);
+    runtime.test_seat_report(SeatReport::Text {
+        tag: turn.tag,
+        text: "맡겼어요".into(),
+    });
+    runtime.test_seat_report(SeatReport::TurnEnded {
+        tag: turn.tag,
+        outcome: super::seat::TurnOutcome::Done,
+    });
+    let working = super::threads::SpawnedFacts {
+        working: true,
+        ..Default::default()
+    };
+    runtime.desk.threads.read_spawned([(1, working)].into());
+    runtime.compose_desk_threads();
+    assert!(runtime.automation_wakes(1), "the run goes on");
+    let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+    let row = section.rows.iter().find(|row| row.number == 1).unwrap();
+    assert_eq!(
+        (row.state, row.mark, row.unread),
+        (
+            crate::model::DeskThreadState::Working,
+            crate::agent_state::RowMark::Waiting,
+            true
+        )
+    );
+    assert_eq!(
+        (&section.active[..], &section.reads[..]),
+        (&[1][..], &[][..])
+    );
+    assert!(!section.bots[0].unread);
+}
+
 /// Round-3 decisions 15, 16: a thread a live automation wakes stays out of
 /// the main bot's thread changes, which still tell another thread's, and
 /// the sweep at the thread cap keeps it, however old, while its automation

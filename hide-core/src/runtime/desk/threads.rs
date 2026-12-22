@@ -1315,8 +1315,8 @@ pub(super) fn thread_mark(
 /// without the question, and once that is read rests on the dimmed turn
 /// again. `calls_now` says a 내 차례 line of it, its guest's included, is
 /// still the operator's to take, which nothing steps over; `lists` whether
-/// 읽을 것 takes the thread at all, since a question steps back only for a
-/// line that stands there.
+/// 읽을 것 takes the thread at all: while it does not, no reply of it is one
+/// to read, so its mark and its group are what they are without it.
 fn standing_mark(
     line: &ThreadLine,
     facts: &Facts,
@@ -1326,17 +1326,15 @@ fn standing_mark(
 ) -> (crate::agent_state::RowMark, bool) {
     use crate::agent_state::RowMark;
     let state = desk_thread_state(line, facts);
+    let unread = lists && line.unread();
     if state != DeskThreadState::Asking || calls_now {
-        return (thread_mark(state, line.unread(), finished), false);
-    }
-    if !lists {
-        return (RowMark::Turn, true);
+        return (thread_mark(state, unread, finished), false);
     }
     let under = Facts {
         asks: false,
         ..*facts
     };
-    match thread_mark(desk_thread_state(line, &under), line.unread(), finished) {
+    match thread_mark(desk_thread_state(line, &under), unread, finished) {
         mark @ (RowMark::Done | RowMark::Unread) => (mark, false),
         _ => (RowMark::Turn, true),
     }
@@ -1432,7 +1430,8 @@ fn calls_now(facts: &Facts, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool 
 /// Whether thread `row` is a line to read (mission-132 bot-reads): a session
 /// whose parent is its bot, it stands there as a session's finished turn
 /// does, with a reply no window has read, its mark the one to read
-/// ([`standing_mark`]); a thread that asks stands in Needs You instead, and
+/// ([`standing_mark`]), the one decision its row, the lists and its bot's
+/// dot read; a thread that asks stands in Needs You instead, and
 /// one at work among the working.
 fn reads_as_finished(row: &DeskThreadRow) -> bool {
     use crate::agent_state::RowMark;
@@ -2293,19 +2292,16 @@ impl Runtime {
             // there as a thread does, under the bot's name (operator
             // 2026-12-18): talked to in its room, the bot is at work, and a
             // reply that came while no window showed it is a line to read.
-            let finished = reads_as_finished(&row);
-            let to_read = finished && lists;
+            let to_read = reads_as_finished(&row);
             // One group alone: a thread to read or whose turn is the
             // operator's rests no read question beside it.
             let rests = !to_read && !calls_now;
             if to_read {
                 reads.push((read_since(&row), row.number));
-            } else if !finished
-                && matches!(
-                    row.state,
-                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
-                )
-            {
+            } else if matches!(
+                row.state,
+                DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+            ) {
                 active.push(row.number);
             }
             match ask {
