@@ -2998,6 +2998,7 @@ mod tests {
         "mission",
         "pane_id",
         "machine",
+        "picture",
     ];
 
     /// Every key of `value` but those of the parts' and the sessions' maps,
@@ -3072,7 +3073,6 @@ mod tests {
             "view",
             "mission",
             "image",
-            "picture",
             "resource_link",
             "data",
             "mimeType",

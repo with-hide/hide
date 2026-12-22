@@ -4740,6 +4740,7 @@ mod tests {
                 "prs",
                 "automations",
                 "bots",
+                "bot_turns",
                 "notices",
                 "meta"
             ],
