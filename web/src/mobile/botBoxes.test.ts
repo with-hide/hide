@@ -272,6 +272,23 @@ it("sends words ■ took back as a new message, one whose own send was never ans
   expect(last().intent).not.toBe(first.call.send.intent);
 });
 
+// A new thread's lost press is asked about by its intent, which the computer would answer with the thread that just left.
+it("sends a new thread's words ■ took back as a new thread, though their first send was never answered", () => {
+  const origin = { conversation: 90, item: 5, opened_by: "operator", asked_in: "thread" };
+  held(origin);
+  setBotDraft(start, { text: "첫 글" });
+  press(START);
+  const first = last();
+  refuseWaitingBotCalls();
+  openThread("deploy", 14);
+  stopBot(14);
+  back("첫 글", [], { thread_leaves: true });
+  expect(draftOf(start)?.text).toBe("첫 글");
+  press(START);
+  expect(last()).toMatchObject({ start: START.start, text: "첫 글" });
+  expect(last().intent).not.toBe(first.intent);
+});
+
 it.each([
   ["the new thread's box under the message it started from", { conversation: 90, item: 5, opened_by: "operator", asked_in: "thread" }, start, { threadOpen: null, startOpen: 5 }],
   ["its bot's box when it was asked in the conversation", { conversation: 90, item: 5, opened_by: "operator", asked_in: "conversation" }, boxKey(TALK), { threadOpen: null, startOpen: null, botOpen: "deploy" }],

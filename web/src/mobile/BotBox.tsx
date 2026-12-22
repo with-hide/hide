@@ -244,8 +244,6 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
           sendDisabled={!connected || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
           trail={dictation ? <VoiceButton size="phone" chord={null} on={false} downloading={null} onPress={dictation.press} /> : undefined}
-          onStop={onStop}
-          stopping={stopping}
           sendPlace={dictation?.talks && !says && !stuck && connected && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{
             "aria-label": label,
@@ -255,6 +253,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
             onBlur: () => setComposing(false),
           }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true", ...(stuck ? { "aria-label": t("desk.talk.sendWaits") } : {}) }}
+          onStop={onStop}
+          stopping={stopping}
         />
         )}
         </div>
