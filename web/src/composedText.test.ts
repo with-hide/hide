@@ -27,7 +27,7 @@ function terminal(pane: string) {
   document.body.append(host);
   detach.push(attachTerminal(pane, host, (event) => {
     const { kind, payload } = event as { kind: string; payload: Record<string, string> };
-    if (kind === "key") sent.push([payload.pending_request ?? payload.pane_id, new TextDecoder().decode(Uint8Array.from(atob(payload.bytes_base64), (char) => char.charCodeAt(0)))]);
+    if (kind === "key") sent.push([(payload.pending_request ?? payload.pane_id)!, new TextDecoder().decode(Uint8Array.from(atob(payload.bytes_base64!), (char) => char.charCodeAt(0)))]);
     return true;
   }, createActions(() => true), 1));
   const area = host.querySelector<HTMLTextAreaElement>("textarea")!;
