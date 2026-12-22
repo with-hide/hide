@@ -4967,6 +4967,8 @@ pub(crate) mod tests {
             let mut guard = runtime.lock().unwrap();
             observe_recipient_status(&mut guard, "idle", 2);
             clocks(&mut guard, "recipient", true);
+            // The core keeps the state only of a pane it knows of.
+            guard.ensure_terminal_pane("recipient");
         }
         let (channel, reports) = crate::terminal_reports::terminal_reports();
         let state = |state: &str| TerminalReport::State {

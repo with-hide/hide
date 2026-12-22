@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
 import { startFixture, type AgentFixture } from "./engine-fixture";
-import { openProject, withControl } from "./daemon-actions";
+import { coreRecords, openProject, withControl } from "./daemon-actions";
 import { startHided, type Daemon } from "./hided-fixture";
 import { bindChordlessCommand, countSent, enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer, showProjectRow, showTool } from "./wire";
 import { chord } from "./chords";
@@ -314,6 +314,20 @@ test("a click previews in the last used area, a pin keeps a view, and a shown fi
 /** Three hundred numbered lines, so a view can scroll and each line is findable. */
 const LONG = Array.from({ length: 300 }, (_, index) => `line ${String(index + 1).padStart(3, "0")}`).join("\n") + "\n";
 
+/**
+ * Makes the saved file at `file` read-only once Hide has read its last save
+ * again, which it does when it sees the save on disk. Turned read-only before
+ * that read, the file takes no more typing and sends no save
+ * (with-hide/hide#3372, as in with-hide/hide#3289).
+ */
+async function turnReadOnly(stack: Stack, file: string): Promise<void> {
+  await expect.poll(() => {
+    const kinds = coreRecords(stack.daemon).map((record) => record.kind);
+    return kinds.slice(kinds.lastIndexOf("file_saved")).some((kind) => kind === "file.follow_kept" || kind === "file.followed");
+  }, { message: "the last save read again" }).toBe(true);
+  fs.chmodSync(file, 0o444);
+}
+
 // @platform: Korean composed through the browser's input-method path, and a save refused by file mode.
 test("Open to the side shows one document twice: edits and Korean input reach both, each keeps its place, and closing keeps unsaved text", { tag: "@platform" }, async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -388,7 +402,7 @@ test("Open to the side shows one document twice: edits and Korean input reach bo
     await scrollers[0]!.hover();
     await page.mouse.wheel(0, -20_000);
     await expect.poll(() => scrollers[0]!.evaluate((node) => node.scrollTop)).toBe(0);
-    fs.chmodSync(shared, 0o444);
+    await turnReadOnly(stack, shared);
     await right.focus();
     await page.keyboard.type("-D");
     await expect(left).toContainText("-C-D");

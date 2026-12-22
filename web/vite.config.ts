@@ -66,6 +66,6 @@ export default defineConfig({
     ],
     reporters: ["default", "./e2e/unit-failure-reporter.ts"],
     runner: "./e2e/unit-runner.ts",
-    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs", "e2e/platform-program.unit.ts", "e2e/bounded-child.unit.ts", "e2e/close-order.unit.ts", "e2e/browser-launch.unit.ts", "e2e/hided-control.unit.ts", "e2e/unit-runner.unit.ts"],
+    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs", "e2e/platform-program.unit.ts", "e2e/bounded-child.unit.ts", "e2e/close-order.unit.ts", "e2e/browser-launch.unit.ts", "e2e/hided-control.unit.ts", "e2e/unit-runner.unit.ts", "e2e/pane-holders.unit.ts"],
   },
 });
