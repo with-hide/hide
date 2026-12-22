@@ -1,6 +1,6 @@
 import type { PairedHost } from "./hosts";
 import { botTilesOf, gatheredOf, type BotTileOf, type OwnFrames } from "./gather";
-import { missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneNotices, type ServerFrame } from "./protocol";
+import { ASKS, missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneNotices, type PhoneUsage, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 import { Acks, ASKS_ACKS } from "./acks";
 
@@ -32,6 +32,8 @@ export type Presence = {
   notices?: PhoneNotices;
   /** Its notices to this app that still stand, from its last `notice_state` frame, for the app's cleanup. */
   noticeStanding?: NoticeStanding;
+  /** Its agents' usage, from its last `usage` frame; absent until one came and from a computer that sends none. */
+  usage?: PhoneUsage;
 };
 
 /**
@@ -58,7 +60,8 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let bots: BotTileOf[] | undefined;
     let notices: PhoneNotices | undefined;
     let noticeStanding: NoticeStanding | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, frames, ...(bots ? { bots } : {}), ...(notices ? { notices, needs: notices.needs_you } : {}), ...(noticeStanding ? { noticeStanding } : {}) });
+    let usage: PhoneUsage | undefined;
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, frames, ...(bots ? { bots } : {}), ...(notices ? { notices, needs: notices.needs_you } : {}), ...(noticeStanding ? { noticeStanding } : {}), ...(usage ? { usage } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     // It asks to be paced like the phone's own session, and confirms what it reads to a computer that does (`acks.ts`).
@@ -67,7 +70,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
       if (ws.readyState !== WebSocket.OPEN) return;
       try { ws.send(ack); } catch { ws.close(); }
     };
-    ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential, ...ASKS_ACKS }));
+    ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential, ...ASKS_ACKS, ...ASKS }));
     const read = (event: MessageEvent) => {
       heard = Date.now();
       try {
@@ -101,6 +104,10 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         }
         if (frame.type === "notice_state") {
           noticeStanding = { tags: frame.tags, complete: frame.complete };
+          if (listed.gathered) tell();
+        }
+        if (frame.type === "usage") {
+          usage = { preferences: frame.preferences, agents: frame.agents };
           if (listed.gathered) tell();
         }
         if (frame.type === "refused") { denied = frame.reason !== "mobile_off"; revoked = refusalOf(frame.reason) === "revoked"; ws.close(); }

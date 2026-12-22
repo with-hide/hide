@@ -1175,6 +1175,7 @@ pub const UNBOUND: &[&str] = &[
     "host-id",
     "mobile.json",
     "phones.json",
+    "mobile-views.json",
     hide_kit::layout::ACCESS_STORE,
     hide_kit::layout::AUTOMATIONS_STORE,
     "pane-capabilities",

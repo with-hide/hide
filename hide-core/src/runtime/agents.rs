@@ -1205,12 +1205,8 @@ impl Runtime {
 
     pub(crate) fn usage_activity(&self) -> crate::usage::UsageActivity {
         crate::usage::UsageActivity {
-            // Background Memory analysis reads the weekly figure with no
-            // window attached (D-10 b).
-            window_visible: self.usage_window_visible
-                || self.memory_reads_usage()
-                || self.limit_reads_usage(),
-            shown: self.usage_window_visible,
+            window_visible: self.usage_window_visible || self.reads_usage_headless(),
+            shown: self.usage_window_visible || self.usage_phone_shown,
             popover_open_generation: self.usage_popover_open_generation,
             hidden: self.snapshot.ui_state.usage.hidden.clone(),
             required: if self.memory_reads_usage() || self.limit_reads_usage() {

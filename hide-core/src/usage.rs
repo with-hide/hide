@@ -31,10 +31,10 @@ const RETRY_BACKOFF: [Duration; 3] = [
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct UsageActivity {
-    /// The agents' own figures are wanted now: a window shows them, or
+    /// The agents' own figures are wanted now: a window or a phone shows them, or
     /// Memory or the usage limit reads the weekly figure.
     pub window_visible: bool,
-    /// A window shows the usage, which alone makes a profile account's read
+    /// A window or a phone shows the usage, which alone makes a profile account's read
     /// (B23): Memory and the limit ask for the default account only.
     pub shown: bool,
     pub popover_open_generation: u64,

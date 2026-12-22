@@ -11,7 +11,7 @@ import type { Notice } from "../notices";
 import { noticeItem } from "../noticeStandIn";
 import { card, pr, project } from "./prFixture";
 import type {
-  AgentGroup, ConversationMessage, GroupRow, LookRow, PhoneAgent, PhoneAutomation, PhoneAutomationRecord, PhoneDevice, PhoneMission, PhoneMissionNode, PhonePr, PhonePrFeedback, ServerFrame, StartCatalog,
+  AgentGroup, ConversationMessage, GroupRow, LookFile, LookRow, PhoneAgent, PhoneAutomation, PhoneAutomationRecord, PhoneDevice, PhoneMission, PhoneMissionNode, PhonePr, PhonePrFeedback, ServerFrame, StartCatalog,
 } from "./protocol";
 
 type T = TFunction<"translation">;
@@ -58,6 +58,7 @@ const sampleKind = (t: T): string => t("mobile.demo.kind");
 const LOOK_PANE = "a2";
 export const LOOK_HTML = "v1";
 export const LOOK_IMAGE = "v2";
+export const LOOK_CHANGES = "v3";
 
 function agent(t: T, pane: string, title: string, ago: number, state: DemoState, over: Partial<PhoneAgent> = {}): PhoneAgent {
   return {
@@ -214,8 +215,37 @@ export function looks(state: DemoState, pane: string): LookRow[] {
   return [
     { id: LOOK_HTML, kind: "html", name: "install-guide-mockup.html", unseen: !state.seenLooks.includes(LOOK_HTML), at: state.t0 - 9 * MINUTE },
     { id: LOOK_IMAGE, kind: "image", name: "memory-chart.svg", unseen: !state.seenLooks.includes(LOOK_IMAGE), at: state.t0 - 12 * MINUTE },
+    { id: LOOK_CHANGES, kind: "changes", name: "cart.ts", unseen: false, at: state.t0 - 20 * MINUTE },
   ];
 }
+
+/** The one change result: each file of its list with its lines, as the hunks a computer sends (`look_code`). */
+export const CHANGES: readonly { file: LookFile; hunks: string }[] = [
+  {
+    file: { path: "src/cart/cart.ts", status: "modified", added: 6, removed: 2, binary: false },
+    hunks: `@@ -18,3 +18,7 @@
+ export function total(items) {
+-  return items.length
++  return items.reduce(
++    (sum, item) =>
++      sum + item.price * item.count,
++    0,
++  )
+ }
+@@ -33,1 +37,1 @@
+-  label: total(items),
++  label: won(total(items)),
+`,
+  },
+  {
+    file: { path: "src/cart/price.ts", status: "added", added: 3, removed: 0, binary: false },
+    hunks: `@@ -0,0 +1,3 @@
++export function won(value) {
++  return new Intl.NumberFormat().format(value)
++}
+`,
+  },
+];
 
 const escapeText = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 

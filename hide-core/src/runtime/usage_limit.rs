@@ -118,10 +118,12 @@ impl Runtime {
                         < LIMIT_USAGE_WANTED_MS))
     }
 
-    /// Whether the usage reader runs with no window attached: Memory has work
-    /// or the limit wants a fresh figure.
+    /// Whether the usage reader runs with no window attached: Memory has work,
+    /// the limit wants a fresh figure or a connected phone shows the usage.
+    /// The one list of those reasons, which [`Self::usage_activity`] reads
+    /// beside a window's own.
     pub(crate) fn reads_usage_headless(&self) -> bool {
-        self.memory_reads_usage() || self.limit_reads_usage()
+        self.memory_reads_usage() || self.limit_reads_usage() || self.usage_phone_shown
     }
 
     /// The limit the operator chose, 90% while the settings are not read.

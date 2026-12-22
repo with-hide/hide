@@ -924,7 +924,8 @@ pub struct LookViews {
 }
 
 /// One file of a checkout's change list, as the phone shows it: a name and
-/// line counts, never a line of code (PRD mobile-companion-ui D-08).
+/// line counts. Its changed lines are a read of their own
+/// (`PreparedChanges::read_diff`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LookChange {
     /// Relative to the checkout root.

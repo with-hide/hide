@@ -10,6 +10,7 @@
 // timer per connection, below.
 
 import {
+  ASKS,
   MAX_MESSAGES,
   MAX_UPDATES,
   messageCount,
@@ -287,7 +288,7 @@ function connect(): void {
   if (socket && socket.readyState <= WebSocket.OPEN) return;
   // Nothing to present: the unpaired screen stays, no socket is opened.
   if (!demo && !pairCode && !credential) return;
-  const first = pairCode ? { client_kind: "phone", pair: pairCode, ...ASKS_ACKS } : { client_kind: "phone", token: credential, ...ASKS_ACKS };
+  const first = pairCode ? { client_kind: "phone", pair: pairCode, ...ASKS_ACKS, ...ASKS } : { client_kind: "phone", token: credential, ...ASKS_ACKS, ...ASKS };
   let refused = false;
   const host = relayHost;
   if (!demo && !host) return;
@@ -375,10 +376,10 @@ function connect(): void {
       if (onStillFrame(frame, confirm)) return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
-      onLookTransfer(frame, confirm);
+      const ended = onLookTransfer(frame, confirm);
       markLookSeen();
-      // A View's read that ended lets the pictures waiting behind it go.
-      if (frame.type === "look_end") pumpStills();
+      // A read that ended lets the changed files and the pictures waiting behind it go.
+      if (ended || frame.type === "look_end") nextLookRead();
       return;
     }
     if (frame.type === "input_result") {
@@ -436,7 +437,7 @@ function connect(): void {
     applyFrame(frame);
     if (frame.type === "look_result" || frame.type === "look_changes") {
       markLookSeen();
-      pumpStills();
+      nextLookRead();
     }
     if (frame.type === "paired") {
       try { patch({ installHint: localStorage.getItem("hide.phone.installed-hint") !== "seen" }); }
@@ -622,7 +623,49 @@ export function openLook(row: LookRow): void {
   const requestId = newRequestId();
   dropTransfer();
   const sent = send({ type: "look_open", request_id: requestId, ...on.scope, view_id: row.id });
-  putLook({ row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false });
+  putLook({ row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false, reading: null });
+}
+
+/**
+ * Asks for the changed lines of file `file` of the change list on screen, which come to its `code`: held already or on their way,
+ * nothing is asked; a read that failed is asked again. The computer sends one read at a time, so files asked together are read one
+ * after another. Nothing on a computer that sends no lines (`looksCode`).
+ */
+export function openLookFile(file: number): void {
+  const look = lookOn()?.look;
+  if (!look || look.content.state !== "changes" || !look.content.files[file] || !usePhone.getState().looksCode) return;
+  const held = look.content.code[file]?.state;
+  if (held && !AGAIN.has(held)) return;
+  putLook({ ...look, content: { ...look.content, code: { ...look.content.code, [file]: { state: "loading" } } } });
+  nextLookRead();
+}
+
+/** What a file's lines were answered with that asking again may change. */
+const AGAIN: ReadonlySet<LookContent["state"]> = new Set(["failed", "device_unreachable", "budget_spent"]);
+
+/**
+ * The computer's one transfer is free: the next changed file waiting is asked, else the next picture. A list the computer no longer
+ * holds, or that no longer has the file, is read again whole, since every other place in it is as old.
+ */
+function nextLookRead(): void {
+  const on = lookOn();
+  const look = on?.look;
+  if (on && look?.content.state === "changes" && look.reading === null) {
+    const { list, code } = look.content;
+    if (Object.values(code).some((lines) => lines.state === "list_changed")) {
+      openLook(look.row);
+      return;
+    }
+    const next = Object.keys(code).map(Number).find((file) => code[file]!.state === "loading");
+    if (next !== undefined) {
+      const requestId = newRequestId();
+      dropTransfer();
+      if (send({ type: "look_code", request_id: requestId, ...on.scope, view_id: look.row.id, list, file: next })) putLook({ ...look, reading: { requestId, file: next } });
+      else failLoadingLook();
+      return;
+    }
+  }
+  pumpStills();
 }
 
 /**
@@ -694,6 +737,13 @@ function failLoadingLook(): void {
     putLook({ ...look, refreshing: false });
     return;
   }
+  if (look?.content.state === "changes") {
+    // The list stands; the lines still on their way are each a failed read of their own.
+    dropTransfer();
+    const code = Object.fromEntries(Object.entries(look.content.code).map(([file, lines]) => [file, lines.state === "loading" ? { state: "failed" as const } : lines]));
+    putLook({ ...look, reading: null, content: { ...look.content, code } });
+    return;
+  }
   if (look?.content.state !== "loading") return;
   dropTransfer();
   putLook({ ...look, content: { state: "failed" } });
@@ -707,8 +757,10 @@ function failLoadingLook(): void {
  * Every state answers, so a new one cannot be left out by accident.
  */
 const SEEN: Record<LookContent["state"], boolean> = {
-  loading: false, text: true, image: true, changes: true, shot: true, html: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
-  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false,
+  loading: false, text: true, image: true, changes: true, shot: true, html: true, pdf: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
+  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false, budget_spent: false,
+  // A changed file's own: its list is what is seen.
+  code: true, binary: true, list_changed: false,
 };
 
 function seen(content: LookContent): boolean {

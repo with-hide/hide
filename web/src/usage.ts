@@ -81,7 +81,7 @@ export const SHORT_WINDOW: Record<WindowKind, string> = { five_hour: "5h", weekl
 export type UsageChip = { agent: string; window?: WindowKind; named: boolean; percent: number | null; state: string };
 /** Pins are shared core state. A missing agent reading collapses its pins into one dim mark;
  * a window that could not be read in an agent's reading keeps its own numberless chip. */
-export function usageChips(rows: readonly AgentUsage[], prefs: UsagePreferences, now: number): UsageChip[] {
+export function usageChips(rows: readonly Pick<AgentUsage, "agent" | "limits">[], prefs: UsagePreferences, now: number): UsageChip[] {
   return AGENT_ADAPTERS.flatMap<UsageChip>((adapter) => {
     if (!hasLimits(adapter) || prefs.hidden.includes(adapter.agent_cli)) return [];
     const pins = prefs.pinned.filter((pin) => pin.agent === adapter.agent_cli)

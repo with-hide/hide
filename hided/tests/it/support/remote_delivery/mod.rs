@@ -823,7 +823,7 @@ pub struct Fixture {
     /// The device's state folder, short enough for its sockets.
     ipc: tempfile::TempDir,
     daemon: Option<OwnedChild>,
-    screen: Daemon,
+    pub screen: Daemon,
 }
 
 impl Fixture {

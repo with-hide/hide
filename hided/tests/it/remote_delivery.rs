@@ -3,6 +3,8 @@
 //! mailbox.
 #![cfg(unix)]
 
+mod phone;
+
 use crate::support::remote_delivery as fixture;
 
 use anyhow::{Context, Result, ensure};

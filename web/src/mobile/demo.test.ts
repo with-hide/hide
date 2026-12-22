@@ -105,12 +105,12 @@ describe("the sample host", () => {
     expect(state().detail?.key.pane_id).toMatch(/^s\d+$/);
   });
 
-  it("draws one HTML result and one image through the phone's own look transfer", async () => {
+  it("draws one HTML result, one image and one change's lines through the phone's own look transfer", async () => {
     const { connection, settle, state } = await demoPhone();
     connection.openDetail({ device_id: "local", pane_id: "a2" }, "looks");
     await settle();
     const rows = state().detail!.looks!.rows;
-    expect(rows.map((row) => row.kind).sort()).toEqual(["html", "image"]);
+    expect(rows.map((row) => row.kind).sort()).toEqual(["changes", "html", "image"]);
     connection.openLook(rows.find((row) => row.kind === "html")!);
     await settle();
     expect(state().detail!.look!.content).toMatchObject({ state: "html" });
@@ -118,6 +118,20 @@ describe("the sample host", () => {
     connection.openLook(rows.find((row) => row.kind === "image")!);
     await settle();
     expect(state().detail!.look!.content).toMatchObject({ state: "image" });
+    connection.closeLook();
+    connection.openLook(rows.find((row) => row.kind === "changes")!);
+    await settle();
+    connection.openLookFile(0);
+    connection.openLookFile(1);
+    await settle(1000);
+    const changes = state().detail!.look!.content;
+    if (changes.state !== "changes") throw new Error(`the change list is ${changes.state}`);
+    // Every sample file's lines count to what its row says.
+    changes.files.forEach((file, at) => {
+      const code = changes.code[at]!;
+      const of = (kind: string) => (code.state === "code" ? code.lines.filter((line) => line.kind === kind).length : -1);
+      expect([of("added"), of("removed")], file.path).toEqual([file.added, file.removed]);
+    });
   });
 
   it("answers a mission's decision, merges a pull request and hands one to an agent", async () => {

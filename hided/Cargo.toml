@@ -58,6 +58,9 @@ futures-util = "=0.3.34"
 # hide-memory and hide-core.
 ring = "=0.17.14"
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+# Reads a page's address as the phone will, to judge whether it opens there
+# (`mobile/public_page.rs`); already in the build through iroh.
+url = "=2.5.9"
 # A device pane's command stream arrives as bytes over its node link and is
 # served as HTTP in process (`server::serve_link_connection`); axum already
 # builds both. A guest reads a host's page and assets over a screen stream

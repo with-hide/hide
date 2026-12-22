@@ -20,7 +20,7 @@ import { usePhone, type Looks } from "./store";
 import type { DeskOutput, DeskOutputKind } from "../snapshot";
 import { closeSentFile, openSentFile } from "./stills";
 
-const KIND_ICON: Record<LookKind, typeof FileIcon> = { changes: FileDiffIcon, doc: FileTextIcon, image: ImageIcon, page: GlobeIcon, html: AppWindowIcon, other: FileIcon };
+const KIND_ICON: Record<LookKind, typeof FileIcon> = { changes: FileDiffIcon, doc: FileTextIcon, image: ImageIcon, page: GlobeIcon, html: AppWindowIcon, pdf: FileTextIcon, other: FileIcon };
 /** Why a View cannot be read, under its icon, with nothing to retry: a checkout file gone or outside every project folder, an outside file the desktop app no longer holds an opening for, that became a link or a folder, or that no open desktop app can read, and a computer that turned the read away. */
 const FILE_REASON = {
   not_found: { Icon: FileXIcon, title: "mobile.look.notFound", reason: "mobile.look.notFoundReason" },
@@ -187,6 +187,8 @@ export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { 
           </div>
         </div>
       );
+    // Until the viewer draws a PDF, which the phone does not ask for yet (`ASKS`), it is named as any file it cannot show.
+    case "pdf":
     case "other":
       return (
         <Centered state="other">
@@ -238,6 +240,11 @@ export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { 
         </Centered>
       );
     }
+    // A changed file's own answers, which its list draws and no View has.
+    case "code":
+    case "binary":
+    case "list_changed":
+    case "budget_spent":
     case "failed":
       // The one state with 다시: a read the lost connection cut off, or one the computer could not answer now (B23).
       return (

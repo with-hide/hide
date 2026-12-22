@@ -234,7 +234,7 @@ const FILES: LookFile[] = [
 
 const PAGE_ADDRESS = "https://withhide.dev/preview";
 const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; content: LookContent; refreshing?: boolean }> = {
-  "phone-look-changes": { id: "v1", content: { state: "changes", files: FILES, count: 4, added: 77, removed: 10 } },
+  "phone-look-changes": { id: "v1", content: { state: "changes", list: "r-1", files: FILES, count: 4, added: 77, removed: 10, code: {} } },
   "phone-look-doc": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-image": { id: "v2", content: { state: "image", url: CHART, size: 319_488 } },
   "phone-look-shot": { id: "v3", content: { state: "shot", url: PAGE_SHOT, size: 412_160, address: PAGE_ADDRESS, takenAt: Date.now() - 20_000, takenBy: "local" } },
@@ -299,5 +299,5 @@ export function phoneLookDetail(scene: PhoneLookScene): Detail {
   if (scene === "phone-looks") return base;
   const viewed = VIEWED[scene];
   const row = [...rows, ...extra].find((candidate) => candidate.id === viewed.id)!;
-  return { ...base, looks: { rows: [...rows, ...extra], omitted: 0 }, look: { row, requestId: `gallery-${scene}`, content: viewed.content, shown: true, refreshing: viewed.refreshing ?? false } };
+  return { ...base, looks: { rows: [...rows, ...extra], omitted: 0 }, look: { row, requestId: `gallery-${scene}`, content: viewed.content, shown: true, refreshing: viewed.refreshing ?? false, reading: null } };
 }

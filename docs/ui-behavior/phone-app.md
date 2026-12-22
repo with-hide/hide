@@ -124,7 +124,7 @@ A View opened before Hide ran its own engine stays one the computer won't open o
 A detail opened again for an agent that left the list, as a reconnecting phone does, is told that pane's Views once beside the terminal's `gone`, so the list and a read agree.
 At most 64 are listed, and one line says how many more are on the Mac.
 A row opens its View full screen: `‹ 볼 것`, its name, its kind, the name of the agent that opened it and how long ago; `‹ 볼 것` goes back to the list.
-A change list shows how many files and lines changed, then each file with its name, its folder and its +/- counts (`새 파일` for an added file, `바이너리` where git counts no lines), and the line `코드 내용은 Mac에서 보세요`; no line of code is sent.
+A change list shows how many files and lines changed, then each file with its name, its folder and its +/- counts (`새 파일` for an added file, `바이너리` where git counts no lines), and the line `코드 내용은 Mac에서 보세요`.
 A file Git does not track yet shows `새 파일` alone, with no number, as the desktop's list does; `바이너리` is only for a tracked file whose lines Git cannot count.
 When nothing is left to show it reads `지금은 바뀐 파일이 없어요`.
 A Markdown document is drawn with its headings, lists, tables and code blocks by the renderer the conversation uses; any other text is fixed-width and wrapped to the phone's width, never scrolling sideways, and text over 1 MiB shows its first 1 MiB and `나머지는 Mac에서 보세요`.

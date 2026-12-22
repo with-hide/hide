@@ -489,6 +489,10 @@ pub(super) struct PhoneViewingPayload {
     /// The Hide Bot threads phones have open, by number.
     #[serde(default)]
     pub(super) threads: Vec<u64>,
+    /// A connected phone shows the agents' usage, so the core reads it as it
+    /// does for a window on screen (`usage_activity`).
+    #[serde(default)]
+    pub(super) usage: bool,
 }
 
 /// Every paired machine whose view of this one shows now, by its key, and
@@ -4702,6 +4706,7 @@ impl Runtime {
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
             Event::PhoneViewing(payload) => {
+                self.usage_phone_shown = payload.usage;
                 self.set_phone_viewing(payload.pane_ids, payload.threads)
             }
             Event::RemoteViews(payload) => {

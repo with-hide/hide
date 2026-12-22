@@ -207,7 +207,7 @@ it("asks the computer it watches to pace its list and confirms every message onc
   const [paced, older] = sockets;
   const sent = (socket: typeof paced) => socket!.sent.map((text) => JSON.parse(text) as Record<string, unknown>);
   for (const socket of [paced, older]) socket!.onopen!();
-  expect(sent(paced)[0]).toEqual({ client_kind: "phone", token: "mini", acks: true });
+  expect(sent(paced)[0]).toEqual({ client_kind: "phone", token: "mini", acks: true, usage: true });
   paced!.onmessage!({ data: JSON.stringify({ type: "hello", acks: true }) });
   paced!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
   older!.onmessage!({ data: JSON.stringify({ type: "hello" }) });
@@ -215,4 +215,17 @@ it("asks the computer it watches to pace its list and confirms every message onc
   expect(sent(paced).slice(1)).toEqual([{ type: "ack", received: 1 }, { type: "ack", received: 2 }]);
   expect(sent(older).slice(1)).toEqual([]);
   for (const stop of stops) stop();
+});
+
+it("keeps the usage a watched computer sends for its place in the gathered view, and none from one that sends none", () => {
+  const seen: Record<string, unknown>[] = [];
+  const stop = watchHost(MINI, (presence) => seen.push(presence));
+  const send = (frame: unknown) => sockets[0]!.onmessage!({ data: JSON.stringify(frame) });
+  send({ type: "hello" });
+  send({ type: "agents", groups: [], devices: [] });
+  expect(seen.at(-1)).not.toHaveProperty("usage");
+  const usage = { preferences: { pinned: [], hidden: [] }, agents: [{ agent: "codex", limits: { state: "loading" } }] };
+  send({ type: "usage", ...usage });
+  expect(seen.at(-1)).toMatchObject({ online: true, usage });
+  stop();
 });

@@ -305,6 +305,7 @@ pub mod phone {
     mod notices;
     mod prs;
     mod tree;
+    mod usage;
 
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
@@ -329,6 +330,7 @@ pub mod phone {
     };
     #[cfg(test)]
     pub(crate) use tree::fixture::with_tasks;
+    pub use usage::{PhoneAgentUsage, PhoneProfileUsage, PhoneUsage};
 
     use std::borrow::Cow;
     use std::collections::HashMap;

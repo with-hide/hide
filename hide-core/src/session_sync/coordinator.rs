@@ -360,7 +360,7 @@ fn run_coordinator(
         let probe = provider_probe_reads(connected, window_attached, defer_background_reads);
         let read_usage = connected
             && !defer_background_reads
-            && (run_background_reads || read_memory_reads_usage(&context));
+            && (run_background_reads || reads_usage_headless(&context));
         let read_device_agents = connected && !defer_background_reads;
         defer_background_reads = false;
         if read_usage && let Some(reader) = usage_reader.as_mut() {
@@ -1336,9 +1336,9 @@ fn read_usage_activity(context: &SessionSyncContext) -> Option<crate::usage::Usa
     runtime.lock().ok().map(|guard| guard.usage_activity())
 }
 
-/// Whether the weekly usage read runs with no window attached: Memory analysis
-/// wants it, or the usage limit needs a fresh figure.
-fn read_memory_reads_usage(context: &SessionSyncContext) -> bool {
+/// Whether the usage read runs with no window attached
+/// (`Runtime::reads_usage_headless`).
+fn reads_usage_headless(context: &SessionSyncContext) -> bool {
     context
         .runtime
         .upgrade()

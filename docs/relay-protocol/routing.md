@@ -1,6 +1,6 @@
 # Device admission, routing and the server's limits
 
-- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `web/src/mobile/acks.ts`
+- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `hided/src/mobile/look_budget.rs`, `web/src/mobile/acks.ts`
 - Index: [RELAY_PROTOCOL.md](../RELAY_PROTOCOL.md)
 
 ## Device admission and routing
@@ -98,6 +98,7 @@ Every application message hided sends one phone connection therefore passes one 
 
 The window is the relay's eight less one, kept for the `refused` that ends a connection, the one message that leaves without waiting, and the largest message (`FRAME_LIMIT`, five envelopes) fits in it once what is out drains.
 While a message waits, the first lists wait in order behind it, an answer to the phone's request waits in order, a list that changes is read only once nothing waits, as its newest value, and the open detail's frames and a View's chunks wait in the connection's bounded frame queue, which holds back the tasks that make them; no timer releases anything.
+A View's frames wait on a queue of their own, which the loop reads only when the phone has said nothing, no list changed and no detail frame waits, so a conversation waits behind what the window already holds and never behind the rest of a large View (`a_large_view_lets_every_other_frame_go_first`).
 A phone that keeps asking without reading is the one case where nothing can be dropped: past 64 waiting messages hided ends the connection (`phone.behind`) and the phone reconnects to fresh lists.
 hided's own queue to the carrier (32 envelopes per relay link or direct socket) waits for room rather than failing, within the ten-second send limit that records `phone.stalled`.
 
@@ -107,6 +108,25 @@ An older computer ignores the field, says nothing, and the phone keeps sending `
 An older phone is still sent its first lists and list changes back to back and can still be refused over a large burst until its bundle updates; that transition path, and `look_ack` with it, is removed when `PHONE_PROTOCOL` is next raised.
 An `ack` past what was sent, or from a phone that did not ask, is refused and recorded as `scope.refused`.
 A bot connection from another computer (`hided/src/mobile/bot_relay.rs`) answers one command with one message of at most five envelopes, so it stays within the eight without a ledger.
+
+### The Views' share
+
+The relay closes a room that passed its 1 GiB a day, conversation included, and what spends it is the content of Views: images, pages, PDFs, documents, kept and sent pictures, changed lines and change lists.
+hided therefore gives them 700 MiB of any 24 hours for one computer, all its phones together (`hided/src/mobile/look_budget.rs`), and leaves the relay's own limit as it is.
+
+| Question | Answer |
+| --- | --- |
+| What is counted | The envelopes a View's content leaves in over the relay, header and encryption included, as the relay charges them; nothing else a phone is sent, and nothing on the direct road |
+| Which 24 hours | The last ones, kept by the hour; an hour counts until a day after its end |
+| A View that does not fit in what is left | None of it is sent; `look_result` `budget_spent` with `opens_at`, when that View will fit |
+| A smaller View then | Goes, since each is judged by its own size |
+| Everything else of the connection | Goes on (`a_spent_day_stops_the_views_of_the_relay_and_nothing_else`) |
+| Where the count lives | In hided's memory, so a phone that reconnects finds it as it was, and as numbers alone in `mobile-views.json` of the state folder, written each 4 MiB and when Hide stops, so a restart does too; a crash forgets less than 4 MiB |
+
+The day is no window of its own because the relay's starts when the relay chooses and starts over when it restarts: with a fixed one, a share spent just before it ended and again just after would put 1.4 GiB in one of the relay's.
+A View is judged once, before its first frame, so none is cut in the middle; phones that start one at the same moment can pass the share by one View each, at most 14 MiB as sent for each of the relay's four phones, inside the 324 MiB left.
+The size is read from the content itself, so a View the day has no room for is still read on the computer.
+A bundle from before the state shows it as a read that failed.
 
 ### Socket lifetime and client recovery
 

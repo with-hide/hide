@@ -97,10 +97,10 @@ function unsent(settle: Settle, reason: Unsent): void {
   settle.reject(new BytesUnsent(reason));
 }
 
-/** A View's own read is in flight: a picture's request now would replace it on the computer. */
+/** A View's own read is in flight, or one of its changed files': a picture's request now would replace it on the computer. */
 function viewReading(): boolean {
   const look = lookOn()?.look;
-  return look !== null && look !== undefined && (look.content.state === "loading" || look.refreshing);
+  return look !== null && look !== undefined && (look.content.state === "loading" || look.refreshing || look.reading !== null);
 }
 
 /** Asks for the next picture in line, when none is read and no View's read is in flight. */
@@ -119,13 +119,14 @@ export function pumpStills(): void {
 }
 
 /**
- * What a message does to the computer's one transfer: a `look_open` takes it for a View, an `open` or a `close` ends it and leaves
+ * What a message does to the computer's one transfer: a `look_open` or a `look_code` takes it for a View, an `open` or a `close` ends it and leaves
  * it free; null for a message that leaves it be. `send` puts a picture the message cuts off back in line before sending it, and
  * asks for the next picture once the transfer is free.
  */
 export function transferEnded(message: PhoneMessage): "taken" | "freed" | null {
   switch (message.type) {
     case "look_open":
+    case "look_code":
       return "taken";
     case "open":
     case "close":
@@ -208,7 +209,7 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
     }
     case "look_result": {
       if (frame.request_id !== reading.requestId) return false;
-      if (reading.settle.wants === "content") settleContent(resultContent(frame.state, frame.url, frame.reason));
+      if (reading.settle.wants === "content") settleContent(resultContent(frame.state, frame.url, frame.reason, frame.opens_at));
       else settle(null);
       return true;
     }

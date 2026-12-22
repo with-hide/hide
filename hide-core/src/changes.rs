@@ -462,7 +462,7 @@ fn failed_code(error: LinkError) -> (String, String) {
 
 /// A path the host answered below `root_path`: both are the device's wire
 /// spelling, which joins with `/` whatever system the device runs.
-fn absolute(root_path: &str, relative: &str) -> String {
+pub(crate) fn absolute(root_path: &str, relative: &str) -> String {
     format!("{}/{relative}", root_path.trim_end_matches('/'))
 }
 
