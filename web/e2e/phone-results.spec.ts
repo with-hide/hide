@@ -96,8 +96,14 @@ test("a change opens with the agent's own file unfolded and in view at the end o
 
   // Opened again on another file: the copy this phone kept stands first, and the newer list's own file takes over from it.
   relay.state.look = { ...relay.state.look, changes: { files, opened: 20, count: 22, added: 60, removed: 0 }, hunks };
+  let answer = () => {};
+  relay.state.lookHeld = new Promise((resolve) => { answer = resolve; });
   await page.locator('[data-phone-back="looks"]').tap();
   await page.locator('[data-phone-look="v-diff"]').tap();
+  await expect.poll(async () => Math.abs(await top("src/checkout/discount.ts"))).toBeLessThan(3);
+  // Painted: only then does the browser hold on to a line of the copy as the new list changes what is over it.
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  answer();
   await expect(file("src/checkout/cart.ts").locator('[data-phone-look-line="added"]')).toHaveCount(30);
   await expect(file("src/checkout/discount.ts").locator("[data-phone-look-fold]")).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => Math.abs(await top("src/checkout/cart.ts"))).toBeLessThan(3);

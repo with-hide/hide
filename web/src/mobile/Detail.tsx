@@ -65,7 +65,7 @@ import {
   type PhoneAgent,
   agentSince,
 } from "./protocol";
-import { agentOf, openMission, outOfReach, usePhone } from "./store";
+import { agentOf, openMission, outOfReach, takesLines, usePhone } from "./store";
 import { agentLinks, progress } from "./missionModel";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
@@ -155,7 +155,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       setText={setText}
       answers={answers}
       onAnswers={answerQuestion}
-      disabled={gone || offline || sleep !== null}
+      ended={gone || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
       offline={offline}
       keys={onTerminal}
@@ -470,7 +470,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
   const folds = usePhone((s) => s.sessionAskFolds);
-  const answersLines = usePhone((s) => s.answer);
+  const answersLines = usePhone(takesLines);
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const working = agent ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
@@ -597,8 +597,9 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, disabled, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; disabled: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const disabled = ended || offline;
   const [composing, setComposingHere] = useState(false);
   const setComposing = (next: boolean) => {
     setComposingHere(next);
@@ -614,7 +615,7 @@ function ReplyBar({ text, setText, answers, onAnswers, disabled, about, offline,
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
   const filesReady = files.every((file) => file.state === "ready");
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
-  const lines = usePhone((s) => s.answer);
+  const lines = usePhone(takesLines);
   const agentKey = usePhone((s) => s.detail?.key ?? null);
   // Replies sent while the agent works wait over the bar, and ■ stops its turn, on a computer that holds them (PRD desk-queue D-11).
   const queues = usePhone((s) => s.queues);
@@ -663,7 +664,8 @@ function ReplyBar({ text, setText, answers, onAnswers, disabled, about, offline,
           placeholder={
             answers ? t("desk.asks.write") : about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
-          disabled={disabled}
+          disabled={ended}
+          away={offline}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
