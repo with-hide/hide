@@ -80,6 +80,7 @@ struct World {
 }
 
 impl Drop for World {
+    #[allow(clippy::disallowed_macros)] // a failing test's own words, in its output
     fn drop(&mut self) {
         if thread::panicking() {
             eprintln!("seed {}, the steps to here:", self.seed);
