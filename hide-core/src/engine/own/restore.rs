@@ -77,7 +77,7 @@ use hide_node_link::protocol::Call;
 use super::agents::{self, PaneAgent};
 use super::shell_line;
 use super::starts::STARTS_AT_ONCE;
-use super::store::{self, Read};
+use super::store;
 use super::topology::{Pane, Restored, Topology, refused};
 use super::{EngineError, Env, OwnEngine, holder_error};
 use crate::agent_start::{ShellStart, StartError};
@@ -179,20 +179,16 @@ fn sleep_restore_retry(delay: Duration) {
 /// are gathered in.
 const GATHERED_LABEL: &str = "restored";
 
-/// The session saved at `path`, or an empty one when there is none or it
-/// cannot be read or does not hold together; a file that cannot be used is
-/// moved into `backups` and the reason logged, never deleted (D-6).
-pub(super) fn read(path: &Path, backups: &Path) -> Topology {
-    match store::read(path, backups) {
-        Read::Missing | Read::Unreadable => Topology::default(),
-        Read::Saved(saved) => match Topology::from_saved(saved) {
-            Ok(topology) => topology,
-            Err(why) => {
-                store::set_aside_unusable(path, backups, &why);
-                Topology::default()
-            }
-        },
-    }
+/// The session saved at `path`, or an empty one when there is none or what
+/// it holds cannot be used; such a file is moved into `backups` and the
+/// reason logged, never deleted (D-6). Refused while the file stays in its
+/// place ([`store::read`]).
+pub(super) fn read(path: &Path, backups: &Path) -> Result<Topology, String> {
+    let Some(saved) = store::read(path, backups)? else {
+        return Ok(Topology::default());
+    };
+    Topology::from_saved(saved)
+        .or_else(|why| store::set_aside_unusable(path, backups, &why).map(|()| Topology::default()))
 }
 
 /// Starts the restore of the panes `saved` names on a thread of its own.

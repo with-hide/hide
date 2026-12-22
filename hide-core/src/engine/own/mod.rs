@@ -304,16 +304,17 @@ pub(crate) fn made_by_engine(id: &str) -> bool {
 
 /// The workspaces the engine whose folder is `engine_dir` saved, read as its
 /// open reads them, while no engine is open there.
-pub(crate) fn saved_workspaces(engine_dir: &std::path::Path) -> BTreeSet<String> {
-    restore::read(
+pub(crate) fn saved_workspaces(engine_dir: &std::path::Path) -> Result<BTreeSet<String>, String> {
+    let saved = restore::read(
         &hide_kit::layout::engine_session_in(engine_dir),
         &hide_kit::layout::engine_backups_in(engine_dir),
-    )
-    .to_saved()
-    .workspaces
-    .into_iter()
-    .map(|workspace| workspace.id)
-    .collect()
+    )?
+    .to_saved();
+    Ok(saved
+        .workspaces
+        .into_iter()
+        .map(|workspace| workspace.id)
+        .collect())
 }
 
 impl OwnEngine<'static> {
@@ -338,7 +339,7 @@ impl OwnEngine<'static> {
     pub(crate) fn open(holders: Arc<dyn PaneHolders>, place: Place) -> Result<Self, String> {
         let path = hide_kit::layout::engine_session_in(&place.engine_dir);
         let backups = hide_kit::layout::engine_backups_in(&place.engine_dir);
-        let mut topology = restore::read(&path, &backups);
+        let mut topology = restore::read(&path, &backups)?;
         topology.await_restore();
         let saved = topology.panes().map(|(id, _)| id.to_owned()).collect();
         let mut engine = Self::with(topology, holders, Some(place), false)?;
@@ -4696,6 +4697,7 @@ mod tests {
                 &hide_kit::layout::engine_session_in(&place.engine_dir),
                 &hide_kit::layout::engine_backups_in(&place.engine_dir),
             )
+            .unwrap()
             .to_saved();
             let session = saved
                 .workspaces
@@ -8721,6 +8723,7 @@ mod tests {
             &hide_kit::layout::engine_session_in(&place.engine_dir),
             &hide_kit::layout::engine_backups_in(&place.engine_dir),
         )
+        .unwrap()
         .panes()
         .map(|(id, _)| id.to_owned())
         .collect();

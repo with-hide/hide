@@ -98,6 +98,37 @@ fn a_resumed_agent_that_quit_leaves_a_shell_whose_exit_closes_the_pane() {
     assert_eq!(listed(&next), std::slice::from_ref(codex));
 }
 
+/// A saved session that could not be opened may be whole: the engine does not
+/// open without it, since it would show no pane and save that over it. Once
+/// the file opens again every pane is there. (A folder in its place stands in
+/// for a file the system refuses to read, on every system alike.)
+#[test]
+fn a_saved_session_that_cannot_be_opened_is_left_for_the_next_start() {
+    let rebooted = Rebooted::claude_and_codex();
+    let path = hide_kit::layout::engine_session_in(&rebooted.place.engine_dir);
+    let whole = path.with_extension("whole");
+    std::fs::rename(&path, &whole).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let refused = OwnEngine::open(
+        Arc::new(Holders::default()) as Arc<dyn PaneHolders>,
+        rebooted.place.clone(),
+    )
+    .err()
+    .expect("the engine does not open");
+    assert!(refused.contains("session.json"), "{refused}");
+    assert!(path.is_dir(), "what is there stays in its place");
+
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&whole, &path).unwrap();
+    let (_holders, next) = rebooted.restart();
+    next.restored().unwrap();
+    let mut both = rebooted.panes.to_vec();
+    both.sort();
+    let mut there = listed(&next);
+    there.sort();
+    assert_eq!(there, both);
+}
+
 /// A machine's panes as their holders and records keep them across daemons.
 #[derive(Default)]
 struct Machine {
