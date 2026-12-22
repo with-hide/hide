@@ -4770,6 +4770,33 @@ pub(super) mod tests {
         (head, ids)
     }
 
+    /// A phone steps through the hits itself: the search reads the parts a
+    /// long thread was cut into, and stands on no window's screen.
+    #[test]
+    fn a_phones_find_answers_a_threads_hits_newest_first_and_moves_no_windows_find() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "Port 8080이 왜 막혀?", "start": "new"}}),
+        )
+        .unwrap();
+        sent(&received);
+        let n = hide_kit::layout::DESK_CONVERSATION_BASE;
+        let (_, ids) = save_long_thread(&mut runtime, n);
+        let found =
+            |term: &str| serde_json::to_value(runtime.desk_find_words(n, term)().unwrap()).unwrap();
+        let hits = found("PORT")["hits"].as_array().unwrap().clone();
+        assert!(hits.contains(&json!(ids[0])), "{hits:?}");
+        assert!(hits.windows(2).all(|two| two[0].as_u64() > two[1].as_u64()));
+        assert_eq!(found(" ")["hits"], json!([]));
+        assert_eq!(
+            serde_json::to_value(runtime.desk_find_words(9_999, "port")().unwrap()).unwrap(),
+            json!({"hits": [], "truncated": false, "unavailable": "unavailable"})
+        );
+        assert!(runtime.snapshot.session_thread_find.is_none());
+    }
+
     #[test]
     fn a_starting_message_in_a_room_part_is_searchable_linked_and_recoverable() {
         let root = tempfile::tempdir().unwrap();

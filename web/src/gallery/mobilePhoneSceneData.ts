@@ -332,6 +332,12 @@ export function phoneConversationDetail(language: string, rail: boolean | "notic
   return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
 }
 
+/** An agent's terminal asking before a command, over which the phone's keys stand (issue 3978). */
+export function phoneTerminalDetail(): Detail {
+  const text = ["\x1b[2m›\x1b[0m 리뷰 코멘트 반영하고 테스트 돌려 줘", "", "\x1b[32m✓\x1b[0m src/paths.rs 고침 \x1b[32m+6\x1b[0m \x1b[31m-2\x1b[0m", "", "\x1b[33m? 이 명령을 실행해도 될까요?\x1b[0m", "  git push origin fix/review-2090", "", "\x1b[36m❯ 1. 예\x1b[0m", "  2. 아니요, 다르게 하기", ""].join("\n");
+  return { ...phoneLookDetail("phone-looks"), tab: "terminal", view: "terminal", looks: { rows: [], omitted: 0 }, rows: { state: "ok", text, lines: 60, more: false } };
+}
+
 /** The detail of a stopped turn whose words went back to the terminal's input, after a send refused for them: the strip over the box (words-back option D). */
 export function phoneLeftoverDetail(): Detail {
   const at = Date.now() - 2 * MINUTE;

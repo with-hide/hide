@@ -90,7 +90,7 @@ async function finding() {
     await act(async () => q("[data-phone-find]")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   };
   const found = (term: string, total: number, over: Record<string, unknown> = {}) => page.serve({ type: "found", device_id: "local", pane_id: "w1:p1", term, total, truncated: false, ...over } as ServerFrame);
-  const asked = () => page.of("find").map(({ type: _, ...ask }) => ask);
+  const asked = () => page.of("find").map((ask) => Object.fromEntries(Object.entries(ask).filter(([key]) => key !== "type")));
   /** The count, and the message lit with the words in it. */
   const shown = () => [q("[data-phone-find-count]")?.textContent ?? null, q("[data-desk-thread-found]")?.textContent ?? q("[data-markdown-lit]")?.closest("[data-desk-thread-message]")?.textContent ?? null];
   return { ...page, q, click, search, found, asked, shown };
