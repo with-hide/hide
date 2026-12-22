@@ -353,6 +353,27 @@ if name == 'playwright' and '--list' in args:
                     self.assertIn("--test-list", calls[-1])
                 self.record.unlink()
 
+    def test_a_desktop_repeat_runs_the_named_specs_as_often_as_asked_with_no_retry(self):
+        self.enable_package_scripts()
+        (self.root / "desktop/e2e").mkdir()
+        (self.root / "desktop/e2e/a-b.spec.ts").write_text("")
+
+        def run(specs, times):
+            self.record.unlink(missing_ok=True)
+            return self.workflow_step("desktop-e2e.yml", "e2e", "Desktop app end-to-end", RUNNER_OS="macOS",
+                                      RUNNER_TEMP=str(self.root), HIDE_E2E_SCREENSHOT_DIR=str(self.root / "screenshots"),
+                                      GREP="", SHARD="1/1", SPECS=specs, REPEAT=times)
+        result = run("a-b.spec.ts", "20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.tool_calls("playwright", "desktop")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][-4:], ["--no-deps", "--retries=0", "--repeat-each=20", r"e2e[/\\]a-b\.spec\.ts$"])
+        # A spec that does not exist, or a repeat that is no number, runs nothing.
+        for specs, times in (("gone.spec.ts", "20"), ("../a-b.spec.ts", "20"), ("a-b.spec.ts", ""), ("a-b.spec.ts", "0"), ("a-b.spec.ts", "101")):
+            with self.subTest(specs=specs, times=times):
+                self.assertEqual(run(specs, times).returncode, 2)
+                self.assertFalse(self.record.exists() and self.tool_calls("playwright", "desktop"))
+
     def test_a_shard_on_built_output_makes_no_phone_app(self):
         self.enable_package_scripts()
         for prebuilt, made in (("true", []), ("false", [["scripts/build-phone.mjs"]])):

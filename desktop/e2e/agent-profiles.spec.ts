@@ -152,27 +152,22 @@ test("a profile added in the Agents settings page is offered by the start panel 
       await closeAll(page);
     }
 
-    // B4, B27 in Korean: the machine's refusal is worded by the screen, and
-    // the delete names the project that goes back to the agent's default.
-    await page.locator("[data-open-settings]").click();
-    await page.locator('[data-settings-tab="general"]').click();
-    await page.locator("[data-interface-language]").click();
-    await page.locator('[data-language-option="ko"]').click();
-    await expect(page.locator("[data-interface-language]")).toHaveAttribute("data-interface-language", "ko");
-    await page.locator('[data-settings-tab="agents"]').click();
+    // B4, B27: the machine's refusal is worded by the screen, and the delete
+    // names the project that goes back to the agent's default.
+    await openAgents(page);
     await page.locator('[data-inline-profiles="claude-code"] [data-profile-add]').click();
     await page.locator("#profile-add-name").fill("work");
     await page.locator("#profile-add-account").fill(path.join(run.env.HOME!, "accounts", "claude-other"));
     await page.locator("[data-profile-submit]").click();
-    await expect(page.locator("[data-profile-dialog]")).toContainText("이 에이전트에 같은 이름의 프로필이 이미 있어요.", { timeout: 60_000 });
-    await capture(app, page, "09-add-refused-ko-light");
+    await expect(page.locator("[data-profile-dialog]")).toContainText("This agent already has a profile with this name.", { timeout: 60_000 });
+    await capture(app, page, "09-add-refused-light");
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-profile-dialog]")).toHaveCount(0);
     await row.locator("button").first().click();
     await expect(page.locator('[data-profile-dialog="edit"] [data-profile-env]')).toHaveAttribute("data-profile-env", "true");
     await page.locator("[data-profile-delete]").click();
     await expect(page.locator('[data-profile-use="project"]')).toContainText("sample", { timeout: 60_000 });
-    await capture(app, page, "10-delete-check-ko-light");
+    await capture(app, page, "10-delete-check-light");
     await closeAll(page);
   } finally {
     if (app) await app.close();

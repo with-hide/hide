@@ -76,7 +76,7 @@ A job that only reads them, such as the repeat lane's count of the open `quarant
   Artifact downloads use the existing `gh` credentials, need gh 2.97 or newer, stop at the byte cap and a 45-second deadline, and reap the child process on every exit.
   Unsupported provenance, ambiguity, API refusal or a resource cap stops history filing with a warning and summary rather than guessing from partial evidence; a history notice cannot turn a failed lane green or block a passing lane.
   Local reporter regressions use fixture reports and mocked APIs, never live test issues or comments.
-- A fix is shown by repetition in a CI job, not on a machine under load: `gh workflow run repeat.yml` repeats a named web spec, unit test file or Rust test module on Linux, macOS or Windows ([The repeat lane](#the-repeat-lane)), and `gh workflow run remote-mailbox.yml --ref <branch> -f repeat=10` runs the remote mailbox lane's tests ten times in one Linux job (nextest's `--stress-count`, with `--retries 0`), and a green job is the evidence.
+- A fix is shown by repetition in a CI job, not on a machine under load: `gh workflow run repeat.yml` repeats a named web or desktop spec, unit test file or Rust test module on Linux, macOS or Windows ([The repeat lane](#the-repeat-lane)), and `gh workflow run remote-mailbox.yml --ref <branch> -f repeat=10` runs the remote mailbox lane's tests ten times in one Linux job (nextest's `--stress-count`, with `--retries 0`), and a green job is the evidence.
   A repeated job reads its own report with `scripts/check-stress-report.py`, because `--stress-count` exits 0 when its last iteration passes however many earlier ones failed.
   That the read is right is shown on the runner rather than assumed: `-f repeat=10 -f canary-fail-iteration=3` fails the lane's gate canary in one iteration and passes the rest, and a red job proves the gate ([The repeat lane](#the-repeat-lane)).
 - When a test flakes, apply [Choosing what to keep](strategy.md#choosing-what-to-keep) to the failing assertion.
@@ -120,7 +120,7 @@ Nothing is handed to the nightly.
   A web `e2e/*.spec.ts` added or modified runs whole, and so does a module of a crate's `tests/it` binary added or modified (`foo.rs`, `foo/mod.rs` or `foo/bar.rs`, picked by nextest's `test(/^foo::/)`, children included).
   A changed line says nothing reliable about which test it reaches (a helper, a hook, a fixture at the top of the file, a loop that declares tests), and reading the TypeScript to tell is more machinery than the lane earns.
   Only a known flaky web test reads its lines, for the narrower question of whether the pull request changed that test itself (below).
-  A change to `tests/it/support` or `tests/it/main.rs`, or a module that lists no test (a helper file such as `stand_ins.rs`, even beside modules that do list tests), selects the crate's whole `it` binary, since what a helper reaches is not knowable from the diff; a deleted file and a desktop spec are not selected; the desktop suite needs the macOS runner, and [Where the macOS runners went](runners-and-shards.md#where-the-macos-runners-went) owns who gets one.
+  A change to `tests/it/support` or `tests/it/main.rs`, or a module that lists no test (a helper file such as `stand_ins.rs`, even beside modules that do list tests), selects the crate's whole `it` binary, since what a helper reaches is not knowable from the diff; a deleted file and a desktop spec are not selected; the desktop suite needs the macOS runner, so a desktop spec is repeated by hand (`-f desktop=`), and [Where the macOS runners went](runners-and-shards.md#where-the-macos-runners-went) owns who gets one.
   A unit test file of the `web`, `desktop` or `mobile` package added or modified (`src/a.test.ts`, `src/a.test.tsx`, `e2e/a.unit.ts`, `scripts/a.test.mjs`) runs whole under that package's Vitest, which is what `checks` runs.
   A unit test file whose tests run on one system says so with Vitest's own declaration around them, `describe.runIf(process.platform === "win32")`, never a skip inside a test: Vitest's listing then leaves out the tests a system does not run, so the lane counts and repeats a file where its tests run (`desktop/e2e/windows-processes.unit.ts`), and the e2e lint still reads each `test` inside it as a test.
   A file under a crate's `src` that the crate's `lib`, `main` or `bin` target builds is selected by the test modules it declares: its own module when only a test build compiles it (`#[cfg(test)] mod clear_tests;` in `hided/src/mobile/` gives `mobile::clear_tests`), and each test-gated module block when a product file holds them (`#[cfg(test)] mod tests { ... }` in `hide-kit/src/process.rs` gives `process::tests`).
@@ -197,11 +197,15 @@ Nothing is handed to the nightly.
   gh workflow run repeat.yml --ref <branch> -f web='s3.spec.ts' -f grep='explorer' -f repeat=20
   # unit test files of a package
   gh workflow run repeat.yml --ref <branch> -f units='web/src/searchDetail.test.ts' -f repeat=10
+  # desktop specs, all their repeats in one job of the system asked for
+  gh workflow run repeat.yml --ref <branch> -f runner=macos -f desktop='restoration.spec.ts first-run.spec.ts' -f repeat=20
   # Rust test modules, as package:test:module, where test is it, lib or bin
   gh workflow run repeat.yml --ref <branch> -f runner=macos -f rust='hided:it:handshake hided:lib:mobile::clear_tests' -f repeat=10
   ```
 
   `repeat` is 1 to 100, and a name that is no spec, unit test file or module fails before anything runs.
+  `desktop` is a hand run's alone: nothing in a pull request or on main repeats a desktop spec, because the organization runs five macOS jobs at once.
+  Its repeats run one after another in one job of `desktop-e2e.yml` (`specs` and `repeat`), with no retry and no flaky issue filed, and `scripts/ci-repeat.py report` fails a run that passed no test.
   A named spec, file or module with no runnable test, a `grep` that keeps none, and a spec whose tests all skip fail rather than ending green with no work.
   A green run with completed tests is the evidence.
   The macOS runner is the scarce one (operator decision 2026-11-01), so ask for it only when macOS is what failed.
