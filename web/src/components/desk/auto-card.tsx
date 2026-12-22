@@ -347,16 +347,20 @@ export function AutoDot({ mark }: { mark: AutoMark }) {
  * how often it runs and the one line the core's values give. A press opens the card in its place (`open`); one that is off
  * offers `켜기` at its right (`onTurnOn`).
  */
-export function AutoRow({ automation, zone, open, size = "desk", onToggle, onTurnOn }: { automation: AutoFacts; zone: string | undefined; open: boolean; size?: AutoCardSize; onToggle: () => void; onTurnOn?: () => void }) {
+export function AutoRow({ automation, zone, open, size = "desk", onToggle, onThread, onTurnOn }: { automation: AutoFacts; zone: string | undefined; open: boolean; size?: AutoCardSize; onToggle: () => void; /** A row with something to say opens its thread, where it says it, instead of its card (`#n 스레드로 ›`). */ onThread?: (thread: number) => void; onTurnOn?: () => void }) {
   const words = useWordsIn(zone);
   const mark = autoMark(automation);
   const line = rowLine(automation, words);
   const next = rowNext(automation, words);
   const dim = mark === "off" || mark === "end";
   const { t } = words;
+  const thread = onThread && automation.thread?.ask ? automation.thread.number : null;
+  const press = thread !== null
+    ? { "aria-label": `${automation.name} · ${t("autoCard.threadGo", { thread })}`, onClick: () => onThread!(thread), "data-auto-row-thread": thread }
+    : { "aria-label": automation.name, "aria-expanded": open, onClick: onToggle };
   return (
     <div className="relative flex min-w-0" data-auto-row={automation.id} data-auto-row-mark={mark}>
-      <RowOverlayButton className="rounded-md" aria-label={automation.name} aria-expanded={open} onClick={onToggle} reach={size === "phone" ? "touch" : "row"} data-auto-row-press="true" />
+      <RowOverlayButton className="rounded-md" {...press} reach={size === "phone" ? "touch" : "row"} data-auto-row-press="true" />
       <div className={cn("pointer-events-none relative flex w-full min-w-0 items-start gap-sm px-sm py-xs", size === "phone" ? "min-h-(--size-touch-target) text-body" : "text-body")}>
         <span className="flex h-lh shrink-0 items-center gap-sm">
           <AutoDot mark={mark} />
@@ -365,7 +369,9 @@ export function AutoRow({ automation, zone, open, size = "desk", onToggle, onTur
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-baseline gap-sm">
             <span className={cn("min-w-0 flex-1 truncate", dim ? "font-medium text-muted-foreground" : "font-semibold text-foreground")}>{automation.name}</span>
-            {next ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground" data-auto-row-next="true">{next}</span> : null}
+            {thread !== null ? (
+              <span className="flex shrink-0 items-center gap-xxs text-caption font-medium text-foreground" data-auto-row-go={thread}>{t("autoCard.threadGo", { thread })}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+            ) : next ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground" data-auto-row-next="true">{next}</span> : null}
           </span>
           <span className={cn("min-w-0 truncate text-caption text-muted-foreground", mark === "off" && "opacity-(--opacity-dimmed)")} data-auto-row-line="true">
             {rowOften(automation, words)}
@@ -526,7 +532,8 @@ export function useBottomAsks({ asks, answered, answering, zone, size = "desk", 
  * question its automation's thread asks, word for word, on the ask surface, its head saying where it comes from; a choice
  * answers the thread's one question wherever else it stands, the first on the ask's amber; a stop offers `다시 켜기` and
  * `스레드로`. `답하기` answers it in the operator's own words from the conversation's box, but not a call, whose two answers
- * are Hide's, and `×` puts it away. Once answered the core takes it away; the thread keeps the answer.
+ * are Hide's, and `×` puts it away. Its head opens the thread that asks. Once answered the core takes it away; the thread
+ * keeps the answer.
  */
 export function BottomAskCard({ ask, zone, size = "desk", answering = false, presses, onAway }: { ask: BottomAsk; zone: string | undefined; size?: AutoCardSize; answering?: boolean; presses: BottomAskPresses; onAway?: () => void }) {
   const touch = size === "phone" ? TOUCH : undefined;
@@ -545,7 +552,11 @@ export function BottomAskCard({ ask, zone, size = "desk", answering = false, pre
     <section className={cn("flex min-w-0 flex-col gap-xs rounded-lg border bg-warning/10 break-keep", answering ? "border-warning" : "border-warning/50", size === "phone" ? "p-md" : "px-lg py-md")} aria-label={bottomAskHead(ask, words)} data-auto-bottom-ask={ask.kind} data-auto-bottom-ask-of={ask.automation.id} data-answering={answering || undefined}>
       <span className="flex min-w-0 items-center gap-xs text-caption font-medium text-warning">
         <AutoKindIcon kind={ask.kind === "call" ? "clock" : "repeat"} />
-        <span className="min-w-0 flex-1 truncate">{bottomAskHead(ask, words)}</span>
+        {ask.thread !== null ? (
+          <span className="flex min-w-0 flex-1">
+            <Button variant="text-link" size="inline" className="min-w-0 truncate text-warning hover:text-warning" onClick={() => presses.onThread(ask.thread!)} data-auto-bottom-ask-head={ask.thread}>{bottomAskHead(ask, words)}</Button>
+          </span>
+        ) : <span className="min-w-0 flex-1 truncate">{bottomAskHead(ask, words)}</span>}
         {onAway ? <Button variant="row-action" size="icon-xs" className={cn("shrink-0", size === "phone" && "-my-sm -mr-md size-(--size-touch-target)")} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-auto-bottom-ask-dismiss="true"><XIcon aria-hidden="true" /></Button> : null}
       </span>
       <p className="min-w-0 whitespace-pre-wrap text-subhead text-foreground" data-auto-bottom-ask-question="true">{ask.question}</p>

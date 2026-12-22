@@ -19,9 +19,9 @@ import { answerPlace, type AnswerPlace, type ThreadProject } from "./answerPaths
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
-import { ImagePreview } from "./components/conversation/image-preview";
+import { ImagePreview, RoutePictures, type OpenPicture } from "./components/conversation/image-preview";
 import { useFileSource, useImageFile } from "./imageFile";
-import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesProject, filesShown, followMoved, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type DeskTree, type TalkSide, type ThreadsListPlace } from "./deskRoom";
+import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesProject, filesShown, followMoved, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type DeskTree, type RoomPicture, type TalkSide, type ThreadsListPlace } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace, threadCount } from "./deskBots";
 import { conversationUnseen, madeFiles, madeMarks, roomLooks, type RoomLook } from "./filesTab";
@@ -485,8 +485,12 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
       {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} panel={inFiles} actions={actions} deskActions={deskActions} room={room} /> : views}
     </DeskDeskView>
   ) : null;
+  const roomPictures = useCallback<OpenPicture>((images, at) => actions.deskShowPictures(images, at, "room"), [actions]);
+  const threadPictures = useCallback<OpenPicture>((images, at) => actions.deskShowPictures(images, at, "thread"), [actions]);
+  // A picture pressed in the conversation stands in the panel's place, one pressed in a thread at the thread's left (rule 1).
+  const picture = place.picture ? <RoomPictureView key={pictureKey(place.picture)} picture={place.picture} actions={actions} /> : null;
   const tab = side === "glance" ? <DeskGlance key={place.bot} actions={actions} bot={place.bot} />
-    : side === "thread" || side === "start" || side === "threads" ? <ThreadsTab place={place} look={sideLook} actions={actions} room={room} onThread={onThread} />
+    : side === "thread" || side === "start" || side === "threads" ? <RoutePictures open={threadPictures}><ThreadsTab place={place} look={sideLook} actions={actions} room={room} onThread={onThread} /></RoutePictures>
     : side === "files" ? <div className="flex min-h-0 min-w-0 flex-1" data-desk-tab-panel="right">{desk}</div>
     : side === "automations" ? <DeskAutomations key={place.bot} bot={place.bot} automation={place.automation} actions={actions} />
     : null;
@@ -494,23 +498,22 @@ function DeskRoomView({ actions, room, head, chat, active, folded }: { actions: 
     <>
     <DeskRoom
       head={head}
-      chat={chat}
+      chat={<RoutePictures open={roomPictures}>{chat}</RoutePictures>}
       widths={lane}
       expanded={place.left?.expanded ?? false}
       wide={place.wide}
-      side={side === null ? null : side === "settings" && place.settings ? (
+      side={side === null ? null : side === "settings" && place.settings && place.picture?.from !== "room" ? (
         <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} back={t(PANEL_TAB_WORDS[place.tab])} />
       ) : (
-        <RoomPanel tab={place.tab} threads={threads} filesUnseen={filesUnseen} wide={place.wide} narrow={narrow} onTab={(next) => actions.deskSelectTab(next)} onWide={() => actions.deskToggleWide()} onFold={() => actions.deskPanelFold(true)}>{tab}</RoomPanel>
+        <RoomPanel tab={place.tab} threads={threads} filesUnseen={filesUnseen} wide={place.wide} narrow={narrow} onTab={(next) => actions.deskSelectTab(next)} onWide={() => actions.deskToggleWide()} onFold={() => actions.deskPanelFold(true)}>{picture !== null && place.picture?.from === "room" ? <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-room-picture="panel">{picture}</div> : tab}</RoomPanel>
       )}
-      panel={floating && place.thread !== null ? <ThreadLeft thread={place.thread}>{desk}</ThreadLeft> : null}
+      panel={picture !== null && place.picture?.from === "thread" && place.thread !== null ? <ThreadLeft thread={place.thread}>{picture}</ThreadLeft> : floating && place.thread !== null ? <ThreadLeft thread={place.thread}>{desk}</ThreadLeft> : null}
       strip={side === "thread" ? <ThreadStrip onBack={() => actions.deskHideDesk()} /> : null}
-      onDim={() => actions.deskHideDesk()}
+      onDim={() => (place.picture?.from === "thread" ? actions.deskClosePicture() : actions.deskHideDesk())}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
       onNarrow={(now) => useUiStore.getState().setDeskNarrow(now)}
     />
     <DeskAutomationEdit bot={place.bot} editing={place.editing} actions={actions} />
-    {place.picture ? <RoomPictureView key={`${place.picture.device}:${place.picture.path}`} picture={place.picture} actions={actions} /> : null}
     </>
   );
 }
@@ -602,17 +605,28 @@ function ThreadStrip({ onBack }: { onBack: () => void }) {
 }
 
 /**
- * A picture pressed anywhere in the room, opened large where it is (design.md, Where a press opens, rule 1): the
- * conversation's picture viewer (`ImagePreview`), its file read from its machine under its checkout, nothing at the right
- * or left moving; Esc, ✕ or a press beside it closes it.
+ * A picture pressed anywhere in the room, opened beside where it was pressed (design.md, Where a press opens, rule 1;
+ * operator 2026-12-22): the conversation's picture view (`ImagePreview`, `docked`), a checkout's file read from its machine
+ * under its checkout, a message's pictures as it drew them with ‹ › round them; Esc and ✕ close it.
  */
-function RoomPictureView({ picture, actions }: { picture: DeskPicture; actions: Actions }) {
+function RoomPictureView({ picture, actions }: { picture: RoomPicture; actions: Actions }) {
+  const close = (at: number | null) => (at === null ? actions.deskClosePicture() : "images" in picture ? actions.deskShowPictures(picture.images, at, picture.from) : undefined);
+  if ("images" in picture) return <ImagePreview docked images={picture.images} at={picture.at} onAt={close} />;
+  return <RoomFilePicture picture={picture.file} onAt={close} />;
+}
+
+function RoomFilePicture({ picture, onAt }: { picture: DeskPicture; onAt: (at: number | null) => void }) {
   const read = useImageFile(picture.path, useFileSource(picture.device, picture.root));
   useEffect(() => {
     if (read === "failed") useShellStore.getState().noteDiagnostic("desk picture: the file could not be read");
   }, [read]);
   const images = useMemo(() => [read === "failed" ? { src: null, name: picture.name, failed: true as const } : { src: read, name: picture.name }], [read, picture.name]);
-  return <ImagePreview images={images} at={0} onAt={(at) => { if (at === null) actions.deskClosePicture(); }} />;
+  return <ImagePreview docked images={images} at={0} onAt={onAt} />;
+}
+
+/** One picture's view per what it shows, so another picture opens fresh. */
+function pictureKey(picture: RoomPicture): string {
+  return "file" in picture ? `file:${picture.file.device}:${picture.file.path}` : `images:${picture.images.map((image) => image.name).join("|")}`;
 }
 
 /**
@@ -1179,7 +1193,7 @@ function DeskAutomations({ bot, automation: id, actions }: { bot: string; automa
   // Removed here, the cards stand again once the section no longer holds it (above).
   const place = useMemo(() => ({ onBack: null, onEdit: () => (id === null ? undefined : actions.editAutomation(id, "bot")), onRemoved: () => undefined }), [actions, id]);
   if (id === null) {
-    return <AutomationsTab automations={automations} bot={botName} zone={section?.zone} presses={presses} />;
+    return <AutomationsTab automations={automations} bot={botName} zone={section?.zone} presses={presses} onThread={(thread) => actions.openDeskThread(thread, bot)} />;
   }
   // The way back stands whatever the section holds, so a detail whose automation has not come yet still leads back.
   return (
