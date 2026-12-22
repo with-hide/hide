@@ -448,7 +448,7 @@ impl Machine<'_> {
             .automation_book()
             .iter()
             .flat_map(|automation| {
-                automation.runs().map(|run| {
+                automation.runs().map(move |run| {
                     (
                         (automation.id.clone(), run.number),
                         (run.state, run.note.clone()),
@@ -786,6 +786,7 @@ fn runs_that_share_a_thread_keep_apart_in_any_order() {
             machine.work.tick();
             machine.holds();
         }
-        assert_eq!(machine.going(), [], "every run ends");
+        let going = machine.going();
+        assert!(going.is_empty(), "every run ends, not {going:?}");
     }
 }

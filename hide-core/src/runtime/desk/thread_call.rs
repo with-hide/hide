@@ -829,7 +829,7 @@ impl Runtime {
     }
 
     /// What follows a change a call made: what goes next, and the room.
-    pub(super) fn desk_changed(&mut self) {
+    pub(in crate::runtime) fn desk_changed(&mut self) {
         self.desk_dispatch();
         self.save_desk();
         self.compose_desk();

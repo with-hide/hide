@@ -830,6 +830,7 @@ impl ThreadLine {
             last_reply_cut: false,
             seen: 0,
             run_read: 0,
+            run: None,
             verdict: None,
             ai_title: None,
             line_since_ms: None,
