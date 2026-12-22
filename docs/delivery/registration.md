@@ -97,7 +97,7 @@ It compares `--repo` with the node's repository on that machine by the Git direc
 A node's worker sent to another repository is refused with `mission_other_repository`, whose detail names both folders, rather than started without the destination, and nothing is reserved, so the same intent with the node's repository is the worker's spawn; the Conductor's other spawns into another repository of that machine start from that repository's own branch, since the destination is a branch of the mission's home.
 A listed device folder needs a named repository connection or an origin that a supported host recognizes.
 Without either, Hide explains why it cannot read the repository (`mission_device_no_repository`).
-For an unlisted folder each spawn reads the current origin before it uses a host id.
+For an unlisted folder each spawn reads the current origin before it uses a host id (`PathFacts::origins`).
 When a spawn or a device worktree update first sees the repository connection change, Hide discards the old host id before publishing the new name.
 A late response cannot restore the old id, so a new worker or checker binding waits for the new answer.
 While the new read is pending, retry the same intent (`mission_projects_loading`).

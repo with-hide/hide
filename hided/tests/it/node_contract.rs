@@ -870,6 +870,7 @@ fn contract(link: &dyn NodeLink, project: &Path) -> Vec<Value> {
             base_override: None,
             remote_default: None,
             reuse_unchanged: false,
+            remeasure: Vec::new(),
         },
         Call::HookDiagnosis,
         Call::OwedConfirmations {
