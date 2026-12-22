@@ -103,6 +103,7 @@ test("a kept row pressed before the computer answers opens on its conversation, 
   await pairRelay(page, relay);
   await expect.poll(async () => (await keptOnDisk(page)).lists).toBeGreaterThanOrEqual(3);
   relay.state.offline = true;
+  await page.clock.install();
   await page.goto("about:blank");
   seen.length = 0;
   await page.goto(relay.origin + "/");
@@ -113,7 +114,11 @@ test("a kept row pressed before the computer answers opens on its conversation, 
   await reply.fill("half a reply");
   await reply.evaluate((field: HTMLTextAreaElement) => { field.setSelectionRange(4, 4); (field as unknown as { begun: boolean }).begun = true; });
   await screenshot(page, "phone-quiet-kept-row");
+  // It answers later than the dot stands alone: the line of a lasting loss comes, and what is written stays under its keyboard.
+  await page.clock.fastForward(5_000);
+  await expect(page.locator("[data-phone-unreachable]")).toBeVisible();
   relay.state.offline = false;
+  await page.clock.fastForward(15_000);
   await expect(page.getByText("The encrypted connection is ready.", { exact: true })).toBeVisible();
   await expect(reply).toBeFocused();
   await expect(reply).toHaveValue("half a reply");

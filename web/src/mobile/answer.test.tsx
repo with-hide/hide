@@ -498,3 +498,26 @@ it("times the owl as before for a Mac that sends no turn", async () => {
     await unmount();
   }
 });
+
+it("keeps the field being written in while the computer is out of reach, its send alone off, and switches it off once it is left", async () => {
+  const { container, field, type, unmount } = await openDetail({ answer: true });
+  // Only a field in the document takes the focus.
+  document.body.append(container);
+  try {
+    const { patch } = await import("./store");
+    const reply = field();
+    await act(async () => reply.focus());
+    await type("half a reply");
+    await act(async () => patch({ connected: false, away: "reconnecting" }));
+    // Switched off, it would lose the focus, and the phone's keyboard with it.
+    expect([field() === reply, reply.disabled, document.activeElement === reply]).toEqual([true, false, true]);
+    expect((container.querySelector("[data-phone-send]") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => reply.blur());
+    expect(reply.disabled).toBe(true);
+    await act(async () => patch({ connected: true }));
+    expect([reply.disabled, reply.value]).toEqual([false, "half a reply"]);
+  } finally {
+    await unmount();
+    container.remove();
+  }
+});
