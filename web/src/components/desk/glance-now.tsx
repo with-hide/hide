@@ -56,7 +56,7 @@ export function NowButton({ parts, size = "desktop", onOpen }: { parts: readonly
 /**
  * What goes on now, at 개요's top (contract B19, mission-168 frame 17): the bot's threads in 내 차례, then 읽을 것, then 작업 중,
  * as the core put them in groups and counted them, newest first, one list under `지금 n`, each row's mark saying its group;
- * nothing is drawn while none goes on. 읽을 것 can hold more than the window was sent rows of (`rest`): `› n개 더`, after its
+ * nothing is drawn while none goes on (`RecentThreads` stands there). 읽을 것 can hold more than the window was sent rows of (`rest`): `› n개 더`, after its
  * rows, lists them.
  */
 export function NowList({ sections, rest = null, conversation, jobs, presses }: {

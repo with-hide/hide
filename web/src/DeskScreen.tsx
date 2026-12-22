@@ -1003,7 +1003,7 @@ function useDeskJobs(): Readonly<Record<string, DeskJob>> {
 
 /**
  * 개요, the panel's first tab (PRD Hide Bot 2 D-28; contract B19; mission-168 frame 17), or its `최근 7일` page
- * (`deskRoom.page`) until its `‹`: the bot's threads that go on now as one list under `지금 n`, each pressed open in 스레드;
+ * (`deskRoom.page`) until its `‹`: the bot's threads that go on now as one list under `지금 n`, or the last ones while none does, each pressed open in 스레드;
  * `다음 자동화`, the next automation's card with `자동화 n ›` to the 자동화 tab; `바깥에서 온 대화`, one row per place, which
  * lists that talk in 스레드; and the week's row at its foot.
  */
