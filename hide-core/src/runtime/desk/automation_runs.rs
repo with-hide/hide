@@ -799,6 +799,9 @@ fn a_long_quiet_automation_is_named_with_its_own_result_alone() {
     let second = work.sent().expect("the second run's turn");
     work.open(&second);
     work.end(&second, "it is merged", TurnOutcome::Done);
+    // The clock returns results before it looks at the runs: the run that
+    // ends at one look returns at the next.
+    work.tick();
     work.tick();
     let core = work.core();
     let handed = &core.desk.threads.body(ROOM).unwrap().conversation.results;
