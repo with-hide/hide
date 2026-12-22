@@ -17,7 +17,8 @@ import { DeskScreen } from "./DeskScreen";
 import type { DeskThreadCall } from "./deskThreadCall";
 import { forgetThreads } from "./keptThreads";
 import { clientI18n } from "./i18n/translator";
-import type { DeskAgent, DeskBot, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { useTalkStore } from "./voice/talk";
+import type { DeskAgent, DeskBot, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
 import { keySystem } from "./host";
 import { useUiStore } from "./ui";
@@ -1198,6 +1199,33 @@ describe("a bot's lasting conversation", () => {
       expect(words(CENTRE)).toContain("예전에 한 말");
       await answer();
       expect([words(CENTRE), find(`${CENTRE} [data-scroll-anchor='9']`) !== null]).toEqual([expect.stringContaining("예전에 한 말"), true]);
+    });
+
+    it("reads aloud no answer that landed while it was away, and marks no card of the kept page read", async () => {
+      const card = { id: "job", agent_id: null, pane_id: null, title: "빌드", agent_kind: "claude", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "main" }, state: "queued", activity: "working", queue_position: 1, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [] } as unknown as DeskJob;
+      rows = [row(7, "첫 장면")];
+      side = { items: [bot(2, "세션을 열게요"), { kind: "job", id: 3, job_id: "job" } as unknown as DeskItem], spawned: [{ job_id: "job", pane_id: null, card }], cards: [card] };
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 10, left: 0, right: 10, width: 10, height: 10, x: 0, y: 0 } as DOMRect);
+      const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      const marked = () => events.filter((event) => event.kind === "desk_job_read").length;
+      await openOn("a");
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      await frame();
+      expect(marked(), "read where it is shown").toBe(1);
+      await leave();
+      events.length = 0;
+      talk = [...talk, bot(3, NEW, Date.now() + 1000)];
+      const answer = holdReads();
+      await act(async () => useTalkStore.setState({ talk: { id: 1, box: botBox(BOT), converting: false, held: 0, awaiting: true, reading: null, voice: false } }));
+      await back();
+      await frame();
+      expect(marked()).toBe(0);
+      await answer();
+      await frame();
+      expect(find(CENTRE)?.textContent).toContain(NEW);
+      expect([marked(), useTalkStore.getState().talk?.awaiting]).toEqual([1, true]);
+      await act(async () => useTalkStore.setState({ talk: null }));
     });
 
     it("goes to a message asked for once its read answered, not on the kept page that lacks it", async () => {
