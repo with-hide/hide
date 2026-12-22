@@ -59,6 +59,13 @@ const said = async (held: Held, number: number) => {
 };
 const answered = async (held: Held, number: number) => (await read(held, number)).items.flatMap((item: DeskItem) => (item.kind === "ask" ? [item.answer?.text ?? null] : []));
 
+/** Waits for thread `number`'s agent to have answered what it was last sent, so the next turn asked of the stand-in is not taken by it. */
+const settled = (held: Held, number: number) =>
+  expect.poll(async () => {
+    const { items, queued } = await read(held, number);
+    return queued.length === 0 && items.findLastIndex((item) => item.kind === "reply" && item.state === "done") > items.findLastIndex((item) => item.kind === "user");
+  }).toBe(true);
+
 async function type(page: Page, words: string) {
   await page.locator('[data-desk-find-scope="room"] [data-desk-composer-input]').click();
   await page.keyboard.type(words);
@@ -113,6 +120,7 @@ test("what threads ask stands over the main box and each answer given there reac
 
     // Words just typed: the bot is given the question and passes them on, however often it runs the command.
     const name = await named(page, release);
+    for (const answered of [broken, issue, title]) await settled(held, answered);
     nextTurn(held.seat, { hide: [["thread", "answer", name], ["thread", "answer", name]], says: "릴리스 스레드에 전했어요." });
     await type(page, "금요일로 하자");
     await expect(page.locator(CHECKS)).toHaveCount(0);
@@ -139,7 +147,7 @@ test("each question is put away and back by itself, words the bot cannot place a
     await type(page, "응 그걸로");
     await expect(page.locator('[data-desk-find-scope="room"] [data-desk-item="reply"]').getByText("Done")).toBeVisible();
     const prompt = fs.readFileSync(path.join(held.seat, "last-prompt.txt"), "utf8");
-    expect(prompt).toContain(`- ${await named(page, day)} thread #${day}`);
+    expect(prompt, "named with the message that brought it").toMatch(new RegExp(`- ${await named(page, day)}:\\d+ thread #${day} `));
     expect(prompt).toContain("어디가 좋아요?");
     await expect(page.locator(CHECKS)).toHaveAttribute("data-desk-checks", "2");
     for (const number of [day, place]) expect(await answered(held, number)).toEqual([null]);
