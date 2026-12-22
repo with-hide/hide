@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { errorNotice, frameKeysNotice, watchErrorNotices } from "./errorNotice";
 import type { SnapshotRest } from "./snapshot";
-import { useShellStore } from "./store";
+import { type DaemonInfo, useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
 const error = (kind: string, occurredAt: number) => ({ kind, message: `reason for ${kind}`, retryable: false, occurred_at: occurredAt });
@@ -21,7 +21,10 @@ describe("a daemon's error frame about the keys it typed", () => {
 describe("the failures the operator is told about", () => {
   it("picks the ones the operator can act on, words each by its kind, and leaves the rest to the diagnostic log (design 13)", () => {
     expect(errorNotice(error("pane_reopen.not_restarted", 1))).toEqual({ level: "important", text: "Reopening ended the agent but could not start it again. Its conversation is kept.", refreshable: false });
-    expect(errorNotice(error("ui_state.set_aside", 1))).toEqual({ level: "important", text: "Hide could not read its saved state, so it started without your projects, devices and settings. The original is kept: core-state.json.unreadable-… in ~/.hide/state. To try it again, quit Hide and put it in place of core-state.json.", refreshable: false });
+    // The folder is the daemon's own: a home on macOS or Linux as `~`, one on Windows or elsewhere as it is there.
+    for (const [dir, shown] of [["/Users/me/.hide/state", "~/.hide/state"], ["/home/me/.hide/state", "~/.hide/state"], ["C:\\Users\\me\\.hide\\state", "C:\\Users\\me\\.hide\\state"], ["/srv/hide", "/srv/hide"]]) {
+      expect(errorNotice(error("ui_state.set_aside", 1), dir)).toEqual({ level: "important", text: `Hide could not read its saved state, so it started fresh. The original is kept in ${shown}.`, refreshable: false });
+    }
     expect(errorNotice(error("ui_state.save_failed", 1))).toBeNull();
     expect(errorNotice(error("terminal.input_hold_failed", 1))).toEqual({ level: "important", text: "Queued input could not be delivered. Type it again once the terminal is ready.", refreshable: false });
     // Keys a pane's hold, a stopped device link or a guest's unconnected tap never sent, or a full writer refused, read as the held keys do (with-hide/hide issue 2710).
@@ -64,6 +67,13 @@ describe("the notice a failed Reopen leaves", () => {
     // The core takes last_error at the next event of any kind; the operator has not read the line yet.
     publish(rest(null));
     expect(useUiStore.getState().notices[0]?.text).toBe("Reopening ended the agent but could not start it again. Its conversation is kept.");
+  });
+
+  it("names the folder of the daemon this window is connected to", () => {
+    useShellStore.setState({ daemon: { state_dir: "D:\\hide" } as unknown as DaemonInfo });
+    publish(rest(error("ui_state.set_aside", 7)));
+    expect(useUiStore.getState().notices[0]?.text).toContain("kept in D:\\hide.");
+    useShellStore.setState({ daemon: null });
   });
 
   it("is raised once per occurrence: a dismissed notice does not come back with the next snapshot", () => {
