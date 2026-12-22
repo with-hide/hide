@@ -52,7 +52,7 @@ A saved file a start cannot use (damaged, written by a newer build, or locked by
 
 The daemon's log names the file and where the original is.
 A `core-state.json` that was set aside is also told once, by a notice in the window that opens on that start, and automations say it on their own screen.
-To go back to one, stop Hide and rename it to its old name; one a newer build wrote needs that build.
+To go back to one, stop Hide and put it in place of the file with its old name; one a newer build wrote needs that build.
 A file saved whole is replaced in one step, so a full disk or a stop in the middle of a save leaves the last one as it was; what could not be saved is saved with the next change, and every file but `core-state.json` is tried once more as Hide stops.
 Lists Hide makes again by itself (pull requests, agents' commands, which panes held a draft) are simply made again.
 
