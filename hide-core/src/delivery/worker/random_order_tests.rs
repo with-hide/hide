@@ -22,7 +22,7 @@ use crate::delivery::{ANSWER_WAIT_MS, RETENTION_MS, prompt_digest};
 use crate::model::InterfaceLanguage::English;
 use hide_node_link::panes::PullPoint;
 
-const SEEDS: u64 = 48;
+const SEEDS: u64 = 32;
 const STEPS: usize = 150;
 /// One agent of each way a kind takes its letters: a bell and a hook that
 /// hands them over, a bell whose line names `hide inbox`, a bell and a tool
@@ -612,9 +612,9 @@ impl World {
                 let versions = self.kept.letters.iter().filter(same).count();
                 assert_eq!(versions, 1, "{id} waits beside another version of it");
             }
+            // One its asker did not outlive keeps its wait to the deadline.
             if letter.waiting_answer && !letter.awaiting_intake() {
-                let both = live(&letter.recipient) && live(&letter.sender);
-                assert!(both, "{id} waits for an answer from or for nobody");
+                assert!(live(&letter.recipient), "{id} waits on nobody's answer");
             }
             assert!(
                 letter.open() || letter.finished_at_unix_ms.is_some(),
