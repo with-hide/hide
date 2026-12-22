@@ -68,14 +68,15 @@ export function screenText(term: Terminal): string | null {
       line.getCell(x, cell);
       const width = cell.getWidth();
       if (width === 0) continue;
-      const chars = cell.getChars() || " ";
+      const chars = cell.getChars();
       const wanted = look(cell);
-      if (chars === " " && wanted === "0") continue;
+      // A written space stays one: a decoration (`terminalBellLines.ts`) covers it, and an empty cell not.
+      if (!chars && wanted === "0") continue;
       if (at !== x) out += `\x1b[${y + 1};${x + 1}H`;
       if (wanted !== style) out += `\x1b[${wanted}m`;
       style = wanted;
-      out += chars;
-      at = width === 1 && chars.length === 1 && chars < "\u0300" ? x + 1 : -1;
+      out += chars || " ";
+      at = width === 1 && chars.length <= 1 && chars < "\u0300" ? x + 1 : -1;
     }
   }
   return out ? `\x1b[?25l${out}\x1b[0m` : null;
@@ -114,7 +115,12 @@ export function lastScreen(terminal: string): LastScreen | null {
   return settled() ? (kept.get(terminal) ?? null) : null;
 }
 
-/** Lets every screen go but those of `terminals`; a closed pane's screen goes with it. */
+/** How many screens are kept now. */
+export function lastScreensKept(): number {
+  return kept.size;
+}
+
+/** Lets every screen go but those of `terminals`. */
 export function retainLastScreens(terminals: ReadonlySet<string>): void {
   for (const terminal of [...kept.keys()]) if (!terminals.has(terminal)) kept.delete(terminal);
 }

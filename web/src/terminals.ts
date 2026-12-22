@@ -45,7 +45,7 @@ import { noteWriteComplete, probeEnabled } from "./probe";
 import { loadTerminalRenderer } from "./terminalRenderer";
 import { cellWidth, holdTerminalFont, setTerminalFontFamily, terminalFontFamily, watchPixelRatio, type TerminalFont } from "./terminalFonts";
 import { linkedCore } from "./keptThreads";
-import { forgetLastScreen, keepLastScreen, lastScreen, retainLastScreens } from "./lastScreens";
+import { forgetLastScreen, keepLastScreen, lastScreen, lastScreensKept, retainLastScreens } from "./lastScreens";
 import { remoteControl, remoteTargetOfPane } from "./remote";
 import { keyPayload, noteTerminalFocus } from "./keyTarget";
 import { autoscrollRows, bufferRow, drawnSelection, orderPoints, selectionToText, type CellRow, type HistoryPoint } from "./selection";
@@ -181,28 +181,30 @@ const instances = new Map<string, Instance>();
 
 let identityCatalog: SnapshotRest | null | undefined;
 const identities = new Map<string, string>();
+/** The terminals whose pane still runs what it ran: neither asleep nor failed to start again. */
+const standing = new Set<string>();
 let reconciledCatalog: SnapshotRest | null | undefined;
 
-function terminalIdentities(): ReadonlyMap<string, string> {
+function terminalIdentity(paneId: string): string | null {
   const rest = useShellStore.getState().rest;
   if (identityCatalog !== rest) {
     identityCatalog = rest;
     identities.clear();
+    standing.clear();
     for (const workspace of catalogWorkspaces(rest)) {
       for (const checkout of workspace.checkouts) {
         for (const tab of checkout.tabs) {
           for (const pane of tab.panes) {
-            if (pane.terminal_id) identities.set(pane.id, JSON.stringify([workspace.device_id, pane.terminal_id]));
+            if (!pane.terminal_id) continue;
+            const identity = JSON.stringify([workspace.device_id, pane.terminal_id]);
+            identities.set(pane.id, identity);
+            if (!pane.sleep && !pane.failed_terminal_id) standing.add(identity);
           }
         }
       }
     }
   }
-  return identities;
-}
-
-function terminalIdentity(paneId: string): string | null {
-  return terminalIdentities().get(paneId) ?? null;
+  return identities.get(paneId) ?? null;
 }
 
 /** Readdress once per snapshot, before an old host parks or a new one attaches. */
@@ -455,16 +457,23 @@ function setLast(instance: Instance, last: boolean) {
   instance.element.toggleAttribute("data-last-screen", last);
 }
 
+/** The terminals whose program still runs, by pane: a screen kept of any other is of a program that is gone. */
+function runningTerminals(): Map<string, string> {
+  const running = new Map<string, string>();
+  for (const pane of useShellStore.getState().rest?.terminal?.panes ?? []) {
+    const identity = terminalIdentity(pane.pane_id);
+    if (identity && standing.has(identity) && !pane.closed && !["ended", "unavailable", "closing"].includes(pane.transport_state)) running.set(pane.pane_id, identity);
+  }
+  return running;
+}
+
 /**
  * Whether the pane's first full frame is on its way, the only time its kept
- * screen may stand in for it: the core is linked, the pane's device too, and
- * its session neither ended nor failed.
+ * screen may stand in for it: its program runs, and the core and the pane's
+ * device are linked.
  */
-function comingBack(paneId: string): boolean {
-  const state = useShellStore.getState();
-  const pane = state.rest?.terminal?.panes?.find((row) => row.pane_id === paneId);
-  return !!linkedCore(state) && paneAcceptsInput(paneId)
-    && !!pane && !pane.closed && !["ended", "unavailable", "closing"].includes(pane.transport_state);
+function comingBack(paneId: string, running = runningTerminals()): boolean {
+  return running.has(paneId) && !!linkedCore() && paneAcceptsInput(paneId);
 }
 
 /** Draws the pane's kept screen into its new instance, at the grid it was left at only: rows of another grid would wrap or stand elsewhere. */
@@ -500,9 +509,18 @@ function clearLastScreen(instance: Instance) {
   });
 }
 
-/** Takes the kept screen off every pane whose full frame is no longer on its way; run when the core's link or snapshot changed. */
+/**
+ * Follows a change of the snapshot or of the core's link: takes the kept
+ * screen off every pane whose full frame is no longer on its way, and lets
+ * the one kept of a program that is gone go, so what runs there next never
+ * starts under it.
+ */
 export function settleLastScreens() {
-  for (const instance of instances.values()) if (instance.last && !comingBack(instance.paneId)) clearLastScreen(instance);
+  const waiting = [...instances.values()].filter((instance) => instance.last);
+  if (waiting.length === 0 && lastScreensKept() === 0) return;
+  const running = runningTerminals();
+  for (const instance of waiting) if (!comingBack(instance.paneId, running)) clearLastScreen(instance);
+  retainLastScreens(new Set(running.values()));
 }
 
 export function terminalFor(paneId: string | null): Terminal | null {
@@ -590,8 +608,7 @@ export function attachedPaneIds(): string[] {
 /** Disposes an instance the core no longer streams, keeping its screen while the core still lists the pane, as `released`. */
 function letGo(paneId: string, instance: Instance) {
   const listed = useShellStore.getState().rest?.terminal?.panes?.some((pane) => pane.pane_id === paneId);
-  // One still drawing its kept screen has nothing newer to keep.
-  if (listed && instance.identity && !instance.last) keepLastScreen(instance.identity, instance.term);
+  if (listed && instance.identity) keepLastScreen(instance.identity, instance.term);
   disposeInstance(paneId, instance);
 }
 
@@ -1667,5 +1684,4 @@ export function retainTerminals() {
     if (attached.has(paneId) || instance.host) continue;
     letGo(paneId, instance);
   }
-  retainLastScreens(new Set(terminalIdentities().values()));
 }

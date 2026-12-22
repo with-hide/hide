@@ -28,16 +28,18 @@ vi.mock("@xterm/addon-fit", () => ({
 
 const DEVICE = "other";
 const FAR = "remote:other:pane:w1:p1";
-type State = { transport?: string; terminal?: string; listed?: boolean; device?: string };
+type State = { transport?: string; terminal?: string; listed?: boolean; device?: string; pane?: Record<string, unknown> };
 
 /** The core's snapshot: the panes `near` (this machine's) and `FAR` (a device's), `near` as `state` says it. */
-function snapshot({ transport = "controlling", terminal = "t1", listed = true, device = "connected" }: State = {}) {
-  const tab = (id: string, terminal_id: string) => ({ checkouts: [{ tabs: [{ panes: listed ? [{ id, terminal_id, device_id: DEVICE, device_pane_id: "w1:p1" }] : [] }] }] });
+function snapshot({ transport = "controlling", terminal = "t1", listed = true, device = "connected", pane = {} }: State = {}) {
+  const tab = (id: string, terminal_id: string) => ({ checkouts: [{ tabs: [{ panes: listed ? [{ id, terminal_id, device_id: DEVICE, device_pane_id: "w1:p1", ...pane }] : [] }] }] });
   useShellStore.setState({ rest: {
     navigator: { workspaces: [{ device_id: "here", ...tab("near", terminal) }] },
     status: { remote: [{ target_id: DEVICE, state: device, session: { agents: [{ pane_id: FAR, device_id: DEVICE, device_pane_id: "w1:p1" }], workspaces: [{ device_id: DEVICE, ...tab(FAR, "far") }] } }] },
     terminal: { panes: listed ? ["near", FAR].map((pane_id) => ({ pane_id, transport_state: transport, closed: false, exit_code: null, transport_message: null })) : [] },
   } as unknown as SnapshotRest });
+  // The window follows every snapshot (`App.tsx`).
+  settleLastScreens();
 }
 
 const before = useShellStore.getState();
@@ -106,7 +108,7 @@ it("a press, a selection and select all do nothing on a kept screen, while keys 
   show();
   sent = [];
   const cells = document.querySelector(".xterm-screen")!;
-  for (const type of ["mousedown", "mouseup"]) cells.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 2 }));
+  for (const type of ["mousedown", "mouseup"]) cells.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 1 }));
   selectAllText("near");
   expect(terminalFor("near")!.hasSelection()).toBe(false);
   expect(sent.map((event) => event.kind)).not.toContain("terminal_mouse");
@@ -135,10 +137,21 @@ it("a pane whose size changed while it was away, or whose terminal was replaced 
 
   await released();
   snapshot({ listed: false });
-  retainTerminals();
   snapshot({ transport: "idle" });
   show();
   expect(text(), "a pane that was closed").toBe("");
+});
+
+it.each([
+  ["ended", { transport: "ended" }],
+  ["fell asleep", { transport: "released", pane: { sleep: { state: "asleep" } } }],
+  ["could not be restored", { transport: "released", pane: { failed_terminal_id: "t1" } }],
+])("a program that %s while the pane was away leaves no screen for the one that runs there next", async (_, gone) => {
+  await released();
+  snapshot(gone);
+  snapshot({ transport: "idle" });
+  show();
+  expect(text()).toBe("");
 });
 
 it("a kept screen goes when its pane is resized before the first full frame", async () => {
@@ -156,11 +169,9 @@ it("a kept screen goes when no full frame can come: the pane ended, the core's l
   await released();
   snapshot({ transport: "idle" });
   show();
-  settleLastScreens();
   await parsed();
   expect(marked(), "nothing changed").toBe(true);
   snapshot({ transport: "ended" });
-  settleLastScreens();
   await parsed();
   expect(text(), "ended").toBe("");
   leave();
@@ -186,7 +197,6 @@ it("a kept screen goes when no full frame can come: the pane ended, the core's l
   show(FAR);
   expect(text(FAR)).toBe("the last answer\nsecond row");
   snapshot({ transport: "idle", device: "stale" });
-  settleLastScreens();
   await parsed(FAR);
   expect(text(FAR), "the device's link").toBe("");
 });
@@ -197,7 +207,6 @@ it("a full frame already on its way when the kept screen is taken off stays", as
   show();
   feedChunks([{ pane_id: "near", bytes_base64: btoa(full("\x1b[1;1Hlive")) }]);
   snapshot({ transport: "ended" });
-  settleLastScreens();
   await parsed();
   expect(text()).toBe("live");
 });

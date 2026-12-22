@@ -24,12 +24,12 @@ const terminal = (cols = 40, rows = 6) => {
 const written = (term: Terminal, data: string) => new Promise<void>((done) => term.write(data, done));
 
 type Drawn = IBufferCell & { fg: number; bg: number; hasExtendedAttrs(): number; extended: { underlineStyle: number; underlineColor: number } };
-/** Every cell as it is drawn: its characters, width, colors and flags, and its underline; an empty cell and a plain space look alike. */
+/** Every cell as it is drawn: its characters, width, colors and flags, and its underline; an empty cell that is colored is drawn as a space. */
 const drawn = (term: Terminal) => Array.from({ length: term.rows }, (_, y) => Array.from({ length: term.cols }, (_, x) => {
   const cell = term.buffer.active.getLine(y)!.getCell(x)! as Drawn;
   const line = cell.isUnderline() ? (cell.hasExtendedAttrs() ? [cell.extended.underlineStyle, cell.extended.underlineColor] : [1, 0]) : null;
   // The two bits that only say how the underline is stored are left to `line`.
-  return [cell.getWidth() === 0 ? "" : cell.getChars() || " ", cell.getWidth(), cell.fg & ~0x10000000, cell.bg & ~0x10000000, line];
+  return [cell.getWidth() === 0 ? "" : cell.getChars() || (cell.bg ? " " : ""), cell.getWidth(), cell.fg & ~0x10000000, cell.bg & ~0x10000000, line];
 }));
 
 const on = (core: string | undefined) => useShellStore.setState({ connection: "live", coreLink: null, daemon: { core_instance: core } as never });
@@ -47,7 +47,7 @@ it("draws the same cells again: colors, styles, underlines, wide and joined char
     "\x1b[2;1H\x1b[2;3;7mdim\x1b[0m \x1b[9;53mover\x1b[0m \x1b[4mline\x1b[0m \x1b[4:3;58;2;9;8;7mcurl\x1b[0m \x1b[4:2;58;5;33mtwo\x1b[0m",
     "\x1b[3;1H한글과 abc 日本語│─│",
     "\x1b[4;1H👩‍💻 ❤️ e\u0301x 🇰🇷!",
-    "\x1b[5;3H\x1b[44m   \x1b[0m after a band",
+    "\x1b[5;3H\x1b[44m   \x1b[0m after a band   ",
     "\x1b[6;1H\x1b]8;;https://example.com\x1b\\a link\x1b]8;;\x1b\\ \x1b[6;40HZ",
   ].join(""));
   const again = terminal();
