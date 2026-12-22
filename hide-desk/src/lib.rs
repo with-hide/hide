@@ -955,7 +955,7 @@ mod tests {
         for rule in [
             "For file edits or work taking more than a few minutes (\"Fix the failing tests\"), run `hide thread open",
             "Whatever the answer style says, in the lasting conversation and in a work thread:",
-            "Ask the operator with a question card, never in prose: `hide thread ask",
+            "A question to the operator is a question card, never words in your reply",
             "at most one card a message, with its follow-up questions on that one card",
             "in two or three sentences with the request first",
             "with nothing for you to do after it, stays in the message",
