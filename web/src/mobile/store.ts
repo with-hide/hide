@@ -655,6 +655,9 @@ export function applyFrame(frame: ServerFrame): void {
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
         looksCode: frame.look_code === true,
+        // Usage and `look_code` came in one release: a computer put back to an older one while the page is open sends neither, so
+        // its last usage is not its own any more. Any other keeps it until its next `usage` frame, so a reconnect moves nothing.
+        ...(frame.look_code === true ? {} : { usage: null }),
       });
       return;
     case "usage":

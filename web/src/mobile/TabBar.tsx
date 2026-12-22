@@ -31,7 +31,7 @@ function useAttentionCount(): number {
 export function SettingsButton() {
   const { t } = useInterfaceTranslation();
   return (
-    <Button variant="ghost" size="icon" aria-label={t("mobile.settings.title")} data-phone-settings-open="true" className="-mr-sm size-(--size-touch-target) text-foreground" onClick={openSettings}>
+    <Button variant="ghost" size="icon" aria-label={t("mobile.settings.title")} data-phone-settings-open="true" className="-mr-md size-(--size-touch-target) text-foreground" onClick={openSettings}>
       <Settings2Icon aria-hidden="true" className="size-(--size-icon-lg)" />
     </Button>
   );

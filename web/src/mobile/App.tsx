@@ -17,6 +17,7 @@ import { PrDetail } from "./PrDetail";
 import { PrsScreen } from "./PrsScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { StartSheet } from "./StartSheet";
+import { UsageRings } from "./UsageRings";
 import { SettingsButton, TabBar } from "./TabBar";
 import { BotRoom } from "./BotRoom";
 import { BotSection, botTileItems } from "./BotsScreen";
@@ -237,6 +238,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const beyond = turnBeyond(notices, groups, ownRows);
   const scope = usePhone((s) => s.listScope);
   const bots = usePhone((s) => s.bots);
+  const usage = usePhone((s) => s.usage);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const { hosts, computers, activeRoom, presence, line: deviceLine } = useDeviceLine(hosted, gathered);
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
@@ -257,11 +259,15 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       <ScreenHead
         data-phone-connected={connected ? "true" : "false"}
         data-phone-header={!hosted && macName ? headerLine(t, macName, otherPhones, devices) : undefined}
-        title={computers && activeRoom ? t("mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : macName ? machinesName(macName, devices) : "hide"}
+        title={computers && activeRoom ? t("mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : <span className="block truncate pr-xs">{macName ? machinesName(macName, devices) : "hide"}</span>}
         line={deviceLine ?? (otherPhones > 0 ? t("mobile.otherPhonesLine", { count: otherPhones }) : null)}
         action={
           <>
-            <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
+            <UsageRings
+              grouped={gatheredView}
+              computers={gatheredView && computers ? computers.map((host) => ({ key: host.room, name: host.name, usage: host.room === activeRoom ? usage : presence[host.room]?.usage })) : [{ key: "open", name: macName ?? "hide", usage }]}
+            />
+            <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="-mr-xs size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
               <PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" />
             </Button>
             <SettingsButton />

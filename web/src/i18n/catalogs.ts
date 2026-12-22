@@ -59,6 +59,7 @@ import { editorSearchCatalogs, editorSearchEnglish } from "./resources/editorSea
 import { shellCatalogs, shellEnglish } from "./resources/shell";
 import { issuesCatalogs, issuesEnglish } from "./resources/issues";
 import { mobileCatalogs, mobileEnglish } from "./resources/mobile";
+import { mobileUsageCatalogs, mobileUsageEnglish } from "./resources/mobileUsage";
 import { mobileSetupCatalogs, mobileSetupEnglish } from "./resources/mobileSetup";
 import { externalToolsCatalogs, externalToolsEnglish } from "./resources/externalTools";
 import { askCatalogs, askEnglish } from "./resources/ask";
@@ -147,6 +148,7 @@ export const english = {
   ...removalReasonsEnglish,
   ...diffReasonsEnglish,
   ...wakeReasonsEnglish,
+  ...mobileUsageEnglish,
   ...mobileSetupEnglish,
   ...externalToolsEnglish,
   ...askEnglish,
@@ -242,6 +244,7 @@ export const catalogs = {
     ...removalReasonsCatalogs.ko,
     ...diffReasonsCatalogs.ko,
     ...wakeReasonsCatalogs.ko,
+    ...mobileUsageCatalogs.ko,
     ...mobileSetupCatalogs.ko,
     ...externalToolsCatalogs.ko,
     ...askCatalogs.ko,
@@ -332,6 +335,7 @@ export const catalogs = {
     ...removalReasonsCatalogs["zh-CN"],
     ...diffReasonsCatalogs["zh-CN"],
     ...wakeReasonsCatalogs["zh-CN"],
+    ...mobileUsageCatalogs["zh-CN"],
     ...mobileSetupCatalogs["zh-CN"],
     ...externalToolsCatalogs["zh-CN"],
     ...askCatalogs["zh-CN"],
@@ -422,6 +426,7 @@ export const catalogs = {
     ...removalReasonsCatalogs.ja,
     ...diffReasonsCatalogs.ja,
     ...wakeReasonsCatalogs.ja,
+    ...mobileUsageCatalogs.ja,
     ...mobileSetupCatalogs.ja,
     ...externalToolsCatalogs.ja,
     ...askCatalogs.ja,

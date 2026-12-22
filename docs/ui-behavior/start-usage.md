@@ -1,6 +1,6 @@
 # Start panel and Usage
 
-- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
+- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/components/usage-windows.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Start panel
@@ -137,4 +137,5 @@ A bounded or partly unreadable source has the small limited marker in its own ro
 The page sends `usage_window_visible` on every live connection and visibility change, and `usage_popover_open` while the popover or Usage tab is open.
 Opening it requests a refresh only for reads older than one minute, subject to the existing backoff.
 The core keeps one value of each hint, so with several pages open the last page to report decides.
+The phone draws the pins as rings at the head of its 에이전트 list, by the same tones ([phone-app.md](phone-app.md#the-phone-app)).
 A connected phone that shows usage counts as a window on screen for these reads (`phone_viewing` with `usage`), so they go on at the same pace with no window open, once for both, and stop when the last such phone disconnects.

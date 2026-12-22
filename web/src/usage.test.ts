@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { resetCountdown as resetCountdownIn, usageTone } from "./usage";
+import { resetCountdown as resetCountdownIn, resetTime, usageTone } from "./usage";
 const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const resetCountdown = (resetsAt: number, now: number) => resetCountdownIn(resetsAt, now, t);
 it("colors by the used share at the approved 70 and 90 boundaries", () => {
@@ -23,3 +23,15 @@ describe("the reset countdown", () => {
   });
 });
 
+describe("when a window resets", () => {
+  it("shows the time of day today, adds the weekday on another day, and the date from a week on", () => {
+    const now = new Date(2026, 9, 6, 9, 0, 0);
+    const at = (day: number) => new Date(2026, 9, day, 15, 10, 0).getTime();
+    const words = (day: number) => resetTime("en", at(day), now).replace(/\s/g, " ");
+    expect(words(6)).toBe("3:10 PM");
+    expect(words(8)).toBe("Thu 3:10 PM");
+    expect(words(12)).toBe("Mon 3:10 PM");
+    // The same weekday as today's: its name alone would read as today.
+    expect(words(13)).toBe("Oct 13, 3:10 PM");
+  });
+});

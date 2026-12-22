@@ -69,6 +69,8 @@ These already draw a thing Hide shows in several places; use them instead of dra
 | A session named in a Desk line (a reply, a letter, a thread, the operator's message, a composer chip), with its card on hover | `SessionChip` (`components/desk/session-chip.tsx`), in the session colour of `MentionChip`, or with `look="plain"` in its line's colour and weight with no mark, on a letter's or an end's rail node, or `look="marked"` the same with a small agent mark, on a new session's node, fed by `SessionChipProvider`; `SessionCard` is the card alone |
 | A message lit once where the operator was taken to it (a reply's quote, a tray's question or running work pressed), in a Hide Bot thread and a session's conversation | `FoundWash` (`components/conversation/found-wash.tsx`): the accent at `--opacity-subtle-fill` fading over `--motion-quote-found`, restarted by each press |
 | An agent's runtime logo | `agent-logo.tsx` |
+| A share as a small ring (a session's context, an agent's usage on the phone) | `GaugeRing` (`gauge-ring.tsx`), in the colour of the text around it |
+| An account's limit windows | `UsageWindows` (`usage-windows.tsx`), at `size` `compact` (the sidebar's popover), `full` (Overview) or `phone` (the phone's 사용량 sheet) |
 | Time since something | `Elapsed`, `useElapsed` (`elapsed.tsx`) |
 | A row's second line that must keep its leading word | `RowLineText` |
 | A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` tone `live` is a connection that is up (`● 연결됨`), `ok` a check that passed |
