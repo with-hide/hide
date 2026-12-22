@@ -279,6 +279,8 @@ test("a guest whose device is away is still picked with @, and what it is told g
       await send();
       await expect(side.locator("[data-desk-message-mine]").filter({ hasText: "끝나면 크기도 알려 줘" })).toBeVisible();
       await expect(side.locator("[data-desk-drop]"), "the thread waits for the device now").toBeVisible();
+      await expect(side.locator("[data-working-line]"), "the bot that leads it does nothing meanwhile").toHaveCount(0);
+      await screenshot(page, "device-bot-6-guest-told");
     });
     await expect.poll(fromBuild, { timeout: 60_000 }).toBe(2); // wait-ok: the device is back and its seat answers the message that waited
     // One more message and its answer follow it, so a second sending of the first would have been answered by now.

@@ -344,7 +344,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // 1 c3); waiting, it counts from the oldest message that waits, a reply's or a first one's (mission-132).
   const waitingSince = page?.queued[0]?.at_ms ?? (page && row?.replies === 0 ? page.head.at_unix_ms : null);
   // A thread whose bot's device is away says so in place of the work it cannot hear of (`DropLine`, PRD bot-other-device).
-  const turnLine = useMemo(() => (row && !workUnheard(row, seatBot(row)) ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince]);
+  const turnLine = useMemo(() => (row && !workUnheard(row) ? threadTurnLine(live, row, asks, waitingSince) : null), [asks, live, row, waitingSince]);
   // The agent opens ahead of the message being written (mission-132).
   const preparing = useShellStore((s) => (thread !== null && (s.deskLive?.opening?.threads.includes(thread) ?? false)) || (target.kind !== "thread" && (s.deskLive?.opening?.bots.includes(target.bot) ?? false)));
   const started = page?.agent ?? row?.agent ?? null;

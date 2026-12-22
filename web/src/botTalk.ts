@@ -90,7 +90,7 @@ function lastCalls(rows: readonly CalledRow[]): ReadonlyMap<string, number> {
 }
 
 /** Where the box with the `@` menu writes: a bot's room conversation, or a thread. */
-export type MentionPlace = { room: string } | { row: TalkRow };
+export type MentionPlace = { room: string } | { row: TalkRow & Pick<DeviceRow, "device_bots"> };
 
 /**
  * The `@` menu's 봇 group (PRD 3, `@` 메뉴), this machine's bots and the ones of the devices it opens in one list: in a room
@@ -105,14 +105,16 @@ export type MentionPlace = { room: string } | { row: TalkRow };
  */
 export function mentionBots(desk: { bots?: readonly ListedBot[]; device_bots?: readonly DeskDeviceBot[]; bot_talk?: boolean } | null | undefined, place: MentionPlace, query: string, rows: readonly CalledRow[] = []): MentionBot[] {
   if (!desk || !botTalkOn(desk)) return [];
-  const listed = withDeviceBots((desk.bots ?? []).map((bot) => ({ ...bot, photo: bot.photo ?? null })), desk.device_bots).filter((bot) => bot.unreachable !== "gone");
+  const lead = "row" in place ? seatBot(place.row) : null;
+  const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
+  const takes = (bot: { id: string }) => bot.id === lead || taking.includes(bot.id);
+  // The devices' list leaves out one that may not be opened or is too old, so a bot taking part is read from its thread, which says why and carries no role.
+  const here = "row" in place ? place.row.device_bots?.filter(takes).map((bot) => ({ ...bot, role: bot.role ?? desk.device_bots?.find((one) => one.id === bot.id)?.role })) : undefined;
+  const listed = withDeviceBots((desk.bots ?? []).map((bot) => ({ ...bot, photo: bot.photo ?? null })), here, desk.device_bots).filter((bot) => bot.unreachable !== "gone");
   if (listed.length < 2) return [];
   const needle = query.toLocaleLowerCase();
   const hit = (bot: TalkBotFace) => [bot.name, bot.role, bot.device].some((words) => words?.toLocaleLowerCase().includes(needle));
   const calls = lastCalls(rows);
-  const lead = "row" in place ? seatBot(place.row) : null;
-  const taking = "row" in place ? (place.row.participants ?? []).map((one) => one.bot) : [];
-  const takes = (bot: TalkBotFace) => bot.id === lead || taking.includes(bot.id);
   const barred = (bot: TalkBotFace) => (bot.unreachable === "not_connected" && takes(bot) ? null : (bot.unreachable ?? null));
   const standing = (bot: TalkBotFace) => (barred(bot) ? 3 : bot.id === lead ? 0 : takes(bot) ? 1 : 2);
   return listed.filter((bot) => hit(bot) && !("room" in place && bot.id === place.room))

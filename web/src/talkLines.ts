@@ -6,7 +6,7 @@ import type { TFunction } from "i18next";
 import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
 import { askBot, seatBot, talkLineWords, type BotNames } from "./botTalk";
-import { deviceLine } from "./deviceBots";
+import { deviceLine, workUnheard } from "./deviceBots";
 import { previewText } from "./deskThreads";
 import { missionCounts } from "./missions";
 import { deskAskLine, type AskOf } from "./ownAsks";
@@ -141,7 +141,7 @@ function waitsForDevice(row: DeskThreadRow, ask: LineAsk | null, own: LineWords)
   const away = row.reconnecting?.device_id;
   if (away === undefined) return false;
   if (row.device_bots?.some((bot) => bot.id === seatBot(row) && bot.device_id === away) || ask?.device_bot?.device_id === away) return true;
-  return own.turn === null && own.tone !== "ask";
+  return own.tone !== "ask" && (own.turn === null || workUnheard(row));
 }
 
 function ownLineWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1], t: TFunction<"translation">): LineWords {
