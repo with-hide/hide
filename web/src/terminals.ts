@@ -41,7 +41,7 @@ import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } 
 import { useUiStore } from "./ui";
 import { localDeviceId } from "./snapshot";
 import { keySystem } from "./host";
-import { terminalKey } from "./keys";
+import { composingKey, terminalKey } from "./keys";
 import { noteWriteComplete, probeEnabled } from "./probe";
 import { loadTerminalRenderer } from "./terminalRenderer";
 import { cellWidth, holdTerminalFont, setTerminalFontFamily, terminalFontFamily, watchPixelRatio, type TerminalFont } from "./terminalFonts";
@@ -1502,7 +1502,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     // ⌘ ends no composition, and the key it chords is the shell's: xterm reads
     // either as the end of one, sends the text, and sends it again once the
     // input method ends it.
-    if (event.isComposing && (event.metaKey || event.key === "Meta")) return false;
+    if (composingKey(event) && (event.metaKey || event.key === "Meta")) return false;
     const action = terminalKey(event, system, hasCopyText(instance), { readsClipboard: instance.actions.readsClipboard });
     // A key that is not a modifier ends the text kept off screen, as it ends
     // a drawn selection; the chord that copies it keeps it for its own read.
